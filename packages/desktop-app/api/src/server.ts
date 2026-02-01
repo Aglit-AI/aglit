@@ -424,7 +424,7 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
       import('./services/provider/adapters/claude-adapter'),
       import('./services/tool/first-party-providers/system/tools/kokoro-bridge'),
       import('./services/stt-bridge'),
-      import('./services/core/window/jxa-window-management-service'),
+      import('./services/core/window/window-management-service'),
     ]).then(([claudeResult, kokoroResult, sttResult, windowResult]) => {
       // Claude adapter cache warmup
       if (claudeResult.status === 'fulfilled') {

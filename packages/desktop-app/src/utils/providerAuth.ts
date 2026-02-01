@@ -16,17 +16,17 @@ export const getProviderUpgradeUrl = (provider?: Provider | null): string | null
 };
 
 const LOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
-  claude: ['/login'],
+  claude: ['/auth', ''],
   codex: ['/login', 'login'],
-  gemini: ['/auth login'],
-  qwen: ['/auth'],
+  gemini: ['/auth', ''],
+  qwen: ['/auth', ''],
 };
 
 const RELOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
-  claude: ['/logout', '', '/login'],
+  claude: ['/auth', ''],
   codex: ['/logout', '', '/login', 'login'],
-  gemini: ['/auth logout', '', '/auth login'],
-  qwen: ['/auth'],
+  gemini: ['/auth', ''],
+  qwen: ['/auth', ''],
 };
 
 export const buildProviderAuthSequence = (provider: Provider, mode: ProviderAuthMode): string[] => {

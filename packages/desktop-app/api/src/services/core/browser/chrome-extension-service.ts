@@ -353,6 +353,7 @@ export class ChromeExtensionService {
     runAt?: 'document_start' | 'document_idle';
     enabled?: boolean;
     observeDom?: boolean;
+    requiresDebugger?: boolean;
     createdByAgentId?: string;
     createdBySessionId?: string;
   }): Promise<ExtensionAddScriptResult> {
@@ -372,6 +373,7 @@ export class ChromeExtensionService {
           runAt: options.runAt,
           enabled: options.enabled,
           observeDom: options.observeDom,
+          requiresDebugger: options.requiresDebugger,
           createdByAgentId: options.createdByAgentId,
           createdBySessionId: options.createdBySessionId,
         },
@@ -408,6 +410,7 @@ export class ChromeExtensionService {
     runAt?: 'document_start' | 'document_idle';
     enabled?: boolean;
     observeDom?: boolean;
+    requiresDebugger?: boolean;
   }): Promise<ExtensionUpdateScriptResult> {
     try {
       const available = await this.ensureAvailable();
@@ -426,6 +429,7 @@ export class ChromeExtensionService {
           runAt: options.runAt,
           enabled: options.enabled,
           observeDom: options.observeDom,
+          requiresDebugger: options.requiresDebugger,
         },
         10000
       );

@@ -736,9 +736,14 @@ export async function ensurePrewarmPoolForAgent(options: {
       );
       return;
     }
-    if (isProviderBusy('gemini')) {
-      logPrewarmDebug(`ensurePrewarmPoolForAgent skipped for ${agentId}: gemini busy`);
-      console.warn(`⚠️ [Prewarm] Skipping prewarm for ${agentId} - gemini invocation active`);
+    const expectedSettings = await resolveExpectedProviderSettings(agentId);
+    if (expectedSettings.provider && isProviderBusy(expectedSettings.provider)) {
+      logPrewarmDebug(
+        `ensurePrewarmPoolForAgent skipped for ${agentId}: ${expectedSettings.provider} busy`
+      );
+      console.warn(
+        `?? [Prewarm] Skipping prewarm for ${agentId} - ${expectedSettings.provider} invocation active`
+      );
       return;
     }
 

@@ -37,7 +37,7 @@ export const shouldRequireTouchId = (): boolean => {
     return true;
   }
   if (isWindowsPlatform()) {
-    return supportsWebAuthn();
+    return true;
   }
   return false;
 };

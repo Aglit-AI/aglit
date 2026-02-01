@@ -354,10 +354,11 @@ export async function initializeAgentSession(
             debugStats.modelMismatch += 1;
             continue;
           }
-          const hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
+          let hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
           if (!hasWaiter) {
             debugStats.noWaiter += 1;
             pendingUserMessageService.ensureWaiter(sessionId, 24 * 60 * 60 * 1000);
+            hasWaiter = true;
           }
 
           const updatedAt = config?.updatedAt ? Date.parse(config.updatedAt) : NaN;

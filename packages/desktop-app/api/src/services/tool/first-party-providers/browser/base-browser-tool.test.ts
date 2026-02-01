@@ -14,7 +14,7 @@ jest.mock('../../../core/desktop-automation-service', () => {
   return { DesktopService };
 });
 
-jest.mock('../../../core/window/jxa-window-management-service', () => ({
+jest.mock('../../../core/window/window-management-service', () => ({
   getWindowById: jest.fn(),
 }));
 

@@ -24,7 +24,7 @@ import {
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ArrowRight, Check, Globe, Loader2, ShieldAlert } from 'lucide-react';
@@ -73,7 +73,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
   const [showProviderCli, setShowProviderCli] = useState(false);
-  const lastAutoAuthProviderRef = useRef<Provider | null>(null);
   const {
     status: authStatus,
     error: authError,
@@ -97,7 +96,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       setProviderStepError(null);
       resetAuth();
       setShowProviderCli(false);
-      lastAutoAuthProviderRef.current = null;
       return;
     }
 
@@ -214,20 +212,6 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     }
   };
 
-  useEffect(() => {
-    if (!isOpen || providerMode === 'custom') {
-      return;
-    }
-    if (!providerSelection || selectedProviderAuthenticated) {
-      return;
-    }
-    if (lastAutoAuthProviderRef.current === providerSelection) {
-      return;
-    }
-    lastAutoAuthProviderRef.current = providerSelection;
-    void launchAuth(providerSelection, 'login');
-  }, [isOpen, launchAuth, providerMode, providerSelection, selectedProviderAuthenticated]);
-
   const launchProviderTerminal = useCallback(async () => {
     const targetProvider = providerSelection;
     if (!targetProvider) {
@@ -337,6 +321,13 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     return selectedProviderAuthenticated ? 'connected' : 'pending';
   }, [authStatus, selectedProviderAuthenticated]);
 
+  const providerAuthAction = useMemo(() => {
+    if (selectedProviderAuthenticated) {
+      return { mode: 'relogin' as const, label: 'Switch account' };
+    }
+    return { mode: 'login' as const, label: 'Log in' };
+  }, [selectedProviderAuthenticated]);
+
   const providerAuthPanel = providerSelection ? (
     <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
       <div className="flex items-center justify-between">
@@ -360,21 +351,12 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
         </div>
       )}
       <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
-        {!selectedProviderAuthenticated && (
-          <button
-            type="button"
-            onClick={() => void launchAuth(providerSelection, 'login')}
-            className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
-          >
-            Open login
-          </button>
-        )}
         <button
           type="button"
-          onClick={() => void launchAuth(providerSelection, 'relogin')}
+          onClick={() => void launchAuth(providerSelection, providerAuthAction.mode)}
           className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
         >
-          Switch account
+          {providerAuthAction.label}
         </button>
         {providerUpgradeUrl && (
           <button
@@ -560,7 +542,6 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
   const [showVisionCli, setShowVisionCli] = useState(false);
-  const lastAutoAuthVisionProviderRef = useRef<Provider | null>(null);
   const {
     status: visionAuthStatus,
     error: visionAuthError,
@@ -584,7 +565,6 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       setProviderStepError(null);
       resetVisionAuth();
       setShowVisionCli(false);
-      lastAutoAuthVisionProviderRef.current = null;
       return;
     }
 
@@ -627,20 +607,6 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     setUserModifiedVisionModel(true);
     setProviderStepError(null);
   };
-
-  useEffect(() => {
-    if (!isOpen || visionMode === 'custom') {
-      return;
-    }
-    if (!visionProviderSelection || selectedVisionAuthenticated) {
-      return;
-    }
-    if (lastAutoAuthVisionProviderRef.current === visionProviderSelection) {
-      return;
-    }
-    lastAutoAuthVisionProviderRef.current = visionProviderSelection;
-    void launchVisionAuth(visionProviderSelection, 'login');
-  }, [isOpen, launchVisionAuth, selectedVisionAuthenticated, visionMode, visionProviderSelection]);
 
   const handleClearSelection = async () => {
     setIsClearing(true);
@@ -830,6 +796,13 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     return selectedVisionAuthenticated ? 'connected' : 'pending';
   }, [selectedVisionAuthenticated, visionAuthStatus]);
 
+  const visionAuthAction = useMemo(() => {
+    if (selectedVisionAuthenticated) {
+      return { mode: 'relogin' as const, label: 'Switch account' };
+    }
+    return { mode: 'login' as const, label: 'Log in' };
+  }, [selectedVisionAuthenticated]);
+
   const visionAuthPanel = visionProviderSelection ? (
     <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
       <div className="flex items-center justify-between">
@@ -853,21 +826,12 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
         </div>
       )}
       <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
-        {!selectedVisionAuthenticated && (
-          <button
-            type="button"
-            onClick={() => void launchVisionAuth(visionProviderSelection, 'login')}
-            className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
-          >
-            Open login
-          </button>
-        )}
         <button
           type="button"
-          onClick={() => void launchVisionAuth(visionProviderSelection, 'relogin')}
+          onClick={() => void launchVisionAuth(visionProviderSelection, visionAuthAction.mode)}
           className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
         >
-          Switch account
+          {visionAuthAction.label}
         </button>
         {visionProviderUpgradeUrl && (
           <button

@@ -126,6 +126,10 @@ module.exports = async function beforePack(context) {
     console.warn('  ⚠️  @img packages not found in root node_modules');
   }
 
+  if (process.platform === 'win32') {
+    syncTransformersSharpDlls({ packageNodeModules, projectRoot });
+  }
+
   // Copy cloudflared package from root node_modules
   // pnpm hoists this to root, but electron-builder expects it in local node_modules
   console.log('📦 Copying cloudflared package...');
@@ -172,7 +176,12 @@ module.exports = async function beforePack(context) {
   // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
   console.log('📦 Copying Python standalone runtime...');
   const pythonStandaloneSrc = path.join(__dirname, '..', 'resources', 'python-standalone');
-  const pythonStandaloneDest = path.join(__dirname, '..', 'resources', 'python-standalone-packaged');
+  const pythonStandaloneDest = path.join(
+    __dirname,
+    '..',
+    'resources',
+    'python-standalone-packaged'
+  );
   if (fs.existsSync(pythonStandaloneSrc)) {
     // Copy with symlink preservation
     copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
@@ -199,6 +208,49 @@ module.exports = async function beforePack(context) {
 
   console.log('✅ beforePack completed');
 };
+
+function syncTransformersSharpDlls({ packageNodeModules, projectRoot }) {
+  const roots = [packageNodeModules, path.join(projectRoot, 'node_modules')];
+  const platformDir = process.arch === 'arm64' ? 'win32-arm64' : 'win32-x64';
+
+  for (const root of roots) {
+    const sharpDir = path.join(root, '@xenova', 'transformers', 'node_modules', 'sharp');
+    const vendorDir = path.join(sharpDir, 'vendor');
+    const releaseDir = path.join(sharpDir, 'build', 'Release');
+
+    if (!fs.existsSync(vendorDir) || !fs.existsSync(releaseDir)) {
+      continue;
+    }
+
+    const versions = fs
+      .readdirSync(vendorDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory());
+    let copied = 0;
+
+    for (const version of versions) {
+      const libDir = path.join(vendorDir, version.name, platformDir, 'lib');
+      if (!fs.existsSync(libDir)) {
+        continue;
+      }
+
+      const dlls = fs.readdirSync(libDir).filter(file => file.toLowerCase().endsWith('.dll'));
+      for (const dll of dlls) {
+        const src = path.join(libDir, dll);
+        const dest = path.join(releaseDir, dll);
+        if (!fs.existsSync(dest)) {
+          fs.copyFileSync(src, dest);
+          copied += 1;
+        }
+      }
+    }
+
+    if (copied > 0) {
+      console.log(`  ✅ Copied ${copied} libvips DLLs for transformers sharp`);
+    }
+
+    return;
+  }
+}
 
 // Helper function to copy directories recursively with symlink support
 function copyRecursiveWithSymlinks(src, dest) {

@@ -2,7 +2,7 @@ import { exec, spawn, spawnSync } from 'child_process';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
-import type { WebContents } from 'electron';
+import type { Event, WebContents } from 'electron';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -63,6 +63,28 @@ function getUserDataPathEarly(): string {
   }
 }
 
+function isBundledExecPath(execPathStr: string): boolean {
+  if (!execPathStr) {
+    return false;
+  }
+
+  if (execPathStr.includes('.app/Contents/MacOS/')) {
+    return true;
+  }
+
+  try {
+    const execDir = path.dirname(execPathStr);
+    const appAsarPath = path.join(execDir, 'resources', 'app.asar');
+    if (fs.existsSync(appAsarPath)) {
+      return true;
+    }
+  } catch {
+    // Ignore filesystem errors and fall back to dev detection.
+  }
+
+  return false;
+}
+
 // Early development mode detection for logging (before full isDev detection later in the file)
 // This mirrors the logic in the isDev const defined later, but is available at logging init time
 function isDevModeEarly(): boolean {
@@ -73,8 +95,7 @@ function isDevModeEarly(): boolean {
   // If NODE_ENV is undefined, use path-based detection
   const execPathStr = process.execPath || process.argv[0] || '';
 
-  // If running from a bundled .app, it's production
-  if (execPathStr.includes('.app/Contents/MacOS/')) return false;
+  if (isBundledExecPath(execPathStr)) return false;
 
   // If running from dist-electron or node_modules/.bin, it's likely development
   if (execPathStr.includes('dist-electron') || execPathStr.includes('node_modules/.bin/electron'))
@@ -1225,8 +1246,7 @@ const isDev = (() => {
   // If NODE_ENV is undefined, use path-based detection
   const execPath = process.execPath || process.argv[0] || '';
 
-  // If running from a bundled .app, it's production
-  if (execPath.includes('.app/Contents/MacOS/')) return false;
+  if (isBundledExecPath(execPath)) return false;
 
   // If running from dist-electron or node_modules/.bin, it's likely development
   if (execPath.includes('dist-electron') || execPath.includes('node_modules/.bin/electron'))
@@ -4955,13 +4975,14 @@ function getWindowsIconPath(): string | undefined {
 async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: string }) {
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
+  const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
 
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
     // Use dark background to match app theme
     backgroundColor: process.platform === 'win32' ? '#0f172a' : '#f1f5f9',
-    title: 'Aglit AI',
+    title: windowTitle,
     // On Windows, use hidden title bar with native overlay controls for a modern look.
     // On macOS, use hiddenInset with traffic light positioning.
     ...(process.platform === 'win32'
@@ -5005,6 +5026,26 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
+
+  if (isDev) {
+    const applyDevTitle = (rawTitle?: string) => {
+      const baseTitle = rawTitle && rawTitle.trim().length > 0 ? rawTitle : 'Aglit AI';
+      if (baseTitle.includes('(Dev)')) {
+        return baseTitle;
+      }
+      if (baseTitle.startsWith('Aglit AI')) {
+        return baseTitle.replace('Aglit AI', 'Aglit AI (Dev)');
+      }
+      return `${baseTitle} (Dev)`;
+    };
+
+    mainWindow.on('page-title-updated', (event: Event, title: string) => {
+      event.preventDefault();
+      mainWindow?.setTitle(applyDevTitle(title));
+    });
+
+    mainWindow.setTitle(applyDevTitle(mainWindow.getTitle()));
+  }
 
   // Create application menu
   const template: any = [

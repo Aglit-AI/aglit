@@ -44,17 +44,20 @@ function getPlatformInfo() {
   if (platform === 'darwin') {
     return {
       sharpPkg: arch === 'arm64' ? '@img/sharp-darwin-arm64' : '@img/sharp-darwin-x64',
-      libvipsPkg: arch === 'arm64' ? '@img/sharp-libvips-darwin-arm64' : '@img/sharp-libvips-darwin-x64',
+      libvipsPkg:
+        arch === 'arm64' ? '@img/sharp-libvips-darwin-arm64' : '@img/sharp-libvips-darwin-x64',
     };
   } else if (platform === 'linux') {
     return {
       sharpPkg: arch === 'arm64' ? '@img/sharp-linux-arm64' : '@img/sharp-linux-x64',
-      libvipsPkg: arch === 'arm64' ? '@img/sharp-libvips-linux-arm64' : '@img/sharp-libvips-linux-x64',
+      libvipsPkg:
+        arch === 'arm64' ? '@img/sharp-libvips-linux-arm64' : '@img/sharp-libvips-linux-x64',
     };
   } else if (platform === 'win32') {
     return {
       sharpPkg: arch === 'arm64' ? '@img/sharp-win32-arm64' : '@img/sharp-win32-x64',
-      libvipsPkg: arch === 'arm64' ? '@img/sharp-libvips-win32-arm64' : '@img/sharp-libvips-win32-x64',
+      libvipsPkg:
+        arch === 'arm64' ? '@img/sharp-libvips-win32-arm64' : '@img/sharp-libvips-win32-x64',
     };
   }
 
@@ -161,6 +164,69 @@ function createLibvipsSymlink() {
   }
 }
 
+function syncSharpVendorDlls(sharpPkgPath) {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+
+  const vendorDir = path.join(sharpPkgPath, 'vendor');
+  const releaseDir = path.join(sharpPkgPath, 'build', 'Release');
+  if (!fs.existsSync(vendorDir) || !fs.existsSync(releaseDir)) {
+    return false;
+  }
+
+  const platformDir = process.arch === 'arm64' ? 'win32-arm64' : 'win32-x64';
+  let copied = 0;
+
+  const versions = fs
+    .readdirSync(vendorDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory());
+  for (const version of versions) {
+    const libDir = path.join(vendorDir, version.name, platformDir, 'lib');
+    if (!fs.existsSync(libDir)) {
+      continue;
+    }
+
+    const dlls = fs.readdirSync(libDir).filter(file => file.toLowerCase().endsWith('.dll'));
+    for (const dll of dlls) {
+      const src = path.join(libDir, dll);
+      const dest = path.join(releaseDir, dll);
+      if (!fs.existsSync(dest)) {
+        fs.copyFileSync(src, dest);
+        copied += 1;
+      }
+    }
+  }
+
+  if (copied > 0) {
+    log(`Copied ${copied} vendored libvips DLLs into ${releaseDir}`);
+    return true;
+  }
+
+  return false;
+}
+
+function syncNestedSharpVendorDlls() {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const desktopAppDir = path.join(__dirname, '..');
+  const workspaceRoot = path.join(__dirname, '..', '..', '..');
+  const searchRoots = [
+    path.join(desktopAppDir, 'node_modules'),
+    path.join(workspaceRoot, 'node_modules'),
+  ];
+
+  for (const root of searchRoots) {
+    const nestedSharpPath = path.join(root, '@xenova', 'transformers', 'node_modules', 'sharp');
+    if (fs.existsSync(nestedSharpPath)) {
+      syncSharpVendorDlls(nestedSharpPath);
+      return;
+    }
+  }
+}
+
 function reinstallSharp() {
   log('Attempting to reinstall sharp...');
   try {
@@ -177,6 +243,8 @@ function reinstallSharp() {
 }
 
 function main() {
+  syncNestedSharpVendorDlls();
+
   // First, try loading sharp
   const initialResult = tryLoadSharp();
   if (initialResult.success) {
@@ -187,7 +255,10 @@ function main() {
   log(`Sharp failed to load: ${initialResult.error.message}`);
 
   // Check if it's the libvips issue
-  if (initialResult.error.message.includes('libvips') || initialResult.error.message.includes('Library not loaded')) {
+  if (
+    initialResult.error.message.includes('libvips') ||
+    initialResult.error.message.includes('Library not loaded')
+  ) {
     log('Attempting to fix libvips symlink...');
 
     if (createLibvipsSymlink()) {

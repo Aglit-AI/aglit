@@ -4,7 +4,7 @@ import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
 import type { LiveStream, LiveStreamType, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
-import { getStreamTypeFromAppId } from '@aglit-ai/types';
+import { getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
 import { APP_SCHEME } from '../../config/app-scheme';
 import { FileStorageManager } from '../core/file-storage-manager';
 import type { RemoteAccessService, StreamSnapshotUpdates } from '../remote/remote-access-service';
@@ -558,6 +558,38 @@ export class StreamStateRepository {
     }
     const sanitized: Record<string, any> = { ...(updates as Record<string, any>) };
 
+    const deriveAppNameFromAppId = (value: string): string | null => {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const base = trimmed.split(/[\\/]/).pop() ?? trimmed;
+      if (!base) {
+        return null;
+      }
+      if (/\.exe$/i.test(base)) {
+        return base.replace(/\.exe$/i, '');
+      }
+      return getDefaultAppName(base);
+    };
+
+    const incomingAppId = Object.prototype.hasOwnProperty.call(sanitized, 'appId')
+      ? sanitized.appId
+      : undefined;
+    const normalizedIncomingAppId =
+      typeof incomingAppId === 'string' ? incomingAppId.trim() : incomingAppId;
+    const hasIncomingAppId = this.hasMeaningfulIdentityValue(normalizedIncomingAppId, [
+      'unknown-app',
+    ]);
+    const appIdChanged =
+      hasIncomingAppId &&
+      (!this.hasMeaningfulIdentityValue(current?.appId, ['unknown-app']) ||
+        current?.appId !== normalizedIncomingAppId);
+    const derivedAppName =
+      hasIncomingAppId && typeof normalizedIncomingAppId === 'string'
+        ? deriveAppNameFromAppId(normalizedIncomingAppId)
+        : null;
+
     const cleanStringField = (
       key: string,
       placeholderValues: string[] = [],
@@ -587,6 +619,14 @@ export class StreamStateRepository {
       );
 
       if (isPlaceholder && hasMeaningfulCurrent) {
+        if (key === 'appName' && appIdChanged) {
+          if (derivedAppName) {
+            sanitized[key] = derivedAppName;
+          } else {
+            sanitized[key] = nextValue;
+          }
+          return;
+        }
         delete sanitized[key];
         return;
       }

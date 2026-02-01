@@ -3,7 +3,7 @@ import { container, inject, singleton } from 'tsyringe';
 
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../../core/desktop-automation-service';
-import { getWindowById } from '../../../../core/window/jxa-window-management-service';
+import { getWindowById } from '../../../../core/window/window-management-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 

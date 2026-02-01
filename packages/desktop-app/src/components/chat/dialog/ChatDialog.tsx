@@ -123,6 +123,7 @@ import { useSessionProfiles } from './useSessionProfiles';
 import { useToolSummary } from './useToolSummary';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
+const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
 
 const chatDialogStreamLog = (...args: unknown[]): void => {
   if (ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS) {
@@ -541,6 +542,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [isMicMuted, setIsMicMuted] = useState(false);
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
+  const lastAutoApproveAuthAtRef = useRef(0);
   // Track voice mode override to avoid UI flicker when toggling
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
@@ -3476,11 +3478,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (!biometricToolApprovalEnabled || !shouldRequireTouchId()) {
           return true;
         }
+        const lastAuthAt = lastAutoApproveAuthAtRef.current ?? 0;
+        if (Date.now() - lastAuthAt < AUTO_APPROVE_TOUCH_ID_TTL_MS) {
+          return true;
+        }
         const result = await requireTouchId(reason);
         if (!result.success) {
           showError(`Touch ID is required to ${reason.toLowerCase()}.`);
           return false;
         }
+        lastAutoApproveAuthAtRef.current = Date.now();
         return true;
       },
       onClearPendingApproval: () => {

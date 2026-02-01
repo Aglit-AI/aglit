@@ -27,7 +27,7 @@ export type { WindowIdentity, WindowIdentityWithBounds } from '@aglit-ai/types';
  * Use toWindowIdentity() to convert to the shared WindowIdentity type.
  */
 export interface EnumeratedWindow {
-  /** Unique window identifier (format: "window:{cgWindowNumber}:0" on macOS) */
+  /** Unique window identifier (macOS: CGWindowNumber, Windows: HWND, Linux: wmctrl ID) */
   id: string;
   /** Window title */
   title: string;

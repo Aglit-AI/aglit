@@ -100,7 +100,14 @@ async function main() {
 
   // Step 4: Package to directory
   log('\nStep 4/4: Packaging app...');
-  run('pnpm', ['exec', 'electron-builder', '--mac', '--dir']);
+  run('pnpm', [
+    'exec',
+    'electron-builder',
+    '--config',
+    'electron-builder.config.cjs',
+    '--mac',
+    '--dir',
+  ]);
 
   const totalElapsed = ((Date.now() - totalStart) / 1000).toFixed(1);
 

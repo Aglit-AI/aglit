@@ -5,7 +5,7 @@ import type { BrowserToolMetadata } from '../../../core/browser/browser-automati
 import { BrowserService } from '../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
-import { getWindowById } from '../../../core/window/jxa-window-management-service';
+import { getWindowById } from '../../../core/window/window-management-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseTool } from '../base-tool';
 import { buildDefaultToolReason } from '../../tool-reason';

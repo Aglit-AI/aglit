@@ -359,21 +359,51 @@ async function executeScriptViaDebuggerWithResult(tabId, expression) {
 }
 
 async function executeScriptWithFallback(tabId, code) {
-  const debuggerResult = await executeScriptViaDebuggerWithResult(tabId, code);
-  if (debuggerResult.ok) {
-    return { ok: true, result: debuggerResult.result, method: 'debugger' };
-  }
+  const shouldRetryWithDebugger = message => {
+    if (!message || typeof message !== 'string') {
+      return false;
+    }
+    const normalized = message.toLowerCase();
+    return (
+      normalized.includes('unsafe-eval') ||
+      normalized.includes('trustedscript') ||
+      normalized.includes('trusted type')
+    );
+  };
 
-  const results = await executeScriptInTab(tabId, code);
-  const first = Array.isArray(results) ? results[0] : null;
-  const payload = first ? first.result : null;
-  if (payload && payload.__aglit_error) {
+  try {
+    const results = await executeScriptInTab(tabId, code);
+    const first = Array.isArray(results) ? results[0] : null;
+    const payload = first ? first.result : null;
+    if (payload && payload.__aglit_error) {
+      const message = payload.message || 'Script execution failed';
+      if (!shouldRetryWithDebugger(message)) {
+        return { ok: false, error: message };
+      }
+      const debuggerResult = await executeScriptViaDebuggerWithResult(tabId, code);
+      if (debuggerResult.ok) {
+        return { ok: true, result: debuggerResult.result, method: 'debugger' };
+      }
+      return {
+        ok: false,
+        error: debuggerResult.error || message || 'Script execution failed',
+      };
+    }
+    return { ok: true, result: payload, method: 'scripting' };
+  } catch (error) {
+    const message = error?.message || String(error);
+    if (!shouldRetryWithDebugger(message)) {
+      return { ok: false, error: message || 'Script execution failed' };
+    }
+    const debuggerResult = await executeScriptViaDebuggerWithResult(tabId, code);
+    if (debuggerResult.ok) {
+      return { ok: true, result: debuggerResult.result, method: 'debugger' };
+    }
     return {
       ok: false,
-      error: payload.message || debuggerResult.error || 'Script execution failed',
+      error: debuggerResult.error || message || 'Script execution failed',
     };
   }
-  return { ok: true, result: payload, method: 'scripting' };
 }
 
 async function executeUserScriptViaDebugger(tabId, expression) {
@@ -577,6 +607,7 @@ function serializeScriptForList(script) {
     runAt: script.runAt || 'document_idle',
     observeDom: script.observeDom !== false,
     enabled: script.enabled !== false,
+    requiresDebugger: script.requiresDebugger === true,
     createdByAgentId: script.createdByAgentId || null,
     createdBySessionId: script.createdBySessionId || null,
     createdAt: script.createdAt,
@@ -716,83 +747,56 @@ async function runScriptsForTab(tabId, url, stage, options = {}) {
       const source = `${wrappedSource}\\n//# sourceURL=aglit-user-script:${script.name || script.id}`;
 
       let executed = false;
-      let debuggerError = null;
-      const useDebugger = !supportsUserScripts() || state.userScriptsEnabled !== true;
-      if (useDebugger) {
+      let scriptingError = null;
+
+      if (!script.requiresDebugger) {
         try {
-          const result = await executeUserScriptViaDebugger(tabId, debuggerSource);
-          if (result?.ok === false) {
-            debuggerError = result.message || 'unknown error';
-            console.warn(
-              `[Aglit] User script failed via debugger (${script.name || script.id}):`,
-              debuggerError
-            );
-            logUserScriptEvent({
-              level: 'warn',
-              method: 'debugger',
-              scriptId: script.id,
-              scriptName: script.name || '',
-              url,
-              stage,
-              error: debuggerError,
-            });
-          } else if (result?.value?.__aglit_error) {
-            debuggerError = result.value.message || 'unknown error';
-            console.warn(
-              `[Aglit] User script failed via debugger (${script.name || script.id}):`,
-              debuggerError
-            );
-            logUserScriptEvent({
-              level: 'warn',
-              method: 'debugger',
-              scriptId: script.id,
-              scriptName: script.name || '',
-              url,
-              stage,
-              error: debuggerError,
-            });
+          const results = await executeScriptInTab(tabId, source, {
+            world: 'ISOLATED',
+            frameIds: [0],
+          });
+          const resultArray = Array.isArray(results) ? results : [];
+          const mainFrameResult = resultArray.find(entry => entry?.frameId === 0) || resultArray[0];
+          if (!mainFrameResult || mainFrameResult?.result?.__aglit_error) {
+            scriptingError =
+              mainFrameResult?.result?.message ||
+              (mainFrameResult ? 'Script execution failed' : 'no frames executed');
           } else {
             executed = true;
           }
         } catch (error) {
-          debuggerError = error?.message || String(error);
-          console.warn(
-            `[Aglit] User script debugger injection failed (${script.name || script.id}):`,
-            debuggerError
-          );
-          logUserScriptEvent({
-            level: 'warn',
-            method: 'debugger',
-            scriptId: script.id,
-            scriptName: script.name || '',
-            url,
-            stage,
-            error: debuggerError,
-          });
+          scriptingError = error?.message || String(error);
+        }
+      }
+
+      if (!executed && script.requiresDebugger) {
+        try {
+          const result = await executeUserScriptViaDebugger(tabId, debuggerSource);
+          if (result?.ok === false) {
+            scriptingError = result.message || 'unknown error';
+          } else if (result?.value?.__aglit_error) {
+            scriptingError = result.value.message || 'unknown error';
+          } else {
+            executed = true;
+          }
+        } catch (error) {
+          scriptingError = error?.message || String(error);
         }
       }
 
       if (!executed) {
-        const results = await executeScriptInTab(tabId, source, {
-          world: 'ISOLATED',
-          frameIds: [0],
+        const message = scriptingError || 'Script execution failed';
+        console.warn(`[Aglit] User script failed (${script.name || script.id}):`, message);
+        logUserScriptEvent({
+          level: 'warn',
+          method: script.requiresDebugger ? 'debugger' : 'scripting',
+          scriptId: script.id,
+          scriptName: script.name || '',
+          url,
+          stage,
+          error: message,
         });
-        const resultArray = Array.isArray(results) ? results : [];
-        const mainFrameResult = resultArray.find(entry => entry?.frameId === 0) || resultArray[0];
-        if (!mainFrameResult || mainFrameResult?.result?.__aglit_error) {
-          const message = mainFrameResult?.result?.message || debuggerError || 'no frames executed';
-          console.warn(`[Aglit] User script failed (${script.name || script.id}):`, message);
-          logUserScriptEvent({
-            level: 'warn',
-            method: 'scripting',
-            scriptId: script.id,
-            scriptName: script.name || '',
-            url,
-            stage,
-            error: message,
-          });
-          continue;
-        }
+        continue;
       }
 
       ranSet.add(script.id);
@@ -810,6 +814,7 @@ async function addUserScript(message) {
   const runAt = message?.runAt === 'document_start' ? 'document_start' : 'document_idle';
   const enabled = message?.enabled !== false;
   const observeDom = message?.observeDom !== false;
+  const requiresDebugger = message?.requiresDebugger === true;
   const createdByAgentId =
     typeof message?.createdByAgentId === 'string' ? message.createdByAgentId.trim() : '';
   const createdBySessionId =
@@ -834,6 +839,7 @@ async function addUserScript(message) {
     runAt,
     observeDom,
     enabled,
+    requiresDebugger,
     createdByAgentId: createdByAgentId || null,
     createdBySessionId: createdBySessionId || null,
     createdAt: Date.now(),
@@ -898,8 +904,20 @@ async function updateUserScript(message) {
   const hasRunAt = Object.prototype.hasOwnProperty.call(message, 'runAt');
   const hasEnabled = Object.prototype.hasOwnProperty.call(message, 'enabled');
   const hasObserve = Object.prototype.hasOwnProperty.call(message, 'observeDom');
+  const hasRequiresDebugger = Object.prototype.hasOwnProperty.call(message, 'requiresDebugger');
 
-  if (!(hasName || hasCode || hasMatches || hasExclude || hasRunAt || hasEnabled || hasObserve)) {
+  if (
+    !(
+      hasName ||
+      hasCode ||
+      hasMatches ||
+      hasExclude ||
+      hasRunAt ||
+      hasEnabled ||
+      hasObserve ||
+      hasRequiresDebugger
+    )
+  ) {
     return { ok: false, error: 'No updates provided' };
   }
 
@@ -966,6 +984,14 @@ async function updateUserScript(message) {
     nextObserve = message.observeDom;
   }
 
+  let nextRequiresDebugger = current.requiresDebugger === true;
+  if (hasRequiresDebugger) {
+    if (typeof message.requiresDebugger !== 'boolean') {
+      return { ok: false, error: 'requiresDebugger must be a boolean' };
+    }
+    nextRequiresDebugger = message.requiresDebugger;
+  }
+
   const updated = {
     ...current,
     name: nextName,
@@ -975,6 +1001,7 @@ async function updateUserScript(message) {
     runAt: nextRunAt,
     enabled: nextEnabled,
     observeDom: nextObserve,
+    requiresDebugger: nextRequiresDebugger,
     updatedAt: Date.now(),
   };
 

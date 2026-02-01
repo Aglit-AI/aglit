@@ -47,6 +47,29 @@ interface ExtensionSessionRecord {
 
 type BrowserRuntimeVariant = 'playwright' | 'desktop' | 'extension';
 
+interface BrowserAutomationHmrState {
+  desktopSessions: Map<string, DesktopSessionRecord>;
+  desktopSessionsByWindowId: Map<string, string>;
+  extensionSessions: Map<string, ExtensionSessionRecord>;
+  extensionSessionsByWindowId: Map<string, string>;
+}
+
+const BROWSER_AUTOMATION_HMR_KEY = '__aglit_browser_automation_hmr_state__';
+const browserAutomationGlobal = globalThis as unknown as {
+  [BROWSER_AUTOMATION_HMR_KEY]?: BrowserAutomationHmrState;
+};
+
+if (!browserAutomationGlobal[BROWSER_AUTOMATION_HMR_KEY]) {
+  browserAutomationGlobal[BROWSER_AUTOMATION_HMR_KEY] = {
+    desktopSessions: new Map<string, DesktopSessionRecord>(),
+    desktopSessionsByWindowId: new Map<string, string>(),
+    extensionSessions: new Map<string, ExtensionSessionRecord>(),
+    extensionSessionsByWindowId: new Map<string, string>(),
+  };
+}
+
+const browserAutomationHmrState = browserAutomationGlobal[BROWSER_AUTOMATION_HMR_KEY];
+
 @singleton()
 export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private static readonly EXTENSION_STREAM_PREFIX = 'browser-tab:';
@@ -83,10 +106,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     this.browserProfileServiceRef = browserProfileService;
     this.windowManagementServiceRef = windowManagementService;
     this.chromeExtensionService = chromeExtensionService;
-    this.desktopSessions = new Map();
-    this.desktopSessionsByWindowId = new Map();
-    this.extensionSessions = new Map();
-    this.extensionSessionsByWindowId = new Map();
+    this.desktopSessions = browserAutomationHmrState.desktopSessions;
+    this.desktopSessionsByWindowId = browserAutomationHmrState.desktopSessionsByWindowId;
+    this.extensionSessions = browserAutomationHmrState.extensionSessions;
+    this.extensionSessionsByWindowId = browserAutomationHmrState.extensionSessionsByWindowId;
   }
 
   private sanitizeWindowIdForPath(windowId: string): string {
@@ -289,7 +312,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const appId = (windowInfo.appId || '').toLowerCase();
       return appName.includes('chrome') || appId.includes('chrome');
     } catch {
-      return false;
+      return true;
     }
   }
 

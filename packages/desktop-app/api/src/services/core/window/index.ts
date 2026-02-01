@@ -2,7 +2,7 @@
  * Window Management Module
  *
  * Platform-agnostic window enumeration, identity, and capture services.
- * Uses JXA (JavaScript for Automation) on macOS.
+ * Uses platform-specific implementations on macOS, Windows, and Linux.
  */
 
 // Interface and shared types
@@ -19,9 +19,13 @@ export {
   preloadAppIcons,
   getCachedAppIcon,
   clearAppIconCache,
+  preloadWindowEnumeration,
 } from './window-management-service';
 
 export { JxaWindowManagementService } from './jxa-window-management-service';
+export { MacWindowManagementService } from './mac-window-management-service';
+export { Win32WindowManagementService } from './win32-window-management-service';
+export { LinuxWindowManagementService } from './linux-window-management-service';
 export { WindowRecordingService } from './window-recording-service';
 export { WindowSelectionService } from './window-selection-service';
 
@@ -40,4 +44,4 @@ export {
   TOOL_CATEGORY_ICONS,
   deriveToolIcon,
   resolveToolIcon,
-} from './jxa-window-management-service';
+} from './mac-window-management-service';

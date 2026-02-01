@@ -76,7 +76,16 @@ function loadEnvFile() {
     }
 
     // Show which signing variables are set
-    const signingVars = ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID', 'CSC_NAME'];
+    const signingVars = [
+      'APPLE_ID',
+      'APPLE_APP_SPECIFIC_PASSWORD',
+      'APPLE_TEAM_ID',
+      'CSC_NAME',
+      'WIN_CERT_SUBJECT',
+      'WIN_CERT_SHA1',
+      'AGLIT_WIN_CERT_SUBJECT',
+      'AGLIT_WIN_CERT_SHA1',
+    ];
     const setVars = signingVars.filter(v => envVars[v]);
 
     if (setVars.length > 0) {
@@ -88,7 +97,12 @@ function loadEnvFile() {
       console.log('✅ Notarization credentials loaded');
     } else {
       console.warn('⚠️  Incomplete notarization credentials');
-      console.warn('   Missing:', signingVars.filter(v => !envVars[v]).join(', '));
+      console.warn(
+        '   Missing:',
+        ['APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']
+          .filter(v => !envVars[v])
+          .join(', ')
+      );
     }
   } else {
     console.log('⚠️  No .env files found - building without code signing');

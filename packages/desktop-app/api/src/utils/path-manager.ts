@@ -413,6 +413,16 @@ export class PathManager {
     // If running from a bundled .app, it's production
     if (execPathStr.includes('.app/Contents/MacOS/')) return false;
 
+    try {
+      const execDir = path.dirname(execPathStr);
+      const appAsarPath = path.join(execDir, 'resources', 'app.asar');
+      if (fs.existsSync(appAsarPath)) {
+        return false;
+      }
+    } catch {
+      // Ignore filesystem errors and fall back to dev detection.
+    }
+
     // Default to development for safety
     return true;
   }

@@ -913,6 +913,23 @@
           required: true
           schema:
             type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                mode:
+                  type: string
+                  description: Optional automation mode for provider sign-in.
+                  enum:
+                    - login
+                    - relogin
+                testCliPath:
+                  type: string
+                  description: Path to a test CLI script (dev only).
       responses:
         '200':
           description: Terminal session created

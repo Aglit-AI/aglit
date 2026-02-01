@@ -1126,7 +1126,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                   {/* Chat AI Provider Card */}
                   <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                     <div className="flex items-center gap-2.5 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-blue-500/10 flex items-center justify-center overflow-hidden">
+                      <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden">
                         {chatProvider ? (
                           <img
                             src={getAssetPath(getProviderLogoFile(chatProvider))}
@@ -1163,7 +1163,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                   {/* Vision AI Provider Card */}
                   <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                     <div className="flex items-center gap-2.5 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center overflow-hidden">
+                      <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden">
                         {visionProvider ? (
                           <img
                             src={getAssetPath(getProviderLogoFile(visionProvider))}

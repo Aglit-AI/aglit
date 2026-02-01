@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import * as http from 'http';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -20,6 +21,100 @@ import {
 export interface SetupRouterConfig {
   enableSetupAPI?: boolean;
 }
+
+const CODEX_OAUTH_PORT = 1455;
+const CODEX_IPV6_HOST = '::1';
+const CODEX_IPV4_HOST = '127.0.0.1';
+const CODEX_PROXY_TTL_MS = 10 * 60 * 1000;
+
+let codexIpv6Proxy: http.Server | null = null;
+let codexIpv6ProxyTimer: NodeJS.Timeout | null = null;
+
+const stopCodexIpv6Proxy = (reason?: string) => {
+  if (codexIpv6ProxyTimer) {
+    clearTimeout(codexIpv6ProxyTimer);
+    codexIpv6ProxyTimer = null;
+  }
+  if (!codexIpv6Proxy) {
+    return;
+  }
+  const server = codexIpv6Proxy;
+  codexIpv6Proxy = null;
+  try {
+    server.close(() => {
+      if (reason) {
+        console.log(`🔌 [Setup] Closed Codex IPv6 OAuth proxy (${reason})`);
+      }
+    });
+  } catch (error) {
+    console.warn('⚠️ [Setup] Failed to close Codex IPv6 OAuth proxy:', error);
+  }
+};
+
+const scheduleCodexIpv6ProxyCleanup = () => {
+  if (codexIpv6ProxyTimer) {
+    clearTimeout(codexIpv6ProxyTimer);
+  }
+  codexIpv6ProxyTimer = setTimeout(() => {
+    stopCodexIpv6Proxy('timeout');
+  }, CODEX_PROXY_TTL_MS);
+};
+
+const ensureCodexIpv6Proxy = () => {
+  if (process.platform !== 'win32') {
+    return;
+  }
+  if (codexIpv6Proxy) {
+    scheduleCodexIpv6ProxyCleanup();
+    return;
+  }
+
+  const server = http.createServer((req, res) => {
+    const proxyRequest = http.request(
+      {
+        hostname: CODEX_IPV4_HOST,
+        port: CODEX_OAUTH_PORT,
+        path: req.url,
+        method: req.method,
+        headers: {
+          ...req.headers,
+          host: `localhost:${CODEX_OAUTH_PORT}`,
+        },
+      },
+      proxyResponse => {
+        res.writeHead(proxyResponse.statusCode || 502, proxyResponse.headers);
+        proxyResponse.pipe(res);
+      }
+    );
+
+    proxyRequest.on('error', error => {
+      res.statusCode = 502;
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.end(`Codex login server not ready (${error instanceof Error ? error.message : 'error'})`);
+    });
+
+    req.pipe(proxyRequest);
+  });
+
+  server.on('error', error => {
+    if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+      console.warn('⚠️ [Setup] Codex IPv6 OAuth proxy already in use, skipping.');
+    } else {
+      console.warn('⚠️ [Setup] Codex IPv6 OAuth proxy failed to start:', error);
+    }
+    codexIpv6Proxy = null;
+  });
+
+  server.listen(CODEX_OAUTH_PORT, CODEX_IPV6_HOST, () => {
+    server.unref();
+    console.log(
+      `🔌 [Setup] Codex IPv6 OAuth proxy listening on [${CODEX_IPV6_HOST}]:${CODEX_OAUTH_PORT}`
+    );
+  });
+
+  codexIpv6Proxy = server;
+  scheduleCodexIpv6ProxyCleanup();
+};
 
 // System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
@@ -900,6 +995,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         res.status(400).json({ success: false, error: 'Invalid provider id' });
         return;
       }
+      const requestedMode =
+        typeof req.body?.mode === 'string' &&
+        (req.body.mode === 'login' || req.body.mode === 'relogin')
+          ? (req.body.mode as 'login' | 'relogin')
+          : null;
 
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const nodeBinaryDir = path.dirname(nodeExecutable);
@@ -908,8 +1008,61 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         const quotedCli = `"${cliPath}"`;
         return `${quotedNode} ${quotedCli}`;
       };
+      const resolveCodexBinary = (
+        cliPath: string
+      ): { binaryPath: string; pathDir?: string } | null => {
+        const targetTriples: Record<string, Record<string, string>> = {
+          win32: {
+            x64: 'x86_64-pc-windows-msvc',
+            arm64: 'aarch64-pc-windows-msvc',
+          },
+          darwin: {
+            x64: 'x86_64-apple-darwin',
+            arm64: 'aarch64-apple-darwin',
+          },
+          linux: {
+            x64: 'x86_64-unknown-linux-musl',
+            arm64: 'aarch64-unknown-linux-musl',
+          },
+        };
+        const triple = targetTriples[process.platform]?.[process.arch];
+        if (!triple) {
+          return null;
+        }
+
+        let currentDir = path.dirname(cliPath);
+        for (let depth = 0; depth < 5; depth += 1) {
+          const packageJsonPath = path.join(currentDir, 'package.json');
+          if (fs.existsSync(packageJsonPath)) {
+            try {
+              const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+              if (pkg?.name === '@openai/codex') {
+                const binaryName = process.platform === 'win32' ? 'codex.exe' : 'codex';
+                const binaryPath = path.join(currentDir, 'vendor', triple, 'codex', binaryName);
+                if (fs.existsSync(binaryPath)) {
+                  const pathDir = path.join(currentDir, 'vendor', triple, 'path');
+                  return {
+                    binaryPath,
+                    pathDir: fs.existsSync(pathDir) ? pathDir : undefined,
+                  };
+                }
+                return null;
+              }
+            } catch {
+              // Ignore parse errors and continue walking up.
+            }
+          }
+          const parentDir = path.dirname(currentDir);
+          if (parentDir === currentDir) {
+            break;
+          }
+          currentDir = parentDir;
+        }
+        return null;
+      };
 
       let command: string;
+      let extraPathDir: string | null = null;
 
       const testCliPathRaw =
         typeof req.body?.testCliPath === 'string' ? req.body.testCliPath.trim() : '';
@@ -930,7 +1083,13 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         command = wrapWithNode(cliPath);
       } else if (providerId === 'openai' || providerId === 'codex') {
         const cliPath = PathManager.getCodexCliPath();
-        command = wrapWithNode(cliPath);
+        const codexBinary = resolveCodexBinary(cliPath);
+        if (codexBinary) {
+          command = `"${codexBinary.binaryPath}"`;
+          extraPathDir = codexBinary.pathDir ?? null;
+        } else {
+          command = wrapWithNode(cliPath);
+        }
       } else if (providerId === 'google' || providerId === 'gemini') {
         const cliPath = PathManager.getGeminiCliPath();
         command = wrapWithNode(cliPath);
@@ -945,7 +1104,20 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         return;
       }
 
+      let launchCommand = command;
+      if ((providerId === 'openai' || providerId === 'codex') && requestedMode) {
+        const joiner = process.platform === 'win32' ? ' & ' : '; ';
+        if (requestedMode === 'relogin') {
+          launchCommand = `${command} logout${joiner}${command} login`;
+        } else {
+          launchCommand = `${command} login`;
+        }
+      }
+
       const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
+      if (extraPathDir) {
+        pathEntries.unshift(extraPathDir);
+      }
       if (process.platform !== 'win32') {
         pathEntries.push(path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin');
       }
@@ -1007,6 +1179,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
       }
 
+      if (providerId === 'openai' || providerId === 'codex') {
+        ensureCodexIpv6Proxy();
+      }
+
       // Don't pass the command - let it start an interactive shell
       // Then we'll write the command to the terminal
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
@@ -1015,11 +1191,13 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         environment: environmentVars,
       });
 
+      console.log(`🔐 [Setup] Launching ${providerId} login terminal: ${launchCommand}`);
+
       // Write the command to the terminal after a brief delay
       setTimeout(() => {
         try {
           const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
-          activeTerminalService.writeToTerminal(windowId, `${command}${lineBreak}`);
+          activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
         } catch (writeError) {
           console.warn('⚠️ [Setup] Failed to send provider login command to terminal:', writeError);
         }
@@ -1031,7 +1209,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           sessionId,
           windowId,
           streamId,
-          command,
+          command: launchCommand,
           provider: providerId,
         },
       });

@@ -19,14 +19,16 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execSync, spawnSync } = require('child_process');
+const { spawnSync, spawn } = require('child_process');
 const os = require('os');
 const { bundlePython } = require('./bundle-python');
+const { path7za } = require('7zip-bin');
 
 const ROOT = path.resolve(__dirname, '..');
 const VENV_BASE = path.join(ROOT, 'python-venvs');
 const BUNDLE_DEST = path.join(ROOT, 'resources', 'python-venvs');
 const CACHE_VERSION = '4'; // Bump this to invalidate all caches (v4: fix BSD find -perm syntax)
+const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
@@ -57,6 +59,25 @@ function validateVenvLayout(venvPath, platform) {
   const expectedCandidates = getVenvPythonCandidates(venvPath, platform);
   const hasExpected = expectedCandidates.some(candidate => fs.existsSync(candidate));
   if (hasExpected) {
+    if (platform === 'win32') {
+      const pythonExe = expectedCandidates.find(candidate => fs.existsSync(candidate));
+      if (pythonExe) {
+        const result = spawnSync(pythonExe, ['--version'], {
+          encoding: 'utf8',
+          windowsHide: true,
+          timeout: 5000,
+        });
+        if (result.status !== 0) {
+          return {
+            ok: false,
+            reason:
+              result.error?.message ||
+              result.stderr?.trim() ||
+              'python.exe failed to run (invalid or incompatible)',
+          };
+        }
+      }
+    }
     return { ok: true };
   }
 
@@ -159,6 +180,15 @@ function isCacheValid(venvPath, archivePath, platform) {
     return false;
   }
 
+  try {
+    const stats = fs.statSync(archivePath);
+    if (stats.size < MIN_ARCHIVE_BYTES) {
+      return false;
+    }
+  } catch {
+    return false;
+  }
+
   const cachedHash = fs.readFileSync(hashFile, 'utf8').trim();
   const currentHash = computeVenvHash(venvPath, platform);
 
@@ -172,6 +202,119 @@ function saveCacheHash(venvPath, archivePath, platform) {
   const hashFile = archivePath + '.hash';
   const hash = computeVenvHash(venvPath, platform);
   fs.writeFileSync(hashFile, hash);
+}
+
+function copyDirectory(src, dest) {
+  fs.rmSync(dest, { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+
+  if (typeof fs.cpSync === 'function') {
+    fs.cpSync(src, dest, { recursive: true, dereference: false, preserveTimestamps: true });
+    return;
+  }
+
+  // Fallback for older Node versions
+  const entries = fs.readdirSync(src, { withFileTypes: true });
+  fs.mkdirSync(dest, { recursive: true });
+  for (const entry of entries) {
+    const srcPath = path.join(src, entry.name);
+    const destPath = path.join(dest, entry.name);
+    if (entry.isDirectory()) {
+      copyDirectory(srcPath, destPath);
+    } else if (entry.isSymbolicLink()) {
+      const linkTarget = fs.readlinkSync(srcPath);
+      fs.symlinkSync(linkTarget, destPath);
+    } else {
+      fs.copyFileSync(srcPath, destPath);
+    }
+  }
+}
+
+function runCommand(command, args, options = {}) {
+  return new Promise(resolve => {
+    const child = spawn(command, args, { ...options });
+    let stdout = '';
+    let stderr = '';
+
+    if (child.stdout) {
+      child.stdout.on('data', data => {
+        stdout += data.toString();
+      });
+    }
+    if (child.stderr) {
+      child.stderr.on('data', data => {
+        stderr += data.toString();
+      });
+    }
+
+    child.on('error', error => {
+      resolve({ ok: false, code: null, stdout, stderr, error });
+    });
+
+    child.on('close', code => {
+      resolve({ ok: code === 0, code, stdout, stderr });
+    });
+  });
+}
+
+function resolve7za() {
+  if (process.env.USE_SYSTEM_7ZA === 'true') {
+    return '7za';
+  }
+  if (path7za && fs.existsSync(path7za)) {
+    return path7za;
+  }
+  return '7za';
+}
+
+async function compressWithTar(tempDir, venvName, archivePath) {
+  const result = await runCommand('tar', ['-czf', archivePath, '-C', tempDir, venvName], {
+    cwd: tempDir,
+  });
+  if (!result.ok) {
+    const msg = result.error ? result.error.message : result.stderr?.trim();
+    if (msg) {
+      log(`  ⚠️  tar failed: ${msg}`);
+    }
+  }
+  return result.ok;
+}
+
+async function compressWith7zip(tempDir, venvName, archivePath) {
+  const sevenZip = resolve7za();
+  const tarPath = path.join(tempDir, `${venvName}.tar`);
+  fs.rmSync(tarPath, { force: true });
+  fs.rmSync(archivePath, { force: true });
+
+  const tarResult = await runCommand(sevenZip, ['a', '-ttar', tarPath, venvName], {
+    cwd: tempDir,
+  });
+  if (!tarResult.ok) {
+    const msg = tarResult.error ? tarResult.error.message : tarResult.stderr?.trim();
+    log(`  ❌  7zip tar failed: ${msg || 'unknown error'}`);
+    return false;
+  }
+
+  const gzipResult = await runCommand(sevenZip, ['a', '-tgzip', archivePath, tarPath], {
+    cwd: tempDir,
+  });
+  fs.rmSync(tarPath, { force: true });
+  if (!gzipResult.ok) {
+    const msg = gzipResult.error ? gzipResult.error.message : gzipResult.stderr?.trim();
+    log(`  ❌  7zip gzip failed: ${msg || 'unknown error'}`);
+    return false;
+  }
+
+  return true;
+}
+
+async function compressArchive(tempDir, venvName, archivePath) {
+  fs.rmSync(archivePath, { force: true });
+  if (await compressWithTar(tempDir, venvName, archivePath)) {
+    return true;
+  }
+  log('  🔁 Falling back to 7zip for tar.gz');
+  return compressWith7zip(tempDir, venvName, archivePath);
 }
 
 /**
@@ -424,8 +567,8 @@ async function compressVenvAsync(venvName, platform) {
   const tempVenvPath = path.join(tempDir, venvName);
   fs.mkdirSync(tempDir, { recursive: true });
 
-  // Copy venv to temp location
-  execSync(`cp -R "${venvPath}" "${tempVenvPath}"`, { stdio: 'pipe' });
+  // Copy venv to temp location (cross-platform)
+  copyDirectory(venvPath, tempVenvPath);
 
   // Fix Python symlinks to use bundled Python (in the temp copy)
   fixVenvPythonSymlinks(tempVenvPath, platform);
@@ -438,44 +581,46 @@ async function compressVenvAsync(venvName, platform) {
   // Use tar with gzip compression - async version for parallelism
   // Compress from the temp directory (which has fixed symlinks)
   return new Promise(resolve => {
-    const { spawn } = require('child_process');
-    const tarProcess = spawn('tar', ['-czf', archivePath, '-C', tempDir, venvName]);
+    compressArchive(tempDir, venvName, archivePath)
+      .then(ok => {
+        // Clean up temp copy
+        try {
+          fs.rmSync(tempVenvPath, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
 
-    tarProcess.on('close', code => {
-      // Clean up temp copy
-      try {
-        fs.rmSync(tempVenvPath, { recursive: true, force: true });
-      } catch (e) {
-        // Ignore cleanup errors
-      }
+        if (!ok || !fs.existsSync(archivePath)) {
+          log(`❌ Failed to compress ${venvName}`);
+          resolve(null);
+          return;
+        }
 
-      if (code !== 0) {
-        log(`❌ Failed to compress ${venvName}`);
+        const stats = fs.statSync(archivePath);
+        if (stats.size < MIN_ARCHIVE_BYTES) {
+          log(`❌ ${venvName} bundle too small (${stats.size} bytes)`);
+          resolve(null);
+          return;
+        }
+
+        const sizeMB = (stats.size / 1024 / 1024).toFixed(1);
+        const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+
+        // Save cache hash for future runs
+        saveCacheHash(venvPath, archivePath, platform);
+
+        log(`✅ ${venvName}: ${sizeMB} MB (${elapsed}s)`);
+        resolve({ name: venvName, path: archivePath, size: stats.size });
+      })
+      .catch(err => {
+        try {
+          fs.rmSync(tempVenvPath, { recursive: true, force: true });
+        } catch {
+          // Ignore cleanup errors
+        }
+        log(`❌ Failed to compress ${venvName}: ${err.message}`);
         resolve(null);
-        return;
-      }
-
-      const stats = fs.statSync(archivePath);
-      const sizeMB = (stats.size / 1024 / 1024).toFixed(1);
-      const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-
-      // Save cache hash for future runs
-      saveCacheHash(venvPath, archivePath, platform);
-
-      log(`✅ ${venvName}: ${sizeMB} MB (${elapsed}s)`);
-      resolve({ name: venvName, path: archivePath, size: stats.size });
-    });
-
-    tarProcess.on('error', err => {
-      // Clean up temp copy on error too
-      try {
-        fs.rmSync(tempVenvPath, { recursive: true, force: true });
-      } catch (e) {
-        // Ignore cleanup errors
-      }
-      log(`❌ Failed to compress ${venvName}: ${err.message}`);
-      resolve(null);
-    });
+      });
   });
 }
 

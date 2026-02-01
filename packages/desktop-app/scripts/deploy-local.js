@@ -232,6 +232,8 @@ function runFullBuildFlow() {
     [
       'exec',
       'electron-builder',
+      '--config',
+      'electron-builder.config.cjs',
       '--mac',
       'zip',
       `--config.extraMetadata.version=${buildVersion}`,

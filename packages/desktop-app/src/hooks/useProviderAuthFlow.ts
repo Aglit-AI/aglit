@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
 
 import { typedApi } from '@/api/desktop-api';
 import { useStandaloneTerminalStream } from '@/components/terminal/useStandaloneTerminalStream';
+import { useToastStore } from '@/hooks/useToast';
 import { fetchProviderSetupStatus } from '@/utils/setupChecks';
 import { providerAuthDebugLog } from '@/utils/debugFlags';
 import {
@@ -35,26 +36,37 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     error: null,
     terminalSessionId: null,
   });
-  const isWindows = useMemo(() => {
-    if (typeof navigator === 'undefined') {
-      return false;
-    }
-    const platform = navigator.platform?.toLowerCase() ?? '';
-    const userAgent = navigator.userAgent?.toLowerCase() ?? '';
-    return platform.includes('win') || userAgent.includes('windows');
-  }, []);
-  const lineBreak = isWindows ? '\r\n' : '\n';
+  const lineBreak = '\r';
   const timeoutsRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const authSequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authSequenceDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const authSequenceSentRef = useRef(false);
   const authCallbackFiredRef = useRef(false);
   const reloginAwaitingLogoutRef = useRef(false);
   const authStartedAtRef = useRef<number | null>(null);
+  const firstOutputAtRef = useRef<number | null>(null);
   const sawOauthPromptRef = useRef(false);
+  const authDialogConfirmedRef = useRef(false);
+  const skipAuthSequenceRef = useRef(false);
+  const launchToastShownRef = useRef(false);
+  const { addToast } = useToastStore();
+
+  const clearAuthSequenceTimer = useCallback(() => {
+    if (authSequenceTimerRef.current) {
+      clearTimeout(authSequenceTimerRef.current);
+      authSequenceTimerRef.current = null;
+    }
+    if (authSequenceDelayTimerRef.current) {
+      clearTimeout(authSequenceDelayTimerRef.current);
+      authSequenceDelayTimerRef.current = null;
+    }
+  }, []);
 
   const clearTimeouts = useCallback(() => {
     timeoutsRef.current.forEach(timerId => clearTimeout(timerId));
     timeoutsRef.current = [];
-  }, []);
+    clearAuthSequenceTimer();
+  }, [clearAuthSequenceTimer]);
 
   const reset = useCallback(() => {
     clearTimeouts();
@@ -62,7 +74,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     authCallbackFiredRef.current = false;
     reloginAwaitingLogoutRef.current = false;
     authStartedAtRef.current = null;
+    firstOutputAtRef.current = null;
     sawOauthPromptRef.current = false;
+    authDialogConfirmedRef.current = false;
+    skipAuthSequenceRef.current = false;
+    launchToastShownRef.current = false;
     setAuthState({
       provider: null,
       mode: 'login',
@@ -81,6 +97,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (!terminalState.lastChunk || terminalState.lastChunkRevision === 0) {
       return;
     }
+    if (!firstOutputAtRef.current) {
+      firstOutputAtRef.current = Date.now();
+    }
     const chunk = terminalState.lastChunk.toLowerCase();
     if (
       chunk.includes('http://') ||
@@ -95,11 +114,42 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         { provider: authState.provider, mode: authState.mode },
       ]);
     }
+
+    if (
+      authState.provider &&
+      (authState.provider === 'gemini' || authState.provider === 'qwen') &&
+      !authDialogConfirmedRef.current
+    ) {
+      const authDialogHints = [
+        'how would you like to authenticate',
+        'get started',
+        'use enter',
+        'use enter to set auth',
+        'login with google',
+        'qwen oauth',
+      ];
+      if (authDialogHints.some(hint => chunk.includes(hint))) {
+        authDialogConfirmedRef.current = true;
+        providerAuthDebugLog(() => [
+          '[ProviderAuth] Auto-confirming auth dialog selection',
+          { provider: authState.provider, mode: authState.mode },
+        ]);
+        setTimeout(() => {
+          if (!enabled) {
+            return;
+          }
+          terminalState.sendInput(lineBreak);
+        }, 300);
+      }
+    }
   }, [
     authState.mode,
     authState.provider,
+    enabled,
+    lineBreak,
     terminalState.lastChunk,
     terminalState.lastChunkRevision,
+    terminalState.sendInput,
   ]);
 
   const launch = useCallback(
@@ -110,6 +160,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       reloginAwaitingLogoutRef.current = mode === 'relogin';
       authStartedAtRef.current = Date.now();
       sawOauthPromptRef.current = false;
+      authDialogConfirmedRef.current = false;
+      skipAuthSequenceRef.current = provider === 'codex';
       setAuthState({
         provider,
         mode,
@@ -150,7 +202,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       try {
         const response = await typedApi.post(
           '/system/setup/providers/{providerId}/login-terminal',
-          {},
+          { mode },
           { params: { providerId: provider } }
         );
 
@@ -171,6 +223,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           mode,
           terminalSessionId: data.windowId ?? data.sessionId ?? '',
         });
+        if (!launchToastShownRef.current) {
+          launchToastShownRef.current = true;
+          const providerLabel = provider.charAt(0).toUpperCase() + provider.slice(1);
+          addToast(`Opening ${providerLabel} login… this can take a few seconds.`, 'info', 6000);
+        }
       } catch (error) {
         setAuthState(prev => ({
           ...prev,
@@ -187,61 +244,129 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     [clearTimeouts, onAuthenticated]
   );
 
+  const sendAuthSequence = useCallback(
+    (reason: 'output' | 'timeout') => {
+      if (!enabled || !authState.provider || !authState.terminalSessionId) {
+        return;
+      }
+      if (authSequenceSentRef.current) {
+        return;
+      }
+      authSequenceSentRef.current = true;
+      clearAuthSequenceTimer();
+
+      if (skipAuthSequenceRef.current) {
+        providerAuthDebugLog('[ProviderAuth] Skipping auth command sequence', {
+          provider: authState.provider,
+          mode: authState.mode,
+          reason,
+        });
+        return;
+      }
+
+      const commands = buildProviderAuthSequence(authState.provider, authState.mode);
+      const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
+      if (
+        reason === 'output' &&
+        slowerProvider &&
+        firstOutputAtRef.current &&
+        !authSequenceDelayTimerRef.current
+      ) {
+        const elapsed = Date.now() - firstOutputAtRef.current;
+        const delayTarget = 2000;
+        if (elapsed < delayTarget) {
+          authSequenceDelayTimerRef.current = setTimeout(() => {
+            authSequenceDelayTimerRef.current = null;
+            sendAuthSequence('output');
+          }, delayTarget - elapsed);
+          return;
+        }
+      }
+
+      const baseDelay = reason === 'output' ? 200 : slowerProvider ? 1200 : 700;
+      const stepDelay = authState.mode === 'relogin' ? 900 : slowerProvider ? 900 : 650;
+
+      commands.forEach((command, index) => {
+        const timer = setTimeout(
+          () => {
+            if (!enabled) {
+              return;
+            }
+            const payload = command ? `${command}${lineBreak}` : lineBreak;
+            providerAuthDebugLog('[ProviderAuth] Sending auth command', {
+              provider: authState.provider,
+              mode: authState.mode,
+              command: command || '<enter>',
+              reason,
+            });
+            terminalState.sendInput(payload);
+          },
+          baseDelay + index * stepDelay
+        );
+        timeoutsRef.current.push(timer);
+      });
+
+      const finalKickDelay = baseDelay + commands.length * stepDelay + 600;
+      const finalKickTimer = setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        providerAuthDebugLog('[ProviderAuth] Sending final auth kick', {
+          provider: authState.provider,
+          mode: authState.mode,
+          reason,
+        });
+        terminalState.sendInput(lineBreak);
+      }, finalKickDelay);
+      timeoutsRef.current.push(finalKickTimer);
+    },
+    [
+      authState.mode,
+      authState.provider,
+      authState.terminalSessionId,
+      clearAuthSequenceTimer,
+      enabled,
+      lineBreak,
+      terminalState.sendInput,
+    ]
+  );
+
   useEffect(() => {
     if (!enabled || !authState.provider || !authState.terminalSessionId) {
+      clearAuthSequenceTimer();
       return;
     }
     if (authSequenceSentRef.current) {
+      clearAuthSequenceTimer();
       return;
     }
 
-    authSequenceSentRef.current = true;
-    const commands = buildProviderAuthSequence(authState.provider, authState.mode);
-    const baseDelay = terminalState.lastChunkRevision > 0 ? 800 : 2000;
-    const stepDelay = authState.mode === 'relogin' ? 1400 : 900;
+    if (terminalState.lastChunkRevision > 0) {
+      sendAuthSequence('output');
+      return;
+    }
 
-    commands.forEach((command, index) => {
-      const timer = setTimeout(
-        () => {
-          if (!enabled) {
-            return;
-          }
-          const payload = command ? `${command}${lineBreak}` : lineBreak;
-          providerAuthDebugLog('[ProviderAuth] Sending auth command', {
-            provider: authState.provider,
-            mode: authState.mode,
-            command: command || '<enter>',
-          });
-          terminalState.sendInput(payload);
-        },
-        baseDelay + index * stepDelay
-      );
-      timeoutsRef.current.push(timer);
-    });
-
-    const finalKickDelay = baseDelay + commands.length * stepDelay + 800;
-    const finalKickTimer = setTimeout(() => {
-      if (!enabled) {
-        return;
-      }
-      providerAuthDebugLog('[ProviderAuth] Sending final auth kick', {
-        provider: authState.provider,
-        mode: authState.mode,
-      });
-      terminalState.sendInput(lineBreak);
-    }, finalKickDelay);
-    timeoutsRef.current.push(finalKickTimer);
+    if (!authSequenceTimerRef.current) {
+      const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
+      const fallbackDelay = slowerProvider ? 6000 : 2500;
+      authSequenceTimerRef.current = setTimeout(() => {
+        authSequenceTimerRef.current = null;
+        sendAuthSequence('timeout');
+      }, fallbackDelay);
+    }
 
     return () => {
-      clearTimeouts();
+      if (!enabled) {
+        clearAuthSequenceTimer();
+      }
     };
   }, [
-    authState.mode,
     authState.provider,
     authState.terminalSessionId,
-    clearTimeouts,
+    clearAuthSequenceTimer,
     enabled,
-    terminalState,
+    sendAuthSequence,
+    terminalState.lastChunkRevision,
   ]);
 
   useEffect(() => {

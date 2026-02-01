@@ -13,6 +13,7 @@ interface AddScriptArgs {
   runAt?: 'document_start' | 'document_idle';
   enabled?: boolean;
   observeDom?: boolean;
+  requiresDebugger?: boolean;
 }
 
 @singleton()
@@ -62,6 +63,9 @@ export class AddScriptTool extends BaseTool {
     if (args.observeDom !== undefined && typeof args.observeDom !== 'boolean') {
       throw new Error('observeDom must be a boolean');
     }
+    if (args.requiresDebugger !== undefined && typeof args.requiresDebugger !== 'boolean') {
+      throw new Error('requiresDebugger must be a boolean');
+    }
   }
 
   async execute(
@@ -77,6 +81,7 @@ export class AddScriptTool extends BaseTool {
         runAt: args.runAt,
         enabled: args.enabled,
         observeDom: args.observeDom,
+        requiresDebugger: args.requiresDebugger,
         createdByAgentId: context?.agentId,
         createdBySessionId: context?.sessionId,
       });

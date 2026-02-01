@@ -803,8 +803,17 @@ export class WindowRecordingService {
         const sourceNameLower = sourceName.toLowerCase();
 
         // Extract app name from source.name (format: "Window Title - App Name")
+        // Only trust this on macOS or when it matches enumerated metadata.
         const appNameMatch = sourceName.match(/\s-\s([^-]+)$/);
-        const appName = appNameMatch ? appNameMatch[1] : sourceName;
+        const parsedAppName = appNameMatch ? appNameMatch[1] : null;
+        const metadataAppName = metadata?.appName;
+        const appName =
+          metadataAppName &&
+          parsedAppName &&
+          parsedAppName.toLowerCase() === metadataAppName.toLowerCase()
+            ? parsedAppName
+            : metadataAppName ||
+              (process.platform === 'darwin' && parsedAppName ? parsedAppName : sourceName);
         const appNameLower = appName.toLowerCase();
 
         // Skip Aglit AI windows
@@ -884,11 +893,22 @@ export class WindowRecordingService {
         const sourceName = source.name || '';
 
         // Extract app name from source.name (format: "Window Title - App Name")
+        // Only trust this on macOS or when it matches enumerated metadata.
         const appNameMatch = sourceName.match(/\s-\s([^-]+)$/);
-        const appName = appNameMatch ? appNameMatch[1] : metadata?.appName || sourceName;
-        const windowTitle = appNameMatch
-          ? sourceName.substring(0, sourceName.lastIndexOf(' - '))
-          : sourceName;
+        const parsedAppName = appNameMatch ? appNameMatch[1] : null;
+        const metadataAppName = metadata?.appName;
+        const useParsedAppName =
+          process.platform === 'darwin' ||
+          (metadataAppName &&
+            parsedAppName &&
+            parsedAppName.toLowerCase() === metadataAppName.toLowerCase());
+        const appName = useParsedAppName
+          ? parsedAppName || metadataAppName || sourceName
+          : metadataAppName || sourceName;
+        const windowTitle =
+          useParsedAppName && appNameMatch
+            ? sourceName.substring(0, sourceName.lastIndexOf(' - '))
+            : sourceName;
         const numericId = parseWindowIdentifier(source.id);
 
         return {

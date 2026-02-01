@@ -57,7 +57,18 @@ function validateMainFile(mainPath) {
   parseSource(source, resolvedPath);
 }
 
-function validateMainFromAsar(asarPath, asarEntryPath = 'dist-electron/desktop-app/electron/main.js') {
+function getAsarEntryCandidates(asarEntryPath) {
+  const trimmed = asarEntryPath.replace(/^[/\\]+/, '');
+  const forward = trimmed.replace(/\\/g, '/');
+  const back = trimmed.replace(/\//g, '\\');
+  const candidates = [asarEntryPath, trimmed, forward, `/${forward}`, back, `\\${back}`];
+  return Array.from(new Set(candidates));
+}
+
+function validateMainFromAsar(
+  asarPath,
+  asarEntryPath = 'dist-electron/desktop-app/electron/main.js'
+) {
   const resolvedAsar = path.resolve(asarPath);
   if (!fs.existsSync(resolvedAsar)) {
     throw new Error(`app.asar not found at ${resolvedAsar}`);
@@ -76,10 +87,19 @@ function validateMainFromAsar(asarPath, asarEntryPath = 'dist-electron/desktop-a
       ((archive, file) => asar.extractFileFromArchive(archive, file)));
 
   if (extractor) {
-    const source = extractor(resolvedAsar, asarEntryPath);
-    assertNonEmpty(source, `asar entry ${asarEntryPath}`);
-    parseSource(source, `${resolvedAsar}:${asarEntryPath}`);
-    return;
+    const candidates = getAsarEntryCandidates(asarEntryPath);
+    let lastError = null;
+    for (const candidate of candidates) {
+      try {
+        const source = extractor(resolvedAsar, candidate);
+        assertNonEmpty(source, `asar entry ${candidate}`);
+        parseSource(source, `${resolvedAsar}:${candidate}`);
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError || new Error(`asar entry ${asarEntryPath} not found`);
   }
 
   if (typeof asar.extractAll === 'function') {
@@ -89,8 +109,21 @@ function validateMainFromAsar(asarPath, asarEntryPath = 'dist-electron/desktop-a
     fs.mkdirSync(tmpDir, { recursive: true });
     try {
       asar.extractAll(resolvedAsar, tmpDir);
-      const filePath = path.join(tmpDir, asarEntryPath);
-      const source = fs.readFileSync(filePath);
+      const candidates = getAsarEntryCandidates(asarEntryPath).map(candidate =>
+        candidate.replace(/^[/\\]+/, '')
+      );
+      let sourcePath = null;
+      for (const candidate of candidates) {
+        const filePath = path.join(tmpDir, candidate);
+        if (fs.existsSync(filePath)) {
+          sourcePath = filePath;
+          break;
+        }
+      }
+      if (!sourcePath) {
+        throw new Error(`asar entry ${asarEntryPath} not found after extraction`);
+      }
+      const source = fs.readFileSync(sourcePath);
       assertNonEmpty(source, `asar entry ${asarEntryPath}`);
       parseSource(source, `${resolvedAsar}:${asarEntryPath}`);
     } finally {

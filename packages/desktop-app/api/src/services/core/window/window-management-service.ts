@@ -2,9 +2,7 @@
  * Window Management Service
  *
  * Provides platform-agnostic window enumeration and management.
- * Currently uses JXA (JavaScript for Automation) implementation on macOS.
- *
- * Future: Could add Windows (PowerShell) and Linux (wmctrl) implementations.
+ * Uses platform-specific implementations for macOS, Windows, and Linux.
  */
 
 import { singleton } from 'tsyringe';
@@ -28,33 +26,107 @@ import type {
   DesktopCaptureTarget,
 } from './window-management-interface';
 import {
-  JxaWindowManagementService,
-  // Import standalone functions for backwards compatibility
-  enumerateWindows as jxaEnumerateWindows,
-  getWindowById as jxaGetWindowById,
-  getWindowIdentity as jxaGetWindowIdentity,
-  listRunningApplications as jxaListRunningApplications,
-  getAppIconBase64 as jxaGetAppIconBase64,
-  preloadAppIcons as jxaPreloadAppIcons,
-  getCachedAppIcon as jxaCachedAppIcon,
-  clearAppIconCache as jxaClearAppIconCache,
-} from './jxa-window-management-service';
+  MacWindowManagementService,
+  clearAppIconCache as macClearAppIconCache,
+  enumerateWindows as macEnumerateWindows,
+  getAppIconBase64 as macGetAppIconBase64,
+  getCachedAppIcon as macCachedAppIcon,
+  getWindowById as macGetWindowById,
+  getWindowIdentity as macGetWindowIdentity,
+  listRunningApplications as macListRunningApplications,
+  preloadAppIcons as macPreloadAppIcons,
+  preloadWindowEnumeration as macPreloadWindowEnumeration,
+} from './mac-window-management-service';
+import {
+  Win32WindowManagementService,
+  clearAppIconCache as win32ClearAppIconCache,
+  enumerateWindows as win32EnumerateWindows,
+  getAppIconBase64 as win32GetAppIconBase64,
+  getCachedAppIcon as win32CachedAppIcon,
+  getWindowById as win32GetWindowById,
+  getWindowIdentity as win32GetWindowIdentity,
+  listRunningApplications as win32ListRunningApplications,
+  preloadAppIcons as win32PreloadAppIcons,
+  preloadWindowEnumeration as win32PreloadWindowEnumeration,
+} from './win32-window-management-service';
+import {
+  LinuxWindowManagementService,
+  clearAppIconCache as linuxClearAppIconCache,
+  enumerateWindows as linuxEnumerateWindows,
+  getAppIconBase64 as linuxGetAppIconBase64,
+  getCachedAppIcon as linuxCachedAppIcon,
+  getWindowById as linuxGetWindowById,
+  getWindowIdentity as linuxGetWindowIdentity,
+  listRunningApplications as linuxListRunningApplications,
+  preloadAppIcons as linuxPreloadAppIcons,
+  preloadWindowEnumeration as linuxPreloadWindowEnumeration,
+} from './linux-window-management-service';
+
+const platformFunctions = (() => {
+  switch (process.platform) {
+    case 'win32':
+      return {
+        enumerateWindows: win32EnumerateWindows,
+        getWindowById: win32GetWindowById,
+        getWindowIdentity: win32GetWindowIdentity,
+        listRunningApplications: win32ListRunningApplications,
+        getAppIconBase64: win32GetAppIconBase64,
+        preloadAppIcons: win32PreloadAppIcons,
+        getCachedAppIcon: win32CachedAppIcon,
+        clearAppIconCache: win32ClearAppIconCache,
+        preloadWindowEnumeration: win32PreloadWindowEnumeration,
+      };
+    case 'linux':
+      return {
+        enumerateWindows: linuxEnumerateWindows,
+        getWindowById: linuxGetWindowById,
+        getWindowIdentity: linuxGetWindowIdentity,
+        listRunningApplications: linuxListRunningApplications,
+        getAppIconBase64: linuxGetAppIconBase64,
+        preloadAppIcons: linuxPreloadAppIcons,
+        getCachedAppIcon: linuxCachedAppIcon,
+        clearAppIconCache: linuxClearAppIconCache,
+        preloadWindowEnumeration: linuxPreloadWindowEnumeration,
+      };
+    default:
+      return {
+        enumerateWindows: macEnumerateWindows,
+        getWindowById: macGetWindowById,
+        getWindowIdentity: macGetWindowIdentity,
+        listRunningApplications: macListRunningApplications,
+        getAppIconBase64: macGetAppIconBase64,
+        preloadAppIcons: macPreloadAppIcons,
+        getCachedAppIcon: macCachedAppIcon,
+        clearAppIconCache: macClearAppIconCache,
+        preloadWindowEnumeration: macPreloadWindowEnumeration,
+      };
+  }
+})();
+
+const createPlatformService = (): IWindowManagementService => {
+  switch (process.platform) {
+    case 'win32':
+      return new Win32WindowManagementService();
+    case 'linux':
+      return new LinuxWindowManagementService();
+    default:
+      return new MacWindowManagementService();
+  }
+};
 /**
  * WindowManagementService - Platform-agnostic window management
  *
  * Delegates to platform-specific implementations:
- * - macOS: JxaWindowManagementService (JXA/CGWindowList)
- * - Windows: (future) PowerShell-based implementation
- * - Linux: (future) wmctrl-based implementation
+ * - macOS: MacWindowManagementService (JXA/CGWindowList)
+ * - Windows: Win32WindowManagementService (PowerShell)
+ * - Linux: LinuxWindowManagementService (wmctrl)
  */
 @singleton()
 export class WindowManagementService implements IWindowManagementService {
   private impl: IWindowManagementService;
 
   constructor() {
-    // Currently only JXA implementation exists
-    // Future: Select implementation based on platform
-    this.impl = new JxaWindowManagementService();
+    this.impl = createPlatformService();
   }
 
   async enumerateWindows(filter?: WindowFilter): Promise<EnumeratedWindow[]> {
@@ -152,14 +224,14 @@ export class WindowManagementService implements IWindowManagementService {
 
 // =============================================================================
 // Standalone function exports for backwards compatibility
-// These delegate to the JXA implementation directly
+// These delegate to the platform implementation directly
 // =============================================================================
 
 /**
  * Enumerate all visible windows, optionally filtered
  */
 export async function enumerateWindows(filter?: WindowFilter): Promise<EnumeratedWindow[]> {
-  return jxaEnumerateWindows(filter);
+  return platformFunctions.enumerateWindows(filter);
 }
 
 /**
@@ -169,7 +241,7 @@ export async function getWindowById(
   windowId: string | number,
   options?: { includeOffScreen?: boolean }
 ): Promise<EnumeratedWindow | null> {
-  return jxaGetWindowById(windowId, options);
+  return platformFunctions.getWindowById(windowId, options);
 }
 
 /**
@@ -179,40 +251,47 @@ export async function getWindowIdentity(
   windowId: string | number,
   options?: { includeOffScreen?: boolean }
 ): Promise<WindowIdentity | null> {
-  return jxaGetWindowIdentity(windowId, options);
+  return platformFunctions.getWindowIdentity(windowId, options);
 }
 
 /**
  * List all running applications with their windows
  */
 export async function listRunningApplications(): Promise<RunningApplicationInfo[]> {
-  return jxaListRunningApplications();
+  return platformFunctions.listRunningApplications();
 }
 
 /**
  * Get base64-encoded app icon for a bundle ID
  */
 export async function getAppIconBase64(appId: string): Promise<string | null> {
-  return jxaGetAppIconBase64(appId);
+  return platformFunctions.getAppIconBase64(appId);
 }
 
 /**
  * Preload app icons for multiple bundle IDs
  */
 export async function preloadAppIcons(bundleIds: string[]): Promise<void> {
-  return jxaPreloadAppIcons(bundleIds);
+  return platformFunctions.preloadAppIcons(bundleIds);
 }
 
 /**
  * Get cached app icon (synchronous, returns undefined if not cached)
  */
 export function getCachedAppIcon(appId: string): string | null | undefined {
-  return jxaCachedAppIcon(appId);
+  return platformFunctions.getCachedAppIcon(appId);
 }
 
 /**
  * Clear the app icon cache
  */
 export function clearAppIconCache(): void {
-  jxaClearAppIconCache();
+  platformFunctions.clearAppIconCache();
+}
+
+/**
+ * Preload window enumeration caches for faster first access.
+ */
+export async function preloadWindowEnumeration(): Promise<void> {
+  await platformFunctions.preloadWindowEnumeration();
 }

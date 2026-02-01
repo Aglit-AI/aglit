@@ -112,6 +112,9 @@ p1_browser:
       enabled:
         type: boolean
         description: "Whether the script is enabled."
+      requiresDebugger:
+        type: boolean
+        description: "Whether this script requires Chrome debugger (CDP) permissions."
       # Tab params
       tabId:
         type: integer
