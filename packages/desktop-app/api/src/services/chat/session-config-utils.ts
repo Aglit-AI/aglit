@@ -2,6 +2,39 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 const sessionConfigWriteQueue = new Map<string, Promise<void>>();
+const RENAME_RETRY_LIMIT = 5;
+const RENAME_RETRY_DELAY_MS = 25;
+const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
+
+const isRetryableRenameError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === 'string' && RETRYABLE_RENAME_ERRORS.has(code);
+};
+
+const delay = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+
+const renameWithRetry = async (tempPath: string, configPath: string): Promise<void> => {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= RENAME_RETRY_LIMIT; attempt += 1) {
+    try {
+      await fs.promises.rename(tempPath, configPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      if (!isRetryableRenameError(error) || attempt === RENAME_RETRY_LIMIT) {
+        break;
+      }
+      await delay(RENAME_RETRY_DELAY_MS * (attempt + 1));
+    }
+  }
+  throw lastError ?? new Error('Failed to replace session config file');
+};
 
 const enqueueSessionConfigWrite = (
   configPath: string,
@@ -54,7 +87,15 @@ export const writeSessionConfigFile = async (
     const payload = JSON.stringify(config, null, 2);
     const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
     await fs.promises.writeFile(tempPath, payload, 'utf-8');
-    await fs.promises.rename(tempPath, configPath);
+    try {
+      await renameWithRetry(tempPath, configPath);
+    } catch (error) {
+      try {
+        await fs.promises.writeFile(configPath, payload, 'utf-8');
+      } finally {
+        fs.promises.unlink(tempPath).catch(() => {});
+      }
+    }
   });
 
 export const repairSessionConfigFileSync = (
@@ -65,5 +106,17 @@ export const repairSessionConfigFileSync = (
   const payload = JSON.stringify(config, null, 2);
   const tempPath = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   fs.writeFileSync(tempPath, payload, 'utf-8');
-  fs.renameSync(tempPath, configPath);
+  try {
+    fs.renameSync(tempPath, configPath);
+  } catch {
+    try {
+      fs.writeFileSync(configPath, payload, 'utf-8');
+    } finally {
+      try {
+        fs.unlinkSync(tempPath);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  }
 };

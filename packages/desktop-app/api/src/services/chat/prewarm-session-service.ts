@@ -673,6 +673,7 @@ export async function createPrewarmSession(options: {
 
     const sessionId = await initSession(agent, storageManager);
     if (!sessionId) {
+      setPrewarmBackoff(agentId, 'prewarm init failed', PREWARM_ERROR_BACKOFF_MS);
       return null;
     }
 
@@ -694,6 +695,7 @@ export async function createPrewarmSession(options: {
       `⚠️ [Prewarm] Failed to create prewarm session for ${agentId}:`,
       error instanceof Error ? error.message : error
     );
+    setPrewarmBackoff(agentId, 'prewarm create failed', PREWARM_ERROR_BACKOFF_MS);
     return null;
   } finally {
     PREWARM_INFLIGHT.delete(inflightKey);

@@ -321,6 +321,9 @@ export async function initializeAgentSession(
 
         // Step 2: Filter in-memory for eligible prewarmed sessions
         let bestCandidate: { id: string; updatedAt: number; config: any } | null = null;
+        let fallbackCandidate: { id: string; updatedAt: number; config: any } | null = null;
+
+        const PREWARM_RECENT_FALLBACK_MS = 2 * 60 * 1000;
 
         for (const result of configResults) {
           if (!result) {
@@ -341,27 +344,6 @@ export async function initializeAgentSession(
             continue;
           }
 
-          // Session must be FULLY prewarmed: finalized and waiting for user message
-          // awaitingUserMessage is set when finalize completes with waitForFollowUp
-          if (!config?.awaitingUserMessage) {
-            debugStats.notAwaiting += 1;
-            continue;
-          }
-
-          if (!activeSessionIds.has(sessionId)) {
-            debugStats.inactiveInvocation += 1;
-            await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
-              hiddenUntilUserMessage: false,
-            });
-            continue;
-          }
-
-          const hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
-          if (!hasWaiter) {
-            debugStats.noWaiter += 1;
-            continue;
-          }
-
           const configProvider = normalizeProvider(config?.providerSettings?.chatProvider);
           const configModel = normalizeModel(config?.providerSettings?.chatModel ?? null);
           if (configProvider !== expectedProvider) {
@@ -372,7 +354,11 @@ export async function initializeAgentSession(
             debugStats.modelMismatch += 1;
             continue;
           }
-          debugStats.eligible += 1;
+          const hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
+          if (!hasWaiter) {
+            debugStats.noWaiter += 1;
+            pendingUserMessageService.ensureWaiter(sessionId, 24 * 60 * 60 * 1000);
+          }
 
           const updatedAt = config?.updatedAt ? Date.parse(config.updatedAt) : NaN;
           const createdAt = config?.createdAt ? Date.parse(config.createdAt) : NaN;
@@ -381,33 +367,56 @@ export async function initializeAgentSession(
             : Number.isFinite(createdAt)
               ? createdAt
               : 0;
+          const isRecent = Number.isFinite(timestamp)
+            ? Date.now() - timestamp <= PREWARM_RECENT_FALLBACK_MS
+            : false;
+          const hasActiveInvocation = activeSessionIds.has(sessionId);
+          if (!hasActiveInvocation && !hasWaiter && !isRecent) {
+            debugStats.inactiveInvocation += 1;
+            await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
+              hiddenUntilUserMessage: false,
+            });
+            continue;
+          }
+
+          debugStats.eligible += 1;
+
+          if (!config?.awaitingUserMessage) {
+            debugStats.notAwaiting += 1;
+            if (!fallbackCandidate || timestamp > fallbackCandidate.updatedAt) {
+              fallbackCandidate = { id: sessionId, updatedAt: timestamp, config };
+            }
+            continue;
+          }
 
           if (!bestCandidate || timestamp > bestCandidate.updatedAt) {
             bestCandidate = { id: sessionId, updatedAt: timestamp, config };
           }
         }
 
-        if (bestCandidate) {
-          resolvedId = bestCandidate.id;
-          resolvedConfig = bestCandidate.config;
+        const selectedCandidate = bestCandidate ?? fallbackCandidate;
+        if (selectedCandidate) {
+          resolvedId = selectedCandidate.id;
+          resolvedConfig = selectedCandidate.config;
         }
-        if (debugPrewarm && !bestCandidate) {
+        if (debugPrewarm && !selectedCandidate) {
           console.log('[Prewarm][Debug] No prewarmed session found', {
             agentId,
             expectedProvider,
             expectedModel,
             ...debugStats,
           });
-        } else if (debugPrewarm && bestCandidate) {
+        } else if (debugPrewarm && selectedCandidate) {
           console.log('[Prewarm][Debug] Selected prewarmed session', {
             agentId,
-            sessionId: bestCandidate.id,
+            sessionId: selectedCandidate.id,
             expectedProvider,
             expectedModel,
+            awaitingUserMessage: selectedCandidate.config?.awaitingUserMessage ?? null,
           });
         }
 
-        if (!bestCandidate) {
+        if (!selectedCandidate) {
           perfLog(
             `[PERF] Session init prewarm miss: scanned=${debugStats.scanned} missingConfig=${debugStats.missingConfig} notHidden=${debugStats.notHidden} claimed=${debugStats.claimed} notAwaiting=${debugStats.notAwaiting} inactiveInvocation=${debugStats.inactiveInvocation} noWaiter=${debugStats.noWaiter} providerMismatch=${debugStats.providerMismatch} modelMismatch=${debugStats.modelMismatch}`
           );

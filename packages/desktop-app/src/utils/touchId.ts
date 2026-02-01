@@ -147,7 +147,11 @@ const ensurePlatformCredential = async (): Promise<ArrayBuffer | null> => {
 
 const requireWindowsHello = async (): Promise<TouchIdResult> => {
   if (!supportsWebAuthn()) {
-    return { success: true, supported: false };
+    return {
+      success: false,
+      supported: false,
+      error: 'Windows Hello is not supported on this device.',
+    };
   }
 
   try {
@@ -156,10 +160,18 @@ const requireWindowsHello = async (): Promise<TouchIdResult> => {
         'function' &&
       (await (window as any).PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
     if (!available) {
-      return { success: true, supported: false };
+      return {
+        success: false,
+        supported: false,
+        error: 'Windows Hello is not available.',
+      };
     }
   } catch {
-    return { success: true, supported: false };
+    return {
+      success: false,
+      supported: false,
+      error: 'Windows Hello is not available.',
+    };
   }
 
   const credentialId = await ensurePlatformCredential();
@@ -207,12 +219,16 @@ export async function requireTouchId(reason: string): Promise<TouchIdResult> {
     if (isWindowsPlatform()) {
       return requireWindowsHello();
     }
-    return { success: true, supported: false };
+    return {
+      success: false,
+      supported: false,
+      error: 'Biometric authentication is not supported on this platform.',
+    };
   }
 
   const api = (window as any)?.electronAPI;
   if (!api?.invoke) {
-    return { success: true, supported: false };
+    return { success: false, supported: false, error: 'Touch ID is not available.' };
   }
 
   try {

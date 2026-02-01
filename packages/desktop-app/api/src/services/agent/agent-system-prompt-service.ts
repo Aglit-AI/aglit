@@ -669,13 +669,13 @@ export function buildSystemPromptWithAssets(
     ? 'Use only Aglit MCP tools first; when you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. The only built-in tool allowed is view_image. Be concise; ask only when blocked.'
     : 'Use ONLY Aglit MCP tools first (never built-in tools except view_image). When you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. Be concise. Ask only when blocked.';
   const toolReasonGuidance = isRootAgent
-    ? 'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. May I proceed?"). Avoid tool IDs like p1_browser; use a human action or tool display name (e.g., "use the browser", "open Chrome").'
+    ? 'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. May I proceed?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").'
     : `CRITICAL: On EVERY tool call, include these framework parameters:
 - x_aglit_ai_tool_reason: Short phrase — specific about WHAT and WHERE.
   ✅ "Searching Google Flights for Tokyo prices" / "Opening Spotify to queue Drake"
   ❌ "Running a command" / "Using browser" / "Searching" (too vague)
 - x_aglit_ai_approval_request: A short, natural spoken question in the format: "I need to <action/tool> to do this. May I proceed?"
-  Avoid tool IDs like p1_browser; use a human action or tool display name (e.g., "use the browser", "open Chrome").
+  NEVER mention tool IDs like p1_browser or p1_*; use a human action or tool display name (e.g., "use the browser", "open Chrome").
   ✅ "I need to run git status to do this. May I proceed?"
   ✅ "I need to open Google Flights to do this. May I proceed?"
   ✅ "I need to search Spotify for that playlist to do this. May I proceed?"

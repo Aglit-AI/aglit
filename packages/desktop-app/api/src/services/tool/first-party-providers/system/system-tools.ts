@@ -3536,6 +3536,10 @@ export class SystemToolsProvider {
     const sessionId =
       (typeof args.sessionId === 'string' && args.sessionId.trim()) ||
       (context?.sessionId ?? '').trim();
+    const resolvedAgentId =
+      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
+        ? context.agentId.trim()
+        : 'root-agent';
 
     if (!sessionId) {
       return {
@@ -3558,58 +3562,56 @@ export class SystemToolsProvider {
       };
     }
 
-    const manualActions = this.normalizeManualActions(args.actions);
     const cutoffSignal = detectCutoff
       ? this.detectRecentSpeechCutoff()
       : { suspected: false, entries: [] };
-    const nowIso = new Date().toISOString();
-    const manualEntry: PendingApprovalEntry = {
-      id: randomUUID(),
-      agentId: context?.agentId || 'root-agent',
-      toolName: 'p1_system',
-      displayName: 'Request clarification',
-      resolvedToolId: 'p1_system',
-      arguments: {
-        ...args,
-        action: 'request_clarification',
-        summary,
-        ...(detectCutoff ? { detect_cutoff: true } : {}),
-        ...(details ? { details } : {}),
-        x_aglit_ai_tool_reason: summary,
-      },
-      sessionId,
-      requestedAt: nowIso,
-      status: 'pending',
-      message: details || summary,
-      pausedType: 'manual',
-      manualActions,
-      windowId: context?.windowId,
-      windowName: context?.toolId,
-    };
 
-    setSessionPendingApproval(sessionId, true);
-    this.toolApprovalService.registerUserInputRequest(manualEntry);
+    const CONTINUOUS_SESSION_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
+    const KEEPALIVE_INTERVAL_MS = 15000;
+    const pendingService = container.resolve(PendingUserMessageService);
+    const waitPromise = pendingService.waitForMessage(sessionId, CONTINUOUS_SESSION_TIMEOUT_MS);
 
-    const pausedAction = toSessionPausedAction(manualEntry);
-    emitEventToSession(sessionId, {
-      type: 'paused_action_created',
-      data: pausedAction,
-    });
     try {
-      await stopRecordingForSessionFromRegistry(sessionId);
-      await this.desktopService.stopRecordingForSession(sessionId);
-    } catch {
-      // Desktop service may not be available
+      if (context?.sessionId) {
+        const sessionPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          resolvedAgentId,
+          'sessions',
+          context.sessionId
+        );
+        await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
+      }
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
     }
 
-    const approvalResult = await this.toolApprovalService.waitForApprovalResolution(
-      manualEntry.id,
-      {
-        pollIntervalMs: 500,
-      }
-    );
+    emitEventToSession(sessionId, {
+      type: 'session_paused',
+      reason: 'awaiting_user_message',
+      message: details || summary,
+      timestamp: new Date().toISOString(),
+    });
 
-    if (approvalResult.status === 'aborted') {
+    const keepAliveTimer = setInterval(() => {
+      emitEventToSession(sessionId, {
+        type: 'session_keepalive',
+        timestamp: new Date().toISOString(),
+      });
+    }, KEEPALIVE_INTERVAL_MS);
+
+    let nextMessage: string | null = null;
+    try {
+      nextMessage = await waitPromise;
+    } finally {
+      clearInterval(keepAliveTimer);
+    }
+
+    const waitResolvedAt = Date.now();
+    const queuedAt = pendingService.takeLastQueuedAt(sessionId);
+    pendingService.markDelivered(sessionId, waitResolvedAt, nextMessage?.length ?? 0);
+
+    if (nextMessage === '' || nextMessage === null) {
       return {
         content: [{ type: 'text', text: 'Clarification request aborted' }],
         isError: true,
@@ -3617,45 +3619,105 @@ export class SystemToolsProvider {
       };
     }
 
-    if (approvalResult.status === 'rejected') {
-      return {
-        content: [
-          {
-            type: 'text',
-            text: approvalResult.entry?.message || 'Clarification request was rejected',
-          },
-        ],
-        isError: true,
-        _meta: { result: { action: 'request_clarification', success: false } },
-      };
+    try {
+      if (context?.sessionId) {
+        const sessionPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          resolvedAgentId,
+          'sessions',
+          context.sessionId
+        );
+        await updateSessionPrewarmState(sessionPath, {
+          awaitingUserMessage: false,
+          hiddenUntilUserMessage: false,
+        });
+      }
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to clear awaiting user state:', error);
     }
 
-    const chosenId =
-      approvalResult.entry?.chosenActionId || approvalResult.entry?.manualActions?.[0]?.id || null;
-    const chosenLabel =
-      approvalResult.entry?.manualActions?.find(action => action.id === chosenId)?.label ||
-      approvalResult.entry?.manualActions?.[0]?.label ||
-      null;
+    emitEventToSession(sessionId, {
+      type: 'follow_up_received',
+      queuedAt: queuedAt ?? undefined,
+      timestamp: new Date().toISOString(),
+    });
+    emitEventToSession(sessionId, {
+      type: 'session_resumed',
+      reason: 'follow_up',
+      sessionId,
+      timestamp: new Date().toISOString(),
+    });
+
+    try {
+      if (context?.sessionId) {
+        const conversationLogPath = path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          resolvedAgentId,
+          'sessions',
+          context.sessionId,
+          'conversation.jsonl'
+        );
+        const pendingMeta = pendingService.takeLastDeliveredMeta(context.sessionId);
+        let displayMessage = pendingMeta?.displayMessage?.trim() ?? '';
+        let hiddenFromConversation = pendingMeta?.hiddenFromConversation ?? false;
+        if (!displayMessage) {
+          const extracted = extractUserMessageForConversation(nextMessage);
+          displayMessage = extracted.content;
+          hiddenFromConversation = hiddenFromConversation || extracted.hiddenFromConversation;
+        }
+        let alreadyLogged = false;
+        if (fs.existsSync(conversationLogPath)) {
+          const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
+          const lines = existingLog.trim().split('\n').filter(Boolean);
+          for (const line of lines.slice(-5)) {
+            try {
+              const entry = JSON.parse(line);
+              if (entry?.role === 'user' && entry?.content === displayMessage) {
+                alreadyLogged = true;
+                break;
+              }
+            } catch {
+              continue;
+            }
+          }
+        }
+        if (!alreadyLogged && displayMessage) {
+          await this.chatHistoryService.logUserMessage(context.sessionId, resolvedAgentId, {
+            content: displayMessage,
+            timestamp: new Date(),
+            metadata: {
+              source: 'queued_user_message',
+              sourceDetail: 'request_clarification',
+              ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
+            },
+          });
+        }
+      }
+    } catch (error) {
+      console.warn('[SystemTools] Failed to log clarification message:', error);
+    }
+
+    clearFinalizedFlag(sessionId);
 
     const successResult = {
       action: 'request_clarification',
       success: true,
-      selectedActionId: chosenId,
-      selectedActionLabel: chosenLabel,
       cutoffSuspected: cutoffSignal.suspected,
       cutoffSnippets: cutoffSignal.entries,
-      message: chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.',
+      message: nextMessage,
     };
 
     return {
       content: [
         {
           type: 'text',
-          text: successResult.message,
+          text: nextMessage,
         },
       ],
       isError: false,
-      _meta: { result: successResult },
+      _meta: { result: successResult, x_aglit_user_msg: nextMessage },
     };
   }
 

@@ -83,6 +83,27 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
 const WAIT_FOR_MESSAGE_ACTION = 'wait_for_message';
+const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
+const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
+  p1_browser: 'use the browser',
+  p1_terminal: 'use the terminal',
+  p1_file: 'work with files',
+  p1_desktop: 'use the desktop',
+  p1_system: 'use system tools',
+  p1_chat: 'use chat tools',
+  p1_avatar: 'use the avatar',
+  p1_memory: 'use memory tools',
+  p1_mcp: 'use MCP tools',
+  p1_custom: 'use a custom tool',
+  p1_tool: 'manage tools',
+  p1_task: 'manage tasks',
+  p1_todo: 'manage todos',
+  p1_profile: 'use profiles',
+  p1_model: 'use model settings',
+  p1_office: 'use office tools',
+  p1_device: 'use device tools',
+  p1_camera: 'use the camera',
+};
 
 const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LOG_LENGTH) => {
   try {
@@ -96,6 +117,122 @@ const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LO
       error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown';
     return `[unserializable: ${message}]`;
   }
+};
+
+const replaceToolIdsInText = (value: string, fallbackLabel?: string): string => {
+  if (!value) {
+    return value;
+  }
+  const fallback = fallbackLabel ? `use ${fallbackLabel}` : 'use a tool';
+  return value.replace(TOOL_ID_APPROVAL_PATTERN, match => {
+    const key = match.toLowerCase();
+    return TOOL_ID_APPROVAL_REPLACEMENTS[key] ?? fallback;
+  });
+};
+
+const sanitizeToolReasonText = (value?: string | null, fallbackLabel?: string): string | null => {
+  if (!value || typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = replaceToolIdsInText(trimmed, fallbackLabel).trim();
+  return normalized.length > 0 ? normalized : null;
+};
+
+const ensureApprovalQuestion = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return 'May I proceed?';
+  }
+  if (/may i proceed\??/i.test(trimmed)) {
+    return trimmed.endsWith('?') ? trimmed : `${trimmed}?`;
+  }
+  if (trimmed.endsWith('?')) {
+    return trimmed;
+  }
+  return `${trimmed}. May I proceed?`;
+};
+
+const buildFriendlyToolAction = (
+  toolName: string,
+  toolArgs: Record<string, any>,
+  displayName?: string
+): string => {
+  const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
+  const normalized = (toolName ?? '').toLowerCase();
+
+  if (normalized.startsWith('p1_browser')) {
+    if (action === 'navigate') return 'open a web page';
+    if (action === 'execute_javascript') return 'read the page';
+    return action ? `use the browser (${action.replace(/_/g, ' ')})` : 'use the browser';
+  }
+  if (normalized.startsWith('p1_desktop')) {
+    return 'use the desktop';
+  }
+  if (normalized.startsWith('p1_terminal')) {
+    const rawCommand = typeof toolArgs.command === 'string' ? toolArgs.command.trim() : '';
+    const rawText = typeof toolArgs.text === 'string' ? toolArgs.text.trim() : '';
+    const command = rawCommand || rawText;
+    if (command) {
+      const firstLine = command.split('\n')[0]?.trim();
+      const clipped =
+        firstLine && firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine;
+      if (clipped) {
+        return `run ${clipped}`;
+      }
+    }
+    if (action === 'open') return 'open a terminal';
+    if (action === 'type') return 'run a terminal command';
+    return 'use the terminal';
+  }
+  if (normalized.startsWith('p1_file')) {
+    if (action === 'view' || action === 'read') return 'read a file';
+    if (action === 'write' || action === 'update' || action === 'append') {
+      return 'save a file';
+    }
+    if (action === 'delete') return 'delete a file';
+    return 'work with files';
+  }
+  if (normalized.startsWith('p1_avatar')) {
+    if (action === 'speak') return 'speak';
+    if (action === 'emotion') return 'show an emotion';
+    if (action === 'animation') return 'animate the avatar';
+    return 'update the avatar';
+  }
+  if (normalized.startsWith('p1_system')) {
+    if (action === 'respond_to_user') return 'wrap up';
+    if (action === 'request_user_input') return 'ask for input';
+    return 'use system tools';
+  }
+  if (normalized.startsWith('mcp_')) {
+    return 'use an external tool';
+  }
+  if (displayName && displayName.trim().length > 0) {
+    return `use ${displayName.trim()}`;
+  }
+  return 'use a tool';
+};
+
+const buildApprovalRequest = (params: {
+  provided?: string | null;
+  toolName: string;
+  toolArgs: Record<string, any>;
+  displayName?: string;
+  toolReason?: string | null;
+}): string => {
+  const fallbackLabel = params.displayName?.trim() || undefined;
+  const provided = sanitizeToolReasonText(params.provided, fallbackLabel);
+  if (provided) {
+    return ensureApprovalQuestion(provided);
+  }
+  const action = buildFriendlyToolAction(params.toolName, params.toolArgs, fallbackLabel);
+  const detail = sanitizeToolReasonText(params.toolReason, fallbackLabel);
+  const detailSuffix =
+    detail && detail.toLowerCase() !== action.toLowerCase() ? ` (${detail})` : '';
+  return `I need to ${action}${detailSuffix} to do this. May I proceed?`;
 };
 
 // Terminal stream context helpers (moved from stream-snapshot-service)
@@ -2615,7 +2752,7 @@ export class AgentManagementService {
         return;
       }
 
-      normalizedToolReason = this.extractToolReason(args);
+      normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
 
       // Extract chat title parameter (framework-level, stripped before tool execution)
       if (typeof args.x_aglit_ai_set_chat_title === 'string') {
@@ -2929,6 +3066,30 @@ export class AgentManagementService {
             // Fall back to the gateway display name if resolution fails.
           }
         }
+        const providedApprovalRequest =
+          (typeof args.x_aglit_ai_approval_request === 'string'
+            ? args.x_aglit_ai_approval_request.trim() || null
+            : null) ??
+          (typeof args.x_aglit_approval_request === 'string'
+            ? args.x_aglit_approval_request.trim() || null
+            : null);
+        if (!providedApprovalRequest) {
+          verboseLog(
+            '[AgentManagementService] Missing x_aglit_ai_approval_request; using fallback',
+            {
+              toolName,
+              sessionId: requestSessionId,
+            }
+          );
+        }
+        const approvalRequest = buildApprovalRequest({
+          provided: providedApprovalRequest,
+          toolName: resolvedToolId,
+          toolArgs: args,
+          displayName: toolDisplayName,
+          toolReason: normalizedToolReason,
+        });
+        args.x_aglit_ai_approval_request = approvalRequest;
         const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
           agentId,
           sessionId: requestSessionId,
@@ -2965,13 +3126,7 @@ export class AgentManagementService {
           requestedAt: new Date().toISOString(),
           status: 'pending',
           message: normalizedToolReason ?? undefined,
-          approvalRequest:
-            (typeof args.x_aglit_ai_approval_request === 'string'
-              ? args.x_aglit_ai_approval_request.trim() || undefined
-              : undefined) ??
-            (typeof args.x_aglit_approval_request === 'string'
-              ? args.x_aglit_approval_request.trim() || undefined
-              : undefined),
+          approvalRequest,
           ...streamIdentityHints,
         };
 

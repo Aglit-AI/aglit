@@ -137,7 +137,7 @@ const BORDER_DRAWING_TOOLS = new Set([
   'p1_browser_type',
   'p1_browser_navigate',
 ]);
-const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 1000;
+const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 30000;
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
 const normalizeProviderSettings = (settings?: ProviderModelSettings | null) => ({
   chatProvider: settings?.chatProvider ?? null,
