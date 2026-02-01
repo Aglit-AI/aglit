@@ -1399,6 +1399,13 @@ export class LiveStreamControllerService implements LiveStreamController {
       if (/^\d+$/.test(trimmed)) {
         return [trimmed];
       }
+      const patterns = [/window:(\d+)/i, /display:(\d+)/i, /browser-tab:(\d+)/i];
+      for (const pattern of patterns) {
+        const match = trimmed.match(pattern);
+        if (match?.[1]) {
+          return [match[1]];
+        }
+      }
     }
     return [];
   }

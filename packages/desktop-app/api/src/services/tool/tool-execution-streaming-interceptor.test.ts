@@ -1,0 +1,150 @@
+/// <reference types="jest" />
+import { container } from 'tsyringe';
+
+jest.mock('../core/desktop-automation-service', () => {
+  class DesktopService {
+    getCaptureTarget = jest.fn();
+    captureAppFrame = jest.fn();
+    captureDesktopFrame = jest.fn();
+    ensureDesktopStreamStarted = jest.fn();
+  }
+  return { DesktopService };
+});
+
+jest.mock('../core/window', () => {
+  class WindowManagementService {
+    resolveWindow = jest.fn();
+  }
+  return { WindowManagementService };
+});
+
+jest.mock('../live-stream/live-stream-controller-service', () => {
+  class LiveStreamControllerService {
+    getStreamState = jest.fn();
+  }
+  return { LiveStreamControllerService };
+});
+
+jest.mock('../agent/agent-management-service', () => {
+  class AgentManagementService {
+    getAgent = jest.fn();
+  }
+  return { AgentManagementService };
+});
+
+jest.mock('../profile/desktop-app-profile-service', () => {
+  class DesktopAppProfileService {
+    getAllowedAppIds = jest.fn();
+  }
+  return { DesktopAppProfileService };
+});
+
+jest.mock('../core/browser/browser-automation-service', () => {
+  class BrowserService {
+    isExtensionSession = jest.fn();
+    getExtensionStreamId = jest.fn((windowId: string) => `browser-tab:${windowId}`);
+    getExtensionAppId = jest.fn(() => 'com.google.Chrome');
+    captureExtensionLiveFrameNow = jest.fn().mockResolvedValue(undefined);
+  }
+  return { BrowserService };
+});
+
+import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-interceptor';
+import { DesktopService } from '../core/desktop-automation-service';
+import { WindowManagementService } from '../core/window';
+import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
+import { AgentManagementService } from '../agent/agent-management-service';
+import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
+import { BrowserService } from '../core/browser/browser-automation-service';
+
+describe('ToolExecutionStreamingInterceptor', () => {
+  let interceptor: ToolExecutionStreamingInterceptor;
+  let desktopService: DesktopService;
+  let windowManager: WindowManagementService;
+  let liveStreamController: LiveStreamControllerService;
+  let agentManagementService: AgentManagementService;
+  let desktopAppProfileService: DesktopAppProfileService;
+  let browserService: BrowserService;
+
+  beforeEach(() => {
+    container.clearInstances();
+    desktopService = {
+      getCaptureTarget: jest.fn(),
+      captureAppFrame: jest.fn(),
+      captureDesktopFrame: jest.fn(),
+      ensureDesktopStreamStarted: jest.fn(),
+    } as unknown as DesktopService;
+    windowManager = { resolveWindow: jest.fn() } as unknown as WindowManagementService;
+    liveStreamController = { getStreamState: jest.fn() } as unknown as LiveStreamControllerService;
+    agentManagementService = { getAgent: jest.fn() } as unknown as AgentManagementService;
+    desktopAppProfileService = {
+      getAllowedAppIds: jest.fn(),
+    } as unknown as DesktopAppProfileService;
+    browserService = {
+      isExtensionSession: jest.fn(),
+      getExtensionStreamId: jest.fn((windowId: string) => `browser-tab:${windowId}`),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
+      captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
+    } as unknown as BrowserService;
+
+    container.registerInstance(DesktopService, desktopService);
+    container.registerInstance(WindowManagementService, windowManager);
+    container.registerInstance(LiveStreamControllerService, liveStreamController);
+    container.registerInstance(AgentManagementService, agentManagementService);
+    container.registerInstance(DesktopAppProfileService, desktopAppProfileService);
+    container.registerInstance(BrowserService, browserService);
+
+    (agentManagementService.getAgent as jest.Mock).mockResolvedValue({
+      securityConfig: { desktopAppProfileId: 'profile-1' },
+    });
+    (desktopAppProfileService.getAllowedAppIds as jest.Mock).mockResolvedValue(['*']);
+
+    interceptor = new ToolExecutionStreamingInterceptor();
+  });
+
+  it('uses streamId for browser-tab live frames', async () => {
+    (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
+    (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
+      'browser-tab:123': {
+        frames: [{ type: 'visual', path: 'asset://frame.png', timestamp: 123 }],
+      },
+    });
+
+    const result = await interceptor.onToolExecutionComplete(
+      'p1_browser_click',
+      {
+        content: [],
+        isError: false,
+        _meta: {
+          streamId: 'browser-tab:123',
+          appId: 'com.google.Chrome',
+          windowId: '123',
+        },
+      },
+      { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-1' }
+    );
+
+    const meta = (result as any)._meta ?? {};
+    expect(meta.afterFrame?.streamId).toBe('browser-tab:123');
+    expect(meta.afterFrame?.path).toBe('asset://frame.png');
+    expect(desktopService.ensureDesktopStreamStarted).not.toHaveBeenCalled();
+    expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
+  });
+
+  it('forces a before capture for extension browser tools', async () => {
+    (browserService.isExtensionSession as jest.Mock).mockReturnValue(true);
+    (liveStreamController.getStreamState as jest.Mock).mockReturnValue({
+      'browser-tab:123': {
+        frames: [{ type: 'visual', path: 'asset://before.png', timestamp: 111 }],
+      },
+    });
+
+    await interceptor.onBeforeToolExecution(
+      'p1_browser_click',
+      { windowId: '123' },
+      { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-1' }
+    );
+
+    expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
+  });
+});

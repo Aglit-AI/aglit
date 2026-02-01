@@ -1088,10 +1088,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     effectivelySpeaking && spokenDialogHold ? spokenDialogHold : resolvedDialogText;
   const dialogSourceKind = effectivelySpeaking && spokenDialogHold ? 'spoken' : resolvedDialogKind;
   const displayDialogText = stripAllTTSFormatting(dialogSourceText, userInfoForSubstitution);
-  const shouldShowFillerText =
-    effectiveIsLoading &&
-    !displayDialogText &&
-    conversation?.sessionContext?.hiddenUntilUserMessage !== true;
+  const shouldShowFillerText = !displayDialogText;
   const fillerText = shouldShowFillerText
     ? stripAllTTSFormatting(
         getAgentFillerPhrase(fillerPhrases) ?? 'Give me a second...',

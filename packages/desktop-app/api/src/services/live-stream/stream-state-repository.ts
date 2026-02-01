@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 
-import type { LiveStream, LiveStreamType, ToolAnnotation } from '@aglit-ai/types';
+import type { LiveStream, LiveStreamType, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { getStreamTypeFromAppId } from '@aglit-ai/types';
 import { APP_SCHEME } from '../../config/app-scheme';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -134,22 +134,39 @@ export class StreamStateRepository {
         continue;
       }
 
-      const appId = (entry as Record<string, unknown>).appId as string | undefined;
+      const entryRecord = entry as Record<string, unknown>;
+      const streamType = this.resolveStreamType(entryRecord, streamId);
       const hasFrames = Array.isArray(entry.frames) && entry.frames.length > 0;
+      const existingFrames = Array.isArray(entry.frames) ? entry.frames : [];
 
-      // For visual streams without frames, try to find frame files on disk
+      // For visual streams with few/no frames, try to recover frame files from disk.
+      // This helps when state.json only captured the latest frame but full history exists on disk.
       // Visual streams are desktop or any app (including browsers with bundle IDs like com.google.Chrome)
-      const isTerminalOrFile = appId === 'terminal' || appId === 'file';
-      if (!hasFrames && !isTerminalOrFile && appId) {
-        const lastFramePath = this.findLastFramePath(agent, session, streamId, appId);
-        if (lastFramePath) {
-          augmentedState[streamId] = {
-            ...entry,
-            frames: [
-              { type: 'visual', path: lastFramePath, timestamp: entry.updatedAt || Date.now() },
-            ],
-          };
-          continue;
+      const isVisual = streamType === 'browser' || streamType === 'desktop' || streamType === 'app';
+      if (isVisual) {
+        const shouldHydrateFromDisk = !hasFrames || existingFrames.length <= 1;
+        if (shouldHydrateFromDisk) {
+          const diskFrames = this.collectVisualFramesFromDisk(agent, session, streamId, streamType);
+          if (diskFrames.length > existingFrames.length) {
+            augmentedState[streamId] = {
+              ...entry,
+              frames: diskFrames,
+            };
+            continue;
+          }
+        }
+
+        if (!hasFrames) {
+          const lastFramePath = this.findLastFramePath(agent, session, streamId, streamType);
+          if (lastFramePath) {
+            augmentedState[streamId] = {
+              ...entry,
+              frames: [
+                { type: 'visual', path: lastFramePath, timestamp: entry.updatedAt || Date.now() },
+              ],
+            };
+            continue;
+          }
         }
       }
 
@@ -157,6 +174,54 @@ export class StreamStateRepository {
     }
 
     return augmentedState;
+  }
+
+  private resolveStreamType(
+    entry: Record<string, unknown>,
+    streamId?: string
+  ): LiveStreamType | undefined {
+    const typeCandidate =
+      typeof entry.streamType === 'string'
+        ? entry.streamType
+        : typeof entry.type === 'string'
+          ? entry.type
+          : undefined;
+    if (typeCandidate && ALLOWED_STREAM_TYPES.has(typeCandidate as LiveStreamType)) {
+      return typeCandidate as LiveStreamType;
+    }
+    if (streamId && streamId.startsWith('browser-tab:')) {
+      return 'browser';
+    }
+    if (typeof entry.appId === 'string') {
+      return getStreamTypeFromAppId(entry.appId);
+    }
+    return undefined;
+  }
+
+  private resolveIncomingStreamType(
+    streamId: string,
+    update: LiveStream
+  ): LiveStreamType | undefined {
+    if (streamId.startsWith('browser-tab:')) {
+      return 'browser';
+    }
+    if (update.appId) {
+      return getStreamTypeFromAppId(update.appId);
+    }
+    return undefined;
+  }
+
+  private extractResourceId(streamId: string): string | null {
+    if (!streamId) {
+      return null;
+    }
+    const match = streamId.match(/window:(\d+)/i);
+    if (match?.[1]) {
+      return match[1];
+    }
+    const segments = streamId.split(':');
+    const last = segments[segments.length - 1];
+    return last || null;
   }
 
   /**
@@ -167,13 +232,13 @@ export class StreamStateRepository {
     agent: string,
     session: string,
     streamId: string,
-    appId: string
+    streamType: LiveStreamType | undefined
   ): string | null {
     try {
       let framesDir: string;
       let uriBase: string;
 
-      if (appId === 'browser') {
+      if (streamType === 'browser') {
         const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
         framesDir = this.storageManager.getFullFilePath(
           [
@@ -192,29 +257,48 @@ export class StreamStateRepository {
         uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/browsers/${encodeURIComponent(
           sanitizedStreamId
         )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
-      } else if (appId === 'desktop' || appId === 'app') {
-        // Desktop/app: {session}/{appId}/{resourceId}/live-stream/{appId}/{fullStreamId}/
+      } else if (streamType === 'desktop' || streamType === 'app') {
+        // Desktop/app: {session}/{streamType}/{resourceId}/live-stream/{streamType}/{fullStreamId}/
         // State keys may be just numeric windowIds (e.g., "5479"), but storage uses full stream IDs (e.g., "app:5479")
-        const resourceId = streamId.split(':').pop();
+        const resourceId = this.extractResourceId(streamId);
         if (!resourceId) return null;
-        // Construct full stream ID if state key is just a numeric windowId
-        const fullStreamId = streamId.includes(':') ? streamId : `${appId}:${streamId}`;
-        const sanitizedStreamId = this.sanitizeFilenameSegment(fullStreamId, 'stream');
-        framesDir = this.storageManager.getFullFilePath(
-          [
-            'agents',
-            agent,
-            'sessions',
-            session,
-            appId,
-            resourceId,
-            'live-stream',
-            appId,
-            sanitizedStreamId,
-          ],
-          { ensureDirectory: false }
-        );
-        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${appId}/${resourceId}/live-stream/${appId}/${encodeURIComponent(sanitizedStreamId)}`;
+        const candidates = [streamId];
+        if (!streamId.includes(':')) {
+          candidates.push(`${streamType}:${streamId}`);
+        }
+
+        let resolvedFramesDir: string | null = null;
+        let resolvedUriBase: string | null = null;
+        for (const candidate of candidates) {
+          const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
+          const candidateDir = this.storageManager.getFullFilePath(
+            [
+              'agents',
+              agent,
+              'sessions',
+              session,
+              streamType,
+              resourceId,
+              'live-stream',
+              streamType,
+              sanitizedStreamId,
+            ],
+            { ensureDirectory: false }
+          );
+          if (fs.existsSync(candidateDir)) {
+            resolvedFramesDir = candidateDir;
+            resolvedUriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+              sanitizedStreamId
+            )}`;
+            break;
+          }
+        }
+
+        if (!resolvedFramesDir || !resolvedUriBase) {
+          return null;
+        }
+        framesDir = resolvedFramesDir;
+        uriBase = resolvedUriBase;
       } else {
         // Browser: {session}/live-streams/{streamId}/frames/
         const { baseDir } = this.getStatePaths(agent, session);
@@ -237,6 +321,109 @@ export class StreamStateRepository {
       return `${uriBase}/${lastFile}`;
     } catch {
       return null;
+    }
+  }
+
+  private collectVisualFramesFromDisk(
+    agent: string,
+    session: string,
+    streamId: string,
+    streamType: LiveStreamType | undefined
+  ): VisualFrame[] {
+    try {
+      let framesDir: string | null = null;
+      let uriBase: string | null = null;
+
+      if (streamType === 'browser') {
+        const sanitizedStreamId = this.sanitizeFilenameSegment(streamId, 'stream');
+        framesDir = this.storageManager.getFullFilePath(
+          [
+            'agents',
+            agent,
+            'sessions',
+            session,
+            'browsers',
+            sanitizedStreamId,
+            'live-stream',
+            'browser',
+            sanitizedStreamId,
+          ],
+          { ensureDirectory: false }
+        );
+        uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/browsers/${encodeURIComponent(
+          sanitizedStreamId
+        )}/live-stream/browser/${encodeURIComponent(sanitizedStreamId)}`;
+      } else if (streamType === 'desktop' || streamType === 'app') {
+        const resourceId = this.extractResourceId(streamId);
+        if (!resourceId) {
+          return [];
+        }
+        const candidates = [streamId];
+        if (!streamId.includes(':')) {
+          candidates.push(`${streamType}:${streamId}`);
+        }
+
+        for (const candidate of candidates) {
+          const sanitizedStreamId = this.sanitizeFilenameSegment(candidate, 'stream');
+          const candidateDir = this.storageManager.getFullFilePath(
+            [
+              'agents',
+              agent,
+              'sessions',
+              session,
+              streamType,
+              resourceId,
+              'live-stream',
+              streamType,
+              sanitizedStreamId,
+            ],
+            { ensureDirectory: false }
+          );
+          if (fs.existsSync(candidateDir)) {
+            framesDir = candidateDir;
+            uriBase = `${APP_SCHEME}://session/agents/${agent}/sessions/${session}/${streamType}/${resourceId}/live-stream/${streamType}/${encodeURIComponent(
+              sanitizedStreamId
+            )}`;
+            break;
+          }
+        }
+      }
+
+      if (!framesDir || !uriBase || !fs.existsSync(framesDir)) {
+        return [];
+      }
+
+      const entries = fs.readdirSync(framesDir, { withFileTypes: true });
+      const frames = entries
+        .filter(entry => entry.isFile())
+        .filter(entry => entry.name.startsWith('frame-') || entry.name.startsWith('cache-'))
+        .map(entry => {
+          const match = entry.name.match(/^(?:frame|cache)-(\d+)(?:-|\\.)/);
+          const localPath = path.join(framesDir ?? '', entry.name);
+          let timestamp = match ? Number.parseInt(match[1], 10) : NaN;
+          if (!Number.isFinite(timestamp)) {
+            try {
+              const stats = fs.statSync(localPath);
+              timestamp = stats.mtimeMs;
+            } catch {
+              timestamp = Date.now();
+            }
+          }
+          return {
+            type: 'visual' as const,
+            path: `${uriBase}/${entry.name}`,
+            timestamp,
+          };
+        })
+        .sort((a, b) => a.timestamp - b.timestamp);
+
+      return frames;
+    } catch (error) {
+      console.warn(
+        `⚠️ [StreamStateRepository] Failed to load visual frames for ${agent}/${session}/${streamId}:`,
+        error
+      );
+      return [];
     }
   }
 
@@ -349,15 +536,16 @@ export class StreamStateRepository {
       merged.annotations = safeUpdates.annotations;
     }
 
-    // Frames array: merge by appending new frames (dedupe by timestamp)
+    // Frames array: merge by appending new frames (dedupe by content)
     // All frame types now accumulate for history scrubbing
     if (Array.isArray(safeUpdates.frames) && safeUpdates.frames.length > 0) {
       const currentFrames = Array.isArray(current.frames) ? current.frames : [];
       const newFrames = safeUpdates.frames;
 
-      // Merge by timestamp (avoid duplicates)
-      const existingTimestamps = new Set(currentFrames.map((f: any) => f.timestamp));
-      const uniqueNewFrames = newFrames.filter((f: any) => !existingTimestamps.has(f.timestamp));
+      const existingKeys = new Set(currentFrames.map((frame: any) => this.buildFrameKey(frame)));
+      const uniqueNewFrames = newFrames.filter(
+        (frame: any) => !existingKeys.has(this.buildFrameKey(frame))
+      );
       merged.frames = [...currentFrames, ...uniqueNewFrames];
     }
 
@@ -441,6 +629,24 @@ export class StreamStateRepository {
     cleanIconField('appIcon');
 
     return sanitized;
+  }
+
+  private buildFrameKey(frame: any): string {
+    if (!frame || typeof frame !== 'object') {
+      return String(frame);
+    }
+    const type = typeof frame.type === 'string' ? frame.type : 'unknown';
+    const timestamp = typeof frame.timestamp === 'number' ? frame.timestamp : 'unknown';
+    if (type === 'visual' || type === 'terminal') {
+      const path = typeof frame.path === 'string' ? frame.path : '';
+      return `${type}:${timestamp}:${path}`;
+    }
+    if (type === 'file') {
+      const operation = typeof frame.operation === 'string' ? frame.operation : '';
+      const summary = typeof frame.summary === 'string' ? frame.summary : '';
+      return `${type}:${timestamp}:${operation}:${summary}`;
+    }
+    return `${type}:${timestamp}`;
   }
 
   private hasMeaningfulIdentityValue(value: any, placeholderValues: string[]): boolean {
@@ -582,7 +788,7 @@ export class StreamStateRepository {
       // Read current state from cache (falls back to disk if not cached)
       const state = this.loadState(agent, session);
       const existingEntry = state[streamId];
-      const incomingStreamType = getStreamTypeFromAppId(update.appId);
+      const incomingStreamType = this.resolveIncomingStreamType(streamId, update);
 
       const normalizedStreamId = this.normalizeStreamIdentifier(streamId, incomingStreamType);
       if (!normalizedStreamId) {
@@ -613,7 +819,7 @@ export class StreamStateRepository {
       const existingFinalized =
         existingStatusNormalized === 'ended' || existingStatusNormalized === 'error';
 
-      if (!ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
+      if (!incomingStreamType || !ALLOWED_STREAM_TYPES.has(incomingStreamType)) {
         console.warn(
           `⚠️ [StreamStateRepository] Ignoring unsupported stream type "${incomingStreamType}" for ${agent}/${session}/${streamId}`
         );
@@ -709,10 +915,10 @@ export class StreamStateRepository {
       const incomingFrames = Array.isArray(update.frames) ? update.frames : [];
 
       if (incomingFrames.length > 0) {
-        // All frames accumulate (dedupe by timestamp)
-        const existingTimestamps = new Set(existingFrames.map((f: any) => f.timestamp));
+        // All frames accumulate (dedupe by content)
+        const existingKeys = new Set(existingFrames.map((frame: any) => this.buildFrameKey(frame)));
         const uniqueNewFrames = incomingFrames.filter(
-          (f: any) => !existingTimestamps.has(f.timestamp)
+          (frame: any) => !existingKeys.has(this.buildFrameKey(frame))
         );
         mergedFrames = [...existingFrames, ...uniqueNewFrames];
       } else if (existingFrames.length > 0) {

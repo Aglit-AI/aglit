@@ -499,6 +499,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ensureSessionForVoice,
     syncSessionId,
     updateLocalSessionContext,
+    forceHydrateLiveStreams,
   } = useChatDialogController({ ...props, providerArgs });
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
@@ -2403,6 +2404,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [sessionForReasoningItems?.toolExecutions]);
 
   const exampleChipsVisible = useMemo(() => {
+    // Show example chips when no timeline items OR when only prewarm assistant message exists
+    // (no visible user messages yet - user hasn't interacted)
+    if (timelineItems.length === 0) {
+      return true;
+    }
+    // Check if only assistant messages exist (prewarm greeting) with no user messages
+    const hasUserMessage = timelineItems.some(
+      item => item.type === 'message' && (item.data as any)?.role === 'user'
+    );
+    if (hasUserMessage) {
+      return false;
+    }
+    // If we're explicitly waiting for user input, keep examples visible.
+    if (awaitingUserMessage) {
+      return true;
+    }
     // Hide while session is being hydrated (prevents flicker on reopen)
     if (hydratingSession) {
       return false;
@@ -2415,17 +2432,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (streamingOutput && streamingOutput.length > 0) {
       return false;
     }
-    // Show example chips when no timeline items OR when only prewarm assistant message exists
-    // (no visible user messages yet - user hasn't interacted)
-    if (timelineItems.length === 0) {
-      return true;
-    }
-    // Check if only assistant messages exist (prewarm greeting) with no user messages
-    const hasUserMessage = timelineItems.some(
-      item => item.type === 'message' && (item.data as any)?.role === 'user'
-    );
-    return !hasUserMessage;
-  }, [hydratingSession, loading, streamingOutput, timelineItems]);
+    return true;
+  }, [awaitingUserMessage, hydratingSession, loading, streamingOutput, timelineItems]);
 
   // Note: hasActiveToolExecution was used for filler phrase timing, now handled server-side
 
@@ -3919,7 +3927,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const existingStream = normalizedStreams[existingIndex];
       const existingRecency = resolveStreamEntryRecency(existingStream);
       const candidateRecency = resolveStreamEntryRecency(stream);
-      if (candidateRecency > existingRecency) {
+      const existingFrames = existingStream.frames?.length ?? 0;
+      const candidateFrames = stream.frames?.length ?? 0;
+
+      const preferCandidate =
+        (candidateFrames > existingFrames && candidateFrames > 0) ||
+        (candidateFrames > 0 && existingFrames === 0) ||
+        (candidateFrames === existingFrames && candidateRecency > existingRecency);
+
+      if (preferCandidate) {
         normalizedStreams[existingIndex] = stream;
       }
     });
@@ -4261,7 +4277,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return;
         }
         state.holdActivated = true;
-        state.dragged = true;
         const currentContainer = streamPreviewContainerRef.current;
         if (currentContainer && state.pointerId != null) {
           currentContainer.setPointerCapture(state.pointerId);
@@ -4279,6 +4294,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const container = streamPreviewContainerRef.current;
       if (!container) return;
       const delta = event.clientX - state.startX;
+      if (!state.dragged && Math.abs(delta) > 6) {
+        state.dragged = true;
+      }
+      if (!state.dragged) {
+        return;
+      }
       container.scrollLeft = state.scrollLeft - delta;
     },
     []
@@ -4908,6 +4929,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
   const activeStream = activeStreamId ? liveStreams.find(s => s.streamId === activeStreamId) : null;
+  useEffect(() => {
+    if (!activeStreamId) {
+      return;
+    }
+    const frameCount = activeStream?.frames?.length ?? 0;
+    if (frameCount <= 1 && sessionIdForStreams) {
+      forceHydrateLiveStreams(sessionIdForStreams, agentId ?? null);
+    }
+  }, [
+    activeStream?.frames?.length,
+    activeStreamId,
+    agentId,
+    forceHydrateLiveStreams,
+    sessionIdForStreams,
+  ]);
   const expandedStreamDialog = activeStream ? (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
       <div className="relative w-full max-w-4xl max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">

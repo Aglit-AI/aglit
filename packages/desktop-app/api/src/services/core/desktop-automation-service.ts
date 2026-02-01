@@ -1557,8 +1557,20 @@ export class DesktopService {
       return windowId;
     }
     if (typeof windowId === 'string') {
-      const parsed = Number.parseInt(windowId, 10);
-      return Number.isFinite(parsed) ? parsed : null;
+      const trimmed = windowId.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const direct = Number.parseInt(trimmed, 10);
+      if (Number.isFinite(direct)) {
+        return direct;
+      }
+      const match = trimmed.match(/(\d+)/);
+      if (match?.[1]) {
+        const parsed = Number.parseInt(match[1], 10);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return null;
     }
     return null;
   }

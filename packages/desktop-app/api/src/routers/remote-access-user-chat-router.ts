@@ -1764,109 +1764,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  apiRouter.get(
-    '/chats/:sessionId',
-    userChatSecurity,
-    requireTwoFactorSession,
-    withMetrics('GET /chats/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
-      try {
-        const agentId = req.agentId!;
-        const { sessionId } = req.params ?? {};
-        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
-          return res.status(400).json({
-            success: false,
-            error: 'sessionId parameter is required',
-          });
-        }
-
-        const trimmedSessionId = sessionId.trim();
-        const sessionsService = container.resolve(ChatHistoryService);
-        let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
-
-        if (!conversation) {
-          // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
-          try {
-            const mainServerUrl = getMainServerUrl();
-            const query = new URLSearchParams({
-              agentId,
-              includeMessages: 'true',
-              includeToolExecutions: 'true',
-            });
-            const response = await fetch(
-              `${mainServerUrl}/api/chats/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
-            );
-            if (response.ok) {
-              const payload = (await response.json().catch(() => null)) as {
-                conversation?: any;
-              } | null;
-              if (payload?.conversation) {
-                conversation = payload.conversation as any;
-              }
-            }
-          } catch (fallbackError) {
-            console.warn('⚠️ [UserChat] Fallback fetch for session history failed:', fallbackError);
-          }
-        }
-
-        if (!conversation) {
-          // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
-          const sessionPath = path.join(
-            PathManager.getUserDataPath(),
-            'agents',
-            agentId,
-            'sessions',
-            trimmedSessionId
-          );
-
-          const title = (() => {
-            try {
-              const configPath = path.join(sessionPath, 'session-config.json');
-              if (fs.existsSync(configPath)) {
-                const raw = fs.readFileSync(configPath, 'utf8');
-                const parsed = JSON.parse(raw);
-                if (parsed?.title && typeof parsed.title === 'string') {
-                  return parsed.title;
-                }
-              }
-            } catch {
-              /* ignore title parse */
-            }
-            return `Session ${trimmedSessionId}`;
-          })();
-
-          const now = new Date();
-          conversation = {
-            id: trimmedSessionId,
-            agentId,
-            agentName: agentId,
-            sessionPath: fs.existsSync(sessionPath) ? sessionPath : null,
-            startTime: now,
-            lastActivity: now,
-            messages: [],
-            toolExecutions: [],
-            metadata: {},
-            pausedAction: null,
-            title,
-          } as any;
-        }
-
-        res.json({
-          success: true,
-          conversation,
-        });
-      } catch (error) {
-        console.error('❌ [UserChat] Failed to fetch session history:', error);
-        res.status(500).json({
-          success: false,
-          error:
-            error instanceof Error && error.message
-              ? error.message
-              : 'Failed to retrieve session history',
-        });
-      }
-    })
-  );
-
   // Active chats/sessions stream handler - shared between legacy and new paths
   const handleActiveChatsStream = (req: RemoteAccessRequest, res: Response) => {
     // Agent filter is optional - if not provided, return all active sessions
@@ -2006,6 +1903,109 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     userChatSecurity,
     requireTwoFactorSession,
     handleActiveChatsStream
+  );
+
+  apiRouter.get(
+    '/chats/:sessionId',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('GET /chats/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId!;
+        const { sessionId } = req.params ?? {};
+        if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'sessionId parameter is required',
+          });
+        }
+
+        const trimmedSessionId = sessionId.trim();
+        const sessionsService = container.resolve(ChatHistoryService);
+        let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+
+        if (!conversation) {
+          // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
+          try {
+            const mainServerUrl = getMainServerUrl();
+            const query = new URLSearchParams({
+              agentId,
+              includeMessages: 'true',
+              includeToolExecutions: 'true',
+            });
+            const response = await fetch(
+              `${mainServerUrl}/api/chats/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
+            );
+            if (response.ok) {
+              const payload = (await response.json().catch(() => null)) as {
+                conversation?: any;
+              } | null;
+              if (payload?.conversation) {
+                conversation = payload.conversation as any;
+              }
+            }
+          } catch (fallbackError) {
+            console.warn('⚠️ [UserChat] Fallback fetch for session history failed:', fallbackError);
+          }
+        }
+
+        if (!conversation) {
+          // If the session directory exists (or even if it doesn't), return a minimal stub to avoid 404s
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            agentId,
+            'sessions',
+            trimmedSessionId
+          );
+
+          const title = (() => {
+            try {
+              const configPath = path.join(sessionPath, 'session-config.json');
+              if (fs.existsSync(configPath)) {
+                const raw = fs.readFileSync(configPath, 'utf8');
+                const parsed = JSON.parse(raw);
+                if (parsed?.title && typeof parsed.title === 'string') {
+                  return parsed.title;
+                }
+              }
+            } catch {
+              /* ignore title parse */
+            }
+            return `Session ${trimmedSessionId}`;
+          })();
+
+          const now = new Date();
+          conversation = {
+            id: trimmedSessionId,
+            agentId,
+            agentName: agentId,
+            sessionPath: fs.existsSync(sessionPath) ? sessionPath : null,
+            startTime: now,
+            lastActivity: now,
+            messages: [],
+            toolExecutions: [],
+            metadata: {},
+            pausedAction: null,
+            title,
+          } as any;
+        }
+
+        res.json({
+          success: true,
+          conversation,
+        });
+      } catch (error) {
+        console.error('❌ [UserChat] Failed to fetch session history:', error);
+        res.status(500).json({
+          success: false,
+          error:
+            error instanceof Error && error.message
+              ? error.message
+              : 'Failed to retrieve session history',
+        });
+      }
+    })
   );
 
   // List chats/conversations - must be registered AFTER /chats/active and /chats/:sessionId routes

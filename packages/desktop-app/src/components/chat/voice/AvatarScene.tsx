@@ -107,22 +107,22 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-desk-top',
     type: 'box',
-    position: { x: -0.35, y: 0.65, z: -0.35 },
+    position: { x: -0.47, y: 0.65, z: -0.55 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
-    scale: { x: 0.92, y: 0.04, z: 0.42 },
+    scale: { x: 0.82, y: 0.04, z: 0.34 },
     color: '#F3C6B1',
   },
   {
     id: 'office-desk-leg-left',
     type: 'box',
-    position: { x: -0.7, y: 0.32, z: -0.2 },
+    position: { x: -0.82, y: 0.32, z: -0.4 },
     scale: { x: 0.05, y: 0.64, z: 0.05 },
     color: '#E5B49B',
   },
   {
     id: 'office-desk-leg-right',
     type: 'box',
-    position: { x: -0.05, y: 0.32, z: -0.55 },
+    position: { x: -0.17, y: 0.32, z: -0.72 },
     scale: { x: 0.05, y: 0.64, z: 0.05 },
     color: '#E5B49B',
   },
@@ -130,7 +130,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-monitor-stand-base',
     type: 'box',
-    position: { x: -0.45, y: 0.68, z: -0.5 },
+    position: { x: -0.57, y: 0.68, z: -0.7 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.15, y: 0.02, z: 0.1 },
     color: '#2E2F38',
@@ -138,7 +138,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-monitor-stand-neck',
     type: 'box',
-    position: { x: -0.45, y: 0.74, z: -0.5 },
+    position: { x: -0.57, y: 0.74, z: -0.7 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.03, y: 0.1, z: 0.03 },
     color: '#2E2F38',
@@ -146,7 +146,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-monitor',
     type: 'box',
-    position: { x: -0.45, y: 0.9, z: -0.5 },
+    position: { x: -0.57, y: 0.9, z: -0.7 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.38, y: 0.23, z: 0.025 },
     color: '#2E2F38',
@@ -154,7 +154,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-monitor-screen',
     type: 'box',
-    position: { x: -0.44, y: 0.9, z: -0.485 },
+    position: { x: -0.56, y: 0.9, z: -0.685 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.35, y: 0.2, z: 0.01 },
     color: '#1a1a2e', // Dark screen (off/standby)
@@ -163,7 +163,7 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-keyboard',
     type: 'box',
-    position: { x: -0.28, y: 0.68, z: -0.28 },
+    position: { x: -0.4, y: 0.68, z: -0.48 },
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.32, y: 0.015, z: 0.1 },
     color: '#F7F6F2',
@@ -172,14 +172,14 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
   {
     id: 'office-plant-pot',
     type: 'cylinder',
-    position: { x: -0.75, y: 0.73, z: -0.35 },
+    position: { x: -0.83, y: 0.73, z: -0.55 },
     scale: { x: 0.1, y: 0.15, z: 0.1 },
     color: '#C98474',
   },
   {
     id: 'office-plant-leaves',
     type: 'sphere',
-    position: { x: -0.75, y: 0.88, z: -0.35 },
+    position: { x: -0.83, y: 0.88, z: -0.55 },
     scale: { x: 0.15, y: 0.15, z: 0.15 },
     color: '#8ED1A8',
   },

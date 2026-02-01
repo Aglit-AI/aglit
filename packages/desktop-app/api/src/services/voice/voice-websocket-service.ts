@@ -4656,11 +4656,16 @@ class VoiceWebSocketService {
         // Notify frontend that session is paused waiting for user input.
         // Do not send the prewarm greeting yet; smart summons with a trailing command
         // should not show the prewarmed message.
+        const greetingText =
+          prewarmGreeting && session.config.summonedViaWakeWord !== true
+            ? prewarmGreeting
+            : undefined;
         this.sendJson(session.ws, {
           type: 'session_paused',
           reason: 'awaiting_user_message',
           message: 'Session is ready and waiting for your message.',
           skipIntro: true,
+          ...(greetingText ? { greetingText } : {}),
           timestamp: Date.now(),
         });
 

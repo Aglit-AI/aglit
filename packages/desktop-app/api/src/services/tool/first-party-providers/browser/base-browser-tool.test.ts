@@ -76,6 +76,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
     const browserService = {
       isExtensionSession: jest.fn(() => true),
       getExtensionStreamId: jest.fn((windowId: string) => `browser-tab:${windowId}`),
+      getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
       toSharedPath: jest.fn(),
       triggerBackgroundCapture: jest.fn(),
     } as unknown as BrowserService;
@@ -84,7 +85,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
     const context = { agentId: 'agent-1', sessionId: 'session-1' } as ToolExecutionContext;
 
     try {
-      await tool.execute({ agentId: 'agent-1', windowId: '644907453' }, context);
+      await tool.execute({ agentId: 'agent-1', windowId: 'browser-tab:644907453' }, context);
 
       expect(browserService.triggerBackgroundCapture).toHaveBeenCalledTimes(1);
       expect(browserService.triggerBackgroundCapture).toHaveBeenCalledWith(
@@ -92,7 +93,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
         undefined,
         'TestBrowserTool',
         'agent-1',
-        '644907453'
+        'browser-tab:644907453'
       );
       expect(annotateStreamAction).toHaveBeenCalledTimes(1);
       const payload = annotateStreamAction.mock.calls[0]?.[0] as {
@@ -103,7 +104,7 @@ describe('BaseBrowserTool extension stream metadata', () => {
       expect(browserService.getExtensionStreamId).toHaveBeenCalledWith('644907453');
       expect(payload.streamId).toBe('browser-tab:644907453');
       expect(payload.toolResult._meta?.streamId).toBe('browser-tab:644907453');
-      expect(payload.toolResult._meta?.appId).toBe('browser');
+      expect(payload.toolResult._meta?.appId).toBe('com.google.Chrome');
       expect(payload.toolResult._meta?.windowId).toBe('644907453');
     } finally {
       resolveSpy.mockRestore();

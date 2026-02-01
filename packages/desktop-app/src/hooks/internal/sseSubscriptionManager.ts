@@ -422,6 +422,20 @@ class SSESubscriptionManager {
         ids.push(sessionId);
       } else {
         this.recentlyEndedSessions.delete(sessionId);
+        // Also clean up localStoppedSessions for ended sessions
+        this.localStoppedSessions.delete(sessionId);
+      }
+    }
+    // Limit localStoppedSessions size to prevent unbounded growth
+    const MAX_LOCAL_STOPPED_SESSIONS = 100;
+    if (this.localStoppedSessions.size > MAX_LOCAL_STOPPED_SESSIONS) {
+      const toDelete = this.localStoppedSessions.size - MAX_LOCAL_STOPPED_SESSIONS;
+      const iterator = this.localStoppedSessions.values();
+      for (let i = 0; i < toDelete; i++) {
+        const sessionId = iterator.next().value;
+        if (sessionId) {
+          this.localStoppedSessions.delete(sessionId);
+        }
       }
     }
     return ids;
@@ -1003,18 +1017,10 @@ class SSESubscriptionManager {
    * This is the ONLY way sessions data is updated.
    */
   private updateSessions(snapshots: ActiveSessionSnapshot[]): void {
-    // Debug logging for incoming session snapshots
-    console.log('📊 [SSEManager] updateSessions called with snapshots:', {
-      snapshotCount: snapshots.length,
-      snapshots: snapshots.map(s => ({
-        sessionId: s.sessionId,
-        streamId: s.streamId,
-        status: s.status,
-        agentId: s.agentId,
-        hasPendingApproval: s.hasPendingApproval,
-      })),
-      localStoppedSessions: Array.from(this.localStoppedSessions),
-    });
+    // Debug logging - only log counts to avoid performance overhead with large sets
+    debugLog(
+      `📊 [SSEManager] updateSessions: ${snapshots.length} snapshots, ${this.localStoppedSessions.size} local stopped`
+    );
 
     // Track previous sessions to detect new/removed/changed ones
     const previousSessions = new Map(this.sessions);

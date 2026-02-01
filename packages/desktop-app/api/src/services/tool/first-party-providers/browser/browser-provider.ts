@@ -398,10 +398,14 @@ export class BrowserProvider {
         const activeSessionId = toolArgsWithContext.sessionId ?? context.sessionId;
         if (activeSessionId) {
           const session = this.browserService.getSession(activeSessionId);
-          if (session) {
-            const currentUrl = session.page?.url();
-            this.browserService.triggerBackgroundCapture(activeSessionId, currentUrl, toolName);
-          }
+          const currentUrl = session?.page?.url();
+          this.browserService.triggerBackgroundCapture(
+            activeSessionId,
+            currentUrl,
+            toolName,
+            context.agentId,
+            resolvedBrowserId
+          );
         }
 
         if (conversationKey) {

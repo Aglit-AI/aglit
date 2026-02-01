@@ -300,6 +300,22 @@ export class PathManager {
   }
 
   /**
+   * Get the Gemini CLI config directory used by the app.
+   * We store credentials under userData to avoid sharing ~/.gemini across apps.
+   */
+  static getGeminiConfigDir(): string {
+    const configDir = path.join(this.getUserDataPath(), 'gemini');
+    try {
+      if (!fs.existsSync(configDir)) {
+        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Gemini config dir ${configDir}:`, error);
+    }
+    return configDir;
+  }
+
+  /**
    * Expand tilde (~) to the user's home directory.
    * Works cross-platform (Unix uses ~, Windows uses USERPROFILE).
    * Also normalizes path separators for the current platform.

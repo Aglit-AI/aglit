@@ -676,7 +676,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
 
-      if (appId === 'browser' || this.browserService.isExtensionSession(sessionId, agentId)) {
+      if (this.browserService.isExtensionSession(sessionId, agentId)) {
         return;
       }
 
@@ -828,6 +828,10 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Get appId from result _meta only (not metadata), fall back to window manager lookup
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       const isExtensionSession = this.browserService.isExtensionSession(sessionId, agentId);
+      const normalizedExtensionWindowId =
+        isExtensionSession && windowId?.startsWith('browser-tab:')
+          ? windowId.replace(/^browser-tab:/i, '')
+          : windowId;
 
       // If appId is missing but we have windowId, look it up from window management service
       if (!appId && windowId && !isExtensionSession) {
@@ -848,7 +852,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
 
       if (isExtensionSession) {
-        appId = 'browser';
+        appId = this.browserService.getExtensionAppId();
       }
 
       if (!appId) {
@@ -859,7 +863,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
 
       const streamId = isExtensionSession
-        ? this.browserService.getExtensionStreamId(windowId)
+        ? this.browserService.getExtensionStreamId(normalizedExtensionWindowId ?? windowId)
         : windowId;
 
       console.log(`🔍 [BaseBrowserTool] Derived stream ID for annotation:`, {
@@ -872,10 +876,12 @@ export abstract class BaseBrowserTool extends BaseTool {
         annotatedResult.metadata = {};
       }
       (annotatedResult.metadata as Record<string, unknown>).appId = appId;
-      (annotatedResult.metadata as Record<string, unknown>).windowId = windowId;
+      (annotatedResult.metadata as Record<string, unknown>).windowId =
+        normalizedExtensionWindowId ?? windowId;
       (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
       (annotatedResult._meta as Record<string, unknown>).appId = appId;
-      (annotatedResult._meta as Record<string, unknown>).windowId = windowId;
+      (annotatedResult._meta as Record<string, unknown>).windowId =
+        normalizedExtensionWindowId ?? windowId;
       (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
 
       const streamControllerService = container.resolve(LiveStreamControllerService);

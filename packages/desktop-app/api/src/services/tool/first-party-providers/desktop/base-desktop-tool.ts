@@ -897,6 +897,25 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
    * Format an error result for tool output
    */
   protected formatErrorResult(error: string, details?: any): CallToolResult {
+    let safeDetails = details;
+    if (details && typeof details === 'object') {
+      const appId =
+        typeof (details as { appId?: string }).appId === 'string'
+          ? (details as { appId?: string }).appId!.toLowerCase()
+          : '';
+      const windowId = (details as { windowId?: unknown }).windowId;
+      const isBrowserBundle =
+        appId === 'com.google.chrome' ||
+        appId === 'com.google.chrome.beta' ||
+        appId === 'com.google.chrome.canary' ||
+        appId === 'com.google.chrome.dev';
+      const isTabLikeWindowId =
+        typeof windowId === 'string' && windowId.toLowerCase().includes('browser-tab');
+      if (isBrowserBundle || isTabLikeWindowId) {
+        safeDetails = { ...(details as Record<string, unknown>) };
+        delete (safeDetails as Record<string, unknown>).windowId;
+      }
+    }
     return {
       content: [
         {
@@ -905,7 +924,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         },
       ],
       isError: true,
-      _meta: details ? { error: details } : undefined,
+      _meta: safeDetails ? { error: safeDetails } : undefined,
     };
   }
 

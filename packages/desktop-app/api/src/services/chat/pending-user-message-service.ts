@@ -202,6 +202,13 @@ export class PendingUserMessageService {
     return Boolean(waiters && waiters.size > 0);
   }
 
+  ensureWaiter(sessionId: string, timeoutMs: number): void {
+    if (!sessionId || this.hasWaiter(sessionId)) {
+      return;
+    }
+    void this.waitForMessage(sessionId, timeoutMs).catch(() => null);
+  }
+
   /**
    * Clear the pending message for a session without returning it
    */

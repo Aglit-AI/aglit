@@ -170,6 +170,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
     { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },
     { path: '/chats', name: 'Chats', build: buildChatsRouter },
+    { path: '/api/chats', name: 'Chats (API compatibility)', build: buildChatsRouter },
     { path: '/bug-reports', name: 'Bug Reports', build: buildBugReportRouter },
     { path: '/session-assets', name: 'Session Assets', build: buildSessionAssetsRouter },
     {

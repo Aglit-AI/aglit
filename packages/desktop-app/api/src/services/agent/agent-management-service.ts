@@ -2750,9 +2750,11 @@ export class AgentManagementService {
       const userInitiated = args.__userInitiated === true;
 
       const pauseState = requestSessionId ? getSessionPauseState(requestSessionId) : null;
-      const isPausedByUser =
-        pauseState?.pausedByUser === true &&
-        (pauseState.pauseReason === 'awaiting_user_message' || pauseState.status === 'stopped');
+      // Only block tools when the user explicitly stopped the session (clicked stop button),
+      // NOT when the session is in awaiting_user_message state (agent called respond_to_user).
+      // awaiting_user_message is a normal state where the agent is waiting for user input,
+      // not a user-initiated pause.
+      const isPausedByUser = pauseState?.pausedByUser === true && pauseState.status === 'stopped';
 
       if (isPausedByUser && !userInitiated) {
         sessionAutoApprove = false;

@@ -1477,10 +1477,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isAwaitingUserMessage =
     session.sessionContext?.awaitingUserMessage === true ||
     session.sessionContext?.hiddenUntilUserMessage === true;
-
+  const hasUserMessage = useMemo(
+    () => items.some(item => item.type === 'message' && item.data?.role === 'user'),
+    [items]
+  );
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
-    isSessionActive && !wasSessionManuallyStopped && !isAwaitingUserMessage;
+    isSessionActive &&
+    !wasSessionManuallyStopped &&
+    !isAwaitingUserMessage &&
+    (hasUserMessage || Boolean(streamingText?.trim().length));
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
   const examplePhraseCount = trimmedExamplePhrases.length;

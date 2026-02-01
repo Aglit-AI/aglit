@@ -516,10 +516,33 @@ export function createSystemRouter(
     };
   };
 
-  const determineGeminiLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
-    const evidencePaths: string[] = [];
+  const ensureGeminiSettings = (configDir: string): void => {
+    try {
+      const settingsPath = path.join(configDir, 'settings.json');
+      let settings: Record<string, any> = {};
+      if (fs.existsSync(settingsPath)) {
+        settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      }
+      const selectedType = settings?.security?.auth?.selectedType;
+      if (!selectedType) {
+        settings.security = {
+          ...(settings.security ?? {}),
+          auth: {
+            ...(settings.security?.auth ?? {}),
+            selectedType: 'oauth-personal',
+          },
+        };
+        fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+      }
+    } catch (error) {
+      console.warn('⚠️ [System] Failed to ensure Gemini settings.json auth:', error);
+    }
+  };
 
-    const geminiConfigDir = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
+  const ensureGeminiCredentials = (
+    geminiConfigDir: string
+  ): { hasCredentials: boolean; evidencePaths: string[] } => {
+    const evidencePaths: string[] = [];
     const oauthPath = path.join(geminiConfigDir, 'oauth_creds.json');
 
     if (fs.existsSync(oauthPath)) {
@@ -532,7 +555,9 @@ export function createSystemRouter(
           (parsed as any)?.token ||
           (parsed as any)?.id_token;
         if (tokenLike) {
+          ensureGeminiSettings(geminiConfigDir);
           evidencePaths.push(`oauth_creds.json in ${geminiConfigDir}`);
+          return { hasCredentials: true, evidencePaths };
         }
       } catch (error) {
         console.warn(
@@ -542,8 +567,52 @@ export function createSystemRouter(
       }
     }
 
+    // Legacy fallback: ~/.gemini
+    const legacyDir = path.join(os.homedir(), '.gemini');
+    const legacyOauthPath = path.join(legacyDir, 'oauth_creds.json');
+    if (fs.existsSync(legacyOauthPath)) {
+      try {
+        const raw = fs.readFileSync(legacyOauthPath, 'utf8');
+        const parsed = raw ? JSON.parse(raw) : null;
+        const tokenLike =
+          (parsed as any)?.refresh_token ||
+          (parsed as any)?.access_token ||
+          (parsed as any)?.token ||
+          (parsed as any)?.id_token;
+        if (tokenLike) {
+          fs.mkdirSync(geminiConfigDir, { recursive: true });
+          fs.copyFileSync(legacyOauthPath, oauthPath);
+          const legacyAccounts = path.join(legacyDir, 'google_accounts.json');
+          const nextAccounts = path.join(geminiConfigDir, 'google_accounts.json');
+          if (fs.existsSync(legacyAccounts) && !fs.existsSync(nextAccounts)) {
+            fs.copyFileSync(legacyAccounts, nextAccounts);
+          }
+          const legacySettings = path.join(legacyDir, 'settings.json');
+          const nextSettings = path.join(geminiConfigDir, 'settings.json');
+          if (fs.existsSync(legacySettings) && !fs.existsSync(nextSettings)) {
+            fs.copyFileSync(legacySettings, nextSettings);
+          }
+          ensureGeminiSettings(geminiConfigDir);
+          evidencePaths.push(`oauth_creds.json in ${geminiConfigDir} (migrated)`);
+          return { hasCredentials: true, evidencePaths };
+        }
+      } catch (error) {
+        console.warn('⚠️ [System] Failed to migrate Gemini credentials:', error);
+      }
+    }
+
+    return { hasCredentials: false, evidencePaths };
+  };
+
+  const determineGeminiLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
+    const evidencePaths: string[] = [];
+
+    const geminiConfigDir = PathManager.getGeminiConfigDir();
+    const result = ensureGeminiCredentials(geminiConfigDir);
+    evidencePaths.push(...result.evidencePaths);
+
     return {
-      loggedIn: evidencePaths.length > 0,
+      loggedIn: result.hasCredentials,
       evidencePaths,
     };
   };
@@ -739,28 +808,8 @@ export function createSystemRouter(
     'get'
   >(async (_req, res) => {
     try {
-      const geminiConfigDir = process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
-      const oauthPath = path.join(geminiConfigDir, 'oauth_creds.json');
-      let hasCredentialFile = false;
-
-      if (fs.existsSync(oauthPath)) {
-        try {
-          const raw = fs.readFileSync(oauthPath, 'utf8');
-          const parsed = raw ? JSON.parse(raw) : null;
-          if (parsed && typeof parsed === 'object') {
-            const tokenLike =
-              (parsed as any).refresh_token ||
-              (parsed as any).access_token ||
-              (parsed as any).token ||
-              (parsed as any).id_token;
-            hasCredentialFile = Boolean(tokenLike);
-          }
-        } catch (error) {
-          console.warn('⚠️ [System] Failed to parse Gemini oauth_creds.json:', error);
-        }
-      }
-
-      const exists = hasCredentialFile;
+      const geminiConfigDir = PathManager.getGeminiConfigDir();
+      const exists = ensureGeminiCredentials(geminiConfigDir).hasCredentials;
 
       res.json({
         success: true,
@@ -869,7 +918,7 @@ export function createSystemRouter(
 
   async function ensureGeminiAlternateBufferDisabled() {
     try {
-      const geminiDir = path.join(os.homedir(), '.gemini');
+      const geminiDir = PathManager.getGeminiConfigDir();
       const settingsPath = path.join(geminiDir, 'settings.json');
       await fs.promises.mkdir(geminiDir, { recursive: true });
 
@@ -982,6 +1031,12 @@ export function createSystemRouter(
         lines.push(`NODE_PATH=${quote(nodeExecutable)}`);
         lines.push(`MCP_PATH=${quote(mcpStandalonePath)}`);
         lines.push(`AGENT_ID=${quote(agentId)}`);
+        if (normalizedProvider === 'gemini-code') {
+          const geminiConfigDir = PathManager.getGeminiConfigDir();
+          lines.push(`export GEMINI_CONFIG_DIR=${quote(geminiConfigDir)}`);
+          lines.push(`export GEMINI_HOST_CONFIG_DIR=${quote(geminiConfigDir)}`);
+        }
+
         lines.push('');
 
         const buildCliScript = (

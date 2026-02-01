@@ -34,6 +34,7 @@ import {
 } from './live-stream-props';
 import { useBufferedImageSwap } from './useBufferedImageSwap';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
+import { selectFilteredVisualFrames } from './visualFrameFilter';
 
 const extractNumericId = (
   id: string | null | undefined,
@@ -376,6 +377,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [visualFrames.length, streamId, sessionId, frames, status]);
 
+  useEffect(() => {
+    if (!streamId) return;
+    const payload = {
+      streamId,
+      sessionId,
+      totalFrames: frames?.length ?? 0,
+      visualFrames: visualFrames.length,
+      annotations: annotations?.length ?? 0,
+      status,
+    };
+    console.log(`[VisualLiveStreamWindow] Frame counts ${JSON.stringify(payload)}`);
+  }, [streamId, sessionId, frames?.length, visualFrames.length, annotations?.length, status]);
+
   // Has multiple frames for timeline display
   const hasMultipleFrames = visualFrames.length > 1;
 
@@ -430,24 +444,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Filter frames to only show those with matching actions
   const filteredFrames = useMemo(() => {
-    if (showAllFrames || !annotations?.length) {
-      return visualFrames;
-    }
-
-    const actionFrameIndices = new Set<number>();
-
-    frameToActionMap.forEach((_, closestFrameIndex) => {
-      if (closestFrameIndex > 0) actionFrameIndices.add(closestFrameIndex - 1);
-      actionFrameIndices.add(closestFrameIndex);
-      if (closestFrameIndex < visualFrames.length - 1)
-        actionFrameIndices.add(closestFrameIndex + 1);
-    });
-
-    if (visualFrames.length > 0) {
-      actionFrameIndices.add(visualFrames.length - 1);
-    }
-
-    return visualFrames.filter((_, index) => actionFrameIndices.has(index));
+    return selectFilteredVisualFrames(visualFrames, frameToActionMap, annotations, showAllFrames);
   }, [visualFrames, frameToActionMap, showAllFrames, annotations]);
 
   // Find the starting frame index based on startFrame prop (timestamp in ms)
@@ -566,8 +563,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return resolveSessionAssetSrc([selectedFrame.path]) ?? null;
   }, [selectedFrame]);
 
-  // Sign the URL for remote session requests
-  const { signedUrl: desiredFrameSrc } = useSignedUrl(rawFrameSrc ?? undefined);
+  // Sign the URL for remote session requests (fall back to raw for local sessions)
+  const { signedUrl } = useSignedUrl(rawFrameSrc ?? undefined);
+  const desiredFrameSrc = signedUrl ?? rawFrameSrc ?? undefined;
   const [retryBump, setRetryBump] = useState(0);
   const retryStateRef = useRef<{ src: string; retried: boolean; timeoutId: number | null }>({
     src: '',
@@ -601,14 +599,32 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [appId, rawFrameSrc, selectedFrame?.path, sessionId, status, streamId]);
 
   useEffect(() => {
-    if (rawFrameSrc && !desiredFrameSrc) {
-      console.warn('[VisualLiveStreamWindow] Frame URL not signed', {
+    if (!selectedFrame?.path || !streamId) return;
+    const payload = {
+      streamId,
+      sessionId,
+      selectedPath: selectedFrame.path,
+      rawFrameSrcType: typeof rawFrameSrc,
+      rawFrameSrc,
+      signedUrlType: typeof signedUrl,
+      signedUrl,
+      desiredFrameSrcType: typeof desiredFrameSrc,
+      desiredFrameSrc,
+    };
+    console.log(`[VisualLiveStreamWindow] Frame src resolved ${JSON.stringify(payload)}`);
+  }, [desiredFrameSrc, rawFrameSrc, selectedFrame?.path, sessionId, signedUrl, streamId]);
+
+  useEffect(() => {
+    if (rawFrameSrc && !signedUrl) {
+      const payload = {
         streamId,
         sessionId,
-        rawFrameSrc: rawFrameSrc.slice(0, 120),
-      });
+        rawFrameSrc: rawFrameSrc.slice(0, 200),
+        chatMode: typeof window !== 'undefined' ? (window as any).__CHAT_MODE__ : null,
+      };
+      console.warn(`[VisualLiveStreamWindow] Frame URL not signed ${JSON.stringify(payload)}`);
     }
-  }, [desiredFrameSrc, rawFrameSrc, sessionId, streamId]);
+  }, [rawFrameSrc, sessionId, signedUrl, streamId]);
 
   const retryingFrameSrc = useMemo(() => {
     if (!desiredFrameSrc) {
@@ -622,10 +638,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   }, [desiredFrameSrc, retryBump]);
 
   // Double-buffer <img src> updates to avoid black flashes while the new frame decodes.
-  const { src: frameSrc, value: currentFrame } = useBufferedImageSwap(
-    retryingFrameSrc,
-    selectedFrame
-  );
+  const {
+    src: frameSrc,
+    value: currentFrame,
+    isPending: framePending,
+  } = useBufferedImageSwap(retryingFrameSrc, selectedFrame);
 
   // Get current action for the selected frame
   const currentAction = useMemo(() => {
@@ -667,6 +684,48 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const isRunning = status === 'running';
   const hasContent = frameSrc != null;
   const hasAnnotations = annotations && annotations.length > 0;
+
+  useEffect(() => {
+    if (!streamId) return;
+    const payload = {
+      streamId,
+      sessionId,
+      desiredFrameSrc: desiredFrameSrc?.slice(0, 120) ?? null,
+      frameSrc: frameSrc?.slice(0, 120) ?? null,
+      pending: framePending,
+    };
+    if (desiredFrameSrc && !frameSrc) {
+      console.warn(`[VisualLiveStreamWindow] Frame buffer pending ${JSON.stringify(payload)}`);
+      return;
+    }
+    if (frameSrc) {
+      console.log(`[VisualLiveStreamWindow] Frame buffer ready ${JSON.stringify(payload)}`);
+    }
+  }, [desiredFrameSrc, framePending, frameSrc, sessionId, streamId]);
+
+  useEffect(() => {
+    if (!frameSrc || !streamId) return;
+    const probe = new Image();
+    probe.onload = () => {
+      console.log(
+        `[VisualLiveStreamWindow] Probe image loaded ${JSON.stringify({
+          streamId,
+          sessionId,
+          src: frameSrc.slice(0, 120),
+        })}`
+      );
+    };
+    probe.onerror = () => {
+      console.warn(
+        `[VisualLiveStreamWindow] Probe image failed ${JSON.stringify({
+          streamId,
+          sessionId,
+          src: frameSrc.slice(0, 120),
+        })}`
+      );
+    };
+    probe.src = frameSrc;
+  }, [frameSrc, sessionId, streamId]);
 
   // Measure annotation layout for overlay positioning
   const measureAnnotationLayout = useCallback(() => {
@@ -1284,6 +1343,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 draggable={false}
                 onLoad={e => {
                   handleImageLoad(e);
+                  const target = e.currentTarget as HTMLImageElement;
+                  console.log(
+                    `[VisualLiveStreamWindow] Image loaded ${JSON.stringify({
+                      streamId,
+                      sessionId,
+                      src: frameSrc?.slice(0, 120),
+                      currentSrc: target.currentSrc?.slice(0, 120),
+                      naturalWidth: target.naturalWidth,
+                      naturalHeight: target.naturalHeight,
+                    })}`
+                  );
                 }}
                 onError={e => {
                   const target = e.currentTarget as HTMLImageElement;
@@ -1396,8 +1466,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         )}
       </div>
 
-      {/* Frame timeline (full variant only, with multiple frames, hidden in interact mode) */}
-      {showTimeline && !isInteractive && (
+      {/* Frame timeline (full variant only, with multiple frames) */}
+      {showTimeline && (
         <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
           {/* Frame thumbnails */}
           <div

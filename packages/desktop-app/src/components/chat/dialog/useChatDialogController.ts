@@ -1286,6 +1286,18 @@ const snapshotToLiveStreamEvent = (
 ): LiveStream | null => {
   // Validate required fields
   if (!snapshot.appId || !snapshot.appName) {
+    debugLogToMain(
+      'snapshotToLiveStreamEvent: missing app identity',
+      {
+        sessionId,
+        agentId,
+        streamId: snapshot.streamId,
+        appId: snapshot.appId,
+        appName: snapshot.appName,
+        windowId: snapshot.windowId,
+      },
+      'warn'
+    );
     return null;
   }
 
@@ -1313,6 +1325,19 @@ const snapshotToLiveStreamEvent = (
         status: snapshot.status,
         timestamp: snapshot.timestamp,
       }
+    );
+    debugLogToMain(
+      'snapshotToLiveStreamEvent: missing streamId/windowId',
+      {
+        sessionId,
+        agentId,
+        appId: snapshot.appId,
+        appName: snapshot.appName,
+        windowName: snapshot.windowName,
+        status: snapshot.status,
+        timestamp: snapshot.timestamp,
+      },
+      'warn'
     );
     return null;
   }
@@ -1569,6 +1594,8 @@ type ChatDialogController = {
     sessionId: string,
     patch: Partial<SessionConversation['sessionContext']>
   ) => void;
+  /** Force refresh live stream snapshots for a session */
+  forceHydrateLiveStreams: (sessionId?: string | null, agentId?: string | null) => void;
 };
 
 export function useChatDialogController({
@@ -2675,6 +2702,20 @@ export function useChatDialogController({
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
   const streamHydrationOpenRef = useRef(false);
 
+  const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
+    if (agentConfigOverride) {
+      return agentConfigOverride;
+    }
+    return agentFromStore;
+  }, [agentConfigOverride, agentFromStore]);
+
+  const resolvedAgent = useMemo<ChatAgentSummary | null>(
+    () => toAgentSummary(resolvedApiAgent),
+    [resolvedApiAgent]
+  );
+
+  const fillerPhrases = resolvedApiAgent?.fillerPhrases;
+
   const applySnapshotsToLiveStreamStore = useCallback(
     (
       targetSessionId: string | null | undefined,
@@ -3241,6 +3282,18 @@ export function useChatDialogController({
         hasVisualCandidates: hydrationState?.hasVisualCandidates ?? storeHasVisualCandidates,
       };
 
+      debugLogToMain('hydrateSessionLiveStreams:start', {
+        sessionId: targetSessionId,
+        agentId: targetAgentId,
+        force: forceRefresh,
+        storeEntries: storeEntries.length,
+        storeHasRunningStream,
+        storeHasFrames,
+        storeHasVisualFrames,
+        storeHasVisualCandidates,
+        storeLooksHealthy,
+      });
+
       let hydrationSucceeded = false;
       let hydrationHasVisualFrames = false;
       let hydrationHasVisualCandidates = false;
@@ -3259,6 +3312,14 @@ export function useChatDialogController({
         let snapshotEntries = snapshotValues
           .map(snapshot => snapshotToLiveStreamEvent(snapshot, targetSessionId, targetAgentId))
           .filter((entry): entry is LiveStream => Boolean(entry));
+
+        debugLogToMain('hydrateSessionLiveStreams:response', {
+          sessionId: targetSessionId,
+          agentId: targetAgentId,
+          events: events.length,
+          snapshots: snapshotValues.length,
+          snapshotEntries: snapshotEntries.length,
+        });
 
         // Always merge persisted state.json snapshots to recover ended streams
         // (handles cases where backend returns no snapshots).
@@ -3383,6 +3444,15 @@ export function useChatDialogController({
           }
         }
 
+        debugLogToMain('hydrateSessionLiveStreams:snapshots-resolved', {
+          sessionId: targetSessionId,
+          agentId: targetAgentId,
+          snapshotEntries: snapshotEntries.length,
+          visualFrames: snapshotEntries.filter(entry =>
+            (entry.frames ?? []).some(frame => frame.type === 'visual')
+          ).length,
+        });
+
         if (snapshotEntries.length > 0) {
           hydrationHasVisualFrames =
             hydrationHasVisualFrames ||
@@ -3471,6 +3541,15 @@ export function useChatDialogController({
           return appId !== WELL_KNOWN_APP_IDS.TERMINAL && appId !== WELL_KNOWN_APP_IDS.FILE;
         });
 
+        debugLogToMain('hydrateSessionLiveStreams:done', {
+          sessionId: targetSessionId,
+          agentId: targetAgentId,
+          hydrationSucceeded,
+          postStoreEntries: postStoreEntries.length,
+          postHasVisualFrames,
+          postHasVisualCandidates,
+        });
+
         liveStreamHydrationStateRef.current[targetSessionId] = {
           inflight: false,
           lastHydratedAt: Date.now(),
@@ -3487,6 +3566,27 @@ export function useChatDialogController({
       }
     },
     []
+  );
+
+  const forceHydrateLiveStreams = useCallback(
+    (targetSessionId?: string | null, targetAgentId?: string | null) => {
+      const resolvedSessionId =
+        targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      const resolvedAgentId =
+        targetAgentId ?? currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+      if (!resolvedSessionId || !resolvedAgentId) {
+        return;
+      }
+      void hydrateSessionLiveStreams(resolvedAgentId, resolvedSessionId, { force: true });
+    },
+    [
+      agentId,
+      currentSession?.agentId,
+      currentSession?.id,
+      hydrateSessionLiveStreams,
+      resolvedAgent?.id,
+      sessionId,
+    ]
   );
 
   const hydrateSession = useCallback(
@@ -3572,20 +3672,6 @@ export function useChatDialogController({
     [agentId, hydrateSessionLiveStreams, initializeSessionFromConversation]
   );
 
-  const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
-    if (agentConfigOverride) {
-      return agentConfigOverride;
-    }
-    return agentFromStore;
-  }, [agentConfigOverride, agentFromStore]);
-
-  const resolvedAgent = useMemo<ChatAgentSummary | null>(
-    () => toAgentSummary(resolvedApiAgent),
-    [resolvedApiAgent]
-  );
-
-  const fillerPhrases = resolvedApiAgent?.fillerPhrases;
-
   // Effect to manage filler phrase timer (text mode only)
   // Voice server loop mode handles filler server-side via voice-websocket-service.ts
   useEffect(() => {
@@ -3627,7 +3713,7 @@ export function useChatDialogController({
     };
   }, [effectiveLoading, streamingOutput, fillerPhrases, sessionId]);
 
-  // Proactively hydrate live streams when an active session has no frames yet.
+  // Proactively hydrate live streams when an active session has too few frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
   useEffect(() => {
     const targetSessionId = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
@@ -3638,9 +3724,12 @@ export function useChatDialogController({
 
     const maybeHydrate = () => {
       const streams = useLiveStreamStore.getState().getSessionStreams(targetSessionId);
-      const hasFrames = streams.some(stream => (stream.frames?.length ?? 0) > 0);
+      const maxFrames = streams.reduce((max, stream) => {
+        const count = stream.frames?.length ?? 0;
+        return count > max ? count : max;
+      }, 0);
       const hasRunning = streams.some(stream => stream.status === 'running');
-      if (!hasFrames || !hasRunning) {
+      if (maxFrames <= 1 || !hasRunning) {
         void hydrateSessionLiveStreams(targetAgentId, targetSessionId, { force: true });
       }
     };
@@ -7444,5 +7533,6 @@ export function useChatDialogController({
     ensureSessionForVoice,
     syncSessionId,
     updateLocalSessionContext,
+    forceHydrateLiveStreams,
   };
 }

@@ -979,13 +979,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       if (nodePathEntries.size > 0) {
         environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
       }
-      // On Windows, ensure HOME is set for CLIs that expect it (Gemini uses
-      // ~/.gemini for credential storage). Node.js doesn't always set HOME on
-      // Windows, so fall back to USERPROFILE.
+      // On Windows, ensure HOME is set for CLIs that expect it. Node.js doesn't
+      // always set HOME on Windows, so fall back to USERPROFILE.
       if (process.platform === 'win32') {
         if (!process.env.HOME && process.env.USERPROFILE) {
           environmentVars.HOME = process.env.USERPROFILE;
         }
+      }
+
+      if (providerId === 'google' || providerId === 'gemini') {
+        const geminiConfigDir = PathManager.getGeminiConfigDir();
+        environmentVars.GEMINI_CONFIG_DIR = geminiConfigDir;
+        environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
       }
 
       // Don't pass the command - let it start an interactive shell

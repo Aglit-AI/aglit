@@ -861,8 +861,8 @@ export class PlaywrightBrowserProvider {
     const fallbackWindowName = this.fallbackWindowName(options?.fallbackWindowName);
     const fallbackIdentity = {
       desktopWindowId: undefined,
-      appId: 'browser',
-      appName: 'Browser',
+      appId: 'com.google.Chrome',
+      appName: 'Google Chrome',
       windowName: fallbackWindowName,
     };
 

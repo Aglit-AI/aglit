@@ -1,5 +1,5 @@
 import type { AgentConfig, Provider } from '@aglit-ai/types';
-import { ALWAYS_ENABLED_TOOL_IDS, normalizeProviderInput } from '@aglit-ai/types';
+import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID, normalizeProviderInput } from '@aglit-ai/types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -17,6 +17,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { getActiveProviderInvocations, invokeSession } from './chat-orchestrator-service';
 import { PendingUserMessageService } from './pending-user-message-service';
+import { waitForPrewarmAwaitingMessage } from './prewarm-awaiting-message';
 import { writeSessionConfigFile } from './session-config-utils';
 
 // Prewarm generates a greeting so it's ready when user opens the chat.
@@ -44,6 +45,7 @@ interface PrewarmHMRState {
   inflight: Set<string>;
   backoff: Map<string, { until: number; reason: string }>;
   ensurePoolInflight: Set<string>;
+  knownAwaitingByAgent: Map<string, Set<string>>;
 }
 
 const PREWARM_HMR_KEY = '__aglit_prewarm_session_hmr_state__';
@@ -54,12 +56,39 @@ if (!prewarmGlobal[PREWARM_HMR_KEY]) {
     inflight: new Set<string>(),
     backoff: new Map<string, { until: number; reason: string }>(),
     ensurePoolInflight: new Set<string>(),
+    knownAwaitingByAgent: new Map<string, Set<string>>(),
   };
 }
 
 const prewarmHmrState = prewarmGlobal[PREWARM_HMR_KEY];
 const PREWARM_INFLIGHT = prewarmHmrState.inflight;
 const PREWARM_BACKOFF = prewarmHmrState.backoff;
+const KNOWN_AWAITING = prewarmHmrState.knownAwaitingByAgent;
+
+const registerKnownAwaiting = (agentId: string, sessionId: string): void => {
+  if (!agentId || !sessionId) {
+    return;
+  }
+  const set = KNOWN_AWAITING.get(agentId) ?? new Set<string>();
+  set.add(sessionId);
+  KNOWN_AWAITING.set(agentId, set);
+};
+
+export const clearKnownAwaiting = (agentId: string, sessionId: string): void => {
+  const set = KNOWN_AWAITING.get(agentId);
+  if (!set) {
+    return;
+  }
+  set.delete(sessionId);
+  if (set.size === 0) {
+    KNOWN_AWAITING.delete(agentId);
+  }
+};
+
+export const getKnownAwaitingSessions = (agentId: string): string[] => {
+  const set = KNOWN_AWAITING.get(agentId);
+  return set ? Array.from(set) : [];
+};
 const logPrewarmDebug = (...args: unknown[]): void => {
   if (DEBUG_PREWARM) {
     console.log('[Prewarm][Debug]', ...args);
@@ -190,17 +219,26 @@ const getPrewarmPhrases = async (agent: AgentConfig): Promise<PrewarmPhrases> =>
 };
 
 const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
-  agents.filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true);
+  agents.filter(
+    agent =>
+      (agent.prewarmOnStartup === true || agent.id === ROOT_AGENT_ID) && agent.disabled !== true
+  );
 
 // Max age for prewarmed sessions before they're considered stale and replaced.
 // Keep these warm longer to avoid cold starts when the pool refreshes on demand.
 const PREWARM_MAX_AGE_MS = 60 * 60 * 1000;
-const PREWARM_STALE_GRACE_MS = 2 * 60 * 1000;
+// 24 hours - max time to wait for a prewarmed session to receive a message before cleanup
+const PREWARM_REHYDRATE_WAIT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
-const deleteStaleSession = async (sessionsRoot: string, sessionId: string): Promise<void> => {
+const deleteStaleSession = async (
+  agentId: string,
+  sessionsRoot: string,
+  sessionId: string
+): Promise<void> => {
   try {
     const sessionPath = path.join(sessionsRoot, sessionId);
     await fs.rm(sessionPath, { recursive: true, force: true });
+    clearKnownAwaiting(agentId, sessionId);
     console.log(`🗑️ [Prewarm] Deleted stale prewarm session ${sessionId}`);
   } catch (error) {
     console.warn(`⚠️ [Prewarm] Failed to delete stale session ${sessionId}:`, error);
@@ -266,6 +304,50 @@ const countAwaitingPrewarmSessions = async (
     if (!expectedSettings.provider) {
       return 0;
     }
+    const known = KNOWN_AWAITING.get(agentId);
+    if (known && known.size > 0) {
+      let knownCount = 0;
+      const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
+        ensureParent: false,
+      });
+      for (const sessionId of Array.from(known)) {
+        const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
+        try {
+          const rawConfig = await fs.readFile(configPath, 'utf-8');
+          const parsed = JSON.parse(rawConfig) as {
+            hiddenUntilUserMessage?: boolean;
+            prewarmClaimedAt?: string | null;
+            providerSettings?: { chatProvider?: string; chatModel?: string | null };
+          };
+          if (parsed.hiddenUntilUserMessage !== true || parsed.prewarmClaimedAt) {
+            clearKnownAwaiting(agentId, sessionId);
+            continue;
+          }
+          const configProvider = resolveProvider(parsed?.providerSettings?.chatProvider);
+          const configModel = normalizeModel(parsed?.providerSettings?.chatModel ?? null);
+          const providerMatches = configProvider === expectedSettings.provider;
+          const modelMatches = configModel === expectedSettings.model;
+          if (!providerMatches || !modelMatches) {
+            clearKnownAwaiting(agentId, sessionId);
+            continue;
+          }
+          const isActiveInvocation = activeSessionIds.has(sessionId);
+          let hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
+          if (!hasWaiter && !isActiveInvocation) {
+            pendingUserMessageService.ensureWaiter(sessionId, PREWARM_REHYDRATE_WAIT_TIMEOUT_MS);
+            hasWaiter = true;
+          }
+          if (isActiveInvocation) {
+            knownCount += 1;
+          }
+        } catch {
+          clearKnownAwaiting(agentId, sessionId);
+        }
+      }
+      if (knownCount > 0) {
+        return knownCount;
+      }
+    }
     const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
       ensureParent: false,
     });
@@ -295,7 +377,7 @@ const countAwaitingPrewarmSessions = async (
           if (!providerMatches || !modelMatches) {
             if (!isActiveInvocation) {
               pendingUserMessageService.cancelWaiters(entry.name);
-              void deleteStaleSession(sessionsRoot, entry.name);
+              void deleteStaleSession(agentId, sessionsRoot, entry.name);
             }
             continue;
           }
@@ -307,20 +389,17 @@ const countAwaitingPrewarmSessions = async (
           // replaced with fresh ones that have up-to-date frontmost app context.
           if (isSessionTooOld(parsed.createdAt) && !isActiveInvocation) {
             pendingUserMessageService.cancelWaiters(entry.name);
-            void deleteStaleSession(sessionsRoot, entry.name);
+            void deleteStaleSession(agentId, sessionsRoot, entry.name);
             continue;
           }
 
-          const hasWaiter = pendingUserMessageService.hasWaiter(entry.name);
+          let hasWaiter = pendingUserMessageService.hasWaiter(entry.name);
           if (!hasWaiter && !isActiveInvocation) {
-            const ageMs = timestamp > 0 ? Date.now() - timestamp : 0;
-            if (ageMs > PREWARM_STALE_GRACE_MS) {
-              pendingUserMessageService.cancelWaiters(entry.name);
-              void deleteStaleSession(sessionsRoot, entry.name);
-            }
-            continue;
+            pendingUserMessageService.ensureWaiter(entry.name, PREWARM_REHYDRATE_WAIT_TIMEOUT_MS);
+            hasWaiter = true;
           }
-          if (hasWaiter || isActiveInvocation) {
+          if (isActiveInvocation) {
+            registerKnownAwaiting(agentId, entry.name);
             count += 1;
           }
           continue;
@@ -457,8 +536,14 @@ const resolvePrewarmContext = async (
 
 type PrewarmInvocationResult = 'ready' | 'claimed' | 'failed';
 
-const PREWARM_AWAITING_MESSAGE_TIMEOUT_MS = 1500;
-const PREWARM_AWAITING_MESSAGE_POLL_MS = 50;
+const PREWARM_AWAITING_MESSAGE_TIMEOUT_MS = Math.max(
+  1500,
+  Number.parseInt(process.env.AGLIT_PREWARM_AWAITING_MESSAGE_TIMEOUT_MS ?? '45000', 10) || 45_000
+);
+const PREWARM_AWAITING_MESSAGE_POLL_MS = Math.max(
+  50,
+  Number.parseInt(process.env.AGLIT_PREWARM_AWAITING_MESSAGE_POLL_MS ?? '50', 10) || 50
+);
 
 const startPrewarmInvocation = async (
   agent: AgentConfig,
@@ -494,32 +579,24 @@ const startPrewarmInvocation = async (
         { ensureParent: false }
       );
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
-      const deadline = Date.now() + PREWARM_AWAITING_MESSAGE_TIMEOUT_MS;
-      let lastParsed: { awaitingUserMessage?: boolean; hiddenUntilUserMessage?: boolean } | null =
-        null;
-      while (Date.now() < deadline) {
-        const rawConfig = await fs.readFile(sessionConfigPath, 'utf-8');
-        const parsed = JSON.parse(rawConfig) as {
-          awaitingUserMessage?: boolean;
-          hiddenUntilUserMessage?: boolean;
-        };
-        lastParsed = parsed;
-        if (parsed.hiddenUntilUserMessage === false) {
-          console.warn(
-            `⚠️ [Prewarm] Session ${sessionId} was claimed before prewarm finalized for ${agent.id}`
-          );
-          return 'claimed';
-        }
-        if (parsed.awaitingUserMessage === true) {
-          return 'ready';
-        }
-        await new Promise(resolve => setTimeout(resolve, PREWARM_AWAITING_MESSAGE_POLL_MS));
+      const waitResult = await waitForPrewarmAwaitingMessage(sessionConfigPath, {
+        timeoutMs: PREWARM_AWAITING_MESSAGE_TIMEOUT_MS,
+        pollMs: PREWARM_AWAITING_MESSAGE_POLL_MS,
+      });
+      if (waitResult.status === 'claimed') {
+        console.warn(
+          `⚠️ [Prewarm] Session ${sessionId} was claimed before prewarm finalized for ${agent.id}`
+        );
+        return 'claimed';
+      }
+      if (waitResult.status === 'ready') {
+        return 'ready';
       }
       console.warn(
         `⚠️ [Prewarm] Session ${sessionId} did not respond for ${agent.id} (not retrying)`,
         {
-          awaitingUserMessage: lastParsed?.awaitingUserMessage ?? null,
-          hiddenUntilUserMessage: lastParsed?.hiddenUntilUserMessage ?? null,
+          awaitingUserMessage: waitResult.lastParsed?.awaitingUserMessage ?? null,
+          hiddenUntilUserMessage: waitResult.lastParsed?.hiddenUntilUserMessage ?? null,
           waitedMs: PREWARM_AWAITING_MESSAGE_TIMEOUT_MS,
         }
       );
@@ -573,8 +650,11 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
-    // Only prewarm agents with prewarmOnStartup enabled
-    if (agent.prewarmOnStartup !== true || agent.disabled === true) {
+    // Only prewarm agents with prewarmOnStartup enabled (always allow root-agent)
+    if (
+      (agent.prewarmOnStartup !== true && agent.id !== ROOT_AGENT_ID) ||
+      agent.disabled === true
+    ) {
       return null;
     }
 
@@ -602,6 +682,7 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
+    registerKnownAwaiting(agentId, sessionId);
     console.log(`✅ [Prewarm] Created new prewarmed session for ${agentId} (${sessionId})`);
     return sessionId;
   } catch (error) {

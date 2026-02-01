@@ -272,11 +272,15 @@ export class PausedToolService {
     }
     const all = Array.from(this.pendingApprovals.values());
     const filtered = all.filter(entry => entry.sessionId === sessionId);
-    console.log(`🔍 [PausedToolService] listPendingApprovalsForSession(${sessionId}):`, {
-      totalInMemory: all.length,
-      matchingSession: filtered.length,
-      allSessionIds: all.map(e => e.sessionId),
-    });
+    if (process.env.AGLIT_DEBUG_APPROVALS === '1') {
+      const sampleSessionIds = all.slice(0, 20).map(entry => entry.sessionId);
+      console.log(`🔍 [PausedToolService] listPendingApprovalsForSession(${sessionId}):`, {
+        totalInMemory: all.length,
+        matchingSession: filtered.length,
+        sampleSessionIds,
+        sampleCount: sampleSessionIds.length,
+      });
+    }
     return filtered;
   }
 

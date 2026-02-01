@@ -10,10 +10,16 @@ import { DefaultAgentService } from '../agent/default-agent-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { SystemSettingsService } from '../system-settings-service';
-import { ensurePrewarmPoolForAgent } from './prewarm-session-service';
+import {
+  clearKnownAwaiting,
+  ensurePrewarmPoolForAgent,
+  getKnownAwaitingSessions,
+} from './prewarm-session-service';
 import { PendingUserMessageService } from './pending-user-message-service';
 import { updateSessionPrewarmState } from './chat-history-service';
 import { writeSessionConfigFile } from './session-config-utils';
+import { perfLog } from '../../utils/perf-log';
+import { getActiveProviderInvocations } from './chat-orchestrator-service';
 
 /**
  * In-memory cache for prewarmed session configs to reduce disk I/O latency.
@@ -91,6 +97,7 @@ export async function initializeAgentSession(
   params: InitSessionParams,
   deps: InitSessionDeps
 ): Promise<InitSessionResult> {
+  const initStart = performance.now();
   const { agentId, provider, model, context } = params;
   const {
     agentManagementService,
@@ -109,6 +116,7 @@ export async function initializeAgentSession(
       const trimmed = context.trim();
       sessionContext = trimmed.length > 0 ? trimmed : null;
     }
+    const agentFetchStart = performance.now();
     const [agentConfig, systemSettings] = await Promise.all([
       agentManagementService.getAgent(agentId).catch((err: any) => {
         console.warn(`[SessionInit] Failed to resolve agent for ${agentId}:`, err);
@@ -119,6 +127,9 @@ export async function initializeAgentSession(
       }),
       systemSettingsService.getSettings().catch(() => null),
     ]);
+    perfLog(
+      `[PERF] Session init agent+settings fetch: ${(performance.now() - agentFetchStart).toFixed(1)}ms`
+    );
     const resolvedAgentConfig =
       agentConfig ??
       (agentId === ROOT_AGENT_ID ? DefaultAgentService.getAgentById(ROOT_AGENT_ID) : null);
@@ -172,6 +183,7 @@ export async function initializeAgentSession(
         id: string | null;
         config: typeof prewarmedConfig | null;
       }> => {
+        const prewarmStart = performance.now();
         let resolvedId: string | null = null;
         let resolvedConfig: typeof prewarmedConfig | null = null;
         const debugPrewarm = process.env.AGLIT_DEBUG_PREWARM === '1';
@@ -184,15 +196,70 @@ export async function initializeAgentSession(
           noWaiter: 0,
           providerMismatch: 0,
           modelMismatch: 0,
+          inactiveInvocation: 0,
           eligible: 0,
         };
+        const activeSessionIds = new Set(
+          getActiveProviderInvocations(true).map(invocation => invocation.sessionId)
+        );
 
         const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
           ensureParent: false,
         });
+
+        const knownAwaiting = getKnownAwaitingSessions(agentId);
+        if (knownAwaiting.length > 0) {
+          for (const candidateId of knownAwaiting) {
+            const configPath = path.join(sessionsRoot, candidateId, 'session-config.json');
+            try {
+              const rawConfig = await fs.readFile(configPath, 'utf-8');
+              const parsed = JSON.parse(rawConfig) as {
+                awaitingUserMessage?: boolean;
+                hiddenUntilUserMessage?: boolean;
+                prewarmClaimedAt?: string | null;
+                updatedAt?: string;
+                createdAt?: string;
+                providerSettings?: { chatProvider?: string; chatModel?: string | null };
+                providerSource?: 'session' | 'agent' | 'system';
+                agentVersion?: number | null;
+              };
+              if (parsed.hiddenUntilUserMessage !== true || parsed.prewarmClaimedAt) {
+                clearKnownAwaiting(agentId, candidateId);
+                continue;
+              }
+              if (!activeSessionIds.has(candidateId)) {
+                clearKnownAwaiting(agentId, candidateId);
+                await updateSessionPrewarmState(path.join(sessionsRoot, candidateId), {
+                  hiddenUntilUserMessage: false,
+                });
+                continue;
+              }
+              const configProvider = normalizeProvider(parsed?.providerSettings?.chatProvider);
+              const configModel = normalizeModel(parsed?.providerSettings?.chatModel ?? null);
+              const providerMatches = configProvider === expectedProvider;
+              const modelMatches = configModel === expectedModel;
+              if (!providerMatches || !modelMatches) {
+                clearKnownAwaiting(agentId, candidateId);
+                continue;
+              }
+              if (!pendingUserMessageService.hasWaiter(candidateId)) {
+                pendingUserMessageService.ensureWaiter(candidateId, 24 * 60 * 60 * 1000);
+              }
+              return { id: candidateId, config: parsed };
+            } catch {
+              clearKnownAwaiting(agentId, candidateId);
+              continue;
+            }
+          }
+        }
+        const readdirStart = performance.now();
         const entries = await fs.readdir(sessionsRoot, { withFileTypes: true });
+        perfLog(
+          `[PERF] Session init prewarm readdir: ${(performance.now() - readdirStart).toFixed(1)}ms (${entries.length} entries)`
+        );
 
         // Step 1: Parallelize config file reads for all session directories
+        const configReadStart = performance.now();
         const configReadTasks = entries
           .filter(entry => entry.isDirectory())
           .map(async entry => {
@@ -248,6 +315,9 @@ export async function initializeAgentSession(
           });
 
         const configResults = await Promise.all(configReadTasks);
+        perfLog(
+          `[PERF] Session init prewarm config read: ${(performance.now() - configReadStart).toFixed(1)}ms`
+        );
 
         // Step 2: Filter in-memory for eligible prewarmed sessions
         let bestCandidate: { id: string; updatedAt: number; config: any } | null = null;
@@ -275,6 +345,14 @@ export async function initializeAgentSession(
           // awaitingUserMessage is set when finalize completes with waitForFollowUp
           if (!config?.awaitingUserMessage) {
             debugStats.notAwaiting += 1;
+            continue;
+          }
+
+          if (!activeSessionIds.has(sessionId)) {
+            debugStats.inactiveInvocation += 1;
+            await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
+              hiddenUntilUserMessage: false,
+            });
             continue;
           }
 
@@ -329,6 +407,14 @@ export async function initializeAgentSession(
           });
         }
 
+        if (!bestCandidate) {
+          perfLog(
+            `[PERF] Session init prewarm miss: scanned=${debugStats.scanned} missingConfig=${debugStats.missingConfig} notHidden=${debugStats.notHidden} claimed=${debugStats.claimed} notAwaiting=${debugStats.notAwaiting} inactiveInvocation=${debugStats.inactiveInvocation} noWaiter=${debugStats.noWaiter} providerMismatch=${debugStats.providerMismatch} modelMismatch=${debugStats.modelMismatch}`
+          );
+        }
+        perfLog(
+          `[PERF] Session init prewarm scan total: ${(performance.now() - prewarmStart).toFixed(1)}ms`
+        );
         return { id: resolvedId, config: resolvedConfig };
       };
 
@@ -372,12 +458,16 @@ export async function initializeAgentSession(
           prewarmClaimedAt: new Date().toISOString(),
           hiddenUntilUserMessage: false,
         });
+        clearKnownAwaiting(agentId, prewarmedSessionId);
       } catch (error) {
         console.warn(
           `⚠️ [SessionInit] Failed to mark prewarm session claimed (${prewarmedSessionId}):`,
           error
         );
       }
+      perfLog(
+        `[PERF] Session init total (prewarm): ${(performance.now() - initStart).toFixed(1)}ms`
+      );
       return {
         status: 200,
         body: {
@@ -393,8 +483,8 @@ export async function initializeAgentSession(
 
     if (
       !sessionContext &&
-      resolvedAgentConfig?.prewarmOnStartup === true &&
-      resolvedAgentConfig?.disabled !== true
+      resolvedAgentConfig?.disabled !== true &&
+      (resolvedAgentConfig?.prewarmOnStartup === true || agentId === ROOT_AGENT_ID)
     ) {
       void ensurePrewarmPoolForAgent({
         agentManagementService,
@@ -423,6 +513,7 @@ export async function initializeAgentSession(
       if (warmRecord.agentVersion !== undefined) {
         agentVersion = warmRecord.agentVersion ?? null;
       }
+      perfLog(`[PERF] Session init total (warm): ${(performance.now() - initStart).toFixed(1)}ms`);
       return {
         status: 200,
         body: {
@@ -472,6 +563,7 @@ export async function initializeAgentSession(
 
     await writeSessionConfigFile(sessionConfigPath, sessionConfig);
 
+    perfLog(`[PERF] Session init total (cold): ${(performance.now() - initStart).toFixed(1)}ms`);
     return {
       status: 200,
       body: {
@@ -483,6 +575,7 @@ export async function initializeAgentSession(
     };
   } catch (error) {
     console.error('❌ [SessionInit] Failed to initialize session:', error);
+    perfLog(`[PERF] Session init total (error): ${(performance.now() - initStart).toFixed(1)}ms`);
     return {
       status: 500,
       body: {

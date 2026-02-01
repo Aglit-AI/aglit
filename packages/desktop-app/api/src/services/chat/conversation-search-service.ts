@@ -144,18 +144,20 @@ export class ConversationSearchService {
         score: number;
       }>;
 
-      return results.map(row => {
-        const fallbackTitle = `Session ${row.session_id.split('-').pop()}`;
-        const sanitizedTitle = stripPastedTags(row.title || '').trim() || fallbackTitle;
-        return {
-          sessionId: row.session_id,
-          agentId: row.agent_id,
-          title: sanitizedTitle,
-          snippet: row.snippet,
-          lastActivity: new Date(row.last_activity),
-          score: row.score,
-        };
-      });
+      return results
+        .filter(row => !this.isSessionHidden(row.agent_id, row.session_id))
+        .map(row => {
+          const fallbackTitle = `Session ${row.session_id.split('-').pop()}`;
+          const sanitizedTitle = stripPastedTags(row.title || '').trim() || fallbackTitle;
+          return {
+            sessionId: row.session_id,
+            agentId: row.agent_id,
+            title: sanitizedTitle,
+            snippet: row.snippet,
+            lastActivity: new Date(row.last_activity),
+            score: row.score,
+          };
+        });
     } catch (error) {
       console.error('❌ [ConversationSearchService] Search failed:', error);
       return [];
@@ -433,6 +435,35 @@ export class ConversationSearchService {
     }
 
     return { title, lastActivity };
+  }
+
+  private isSessionHidden(agentId: string, sessionId: string): boolean {
+    if (!agentId || !sessionId) {
+      return false;
+    }
+    if (sessionId.toLowerCase().includes('hidden')) {
+      return true;
+    }
+    const sessionPath = this.storageManager.getFullFilePath([
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+    ]);
+    const configPath = path.join(sessionPath, 'session-config.json');
+    if (!fs.existsSync(configPath)) {
+      return false;
+    }
+    try {
+      const raw = fs.readFileSync(configPath, 'utf-8');
+      const parsed = JSON.parse(raw) as {
+        hidden?: boolean;
+        hiddenUntilUserMessage?: boolean;
+      };
+      return parsed.hidden === true || parsed.hiddenUntilUserMessage === true;
+    } catch {
+      return false;
+    }
   }
 
   /**

@@ -718,7 +718,7 @@ export class GeminiAdapter implements ProviderAdapter {
     if (explicitDir && explicitDir.trim().length > 0) {
       return explicitDir;
     }
-    return process.env.GEMINI_CONFIG_DIR || path.join(os.homedir(), '.gemini');
+    return process.env.GEMINI_CONFIG_DIR || PathManager.getGeminiConfigDir();
   }
 
   private buildServerEnvironment(
@@ -1149,7 +1149,9 @@ export class GeminiAdapter implements ProviderAdapter {
         );
         return;
       }
-      const hostConfigDir = path.join(params.hostHomeDir, '.gemini');
+      const hostConfigDir = params.env?.GEMINI_HOST_CONFIG_DIR?.trim().length
+        ? params.env!.GEMINI_HOST_CONFIG_DIR!
+        : path.join(params.hostHomeDir, '.gemini');
 
       // Clean up the HOST config file to remove old Aglit AI sessions
       // This prevents the config from growing unboundedly and slowing down Gemini CLI startup
@@ -1198,20 +1200,37 @@ export class GeminiAdapter implements ProviderAdapter {
   private enablePreviewFeatures(configDir: string): void {
     try {
       const settingsPath = path.join(configDir, 'settings.json');
+      const oauthPath = path.join(configDir, 'oauth_creds.json');
       let settings: Record<string, any> = {};
       if (fs.existsSync(settingsPath)) {
         settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
       }
 
       const current = settings.general?.previewFeatures;
-      if (current === true) {
-        return;
+      const hasPreview = current === true;
+      const authSelected = settings?.security?.auth?.selectedType;
+      const shouldSetAuth = !authSelected && fs.existsSync(oauthPath);
+
+      if (!hasPreview) {
+        settings.general = {
+          ...(settings.general ?? {}),
+          previewFeatures: true,
+        };
       }
 
-      settings.general = {
-        ...(settings.general ?? {}),
-        previewFeatures: true,
-      };
+      if (shouldSetAuth) {
+        settings.security = {
+          ...(settings.security ?? {}),
+          auth: {
+            ...(settings.security?.auth ?? {}),
+            selectedType: 'oauth-personal',
+          },
+        };
+      }
+
+      if (hasPreview && !shouldSetAuth) {
+        return;
+      }
 
       const serialized = JSON.stringify(settings, null, 2);
       ensureFileWithContent(settingsPath, serialized);
@@ -1240,6 +1259,7 @@ export class GeminiAdapter implements ProviderAdapter {
     // to derive session paths, and it would otherwise use the fake HOME
     const realUserDataPath = PathManager.getUserDataPath();
 
+    const hostConfigDir = PathManager.getGeminiConfigDir();
     const env: Record<string, string> = {
       GEMINI_SESSION_PATH: context.sessionPath,
       GEMINI_SESSION_ID: context.sessionId,
@@ -1248,7 +1268,7 @@ export class GeminiAdapter implements ProviderAdapter {
       SERVER_PORT: serverPort,
       GEMINI_CONFIG_DIR: sessionConfigDir,
       GEMINI_SESSION_HOME: sessionHomeDir,
-      GEMINI_HOST_CONFIG_DIR: path.join(os.homedir(), '.gemini'),
+      GEMINI_HOST_CONFIG_DIR: hostConfigDir,
       HOME: sessionHomeDir,
       // Force Gemini CLI to use encrypted file storage instead of macOS Keychain.
       // This prevents the keychain access popup that appears when Gemini CLI tests
@@ -1281,6 +1301,27 @@ export class GeminiAdapter implements ProviderAdapter {
 
     if (context.terminalProfileSummary) {
       env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;
+    }
+
+    try {
+      fs.mkdirSync(hostConfigDir, { recursive: true, mode: 0o700 });
+      const hostSettingsPath = path.join(hostConfigDir, 'settings.json');
+      let settings: Record<string, any> = {};
+      if (fs.existsSync(hostSettingsPath)) {
+        settings = JSON.parse(fs.readFileSync(hostSettingsPath, 'utf8'));
+      }
+      if (!settings?.security?.auth?.selectedType) {
+        settings.security = {
+          ...(settings.security ?? {}),
+          auth: {
+            ...(settings.security?.auth ?? {}),
+            selectedType: 'oauth-personal',
+          },
+        };
+        fs.writeFileSync(hostSettingsPath, JSON.stringify(settings, null, 2));
+      }
+    } catch (error) {
+      console.warn(`⚠️ [GeminiAdapter] Failed to ensure Gemini host config dir:`, error);
     }
 
     return env;

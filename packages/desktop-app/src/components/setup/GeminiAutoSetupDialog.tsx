@@ -154,7 +154,7 @@ export function GeminiAutoSetupDialog({
       const exists = await checkGeminiCredentials();
       if (!exists) {
         setErrorMessage(
-          'Gemini credentials not detected yet (expected ~/.gemini). Complete login and try again—this can take a few seconds while we open your browser for OAuth.'
+          'Gemini credentials not detected yet (expected app data Gemini config). Complete login and try again—this can take a few seconds while we open your browser for OAuth.'
         );
         return;
       }

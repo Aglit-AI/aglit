@@ -3529,6 +3529,7 @@ async function initializeServices() {
       validateAndMountRouter('/desktop-sessions', desktopSessionRouter, 'Desktop Session');
       // Mount unified chats router (session history + provider invocation)
       validateAndMountRouter('/chats', chatsRouter, 'Chats');
+      validateAndMountRouter('/api/chats', chatsRouter, 'Chats (API compatibility)');
       validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(

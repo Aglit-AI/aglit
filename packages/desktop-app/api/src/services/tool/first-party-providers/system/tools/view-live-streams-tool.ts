@@ -61,7 +61,10 @@ export class ViewLiveStreamsTool extends BaseTool {
     }
 
     try {
-      const state = this.liveStreamStateService.loadState(context.agentId, context.sessionId);
+      const state = this.liveStreamStateService.loadStateWithFrames(
+        context.agentId,
+        context.sessionId
+      );
       const streams = Object.values(state ?? {}) as SnapshotEntry[];
 
       if (streams.length === 0) {

@@ -648,10 +648,9 @@ export function buildSystemPromptWithAssets(
     basePrompt = basePrompt.replace(/\$\{knowledge:getP1ReadOnlyTools\}/g, readOnlyToolsContent);
   }
 
-  // Substitute ${knowledge:similarSessions} macro - shows relevant prior conversations
+  // Similar sessions macro is deprecated; always remove it to avoid blocking searches.
   if (basePrompt && basePrompt.includes('${knowledge:similarSessions}')) {
-    const similarSessionsContent = formatSimilarSessionsForSystemPrompt(similarSessions) || '';
-    basePrompt = basePrompt.replace(/\$\{knowledge:similarSessions\}/g, similarSessionsContent);
+    basePrompt = basePrompt.replace(/\$\{knowledge:similarSessions\}/g, '');
   }
 
   // Substitute ${knowledge:os} macro - provide current OS label

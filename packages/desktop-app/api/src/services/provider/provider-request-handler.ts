@@ -829,14 +829,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     }
   };
 
-  // E2E timing helper - disabled by default, enable via AGLIT_E2E_TIMING=1
-  const E2E_TIMING_ENABLED = process.env.AGLIT_E2E_TIMING === '1';
+  // E2E timing helper - enabled in dev unless AGLIT_PERF_LOGS=0, or via AGLIT_E2E_TIMING=1
+  const E2E_TIMING_ENABLED =
+    process.env.AGLIT_E2E_TIMING === '1' ||
+    process.env.AGLIT_PERF_LOGS === '1' ||
+    (process.env.NODE_ENV !== 'production' && process.env.AGLIT_PERF_LOGS !== '0');
   const timeStart = (_label: string): (() => void) => {
-    if (!E2E_TIMING_ENABLED) return () => {};
     const start = performance.now();
     return () => {
       const _elapsed = performance.now() - start;
-      // E2E timing disabled - enable via AGLIT_E2E_TIMING=1
+      if (E2E_TIMING_ENABLED) {
+        perfLog(`[PERF] ${_label}: ${_elapsed.toFixed(1)}ms`);
+      }
     };
   };
 
@@ -847,6 +851,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     verboseLog('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
     verboseLog('🎯 [ProviderInvocationRouter] Request params:', req.params);
     verboseLog('🎯 [ProviderInvocationRouter] Request body:', req.body);
+    perfLog(
+      `[PERF] Provider stream request start agentId=${req.params.agentId} sessionId=${req.body?.sessionId ?? 'new'}`
+    );
 
     // Ensure SSE headers (only if not already sent, e.g., by remote access proxy)
     if (!res.headersSent) {
@@ -1235,6 +1242,83 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           if (await handleReconnection({ req, res, sessionId, agentId })) return;
         }
       }
+
+      const startTime = Date.now();
+      const registryStreamId = streamId || actualSessionId;
+
+      const safeWrite = (event: Record<string, unknown>) => {
+        const eventType = event?.type;
+
+        // Debug logging for session_stop events
+        if (eventType === 'session_stop') {
+          console.log(
+            `📝 [ProviderInvocationRouter] Writing session_stop event for streamId: ${registryStreamId}`
+          );
+          console.log(`📝 [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
+        }
+
+        const payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
+          event,
+          '__serverTiming'
+        )
+          ? event
+          : {
+              ...event,
+              __serverTiming: {
+                emittedAt: Date.now(),
+                ...(() => {
+                  const rawTimestamp = event?.timestamp;
+                  if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp)) {
+                    return { sourceTimestamp: rawTimestamp };
+                  }
+                  if (typeof rawTimestamp === 'string') {
+                    const parsed = Date.parse(rawTimestamp);
+                    if (Number.isFinite(parsed)) {
+                      return { sourceTimestamp: parsed };
+                    }
+                  }
+                  return {};
+                })(),
+              },
+            };
+
+        try {
+          if (!res.writableEnded) {
+            res.write(`data: ${JSON.stringify(payload)}\n\n`);
+            if (eventType === 'session_stop') {
+              console.log(
+                `✅ [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
+              );
+            }
+          } else if (eventType === 'session_stop') {
+            console.warn(
+              `⚠️ [ProviderInvocationRouter] Could not write session_stop - res already ended`
+            );
+          }
+        } catch (writeError) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to write SSE event:', writeError);
+        }
+
+        // Broadcast to any additional subscribers
+        try {
+          broadcastToSubscribers(registryStreamId, payload);
+        } catch (broadcastError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to broadcast SSE event:',
+            broadcastError
+          );
+        }
+      };
+
+      // Send start event immediately to keep UI responsive.
+      safeWrite({
+        type: 'start',
+        sessionId: actualSessionId,
+        agentId,
+      });
+      perfLog(
+        `[PERF] Sent start SSE event after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
+      );
 
       verboseLog('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
       verboseLog('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
@@ -1630,43 +1714,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      // Search for similar past sessions based on user query
-      // Only runs when the agent's prompt uses the ${knowledge:similarSessions} macro
-      let similarSessions: SimilarSession[] = [];
-      const hasSimilarSessionsMacro =
-        agentConfig?.systemPrompt?.includes('${knowledge:similarSessions}') === true;
-      if (
-        hasSimilarSessionsMacro &&
-        prewarm !== true &&
-        typeof query === 'string' &&
-        query.trim().length > 0
-      ) {
-        const searchSessionsStart = performance.now();
-        try {
-          const searchService = container.resolve(ConversationSearchService);
-          const stats = searchService.getStats();
-          // Only search if index is already populated; don't block on first-time indexing
-          if (stats.totalIndexed > 0) {
-            const results = await searchService.search(query, 5);
-            // Exclude the current session from results
-            similarSessions = results.filter(r => r.sessionId !== sessionId).slice(0, 5);
-          }
-        } catch (error) {
-          // Non-critical: log and continue without similar sessions
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to search similar sessions:', error);
-        }
-        const searchSessionsElapsed = performance.now() - searchSessionsStart;
-        if (searchSessionsElapsed > 50) {
-          perfLog(`⚠️ [PERF] similarSessions search took ${searchSessionsElapsed.toFixed(1)}ms`);
-        }
-        if (similarSessions.length > 0) {
-          verboseLog(
-            `🔍 [ProviderInvocationRouter] Found ${similarSessions.length} similar sessions: ${similarSessions
-              .map(s => s.title)
-              .join(', ')}`
-          );
-        }
-      }
+      // Similar sessions macro removed; skip search to avoid blocking the stream.
+      const similarSessions: SimilarSession[] = [];
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
       if (prewarm === true) {
@@ -1840,20 +1889,65 @@ Example respond_to_user call:
         );
       }
 
-      // Build conversation history prefill
+      const readConversationTail = (
+        filePath: string,
+        maxBytes: number,
+        maxLines: number
+      ): string[] => {
+        try {
+          if (!fs.existsSync(filePath)) {
+            return [];
+          }
+          const stat = fs.statSync(filePath);
+          if (stat.size <= 0) {
+            return [];
+          }
+          const tailStart = performance.now();
+          const readSize = Math.min(stat.size, maxBytes);
+          const offset = Math.max(0, stat.size - readSize);
+          const buffer = Buffer.alloc(readSize);
+          const fd = fs.openSync(filePath, 'r');
+          try {
+            fs.readSync(fd, buffer, 0, readSize, offset);
+          } finally {
+            fs.closeSync(fd);
+          }
+          const raw = buffer.toString('utf-8');
+          let lines = raw.split(/\r?\n/);
+          if (offset > 0) {
+            lines = lines.slice(1);
+          }
+          lines = lines.filter(line => line.trim().length > 0);
+          if (lines.length > maxLines) {
+            lines = lines.slice(-maxLines);
+          }
+          const tailElapsed = performance.now() - tailStart;
+          perfLog(
+            `[PERF] Conversation tail read size=${readSize} offset=${offset} lines=${lines.length} elapsedMs=${tailElapsed.toFixed(1)}`
+          );
+          return lines;
+        } catch (error) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to read conversation tail:', error);
+          return [];
+        }
+      };
+
+      // Build conversation history prefill (tail-only to avoid blocking on huge logs)
       const buildConversationPrefill = (providerName: string): string | null => {
         const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
+        const MAX_PREFILL_BYTES = 1024 * 1024;
+        const MAX_PREFILL_LINES = 200;
+        const prefillStart = performance.now();
         try {
-          if (!fs.existsSync(conversationLogPath)) {
+          const lines = readConversationTail(
+            conversationLogPath,
+            MAX_PREFILL_BYTES,
+            MAX_PREFILL_LINES
+          );
+          if (lines.length === 0) {
             return null;
           }
 
-          const raw = fs.readFileSync(conversationLogPath, 'utf-8').trim();
-          if (!raw) {
-            return null;
-          }
-
-          const lines = raw.split(/\r?\n/);
           const transcriptParts: string[] = [];
 
           for (const line of lines) {
@@ -1919,6 +2013,9 @@ Example respond_to_user call:
           }
 
           const transcript = transcriptParts.join('\n');
+          perfLog(
+            `[PERF] Conversation prefill built provider=${providerName} lines=${lines.length} transcriptChars=${transcript.length} elapsedMs=${(performance.now() - prefillStart).toFixed(1)}`
+          );
           return [
             `You are resuming an ongoing Aglit ${providerName} session.`,
             'Use the following conversation transcript to continue seamlessly:',
@@ -1941,6 +2038,9 @@ Example respond_to_user call:
         ? buildConversationPrefill(effectiveProviderForAgent === 'claude' ? 'Claude' : 'Codex')
         : null;
       endBuildPrefill();
+      if (!conversationPrefill && hasConversationHistory) {
+        perfLog('[PERF] Conversation prefill skipped (no content)');
+      }
 
       if (conversationPrefill) {
         verboseLog(
@@ -1984,80 +2084,6 @@ Example respond_to_user call:
           '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
         );
       }
-
-      const startTime = Date.now();
-      const registryStreamId = streamId || actualSessionId;
-
-      const safeWrite = (event: Record<string, unknown>) => {
-        const eventType = event?.type;
-
-        // Debug logging for session_stop events
-        if (eventType === 'session_stop') {
-          console.log(
-            `📝 [ProviderInvocationRouter] Writing session_stop event for streamId: ${registryStreamId}`
-          );
-          console.log(`📝 [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
-        }
-
-        const payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
-          event,
-          '__serverTiming'
-        )
-          ? event
-          : {
-              ...event,
-              __serverTiming: {
-                emittedAt: Date.now(),
-                ...(() => {
-                  const rawTimestamp = event?.timestamp;
-                  if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp)) {
-                    return { sourceTimestamp: rawTimestamp };
-                  }
-                  if (typeof rawTimestamp === 'string') {
-                    const parsed = Date.parse(rawTimestamp);
-                    if (Number.isFinite(parsed)) {
-                      return { sourceTimestamp: parsed };
-                    }
-                  }
-                  return {};
-                })(),
-              },
-            };
-
-        try {
-          if (!res.writableEnded) {
-            res.write(`data: ${JSON.stringify(payload)}\n\n`);
-            if (eventType === 'session_stop') {
-              console.log(
-                `✅ [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
-              );
-            }
-          } else if (eventType === 'session_stop') {
-            console.warn(
-              `⚠️ [ProviderInvocationRouter] Could not write session_stop - res already ended`
-            );
-          }
-        } catch (writeError) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to write SSE event:', writeError);
-        }
-
-        // Broadcast to any additional subscribers
-        try {
-          broadcastToSubscribers(registryStreamId, payload);
-        } catch (broadcastError) {
-          console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to broadcast SSE event:',
-            broadcastError
-          );
-        }
-      };
-
-      // Send start event
-      safeWrite({
-        type: 'start',
-        sessionId: actualSessionId,
-        agentId,
-      });
 
       let sampleUtteranceCollisionHint: string | null = null;
       if (!hidden && typeof query === 'string' && toolsProviderService) {
@@ -2312,6 +2338,9 @@ Example respond_to_user call:
           { persist: false } // Don't persist until we have the full entry with process details
         );
 
+        perfLog(
+          `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
+        );
         sessionOrchestratorService
           .startInvocation({
             provider: effectiveProviderForAgent,

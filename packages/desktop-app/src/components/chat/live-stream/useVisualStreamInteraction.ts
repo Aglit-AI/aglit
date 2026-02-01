@@ -92,6 +92,15 @@ export interface UseVisualStreamInteractionResult {
 // ============================================================================
 
 export function getVisualStreamType(appId: string): VisualStreamType {
+  const normalizedAppId = appId?.toLowerCase?.() ?? '';
+  if (
+    normalizedAppId === 'com.google.chrome' ||
+    normalizedAppId === 'com.google.chrome.beta' ||
+    normalizedAppId === 'com.google.chrome.canary' ||
+    normalizedAppId === 'com.google.chrome.dev'
+  ) {
+    return 'browser';
+  }
   switch (appId) {
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
