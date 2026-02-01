@@ -65,6 +65,31 @@ function loadEnvFiles() {
 
 // Load env files before anything else
 loadEnvFiles();
+
+// Windows defaults for more reliable file watching + automation
+if (process.platform === 'win32') {
+  if (!process.env.AGLIT_POWERSHELL_TIMEOUT_MS) {
+    process.env.AGLIT_POWERSHELL_TIMEOUT_MS = '20000';
+  }
+  if (!process.env.AGLIT_DISABLE_NODE_PTY_PREWARM) {
+    process.env.AGLIT_DISABLE_NODE_PTY_PREWARM = '1';
+  }
+  if (!process.env.CHOKIDAR_USEPOLLING) {
+    process.env.CHOKIDAR_USEPOLLING = '1';
+  }
+  if (!process.env.CHOKIDAR_INTERVAL) {
+    process.env.CHOKIDAR_INTERVAL = '250';
+  }
+  if (!process.env.TSC_WATCHFILE) {
+    process.env.TSC_WATCHFILE = 'UsePolling';
+  }
+  if (!process.env.TSC_WATCHDIRECTORY) {
+    process.env.TSC_WATCHDIRECTORY = 'UsePolling';
+  }
+  if (!process.env.WATCHPACK_POLLING) {
+    process.env.WATCHPACK_POLLING = 'true';
+  }
+}
 const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');

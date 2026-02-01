@@ -18,7 +18,15 @@ import {
 import { enumerateWindows } from '../../../../../core/window';
 
 const execFileAsync = promisify(execFile);
-const POWERSHELL_TIMEOUT_MS = 5000;
+const DEFAULT_POWERSHELL_TIMEOUT_MS = 20000;
+const POWERSHELL_TIMEOUT_MS = (() => {
+  const raw = process.env.AGLIT_POWERSHELL_TIMEOUT_MS;
+  const parsed = raw ? Number(raw) : DEFAULT_POWERSHELL_TIMEOUT_MS;
+  if (Number.isFinite(parsed) && parsed > 0) {
+    return Math.max(parsed, 5000);
+  }
+  return DEFAULT_POWERSHELL_TIMEOUT_MS;
+})();
 const POWERSHELL_EXECUTABLE = process.platform === 'win32' ? 'powershell.exe' : 'powershell';
 const USER32_PRIMER = String.raw`
 if (-not ([Type]::GetType('NativeAutomation.User32'))) {
@@ -122,6 +130,21 @@ function Find-DesktopAutomationProcesses {
     }
   }
   return $matches
+}
+`;
+const POWERSHELL_PROCESS_HELPERS = String.raw`
+function Get-DesktopProcessPath {
+  param($process)
+  if (-not $process) { return $null }
+  try {
+    if ($process.Path) { return $process.Path }
+  } catch { }
+  try {
+    if ($process.MainModule -and $process.MainModule.FileName) {
+      return $process.MainModule.FileName
+    }
+  } catch { }
+  return $null
 }
 `;
 const UI_AUTOMATION_HELPERS = String.raw`
@@ -1221,18 +1244,9 @@ foreach ($proc in $processes) {
     }
 
     type ProcessInfo = { name?: string; appId?: string; frontmost?: boolean; hidden?: boolean };
-    const script = String.raw`
+    const script = this.buildProcessScript(
+      String.raw`
 $ErrorActionPreference = 'Stop';
-$foreground = [IntPtr]::Zero;
-$foregroundPid = 0;
-try {
-  $foreground = [NativeAutomation.User32]::GetForegroundWindow();
-  if ($foreground -ne [IntPtr]::Zero) {
-    $pidRef = 0;
-    [NativeAutomation.User32]::GetWindowThreadProcessId($foreground, [ref]$pidRef) | Out-Null;
-    $foregroundPid = $pidRef;
-  }
-} catch { }
 $result = @();
 foreach ($proc in Get-Process) {
   try {
@@ -1243,14 +1257,16 @@ foreach ($proc in Get-Process) {
   $result += [PSCustomObject]@{
     name = $proc.ProcessName
     appId = if ($path) { $path } else { $proc.ProcessName }
-    frontmost = ($proc.Id -eq $foregroundPid)
+    frontmost = $false
     hidden = [string]::IsNullOrWhiteSpace($proc.MainWindowTitle)
   }
 }
 $result | ConvertTo-Json -Compress
-`;
+`,
+      false
+    );
 
-    const response = await this.runPowerShellJson<ProcessInfo[]>(script);
+    const response = await this.runPowerShellJsonWithBuilder<ProcessInfo[]>(script);
     if (!response) {
       return [];
     }
@@ -1289,6 +1305,15 @@ $result | ConvertTo-Json -Compress
 
   private buildUser32Script(body: string): string {
     return `${USER32_PRIMER}\n${POWERSHELL_HELPERS}\n${body}`;
+  }
+
+  private buildHelperScript(body: string): string {
+    return `${POWERSHELL_HELPERS}\n${body}`;
+  }
+
+  private buildProcessScript(body: string, includeUser32: boolean): string {
+    const script = `${POWERSHELL_PROCESS_HELPERS}\n${body}`;
+    return includeUser32 ? `${USER32_PRIMER}\n${script}` : script;
   }
 
   private buildUiAutomationScript(body: string): string {
@@ -1344,6 +1369,10 @@ $result | ConvertTo-Json -Compress
 
   private runPowerShellJson<T>(body: string, timeoutMs?: number): Promise<T | null> {
     return this.runPowerShellJsonWithBuilder(this.buildUser32Script(body), timeoutMs);
+  }
+
+  private runPowerShellJsonWithoutUser32<T>(body: string, timeoutMs?: number): Promise<T | null> {
+    return this.runPowerShellJsonWithBuilder(this.buildHelperScript(body), timeoutMs);
   }
 
   private runUiAutomationJson<T>(body: string, timeoutMs?: number): Promise<T | null> {

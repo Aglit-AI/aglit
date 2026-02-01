@@ -2855,7 +2855,16 @@ Example respond_to_user call:
 
               if (assistantResponse && assistantResponse.trim()) {
                 trimmedAssistantResponse = assistantResponse.trim();
-                adapterContext.logAssistantMessage(trimmedAssistantResponse);
+                const providerEventType = providerEventPayload?.type;
+                const providerEventMetadata =
+                  providerEventType === 'provider_quota_exceeded' ||
+                  providerEventType === 'provider_error'
+                    ? { providerEventType, messageType: 'message' }
+                    : undefined;
+                adapterContext.logAssistantMessage(
+                  trimmedAssistantResponse,
+                  providerEventMetadata ? { metadata: providerEventMetadata } : undefined
+                );
                 appendAssistantOutput(
                   trimmedAssistantResponse.endsWith('\n')
                     ? trimmedAssistantResponse
@@ -2904,7 +2913,10 @@ Example respond_to_user call:
                 if (!trimmedAssistantResponse && providerEventPayload.message.trim().length > 0) {
                   const fallbackMessage = providerEventPayload.message.trim();
                   adapterContext.logAssistantMessage(fallbackMessage, {
-                    metadata: { providerEventType: providerEventPayload.type },
+                    metadata: {
+                      providerEventType: providerEventPayload.type,
+                      messageType: 'message',
+                    },
                   });
                   appendAssistantOutput(
                     fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`

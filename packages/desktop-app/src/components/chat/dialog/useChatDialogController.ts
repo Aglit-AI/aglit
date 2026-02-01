@@ -38,6 +38,7 @@ import {
   filterExamplePhrasesByTags,
   normalizeExamplePhraseList,
   normalizeProviderInput,
+  providerDisplayLabel,
 } from '@aglit-ai/types';
 import { chatAPI } from '../../../api/chat-api';
 import { p1_chatTools, p1_todoTools } from '../../../generated/tool-client';
@@ -70,6 +71,22 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
+const QUOTA_ERROR_TOKENS = ['quota', 'used up', 'limit', 'limits', 'exceeded'];
+const QUOTA_ERROR_PHRASE = "you've used up your limits";
+
+const isQuotaErrorMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (normalized.includes(QUOTA_ERROR_PHRASE)) {
+    return true;
+  }
+  if (!normalized.includes('quota') && !normalized.includes('limit')) {
+    return false;
+  }
+  return QUOTA_ERROR_TOKENS.some(token => normalized.includes(token));
+};
 
 export const resolveSessionIdForRef = ({
   sessionId,
@@ -288,6 +305,13 @@ type StreamEvent = {
     sourceTimestamp?: number;
     ingestLagMs?: number;
   };
+};
+
+type ProviderQuotaDialogState = {
+  provider: Provider | null;
+  providerLabel: string;
+  message: string;
+  sessionId: string;
 };
 
 type ToolStreamPayload = {
@@ -1542,6 +1566,8 @@ type ChatDialogController = {
   suggestedPhrases: SuggestedPhrasesResponse | null;
   streamingOutput: string;
   errorBanner: string | null;
+  providerQuotaDialog: ProviderQuotaDialogState | null;
+  dismissProviderQuotaDialog: () => void;
   pendingToolApproval: SessionPausedAction | null;
   setPendingToolApproval: Dispatch<SetStateAction<SessionPausedAction | null>>;
   approvingToolId: string | null;
@@ -1568,6 +1594,7 @@ type ChatDialogController = {
   handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
   sendTextMessage: (text: string) => Promise<void>;
   sendVoiceMessage: (text: string) => Promise<void>;
+  restartWithMessage: (text: string) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
   clearErrorBanner: () => void;
@@ -1638,6 +1665,13 @@ export function useChatDialogController({
   });
   const sessionIdRef = useRef<string | null>(sessionId);
   const [currentSession, setCurrentSession] = useState<SessionConversation | null>(null);
+  const [providerQuotaDialog, setProviderQuotaDialog] = useState<ProviderQuotaDialogState | null>(
+    null
+  );
+  const lastQuotaDialogSignatureRef = useRef<Record<string, string>>({});
+  const dismissProviderQuotaDialog = useCallback(() => {
+    setProviderQuotaDialog(null);
+  }, []);
 
   const normalizedSessionContext = useMemo(() => {
     if (typeof sessionContext !== 'string') {
@@ -2713,6 +2747,75 @@ export function useChatDialogController({
     () => toAgentSummary(resolvedApiAgent),
     [resolvedApiAgent]
   );
+
+  useEffect(() => {
+    const session = currentSession;
+    if (!session?.id) {
+      return;
+    }
+    const messages = session.messages ?? [];
+    if (messages.length === 0) {
+      return;
+    }
+    let latestAssistant: SessionMessage | null = null;
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const entry = messages[index];
+      if (entry.role !== 'assistant') {
+        continue;
+      }
+      if (typeof entry.content !== 'string') {
+        continue;
+      }
+      const trimmed = entry.content.trim();
+      if (!trimmed) {
+        continue;
+      }
+      latestAssistant = {
+        ...entry,
+        content: trimmed,
+      };
+      break;
+    }
+    if (!latestAssistant) {
+      return;
+    }
+    const metadata = latestAssistant.metadata as Record<string, unknown> | undefined;
+    const providerEventType =
+      typeof metadata?.providerEventType === 'string' ? metadata.providerEventType : null;
+    const messageText = latestAssistant.content as string;
+    const isQuotaEvent =
+      providerEventType === 'provider_quota_exceeded' || isQuotaErrorMessage(messageText);
+    if (!isQuotaEvent) {
+      return;
+    }
+    const timestampValue = ensureDate(latestAssistant.timestamp ?? Date.now()).getTime();
+    const signature = `${latestAssistant.role}:${messageText}:${timestampValue}`;
+    const lastSignature = lastQuotaDialogSignatureRef.current[session.id];
+    if (lastSignature === signature) {
+      return;
+    }
+    lastQuotaDialogSignatureRef.current[session.id] = signature;
+
+    const providerFromMetadata =
+      typeof metadata?.provider === 'string' ? metadata.provider.trim() : null;
+    const normalizedProvider =
+      normalizeProviderInput(providerFromMetadata) ??
+      normalizeProviderInput(session.sessionContext?.providerSettings?.chatProvider) ??
+      normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ??
+      null;
+    const providerDisplay =
+      normalizedProvider !== null ? providerDisplayLabel(normalizedProvider) : null;
+    const providerLabel =
+      providerDisplay ??
+      (providerFromMetadata && providerFromMetadata.length > 0 ? providerFromMetadata : 'Provider');
+
+    setProviderQuotaDialog({
+      provider: normalizedProvider,
+      providerLabel,
+      message: messageText,
+      sessionId: session.id,
+    });
+  }, [currentSession, resolvedAgent?.providerSettings?.chatProvider]);
 
   const fillerPhrases = resolvedApiAgent?.fillerPhrases;
 
@@ -4307,6 +4410,7 @@ export function useChatDialogController({
   const resetAndClose = useCallback(() => {
     setMessage('');
     setErrorBanner(null);
+    setProviderQuotaDialog(null);
     onClose();
   }, [onClose]);
 
@@ -4580,39 +4684,120 @@ export function useChatDialogController({
       ) {
         const eventRecord = event as Record<string, unknown>;
         const providerNameRaw = eventRecord.provider;
+        const normalizedProvider =
+          normalizeProviderInput(
+            typeof providerNameRaw === 'string' ? providerNameRaw : undefined
+          ) ??
+          normalizeProviderInput(currentSession?.sessionContext?.providerSettings?.chatProvider) ??
+          normalizeProviderInput(resolvedAgent?.providerSettings?.chatProvider) ??
+          null;
+        const providerDisplay =
+          normalizedProvider !== null ? providerDisplayLabel(normalizedProvider) : null;
         const providerLabel =
-          typeof providerNameRaw === 'string' && providerNameRaw.trim().length > 0
+          providerDisplay ??
+          (typeof providerNameRaw === 'string' && providerNameRaw.trim().length > 0
             ? providerNameRaw.trim()
-            : 'Provider';
+            : 'Provider');
         const messageTextRaw = eventRecord.message;
+        const isQuotaExceeded =
+          event.type === 'provider_quota_exceeded' ||
+          (typeof messageTextRaw === 'string' && isQuotaErrorMessage(messageTextRaw));
         const fallbackMessage =
           typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
             ? messageTextRaw.trim()
-            : event.type === 'provider_quota_exceeded'
-              ? `${providerLabel} hit its usage limits. Try again later or switch providers.`
+            : isQuotaExceeded
+              ? `${providerLabel} quota has been used up. Upgrade your plan or swap accounts to continue.`
               : `${providerLabel} encountered an error and stopped responding.`;
 
-        const providerEventMessage: SessionMessage = {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          content: fallbackMessage,
-          timestamp: new Date(),
-          metadata: {
-            providerEventType: event.type,
-            provider: providerLabel,
-          },
+        const providerMetadata = {
+          providerEventType: event.type,
+          provider: providerLabel,
         };
 
-        setCurrentSession(prev => {
-          if (!prev) {
-            return prev;
+        const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
+        const hasSessionContext = Boolean(sessionContextRef.current[trackedSessionId]);
+        let updatedExisting = false;
+        if (hasSessionContext) {
+          for (let index = existingEvents.length - 1; index >= 0; index -= 1) {
+            const entry = existingEvents[index];
+            if (entry.kind !== 'message') {
+              continue;
+            }
+            const candidate = entry.message;
+            if (candidate.role !== 'assistant') {
+              continue;
+            }
+            if (typeof candidate.content !== 'string') {
+              continue;
+            }
+            if (candidate.content.trim() !== fallbackMessage) {
+              continue;
+            }
+            const nextMessage: SessionMessage = {
+              ...candidate,
+              messageType: 'message',
+              metadata: {
+                ...(candidate.metadata as Record<string, unknown> | undefined),
+                ...providerMetadata,
+              },
+            };
+            const nextEvents = [...existingEvents];
+            nextEvents[index] = {
+              ...entry,
+              message: nextMessage,
+            };
+            sessionEventsRef.current[trackedSessionId] = nextEvents;
+            rebuildConversationFromEvents(trackedSessionId);
+            updatedExisting = true;
+            break;
           }
-          return {
-            ...prev,
-            messages: [...prev.messages, providerEventMessage],
-            lastActivity: new Date(),
+        }
+
+        if (!updatedExisting) {
+          const providerEventMessage: SessionMessage = {
+            id: crypto.randomUUID(),
+            role: 'assistant',
+            content: fallbackMessage,
+            timestamp: new Date(),
+            messageType: 'message',
+            metadata: providerMetadata,
           };
-        });
+          if (hasSessionContext) {
+            const messageEvent: SessionEvent = {
+              kind: 'message' as const,
+              timestamp: providerEventMessage.timestamp,
+              message: providerEventMessage,
+            };
+            sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
+              existingEvents,
+              messageEvent
+            );
+            rebuildConversationFromEvents(trackedSessionId);
+          } else {
+            setCurrentSession(prev => {
+              if (!prev) {
+                return prev;
+              }
+              return {
+                ...prev,
+                messages: [...prev.messages, providerEventMessage],
+                lastActivity: new Date(),
+              };
+            });
+            useSessionConversationStore
+              .getState()
+              .appendMessage(trackedSessionId, providerEventMessage);
+          }
+        }
+
+        if (isQuotaExceeded) {
+          setProviderQuotaDialog({
+            provider: normalizedProvider,
+            providerLabel,
+            message: fallbackMessage,
+            sessionId: trackedSessionId,
+          });
+        }
 
         setLoading(false);
         sessionEndedRef.current = true;
@@ -5915,12 +6100,15 @@ export function useChatDialogController({
       storeActiveSession?.hasPendingApproval,
       currentSession?.pausedAction?.status,
       currentSession?.sessionContext?.autoApproveTools,
+      currentSession?.sessionContext?.providerSettings?.chatProvider,
       currentSession?.id,
       currentSession?.lastActivity,
       sessionId,
       storeActiveSession?.lastActivity,
       updateAwaitingUserMessageState,
       updateLocalSessionContext,
+      resolvedAgent?.providerSettings?.chatProvider,
+      windowed,
     ]
   );
 
@@ -6851,6 +7039,20 @@ export function useChatDialogController({
     [resolvedAgent?.name, agentId, handleStream]
   );
 
+  const restartWithMessage = useCallback(
+    async (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+
+      await handleStream({
+        message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+        suppressUserMessageLog: true,
+        recordUserMessage: false,
+      });
+    },
+    [resolvedAgent?.name, agentId, handleStream]
+  );
+
   // Send a voice transcription as a chat message (bypasses message state)
   // Passes voiceMode: true so the LLM knows to use the speak tool
   const sendVoiceMessage = useCallback(
@@ -7497,6 +7699,8 @@ export function useChatDialogController({
     suggestedPhrases,
     streamingOutput,
     errorBanner,
+    providerQuotaDialog,
+    dismissProviderQuotaDialog,
     pendingToolApproval,
     setPendingToolApproval, // Exposed for WebSocket event handling in voice mode
     approvingToolId,
@@ -7511,6 +7715,7 @@ export function useChatDialogController({
     handleSendMessage,
     sendTextMessage,
     sendVoiceMessage,
+    restartWithMessage,
     handleExamplePhraseClick,
     resetAndClose,
     clearErrorBanner,

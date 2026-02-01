@@ -11,6 +11,21 @@ if (!isWin) {
   process.exit(1);
 }
 
+const setDefaultEnv = (key, value) => {
+  if (process.env[key] === undefined) {
+    process.env[key] = value;
+  }
+};
+
+// Windows defaults for more reliable file watching + automation
+setDefaultEnv('AGLIT_POWERSHELL_TIMEOUT_MS', '20000');
+setDefaultEnv('AGLIT_DISABLE_NODE_PTY_PREWARM', '1');
+setDefaultEnv('CHOKIDAR_USEPOLLING', '1');
+setDefaultEnv('CHOKIDAR_INTERVAL', '250');
+setDefaultEnv('TSC_WATCHFILE', 'UsePolling');
+setDefaultEnv('TSC_WATCHDIRECTORY', 'UsePolling');
+setDefaultEnv('WATCHPACK_POLLING', 'true');
+
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { stdio: 'inherit', shell: false, windowsHide: true, ...options });
 

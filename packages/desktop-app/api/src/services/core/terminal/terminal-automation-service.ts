@@ -413,6 +413,20 @@ export class TerminalService {
     }
     this.nodePtyPrewarmStarted = true;
 
+    const disablePrewarm = ['1', 'true', 'yes'].includes(
+      String(process.env.AGLIT_DISABLE_NODE_PTY_PREWARM || '')
+        .trim()
+        .toLowerCase()
+    );
+    if (disablePrewarm) {
+      console.log('🧊 [TerminalService] node-pty prewarm disabled via env');
+      return;
+    }
+
+    const rawDelay = String(process.env.AGLIT_NODE_PTY_PREWARM_DELAY_MS || '').trim();
+    const parsedDelay = rawDelay ? Number(rawDelay) : 0;
+    const delayMs = Number.isFinite(parsedDelay) ? Math.max(0, parsedDelay) : 0;
+
     setTimeout(() => {
       try {
         loadNodePty();
@@ -420,7 +434,7 @@ export class TerminalService {
       } catch (error) {
         console.warn('⚠️ [TerminalService] Failed to preload node-pty module:', error);
       }
-    }, 0);
+    }, delayMs);
   }
 
   private async applyAgentStartDirectoryIfNeeded(

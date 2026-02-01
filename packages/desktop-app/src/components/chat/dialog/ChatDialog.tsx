@@ -5,6 +5,7 @@ import ReactDOM from 'react-dom';
 import type {
   AgentSecurityConfig,
   LiveStream,
+  Provider,
   ProviderModelSettings,
   SessionConversation,
   SessionPausedAction,
@@ -98,6 +99,8 @@ import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { DesktopChatHeader } from './DesktopChatHeader';
+import { ProviderQuotaDialog } from './ProviderQuotaDialog';
+import { ProviderReloginDialog } from './ProviderReloginDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatDialogProps } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
@@ -146,6 +149,15 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
+
+const PROVIDER_UPGRADE_URLS: Partial<Record<Provider, string>> = {
+  gemini:
+    'https://one.google.com/intl/en/about/google-ai-plans/?utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota',
+  claude:
+    'https://claude.ai/upgrade?utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota',
+  codex:
+    'https://chatgpt.com/pricing?utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota',
+};
 
 const toTimestamp = (value: unknown): number | null => {
   if (value instanceof Date) {
@@ -472,6 +484,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     streamingOutput,
     errorBanner,
     clearErrorBanner,
+    providerQuotaDialog,
+    dismissProviderQuotaDialog,
     pendingToolApproval,
     setPendingToolApproval,
     approvingToolId,
@@ -483,6 +497,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleSendMessage,
     sendTextMessage,
     sendVoiceMessage,
+    restartWithMessage,
     handleExamplePhraseClick,
     resetAndClose,
     abortStreaming,
@@ -533,6 +548,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
+  const [reloginProvider, setReloginProvider] = useState<Provider | null>(null);
+  const [pendingProviderSwitch, setPendingProviderSwitch] = useState<{
+    sessionId: string;
+    message: string;
+    settingsOpened: boolean;
+  } | null>(null);
   const skipIntroOnToggleRef = useRef(false);
   const { showRejectReasonDialog, setShowRejectReasonDialog, rejectReason, setRejectReason } =
     dialogState;
@@ -568,6 +589,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     () => (sessionTitle ? `Chat settings for ${sessionTitle}` : 'Chat settings'),
     [sessionTitle]
   );
+  const providerUpgradeUrl = useMemo(() => {
+    const provider = providerQuotaDialog?.provider ?? null;
+    if (!provider) {
+      return null;
+    }
+    return PROVIDER_UPGRADE_URLS[provider] ?? null;
+  }, [providerQuotaDialog?.provider]);
   // Settings can target a session or fall back to agent-level settings (prefixed with "agent:")
   // This allows opening settings before any message is sent
   const settingsSessionId = useMemo(
@@ -581,11 +609,105 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
   const openSettings = useChatSettingsStore(state => state.openSettings);
+  const setActiveSettingsTab = useChatSettingsStore(state => state.setActiveTab);
+  const settingsIsOpen = useChatSettingsStore(
+    useCallback(
+      state => (settingsSessionId ? Boolean(state.sessions[settingsSessionId]?.isOpen) : false),
+      [settingsSessionId]
+    )
+  );
   const handleOpenSettings = useCallback(() => {
     // Allow opening settings even without a real session (agent-only mode)
     if (!settingsSessionId) return;
     openSettings(settingsSessionId);
   }, [openSettings, settingsSessionId]);
+
+  const handleProviderUpgrade = useCallback(() => {
+    if (!providerUpgradeUrl) {
+      return;
+    }
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(providerUpgradeUrl);
+    } else {
+      window.open(providerUpgradeUrl, '_blank', 'noopener,noreferrer');
+    }
+    dismissProviderQuotaDialog();
+  }, [dismissProviderQuotaDialog, providerUpgradeUrl]);
+
+  const handleProviderSwapAccounts = useCallback(() => {
+    const provider = providerQuotaDialog?.provider ?? null;
+    if (!provider) {
+      return;
+    }
+    setReloginProvider(provider);
+    dismissProviderQuotaDialog();
+  }, [dismissProviderQuotaDialog, providerQuotaDialog?.provider]);
+
+  const resolveLastUserMessage = useCallback((messages?: SessionConversation['messages']) => {
+    if (!messages || messages.length === 0) {
+      return null;
+    }
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const entry = messages[index];
+      if (entry.role !== 'user') {
+        continue;
+      }
+      if (typeof entry.content !== 'string') {
+        continue;
+      }
+      const trimmed = entry.content.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+    return null;
+  }, []);
+
+  const handleProviderSwitch = useCallback(async () => {
+    const targetSessionId = currentSession?.id ?? sessionId ?? null;
+    if (!targetSessionId) {
+      showError('Start a session before switching providers.');
+      return;
+    }
+    const lastUserMessage = resolveLastUserMessage(currentSession?.messages);
+    if (!lastUserMessage) {
+      showError('No recent user message to retry.');
+      return;
+    }
+
+    setPendingProviderSwitch({
+      sessionId: targetSessionId,
+      message: lastUserMessage,
+      settingsOpened: false,
+    });
+    await abortStreaming();
+    openSettings(targetSessionId);
+    setActiveSettingsTab(targetSessionId, 'details');
+    dismissProviderQuotaDialog();
+  }, [
+    abortStreaming,
+    currentSession?.id,
+    currentSession?.messages,
+    dismissProviderQuotaDialog,
+    openSettings,
+    resolveLastUserMessage,
+    sessionId,
+    setActiveSettingsTab,
+    showError,
+  ]);
+
+  useEffect(() => {
+    if (!pendingProviderSwitch) {
+      return;
+    }
+    if (settingsIsOpen && !pendingProviderSwitch.settingsOpened) {
+      setPendingProviderSwitch(prev => (prev ? { ...prev, settingsOpened: true } : prev));
+      return;
+    }
+    if (!settingsIsOpen && pendingProviderSwitch.settingsOpened) {
+      setPendingProviderSwitch(null);
+    }
+  }, [pendingProviderSwitch, settingsIsOpen]);
 
   // Chat title rename logic - extracted to dedicated hook
   const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;
@@ -4161,12 +4283,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           providerSettings: cleanedSettings,
         },
       });
+
+      if (pendingProviderSwitch && pendingProviderSwitch.sessionId === effectiveSessionId) {
+        const messageToRetry = pendingProviderSwitch.message;
+        setPendingProviderSwitch(null);
+        void restartWithMessage(messageToRetry);
+      }
     },
     [
       agentId,
       currentSession,
       effectiveSessionId,
       normalizeModelValue,
+      pendingProviderSwitch,
+      restartWithMessage,
       sessionIsActive,
       updateConversation,
     ]
@@ -4927,6 +5057,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   ) : null;
 
+  const providerQuotaDialogElement = providerQuotaDialog ? (
+    <ProviderQuotaDialog
+      isOpen={true}
+      provider={providerQuotaDialog.provider}
+      providerLabel={providerQuotaDialog.providerLabel}
+      message={providerQuotaDialog.message}
+      onClose={dismissProviderQuotaDialog}
+      onUpgrade={providerUpgradeUrl ? handleProviderUpgrade : undefined}
+      onSwapAccounts={providerQuotaDialog.provider ? handleProviderSwapAccounts : undefined}
+      onSwitchProvider={handleProviderSwitch}
+    />
+  ) : null;
+
+  const providerReloginDialogElement = reloginProvider ? (
+    <ProviderReloginDialog
+      isOpen={true}
+      provider={reloginProvider}
+      onClose={() => setReloginProvider(null)}
+    />
+  ) : null;
+
   // Expanded stream dialog - shows when a collapsed preview is clicked
   const activeStream = activeStreamId ? liveStreams.find(s => s.streamId === activeStreamId) : null;
   useEffect(() => {
@@ -4971,6 +5122,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {approvalDialogReminder}
           {assistantReasoningDialog}
           {reasoningToolDialog}
+          {providerQuotaDialogElement}
+          {providerReloginDialogElement}
           {/* Tool execution dialog from todo Done pill */}
           {todoSelectedExecution && (
             <ToolDetailDialog
@@ -5103,6 +5256,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {approvalDialogReminder}
           {assistantReasoningDialog}
           {reasoningToolDialog}
+          {providerQuotaDialogElement}
+          {providerReloginDialogElement}
           {rejectReasonDialog}
           {expandedStreamDialog}
           <AgentMemoryDialog
@@ -5160,6 +5315,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {!avatarOverlayActive && approvalDialogReminder}
         {assistantReasoningDialog}
         {reasoningToolDialog}
+        {!avatarOverlayActive && providerQuotaDialogElement}
+        {!avatarOverlayActive && providerReloginDialogElement}
         {/* Tool execution dialog from todo Done pill */}
         {todoSelectedExecution && (
           <ToolDetailDialog
