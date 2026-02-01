@@ -10,10 +10,34 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const { spawn } = require('child_process');
 const path = require('path');
 
 const { execSync } = require('child_process');
+
+function resolveDevLogDir() {
+  if (process.env.AGLIT_DEV_LOG_DIR) {
+    return process.env.AGLIT_DEV_LOG_DIR;
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, '@aglit-ai', 'desktop-app');
+  }
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+  }
+  return path.join(os.homedir(), '.config', '@aglit-ai', 'desktop-app');
+}
+
+const DEV_LOG_DIR = resolveDevLogDir();
+const DEV_LOG_PATH = path.join(DEV_LOG_DIR, 'dev-watch.log');
+fs.mkdirSync(DEV_LOG_DIR, { recursive: true });
+const devLogStream = fs.createWriteStream(DEV_LOG_PATH, { flags: 'a' });
+
+function appendDevLog(line) {
+  devLogStream.write(`[${new Date().toISOString()}] ${line}\n`);
+}
 
 const ROOT_DIR = path.join(__dirname, '..', '..');
 const DESKTOP_APP_DIR = path.join(ROOT_DIR, 'packages', 'desktop-app');
@@ -124,6 +148,7 @@ const colors = {
 
 function log(message, color = colors.reset, level = 'info') {
   console.log(`${color}${message}${colors.reset}`);
+  appendDevLog(`[${level}] ${message}`);
 }
 
 function runCommand(command, args, cwd = ROOT_DIR, label = '') {
@@ -143,6 +168,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
     process.stdout.on('data', (data) => {
       const output = data.toString();
       stdout += output;
+      appendDevLog(`[${label}] ${output.trimEnd()}`);
       // Filter out common verbose messages
       const verbosePatterns = [
         'Watching for file changes',
@@ -165,6 +191,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
     process.stderr.on('data', (data) => {
       const output = data.toString();
       stderr += output;
+      appendDevLog(`[${label}] ${output.trimEnd()}`);
       const lines = output.split(/\r?\n/);
       lines.forEach(line => {
         const trimmed = line.trimEnd();
@@ -388,7 +415,7 @@ async function main() {
     );
 
     log('🔧 Verifying native dependencies...', colors.yellow);
-    await runCommand('node', ['scripts/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD');
+    await runCommand('node', ['scripts/tools/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD');
 
     // Start watchers with dependency order
     log('🎯 Starting development watchers...', colors.yellow);

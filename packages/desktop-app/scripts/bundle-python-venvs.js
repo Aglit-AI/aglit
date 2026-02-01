@@ -399,12 +399,20 @@ async function compressVenvAsync(venvName, platform) {
   const archiveName = `${venvName}.tar.gz`;
   const archivePath = path.join(BUNDLE_DEST, archiveName);
 
+  const requiresSigning =
+    process.platform === 'darwin' &&
+    process.env.SKIP_CODE_SIGNING !== '1' &&
+    process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false';
+
   // Check if cached archive is valid (hash-based)
-  if (isCacheValid(venvPath, archivePath, platform)) {
+  if (!requiresSigning && isCacheValid(venvPath, archivePath, platform)) {
     const archiveStat = fs.statSync(archivePath);
     const sizeMB = (archiveStat.size / 1024 / 1024).toFixed(1);
     log(`⚡ ${venvName}: ${sizeMB} MB (cached, unchanged)`);
     return { name: venvName, path: archivePath, size: archiveStat.size };
+  }
+  if (requiresSigning) {
+    log(`🔏 ${venvName}: code signing required, rebuilding archive`);
   }
 
   log(`📦 Processing ${venvName}...`);

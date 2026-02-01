@@ -55,6 +55,11 @@ function logToFile(message) {
   fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
 }
 
+function logRawToFile(message) {
+  ensureLogDir();
+  fs.appendFileSync(DEPLOY_LOG_PATH, message);
+}
+
 function log(message) {
   console.log(`🚀 [Deploy] ${message}`);
   logToFile(`[INFO] ${message}`);
@@ -154,13 +159,31 @@ function run(command, options = {}) {
   log(`Running: ${command}`);
   try {
     const result = execSync(command, {
-      stdio: options.silent ? 'pipe' : 'inherit',
+      stdio: 'pipe',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
       env: options.env || process.env,
     });
+    if (result) {
+      if (!options.silent) {
+        process.stdout.write(result);
+      }
+      logRawToFile(result);
+    }
     return result;
   } catch (err) {
+    if (err.stdout) {
+      if (!options.silent) {
+        process.stdout.write(err.stdout);
+      }
+      logRawToFile(err.stdout);
+    }
+    if (err.stderr) {
+      if (!options.silent) {
+        process.stderr.write(err.stderr);
+      }
+      logRawToFile(err.stderr);
+    }
     error(`Command failed: ${command}`);
     error(err.message);
     process.exit(1);

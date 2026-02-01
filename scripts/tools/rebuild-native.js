@@ -10,7 +10,8 @@ const { rebuild } = require('@electron/rebuild');
 
 async function main() {
   const projectRoot = path.resolve(__dirname, '..', '..');
-  const desktopPkg = require('../packages/desktop-app/package.json');
+  const desktopPkgPath = path.join(projectRoot, 'packages', 'desktop-app', 'package.json');
+  const desktopPkg = require(desktopPkgPath);
 
   const rawVersion =
     process.env.ELECTRON_VERSION ||
