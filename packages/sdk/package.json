@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/sdk",
-  "version": "0.1.7",
+  "version": "0.1.9",
   "private": false,
   "description": "Aglit AI SDK helpers + OpenAPI-driven client generation entrypoints",
   "author": "Aglit AI <support@aglit.ai>",

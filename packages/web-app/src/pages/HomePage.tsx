@@ -899,13 +899,6 @@ function MarketingHomePage() {
                         </span>
                         <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-110" />
                       </button>
-                      <button
-                        type="button"
-                        disabled
-                        className="inline-flex h-12 min-w-[220px] items-center justify-center gap-2 rounded-lg border-2 border-slate-700/40 bg-slate-900/70 px-6 py-3 text-sm font-semibold text-slate-500 transition-colors duration-300 opacity-70 cursor-not-allowed sm:h-14 sm:min-w-[240px] sm:px-8 sm:py-4 sm:text-base"
-                      >
-                        <span>{t('webApp.linuxSoon')}</span>
-                      </button>
                     </div>
                     <p className="mt-3 text-xs text-center text-blue-100/70 sm:text-sm">
                       By downloading, you agree to our{' '}
