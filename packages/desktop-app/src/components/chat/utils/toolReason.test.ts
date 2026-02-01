@@ -4,6 +4,7 @@ import {
   extractReasonFromRecord,
   extractReasonString,
   formatToolReasonText,
+  resolvePendingApprovalRequest,
   resolvePendingToolReason,
   resolveToolReason,
 } from './toolReason';
@@ -46,5 +47,24 @@ describe('toolReason utilities', () => {
       message: 'fallback message',
     } as any;
     expect(resolvePendingToolReason(pending)).toBe('from args');
+  });
+
+  it('sanitizes approval requests that use tool IDs', () => {
+    const pending = {
+      approvalRequest: 'I need to p1_browser to do this. May I proceed?',
+      tool: { displayName: 'Browser' },
+    } as any;
+    expect(resolvePendingApprovalRequest(pending)).toBe(
+      'I need to use the browser to do this. May I proceed?'
+    );
+  });
+
+  it('keeps human approval requests intact', () => {
+    const pending = {
+      approvalRequest: 'I need to open Chrome to do this. May I proceed?',
+    } as any;
+    expect(resolvePendingApprovalRequest(pending)).toBe(
+      'I need to open Chrome to do this. May I proceed?'
+    );
   });
 });

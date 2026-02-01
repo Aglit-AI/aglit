@@ -59,7 +59,13 @@ import {
   sessionDebugLog,
 } from '../../../utils/debugFlags';
 import { usePerformanceMonitor } from '../../../utils/performanceMonitor';
+import {
+  type ProviderAuthMode,
+  getProviderUpgradeUrl,
+  isProviderAuthenticated,
+} from '../../../utils/providerAuth';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { useWhyDidYouUpdate } from '../../../utils/useWhyDidYouUpdate';
 import { Dialog } from '../../Dialog';
@@ -149,15 +155,6 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
-
-const PROVIDER_UPGRADE_URLS: Partial<Record<Provider, string>> = {
-  gemini:
-    'https://one.google.com/intl/en/about/google-ai-plans/?utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota',
-  claude:
-    'https://claude.ai/upgrade?utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota',
-  codex:
-    'https://chatgpt.com/pricing?utm_source=aglit-ai&utm_medium=app&utm_campaign=provider_quota',
-};
 
 const toTimestamp = (value: unknown): number | null => {
   if (value instanceof Date) {
@@ -548,11 +545,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
-  const [reloginProvider, setReloginProvider] = useState<Provider | null>(null);
+  const [providerAuthDialog, setProviderAuthDialog] = useState<{
+    provider: Provider;
+    mode: ProviderAuthMode;
+  } | null>(null);
   const [pendingProviderSwitch, setPendingProviderSwitch] = useState<{
     sessionId: string;
     message: string;
     settingsOpened: boolean;
+  } | null>(null);
+  const [pendingProviderRetry, setPendingProviderRetry] = useState<{
+    sessionId: string;
+    message: string;
   } | null>(null);
   const skipIntroOnToggleRef = useRef(false);
   const { showRejectReasonDialog, setShowRejectReasonDialog, rejectReason, setRejectReason } =
@@ -590,11 +594,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [sessionTitle]
   );
   const providerUpgradeUrl = useMemo(() => {
-    const provider = providerQuotaDialog?.provider ?? null;
-    if (!provider) {
-      return null;
-    }
-    return PROVIDER_UPGRADE_URLS[provider] ?? null;
+    return getProviderUpgradeUrl(providerQuotaDialog?.provider ?? null);
   }, [providerQuotaDialog?.provider]);
   // Settings can target a session or fall back to agent-level settings (prefixed with "agent:")
   // This allows opening settings before any message is sent
@@ -639,7 +639,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!provider) {
       return;
     }
-    setReloginProvider(provider);
+    setProviderAuthDialog({ provider, mode: 'relogin' });
     dismissProviderQuotaDialog();
   }, [dismissProviderQuotaDialog, providerQuotaDialog?.provider]);
 
@@ -663,6 +663,38 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return null;
   }, []);
 
+  const resolveFirstUnauthedProvider = useCallback(
+    async (providers: Array<Provider | null | undefined>) => {
+      const uniqueProviders = Array.from(
+        new Set(providers.filter(Boolean) as Provider[])
+      ) as Provider[];
+      if (uniqueProviders.length === 0) {
+        return null;
+      }
+      try {
+        const status = await fetchProviderSetupStatus();
+        for (const provider of uniqueProviders) {
+          if (!isProviderAuthenticated(provider, status.cliStatus)) {
+            return provider;
+          }
+        }
+      } catch {
+        // Ignore auth status failures
+      }
+      return null;
+    },
+    []
+  );
+
+  const handleProviderAuthComplete = useCallback(() => {
+    if (pendingProviderRetry) {
+      const messageToRetry = pendingProviderRetry.message;
+      setPendingProviderRetry(null);
+      void restartWithMessage(messageToRetry);
+    }
+    setProviderAuthDialog(null);
+  }, [pendingProviderRetry, restartWithMessage, setProviderAuthDialog]);
+
   const handleProviderSwitch = useCallback(async () => {
     const targetSessionId = currentSession?.id ?? sessionId ?? null;
     if (!targetSessionId) {
@@ -675,6 +707,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    setPendingProviderRetry(null);
     setPendingProviderSwitch({
       sessionId: targetSessionId,
       message: lastUserMessage,
@@ -3439,7 +3472,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setAutoApproveTools,
       autoApproveOverrideRef,
       pendingToolApproval,
-      onApprovePendingTool: handleApproveTool,
       requireApproval: async reason => {
         if (!biometricToolApprovalEnabled || !shouldRequireTouchId()) {
           return true;
@@ -4287,6 +4319,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (pendingProviderSwitch && pendingProviderSwitch.sessionId === effectiveSessionId) {
         const messageToRetry = pendingProviderSwitch.message;
         setPendingProviderSwitch(null);
+        setPendingProviderRetry({ sessionId: effectiveSessionId, message: messageToRetry });
+        const unauthProvider = await resolveFirstUnauthedProvider([
+          cleanedSettings.chatProvider ?? null,
+          cleanedSettings.visionProvider ?? null,
+        ]);
+        if (unauthProvider) {
+          setProviderAuthDialog({ provider: unauthProvider, mode: 'login' });
+          return;
+        }
+        setPendingProviderRetry(null);
         void restartWithMessage(messageToRetry);
       }
     },
@@ -4296,8 +4338,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       effectiveSessionId,
       normalizeModelValue,
       pendingProviderSwitch,
+      resolveFirstUnauthedProvider,
       restartWithMessage,
       sessionIsActive,
+      setProviderAuthDialog,
       updateConversation,
     ]
   );
@@ -5070,11 +5114,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     />
   ) : null;
 
-  const providerReloginDialogElement = reloginProvider ? (
+  const providerReloginDialogElement = providerAuthDialog ? (
     <ProviderReloginDialog
       isOpen={true}
-      provider={reloginProvider}
-      onClose={() => setReloginProvider(null)}
+      provider={providerAuthDialog.provider}
+      mode={providerAuthDialog.mode}
+      onAuthenticated={handleProviderAuthComplete}
+      onClose={() => setProviderAuthDialog(null)}
     />
   ) : null;
 

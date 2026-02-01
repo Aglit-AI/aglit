@@ -13,7 +13,6 @@ interface AutoApproveHandlerOptions {
   setAutoApproveTools: (value: boolean) => void;
   autoApproveOverrideRef: React.MutableRefObject<{ value: boolean; timestamp: number } | null>;
   pendingToolApproval?: SessionPausedAction | null;
-  onApprovePendingTool: (toolId: string) => Promise<void> | void;
   requireApproval?: (reason: string) => Promise<boolean>;
   onClearPendingApproval?: () => void;
 }
@@ -26,7 +25,6 @@ export const useAutoApproveHandler = ({
   setAutoApproveTools,
   autoApproveOverrideRef,
   pendingToolApproval,
-  onApprovePendingTool,
   requireApproval,
   onClearPendingApproval,
 }: AutoApproveHandlerOptions) => {
@@ -72,9 +70,8 @@ export const useAutoApproveHandler = ({
 
         autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
-        if (enabled && pendingToolApproval) {
-          void onApprovePendingTool(pendingToolApproval.id);
-        }
+        // Pending approvals will auto-resolve once agent mode is enabled.
+        // Avoid triggering approval here to prevent duplicate biometric prompts.
       } catch (error) {
         console.error('❌ Failed to update autopilot:', error);
         setAutoApproveTools(previous);
@@ -86,7 +83,6 @@ export const useAutoApproveHandler = ({
       autoApproveOverrideRef,
       autoApproveTools,
       fallbackSessionId,
-      onApprovePendingTool,
       pendingToolApproval,
       pendingToolApproval?.sessionId,
       requireApproval,

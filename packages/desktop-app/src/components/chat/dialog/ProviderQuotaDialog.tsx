@@ -82,7 +82,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
             type="button"
             onClick={onUpgrade}
             disabled={!onUpgrade}
-            className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
           >
             <ArrowUpRight className="h-4 w-4" />
             Upgrade

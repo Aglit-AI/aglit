@@ -41,7 +41,6 @@ const TestHarness = ({
     setAutoApproveTools,
     autoApproveOverrideRef,
     pendingToolApproval: null,
-    onApprovePendingTool: jest.fn(),
     requireApproval,
   });
 

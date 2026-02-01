@@ -1,6 +1,52 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
 const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
+const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/i;
+const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
+  p1_browser: 'use the browser',
+  p1_terminal: 'use the terminal',
+  p1_file: 'work with files',
+  p1_desktop: 'use the desktop',
+  p1_system: 'use system tools',
+  p1_chat: 'use chat tools',
+  p1_avatar: 'use the avatar',
+  p1_memory: 'use memory tools',
+  p1_mcp: 'use MCP tools',
+  p1_custom: 'use a custom tool',
+  p1_tool: 'manage tools',
+  p1_task: 'manage tasks',
+  p1_todo: 'manage todos',
+  p1_profile: 'use profiles',
+  p1_model: 'use model settings',
+  p1_office: 'use office tools',
+  p1_device: 'use device tools',
+  p1_camera: 'use the camera',
+};
+
+const normalizeApprovalRequest = (
+  value: string,
+  pendingToolApproval?: SessionPausedAction | null
+): string | null => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const match = trimmed.match(TOOL_ID_APPROVAL_PATTERN);
+  if (!match) {
+    return trimmed;
+  }
+  const toolId = match[1].toLowerCase();
+  const replacement =
+    TOOL_ID_APPROVAL_REPLACEMENTS[toolId] ??
+    (pendingToolApproval?.tool?.displayName?.trim()
+      ? `use ${pendingToolApproval.tool.displayName.trim()}`
+      : null);
+  if (!replacement) {
+    return null;
+  }
+  const token = match[1];
+  return trimmed.replace(new RegExp(`\\b${token}\\b`, 'i'), replacement);
+};
 
 export const extractReasonString = (value: unknown): string | null => {
   if (!value) {
@@ -130,18 +176,18 @@ export const resolvePendingApprovalRequest = (
   }
   const approvalRequest = pendingToolApproval.approvalRequest;
   if (typeof approvalRequest === 'string') {
-    const trimmed = approvalRequest.trim();
-    if (trimmed) {
-      return trimmed;
+    const normalized = normalizeApprovalRequest(approvalRequest, pendingToolApproval);
+    if (normalized) {
+      return normalized;
     }
   }
   const pendingArgs = pendingToolApproval.tool?.arguments;
   if (pendingArgs && typeof pendingArgs === 'object') {
     const argsApproval = (pendingArgs as Record<string, unknown>).x_aglit_ai_approval_request;
     if (typeof argsApproval === 'string') {
-      const trimmed = argsApproval.trim();
-      if (trimmed) {
-        return trimmed;
+      const normalized = normalizeApprovalRequest(argsApproval, pendingToolApproval);
+      if (normalized) {
+        return normalized;
       }
     }
   }

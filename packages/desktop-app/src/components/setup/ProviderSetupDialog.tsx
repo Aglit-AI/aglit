@@ -8,11 +8,13 @@ import {
   type TerminalStreamStatus,
 } from '@/components/terminal/InteractiveTerminal';
 import modelsDoc from '@/content/models/models.md?raw';
+import { useProviderAuthFlow } from '@/hooks/useProviderAuthFlow';
 import { useToastStore } from '@/hooks/useToast';
 import { useTypedTranslation } from '@/i18n';
 import { useProviderSettingsStore as providerSettingsStore } from '@/stores/providerSettingsStore';
 import { getAssetPath } from '@/utils/assets';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
+import { getProviderUpgradeUrl, isProviderAuthenticated } from '@/utils/providerAuth';
 import {
   getDefaultModelForProvider,
   modelSupportsVision,
@@ -22,7 +24,7 @@ import {
 import { ProviderSetupStatus } from '@/utils/setupChecks';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import { ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { Provider, getProviderModels, providerDisplayLabel } from '@aglit-ai/types';
 import { ArrowRight, Check, Globe, Loader2, ShieldAlert } from 'lucide-react';
@@ -70,6 +72,19 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const [isClearing, setIsClearing] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
+  const [showProviderCli, setShowProviderCli] = useState(false);
+  const lastAutoAuthProviderRef = useRef<Provider | null>(null);
+  const {
+    status: authStatus,
+    error: authError,
+    launch: launchAuth,
+    reset: resetAuth,
+  } = useProviderAuthFlow({
+    enabled: isOpen,
+    onAuthenticated: () => {
+      void refresh();
+    },
+  });
 
   // Custom endpoint mode state
   const [providerMode, setProviderMode] = useState<ProviderMode>('builtin');
@@ -80,6 +95,9 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   useEffect(() => {
     if (!isOpen) {
       setProviderStepError(null);
+      resetAuth();
+      setShowProviderCli(false);
+      lastAutoAuthProviderRef.current = null;
       return;
     }
 
@@ -95,9 +113,14 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       .finally(() => setIsRefreshing(false));
   }, [isOpen, refresh, setProviderStepError]);
 
+  const selectedProviderAuthenticated = providerSelection
+    ? isProviderAuthenticated(providerSelection, providerStatus?.cliStatus)
+    : Boolean(providerStatus?.providerAuthenticated);
   const providerComplete = Boolean(
-    (providerStatus?.providerConfigured && providerStatus?.providerAuthenticated) ||
-    (providerMode === 'custom' && customChatConfig.isConnected)
+    (providerMode === 'custom' && customChatConfig.isConnected) ||
+    (providerSelection
+      ? selectedProviderAuthenticated
+      : providerStatus?.providerConfigured && providerStatus?.providerAuthenticated)
   );
   const visionConfigured = Boolean(providerStatus?.visionProviderConfigured);
 
@@ -110,6 +133,8 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     }
     setUserModifiedProvider(true);
     setProviderSelection(provider);
+    setShowProviderCli(false);
+    resetAuth();
     setProviderStepError(null);
 
     if (
@@ -189,6 +214,20 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     }
   };
 
+  useEffect(() => {
+    if (!isOpen || providerMode === 'custom') {
+      return;
+    }
+    if (!providerSelection || selectedProviderAuthenticated) {
+      return;
+    }
+    if (lastAutoAuthProviderRef.current === providerSelection) {
+      return;
+    }
+    lastAutoAuthProviderRef.current = providerSelection;
+    void launchAuth(providerSelection, 'login');
+  }, [isOpen, launchAuth, providerMode, providerSelection, selectedProviderAuthenticated]);
+
   const launchProviderTerminal = useCallback(async () => {
     const targetProvider = providerSelection;
     if (!targetProvider) {
@@ -232,31 +271,135 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     return providerSelection ?? 'the selected provider';
   }, [providerSelection]);
 
-  const providerTerminalElement =
-    providerSelection && chatProvider ? (
-      <InteractiveTerminal
-        key={`provider-${providerSelection}`}
-        title={t('dialogs.providerSetup.terminalTitle')}
-        autoLaunch={isOpen && Boolean(providerSelection)}
-        launchTerminal={launchProviderTerminal}
-        metadata={{ privacyMode: 'private' }}
-        inline
-        instructions={
-          <div className="space-y-2">
-            <p>
-              Follow the CLI prompts to authenticate{' '}
-              <span className="font-semibold">{providerLabel}</span>. Once the CLI reports success,
-              type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
-            </p>
-          </div>
-        }
-        restartLabel="Open CLI"
-        onStatusChange={handleProviderTerminalStatus}
-        onLaunchError={error => setProviderStepError(error.message)}
-        showControls={false}
-        showWrapper={false}
-      />
-    ) : null;
+  const providerUpgradeUrl = useMemo(
+    () => getProviderUpgradeUrl(providerSelection),
+    [providerSelection]
+  );
+
+  const handleProviderUpgrade = useCallback(() => {
+    if (!providerUpgradeUrl) {
+      return;
+    }
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(providerUpgradeUrl);
+    } else {
+      window.open(providerUpgradeUrl, '_blank', 'noopener,noreferrer');
+    }
+  }, [providerUpgradeUrl]);
+
+  const providerTerminalElement = providerSelection ? (
+    <InteractiveTerminal
+      key={`provider-${providerSelection}`}
+      title={t('dialogs.providerSetup.terminalTitle')}
+      autoLaunch={isOpen && Boolean(providerSelection)}
+      launchTerminal={launchProviderTerminal}
+      metadata={{ privacyMode: 'private' }}
+      inline
+      instructions={
+        <div className="space-y-2">
+          <p>
+            Follow the CLI prompts to authenticate{' '}
+            <span className="font-semibold">{providerLabel}</span>. Once the CLI reports success,
+            type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
+          </p>
+        </div>
+      }
+      restartLabel="Open CLI"
+      onStatusChange={handleProviderTerminalStatus}
+      onLaunchError={error => setProviderStepError(error.message)}
+      footer={
+        <div className="flex justify-end pt-2">
+          <button
+            type="button"
+            onClick={() => setShowProviderCli(false)}
+            className="rounded-md border border-slate-600/60 px-3 py-1 text-[11px] text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Back to setup
+          </button>
+        </div>
+      }
+      showControls={false}
+      showWrapper={false}
+    />
+  ) : null;
+
+  const authStatusLabel = useMemo(() => {
+    if (authStatus === 'launching') return 'Launching sign-in...';
+    if (authStatus === 'waiting') return 'Waiting for OAuth completion...';
+    if (authStatus === 'error') return 'Sign-in failed';
+    if (selectedProviderAuthenticated) return 'Connected';
+    return 'Sign-in required';
+  }, [authStatus, selectedProviderAuthenticated]);
+
+  const authStatusTone = useMemo<'connected' | 'pending' | 'error'>(() => {
+    if (authStatus === 'error') return 'error';
+    if (authStatus === 'launching' || authStatus === 'waiting') return 'pending';
+    return selectedProviderAuthenticated ? 'connected' : 'pending';
+  }, [authStatus, selectedProviderAuthenticated]);
+
+  const providerAuthPanel = providerSelection ? (
+    <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-wide text-slate-400">Authentication</span>
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+            authStatusTone === 'connected'
+              ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200'
+              : authStatusTone === 'error'
+                ? 'border-rose-400/50 bg-rose-500/10 text-rose-200'
+                : 'border-amber-400/50 bg-amber-500/10 text-amber-200'
+          }`}
+        >
+          {authStatusLabel}
+        </span>
+      </div>
+      <p className="text-slate-300">We will open your browser to complete {providerLabel} OAuth.</p>
+      {authError && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
+          {authError}
+        </div>
+      )}
+      <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
+        {!selectedProviderAuthenticated && (
+          <button
+            type="button"
+            onClick={() => void launchAuth(providerSelection, 'login')}
+            className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Open login
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => void launchAuth(providerSelection, 'relogin')}
+          className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
+        >
+          Switch account
+        </button>
+        {providerUpgradeUrl && (
+          <button
+            type="button"
+            onClick={handleProviderUpgrade}
+            className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Upgrade
+          </button>
+        )}
+      </div>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowProviderCli(true)}
+          className="text-[11px] font-semibold text-slate-300 underline underline-offset-2 transition hover:text-slate-100"
+        >
+          Advanced configuration
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const providerRightPanel =
+    providerSelection && showProviderCli ? providerTerminalElement : providerAuthPanel;
 
   const handleClose = () => {
     setProviderStepError(null);
@@ -329,7 +472,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
               selectedModel={providerModelInput}
               onSelectProvider={handleProviderSelection}
               onModelChange={handleProviderModelChange}
-              terminal={providerTerminalElement}
+              terminal={providerRightPanel}
               errorMessage={providerStepError}
               onDocsClick={() => setShowDocs(true)}
               // Custom endpoint support
@@ -345,7 +488,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
             <span>
               {providerComplete
                 ? 'Provider authentication complete.'
-                : 'Select your provider and authenticate via the CLI.'}
+                : 'Select your provider and authenticate in your browser.'}
             </span>
             <div className="flex items-center gap-2">
               {import.meta.env.DEV && (
@@ -416,6 +559,19 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   const [isClearing, setIsClearing] = useState(false);
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
+  const [showVisionCli, setShowVisionCli] = useState(false);
+  const lastAutoAuthVisionProviderRef = useRef<Provider | null>(null);
+  const {
+    status: visionAuthStatus,
+    error: visionAuthError,
+    launch: launchVisionAuth,
+    reset: resetVisionAuth,
+  } = useProviderAuthFlow({
+    enabled: isOpen,
+    onAuthenticated: () => {
+      void refresh();
+    },
+  });
 
   // Custom endpoint mode state
   const [visionMode, setVisionMode] = useState<ProviderMode>('builtin');
@@ -426,6 +582,9 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   useEffect(() => {
     if (!isOpen) {
       setProviderStepError(null);
+      resetVisionAuth();
+      setShowVisionCli(false);
+      lastAutoAuthVisionProviderRef.current = null;
       return;
     }
 
@@ -441,9 +600,14 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       .finally(() => setIsRefreshing(false));
   }, [isOpen, refresh, setProviderStepError]);
 
+  const selectedVisionAuthenticated = visionProviderSelection
+    ? isProviderAuthenticated(visionProviderSelection, providerStatus?.cliStatus)
+    : Boolean(providerStatus?.visionProviderAuthenticated);
   const providerComplete = Boolean(
-    (providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated) ||
-    (visionMode === 'custom' && customVisionConfig.isConnected)
+    (visionMode === 'custom' && customVisionConfig.isConnected) ||
+    (visionProviderSelection
+      ? selectedVisionAuthenticated
+      : providerStatus?.visionProviderConfigured && providerStatus?.visionProviderAuthenticated)
   );
 
   const handleVisionProviderSelection = (provider: Provider) => {
@@ -453,6 +617,8 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       resolveVisionModelRecommendation(provider, visionProviderModelInput) ?? ''
     );
     setUserModifiedVisionModel(true);
+    setShowVisionCli(false);
+    resetVisionAuth();
     setProviderStepError(null);
   };
 
@@ -461,6 +627,20 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     setUserModifiedVisionModel(true);
     setProviderStepError(null);
   };
+
+  useEffect(() => {
+    if (!isOpen || visionMode === 'custom') {
+      return;
+    }
+    if (!visionProviderSelection || selectedVisionAuthenticated) {
+      return;
+    }
+    if (lastAutoAuthVisionProviderRef.current === visionProviderSelection) {
+      return;
+    }
+    lastAutoAuthVisionProviderRef.current = visionProviderSelection;
+    void launchVisionAuth(visionProviderSelection, 'login');
+  }, [isOpen, launchVisionAuth, selectedVisionAuthenticated, visionMode, visionProviderSelection]);
 
   const handleClearSelection = async () => {
     setIsClearing(true);
@@ -561,54 +741,158 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     onClose();
   };
 
-  const visionProviderTerminalElement =
-    visionProviderSelection && chatProvider ? (
-      <InteractiveTerminal
-        key={`vision-provider-${visionProviderSelection}`}
-        title={t('dialogs.providerSetup.visionTerminalTitle')}
-        autoLaunch={isOpen && Boolean(visionProviderSelection)}
-        launchTerminal={async () => {
-          const response = await typedApi.post(
-            '/system/setup/providers/{providerId}/login-terminal',
-            {},
-            { params: { providerId: visionProviderSelection } }
+  const visionProviderTerminalElement = visionProviderSelection ? (
+    <InteractiveTerminal
+      key={`vision-provider-${visionProviderSelection}`}
+      title={t('dialogs.providerSetup.visionTerminalTitle')}
+      autoLaunch={isOpen && Boolean(visionProviderSelection)}
+      launchTerminal={async () => {
+        const response = await typedApi.post(
+          '/system/setup/providers/{providerId}/login-terminal',
+          {},
+          { params: { providerId: visionProviderSelection } }
+        );
+
+        if (!response?.success || !response.data) {
+          throw new Error(
+            response?.error || 'Unable to launch the CLI login. Try again in a moment.'
           );
-
-          if (!response?.success || !response.data) {
-            throw new Error(
-              response?.error || 'Unable to launch the CLI login. Try again in a moment.'
-            );
-          }
-
-          setProviderStepError(null);
-          return {
-            sessionId: response.data.sessionId ?? '',
-            streamId: response.data.streamId ?? '',
-            terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
-            agentId: null,
-          };
-        }}
-        metadata={{ privacyMode: 'private' }}
-        inline
-        instructions={
-          <div className="space-y-2">
-            <p>
-              Follow the CLI prompts to authenticate{' '}
-              <span className="font-semibold">{providerDisplayLabel(visionProviderSelection)}</span>
-              . Once the CLI reports success, type{' '}
-              <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
-            </p>
-          </div>
         }
-        restartLabel="Open CLI"
-        onStatusChange={() => {
-          setTimeout(() => void refresh(), 0);
-        }}
-        onLaunchError={error => setProviderStepError(error.message)}
-        showControls={false}
-        showWrapper={false}
-      />
-    ) : null;
+
+        setProviderStepError(null);
+        return {
+          sessionId: response.data.sessionId ?? '',
+          streamId: response.data.streamId ?? '',
+          terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
+          agentId: null,
+        };
+      }}
+      metadata={{ privacyMode: 'private' }}
+      inline
+      instructions={
+        <div className="space-y-2">
+          <p>
+            Follow the CLI prompts to authenticate{' '}
+            <span className="font-semibold">{providerDisplayLabel(visionProviderSelection)}</span>.
+            Once the CLI reports success, type{' '}
+            <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code>.
+          </p>
+        </div>
+      }
+      restartLabel="Open CLI"
+      onStatusChange={() => {
+        setTimeout(() => void refresh(), 0);
+      }}
+      onLaunchError={error => setProviderStepError(error.message)}
+      footer={
+        <div className="flex justify-end pt-2">
+          <button
+            type="button"
+            onClick={() => setShowVisionCli(false)}
+            className="rounded-md border border-slate-600/60 px-3 py-1 text-[11px] text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Back to setup
+          </button>
+        </div>
+      }
+      showControls={false}
+      showWrapper={false}
+    />
+  ) : null;
+
+  const visionProviderUpgradeUrl = useMemo(
+    () => getProviderUpgradeUrl(visionProviderSelection),
+    [visionProviderSelection]
+  );
+
+  const handleVisionProviderUpgrade = useCallback(() => {
+    if (!visionProviderUpgradeUrl) {
+      return;
+    }
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(visionProviderUpgradeUrl);
+    } else {
+      window.open(visionProviderUpgradeUrl, '_blank', 'noopener,noreferrer');
+    }
+  }, [visionProviderUpgradeUrl]);
+
+  const visionAuthStatusLabel = useMemo(() => {
+    if (visionAuthStatus === 'launching') return 'Launching sign-in...';
+    if (visionAuthStatus === 'waiting') return 'Waiting for OAuth completion...';
+    if (visionAuthStatus === 'error') return 'Sign-in failed';
+    if (selectedVisionAuthenticated) return 'Connected';
+    return 'Sign-in required';
+  }, [selectedVisionAuthenticated, visionAuthStatus]);
+
+  const visionAuthStatusTone = useMemo<'connected' | 'pending' | 'error'>(() => {
+    if (visionAuthStatus === 'error') return 'error';
+    if (visionAuthStatus === 'launching' || visionAuthStatus === 'waiting') return 'pending';
+    return selectedVisionAuthenticated ? 'connected' : 'pending';
+  }, [selectedVisionAuthenticated, visionAuthStatus]);
+
+  const visionAuthPanel = visionProviderSelection ? (
+    <div className="flex h-full w-full flex-col gap-3 rounded-lg border border-slate-700/60 bg-slate-950/60 p-4 text-xs text-slate-200">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] uppercase tracking-wide text-slate-400">Authentication</span>
+        <span
+          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+            visionAuthStatusTone === 'connected'
+              ? 'border-emerald-400/50 bg-emerald-500/10 text-emerald-200'
+              : visionAuthStatusTone === 'error'
+                ? 'border-rose-400/50 bg-rose-500/10 text-rose-200'
+                : 'border-amber-400/50 bg-amber-500/10 text-amber-200'
+          }`}
+        >
+          {visionAuthStatusLabel}
+        </span>
+      </div>
+      <p className="text-slate-300">We will open your browser to complete vision provider OAuth.</p>
+      {visionAuthError && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
+          {visionAuthError}
+        </div>
+      )}
+      <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
+        {!selectedVisionAuthenticated && (
+          <button
+            type="button"
+            onClick={() => void launchVisionAuth(visionProviderSelection, 'login')}
+            className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Open login
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => void launchVisionAuth(visionProviderSelection, 'relogin')}
+          className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
+        >
+          Switch account
+        </button>
+        {visionProviderUpgradeUrl && (
+          <button
+            type="button"
+            onClick={handleVisionProviderUpgrade}
+            className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Upgrade
+          </button>
+        )}
+      </div>
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={() => setShowVisionCli(true)}
+          className="text-[11px] font-semibold text-slate-300 underline underline-offset-2 transition hover:text-slate-100"
+        >
+          Advanced configuration
+        </button>
+      </div>
+    </div>
+  ) : null;
+
+  const visionRightPanel =
+    visionProviderSelection && showVisionCli ? visionProviderTerminalElement : visionAuthPanel;
 
   return (
     <div>
@@ -624,7 +908,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
               selectedModel={visionProviderModelInput}
               onSelectProvider={handleVisionProviderSelection}
               onModelChange={handleVisionModelChange}
-              terminal={visionProviderTerminalElement}
+              terminal={visionRightPanel}
               errorMessage={providerStepError}
               isVisionStep
               onDocsClick={() => setShowDocs(true)}
@@ -641,7 +925,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
             <span>
               {providerComplete
                 ? 'Vision provider authentication complete.'
-                : 'Select your vision provider and authenticate via the CLI.'}
+                : 'Select your vision provider and authenticate in your browser.'}
             </span>
             <div className="flex items-center gap-2">
               {import.meta.env.DEV && (
@@ -992,7 +1276,7 @@ function ProviderStep({
               <div className="flex flex-1 min-h-0">{terminal}</div>
             ) : (
               <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-blue-400/40 text-xs text-blue-300/70">
-                Select a provider to launch the CLI authentication.
+                Select a provider to continue.
               </div>
             )}
           </div>

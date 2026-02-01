@@ -1965,7 +1965,12 @@ export function useChatDialogController({
   const handleApproveToolRef = useRef<
     | ((
         toolExecutionId: string,
-        options?: { silent?: boolean; pendingApproval?: SessionPausedAction }
+        options?: {
+          silent?: boolean;
+          skipBiometric?: boolean;
+          pendingApproval?: SessionPausedAction;
+          manualActionId?: string;
+        }
       ) => Promise<void>)
     | undefined
   >(undefined);
@@ -1986,6 +1991,7 @@ export function useChatDialogController({
     if (handleApproveToolRef.current) {
       void handleApproveToolRef.current(pendingToolApproval.id, {
         silent: true,
+        skipBiometric: true,
         pendingApproval: pendingToolApproval,
       });
     }
@@ -4419,6 +4425,7 @@ export function useChatDialogController({
       toolExecutionId: string,
       options?: {
         silent?: boolean;
+        skipBiometric?: boolean;
         pendingApproval?: SessionPausedAction;
         manualActionId?: string;
       }
@@ -4428,7 +4435,7 @@ export function useChatDialogController({
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
-        if (biometricToolApprovalEnabled && shouldRequireTouchId() && !silent) {
+        if (biometricToolApprovalEnabled && shouldRequireTouchId() && !options?.skipBiometric) {
           const lastAuthAt = lastToolApprovalAuthAtRef.current ?? 0;
           if (Date.now() - lastAuthAt > TOOL_APPROVAL_TOUCH_ID_TTL_MS) {
             const result = await requireTouchId('Approve tool execution');
@@ -4528,6 +4535,7 @@ export function useChatDialogController({
           pendingApproval: approval,
           manualActionId: targetActionId,
           silent: true,
+          skipBiometric: true,
         });
         setRejectingToolId(null);
         return true;
@@ -4699,14 +4707,42 @@ export function useChatDialogController({
             ? providerNameRaw.trim()
             : 'Provider');
         const messageTextRaw = eventRecord.message;
-        const isQuotaExceeded =
-          event.type === 'provider_quota_exceeded' ||
-          (typeof messageTextRaw === 'string' && isQuotaErrorMessage(messageTextRaw));
-        const fallbackMessage =
+        const detailText =
+          typeof eventRecord.details === 'string'
+            ? eventRecord.details
+            : typeof (eventRecord.details as { detail?: unknown } | null)?.detail === 'string'
+              ? (eventRecord.details as { detail?: string }).detail
+              : null;
+        const hasQuotaHint =
+          (typeof messageTextRaw === 'string' && isQuotaErrorMessage(messageTextRaw)) ||
+          (typeof detailText === 'string' && isQuotaErrorMessage(detailText));
+        const isQuotaExceeded = event.type === 'provider_quota_exceeded' || hasQuotaHint;
+        const resolveModelLabel = (value: unknown): string | null => {
+          if (typeof value !== 'string') {
+            return null;
+          }
+          const trimmed = value.trim();
+          return trimmed.length > 0 ? trimmed : null;
+        };
+        const modelLabel =
+          resolveModelLabel(eventRecord.model) ??
+          resolveModelLabel(currentSession?.sessionContext?.providerSettings?.chatModel) ??
+          resolveModelLabel(resolvedAgent?.providerSettings?.chatModel);
+        const rawMessage =
           typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
             ? messageTextRaw.trim()
+            : null;
+        const quotaMessage = `You've used up your limits for ${providerLabel}${
+          modelLabel ? ` for model ${modelLabel}` : ''
+        }. Upgrade your plan or swap accounts to continue.`;
+        const shouldOverrideMessage = Boolean(
+          isQuotaExceeded && rawMessage && rawMessage !== quotaMessage
+        );
+        const fallbackMessage =
+          rawMessage && !isQuotaExceeded
+            ? rawMessage
             : isQuotaExceeded
-              ? `${providerLabel} quota has been used up. Upgrade your plan or swap accounts to continue.`
+              ? quotaMessage
               : `${providerLabel} encountered an error and stopped responding.`;
 
         const providerMetadata = {
@@ -4730,11 +4766,19 @@ export function useChatDialogController({
             if (typeof candidate.content !== 'string') {
               continue;
             }
-            if (candidate.content.trim() !== fallbackMessage) {
+            const candidateContent = candidate.content.trim();
+            if (
+              candidateContent !== fallbackMessage &&
+              (!shouldOverrideMessage || candidateContent !== rawMessage)
+            ) {
               continue;
             }
             const nextMessage: SessionMessage = {
               ...candidate,
+              content:
+                shouldOverrideMessage && candidateContent === rawMessage
+                  ? quotaMessage
+                  : candidate.content,
               messageType: 'message',
               metadata: {
                 ...(candidate.metadata as Record<string, unknown> | undefined),
@@ -5569,6 +5613,7 @@ export function useChatDialogController({
           if (handleApproveToolRef.current) {
             void handleApproveToolRef.current(pausedAction.id, {
               silent: true,
+              skipBiometric: true,
               pendingApproval: pausedAction,
             });
           }

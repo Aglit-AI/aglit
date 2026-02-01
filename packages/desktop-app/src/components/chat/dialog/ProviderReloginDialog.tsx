@@ -1,29 +1,55 @@
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
 import { getProviderLogoFile, providerDisplayLabel } from '@aglit-ai/types';
-import { LogIn } from 'lucide-react';
+import { CheckCircle2, Loader2, LogIn, Terminal } from 'lucide-react';
 
 import { typedApi } from '../../../api/desktop-api';
+import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { getAssetPath } from '../../../utils/assets';
+import type { ProviderAuthMode } from '../../../utils/providerAuth';
 import { Dialog } from '../../Dialog';
 import { InteractiveTerminal, type TerminalStreamStatus } from '../../terminal/InteractiveTerminal';
 
 export interface ProviderReloginDialogProps {
   isOpen: boolean;
   provider: Provider;
+  mode?: ProviderAuthMode;
+  onAuthenticated?: () => void;
   onClose: () => void;
 }
 
 export const ProviderReloginDialog = memo(function ProviderReloginDialog({
   isOpen,
   provider,
+  mode = 'relogin',
+  onAuthenticated,
   onClose,
 }: ProviderReloginDialogProps) {
   const refreshProviders = useProviderSettingsStore(state => state.refresh);
+  const [showCli, setShowCli] = useState(false);
   const providerLabel = useMemo(() => providerDisplayLabel(provider), [provider]);
   const providerLogoSrc = useMemo(() => getAssetPath(getProviderLogoFile(provider)), [provider]);
+
+  const handleAuthenticated = useCallback(() => {
+    void refreshProviders();
+    onAuthenticated?.();
+  }, [onAuthenticated, refreshProviders]);
+
+  const { status, error, launch, reset } = useProviderAuthFlow({
+    enabled: isOpen,
+    onAuthenticated: handleAuthenticated,
+  });
+
+  useEffect(() => {
+    if (isOpen) {
+      void launch(provider, mode);
+      return;
+    }
+    reset();
+    setShowCli(false);
+  }, [isOpen, launch, mode, provider, reset]);
 
   const launchProviderTerminal = useCallback(async () => {
     const response = await typedApi.post(
@@ -47,32 +73,34 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
   }, [provider, providerLabel]);
 
   const handleTerminalStatus = useCallback(
-    (status: TerminalStreamStatus) => {
-      if (status === 'ended') {
+    (terminalStatus: TerminalStreamStatus) => {
+      if (terminalStatus === 'ended') {
         setTimeout(() => void refreshProviders(), 0);
       }
     },
     [refreshProviders]
   );
 
-  const instructions = (
-    <div className="space-y-2">
-      <p>
-        Follow the CLI prompts to sign in to a different{' '}
-        <span className="font-semibold text-slate-100">{providerLabel}</span> account.
-      </p>
-      <p>
-        When you are done, type <code className="rounded bg-slate-800/70 px-1 py-0.5">exit</code> to
-        close the terminal.
-      </p>
-    </div>
-  );
+  const statusLabel = useMemo(() => {
+    if (status === 'authenticated') return 'Connected';
+    if (status === 'launching') return 'Launching sign-in...';
+    if (status === 'waiting') return 'Waiting for OAuth completion...';
+    if (status === 'error') return 'Sign-in failed';
+    return 'Ready to authenticate';
+  }, [status]);
+
+  const instructions = useMemo(() => {
+    if (mode === 'relogin') {
+      return `We're signing you out and opening ${providerLabel} OAuth in your browser.`;
+    }
+    return `We're opening ${providerLabel} OAuth in your browser.`;
+  }, [mode, providerLabel]);
 
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={`Swap ${providerLabel} account`}
+      title={mode === 'relogin' ? `Swap ${providerLabel} account` : `Connect ${providerLabel}`}
       maxWidth="4xl"
       showHeaderIcon={false}
     >
@@ -86,24 +114,61 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
             )}
           </div>
           <div className="space-y-1">
-            <p className="text-sm font-semibold text-slate-100">Re-authenticate {providerLabel}</p>
-            <p className="text-xs text-slate-400">
-              This updates the provider credentials used for chat.
-            </p>
+            <p className="text-sm font-semibold text-slate-100">{providerLabel} authentication</p>
+            <p className="text-xs text-slate-400">{instructions}</p>
           </div>
         </div>
 
-        <InteractiveTerminal
-          key={`provider-relogin-${provider}`}
-          title={`${providerLabel} login`}
-          autoLaunch={isOpen}
-          launchTerminal={launchProviderTerminal}
-          instructions={instructions}
-          restartLabel="Open CLI"
-          onStatusChange={handleTerminalStatus}
-          metadata={{ privacyMode: 'private' }}
-          inline
-        />
+        <div className="flex items-center justify-between rounded-lg border border-slate-700/60 bg-slate-900/70 px-3 py-2 text-xs">
+          <div className="flex items-center gap-2">
+            {status === 'authenticated' ? (
+              <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+            ) : status === 'launching' || status === 'waiting' ? (
+              <Loader2 className="h-4 w-4 animate-spin text-slate-300" />
+            ) : (
+              <LogIn className="h-4 w-4 text-slate-300" />
+            )}
+            <span className="text-slate-100">{statusLabel}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void launch(provider, mode)}
+            className="rounded-md border border-slate-700/70 px-2 py-1 text-[11px] text-slate-200 transition hover:bg-slate-800/70"
+          >
+            Retry
+          </button>
+        </div>
+
+        {error && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+            {error}
+          </div>
+        )}
+
+        <div className="flex items-center justify-between rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
+          <span>Need the CLI instead?</span>
+          <button
+            type="button"
+            onClick={() => setShowCli(prev => !prev)}
+            className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-300 underline underline-offset-2 transition hover:text-slate-100"
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            {showCli ? 'Back to setup' : 'Advanced configuration'}
+          </button>
+        </div>
+
+        {showCli ? (
+          <InteractiveTerminal
+            key={`provider-relogin-${provider}`}
+            title={`${providerLabel} login`}
+            autoLaunch={isOpen}
+            launchTerminal={launchProviderTerminal}
+            restartLabel="Open CLI"
+            onStatusChange={handleTerminalStatus}
+            metadata={{ privacyMode: 'private' }}
+            inline
+          />
+        ) : null}
 
         <div className="flex justify-end">
           <button

@@ -556,6 +556,9 @@ export function normalizeProviderInput(value?: string | null): Provider | null {
   if (lower === 'gemini') {
     return 'gemini';
   }
+  if (lower === 'google') {
+    return 'gemini';
+  }
   if (lower === 'qwen' || lower === 'tongyi') {
     return 'qwen';
   }

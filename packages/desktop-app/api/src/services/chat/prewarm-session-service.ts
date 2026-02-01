@@ -33,6 +33,10 @@ const PREWARM_BACKOFF_MS = Math.max(
   30_000,
   Number.parseInt(process.env.AGLIT_PREWARM_BACKOFF_MS ?? '300000', 10) || 300_000
 );
+const PREWARM_ERROR_BACKOFF_MS = Math.max(
+  30_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_ERROR_BACKOFF_MS ?? '30000', 10) || 30_000
+);
 
 // ============================================================================
 // HMR-SAFE STATE STORAGE
@@ -675,7 +679,7 @@ export async function createPrewarmSession(options: {
     const result = await startPrewarmInvocation(agent, sessionId);
     if (result === 'failed') {
       console.warn(`⚠️ [Prewarm] Failed to invoke prewarm session for ${agentId}`);
-      setPrewarmBackoff(agentId, 'prewarm invocation failed');
+      setPrewarmBackoff(agentId, 'prewarm invocation failed', PREWARM_ERROR_BACKOFF_MS);
       return null;
     }
     if (result === 'claimed') {

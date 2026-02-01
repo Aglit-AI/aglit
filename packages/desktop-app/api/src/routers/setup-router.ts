@@ -911,7 +911,21 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       let command: string;
 
-      if (providerId === 'anthropic' || providerId === 'claude') {
+      const testCliPathRaw =
+        typeof req.body?.testCliPath === 'string' ? req.body.testCliPath.trim() : '';
+      const allowTestCliPath = process.env.NODE_ENV !== 'production';
+
+      if (allowTestCliPath && testCliPathRaw.length > 0) {
+        const resolvedTestPath = path.resolve(testCliPathRaw);
+        if (!fs.existsSync(resolvedTestPath)) {
+          res.status(400).json({
+            success: false,
+            error: `Test CLI path not found: ${resolvedTestPath}`,
+          });
+          return;
+        }
+        command = wrapWithNode(resolvedTestPath);
+      } else if (providerId === 'anthropic' || providerId === 'claude') {
         const cliPath = PathManager.getClaudeCliPath();
         command = wrapWithNode(cliPath);
       } else if (providerId === 'openai' || providerId === 'codex') {
@@ -1004,7 +1018,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       // Write the command to the terminal after a brief delay
       setTimeout(() => {
         try {
-          activeTerminalService.writeToTerminal(windowId, `${command}\n`);
+          const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
+          activeTerminalService.writeToTerminal(windowId, `${command}${lineBreak}`);
         } catch (writeError) {
           console.warn('⚠️ [Setup] Failed to send provider login command to terminal:', writeError);
         }

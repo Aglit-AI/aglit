@@ -2,7 +2,7 @@ import { ExtendedJSONSchema } from '@aglit-ai/types';
 
 const DEFAULT_REASON_DESCRIPTION = 'Brief reason for this action (spoken in voice mode)';
 const DEFAULT_APPROVAL_REQUEST_DESCRIPTION =
-  'Short approval question in the format: "I need to <action/tool> to do this. May I proceed?"';
+  'Short approval question in the format: "I need to <action/tool> to do this. May I proceed?". Avoid tool IDs (e.g., p1_browser); use a human action or display name instead.';
 const DEFAULT_CHAT_TITLE_DESCRIPTION =
   'Short descriptive chat title for the request (use an empty string to keep the current title).';
 
