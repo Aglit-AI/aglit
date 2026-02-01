@@ -219,6 +219,7 @@ packages/desktop-app/native/windows-camera-capture-helper/obj/
 
 # Temporary and generated output files
 packages/desktop-app/.tmp-*
+.tmp/
 kokoro-server.pid
 *.pid
 *.xlsx
