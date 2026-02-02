@@ -15,17 +15,14 @@ export class PreviewAgentTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_preview_agent';
+    return 'preview_agent';
   }
 
   get description(): string {
     return 'Preview a published agent from the public agent store without importing it. Returns agent details and included profiles.';
   }
 
-  async execute(
-    args: PreviewInput,
-    _context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
+  async execute(args: PreviewInput, _context?: ToolExecutionContext): Promise<CallToolResult> {
     const { url, ownerId, agentId } = args;
 
     if (!url && (!ownerId || !agentId)) {

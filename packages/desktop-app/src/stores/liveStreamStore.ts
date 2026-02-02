@@ -412,6 +412,9 @@ function hasMeaningfulTitle(event: LiveStream): boolean {
 function getStreamSortScore(event: LiveStream): number {
   let score = 0;
 
+  const hasVisualFrames = getVisualFrames(event).length > 0;
+  const isNonVisualStream = isTerminalStream(event) || isFileStream(event);
+
   // Strongly prefer running streams
   if (event.status === 'running') {
     score += 2_000_000_000_000;
@@ -420,6 +423,11 @@ function getStreamSortScore(event: LiveStream): number {
   // Prefer streams with meaningful titles
   if (hasMeaningfulTitle(event)) {
     score += 1_000_000_000_000;
+  }
+
+  // Penalize visual streams that never emitted frames (avoid empty previews)
+  if (!isNonVisualStream && !hasVisualFrames) {
+    score -= 900_000_000_000;
   }
 
   // Add activity timestamp for recency sorting
@@ -933,6 +941,30 @@ export const findStreamForToolPreview = (
   if (hints.streamId) {
     const byStreamId = streams.find(stream => stream.streamId === hints.streamId);
     if (byStreamId) {
+      const hasVisualFrames = getVisualFrames(byStreamId).length > 0;
+      const isNonVisualStream = isTerminalStream(byStreamId) || isFileStream(byStreamId);
+      if (!isNonVisualStream && !hasVisualFrames) {
+        // If the hinted stream has no frames, try to recover using window/app hints.
+        const fallbackWindow = hints.windowId
+          ? streams.find(
+              stream => stream.windowId === hints.windowId && getVisualFrames(stream).length > 0
+            )
+          : null;
+        if (fallbackWindow) {
+          return fallbackWindow;
+        }
+        if (hints.appId) {
+          const fallbackApp = matchAppStream(
+            streams,
+            hints.appId.toLowerCase(),
+            hints.windowId,
+            hints.windowName
+          );
+          if (fallbackApp && getVisualFrames(fallbackApp).length > 0) {
+            return fallbackApp;
+          }
+        }
+      }
       return byStreamId;
     }
   }
@@ -946,6 +978,19 @@ export const findStreamForToolPreview = (
     const direct = streams.find(stream => stream.windowId === windowId);
     if (direct) {
       if (!normalizedAppId || direct.appId?.toLowerCase() === normalizedAppId) {
+        const hasVisualFrames = getVisualFrames(direct).length > 0;
+        const isNonVisualStream = isTerminalStream(direct) || isFileStream(direct);
+        if (!isNonVisualStream && !hasVisualFrames) {
+          const fallbackWindow = streams.find(
+            stream =>
+              stream.windowId === windowId &&
+              getVisualFrames(stream).length > 0 &&
+              (!normalizedAppId || stream.appId?.toLowerCase() === normalizedAppId)
+          );
+          if (fallbackWindow) {
+            return fallbackWindow;
+          }
+        }
         return direct;
       }
     }
@@ -970,8 +1015,7 @@ export const findStreamForToolPreview = (
     }
   }
 
-  const isAppTool =
-    normalizedToolId === 'p1_office' || normalizedToolId.startsWith('p1_office_');
+  const isAppTool = normalizedToolId === 'p1_office' || normalizedToolId.startsWith('p1_office_');
   if (isAppTool && normalizedAppId) {
     const appStream = matchAppStream(streams, normalizedAppId, windowId, windowName);
     if (appStream) {

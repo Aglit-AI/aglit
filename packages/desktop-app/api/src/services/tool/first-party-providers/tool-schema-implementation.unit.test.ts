@@ -162,9 +162,6 @@ describe('First-party tool schema coverage', () => {
       'p1_system_wait',
       'p1_system_view_live_streams',
       'p1_system_emit_live_stream',
-      'p1_system_chat_history',
-      'p1_system_create_api_key',
-      'p1_system_preview_agent',
 
       // Remote MCP only tools (not exposed to agents)
       'p1_system_start_session',
@@ -203,12 +200,7 @@ describe('First-party tool schema coverage', () => {
       'p1_model_management_test_registration',
 
       // Legacy system tools - not yet consolidated to schema
-      'p1_system_desktop_session',
-      'p1_system_get_chat_config',
-      'p1_system_task_webhook',
-      'p1_system_update_chat_config',
       'p1_system_update_system',
-      'p1_system_wait_for_message',
 
       // Legacy debug tools - replaced by p1_system actions
       'p1_system_execute_app_js',

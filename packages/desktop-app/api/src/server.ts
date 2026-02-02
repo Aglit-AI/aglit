@@ -349,67 +349,17 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   });
 
   if (!skipWarmup) {
-    // Staggered prewarming: root-agent → vision-analysis (2s) → voice-intent-classifier (2s)
-    const prewarmSequence = async () => {
-      const { ensurePrewarmPoolForAgent } = await import('./services/chat/prewarm-session-service');
-      const { VISION_ANALYSIS_AGENT_ID, VOICE_INTENT_CLASSIFIER_AGENT_ID } =
-        await import('./services/agent/system-agents');
-
-      // Step 1: Prewarm root-agent
-      console.log('[API Server] Prewarming root-agent...');
-      await ensurePrewarmPoolForAgent({
-        agentManagementService: services.agentManagementService,
-        storageManager: services.storageManager,
-        agentId: 'root-agent',
-        minCount: 1,
-      }).catch(err => console.warn('⚠️ [Prewarm] root-agent failed:', err));
-
-      // Step 2: Wait 2s, then prewarm vision-analysis
-      console.log('[API Server] Waiting 2s before prewarming vision-analysis...');
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      console.log('[API Server] Prewarming vision-analysis agent...');
-      await ensurePrewarmPoolForAgent({
-        agentManagementService: services.agentManagementService,
-        storageManager: services.storageManager,
-        agentId: VISION_ANALYSIS_AGENT_ID,
-        minCount: 1,
-      }).catch(err => console.warn('⚠️ [Prewarm] vision-analysis failed:', err));
-
-      // Step 3: Wait 2s, then prewarm voice-intent-classifier
-      console.log('[API Server] Waiting 2s before prewarming voice-intent-classifier...');
-      await new Promise(resolve => setTimeout(resolve, 2000));
-
-      console.log('[API Server] Prewarming voice-intent-classifier agent...');
-      await ensurePrewarmPoolForAgent({
-        agentManagementService: services.agentManagementService,
-        storageManager: services.storageManager,
-        agentId: VOICE_INTENT_CLASSIFIER_AGENT_ID,
-        minCount: 1,
-      }).catch(err => console.warn('⚠️ [Prewarm] voice-intent-classifier failed:', err));
-
-      console.log('[API Server] ✅ Staggered prewarming complete');
-    };
-
-    prewarmSequence().catch(error => {
+    // Prewarm only agents that opt-in via config (prewarmOnStartup).
+    prewarmAgentSessions({
+      agentManagementService: services.agentManagementService,
+      storageManager: services.storageManager,
+      minCount: 1,
+    }).catch(error => {
       console.warn('[API Server] Prewarm sequence failed:', error);
     });
   }
 
-  if (!skipWarmup) {
-    // Refresh interval must be shorter than PREWARM_MAX_AGE_MS (1 hour) so
-    // stale sessions are replaced before a user request hits an empty pool.
-    const PREWARM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
-    setInterval(() => {
-      prewarmAgentSessions({
-        agentManagementService: services.agentManagementService,
-        storageManager: services.storageManager,
-        minCount: 1,
-      }).catch(error => {
-        console.warn('[API Server] Prewarm refresh failed:', error);
-      });
-    }, PREWARM_REFRESH_INTERVAL_MS);
-  }
+  // No periodic prewarm refresh. Prewarm pool is replenished only when consumed.
 
   // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {
@@ -506,8 +456,7 @@ const isElectronRuntime = Boolean(process.versions?.electron);
 const isProduction = process.env.NODE_ENV === 'production';
 const execPath = process.execPath || '';
 const argvPath = process.argv[1] || '';
-const isAppBundle =
-  execPath.includes('.app/Contents/') || argvPath.includes('.app/Contents/');
+const isAppBundle = execPath.includes('.app/Contents/') || argvPath.includes('.app/Contents/');
 const isAsarPath = __dirname.includes('.asar') || argvPath.includes('.asar');
 const enableAutostart = process.env.AGLIT_ENABLE_STANDALONE_SERVER_AUTOSTART === '1';
 const shouldAutostart =

@@ -158,7 +158,7 @@ EXPO_TOKEN=your-expo-token-here
 #### Create Service Account
 
 1. In Google Cloud Console: https://console.cloud.google.com
-2. Create a new project: "Aglit AI Mobile"
+2. Use the existing project: `peak-tide-473203-f4` (Aglit AI)
 3. Enable Google Play Android Developer API
 4. Create Service Account:
    - Name: `eas-deploy`
@@ -169,7 +169,7 @@ EXPO_TOKEN=your-expo-token-here
 #### Grant Access in Play Console
 
 1. Go to Play Console → Setup → API access
-2. Link the service account
+2. Link the service account from project `peak-tide-473203-f4`
 3. Grant permissions:
    - View app information
    - Create and edit draft releases

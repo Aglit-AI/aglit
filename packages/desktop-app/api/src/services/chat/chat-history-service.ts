@@ -639,6 +639,55 @@ export class ChatHistoryService {
       lastDialogUpdatedAt,
     } = extractedInfo;
 
+    if (!options.includeMessages && !options.includeToolExecutions) {
+      // Lightweight reconstruction path for summaries.
+      const baseTitle =
+        typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
+          ? extractedInfo.title.trim()
+          : `Session ${sessionId.split('-').pop()}`;
+      const title =
+        stripPastedTags(baseTitle).trim() ||
+        extractedInfo.title ||
+        `Session ${sessionId.split('-').pop()}`;
+      const agentName = await this.loadAgentName(sessionPath, agentId);
+      const logScan = await this.scanConversationLogLight(sessionPath);
+      const sessionContext = {
+        totalToolCalls: 0,
+        hasError: false,
+        providerSettings,
+        ...(agentVersion ? { agentVersion } : {}),
+        ...(profiles ? { profiles } : {}),
+        ...(toolIds ? { toolIds } : {}),
+        ...(securitySnapshot ? { securitySnapshot } : {}),
+        ...(autoApproveTools !== undefined ? { autoApproveTools } : {}),
+        ...(voiceMode !== undefined ? { voiceMode } : {}),
+        ...(sceneState ? { sceneState } : {}),
+        ...(logScan.firstUserMessage ? { firstUserMessage: logScan.firstUserMessage } : {}),
+        ...(lastDialogContent ? { lastDialogContent } : {}),
+        ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
+        ...(lastDialogKind ? { lastDialogKind } : {}),
+        ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
+        ...(logScan.hasHiddenPrewarmGreeting && !logScan.hasUserMessage
+          ? { hiddenUntilUserMessage: true }
+          : {}),
+        ...(extractedInfo.hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
+        ...(extractedInfo.awaitingUserMessage ? { awaitingUserMessage: true } : {}),
+      };
+      return {
+        id: sessionId,
+        agentId,
+        agentName,
+        sessionPath,
+        startTime: createdAt,
+        lastActivity: metadata.lastActivity,
+        title,
+        messages: [],
+        toolExecutions: [],
+        pausedAction: null,
+        sessionContext,
+      };
+    }
+
     // Always load messages for title generation, even if not requested
     const t2 = Date.now();
     let allMessages = await this.loadConversationMessages(sessionPath, []);
@@ -1548,6 +1597,78 @@ ${toolsList}
     }
 
     return normalizedLines;
+  }
+
+  private extractTextContent(content: unknown): string | null {
+    if (typeof content === 'string') {
+      return content;
+    }
+    if (Array.isArray(content)) {
+      const textParts = content
+        .filter(item => item && typeof item === 'object' && (item as any).type === 'text')
+        .map(item => (item as any).text)
+        .filter(text => typeof text === 'string' && text.trim().length > 0);
+      if (textParts.length > 0) {
+        return textParts.join('\n').trim();
+      }
+    }
+    return null;
+  }
+
+  private async scanConversationLogLight(sessionPath: string): Promise<{
+    firstUserMessage: string | null;
+    hasUserMessage: boolean;
+    hasHiddenPrewarmGreeting: boolean;
+  }> {
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    if (!fs.existsSync(conversationLogPath)) {
+      return { firstUserMessage: null, hasUserMessage: false, hasHiddenPrewarmGreeting: false };
+    }
+    try {
+      const content = fs.readFileSync(conversationLogPath, 'utf-8');
+      const normalizedLines = this.normalizeConversationLogLines(content);
+      let firstUserMessage: string | null = null;
+      let hasUserMessage = false;
+      let hasHiddenPrewarmGreeting = false;
+      for (const rawLine of normalizedLines) {
+        const candidateSegments = splitConcatenatedJson(rawLine.trim());
+        for (const segment of candidateSegments) {
+          const trimmedSegment = segment.trim();
+          if (!trimmedSegment) {
+            continue;
+          }
+          try {
+            const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
+            if (entry.role === 'user') {
+              hasUserMessage = true;
+              if (!firstUserMessage) {
+                const text = this.extractTextContent(entry.content);
+                if (text) {
+                  firstUserMessage = text;
+                }
+              }
+              continue;
+            }
+            if (entry.role === 'tool' && entry.tool_name === 'p1_system') {
+              const args = (entry as any).arguments as Record<string, unknown> | undefined;
+              const action = typeof args?.action === 'string' ? args.action : '';
+              const hidden =
+                (entry as any).hiddenFromConversation === true ||
+                (entry as any).metadata?.hiddenFromConversation === true;
+              if (action === 'respond_to_user' && hidden) {
+                hasHiddenPrewarmGreeting = true;
+              }
+            }
+          } catch {
+            // Ignore malformed lines and keep scanning.
+          }
+        }
+      }
+      return { firstUserMessage, hasUserMessage, hasHiddenPrewarmGreeting };
+    } catch (error) {
+      console.warn('⚠️  [SessionHistoryService] Failed to scan conversation log:', error);
+    }
+    return { firstUserMessage: null, hasUserMessage: false, hasHiddenPrewarmGreeting: false };
   }
 
   /**

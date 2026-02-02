@@ -61,6 +61,7 @@ import {
   BrowserViewLogsResponse,
   CalendarRequest,
   CalendarResponse,
+  CameraResponse,
   CloseBrowserProfileResourcesRequest,
   CloseBrowserProfileResourcesResponse,
   CloseBrowserSessionRequest,
@@ -208,7 +209,6 @@ import {
   ViewTodosResponse,
   WaitRequest,
   WaitResponse,
-  CameraResponse,
 } from './tools';
 import { KeyValueGrid } from './tools/browserPreviewUtils';
 import { computeClickOverlay, resolveToolPreviewFrame } from './utils/toolPreview';
@@ -1284,6 +1284,30 @@ function FormattedToolRequestAndResponseComponent({
             );
           }
           return <UpdateSystemRequest args={args} />;
+        case 'create_api_key':
+          if (showResponse) {
+            return (
+              <CreateApiKeyResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <CreateApiKeyRequest args={args} />;
+        case 'preview_agent':
+          if (showResponse) {
+            return (
+              <PreviewAgentResponse
+                args={args}
+                result={result}
+                isError={execution.isError}
+                _meta={previewMeta}
+              />
+            );
+          }
+          return <PreviewAgentRequest args={args} />;
         default:
           return showResponse ? fallbackResponse : fallbackRequest;
       }

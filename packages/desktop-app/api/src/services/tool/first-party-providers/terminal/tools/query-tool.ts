@@ -404,19 +404,61 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         throw new Error(`Unable to initialize terminal ${resolvedTerminalId}`);
       }
 
-      // Execute the command (append newline to submit)
+      // Execute the command (append newline to submit) with a synchronous timeout
       const commandWithNewline = `${command}\r`;
       const startTime = Date.now();
-      const sendResult = await terminalService.sendInput(
-        resolvedTerminalId,
-        commandWithNewline,
-        true, // wait for output
-        resolvedSessionId
-      );
+      const defaultTimeoutMs = 30000;
+      const requestedTimeout =
+        typeof args.timeout_ms === 'number'
+          ? args.timeout_ms
+          : typeof args.timeoutMs === 'number'
+            ? args.timeoutMs
+            : typeof args.timeout === 'number'
+              ? args.timeout
+              : undefined;
+      const timeoutMs =
+        typeof requestedTimeout === 'number' && Number.isFinite(requestedTimeout)
+          ? Math.max(1000, Math.min(requestedTimeout, 120000))
+          : defaultTimeoutMs;
+
+      let timedOut = false;
+      let timeoutHandle: NodeJS.Timeout | null = null;
+      const sendInputPromise = terminalService
+        .sendInput(
+          resolvedTerminalId,
+          commandWithNewline,
+          true, // wait for output
+          resolvedSessionId
+        )
+        .catch(error => {
+          if (!timedOut) {
+            throw error;
+          }
+          console.warn(
+            `⏱️ [QueryTool] Terminal query continued after timeout for ${resolvedTerminalId}:`,
+            error instanceof Error ? error.message : error
+          );
+          return { output: '', duration: Date.now() - startTime };
+        });
+
+      const timeoutPromise = new Promise<null>(resolve => {
+        timeoutHandle = setTimeout(() => {
+          timedOut = true;
+          resolve(null);
+        }, timeoutMs);
+        timeoutHandle.unref?.();
+      });
+
+      const sendResult = await Promise.race([sendInputPromise, timeoutPromise]);
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
       const duration = Date.now() - startTime;
 
       const normalizedOutput =
-        typeof sendResult.output === 'string' ? stripAnsi(sendResult.output).trimEnd() : '';
+        sendResult && typeof sendResult.output === 'string'
+          ? stripAnsi(sendResult.output).trimEnd()
+          : '';
 
       // Re-fetch session to get updated state
       const updatedSession = terminalService.getSession(resolvedTerminalId);
@@ -441,6 +483,19 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         return [
           '',
           '**Tip:** This query looks expensive. Consider narrowing the path or using ripgrep for faster searches, e.g. `rg -g \"*.json\" \"pattern\" <path>`.',
+          '**Tip:** Check progress with `p1_terminal` action `view` (terminal history shows partial output).',
+        ].join('\n');
+      };
+
+      const buildTimeoutHint = (): string => {
+        if (!timedOut) {
+          return '';
+        }
+        return [
+          '',
+          `**Timeout:** This read-only query exceeded ${Math.round(timeoutMs / 1000)}s, so the response returned early.`,
+          '**Tip:** Check progress with `p1_terminal` action `view` (terminal history shows partial output).',
+          '**Tip:** Consider narrowing the query or running it in a different terminal if it remains slow.',
         ].join('\n');
       };
 
@@ -451,13 +506,14 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         outputSection = '\n\n_No output captured._';
       }
       const slowQueryHint = buildSlowQueryHint();
+      const timeoutHint = buildTimeoutHint();
 
       const message = `**Query Executed (Read-Only)**
 
 **Command:** \`${command}\`
 **Terminal:** \`${resolvedTerminalId}\`
 **Duration:** ${duration}ms
-**Reason:** ${reason}${outputSection}${slowQueryHint}`;
+**Reason:** ${reason}${outputSection}${slowQueryHint}${timeoutHint}`;
 
       const response: CallToolResult = {
         content: [
@@ -477,6 +533,8 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
           action: 'query',
+          timedOut,
+          timeoutMs,
           processStatus,
           isProcessRunning,
           result: {

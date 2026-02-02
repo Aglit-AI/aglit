@@ -1085,7 +1085,7 @@ async function main() {
 }
 
 // Handle stdin close (parent process terminated)
-// This is critical for cleanup when the parent process (Claude, Codex, etc.) exits
+// Cleanup is handled by the main process and should only run when the app is shutting down.
 let stdinCloseCalled = false;
 const handleStdinClose = async () => {
   if (stdinCloseCalled) return;

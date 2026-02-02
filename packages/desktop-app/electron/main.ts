@@ -3638,6 +3638,17 @@ async function initializeServices() {
         try {
           console.log('🧹 [Main] /cleanup requested - will finalize all active sessions');
 
+          if (!(app as any).isQuitting) {
+            console.warn('⚠️ [Main] /cleanup ignored (app is not shutting down)');
+            res.json({
+              success: true,
+              total: 0,
+              message: 'Cleanup skipped (app not shutting down)',
+              timestamp: new Date().toISOString(),
+            });
+            return;
+          }
+
           // Get active session count before responding
           const activeSessions = getActiveProviderInvocations();
           console.log(`🧹 [Main] Found ${activeSessions.length} active sessions to finalize`);

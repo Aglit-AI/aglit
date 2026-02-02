@@ -11,6 +11,44 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
 import { BrowserDownloadManager } from '../browser-download-manager';
 
+const DATA_URL_REGEX = /^data:([^;,]+)?(;base64)?,(.*)$/i;
+const MIME_EXTENSION_MAP: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+  'application/json': 'json',
+  'text/plain': 'txt',
+  'text/csv': 'csv',
+  'application/pdf': 'pdf',
+};
+
+function buildFileNameFromMime(mimeType?: string | null): string {
+  const normalized = (mimeType || '').toLowerCase();
+  const ext = MIME_EXTENSION_MAP[normalized] || 'bin';
+  return `download.${ext}`;
+}
+
+function parseDataUrl(url: string): { mimeType: string | null; buffer: Buffer } | null {
+  const match = DATA_URL_REGEX.exec(url);
+  if (!match) {
+    return null;
+  }
+  const mimeType = match[1] || null;
+  const isBase64 = Boolean(match[2]);
+  const dataPart = match[3] || '';
+  try {
+    const buffer = isBase64
+      ? Buffer.from(dataPart, 'base64')
+      : Buffer.from(decodeURIComponent(dataPart), 'utf8');
+    return { mimeType, buffer };
+  } catch {
+    return null;
+  }
+}
+
 @singleton()
 export class BrowserDownloadTool extends BaseBrowserTool {
   constructor(
@@ -49,8 +87,12 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       throw new Error('url is required and must be a non-empty string.');
     }
     const normalized = args.url.trim();
-    if (!/^https?:\/\//i.test(normalized)) {
-      throw new Error('url must start with http:// or https://');
+    if (
+      !/^https?:\/\//i.test(normalized) &&
+      !/^data:/i.test(normalized) &&
+      !/^blob:/i.test(normalized)
+    ) {
+      throw new Error('url must start with http://, https://, data:, or blob:');
     }
     if (args.file_name && typeof args.file_name !== 'string') {
       throw new Error('file_name must be a string when provided.');
@@ -68,6 +110,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const agentId = this.resolveAgentId(args, context);
     const windowId = this.getBrowserId(args, context);
     const tabId = this.getTabId(args);
+    const url = String(args.url ?? '').trim();
 
     const preferredSessionId =
       (typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
@@ -91,6 +134,136 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     const sessionInfo = this.browserService.getSessionInfo(sessionId);
     const browserType =
       (sessionInfo?.browserType as 'chrome' | 'safari' | 'edge' | 'firefox') || 'chrome';
+
+    const isDataUrl = /^data:/i.test(url);
+    const isBlobUrl = /^blob:/i.test(url);
+
+    if (isBlobUrl) {
+      const resolvedTabId = tabId ?? (typeof windowId === 'string' ? Number(windowId) : undefined);
+      const blobFetch = await this.browserService.executeJavaScript(
+        windowId,
+        `(() => {
+        const blobUrl = ${JSON.stringify(url)};
+        return fetch(blobUrl)
+          .then(res => res.blob())
+          .then(blob => new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = () => reject(new Error('Failed to read blob data'));
+            reader.readAsDataURL(blob);
+          }));
+      })()`,
+        { tabId: resolvedTabId }
+      );
+      if (!blobFetch.success || typeof blobFetch.returnValue !== 'string') {
+        return {
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: `❌ Download failed: unable to resolve blob URL into data. ${blobFetch.error || ''}`.trim(),
+              },
+            ],
+            isError: true,
+            _meta: {
+              sessionId,
+              windowId,
+              agentId,
+              action: 'browser_download',
+              reason: downloadReason,
+              url,
+              browserType,
+              tabId: resolvedTabId,
+            },
+          },
+          sessionId,
+          skipAutomaticCapture: true,
+        };
+      }
+      args.url = blobFetch.returnValue;
+      return await this.executeWithBrowser(args, context);
+    }
+
+    if (isDataUrl) {
+      const parsed = parseDataUrl(url);
+      if (!parsed) {
+        return {
+          result: {
+            content: [
+              {
+                type: 'text',
+                text: '❌ Download failed: invalid data URL.',
+              },
+            ],
+            isError: true,
+            _meta: {
+              sessionId,
+              windowId,
+              agentId,
+              action: 'browser_download',
+              reason: downloadReason,
+              url,
+              browserType,
+              tabId,
+            },
+          },
+          sessionId,
+          skipAutomaticCapture: true,
+        };
+      }
+
+      const fallbackFileName = buildFileNameFromMime(parsed.mimeType);
+      const requestedFileName =
+        typeof args.file_name === 'string' && args.file_name.trim().length > 0
+          ? args.file_name.trim()
+          : fallbackFileName;
+
+      const { streamId, expectedFileName } = this.downloadManager.registerDownload({
+        url,
+        fileName: requestedFileName,
+        agentId,
+        sessionId,
+        browserType,
+        windowId,
+      });
+
+      const targetPath = this.downloadManager.prepareSessionFilePath(streamId, requestedFileName);
+      fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+      fs.writeFileSync(targetPath, parsed.buffer);
+      const finalized = this.downloadManager.finalizeSessionDownload(
+        streamId,
+        targetPath,
+        parsed.buffer.length,
+        expectedFileName
+      );
+
+      return {
+        result: {
+          content: [
+            {
+              type: 'text',
+              text: `✅ Download saved to session folder: ${finalized.filePath}`,
+            },
+          ],
+          isError: false,
+          _meta: {
+            sessionId,
+            windowId,
+            agentId,
+            action: 'browser_download',
+            streamId,
+            expectedFileName: finalized.fileName,
+            reason: downloadReason,
+            url,
+            browserType,
+            tabId,
+            filePath: finalized.filePath,
+          },
+        },
+        sessionId,
+        skipAutomaticCapture: true,
+      };
+    }
 
     // Register the download for tracking
     const { streamId, expectedFileName } = this.downloadManager.registerDownload({
@@ -223,8 +396,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             savedFile = await this.downloadViaNodeFetch(streamId, args.url, expectedFileName);
           } catch (nodeError) {
             // Node.js failed (likely needs auth cookies), try native download as last resort
-            const nodeErrorMsg =
-              nodeError instanceof Error ? nodeError.message : String(nodeError);
+            const nodeErrorMsg = nodeError instanceof Error ? nodeError.message : String(nodeError);
             console.log(
               `[BrowserDownload] Node.js fetch failed (${nodeErrorMsg}), trying native download link`
             );

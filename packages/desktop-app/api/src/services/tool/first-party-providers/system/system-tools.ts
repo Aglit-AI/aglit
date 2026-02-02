@@ -11,7 +11,6 @@ import * as path from 'path';
 import {
   CallToolResult,
   ExtendedJSONSchema,
-  P1AgentInput,
   P1ChatInput,
   P1TodoInput,
   SessionBugReport,
@@ -19,9 +18,6 @@ import {
   sanitizeBugReports,
 } from '@aglit-ai/types';
 import { container, delay, inject, singleton } from 'tsyringe';
-
-// Extract preview variant from unified agent input (legacy alias)
-type P1SystemPreviewAgentInput = Extract<P1AgentInput, { action: 'preview' }>;
 
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
@@ -38,7 +34,6 @@ import {
   PendingApprovalEntry,
   toSessionPausedAction,
 } from '../../../agent/paused-tool-service';
-import { ApiKeyService } from '../../../auth/api-key-service';
 import {
   ChatHistoryService,
   readSessionConfig,
@@ -76,6 +71,7 @@ import type { DesktopAppProfileService } from '../../../profile/desktop-app-prof
 import { AudioRecordingService } from '../../../core/audio-recording-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
+import { ApiKeyService } from '../../../auth/api-key-service';
 import { RemoteAccessService } from '../../../remote/remote-access-service';
 import { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
@@ -108,7 +104,6 @@ import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
 import { OfficeTool } from './tools/office-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
-import { TaskWebhookTool } from './tools/task-webhook-tool';
 import { TodoTool } from './tools/todo-tool';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
@@ -265,11 +260,10 @@ export class SystemToolsProvider {
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
   private taskTool: TaskTool;
-  private taskWebhookTool: TaskWebhookTool;
   private publicChatTool: PublicChatTool;
+  private desktopSessionTool: DesktopSessionTool;
   private createApiKeyTool: CreateApiKeyTool;
   private previewAgentTool: PreviewAgentTool;
-  private desktopSessionTool: DesktopSessionTool;
 
   // Debug tools (for self-testing and debugging)
   private executeAppJsTool: ExecuteAppJsTool;
@@ -347,12 +341,11 @@ export class SystemToolsProvider {
       this.toolApprovalService,
       this.systemSettingsService
     );
-    this.taskTool = new TaskTool(this.taskService);
-    this.taskWebhookTool = new TaskWebhookTool(this.taskWebhookService);
+    this.taskTool = new TaskTool(this.taskService, this.taskWebhookService);
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
-    // NOTE: AgentTool is registered by AgentBuilderProvider
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
     this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
+    // NOTE: AgentTool is registered by AgentBuilderProvider
     this.desktopSessionTool = new DesktopSessionTool(
       this.desktopService,
       this.windowRecordingService
@@ -376,9 +369,7 @@ export class SystemToolsProvider {
   getTools(): ProviderTool[] {
     // System runtime tools (only those with schemas)
     const systemRuntimeTools = [
-      this.updateSystemTool,
       this.cameraTool,
-      this.desktopSessionTool,
       this.avatarTool,
       this.officeTool,
       this.deviceTool,
@@ -392,7 +383,6 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
-      { ...this.toProviderTool(this.taskWebhookTool), categories: ['Builder', 'System'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
       { ...this.toProviderTool(this.profileTool), categories: ['System'] },
@@ -450,15 +440,6 @@ export class SystemToolsProvider {
       case 'p1_system_get_system_prompt':
         return this.getSystemPrompt(args, context);
 
-      case 'p1_system_wait':
-        return this.waitTool.execute(args, context);
-
-      case 'p1_system_update_system':
-        return this.updateSystemTool.execute(args, context);
-
-      case 'p1_system_view_live_streams':
-        return this.viewLiveStreamsTool.execute(args, context);
-
       case 'p1_camera':
       case 'p1_system_camera':
         return this.cameraTool.execute(args, context);
@@ -497,6 +478,8 @@ export class SystemToolsProvider {
             return this.handleStopSession(args, context);
           case 'update':
             return this.updateSystemTool.execute(args, context);
+          case 'view_live_streams':
+            return this.viewLiveStreamsTool.execute(args, context);
           case 'emit_live_stream': {
             const { action: _action, ...emitArgs } = args ?? {};
             return this.emitLiveStreamTool.execute(emitArgs as any, context);
@@ -525,6 +508,67 @@ export class SystemToolsProvider {
             return this.viewAppLogsTool.execute(args, context);
           case 'emulate_voice_input':
             return this.emulateVoiceInputTool.execute(args, context);
+          case 'chat_history': {
+            const chatAction =
+              (args.chat_action as string | undefined) ??
+              (args.history_action as string | undefined) ??
+              (args.operation as string | undefined);
+            if (!chatAction) {
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text: 'chat_action is required. Valid actions: list, get, search, rename, delete, delete_all, refresh, errors.',
+                  },
+                ],
+                isError: true,
+              };
+            }
+            const { action: _action, chat_action, history_action, operation, ...rest } = args ?? {};
+            return this.chatHistoryTool.execute(
+              {
+                ...rest,
+                action: chatAction,
+              },
+              context
+            );
+          }
+          case 'create_api_key':
+            return this.createApiKeyTool.execute(args, context);
+          case 'preview_agent':
+            return this.previewAgentTool.execute(args as any, context);
+          case 'get_chat_config': {
+            const normalizedArgs = {
+              action: 'get_config' as const,
+              agentId: args.agentId ?? args.agent_id ?? context?.agentId,
+            };
+            return this.handleGetConfig(normalizedArgs, context);
+          }
+          case 'update_chat_config': {
+            const normalizedArgs = {
+              action: 'update_config' as const,
+              agentId: args.agentId ?? args.agent_id ?? context?.agentId,
+              preferences: args.preferences,
+              requireApiKey: args.requireApiKey,
+              initialMessage: args.initialMessage,
+              customThemeCss: args.customThemeCss,
+              defaultVoiceMode: args.defaultVoiceMode,
+            };
+            return this.handleUpdateConfig(normalizedArgs, context);
+          }
+          case 'desktop_session': {
+            const desktopAction =
+              (args.desktop_action as string | undefined) ??
+              (args.desktopAction as string | undefined) ??
+              (args.subaction as string | undefined);
+            return this.desktopSessionTool.execute(
+              {
+                ...args,
+                action: desktopAction,
+              },
+              context
+            );
+          }
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],
@@ -586,11 +630,7 @@ export class SystemToolsProvider {
         return this.chatTool.execute(args as P1ChatInput, context);
       }
 
-      case 'p1_system_chat_history':
-        return this.chatHistoryTool.execute(args, context);
-
-      case 'p1_todo':
-      case 'p1_system_todo': {
+      case 'p1_todo': {
         const result = await this.todoTool.execute(args as P1TodoInput, context);
         // Emit event to update UI for add/mark_done actions
         const action = (args as P1TodoInput).action;
@@ -606,9 +646,6 @@ export class SystemToolsProvider {
       case 'p1_task':
         return this.taskTool.execute(args, context);
 
-      case 'p1_system_task_webhook':
-        return this.taskWebhookTool.execute(args, context);
-
       case 'p1_system_public_chat':
         // Cast to P1ChatInput since PublicChatTool only handles publish/unpublish actions
         return this.publicChatTool.execute(
@@ -621,17 +658,8 @@ export class SystemToolsProvider {
 
       // NOTE: p1_system_agent is handled by AgentBuilderProvider
 
-      case 'p1_system_create_api_key':
-        return this.createApiKeyTool.execute(args, context);
-
-      case 'p1_system_preview_agent':
-        return this.previewAgentTool.execute(args as P1SystemPreviewAgentInput, context);
-
       case 'p1_profile':
         return this.profileTool.execute(args, context);
-
-      case 'p1_system_desktop_session':
-        return this.desktopSessionTool.execute(args, context);
 
       // ────────────────────────────────────────────
       // ENTITY MEMORY TOOLS

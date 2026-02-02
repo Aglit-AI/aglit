@@ -284,6 +284,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const sseConnected = connectionState === 'connected';
   const summaries = useSessionHistoryStore(state => state.summaries);
   const totalCount = useSessionHistoryStore(state => state.totalCount);
+  const hasMore = useSessionHistoryStore(state => state.hasMore);
   const loading = useSessionHistoryStore(state => state.loading);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const [requestedLimit, setRequestedLimit] = React.useState(RECENT_CONVERSATIONS_PAGE_SIZE);
@@ -572,9 +573,21 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     const totalKnown = totalCount > 0;
-    const moreAvailable = totalKnown
-      ? summaries.length < totalCount
-      : summaries.length >= requestedLimit;
+    const moreAvailable =
+      hasMore ?? (totalKnown ? summaries.length < totalCount : summaries.length >= requestedLimit);
+
+    if (import.meta.env.DEV) {
+      console.log('🧭 [RecentConversationsPanel] loadMore check', {
+        totalKnown,
+        summaries: summaries.length,
+        totalCount,
+        requestedLimit,
+        hasMore,
+        moreAvailable,
+        inFlight: historyFetchInFlightRef.current,
+        isLoadingMoreHistory,
+      });
+    }
 
     if (!moreAvailable) {
       return;
@@ -588,13 +601,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       ? Math.min(totalCount, requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE)
       : requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE;
 
+    if (import.meta.env.DEV) {
+      console.log('🧭 [RecentConversationsPanel] loadMore nextLimit', {
+        nextLimit,
+        requestedLimit,
+        pageSize: RECENT_CONVERSATIONS_PAGE_SIZE,
+      });
+    }
+
     if (nextLimit <= requestedLimit) {
       return;
     }
 
     setIsLoadingMoreHistory(true);
     try {
+      if (import.meta.env.DEV) {
+        console.log('🧭 [RecentConversationsPanel] loadMore start', { nextLimit });
+      }
       await fetchSummaries(nextLimit);
+      if (import.meta.env.DEV) {
+        console.log('🧭 [RecentConversationsPanel] loadMore done', { nextLimit });
+      }
     } finally {
       setIsLoadingMoreHistory(false);
     }
@@ -605,6 +632,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     requestedLimit,
     summaries.length,
     totalCount,
+    hasMore,
   ]);
 
   React.useEffect(() => {
@@ -615,6 +643,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
     const onScroll = () => {
       const { scrollTop, scrollHeight, clientHeight } = element;
+      if (import.meta.env.DEV) {
+        console.log('🧭 [RecentConversationsPanel] scroll', {
+          scrollTop,
+          scrollHeight,
+          clientHeight,
+          remaining: scrollHeight - scrollTop - clientHeight,
+        });
+      }
       if (scrollHeight - scrollTop - clientHeight <= 160) {
         void handleLoadMoreHistory();
       }
@@ -641,9 +677,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     const totalKnown = totalCount > 0;
-    const moreAvailable = totalKnown
-      ? summaries.length < totalCount
-      : summaries.length >= requestedLimit;
+    const moreAvailable =
+      hasMore ?? (totalKnown ? summaries.length < totalCount : summaries.length >= requestedLimit);
 
     if (!moreAvailable) {
       return;

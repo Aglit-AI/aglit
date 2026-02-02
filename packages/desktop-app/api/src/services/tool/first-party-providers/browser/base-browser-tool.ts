@@ -389,9 +389,14 @@ export abstract class BaseBrowserTool extends BaseTool {
     // Start browser stream BEFORE annotation so the stream exists when we try to annotate
     await this.ensureBrowserStreamStarted(resultWithCapture, args, context);
 
-    await this.annotateBrowserAction(resultWithCapture, runResult.sessionId, args, context);
+    const annotatedResult = await this.annotateBrowserAction(
+      resultWithCapture,
+      runResult.sessionId,
+      args,
+      context
+    );
 
-    return this.stripScreenshotMetadata(resultWithCapture);
+    return this.stripScreenshotMetadata(annotatedResult);
   }
 
   private async ensureConsoleStreamingForSessions(
@@ -739,7 +744,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     sessionIdentifier: string | string[] | undefined,
     args: Record<string, any>,
     context?: ToolExecutionContext
-  ): Promise<void> {
+  ): Promise<CallToolResult> {
     try {
       const actionType =
         (result._meta && typeof (result._meta as any).action === 'string'
@@ -752,7 +757,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       const sessionId = browserSessionId ?? context?.sessionId;
       const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
 
-      console.log(`🔍 [BaseBrowserTool] annotateBrowserAction called:`, {
+      console.log(`[BaseBrowserTool] annotateBrowserAction called:`, {
         actionType,
         browserSessionId,
         sessionId,
@@ -761,12 +766,12 @@ export abstract class BaseBrowserTool extends BaseTool {
       });
 
       if (!sessionId || !agentId || !actionType) {
-        console.warn(`⚠️ [BaseBrowserTool] Skipping annotation - missing required fields:`, {
+        console.warn(`[BaseBrowserTool] Skipping annotation - missing required fields:`, {
           sessionId,
           agentId,
           actionType,
         });
-        return;
+        return result;
       }
 
       // Get windowId from result _meta only (not metadata)
@@ -788,9 +793,9 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       if (!windowId) {
         console.warn(
-          '⚠️ [BaseBrowserTool] Skipping stream annotation due to missing windowId in result._meta'
+          '[BaseBrowserTool] Skipping stream annotation due to missing windowId in result._meta'
         );
-        return;
+        return result;
       }
 
       // Note: We no longer gate on activeSession/hasDesktopSession - always annotate
@@ -821,8 +826,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       const chatSessionId = context?.sessionId;
       const effectiveSessionId = chatSessionId || sessionId;
       if (!effectiveSessionId) {
-        console.warn('⚠️ [BaseBrowserTool] Skipping stream annotation due to missing session id');
-        return;
+        console.warn('[BaseBrowserTool] Skipping stream annotation due to missing session id');
+        return annotatedResult;
       }
 
       // Get appId from result _meta only (not metadata), fall back to window manager lookup
@@ -857,16 +862,16 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       if (!appId) {
         console.warn(
-          '⚠️ [BaseBrowserTool] Skipping stream annotation - no appId in result metadata and could not look up from windowId'
+          '[BaseBrowserTool] Skipping stream annotation - no appId in result metadata and could not look up from windowId'
         );
-        return;
+        return annotatedResult;
       }
 
       const streamId = isExtensionSession
         ? this.browserService.getExtensionStreamId(normalizedExtensionWindowId ?? windowId)
         : windowId;
 
-      console.log(`🔍 [BaseBrowserTool] Derived stream ID for annotation:`, {
+      console.log(`[BaseBrowserTool] Derived stream ID for annotation:`, {
         windowId,
         streamId,
       });
@@ -892,9 +897,12 @@ export abstract class BaseBrowserTool extends BaseTool {
         streamType: 'browser',
         toolResult: annotatedResult,
       });
+
+      return annotatedResult;
     } catch (error) {
-      console.warn('⚠️ [BaseBrowserTool] Failed to annotate browser action:', error);
+      console.warn('[BaseBrowserTool] Failed to annotate browser action:', error);
     }
+    return result;
   }
 
   private normalizeToolReason(value: unknown): string | null {

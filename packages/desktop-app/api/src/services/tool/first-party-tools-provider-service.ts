@@ -49,6 +49,7 @@ export type RegisteredTool = ProviderTool & {
 @singleton()
 export class FirstPartyToolsProviderService implements ToolProviderAdapter {
   private initialized = false;
+  private initializing: Promise<void> | null = null;
   private tools = new Map<string, RegisteredTool>();
   private providers = new Map<string, FirstPartyToolProvider>();
   private toolToProviderId = new Map<string, string>();
@@ -99,12 +100,6 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       loader: async () =>
         (await import('./first-party-providers/system/agent-builder-provider'))
           .AgentBuilderProvider,
-    },
-    {
-      key: 'chatbuilder',
-      matchPaths: ['system/chat-builder-provider'],
-      loader: async () =>
-        (await import('./first-party-providers/system/chat-builder-provider')).ChatBuilderProvider,
     },
     {
       key: 'system',
@@ -182,11 +177,29 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       return;
     }
 
-    await this.initializeProviders();
-    this.initialized = true;
+    if (this.initializing) {
+      await this.initializing;
+      return;
+    }
+
+    this.initializing = (async () => {
+      await this.initializeProviders();
+      this.initialized = true;
+    })();
+
+    try {
+      await this.initializing;
+    } finally {
+      this.initializing = null;
+    }
   }
 
   private async initializeProviders(): Promise<void> {
+    // Reset caches in case a previous initialization attempt partially succeeded.
+    this.tools.clear();
+    this.providers.clear();
+    this.toolToProviderId.clear();
+
     // Load all provider modules in parallel (the slow I/O part)
     const loadResults = await Promise.all(
       FirstPartyToolsProviderService.PROVIDER_SPECS.map(async spec => {

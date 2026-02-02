@@ -76,7 +76,7 @@ p1_browser:
       # JavaScript execution params
       code:
         type: string
-        description: "JavaScript code to execute in the browser page. Used by execute_javascript, add_script, and update_script."
+        description: "JavaScript code to execute in the browser page. Used by execute_javascript, add_script, and update_script. If the script returns a data: URL, the browser tool will auto-save it to the session downloads folder by default (disable with auto_download_data_url=false)."
       context:
         type: object
         description: "Variables available to code."
@@ -85,6 +85,12 @@ p1_browser:
         description: "Script timeout (ms)."
         minimum: 1000
         maximum: 60000
+      auto_download_data_url:
+        type: boolean
+        description: "When execute_javascript returns a data: URL, auto-save it to session downloads. Defaults to true."
+      download_file_name:
+        type: string
+        description: "Preferred filename for auto-saved data: URL downloads."
       # User script params
       scriptId:
         type: string

@@ -1,11 +1,52 @@
 import { CallToolResult } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 
+import * as fs from 'fs';
+import * as path from 'path';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { getWindowById } from '../../../../core/window/window-management-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
+import { BrowserDownloadManager } from '../browser-download-manager';
+
+const DATA_URL_REGEX = /^data:([^;,]+)?(;base64)?,(.*)$/i;
+const MIME_EXTENSION_MAP: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/svg+xml': 'svg',
+  'application/json': 'json',
+  'text/plain': 'txt',
+  'text/csv': 'csv',
+  'application/pdf': 'pdf',
+};
+
+function buildFileNameFromMime(mimeType?: string | null): string {
+  const normalized = (mimeType || '').toLowerCase();
+  const ext = MIME_EXTENSION_MAP[normalized] || 'bin';
+  return `download.${ext}`;
+}
+
+function parseDataUrl(url: string): { mimeType: string | null; buffer: Buffer } | null {
+  const match = DATA_URL_REGEX.exec(url);
+  if (!match) {
+    return null;
+  }
+  const mimeType = match[1] || null;
+  const isBase64 = Boolean(match[2]);
+  const dataPart = match[3] || '';
+  try {
+    const buffer = isBase64
+      ? Buffer.from(dataPart, 'base64')
+      : Buffer.from(decodeURIComponent(dataPart), 'utf8');
+    return { mimeType, buffer };
+  } catch {
+    return null;
+  }
+}
 
 // ============================================================================
 // Script Transformer: Convert async/await scripts to state-based polling
@@ -134,7 +175,10 @@ return (() => {
 
 @singleton()
 export class ExecuteJavaScriptTool extends BaseBrowserTool {
-  constructor(@inject('BrowserService') browserService: BrowserService) {
+  constructor(
+    @inject('BrowserService') browserService: BrowserService,
+    @inject(BrowserDownloadManager) private downloadManager: BrowserDownloadManager
+  ) {
     super(browserService);
   }
 
@@ -346,11 +390,16 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       // Await to ensure we get a non-black frame via stream's black frame detection
       await this.captureFrameAfterAction(windowId, agentId, sessionId);
 
+      const errorText = jsResult.error || 'Unknown error';
+      const timeoutHint =
+        typeof errorText === 'string' && /timed out/i.test(errorText)
+          ? ' Tip: For long-running scripts, pass args.timeout (ms, max 60000) or split the work into smaller steps. If you generate a data: URL for a file, use p1_browser action=download_file with that URL to avoid user-gesture download blocks.'
+          : '';
       const result: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: `JavaScript execution failed: ${jsResult.error || 'Unknown error'}`,
+            text: `JavaScript execution failed: ${errorText}${timeoutHint}`,
           },
         ],
         isError: true,
@@ -396,6 +445,61 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
       result: jsResult.returnValue,
       success: true,
     };
+
+    const shouldAutoDownload =
+      typeof args?.auto_download_data_url === 'boolean' ? args.auto_download_data_url : true;
+
+    if (
+      shouldAutoDownload &&
+      typeof jsResult.returnValue === 'string' &&
+      jsResult.returnValue.trim().toLowerCase().startsWith('data:')
+    ) {
+      const parsed = parseDataUrl(jsResult.returnValue.trim());
+      if (parsed && sessionId) {
+        const requestedFileNameRaw =
+          typeof args?.download_file_name === 'string'
+            ? args.download_file_name
+            : typeof args?.file_name === 'string'
+              ? args.file_name
+              : typeof args?.downloadFileName === 'string'
+                ? args.downloadFileName
+                : '';
+        const requestedFileName = requestedFileNameRaw?.trim();
+        const fallbackFileName = buildFileNameFromMime(parsed.mimeType);
+        const fileName =
+          requestedFileName && requestedFileName.length > 0 ? requestedFileName : fallbackFileName;
+
+        const sessionInfo = this.browserService.getSessionInfo(sessionId);
+        const browserType =
+          (sessionInfo?.browserType as 'chrome' | 'safari' | 'edge' | 'firefox') || 'chrome';
+
+        const { streamId } = this.downloadManager.registerDownload({
+          url: jsResult.returnValue.trim(),
+          fileName,
+          agentId,
+          sessionId,
+          browserType,
+          windowId,
+        });
+
+        const targetPath = this.downloadManager.prepareSessionFilePath(streamId, fileName);
+        fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+        fs.writeFileSync(targetPath, parsed.buffer);
+        const finalized = this.downloadManager.finalizeSessionDownload(
+          streamId,
+          targetPath,
+          parsed.buffer.length,
+          fileName
+        );
+
+        structuredResponse.download = {
+          filePath: finalized.filePath,
+          fileName: finalized.fileName,
+          streamId,
+          bytes: finalized.totalBytesDownloaded,
+        };
+      }
+    }
 
     let responseText = JSON.stringify(structuredResponse, null, 2);
 

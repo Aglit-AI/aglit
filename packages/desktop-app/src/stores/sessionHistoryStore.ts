@@ -11,6 +11,7 @@ interface SessionHistoryState {
   loading: boolean;
   lastScanTime: Date | null;
   totalCount: number;
+  hasMore: boolean;
 
   // Actions
   loadRecentConversations: (limit?: number, agentId?: string) => Promise<void>;
@@ -26,6 +27,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   loading: false,
   lastScanTime: null,
   totalCount: 0,
+  hasMore: true,
 
   loadRecentConversations: async (limit = 50, agentId?: string) => {
     set({ loading: true });
@@ -55,6 +57,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           summaries: P1ChatConversationSummary[];
           totalCount: number;
           lastScanTime?: string;
+          hasMore?: boolean;
         };
         console.log('✅ [sessionHistoryStore] Loaded conversations:', {
           count: data.summaries?.length ?? 0,
@@ -67,8 +70,19 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
           summaries: data.summaries ?? [],
           totalCount: data.totalCount ?? 0,
           lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
+          hasMore:
+            data.hasMore ??
+            (data.summaries ? data.summaries.length < (data.totalCount ?? 0) : false),
           loading: false,
         });
+        if (import.meta.env.DEV) {
+          console.log('📋 [sessionHistoryStore] summaries updated:', {
+            summaries: data.summaries?.length ?? 0,
+            totalCount: data.totalCount ?? 0,
+            hasMore: data.hasMore,
+            lastScanTime: data.lastScanTime,
+          });
+        }
       } else {
         console.error('❌ [sessionHistoryStore] Failed to load recent conversations:', {
           success: result.success,

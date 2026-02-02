@@ -3,7 +3,7 @@
 # =============================================================================
 # p1_system_speak - REMOVED (use p1_avatar with action: speak)
 # p1_system_wait - REMOVED (use p1_system with action: wait)
-# p1_system_view_live_streams - REMOVED (use p1_system_desktop_session with action: windows)
+# p1_system_view_live_streams - REMOVED (use p1_system with action: desktop_session)
 # p1_system_copy_message - REMOVED (use p1_remote_mcp with action: copy_message)
 # p1_system_tool_approval - REMOVED (use p1_system with action: approve or reject)
 # p1_system_remote - REMOVED (moved to p1_remote_mcp)
@@ -189,6 +189,130 @@ p1_system:
           suggestedIntroductionPhrase:
             type: string
             description: "A personalized introduction phrase for the."
+      - type: object
+        additionalProperties: true
+        required: [ action, chat_action ]
+        properties:
+          action:
+            type: string
+            const: chat_history
+            description: "Chat history operations (list/get/search/rename/delete)."
+          chat_action:
+            type: string
+            enum: [ list, get, search, rename, delete, delete_all, refresh, errors ]
+            description: "Chat history action to perform."
+          sessionId:
+            type: string
+            description: "Session ID for get/delete/rename."
+          query:
+            type: string
+            description: "Search query for search."
+          title:
+            type: string
+            description: "New title for rename."
+      - type: object
+        additionalProperties: false
+        required: [ action, name ]
+        properties:
+          action:
+            type: string
+            const: create_api_key
+            description: "Create a new API key for an agent."
+          name:
+            type: string
+            description: "API key name."
+          agentId:
+            type: string
+            description: "Agent ID (defaults to current agent context)."
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: preview_agent
+            description: "Preview a published agent without importing."
+          url:
+            type: string
+            description: "Agent store URL to preview."
+          ownerId:
+            type: string
+            description: "Agent owner ID (required if url not provided)."
+          agentId:
+            type: string
+            description: "Agent ID (required if url not provided)."
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: get_chat_config
+            description: "Fetch remote chat configuration."
+          agentId:
+            type: string
+            description: "Agent ID (defaults to current agent context)."
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: update_chat_config
+            description: "Update remote chat configuration."
+          agentId:
+            type: string
+            description: "Agent ID (defaults to current agent context)."
+          preferences:
+            type: object
+            properties:
+              showBrowserStream:
+                type: boolean
+              showTerminalStream:
+                type: boolean
+              hideToolUse:
+                type: boolean
+            additionalProperties: false
+          requireApiKey:
+            type: boolean
+          initialMessage:
+            type: string
+          customThemeCss:
+            type: string
+          defaultVoiceMode:
+            type: boolean
+      - type: object
+        additionalProperties: false
+        required: [ action, desktop_action ]
+        properties:
+          action:
+            type: string
+            const: desktop_session
+            description: "Manage desktop sessions and window captures for the UI."
+          desktop_action:
+            type: string
+            enum: [ list, get, running_applications, windows, capture_window ]
+            description: "Desktop session action to perform."
+          agentId:
+            type: string
+            description: "Agent ID for list/get actions."
+          sessionId:
+            type: string
+            description: "Session ID for get action."
+          appId:
+            type: string
+            description: "Optional app ID filter for window listing or capture."
+          windowId:
+            type: string
+            description: "Window ID for capture_window action."
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: view_live_streams
+            description: "List active live streams."
       # Set chat title action
       - type: object
         additionalProperties: false
@@ -662,6 +786,91 @@ p1_system:
         properties:
           action:
             type: string
+            const: chat_history
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          data:
+            type: object
+            description: "Chat history response payload."
+        required: [ action, success ]
+        additionalProperties: true
+      - type: object
+        properties:
+          action:
+            type: string
+            const: create_api_key
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          keyId:
+            type: string
+            description: API key ID.
+          name:
+            type: string
+            description: API key name.
+          key:
+            type: string
+            description: API key value (only returned on creation).
+          createdAt:
+            type: string
+            description: Creation timestamp.
+        required: [ action, success ]
+        additionalProperties: true
+      - type: object
+        properties:
+          action:
+            type: string
+            const: preview_agent
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agents:
+            type: array
+            items:
+              type: object
+          profiles:
+            type: object
+        required: [ action, success ]
+        additionalProperties: true
+      - type: object
+        properties:
+          action:
+            type: string
+            const: get_chat_config
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+        required: [ action, success ]
+        additionalProperties: true
+      - type: object
+        properties:
+          action:
+            type: string
+            const: update_chat_config
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+        required: [ action, success ]
+        additionalProperties: true
+      - type: object
+        properties:
+          action:
+            type: string
             const: set_chat_title
             description: Action to perform.
           success:
@@ -876,6 +1085,22 @@ p1_system:
             description: "Status message."
         required: [ action, success ]
         additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: view_live_streams
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          streams:
+            type: array
+            items:
+              type: object
+            description: "Active live streams."
+        required: [ action, success ]
+        additionalProperties: true
       # Play audio action output
       - type: object
         properties:

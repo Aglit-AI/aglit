@@ -60,7 +60,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
           {message}
         </div>
 
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex flex-nowrap justify-end gap-2">
           <button
             type="button"
             onClick={onSwitchProvider}

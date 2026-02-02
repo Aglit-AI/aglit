@@ -213,7 +213,9 @@ export function buildTimelineItems(
   } else {
     userIndices.forEach((userIndex, windowIndex) => {
       const windowEnd =
-        windowIndex + 1 < userIndices.length ? userIndices[windowIndex + 1] : visibleMessages.length;
+        windowIndex + 1 < userIndices.length
+          ? userIndices[windowIndex + 1]
+          : visibleMessages.length;
       const userMessage = visibleMessages[userIndex];
       if (userMessage) {
         displayMessages.push(userMessage);
@@ -1364,10 +1366,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
 
   // Build timeline items internally from session
-  const items = buildTimelineItems(session, {
-    includeHiddenMessages: showHiddenMessages,
-    hidePrewarmGreeting,
-  });
+  const items = useMemo(
+    () =>
+      buildTimelineItems(session, {
+        includeHiddenMessages: showHiddenMessages,
+        hidePrewarmGreeting,
+      }),
+    [session, showHiddenMessages, hidePrewarmGreeting]
+  );
 
   // Derive latest assistant message from timeline items
   const latestAssistantMessage = useMemo(() => {

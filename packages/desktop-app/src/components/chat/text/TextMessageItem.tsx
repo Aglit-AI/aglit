@@ -366,6 +366,7 @@ export const MessageItem = memo(function MessageItem({
     (wasSessionManuallyStopped ||
       (isSessionActive && !isLatestAssistant) ||
       (!isSessionActive && !shouldGlow));
+  const thoughtClampClass = isThought ? 'line-clamp-3' : '';
 
   const assistantTextBaseClass = isFinalMessage
     ? 'text-white text-sm'
@@ -606,14 +607,14 @@ export const MessageItem = memo(function MessageItem({
             ) : hasMarkdown(messageText) && !isThinkingAssistant ? (
               <MarkdownRenderer
                 content={renderedContent}
-                className={`prose prose-invert prose-xs max-w-none break-words ${
+                className={`prose prose-invert prose-xs max-w-none break-words ${thoughtClampClass} ${
                   isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
                 }`}
                 enableBreaks
               />
             ) : (
               <div
-                className={`whitespace-pre-wrap break-words ${
+                className={`whitespace-pre-wrap break-words ${thoughtClampClass} ${
                   isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
                 }`}
               >

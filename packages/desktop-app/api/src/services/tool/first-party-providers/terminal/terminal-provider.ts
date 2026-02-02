@@ -4,14 +4,14 @@
  */
 
 import {
-    CallToolResult,
-    DEFAULT_TERMINAL_PROFILE_IDS,
-    ManualSetupConfig,
-    SetupContext,
-    SetupResult,
-    SetupStatus,
-    ToolExecutionOptions,
-    getToolSchema,
+  CallToolResult,
+  DEFAULT_TERMINAL_PROFILE_IDS,
+  ManualSetupConfig,
+  SetupContext,
+  SetupResult,
+  SetupStatus,
+  ToolExecutionOptions,
+  getToolSchema,
 } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
@@ -22,9 +22,9 @@ import { SessionManager } from '../../../core/session-manager';
 import { TerminalService } from '../../../core/terminal/terminal-automation-service';
 import { TerminalProfileService } from '../../../profile/terminal-profile-service';
 import {
-    ProviderTool,
-    ToolExecutionContext,
-    deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
 } from '../../tool-provider-types';
 import { OpenTerminalTool } from './tools/open-terminal';
 import { TerminalSessionTool } from './tools/terminal-session-tool';
@@ -47,7 +47,7 @@ export class TerminalProvider {
   ) {
     this.terminalService = terminalService;
     this.backgroundManager = new BackgroundExecutionManager({
-      defaultTimeout: 120000, // 2 minutes default for terminal commands
+      defaultTimeout: 30000, // 30 seconds default for terminal commands
       maxConcurrentExecutions: 10, // Allow multiple terminal operations concurrently
       cleanupInterval: 300000, // 5 minutes cleanup interval
     });
@@ -94,10 +94,7 @@ export class TerminalProvider {
         }
 
         // Validate that tool implements the terminal tool interface properly
-        if (
-          !tool.id ||
-          typeof tool.execute !== 'function'
-        ) {
+        if (!tool.id || typeof tool.execute !== 'function') {
           throw new Error(
             `Tool ${ToolClass.name} does not implement terminal tool interface properly. Missing: ${[
               !tool.id && 'id',
@@ -270,7 +267,7 @@ export class TerminalProvider {
             ...executionOptions,
             sessionId: context?.sessionId,
             agentId: context?.agentId,
-            timeout_ms: executionOptions.timeout_ms || 120000, // 2 minutes default
+            timeout_ms: executionOptions.timeout_ms || 30000, // 30 seconds default
           }
         );
 
@@ -298,9 +295,7 @@ export class TerminalProvider {
         result?._meta &&
         typeof (result._meta as Record<string, any>).windowId === 'string'
       ) {
-        (context as ToolExecutionContext).windowId = (
-          result._meta as Record<string, any>
-        ).windowId;
+        (context as ToolExecutionContext).windowId = (result._meta as Record<string, any>).windowId;
       }
 
       const action = typeof toolArgs.action === 'string' ? toolArgs.action : undefined;
@@ -378,10 +373,11 @@ export class TerminalProvider {
       const { providerType, providerName } = deriveProviderMetadata(tool.id);
       const spec = getToolSchema(tool.id);
       const description = spec?.description || tool.description || '';
-      const shortDescription = description
-        .split(/\r?\n/g)
-        .map((line: string) => line.trim())
-        .filter(Boolean)[0] || '';
+      const shortDescription =
+        description
+          .split(/\r?\n/g)
+          .map((line: string) => line.trim())
+          .filter(Boolean)[0] || '';
 
       return {
         id: tool.id,

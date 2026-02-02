@@ -14,11 +14,11 @@ export class CreateApiKeyTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_create_api_key';
+    return 'create_api_key';
   }
 
   get description(): string {
-    return 'Create a new API key for an agent. API keys are used to authenticate requests to the agent\'s public chat endpoints. The key value is only shown once upon creation, so store it securely.';
+    return "Create a new API key for an agent. API keys are used to authenticate requests to the agent's public chat endpoints. The key value is only shown once upon creation, so store it securely.";
   }
 
   get shortDescription(): string {
@@ -37,9 +37,12 @@ export class CreateApiKeyTool extends BaseTool {
     const name = args.name as string;
 
     if (!agentId) {
-      return this.createErrorResult('Agent ID is required. Provide agentId parameter or call from an agent context.', {
-        windowId: 'system',
-      });
+      return this.createErrorResult(
+        'Agent ID is required. Provide agentId parameter or call from an agent context.',
+        {
+          windowId: 'system',
+        }
+      );
     }
 
     if (!name || typeof name !== 'string' || !name.trim()) {

@@ -14,7 +14,7 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-// All valid actions for p1_system_todo
+// All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
 
 // Exhaustive check helper

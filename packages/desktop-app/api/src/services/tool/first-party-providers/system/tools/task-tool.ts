@@ -22,6 +22,7 @@ import {
 
 import { TaskService } from '../../../../task/task-service';
 import { TaskSchedulerService } from '../../../../task/task-scheduler-service';
+import { TaskWebhookService } from '../../../../task/task-webhook-service';
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { container } from 'tsyringe';
@@ -36,7 +37,14 @@ type TaskAction =
   | 'cancel'
   | 'list_runs'
   | 'get_run'
-  | 'record_run';
+  | 'record_run'
+  | 'get_config'
+  | 'enable'
+  | 'disable'
+  | 'list_api_keys'
+  | 'create_api_key'
+  | 'rename_api_key'
+  | 'delete_api_key';
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -78,7 +86,10 @@ function deepMergeWithNull<T extends Record<string, any>>(
 }
 
 export class TaskTool extends BaseTool {
-  constructor(private readonly taskService: TaskService) {
+  constructor(
+    private readonly taskService: TaskService,
+    private readonly taskWebhookService: TaskWebhookService
+  ) {
     super();
   }
 
@@ -91,11 +102,11 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Actions: create, update, delete, clone, list, get.';
+    return 'Unified automation task management. Actions: create, update, delete, clone, list, get, and webhook config.';
   }
 
   get shortDescription(): string {
-    return 'Manage automation tasks (CRUD)';
+    return 'Manage automation tasks and webhook config';
   }
 
   get categories(): string[] {
@@ -139,6 +150,20 @@ export class TaskTool extends BaseTool {
           return await this.getTaskRun(args);
         case 'record_run':
           return await this.recordTaskRun(args);
+        case 'get_config':
+          return await this.getWebhookConfig();
+        case 'enable':
+          return await this.enableWebhook();
+        case 'disable':
+          return await this.disableWebhook();
+        case 'list_api_keys':
+          return await this.listWebhookApiKeys();
+        case 'create_api_key':
+          return await this.createWebhookApiKey(args);
+        case 'rename_api_key':
+          return await this.renameWebhookApiKey(args);
+        case 'delete_api_key':
+          return await this.deleteWebhookApiKey(args);
         default:
           // TypeScript will error here if any TaskAction is not handled
           return assertNever(typedAction);
@@ -201,8 +226,7 @@ export class TaskTool extends BaseTool {
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
       updateRequest.categories = cleanUpdates.categories.map(String);
-    if (cleanUpdates.status !== undefined)
-      updateRequest.status = cleanUpdates.status as TaskStatus;
+    if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
     if (cleanUpdates.trigger !== undefined) updateRequest.trigger = cleanUpdates.trigger;
     if (cleanUpdates.sequence !== undefined) updateRequest.sequence = cleanUpdates.sequence;
     if (cleanUpdates.nextRunAt !== undefined) {
@@ -430,6 +454,57 @@ export class TaskTool extends BaseTool {
       taskId,
       run: recorded,
     });
+  }
+
+  private async getWebhookConfig(): Promise<CallToolResult> {
+    const config = await this.taskWebhookService.getConfig();
+    return this.createSuccessResult({ success: true, ...config });
+  }
+
+  private async enableWebhook(): Promise<CallToolResult> {
+    const config = await this.taskWebhookService.enable();
+    return this.createSuccessResult({ success: true, ...config });
+  }
+
+  private async disableWebhook(): Promise<CallToolResult> {
+    const config = await this.taskWebhookService.disable();
+    return this.createSuccessResult({ success: true, ...config });
+  }
+
+  private async listWebhookApiKeys(): Promise<CallToolResult> {
+    const keys = await this.taskWebhookService.listApiKeys();
+    return this.createSuccessResult({ success: true, keys });
+  }
+
+  private async createWebhookApiKey(args: Record<string, any>): Promise<CallToolResult> {
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!name) {
+      return this.createErrorResult('name is required to create an API key');
+    }
+    const key = await this.taskWebhookService.createApiKey(name);
+    return this.createSuccessResult({ success: true, key });
+  }
+
+  private async renameWebhookApiKey(args: Record<string, any>): Promise<CallToolResult> {
+    const keyId = typeof args.keyId === 'string' ? args.keyId.trim() : '';
+    const name = typeof args.name === 'string' ? args.name.trim() : '';
+    if (!keyId) {
+      return this.createErrorResult('keyId is required to rename an API key');
+    }
+    if (!name) {
+      return this.createErrorResult('name is required to rename an API key');
+    }
+    const key = await this.taskWebhookService.renameApiKey(keyId, name);
+    return this.createSuccessResult({ success: true, key });
+  }
+
+  private async deleteWebhookApiKey(args: Record<string, any>): Promise<CallToolResult> {
+    const keyId = typeof args.keyId === 'string' ? args.keyId.trim() : '';
+    if (!keyId) {
+      return this.createErrorResult('keyId is required to delete an API key');
+    }
+    const deleted = await this.taskWebhookService.deleteApiKey(keyId);
+    return this.createSuccessResult({ success: true, deleted });
   }
 
   // ─────────────────────────────────────────────────────────────

@@ -47,6 +47,7 @@ interface PrewarmHMRState {
   backoff: Map<string, { until: number; reason: string }>;
   ensurePoolInflight: Set<string>;
   knownAwaitingByAgent: Map<string, Set<string>>;
+  lastCreatedAtByAgent: Map<string, number>;
 }
 
 const PREWARM_HMR_KEY = '__aglit_prewarm_session_hmr_state__';
@@ -58,6 +59,7 @@ if (!prewarmGlobal[PREWARM_HMR_KEY]) {
     backoff: new Map<string, { until: number; reason: string }>(),
     ensurePoolInflight: new Set<string>(),
     knownAwaitingByAgent: new Map<string, Set<string>>(),
+    lastCreatedAtByAgent: new Map<string, number>(),
   };
 }
 
@@ -65,6 +67,7 @@ const prewarmHmrState = prewarmGlobal[PREWARM_HMR_KEY];
 const PREWARM_INFLIGHT = prewarmHmrState.inflight;
 const PREWARM_BACKOFF = prewarmHmrState.backoff;
 const KNOWN_AWAITING = prewarmHmrState.knownAwaitingByAgent;
+const PREWARM_LAST_CREATED_AT = prewarmHmrState.lastCreatedAtByAgent;
 
 const registerKnownAwaiting = (agentId: string, sessionId: string): void => {
   if (!agentId || !sessionId) {
@@ -244,6 +247,7 @@ const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
 // Max age for prewarmed sessions before they're considered stale and replaced.
 // Keep these warm longer to avoid cold starts when the pool refreshes on demand.
 const PREWARM_MAX_AGE_MS = 60 * 60 * 1000;
+const PREWARM_MIN_CREATE_INTERVAL_MS = 60 * 60 * 1000;
 // 24 hours - max time to wait for a prewarmed session to receive a message before cleanup
 const PREWARM_REHYDRATE_WAIT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
@@ -653,6 +657,16 @@ export async function createPrewarmSession(options: {
   const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
 
   try {
+    const lastCreatedAt = PREWARM_LAST_CREATED_AT.get(agentId) ?? 0;
+    if (Date.now() - lastCreatedAt < PREWARM_MIN_CREATE_INTERVAL_MS) {
+      console.warn(
+        `⚠️ [Prewarm] Skipping ${agentId} - last prewarm created ${Math.round(
+          (Date.now() - lastCreatedAt) / 60_000
+        )} minutes ago`
+      );
+      return null;
+    }
+
     const backoff = getPrewarmBackoff(agentId);
     if (backoff) {
       console.warn(
@@ -701,6 +715,7 @@ export async function createPrewarmSession(options: {
     }
 
     registerKnownAwaiting(agentId, sessionId);
+    PREWARM_LAST_CREATED_AT.set(agentId, Date.now());
     console.log(`✅ [Prewarm] Created new prewarmed session for ${agentId} (${sessionId})`);
     return sessionId;
   } catch (error) {

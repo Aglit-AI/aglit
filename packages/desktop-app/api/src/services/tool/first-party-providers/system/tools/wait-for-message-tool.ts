@@ -41,7 +41,7 @@ type FrontmostAppInfo = { label: string; title?: string | null };
 
 export class WaitForMessageTool extends BaseTool {
   get id(): string {
-    return 'p1_system_wait_for_message';
+    return 'wait_for_message';
   }
 
   get description(): string {
@@ -220,9 +220,9 @@ export class WaitForMessageTool extends BaseTool {
     const manualEntry: PendingApprovalEntry = {
       id: randomUUID(),
       agentId: agentId || 'root-agent',
-      toolName: 'p1_system_wait_for_message',
+      toolName: 'p1_system',
       displayName: 'Wait for message',
-      resolvedToolId: 'p1_system_wait_for_message',
+      resolvedToolId: 'p1_system',
       arguments: {
         ...args,
         action: 'wait_for_message',

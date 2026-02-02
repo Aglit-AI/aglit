@@ -232,7 +232,7 @@ describe('System request user input (p1_system wait_for_message) E2E', () => {
     await harness.approvePendingTool({
       agentId,
       toolExecutionId: pendingId,
-      toolName: 'p1_system_wait_for_message',
+      toolName: 'p1_system',
       sessionId,
       manualActionId: 'done',
     });
@@ -291,7 +291,7 @@ describe('System request user input (p1_system wait_for_message) E2E', () => {
     await harness.approvePendingTool({
       agentId,
       toolExecutionId: pendingId,
-      toolName: 'p1_system_wait_for_message',
+      toolName: 'p1_system',
       sessionId,
       manualActionId: 'done',
     });

@@ -646,10 +646,7 @@ export class AgentManagementService {
     toolArgs?: Record<string, any> | null
   ): number | null {
     const toolAction = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
-    if (
-      toolAction === WAIT_FOR_MESSAGE_ACTION &&
-      (toolId === 'p1_system' || toolId === 'p1_system_wait_for_message')
-    ) {
+    if (toolAction === WAIT_FOR_MESSAGE_ACTION && toolId === 'p1_system') {
       return WAIT_FOR_MESSAGE_TIMEOUT_MS;
     }
 
@@ -6364,10 +6361,7 @@ export class AgentManagementService {
     }
 
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
-    if (
-      action === WAIT_FOR_MESSAGE_ACTION &&
-      (toolName === 'p1_system' || toolName === 'p1_system_wait_for_message')
-    ) {
+    if (action === WAIT_FOR_MESSAGE_ACTION && toolName === 'p1_system') {
       return true;
     }
     if (toolName === 'p1_system' && action === 'request_clarification') {

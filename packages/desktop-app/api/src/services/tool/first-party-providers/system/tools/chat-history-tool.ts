@@ -5,6 +5,7 @@ import {
   SessionPausedAction,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+import * as path from 'path';
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
@@ -94,18 +95,33 @@ const normalizeSummary = (
   const visibleMessages = conversation.messages?.filter(message => message?.hidden !== true) ?? [];
   const visibleToolExecutions =
     conversation.toolExecutions?.filter(tool => tool?.hiddenFromConversation !== true) ?? [];
+  const sessionContext = conversation.sessionContext ?? {};
 
   // Extract messageCount from visible messages array
   const messageCount = visibleMessages.length;
 
-  // Extract toolExecutionCount from visible tool executions array
-  const toolExecutionCount = visibleToolExecutions.length;
+  // Extract toolExecutionCount from visible tool executions array (fallback to sessionContext)
+  const toolExecutionCount =
+    visibleToolExecutions.length > 0
+      ? visibleToolExecutions.length
+      : typeof sessionContext.totalToolCalls === 'number'
+        ? sessionContext.totalToolCalls
+        : 0;
 
-  // Check if any visible tool execution has an error
-  const hasErrors = visibleToolExecutions.some((te: any) => te.isError === true);
+  // Check if any visible tool execution has an error (fallback to sessionContext)
+  const hasErrors =
+    visibleToolExecutions.some((te: any) => te.isError === true) ||
+    sessionContext.hasError === true;
 
-  // Extract preview from first visible user message
-  const preview = visibleMessages.find((m: any) => m.role === 'user')?.content?.substring(0, 200);
+  // Extract preview from first visible user message, fallback to lastDialogContent
+  const preview =
+    visibleMessages.find((m: any) => m.role === 'user')?.content?.substring(0, 200) ??
+    (typeof (sessionContext as any).firstUserMessage === 'string'
+      ? (sessionContext as any).firstUserMessage.substring(0, 200)
+      : undefined) ??
+    (typeof sessionContext.lastDialogContent === 'string'
+      ? sessionContext.lastDialogContent.substring(0, 200)
+      : undefined);
 
   return {
     id: conversation.id,
@@ -207,7 +223,7 @@ export class ChatHistoryTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_chat_history';
+    return 'chat_history';
   }
 
   get description(): string {
@@ -277,9 +293,35 @@ export class ChatHistoryTool extends BaseTool {
       );
     };
 
+    const isHiddenSession = (conversation: SessionConversation): boolean => {
+      const sessionContext = conversation.sessionContext as Record<string, unknown> | undefined;
+      if (sessionContext?.hidden === true) {
+        return true;
+      }
+      const sessionPath =
+        typeof conversation.sessionPath === 'string' ? conversation.sessionPath : '';
+      if (!sessionPath) {
+        return false;
+      }
+      const hiddenToken = `${path.sep}hidden${path.sep}`;
+      return sessionPath.includes(hiddenToken) || sessionPath.endsWith(`${path.sep}hidden`);
+    };
+
     // Filter function - remove truly empty sessions
-    const shouldIncludeSession = (summary: any): boolean => {
-      return summary.messageCount > 0 || summary.toolExecutionCount > 0;
+    const shouldIncludeSession = (summary: any, allowEmpty: boolean): boolean => {
+      if (allowEmpty) {
+        return true;
+      }
+      const hasCounts =
+        typeof summary.messageCount === 'number' || typeof summary.toolExecutionCount === 'number';
+      const hasActivity =
+        (summary.messageCount ?? 0) > 0 ||
+        (summary.toolExecutionCount ?? 0) > 0 ||
+        Boolean(summary.preview) ||
+        summary.hasPendingApproval === true;
+      return hasCounts
+        ? hasActivity
+        : Boolean(summary.preview) || summary.hasPendingApproval === true;
     };
 
     const activeSessions = getActiveProviderInvocations();
@@ -316,9 +358,11 @@ export class ChatHistoryTool extends BaseTool {
         sortOrder: 'desc',
         includeHidden,
         // Only request full data on first attempt, use cached data for subsequent
-        includeMessages: true,
-        includeToolExecutions: true,
+        includeMessages: false,
+        includeToolExecutions: false,
       } as const;
+      const allowEmptySummaries =
+        query.includeMessages === false && query.includeToolExecutions === false;
 
       const result = await this.chatHistoryService.getRecentConversations(query);
       fetchedTotal = result.totalCount;
@@ -332,6 +376,10 @@ export class ChatHistoryTool extends BaseTool {
         }
         seenIds.add(id);
 
+        if (!includeHidden && isHiddenSession(conversation as SessionConversation)) {
+          continue;
+        }
+
         if (shouldHidePrewarm(conversation as SessionConversation)) {
           continue;
         }
@@ -342,7 +390,7 @@ export class ChatHistoryTool extends BaseTool {
         );
 
         // Only include sessions that have messages or tool executions
-        if (shouldIncludeSession(summary)) {
+        if (shouldIncludeSession(summary, allowEmptySummaries)) {
           allSummaries.push(summary);
           if (allSummaries.length >= requestedLimit) {
             break;
@@ -359,7 +407,7 @@ export class ChatHistoryTool extends BaseTool {
     console.log(`[chat-history-tool] Loaded ${allSummaries.length} summaries`);
 
     const filteredSummaries = allSummaries.slice(0, requestedLimit);
-    const hasMore = seenIds.size < fetchedTotal;
+    const hasMore = filteredSummaries.length >= requestedLimit && seenIds.size < fetchedTotal;
     const estimatedTotal = fetchedTotal;
 
     return this.createSuccessResult(
@@ -368,6 +416,7 @@ export class ChatHistoryTool extends BaseTool {
         action: 'list',
         summaries: filteredSummaries,
         totalCount: estimatedTotal,
+        hasMore,
         lastScanTime: toIsoString(lastScanTime),
       },
       'system',

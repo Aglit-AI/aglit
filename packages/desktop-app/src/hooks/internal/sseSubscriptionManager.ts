@@ -52,6 +52,7 @@ export interface ActiveSession {
   startTime: number;
   status?: 'active' | 'stopped' | 'ended';
   lastActivity: number;
+  recentStopAt?: number;
   agentName?: string;
   title?: string;
   provider?: string;
@@ -923,6 +924,7 @@ class SSESubscriptionManager {
       if (session) {
         session.status = 'stopped';
         session.messageStreamActive = false;
+        session.recentStopAt = Date.now();
         this.clearToolExecutionState(sessionId);
         debugLog(`🛑 [SSEManager] Session ${sessionId} stopped via global event`);
         if (!hasSessionSubscription && session.agentId) {
@@ -939,6 +941,7 @@ class SSESubscriptionManager {
       if (session) {
         session.messageStreamActive = false;
         session.status = 'stopped';
+        session.recentStopAt = undefined;
         this.clearToolExecutionState(sessionId);
         if (!hasSessionSubscription && session.agentId) {
           void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
@@ -967,6 +970,7 @@ class SSESubscriptionManager {
       this.clearLocalStoppedSession(sessionId);
       if (session) {
         session.status = 'active';
+        session.recentStopAt = undefined;
         // Don't force streaming on resume. We only show loading/stop once a real
         // message/tool stream begins, otherwise approvals can flip the UI into
         // a misleading "Loading..." state.
@@ -1112,6 +1116,7 @@ class SSESubscriptionManager {
         // This prevents flash of stop button when loading sessions with undefined status.
         status: normalizedStatus,
         lastActivity: snapshot.lastActivity ?? Date.now(),
+        recentStopAt: normalizedStatus === 'stopped' ? Date.now() : previousSession?.recentStopAt,
         agentName: snapshot.agentName,
         title: snapshot.title,
         provider: snapshot.provider,
@@ -1135,6 +1140,9 @@ class SSESubscriptionManager {
       if (normalizedStatus === 'stopped') {
         session.messageStreamActive = false;
         hasStopOrEndTransition = true;
+      }
+      if (normalizedStatus === 'active') {
+        session.recentStopAt = undefined;
       }
 
       // Handle new sessions - subscribe to events and trigger immediate UI update
@@ -1399,14 +1407,21 @@ class SSESubscriptionManager {
     if (this.recentHistoryRefreshTimer) {
       return;
     }
-    this.recentHistoryRefreshTimer = window.setTimeout(() => {
+    const useIdleCallback = typeof window.requestIdleCallback === 'function';
+    const schedule = (callback: () => void): number => {
+      if (useIdleCallback) {
+        return window.requestIdleCallback(callback, { timeout: 800 }) as unknown as number;
+      }
+      return window.setTimeout(callback, 800);
+    };
+    this.recentHistoryRefreshTimer = schedule(() => {
       this.recentHistoryRefreshTimer = null;
       try {
         void useSessionHistoryStore.getState().loadRecentConversations();
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to refresh recent conversations:', error);
       }
-    }, 50); // Fast refresh for responsive sidebar updates
+    }); // Debounced + idle to avoid UI stalls during frequent events
   }
 }
 

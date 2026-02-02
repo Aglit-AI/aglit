@@ -45,6 +45,7 @@ interface ActiveSessionMetadata {
   provider?: string;
   lastActivity?: number;
   streamId?: string | null;
+  recentStopAt?: number;
   streamingOutput?: string | null;
   streamingUpdatedAt?: number;
   isStreaming?: boolean;
@@ -108,6 +109,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     lastActivity: session.lastActivity,
     streamId: session.streamId,
     status: session.status,
+    recentStopAt: session.recentStopAt,
     // These fields don't exist on ActiveSession but are expected by old code
     streamingOutput: null,
     streamingUpdatedAt: session.lastActivity,
@@ -147,14 +149,35 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (get().endedSessions[sessionId]) {
         return false;
       }
+      const stopGraceMs = 8000;
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
-        return localSession.isStreaming === true;
+        if (localSession.isStreaming === true) {
+          return true;
+        }
+        if (
+          localSession.status === 'stopped' &&
+          typeof localSession.recentStopAt === 'number' &&
+          Date.now() - localSession.recentStopAt < stopGraceMs
+        ) {
+          return true;
+        }
+        return false;
       }
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
-      return session?.messageStreamActive === true;
+      if (session?.messageStreamActive === true) {
+        return true;
+      }
+      if (
+        session?.status === 'stopped' &&
+        typeof session.recentStopAt === 'number' &&
+        Date.now() - session.recentStopAt < stopGraceMs
+      ) {
+        return true;
+      }
+      return false;
     },
     markSessionActive: (sessionId: string, metadata) => {
       if (!sessionId) return;

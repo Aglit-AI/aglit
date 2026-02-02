@@ -1,5 +1,7 @@
 import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
+import * as fs from 'fs';
+import * as path from 'path';
 
 import { perfLog } from '../../utils/perf-log';
 import {
@@ -23,6 +25,7 @@ import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { SemanticMatchingService } from './semantic-matching-service';
 import { ToolMatchingService } from './tool-matching-service';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 /** Default max tool response size in bytes (20KB) */
 export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
@@ -136,13 +139,29 @@ export class ToolsProviderService {
     @inject(SemanticMatchingService)
     private readonly semanticService?: SemanticMatchingService,
     @inject(ToolMatchingService)
-    private readonly toolMatchingService?: ToolMatchingService
+    private readonly toolMatchingService?: ToolMatchingService,
+    @inject(delay(() => FileStorageManager))
+    private readonly storageManager?: FileStorageManager
   ) {
     this.adapters = [
       { type: 'first-party', adapter: this.firstPartyProvider },
       { type: 'local', adapter: this.localProvider },
       { type: 'third-party', adapter: this.thirdPartyProvider },
     ];
+  }
+
+  private sanitizeFileToken(value: string): string {
+    return value.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  }
+
+  private resolveSessionPath(context?: ToolExecutionContext): string | null {
+    if (!context?.agentId || !context?.sessionId || !this.storageManager) {
+      return null;
+    }
+    return this.storageManager.getFullFilePath(
+      ['agents', context.agentId, 'sessions', context.sessionId],
+      { ensureDirectory: false, ensureParent: true }
+    );
   }
 
   /**
@@ -466,9 +485,46 @@ export class ToolsProviderService {
       return result;
     }
 
+    const sessionPath = this.resolveSessionPath(context);
+    let fullResponsePath: string | null = null;
+    if (sessionPath && context?.id) {
+      try {
+        const fileName = `${this.sanitizeFileToken(context.id)}.full-response.json`;
+        fullResponsePath = path.join(sessionPath, 'tool-use', 'full-response', fileName);
+        await fs.promises.mkdir(path.dirname(fullResponsePath), { recursive: true });
+        await fs.promises.writeFile(
+          fullResponsePath,
+          JSON.stringify(
+            {
+              storedAt: new Date().toISOString(),
+              executionId: context.id,
+              sessionId: context.sessionId,
+              agentId: context.agentId,
+              toolId: context.toolId,
+              result,
+            },
+            null,
+            2
+          ),
+          'utf-8'
+        );
+      } catch (error) {
+        console.warn('[ToolsProviderService] Failed to persist full tool response:', error);
+        fullResponsePath = null;
+      }
+    }
+
     // Truncate content
     const truncatedContent: Array<{ type: 'text'; text: string }> = [];
     let remainingSize = maxSize;
+    const hintLines: string[] = [];
+    if (sessionPath) {
+      hintLines.push(`Full tool response available under: ${path.join(sessionPath, 'tool-use')}`);
+    }
+    if (fullResponsePath) {
+      hintLines.push(`Full response file: ${fullResponsePath}`);
+    }
+    const hintSuffix = hintLines.length > 0 ? `\n\n${hintLines.join('\n')}` : '';
 
     for (const item of result.content) {
       if (item.type === 'text' && typeof item.text === 'string') {
@@ -483,7 +539,7 @@ export class ToolsProviderService {
             type: 'text',
             text:
               truncatedText +
-              `\n\n[Response truncated: ${totalSize} bytes exceeded ${maxSize} byte limit]`,
+              `\n\n[Response truncated: ${totalSize} bytes exceeded ${maxSize} byte limit]${hintSuffix}`,
           });
           remainingSize = 0;
         }
@@ -502,6 +558,8 @@ export class ToolsProviderService {
         x_aglit_ai_tool_response_truncated: true,
         x_aglit_ai_original_size: totalSize,
         x_aglit_ai_truncated_to: maxSize,
+        ...(sessionPath ? { x_aglit_ai_tool_response_session_path: sessionPath } : {}),
+        ...(fullResponsePath ? { x_aglit_ai_tool_response_full_path: fullResponsePath } : {}),
       },
     };
   }

@@ -16,12 +16,7 @@ import {
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type DesktopSessionAction =
-  | 'list'
-  | 'get'
-  | 'running_applications'
-  | 'windows'
-  | 'capture_window';
+type DesktopSessionAction = 'list' | 'get' | 'running_applications' | 'windows' | 'capture_window';
 
 // Exhaustive check helper
 function assertNever(x: never): never {
@@ -39,7 +34,7 @@ export class DesktopSessionTool extends BaseTool {
   }
 
   get id(): string {
-    return 'p1_system_desktop_session';
+    return 'internal_desktop_session';
   }
 
   get description(): string {
