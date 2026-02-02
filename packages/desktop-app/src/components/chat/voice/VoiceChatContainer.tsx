@@ -5,6 +5,7 @@ import { useTypedTranslation } from '@/i18n';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionConversationStore } from '@/stores/sessionConversationStore';
+import { useVoiceServiceStore } from '@/stores/voiceServiceStore';
 import {
   type TTSPhoneme,
   useApprovalHandlers,
@@ -508,7 +509,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const effectiveVoiceTranscription = storeState.voiceTranscription ?? null;
   const effectiveLastUserMessage = storeState.lastUserMessage ?? null;
   const effectiveSpeakerSegments = storeState.speakerSegments;
-  const effectiveVoiceError = storeState.voiceError ?? null;
+  const voiceServiceError = useVoiceServiceStore(state => state.error);
+  const voiceServiceSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const voiceServiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const fallbackVoiceError =
+    voiceServiceError &&
+    (voiceServiceSessionId === resolvedSessionId || voiceServiceAgentId === agentId)
+      ? voiceServiceError
+      : null;
+  const effectiveVoiceError = storeState.voiceError ?? fallbackVoiceError ?? null;
 
   // Session state from store
   const effectiveIsLoading = storeState.isLoading;
@@ -615,6 +624,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, []);
   const lastFillerQueuedAtRef = useRef(0);
   const lastFillerKeyRef = useRef<string | null>(null);
+  const lastVoiceErrorRef = useRef<string | null>(null);
   const setLastDialogContent = useSessionConversationStore(state => state.setLastDialogContent);
   const updateDialogText = useCallback(
     (text: string) => {
@@ -694,6 +704,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     }
     setSpeechQueue(prev => [...prev, { text: trimmed, priority, id: crypto.randomUUID() }]);
   }, []);
+
+  useEffect(() => {
+    if (!effectiveVoiceError) {
+      lastVoiceErrorRef.current = null;
+      return;
+    }
+    if (lastVoiceErrorRef.current === effectiveVoiceError) {
+      return;
+    }
+    lastVoiceErrorRef.current = effectiveVoiceError;
+    const message = `Error: ${effectiveVoiceError}`;
+    updateDialogText(message);
+    queueSpeech(message, 'tool');
+  }, [effectiveVoiceError, queueSpeech, updateDialogText]);
 
   // =========== ANIMATION DEDUPLICATION ===========
   // Prevents same animation from being triggered twice within 500ms
@@ -1084,6 +1108,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     };
   }, [effectivelySpeaking, spokenDialogHold]);
 
+  const errorDialogText = effectiveVoiceError ? `Error: ${effectiveVoiceError}` : '';
   const dialogSourceText =
     effectivelySpeaking && spokenDialogHold ? spokenDialogHold : resolvedDialogText;
   const dialogSourceKind = effectivelySpeaking && spokenDialogHold ? 'spoken' : resolvedDialogKind;
@@ -1095,8 +1120,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         userInfoForSubstitution
       )
     : '';
-  const isItalicDialogText = dialogSourceKind !== 'spoken' && !fillerText;
-  const effectiveDialogText = displayDialogText || fillerText || '';
+  const isItalicDialogText = !errorDialogText && dialogSourceKind !== 'spoken' && !fillerText;
+  const effectiveDialogText = errorDialogText || displayDialogText || fillerText || '';
 
   useEffect(() => {
     if (!VOICE_DEBUG) {

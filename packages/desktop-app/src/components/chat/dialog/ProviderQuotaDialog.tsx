@@ -65,7 +65,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
             type="button"
             onClick={onSwitchProvider}
             disabled={!onSwitchProvider}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
           >
             Swap Providers
           </button>
@@ -73,7 +73,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
             type="button"
             onClick={onSwapAccounts}
             disabled={!onSwapAccounts}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
           >
             <RefreshCcw className="h-4 w-4" />
             Switch Account
@@ -82,7 +82,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
             type="button"
             onClick={onUpgrade}
             disabled={!onUpgrade}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
           >
             <ArrowUpRight className="h-4 w-4" />
             Upgrade
