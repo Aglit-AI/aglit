@@ -317,7 +317,46 @@ export const MessageItem = memo(function MessageItem({
   const labelText = isAssistantMessage ? agentName || session.agentName : 'You';
 
   const messageType = (message as any)?.messageType as 'thought' | 'message' | undefined;
-  const isThought = isAssistantMessage && messageType !== 'message';
+  const hasPendingRespondToUser = useMemo(() => {
+    if (!isAssistantMessage) {
+      return false;
+    }
+    return (message.tools || []).some(tool => {
+      const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+      if (normalizedToolId !== 'p1_system') {
+        return false;
+      }
+      const toolArgs = tool.arguments as Record<string, unknown> | undefined;
+      const toolAction =
+        typeof toolArgs?.action === 'string'
+          ? toolArgs.action
+          : typeof (tool.metadata as Record<string, unknown> | undefined)?.action === 'string'
+            ? ((tool.metadata as Record<string, unknown>)?.action as string)
+            : '';
+      if (toolAction !== 'respond_to_user') {
+        return false;
+      }
+      const finalMessage =
+        typeof toolArgs?.finalMessage === 'string'
+          ? toolArgs.finalMessage.trim()
+          : typeof (tool.result as Record<string, unknown> | undefined)?.finalMessage === 'string'
+            ? ((tool.result as Record<string, unknown>)?.finalMessage as string).trim()
+            : '';
+      if (finalMessage) {
+        return false;
+      }
+      const executionStatus = tool.toolExecutionContext?.status;
+      const rawExecuting = (tool as any).metadata?.isExecuting === true;
+      return (
+        rawExecuting ||
+        executionStatus === 'executing' ||
+        executionStatus === 'pending' ||
+        tool.approvalStatus === 'pending'
+      );
+    });
+  }, [isAssistantMessage, message.tools]);
+  const suppressThinkingStyle = isAssistantMessage && isLatestAssistant && hasPendingRespondToUser;
+  const isThought = isAssistantMessage && messageType !== 'message' && !suppressThinkingStyle;
   const isFinalMessage = isAssistantMessage && messageType === 'message';
 
   const shouldGlow = Boolean(isThought && isLatestAssistant && isSessionActive && !isFinalMessage);
@@ -379,6 +418,17 @@ export const MessageItem = memo(function MessageItem({
         ) {
           return false;
         }
+        const executionStatus = tool.toolExecutionContext?.status;
+        const rawExecuting = (tool as any).metadata?.isExecuting === true;
+        const isPendingRespondToUser =
+          !finalMessage &&
+          (rawExecuting ||
+            executionStatus === 'executing' ||
+            executionStatus === 'pending' ||
+            tool.approvalStatus === 'pending');
+        if (isPendingRespondToUser) {
+          return false;
+        }
       }
       const key = resolveToolExecutionKey(
         tool,
@@ -406,16 +456,14 @@ export const MessageItem = memo(function MessageItem({
     if (!canScroll) {
       return;
     }
-    const delta =
-      Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
     if (delta === 0) {
       return;
     }
     event.preventDefault();
     container.scrollLeft += delta;
     const maxScrollLeft = container.scrollWidth - container.clientWidth;
-    wasToolScrollAtEndRef.current =
-      maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+    wasToolScrollAtEndRef.current = maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
     lastToolScrollLeftRef.current = container.scrollLeft;
   }, []);
 
@@ -432,8 +480,7 @@ export const MessageItem = memo(function MessageItem({
       if (!canScroll) {
         return;
       }
-      const delta =
-        Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
       if (delta === 0) {
         return;
       }

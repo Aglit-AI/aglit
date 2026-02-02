@@ -407,7 +407,14 @@ export async function enableSessionOverlay(
 
     // Check if window already exists for this key
     const existing = state.windows.get(windowKey);
-    if (existing && !existing.window.isDestroyed()) {
+    if (existing && !isOverlayWindowUsable(existing.window)) {
+      state.windows.delete(windowKey);
+      try {
+        existing.window.destroy();
+      } catch {
+        // Ignore destroy failures - window may already be torn down.
+      }
+    } else if (existing && !existing.window.isDestroyed()) {
       // Ensure the window is visible and focused
       if (existing.window.isMinimized()) {
         existing.window.restore();
@@ -424,6 +431,15 @@ export async function enableSessionOverlay(
     // Find first pending window for this agent that doesn't have a session yet
     if (sessionId) {
       for (const [pendingKey, ws] of state.windows) {
+        if (ws.agentId === agentId && !ws.sessionId && !isOverlayWindowUsable(ws.window)) {
+          state.windows.delete(pendingKey);
+          try {
+            ws.window.destroy();
+          } catch {
+            // Ignore destroy failures - window may already be torn down.
+          }
+          continue;
+        }
         if (ws.agentId === agentId && !ws.sessionId && !ws.window.isDestroyed()) {
           // Update the existing pending window with the session ID
           ws.sessionId = sessionId;
@@ -1380,10 +1396,10 @@ function flushQueuedEventsToWindow(windowKey: string, windowState: AvatarWindowS
     if (validEvents.length > 0) {
       console.log(`[SessionOverlay] Flushing ${validEvents.length} queued events to ${windowKey}`);
       for (const event of validEvents) {
-        windowState.window.webContents.send('session-overlay:session-event', {
-          type: event.eventType,
-          payload: event.payload,
-        });
+        const sent = safeSendOverlayEvent(windowState, event.eventType, event.payload, key);
+        if (!sent) {
+          break;
+        }
       }
     }
 
@@ -1391,6 +1407,50 @@ function flushQueuedEventsToWindow(windowKey: string, windowState: AvatarWindowS
     state.eventQueue.delete(key);
   }
 }
+
+const isOverlayWindowUsable = (window: BrowserWindow | null | undefined): boolean => {
+  if (!window || window.isDestroyed()) {
+    return false;
+  }
+  const webContents = window.webContents;
+  if (!webContents || webContents.isDestroyed?.()) {
+    return false;
+  }
+  const isCrashed =
+    typeof (webContents as any).isCrashed === 'function' && (webContents as any).isCrashed();
+  return !isCrashed;
+};
+
+const safeSendOverlayEvent = (
+  windowState: AvatarWindowState,
+  eventType: string,
+  payload: unknown,
+  queueKey: string
+): boolean => {
+  if (!isOverlayWindowUsable(windowState.window)) {
+    queueEventForSession(queueKey, eventType, payload);
+    return false;
+  }
+  try {
+    windowState.window.webContents.send('session-overlay:session-event', {
+      type: eventType,
+      payload,
+    });
+    return true;
+  } catch (error) {
+    console.error('[SessionOverlay] Failed to forward event to overlay:', error);
+    queueEventForSession(queueKey, eventType, payload);
+    if (!windowState.window.isDestroyed()) {
+      state.windows.delete(windowState.windowKey);
+      try {
+        windowState.window.destroy();
+      } catch {
+        // Ignore destroy failures - window may already be torn down.
+      }
+    }
+    return false;
+  }
+};
 
 /**
  * Forward a session event to the appropriate overlay window
@@ -1401,16 +1461,13 @@ export function forwardSessionEventToOverlay(
   payload: unknown
 ): void {
   const windowState = findWindowState(sessionIdOrKey);
-  if (!windowState || windowState.window.isDestroyed()) {
+  if (!windowState || !isOverlayWindowUsable(windowState.window)) {
     // Queue critical events for when window is recreated
     queueEventForSession(sessionIdOrKey, eventType, payload);
     return;
   }
 
-  windowState.window.webContents.send('session-overlay:session-event', {
-    type: eventType,
-    payload,
-  });
+  safeSendOverlayEvent(windowState, eventType, payload, sessionIdOrKey);
 }
 
 /**
@@ -1435,16 +1492,13 @@ export function forwardSessionEventByAgentId(
     }
   }
 
-  if (!windowState || windowState.window.isDestroyed()) {
+  if (!windowState || !isOverlayWindowUsable(windowState.window)) {
     // Queue critical events for when window is recreated
     queueEventForSession(agentId, eventType, payload);
     return;
   }
 
-  windowState.window.webContents.send('session-overlay:session-event', {
-    type: eventType,
-    payload,
-  });
+  safeSendOverlayEvent(windowState, eventType, payload, agentId);
 }
 
 /**

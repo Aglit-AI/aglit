@@ -423,19 +423,41 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       const isProcessRunning = !!updatedSession?.activeCommandEntryId;
       const processStatus = isProcessRunning ? 'running' : 'idle';
 
+      const buildSlowQueryHint = (): string => {
+        const trimmedCommand = command.trim();
+        if (!trimmedCommand) {
+          return '';
+        }
+        const isRecursiveSearch =
+          /\bgrep\b/i.test(trimmedCommand) && /\s-r\b|\s-R\b|--recursive/i.test(trimmedCommand);
+        const isWideSearch =
+          /\bC:\\\\Users\\b/i.test(trimmedCommand) ||
+          /\bC:\\\\\b/i.test(trimmedCommand) ||
+          /\s\/\b/.test(trimmedCommand);
+        const isLikelySlow = duration >= 5000 && normalizedOutput.length === 0;
+        if (!isLikelySlow && !(isRecursiveSearch && isWideSearch)) {
+          return '';
+        }
+        return [
+          '',
+          '**Tip:** This query looks expensive. Consider narrowing the path or using ripgrep for faster searches, e.g. `rg -g \"*.json\" \"pattern\" <path>`.',
+        ].join('\n');
+      };
+
       let outputSection = '';
       if (normalizedOutput.length > 0) {
         outputSection = `\n\n**Output**\n\`\`\`\n${normalizedOutput}\n\`\`\``;
       } else {
         outputSection = '\n\n_No output captured._';
       }
+      const slowQueryHint = buildSlowQueryHint();
 
       const message = `**Query Executed (Read-Only)**
 
 **Command:** \`${command}\`
 **Terminal:** \`${resolvedTerminalId}\`
 **Duration:** ${duration}ms
-**Reason:** ${reason}${outputSection}`;
+**Reason:** ${reason}${outputSection}${slowQueryHint}`;
 
       const response: CallToolResult = {
         content: [
