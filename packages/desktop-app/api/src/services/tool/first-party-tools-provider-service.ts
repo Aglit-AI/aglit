@@ -316,7 +316,17 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       }
 
       if (this.tools.has(toolId)) {
-        throw new Error(`Duplicate tool registration detected for ${toolId}`);
+        const existingProvider = this.toolToProviderId.get(toolId);
+        if (existingProvider === providerKey) {
+          console.warn(
+            `⚠️ [FirstPartyTools] Skipping duplicate tool registration for ${toolId} (provider=${providerKey})`
+          );
+        } else {
+          console.warn(
+            `⚠️ [FirstPartyTools] Duplicate tool id ${toolId} from provider ${providerKey}; keeping existing provider ${existingProvider ?? 'unknown'}`
+          );
+        }
+        continue;
       }
 
       // Validate tool exists in YAML schema (source of truth)

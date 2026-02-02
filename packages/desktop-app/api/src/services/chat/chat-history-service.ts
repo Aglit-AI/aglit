@@ -2347,6 +2347,7 @@ export interface SessionConfigPayload {
   userInitiated?: boolean;
   learningQueuedAt?: string | null;
   respondedAt?: string | null;
+  pendingLearningPayload?: PendingLearningPayload | null;
   profiles?: SessionConfigProfiles;
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
@@ -2545,6 +2546,18 @@ export interface SessionLearningStatePayload {
   respondedAt?: string | null;
 }
 
+export interface PendingLearningPayload {
+  summary?: string;
+  finalMessage?: string;
+  feedback?: string;
+  overallScore?: number;
+  subscores?: Record<string, unknown>;
+  followUpSuggestions?: string[];
+  bugs?: SessionBugReport[];
+  suggestedExamplePhrases?: Array<{ phrase: string; tags?: string[] }>;
+  suggestedIntroductionPhrase?: string;
+}
+
 export async function updateSessionAgentMode(
   sessionPath: string,
   updates: SessionAgentModePayload
@@ -2648,6 +2661,46 @@ export async function updateSessionLearningState(
     console.log(`✅ [SessionConfig] Updated learning state for ${sessionPath}`);
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update learning state:', error);
+  }
+}
+
+export async function updateSessionPendingLearningPayload(
+  sessionPath: string,
+  payload: PendingLearningPayload | null
+): Promise<void> {
+  if (!sessionPath) {
+    return;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch (error) {
+      config = {};
+      const timestamp = new Date().toISOString();
+      config.createdAt = timestamp;
+    }
+
+    const nextPayload = payload ?? null;
+    if (config.pendingLearningPayload === nextPayload) {
+      return;
+    }
+    config.pendingLearningPayload = nextPayload;
+
+    const now = new Date().toISOString();
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(configPath, JSON.stringify(config, null, 2), 'utf-8');
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update pending learning payload:', error);
   }
 }
 

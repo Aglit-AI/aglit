@@ -61,6 +61,7 @@ import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
 import { AgentManagementService } from '../agent/agent-management-service';
+import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
 import { initializeAgentSession } from '../chat/session-init-service';
@@ -1131,6 +1132,7 @@ class VoiceWebSocketService {
             const storageManager = container.resolve<FileStorageManager>('StorageManager');
             const warmSessionManager = container.resolve(WarmSessionManager);
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
+            const agentLearningService = container.resolve(AgentLearningService);
             const initResult = await initializeAgentSession(
               { agentId: msg.agentId, userInitiated: true },
               {
@@ -1139,6 +1141,7 @@ class VoiceWebSocketService {
                 storageManager,
                 warmSessionManager,
                 pendingUserMessageService,
+                agentLearningService,
               }
             );
             const createdSessionId =

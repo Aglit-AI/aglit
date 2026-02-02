@@ -43,6 +43,10 @@ const createStorageManager = (root: string): StorageManagerStub => ({
   },
 });
 
+const createAgentLearningService = () => ({
+  recordFinalizedSession: jest.fn().mockResolvedValue(undefined),
+});
+
 const writeSessionConfig = async (
   root: string,
   agentId: string,
@@ -117,6 +121,7 @@ describe('initializeAgentSession', () => {
         hasWaiter: jest.fn().mockImplementation((id: string) => id === prewarmSessionId),
         ensureWaiter: jest.fn(),
       },
+      agentLearningService: createAgentLearningService(),
     };
 
     getActiveProviderInvocations.mockReturnValue([
@@ -166,6 +171,7 @@ describe('initializeAgentSession', () => {
         hasWaiter: jest.fn().mockReturnValue(false),
         ensureWaiter: jest.fn(),
       },
+      agentLearningService: createAgentLearningService(),
     };
 
     getActiveProviderInvocations.mockReturnValue([
@@ -214,6 +220,7 @@ describe('initializeAgentSession', () => {
         hasWaiter: jest.fn().mockReturnValue(false),
         ensureWaiter: jest.fn(),
       },
+      agentLearningService: createAgentLearningService(),
     };
 
     getActiveProviderInvocations.mockReturnValue([]);
@@ -255,6 +262,7 @@ describe('initializeAgentSession', () => {
         hasWaiter: jest.fn().mockReturnValue(false),
         ensureWaiter: jest.fn(),
       },
+      agentLearningService: createAgentLearningService(),
     };
 
     const result = await initializeAgentSession(

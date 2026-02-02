@@ -19,6 +19,15 @@ import os
 import time
 from typing import Optional
 
+# Ensure UTF-8 stdio on Windows to avoid charmap decode errors
+if hasattr(sys, "stdin") and hasattr(sys.stdin, "reconfigure"):
+    try:
+        sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
@@ -682,7 +691,25 @@ def synthesize(
         processed_text, is_phonemes = preprocess_with_misaki(preprocessed, lang)
 
         voice_emb = get_voice_embedding(voice)
-        samples, sr = kokoro.create(processed_text, voice=voice_emb, speed=speed, lang=lang, is_phonemes=is_phonemes)
+        try:
+            samples, sr = kokoro.create(
+                processed_text,
+                voice=voice_emb,
+                speed=speed,
+                lang=lang,
+                is_phonemes=is_phonemes
+            )
+        except TypeError as err:
+            # Older kokoro_onnx does not support is_phonemes
+            if "is_phonemes" in str(err):
+                samples, sr = kokoro.create(
+                    processed_text,
+                    voice=voice_emb,
+                    speed=speed,
+                    lang=lang
+                )
+            else:
+                raise
 
         # Ensure parent directory exists before writing
         output_dir = os.path.dirname(output_path)

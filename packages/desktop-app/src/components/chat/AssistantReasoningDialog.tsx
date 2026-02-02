@@ -32,6 +32,10 @@ interface AssistantReasoningDialogProps {
   pendingToolApproval?: SessionPausedAction | null;
   /** ID of tool currently being approved */
   approvingToolId?: string | null;
+  quotaNotice?: {
+    label: string;
+    onClick: () => void;
+  };
 }
 
 export function AssistantReasoningDialog({
@@ -49,6 +53,7 @@ export function AssistantReasoningDialog({
   timelineClassName,
   pendingToolApproval,
   approvingToolId,
+  quotaNotice,
 }: AssistantReasoningDialogProps) {
   const toolCount = useMemo(
     () =>
@@ -111,6 +116,16 @@ export function AssistantReasoningDialog({
           </button>
         </div>
       </div>
+
+      {quotaNotice ? (
+        <button
+          type="button"
+          onClick={quotaNotice.onClick}
+          className="mx-3 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs font-medium text-amber-100 transition hover:border-amber-400/60 hover:bg-amber-500/20"
+        >
+          {quotaNotice.label}
+        </button>
+      ) : null}
 
       {/* Timeline content */}
       <div className={compact ? 'px-2 py-2' : 'px-3 py-3'}>

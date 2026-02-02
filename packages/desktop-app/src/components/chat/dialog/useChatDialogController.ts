@@ -1567,7 +1567,9 @@ type ChatDialogController = {
   streamingOutput: string;
   errorBanner: string | null;
   providerQuotaDialog: ProviderQuotaDialogState | null;
+  providerQuotaDialogOpen: boolean;
   dismissProviderQuotaDialog: () => void;
+  openProviderQuotaDialog: () => void;
   pendingToolApproval: SessionPausedAction | null;
   setPendingToolApproval: Dispatch<SetStateAction<SessionPausedAction | null>>;
   approvingToolId: string | null;
@@ -1668,10 +1670,17 @@ export function useChatDialogController({
   const [providerQuotaDialog, setProviderQuotaDialog] = useState<ProviderQuotaDialogState | null>(
     null
   );
+  const [providerQuotaDialogOpen, setProviderQuotaDialogOpen] = useState(false);
   const lastQuotaDialogSignatureRef = useRef<Record<string, string>>({});
   const dismissProviderQuotaDialog = useCallback(() => {
-    setProviderQuotaDialog(null);
+    setProviderQuotaDialogOpen(false);
   }, []);
+
+  const openProviderQuotaDialog = useCallback(() => {
+    if (providerQuotaDialog) {
+      setProviderQuotaDialogOpen(true);
+    }
+  }, [providerQuotaDialog]);
 
   const normalizedSessionContext = useMemo(() => {
     if (typeof sessionContext !== 'string') {
@@ -2821,6 +2830,7 @@ export function useChatDialogController({
       message: messageText,
       sessionId: session.id,
     });
+    setProviderQuotaDialogOpen(true);
   }, [currentSession, resolvedAgent?.providerSettings?.chatProvider]);
 
   const fillerPhrases = resolvedApiAgent?.fillerPhrases;
@@ -4844,6 +4854,7 @@ export function useChatDialogController({
             message: fallbackMessage,
             sessionId: trackedSessionId,
           });
+          setProviderQuotaDialogOpen(true);
         }
 
         setLoading(false);
@@ -7781,7 +7792,9 @@ export function useChatDialogController({
     streamingOutput,
     errorBanner,
     providerQuotaDialog,
+    providerQuotaDialogOpen,
     dismissProviderQuotaDialog,
+    openProviderQuotaDialog,
     pendingToolApproval,
     setPendingToolApproval, // Exposed for WebSocket event handling in voice mode
     approvingToolId,

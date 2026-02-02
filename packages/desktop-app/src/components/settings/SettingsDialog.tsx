@@ -940,12 +940,12 @@ export const SettingsDialog = memo(function SettingsDialog({
                       onChange={e =>
                         setToolApprovalMode(e.target.value === 'read_only' ? 'read_only' : 'all')
                       }
-                      className="rounded-md border border-slate-700/70 bg-slate-900 px-2.5 py-1 text-[11px] sm:text-xs font-medium text-slate-200 focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-slate-500/50"
+                      className="rounded-md border border-slate-700/70 bg-slate-900 px-2.5 py-1 text-[11px] sm:text-xs font-medium text-white focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-slate-500/50"
                     >
-                      <option value="all" className="text-slate-900">
+                      <option value="all" className="bg-slate-900 text-slate-100">
                         {t('settings.toolApprovalAll')}
                       </option>
-                      <option value="read_only" className="text-slate-900">
+                      <option value="read_only" className="bg-slate-900 text-slate-100">
                         {t('settings.toolApprovalReadOnly')}
                       </option>
                     </select>

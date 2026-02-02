@@ -345,7 +345,8 @@ export class PathManager {
    * In development, venvs are in the package root.
    */
   static getPythonVenvsPath(): string {
-    const basePath = this.isDevMode() ? this.getAppInstallationPath() : this.getUserDataPath();
+    // Use userData in dev to avoid cross-OS sync collisions on python-venvs.
+    const basePath = this.getUserDataPath();
     const platformPath = path.join(basePath, 'python-venvs', process.platform);
     if (fs.existsSync(platformPath)) {
       return platformPath;

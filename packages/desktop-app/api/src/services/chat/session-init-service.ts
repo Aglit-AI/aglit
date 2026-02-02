@@ -7,6 +7,7 @@ import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID, type Provider } from '@aglit-ai
 
 import { AgentManagementService } from '../agent/agent-management-service';
 import { DefaultAgentService } from '../agent/default-agent-service';
+import { AgentLearningService } from '../agent/agent-learning-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { WarmSessionManager } from '../core/warm-session-manager';
 import { SystemSettingsService } from '../system-settings-service';
@@ -16,7 +17,12 @@ import {
   getKnownAwaitingSessions,
 } from './prewarm-session-service';
 import { PendingUserMessageService } from './pending-user-message-service';
-import { updateSessionPrewarmState } from './chat-history-service';
+import {
+  readSessionConfig,
+  updateSessionLearningState,
+  updateSessionPendingLearningPayload,
+  updateSessionPrewarmState,
+} from './chat-history-service';
 import { writeSessionConfigFile } from './session-config-utils';
 import { perfLog } from '../../utils/perf-log';
 import { getActiveProviderInvocations } from './chat-orchestrator-service';
@@ -61,6 +67,7 @@ export interface InitSessionDeps {
   warmSessionManager: WarmSessionManager;
   systemSettingsService: SystemSettingsService;
   pendingUserMessageService: PendingUserMessageService;
+  agentLearningService: AgentLearningService;
 }
 
 export interface InitSessionParams {
@@ -106,6 +113,7 @@ export async function initializeAgentSession(
     storageManager,
     warmSessionManager,
     pendingUserMessageService,
+    agentLearningService,
   } = deps;
 
   try {
@@ -470,8 +478,39 @@ export async function initializeAgentSession(
           hiddenUntilUserMessage: false,
         });
         if (userInitiated === true) {
-          const { updateSessionLearningState } = await import('./chat-history-service');
           await updateSessionLearningState(sessionPath, { userInitiated: true });
+          const learningConfig = readSessionConfig(sessionPath);
+          const pendingLearning = learningConfig?.pendingLearningPayload;
+          if (
+            pendingLearning &&
+            !learningConfig?.learningQueuedAt &&
+            learningConfig?.hiddenUntilUserMessage !== true
+          ) {
+            try {
+              await agentLearningService.recordFinalizedSession({
+                agentId,
+                sessionId: prewarmedSessionId,
+                summary: pendingLearning.summary,
+                finalMessage: pendingLearning.finalMessage,
+                feedback: pendingLearning.feedback,
+                overallScore: pendingLearning.overallScore,
+                subscores: pendingLearning.subscores,
+                followUpSuggestions: pendingLearning.followUpSuggestions,
+                bugs: pendingLearning.bugs,
+                suggestedExamplePhrases: pendingLearning.suggestedExamplePhrases,
+                suggestedIntroductionPhrase: pendingLearning.suggestedIntroductionPhrase,
+              });
+              await updateSessionLearningState(sessionPath, {
+                learningQueuedAt: new Date().toISOString(),
+              });
+              await updateSessionPendingLearningPayload(sessionPath, null);
+            } catch (error) {
+              console.warn(
+                `⚠️ [SessionInit] Failed to enqueue pending learning for ${prewarmedSessionId}:`,
+                error
+              );
+            }
+          }
         }
         clearKnownAwaiting(agentId, prewarmedSessionId);
       } catch (error) {

@@ -6,6 +6,7 @@ import * as path from 'path';
 import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
+import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { PausedToolService, toSessionPausedAction } from '../services/agent/paused-tool-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
@@ -214,6 +215,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const warmSessionManager = container.resolve(WarmSessionManager);
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
+  const agentLearningService = container.resolve(AgentLearningService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
 
@@ -921,6 +923,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         storageManager,
         warmSessionManager,
         pendingUserMessageService,
+        agentLearningService,
       }
     );
     res.status(result.status).json(result.body);

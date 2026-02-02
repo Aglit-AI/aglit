@@ -69,6 +69,11 @@ export interface SuggestionProps {
   onSuggestionClick?: (value: string) => void;
 }
 
+export interface QuotaNoticeProps {
+  label: string;
+  onClick: () => void;
+}
+
 /** Provider selection props (optional) */
 export interface ProviderSelectorProps {
   /** Available provider options */
@@ -123,6 +128,8 @@ export interface ChatInputPanelProps {
   todo?: TodoProps;
   /** Suggestion props (optional) */
   suggestions?: SuggestionProps;
+  /** Provider quota notice (optional) */
+  quotaNotice?: QuotaNoticeProps;
   /** Provider selector props (optional) */
   provider?: ProviderSelectorProps;
 }
@@ -144,6 +151,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   allowAppCapture = true,
   todo,
   suggestions,
+  quotaNotice,
   provider,
 }: ChatInputPanelProps) {
   const { t } = useTypedTranslation();
@@ -323,6 +331,15 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       )}
 
       <div className={isInlineLayout ? 'space-y-1' : 'space-y-2'}>
+        {quotaNotice && (
+          <button
+            type="button"
+            onClick={quotaNotice.onClick}
+            className="w-full rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs font-medium text-amber-100 transition hover:border-amber-400/60 hover:bg-amber-500/20"
+          >
+            {quotaNotice.label}
+          </button>
+        )}
         {renderSuggestionChips()}
 
         {showUnsafeWarning && (

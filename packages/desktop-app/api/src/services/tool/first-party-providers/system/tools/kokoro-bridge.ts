@@ -1388,7 +1388,7 @@ function acquireKokoroInstallLock(maxWaitMs: number = INSTALL_LOCK_MAX_WAIT_MS):
 
 async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstall: boolean }> {
   const MIN_MODEL_BYTES = 5_000_000;
-  const MIN_VOICES_BYTES = 1_000_000;
+  const MIN_VOICES_BYTES = 10_000;
 
   const isFileTooSmall = (filePath: string, minBytes: number): boolean => {
     try {
@@ -1398,6 +1398,35 @@ async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstal
       return fs.statSync(filePath).size < minBytes;
     } catch {
       return true;
+    }
+  };
+  const isVoicesBinaryValid = (filePath: string): boolean => {
+    try {
+      if (!fs.existsSync(filePath)) {
+        return false;
+      }
+      const fd = fs.openSync(filePath, 'r');
+      try {
+        const header = Buffer.alloc(6);
+        const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
+        if (bytesRead < header.length) {
+          return false;
+        }
+        // Accept numpy (.npy) or zip-based (.npz/.bin) headers.
+        const npyHeader = Buffer.from([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59]);
+        if (header.equals(npyHeader)) {
+          return true;
+        }
+        // ZIP header: "PK\x03\x04"
+        if (header[0] === 0x50 && header[1] === 0x4b) {
+          return true;
+        }
+        return false;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return false;
     }
   };
   // macOS uses the bundled Swift kokoro-tts-helper, skip Python check
@@ -1411,14 +1440,20 @@ async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstal
 
   const checkResult = await runCommand(getVenvPython(), ['-c', 'import kokoro_onnx']);
   if (!checkResult.success) {
-    return { ready: false, needsReinstall: false };
+    const stderr = checkResult.stderr || '';
+    const needsReinstall =
+      stderr.includes('numpy._core._multiarray_umath') ||
+      stderr.includes('Importing the numpy C-extensions failed') ||
+      stderr.includes('ModuleNotFoundError: No module named');
+    return { ready: false, needsReinstall };
   }
 
   // Verify model files exist - they may have been deleted or partially downloaded
   const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
   const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
   const modelInvalid = isFileTooSmall(modelPath, MIN_MODEL_BYTES);
-  const voicesInvalid = isFileTooSmall(voicesPath, MIN_VOICES_BYTES);
+  const voicesInvalid =
+    isFileTooSmall(voicesPath, MIN_VOICES_BYTES) || !isVoicesBinaryValid(voicesPath);
   if (modelInvalid || voicesInvalid) {
     console.log('?? Kokoro model files missing or invalid, downloading...');
     await downloadKokoroModels();
@@ -1527,24 +1562,91 @@ async function ensureKokoroEnvironment(): Promise<void> {
 
       // Install kokoro-onnx, soundfile, espeakng-loader, and Misaki G2P (for pronunciation control)
       console.log('📥 Installing kokoro-onnx and dependencies (this may take a minute)...');
-      const installResult = await runCommand(
+      const numpyInstallResult = await runCommand(
         getVenvPython(),
         [
           '-m',
           'pip',
           'install',
           '--quiet',
+          '--no-cache-dir',
+          '--upgrade',
+          '--force-reinstall',
+          'numpy==1.26.4',
+        ],
+        240000
+      );
+      if (!numpyInstallResult.success) {
+        throw new Error(`Failed to install NumPy: ${numpyInstallResult.stderr}`);
+      }
+
+      const kokoroInstallResult = await runCommand(
+        getVenvPython(),
+        [
+          '-m',
+          'pip',
+          'install',
+          '--quiet',
+          '--no-cache-dir',
+          '--upgrade',
+          '--no-deps',
           'kokoro-onnx',
+        ],
+        240000
+      );
+      if (!kokoroInstallResult.success) {
+        throw new Error(`Failed to install kokoro-onnx: ${kokoroInstallResult.stderr}`);
+      }
+
+      const depsInstallResult = await runCommand(
+        getVenvPython(),
+        [
+          '-m',
+          'pip',
+          'install',
+          '--quiet',
+          '--no-cache-dir',
+          '--upgrade',
           'soundfile',
           'espeakng-loader',
           'misaki[en]', // Misaki G2P with English support
           'num2words', // Required by Misaki
         ],
-        240000 // Extended timeout for larger install
+        240000
       );
+      if (!depsInstallResult.success) {
+        throw new Error(`Failed to install Kokoro dependencies: ${depsInstallResult.stderr}`);
+      }
 
-      if (!installResult.success) {
-        throw new Error(`Failed to install kokoro-onnx: ${installResult.stderr}`);
+      const numpyVersionResult = await runCommand(
+        getVenvPython(),
+        ['-c', 'import numpy as np; print(np.__version__)'],
+        30000
+      );
+      if (!numpyVersionResult.success) {
+        throw new Error(`Failed to verify NumPy version: ${numpyVersionResult.stderr}`);
+      }
+      if (!numpyVersionResult.stdout.includes('1.26.4')) {
+        console.warn(
+          `⚠️ Kokoro NumPy version mismatch (${numpyVersionResult.stdout.trim()}); forcing reinstall...`
+        );
+        const numpyReinstallResult = await runCommand(
+          getVenvPython(),
+          [
+            '-m',
+            'pip',
+            'install',
+            '--quiet',
+            '--no-cache-dir',
+            '--upgrade',
+            '--force-reinstall',
+            'numpy==1.26.4',
+          ],
+          240000
+        );
+        if (!numpyReinstallResult.success) {
+          throw new Error(`Failed to reinstall NumPy: ${numpyReinstallResult.stderr}`);
+        }
       }
 
       // Install spacy English model for Misaki G2P
@@ -1585,7 +1687,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
 
 async function downloadKokoroModels(): Promise<void> {
   const MIN_MODEL_BYTES = 5_000_000;
-  const MIN_VOICES_BYTES = 1_000_000;
+  const MIN_VOICES_BYTES = 10_000;
 
   const isFileTooSmall = (filePath: string, minBytes: number): boolean => {
     try {
@@ -1597,11 +1699,44 @@ async function downloadKokoroModels(): Promise<void> {
       return true;
     }
   };
+  const isVoicesBinaryValid = (filePath: string): boolean => {
+    try {
+      if (!fs.existsSync(filePath)) {
+        return false;
+      }
+      const fd = fs.openSync(filePath, 'r');
+      try {
+        const header = Buffer.alloc(6);
+        const bytesRead = fs.readSync(fd, header, 0, header.length, 0);
+        if (bytesRead < header.length) {
+          return false;
+        }
+        const npyHeader = Buffer.from([0x93, 0x4e, 0x55, 0x4d, 0x50, 0x59]);
+        if (header.equals(npyHeader)) {
+          return true;
+        }
+        if (header[0] === 0x50 && header[1] === 0x4b) {
+          return true;
+        }
+        return false;
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return false;
+    }
+  };
 
   fs.mkdirSync(getModelDir(), { recursive: true });
 
   const modelPath = path.join(getModelDir(), 'kokoro-v1.0.onnx');
   const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
+  const legacyVoicesJson = path.join(getModelDir(), 'voices.json');
+  const legacyVoicesNpy = path.join(getModelDir(), 'voices.npy');
+  const bundledVoicesPath = path.resolve(
+    __dirname,
+    '../../../../../../assets/kokoro/voices-v1.0.bin'
+  );
 
   // Download model if missing or incomplete
   if (isFileTooSmall(modelPath, MIN_MODEL_BYTES)) {
@@ -1615,13 +1750,55 @@ async function downloadKokoroModels(): Promise<void> {
   }
 
   // Download voices if missing or incomplete
-  if (isFileTooSmall(voicesPath, MIN_VOICES_BYTES)) {
+  if (isFileTooSmall(voicesPath, MIN_VOICES_BYTES) || !isVoicesBinaryValid(voicesPath)) {
+    if (fs.existsSync(legacyVoicesJson)) {
+      try {
+        fs.unlinkSync(legacyVoicesJson);
+      } catch {
+        // Ignore unlink errors; we'll attempt overwrite via download.
+      }
+    }
+    if (fs.existsSync(legacyVoicesNpy)) {
+      try {
+        fs.unlinkSync(legacyVoicesNpy);
+      } catch {
+        // Ignore unlink errors; we'll attempt overwrite via download.
+      }
+    }
+    if (fs.existsSync(voicesPath)) {
+      try {
+        fs.unlinkSync(voicesPath);
+      } catch {
+        // Ignore unlink errors; we'll attempt overwrite via download.
+      }
+    }
+    if (fs.existsSync(bundledVoicesPath) && isVoicesBinaryValid(bundledVoicesPath)) {
+      console.log('📦 Using bundled Kokoro voices (voices-v1.0.bin)...');
+      await fs.promises.mkdir(path.dirname(voicesPath), { recursive: true });
+      await fs.promises.copyFile(bundledVoicesPath, voicesPath);
+      return;
+    }
     console.log('📥 Downloading Kokoro voices (voices-v1.0.bin)...');
-    const voicesUrl =
-      'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin';
-    const downloadResult = await runCommand('curl', ['-L', '-o', voicesPath, voicesUrl], 300000);
-    if (!downloadResult.success) {
-      throw new Error(`Failed to download Kokoro voices: ${downloadResult.stderr}`);
+    const voicesUrls = [
+      'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin',
+      'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files/voices-v1.0.bin',
+    ];
+    let downloaded = false;
+    let lastError = '';
+    for (const voicesUrl of voicesUrls) {
+      const downloadResult = await runCommand('curl', ['-L', '-o', voicesPath, voicesUrl], 300000);
+      if (
+        downloadResult.success &&
+        !isFileTooSmall(voicesPath, MIN_VOICES_BYTES) &&
+        isVoicesBinaryValid(voicesPath)
+      ) {
+        downloaded = true;
+        break;
+      }
+      lastError = downloadResult.stderr || downloadResult.stdout || 'Unknown error';
+    }
+    if (!downloaded) {
+      throw new Error(`Failed to download Kokoro voices: ${lastError}`);
     }
   }
 }
@@ -1932,7 +2109,7 @@ except ImportError:
 from kokoro_onnx import Kokoro
 import soundfile as sf
 
-kokoro = Kokoro('${modelPath}', '${voicesPath}')
+  kokoro = Kokoro('${modelPath}', '${voicesPath}')
 
 # Handle blended voices (format: "voice1:weight1+voice2:weight2")
 voice_spec = '${voice}'
@@ -2178,7 +2355,7 @@ except ImportError:
 from kokoro_onnx import Kokoro
 import soundfile as sf
 
-kokoro = Kokoro('${modelPath}', '${voicesPath}')
+  kokoro = Kokoro('${modelPath}', '${voicesPath}')
 
 voice_spec = '${voice}'
 if '+' in voice_spec:

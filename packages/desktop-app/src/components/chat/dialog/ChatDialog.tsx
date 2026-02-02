@@ -483,7 +483,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     errorBanner,
     clearErrorBanner,
     providerQuotaDialog,
+    providerQuotaDialogOpen,
     dismissProviderQuotaDialog,
+    openProviderQuotaDialog,
     pendingToolApproval,
     setPendingToolApproval,
     approvingToolId,
@@ -551,6 +553,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     provider: Provider;
     mode: ProviderAuthMode;
   } | null>(null);
+  const [autopilotConfirmOpen, setAutopilotConfirmOpen] = useState(false);
+  const autopilotConfirmResolverRef = useRef<((value: boolean) => void) | null>(null);
   const [pendingProviderSwitch, setPendingProviderSwitch] = useState<{
     sessionId: string;
     message: string;
@@ -3475,6 +3479,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       autoApproveOverrideRef,
       pendingToolApproval,
       requireApproval: async reason => {
+        if (reason === 'Enable autopilot') {
+          const allowed = await new Promise<boolean>(resolve => {
+            autopilotConfirmResolverRef.current = resolve;
+            setAutopilotConfirmOpen(true);
+          });
+          if (!allowed) {
+            return false;
+          }
+        }
         if (!biometricToolApprovalEnabled || !shouldRequireTouchId()) {
           return true;
         }
@@ -3513,6 +3526,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       updateLocalSessionContext,
     ]
   );
+  const handleAutopilotConfirmClose = useCallback((allowed: boolean) => {
+    if (autopilotConfirmResolverRef.current) {
+      autopilotConfirmResolverRef.current(allowed);
+      autopilotConfirmResolverRef.current = null;
+    }
+    setAutopilotConfirmOpen(false);
+  }, []);
 
   const handleTtsVolumeChange = useCallback(
     (value: number) => {
@@ -4161,7 +4181,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility.
   // Also check store hasPendingApproval for redundancy.
   const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
-  const stopAvailable = !awaitingUserMessage && (hasPendingApproval || isChatActive || loading);
+  const hiddenUntilUserMessage =
+    conversationFromStore?.sessionContext?.hiddenUntilUserMessage === true;
+  const stopAvailable =
+    !hiddenUntilUserMessage &&
+    !awaitingUserMessage &&
+    (hasPendingApproval || isChatActive || loading);
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -4191,6 +4216,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
 
   const sendDisabled = !canSend;
+
+  const providerQuotaNotice = providerQuotaDialog
+    ? {
+        label: 'Quota reached - Switch Account or Swap Providers',
+        onClick: openProviderQuotaDialog,
+      }
+    : null;
 
   // Get the active stream entry from the liveStreamStore for expanded view
   const onExamplePhraseSelect = useCallback(
@@ -4765,6 +4797,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               !showFollowUpSuggestions || stopAvailable ? [] : followUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
+          quotaNotice={providerQuotaNotice ?? undefined}
           todo={{
             onQueueClick: handleQueue,
             onEnqueueClick: handleQueue,
@@ -5095,6 +5128,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         scrollRef={assistantReasoningScrollRef}
         pendingToolApproval={pendingToolApproval}
         approvingToolId={approvingToolId}
+        quotaNotice={providerQuotaNotice ?? undefined}
       />
     ) : null;
 
@@ -5110,7 +5144,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const providerQuotaDialogElement = providerQuotaDialog ? (
     <ProviderQuotaDialog
-      isOpen={true}
+      isOpen={providerQuotaDialogOpen}
       provider={providerQuotaDialog.provider}
       providerLabel={providerQuotaDialog.providerLabel}
       message={providerQuotaDialog.message}
@@ -5130,6 +5164,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       onClose={() => setProviderAuthDialog(null)}
     />
   ) : null;
+  const autopilotConfirmDialog = (
+    <Dialog
+      isOpen={autopilotConfirmOpen}
+      onClose={() => handleAutopilotConfirmClose(false)}
+      title="Enable autopilot?"
+      maxWidth="sm"
+    >
+      <div className="space-y-4 text-sm text-slate-200">
+        <p>Autopilot lets the agent execute tools without asking for approval first.</p>
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          This can modify files, interact with apps, and perform actions on your behalf. Use it only
+          when you trust the agent and the task.
+        </div>
+        <ul className="space-y-1 text-xs text-slate-300">
+          <li>• The agent may take actions without additional prompts.</li>
+          <li>• You can disable autopilot anytime from the chat header.</li>
+          <li>• Review outcomes carefully for sensitive workflows.</li>
+        </ul>
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => handleAutopilotConfirmClose(false)}
+            className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => handleAutopilotConfirmClose(true)}
+            className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400"
+          >
+            Confirm and Enable
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
   const activeStream = activeStreamId ? liveStreams.find(s => s.streamId === activeStreamId) : null;
@@ -5311,6 +5382,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {reasoningToolDialog}
           {providerQuotaDialogElement}
           {providerReloginDialogElement}
+          {autopilotConfirmDialog}
           {rejectReasonDialog}
           {expandedStreamDialog}
           <AgentMemoryDialog
@@ -5370,6 +5442,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         {reasoningToolDialog}
         {!avatarOverlayActive && providerQuotaDialogElement}
         {!avatarOverlayActive && providerReloginDialogElement}
+        {!avatarOverlayActive && autopilotConfirmDialog}
         {/* Tool execution dialog from todo Done pill */}
         {todoSelectedExecution && (
           <ToolDetailDialog

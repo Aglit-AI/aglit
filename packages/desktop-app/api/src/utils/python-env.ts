@@ -46,6 +46,11 @@ export function getPythonEnv(): NodeJS.ProcessEnv {
   if (pythonHome) {
     env.PYTHONHOME = pythonHome;
   }
+  if (process.platform === 'win32') {
+    // Ensure UTF-8 IO to avoid Windows charmap decode errors in Python stdio.
+    env.PYTHONUTF8 = '1';
+    env.PYTHONIOENCODING = 'utf-8';
+  }
   return env;
 }
 

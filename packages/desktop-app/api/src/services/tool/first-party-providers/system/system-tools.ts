@@ -40,6 +40,7 @@ import {
   type SessionConfigPayload,
   updateSessionAgentMode,
   updateSessionLearningState,
+  updateSessionPendingLearningPayload,
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
@@ -1755,9 +1756,42 @@ export class SystemToolsProvider {
             await updateSessionLearningState(sessionPath, {
               learningQueuedAt: new Date().toISOString(),
             });
+            await updateSessionPendingLearningPayload(sessionPath, null);
             suggestedPhrasesUpdated = true;
           } catch (error) {
             console.warn('[SystemTools] Failed to enqueue agent learning:', error);
+          }
+        } else if (
+          learningConfig?.hiddenUntilUserMessage === true ||
+          learningConfig?.userInitiated !== true
+        ) {
+          try {
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              targetAgentId,
+              'sessions',
+              context.sessionId
+            );
+            await updateSessionPendingLearningPayload(sessionPath, {
+              summary: typeof summary === 'string' ? summary : undefined,
+              finalMessage:
+                typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
+              feedback: typeof feedback === 'string' ? feedback : undefined,
+              overallScore: overallScore ?? undefined,
+              subscores: resolvedSubscores ?? undefined,
+              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+              bugs,
+              suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
+                ? suggestedExamplePhrasesInput
+                : undefined,
+              suggestedIntroductionPhrase:
+                typeof suggestedIntroductionPhraseInput === 'string'
+                  ? suggestedIntroductionPhraseInput.trim()
+                  : undefined,
+            });
+          } catch (error) {
+            console.warn('[SystemTools] Failed to store pending learning payload:', error);
           }
         }
       }

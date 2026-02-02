@@ -394,16 +394,16 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             <select
               value={approvalModeValue}
               onChange={e => handleApprovalModeChange(e.target.value)}
-              className={`z-0 appearance-none rounded-md border px-2.5 py-1 pr-7 text-[11px] sm:text-xs font-medium transition focus:outline-none focus:ring-1 ${
+              className={`z-0 appearance-none rounded-md border bg-slate-900 px-2.5 py-1 pr-7 text-[11px] sm:text-xs font-medium text-white transition focus:outline-none focus:ring-1 ${
                 autoApproveTools
-                  ? 'border-sky-500/50 bg-slate-800 text-slate-100 focus:ring-sky-500/50'
-                  : 'border-slate-700/70 bg-slate-900 text-slate-300 focus:border-slate-600 focus:ring-slate-500/50'
+                  ? 'border-sky-500/50 focus:ring-sky-500/50'
+                  : 'border-slate-700/70 focus:border-slate-600 focus:ring-slate-500/50'
               }`}
             >
-              <option value="approve-all" className="text-slate-900">
+              <option value="approve-all" className="bg-slate-900 text-slate-100">
                 {t('common.sessionSettings.approveAll')}
               </option>
-              <option value="read_only" className="text-slate-900">
+              <option value="read_only" className="bg-slate-900 text-slate-100">
                 {t('common.sessionSettings.perToolConfig')}
               </option>
               <option value="manual" className="text-slate-900">
