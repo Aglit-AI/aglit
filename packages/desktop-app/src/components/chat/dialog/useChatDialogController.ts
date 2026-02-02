@@ -1672,6 +1672,7 @@ export function useChatDialogController({
   );
   const [providerQuotaDialogOpen, setProviderQuotaDialogOpen] = useState(false);
   const lastQuotaDialogSignatureRef = useRef<Record<string, string>>({});
+  const lastProviderErrorSignatureRef = useRef<Record<string, string>>({});
   const dismissProviderQuotaDialog = useCallback(() => {
     setProviderQuotaDialogOpen(false);
   }, []);
@@ -4745,6 +4746,23 @@ export function useChatDialogController({
           typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
             ? messageTextRaw.trim()
             : null;
+        const errorSignature = [
+          event.type,
+          providerLabel,
+          rawMessage ?? '',
+          detailText ?? '',
+          modelLabel ?? '',
+        ].join('|');
+        const lastErrorSignature = lastProviderErrorSignatureRef.current[trackedSessionId];
+        if (lastErrorSignature === errorSignature) {
+          if (isQuotaExceeded && providerQuotaDialog?.sessionId === trackedSessionId) {
+            setProviderQuotaDialogOpen(true);
+          }
+          setLoading(false);
+          sessionEndedRef.current = true;
+          return;
+        }
+        lastProviderErrorSignatureRef.current[trackedSessionId] = errorSignature;
         const quotaMessage = `You've used up your limits for ${providerLabel}${
           modelLabel ? ` for model ${modelLabel}` : ''
         }. Upgrade your plan or swap accounts to continue.`;
@@ -4846,6 +4864,14 @@ export function useChatDialogController({
               .appendMessage(trackedSessionId, providerEventMessage);
           }
         }
+
+        useSessionConversationStore
+          .getState()
+          .setLastDialogContent(trackedSessionId, fallbackMessage, {
+            kind: 'assistant',
+            updatedAt: Date.now(),
+          });
+        useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
 
         if (isQuotaExceeded) {
           setProviderQuotaDialog({

@@ -163,6 +163,15 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, [isOpen, defaultTab]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    if (window.electronAPI?.focusApp) {
+      window.electronAPI.focusApp().catch(() => {});
+    }
+  }, [isOpen]);
+
   // Load language preference on mount
   useEffect(() => {
     setLanguagePref(getLanguagePreference());

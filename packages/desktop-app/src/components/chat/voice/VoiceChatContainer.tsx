@@ -1022,14 +1022,22 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const messages = conversation?.messages ?? [];
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const message = messages[i];
-      if (!message || message.role !== 'assistant' || message.hidden) {
+      if (!message || message.role !== 'assistant') {
         continue;
       }
       const content = typeof message.content === 'string' ? message.content.trim() : '';
       if (!content) {
         continue;
       }
-      const metadata = message.metadata as { isReasoning?: boolean } | undefined;
+      const metadata = message.metadata as
+        | { isReasoning?: boolean; providerEventType?: string }
+        | undefined;
+      const isProviderError =
+        metadata?.providerEventType === 'provider_error' ||
+        metadata?.providerEventType === 'provider_quota_exceeded';
+      if (message.hidden && !isProviderError) {
+        continue;
+      }
       const kind =
         message.messageType === 'thought' || metadata?.isReasoning ? 'reasoning' : 'assistant';
       const timestamp = new Date(message.timestamp).getTime();

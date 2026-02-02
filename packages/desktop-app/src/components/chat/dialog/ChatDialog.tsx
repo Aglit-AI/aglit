@@ -42,6 +42,7 @@ import { usePageStore } from '../../../stores/pageStore';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { useSettingsStore } from '../../../stores/settingsStore';
 import { useVoiceServiceStore } from '../../../stores/voiceServiceStore';
 import {
   registerApprovalHandlers,
@@ -555,11 +556,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } | null>(null);
   const [autopilotConfirmOpen, setAutopilotConfirmOpen] = useState(false);
   const autopilotConfirmResolverRef = useRef<((value: boolean) => void) | null>(null);
-  const [pendingProviderSwitch, setPendingProviderSwitch] = useState<{
-    sessionId: string;
-    message: string;
-    settingsOpened: boolean;
-  } | null>(null);
   const [pendingProviderRetry, setPendingProviderRetry] = useState<{
     sessionId: string;
     message: string;
@@ -615,13 +611,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
   const openSettings = useChatSettingsStore(state => state.openSettings);
-  const setActiveSettingsTab = useChatSettingsStore(state => state.setActiveTab);
-  const settingsIsOpen = useChatSettingsStore(
-    useCallback(
-      state => (settingsSessionId ? Boolean(state.sessions[settingsSessionId]?.isOpen) : false),
-      [settingsSessionId]
-    )
-  );
+  const openGlobalSettings = useSettingsStore(state => state.openSettings);
   const handleOpenSettings = useCallback(() => {
     // Allow opening settings even without a real session (agent-only mode)
     if (!settingsSessionId) return;
@@ -640,34 +630,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     dismissProviderQuotaDialog();
   }, [dismissProviderQuotaDialog, providerUpgradeUrl]);
 
-  const handleProviderSwapAccounts = useCallback(() => {
-    const provider = providerQuotaDialog?.provider ?? null;
-    if (!provider) {
-      return;
+  const handleProviderSwapProviderOrAccount = useCallback(() => {
+    if (window.electronAPI?.focusApp) {
+      window.electronAPI.focusApp().catch(() => {});
     }
-    setProviderAuthDialog({ provider, mode: 'relogin' });
+    openGlobalSettings('ai');
     dismissProviderQuotaDialog();
-  }, [dismissProviderQuotaDialog, providerQuotaDialog?.provider]);
-
-  const resolveLastUserMessage = useCallback((messages?: SessionConversation['messages']) => {
-    if (!messages || messages.length === 0) {
-      return null;
-    }
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      const entry = messages[index];
-      if (entry.role !== 'user') {
-        continue;
-      }
-      if (typeof entry.content !== 'string') {
-        continue;
-      }
-      const trimmed = entry.content.trim();
-      if (trimmed.length > 0) {
-        return trimmed;
-      }
-    }
-    return null;
-  }, []);
+  }, [dismissProviderQuotaDialog, openGlobalSettings]);
 
   const resolveFirstUnauthedProvider = useCallback(
     async (providers: Array<Provider | null | undefined>) => {
@@ -702,51 +671,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [pendingProviderRetry, restartWithMessage, setProviderAuthDialog]);
 
   const handleProviderSwitch = useCallback(async () => {
-    const targetSessionId = currentSession?.id ?? sessionId ?? null;
-    if (!targetSessionId) {
-      showError('Start a session before switching providers.');
-      return;
-    }
-    const lastUserMessage = resolveLastUserMessage(currentSession?.messages);
-    if (!lastUserMessage) {
-      showError('No recent user message to retry.');
-      return;
-    }
-
-    setPendingProviderRetry(null);
-    setPendingProviderSwitch({
-      sessionId: targetSessionId,
-      message: lastUserMessage,
-      settingsOpened: false,
-    });
     await abortStreaming();
-    openSettings(targetSessionId);
-    setActiveSettingsTab(targetSessionId, 'details');
+    if (window.electronAPI?.focusApp) {
+      window.electronAPI.focusApp().catch(() => {});
+    }
+    openGlobalSettings('ai');
     dismissProviderQuotaDialog();
-  }, [
-    abortStreaming,
-    currentSession?.id,
-    currentSession?.messages,
-    dismissProviderQuotaDialog,
-    openSettings,
-    resolveLastUserMessage,
-    sessionId,
-    setActiveSettingsTab,
-    showError,
-  ]);
-
-  useEffect(() => {
-    if (!pendingProviderSwitch) {
-      return;
-    }
-    if (settingsIsOpen && !pendingProviderSwitch.settingsOpened) {
-      setPendingProviderSwitch(prev => (prev ? { ...prev, settingsOpened: true } : prev));
-      return;
-    }
-    if (!settingsIsOpen && pendingProviderSwitch.settingsOpened) {
-      setPendingProviderSwitch(null);
-    }
-  }, [pendingProviderSwitch, settingsIsOpen]);
+  }, [abortStreaming, dismissProviderQuotaDialog, openGlobalSettings]);
 
   // Chat title rename logic - extracted to dedicated hook
   const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;
@@ -4354,29 +4285,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           providerSettings: cleanedSettings,
         },
       });
-
-      if (pendingProviderSwitch && pendingProviderSwitch.sessionId === effectiveSessionId) {
-        const messageToRetry = pendingProviderSwitch.message;
-        setPendingProviderSwitch(null);
-        setPendingProviderRetry({ sessionId: effectiveSessionId, message: messageToRetry });
-        const unauthProvider = await resolveFirstUnauthedProvider([
-          cleanedSettings.chatProvider ?? null,
-          cleanedSettings.visionProvider ?? null,
-        ]);
-        if (unauthProvider) {
-          setProviderAuthDialog({ provider: unauthProvider, mode: 'login' });
-          return;
-        }
-        setPendingProviderRetry(null);
-        void restartWithMessage(messageToRetry);
-      }
     },
     [
       agentId,
       currentSession,
       effectiveSessionId,
       normalizeModelValue,
-      pendingProviderSwitch,
       resolveFirstUnauthedProvider,
       restartWithMessage,
       sessionIsActive,
@@ -5150,8 +5064,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       message={providerQuotaDialog.message}
       onClose={dismissProviderQuotaDialog}
       onUpgrade={providerUpgradeUrl ? handleProviderUpgrade : undefined}
-      onSwapAccounts={providerQuotaDialog.provider ? handleProviderSwapAccounts : undefined}
-      onSwitchProvider={handleProviderSwitch}
+      onSwapProviderOrAccount={
+        providerQuotaDialog.provider ? handleProviderSwapProviderOrAccount : handleProviderSwitch
+      }
     />
   ) : null;
 

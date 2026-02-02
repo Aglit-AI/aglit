@@ -1,4 +1,4 @@
-import React, { memo, useState } from 'react';
+import React, { memo, useCallback, useState } from 'react';
 
 import {
   Building,
@@ -74,10 +74,7 @@ const planOptions: PlanOption[] = [
     tier: 'business',
     price: '$20/month',
     description: 'Pet seat. For teams applying agents in their business',
-    features: [
-      'Agents can be used for business purposes',
-      'Anywhere access for agents and chats',
-    ],
+    features: ['Agents can be used for business purposes', 'Anywhere access for agents and chats'],
     icon: <Users className="h-6 w-6" />,
     gradient: 'from-purple-400 to-pink-500',
   },
@@ -114,6 +111,13 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   const { user, isAuthenticated, signIn, isSigningIn } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
   const isEnterpriseUser = currentPlan === 'Enterprise';
+  const openExternalUrl = useCallback((url: string) => {
+    if (window.electronAPI?.openExternal) {
+      void window.electronAPI.openExternal(url);
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }, []);
 
   const openDialog = async () => {
     setIsOpen(true);
@@ -438,7 +442,9 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                             // Get current subscription status and receipts
                             const [statusResponse, receiptsResponse] = await Promise.all([
                               typedApi.get('/subscriptions/status'),
-                              typedApi.get('/subscriptions/receipts').catch(() => ({ receipts: [] as never[] })),
+                              typedApi
+                                .get('/subscriptions/receipts')
+                                .catch(() => ({ receipts: [] as never[] })),
                             ]);
 
                             // Show subscription management information in an alert
@@ -477,14 +483,16 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           setCheckoutPlan(plan.name);
 
                           // Always use checkout flow for both new subscriptions and upgrades
-                          const response = await typedApi.post('/subscriptions/checkout', { plan: plan.id });
+                          const response = await typedApi.post('/subscriptions/checkout', {
+                            plan: plan.id,
+                          });
 
                           if (response.url) {
                             if (response.seatWarning) {
                               alert(response.seatWarning);
                             }
-                            // Open Stripe checkout in new window
-                            window.open(response.url, '_blank');
+                            // Open Stripe checkout in external browser
+                            openExternalUrl(response.url);
                             // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
                             alert(
@@ -538,14 +546,16 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           setCheckoutPlan(plan.name);
 
                           // Use checkout flow for downgrades too
-                          const response = await typedApi.post('/subscriptions/checkout', { plan: plan.id });
+                          const response = await typedApi.post('/subscriptions/checkout', {
+                            plan: plan.id,
+                          });
 
                           if (response.url) {
                             if (response.seatWarning) {
                               alert(response.seatWarning);
                             }
-                            // Open Stripe checkout in new window
-                            window.open(response.url, '_blank');
+                            // Open Stripe checkout in external browser
+                            openExternalUrl(response.url);
                             // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
                             alert(

@@ -14,8 +14,7 @@ export interface ProviderQuotaDialogProps {
   message: string;
   onClose: () => void;
   onUpgrade?: () => void;
-  onSwapAccounts?: () => void;
-  onSwitchProvider?: () => void;
+  onSwapProviderOrAccount?: () => void;
 }
 
 export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
@@ -25,8 +24,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
   message,
   onClose,
   onUpgrade,
-  onSwapAccounts,
-  onSwitchProvider,
+  onSwapProviderOrAccount,
 }: ProviderQuotaDialogProps) {
   const resolvedProviderLabel = providerLabel?.trim() || 'Provider';
   const providerLogoSrc = useMemo(() => {
@@ -63,20 +61,12 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
         <div className="flex flex-nowrap justify-end gap-2">
           <button
             type="button"
-            onClick={onSwitchProvider}
-            disabled={!onSwitchProvider}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
-          >
-            Swap Providers
-          </button>
-          <button
-            type="button"
-            onClick={onSwapAccounts}
-            disabled={!onSwapAccounts}
+            onClick={onSwapProviderOrAccount}
+            disabled={!onSwapProviderOrAccount}
             className="inline-flex items-center gap-2 rounded-lg border border-slate-700/70 px-2.5 py-1.5 text-xs text-slate-200 transition hover:bg-slate-800/80 disabled:opacity-60 cursor-pointer disabled:cursor-not-allowed"
           >
             <RefreshCcw className="h-4 w-4" />
-            Switch Account
+            Swap Provider/Account
           </button>
           <button
             type="button"

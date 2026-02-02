@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { crossWindowSync } from './crossWindowSync';
 
 export type SettingsTab =
   | 'account'
@@ -15,9 +16,14 @@ interface SettingsState {
   closeSettings: () => void;
 }
 
-export const useSettingsStore = create<SettingsState>(set => ({
-  isOpen: false,
-  defaultTab: 'account',
-  openSettings: (tab?: SettingsTab) => set({ isOpen: true, defaultTab: tab ?? 'account' }),
-  closeSettings: () => set({ isOpen: false }),
-}));
+export const useSettingsStore = create<SettingsState>()(
+  crossWindowSync<SettingsState>('settings-store', {
+    include: ['isOpen', 'defaultTab'],
+    debounceMs: 50,
+  })(set => ({
+    isOpen: false,
+    defaultTab: 'account',
+    openSettings: (tab?: SettingsTab) => set({ isOpen: true, defaultTab: tab ?? 'account' }),
+    closeSettings: () => set({ isOpen: false }),
+  }))
+);

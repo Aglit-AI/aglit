@@ -2085,11 +2085,13 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.removeHandler('app:focus');
   ipcMain.handle('app:focus', async () => {
     try {
+      focusMainApplicationWindow();
       if (mainWindow) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        if (app) app.focus({ steal: true });
+        // Force a z-order bump on Windows when minimized/hidden.
+        if (process.platform === 'win32') {
+          mainWindow.setAlwaysOnTop(true);
+          mainWindow.setAlwaysOnTop(false);
+        }
         console.log('✅ Main process: Successfully focused main window');
         return { success: true };
       }
@@ -4922,50 +4924,6 @@ async function initializeServices() {
   }
 }
 
-/**
- * Prime Gemini model by sending a warmup request via the SDK.
- * This reduces first-request latency by pre-caching tool definitions and tokens.
- * Uses hidden session mode to avoid polluting chat history.
- */
-async function primeGeminiModel(_serverPort: number): Promise<void> {
-  const startTime = Date.now();
-  console.log('🔥 [Startup] Priming Gemini model...');
-
-  try {
-    // Use SDK's IPC to call p1_chat with explicit provider: 'gemini' and session_id: 'hidden'
-    const result = await callLocalSdkIpc({
-      method: 'POST',
-      path: '/agents/root-agent/tools/execute',
-      body: {
-        jsonrpc: '2.0',
-        id: `warmup-${Date.now()}`,
-        params: {
-          name: 'p1_chat',
-          arguments: {
-            action: 'send_message',
-            message: 'hi',
-            provider: 'gemini',
-            session_id: 'hidden',
-            x_aglit_ai_tool_reason: 'Startup: Gemini warmup',
-          },
-        },
-      },
-    });
-
-    const elapsed = Date.now() - startTime;
-
-    if (result && typeof result === 'object' && 'error' in result) {
-      console.warn(`⚠️ [Startup] Gemini warmup returned error after ${elapsed}ms:`, result.error);
-    } else {
-      console.log(`✅ [Startup] Gemini warmup completed in ${elapsed}ms`);
-    }
-  } catch (error) {
-    const elapsed = Date.now() - startTime;
-    console.warn(`⚠️ [Startup] Gemini warmup failed after ${elapsed}ms:`, error);
-    throw error;
-  }
-}
-
 function getWindowsIconPath(): string | undefined {
   if (process.platform !== 'win32') return undefined;
   // In packaged builds, extraResources puts assets under process.resourcesPath/assets/
@@ -5586,12 +5544,6 @@ if (isElectronContext) {
       const serverPort = parseInt(process.env.SERVER_PORT || '49117');
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
       console.log('✅ [Startup] Services initialized, app ready');
-
-      // Fire-and-forget: Prime Gemini model to reduce first-request latency
-      // This sends a hidden "hi" message to warm up the model's token cache
-      primeGeminiModel(serverPort).catch(err => {
-        console.warn('⚠️ [Startup] Gemini warmup failed (non-fatal):', err.message);
-      });
 
       ensureVisionRuntimeInBackground('electron-startup');
     } catch (error) {
