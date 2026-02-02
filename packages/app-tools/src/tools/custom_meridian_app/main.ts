@@ -15,6 +15,8 @@
  * The send_message action now waits for and returns the AI's response by default.
  * Use waitForReply: false to send without waiting, or replyTimeoutMs to adjust timeout.
  */
+import os from 'node:os';
+import path from 'node:path';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
@@ -85,6 +87,7 @@ const APP_ID = 'com.meridian.desktop.staging';
 
 const DEFAULT_WAIT_MS = 500;
 const MAX_WAIT_MS = 10000;
+const DEFAULT_DOWNLOADS_DIR = path.join(os.homedir(), 'Downloads');
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -542,7 +545,7 @@ const exportCsv = async (
   // Try to read the exported file from clipboard or recent downloads
   // For now, indicate the export was triggered
   return {
-    csvPath: '~/Downloads/meridian_export.csv',
+    csvPath: path.join(DEFAULT_DOWNLOADS_DIR, 'meridian_export.csv'),
     error: 'Export triggered - check Downloads folder for the CSV file',
   };
 };

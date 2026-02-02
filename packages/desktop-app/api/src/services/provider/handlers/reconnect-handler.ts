@@ -12,6 +12,7 @@ interface ReconnectHandlerParams {
   res: Response;
   sessionId: string;
   agentId: string;
+  allowFallback?: boolean;
 }
 
 /**
@@ -23,6 +24,7 @@ export const handleReconnection = async ({
   res,
   sessionId,
   agentId,
+  allowFallback = false,
 }: ReconnectHandlerParams): Promise<boolean> => {
   console.log(`🔄 [ProviderInvocationRouter] Reconnecting to session: ${sessionId}`);
 
@@ -35,6 +37,9 @@ export const handleReconnection = async ({
     console.log(
       `⚠️ [ProviderInvocationRouter] No active session found for reconnection: ${sessionId}`
     );
+    if (allowFallback) {
+      return false;
+    }
     res.write(
       `data: ${JSON.stringify({
         type: 'session_stop',
@@ -54,6 +59,9 @@ export const handleReconnection = async ({
     console.log(
       `⚠️ [ProviderInvocationRouter] Session is ${existingSession.status}, cannot reconnect: ${sessionId}`
     );
+    if (allowFallback) {
+      return false;
+    }
     res.write(
       `data: ${JSON.stringify({
         type: 'session_stop',

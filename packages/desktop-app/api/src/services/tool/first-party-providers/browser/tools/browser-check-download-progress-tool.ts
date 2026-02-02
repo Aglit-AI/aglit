@@ -1,5 +1,6 @@
 import { inject, singleton } from 'tsyringe';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 import { BrowserDownloadManager, formatFileSize } from '../browser-download-manager';
@@ -8,7 +9,8 @@ import { BrowserDownloadManager, formatFileSize } from '../browser-download-mana
 export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
   constructor(
     @inject('BrowserService') browserService: BrowserService,
-    @inject(BrowserDownloadManager) private downloadManager: BrowserDownloadManager
+    @inject(BrowserDownloadManager) private downloadManager: BrowserDownloadManager,
+    @inject(ChromeExtensionService) private extensionService: ChromeExtensionService
   ) {
     super(browserService);
   }
@@ -48,6 +50,30 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
     const { streamId } = args;
+
+    const existingState = this.downloadManager.getDownloadState(streamId);
+
+    if (existingState?.downloadId && (existingState.browserType === 'chrome' || existingState.browserType === 'edge')) {
+      const progress = await this.extensionService.getDownloadProgress(existingState.downloadId);
+      if (progress.success) {
+        if (typeof progress.totalBytes === 'number' && progress.totalBytes > 0) {
+          this.downloadManager.updateExpectedSize(streamId, progress.totalBytes, 'inline');
+        }
+        this.downloadManager.updateDownloadMetadata(streamId, {
+          totalBytesDownloaded:
+            typeof progress.bytesReceived === 'number' ? progress.bytesReceived : undefined,
+          status:
+            progress.state === 'complete'
+              ? 'completed'
+              : progress.state === 'interrupted'
+                ? 'error'
+                : 'running',
+          fileName: progress.fileName || undefined,
+          expectedFileName: progress.fileName || undefined,
+          error: progress.state === 'interrupted' ? progress.error : undefined,
+        });
+      }
+    }
 
     // Check progress using filesystem-based tracking
     const state = this.downloadManager.checkDownloadProgress(streamId);

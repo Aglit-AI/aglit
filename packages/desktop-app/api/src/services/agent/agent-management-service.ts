@@ -2674,6 +2674,17 @@ export class AgentManagementService {
         return;
       }
       toolName = rawToolName;
+      if (toolName === 'p1_browser_download_file') {
+        toolName = 'p1_browser';
+        if (typeof args.action !== 'string' || args.action.trim().length === 0) {
+          args.action = 'download_file';
+        }
+      } else if (toolName === 'p1_browser_check_download_progress') {
+        toolName = 'p1_browser';
+        if (typeof args.action !== 'string' || args.action.trim().length === 0) {
+          args.action = 'check_download_progress';
+        }
+      }
 
       // Handle versioned agent lookup
       const requestedVersion = _meta.agentVersion;
@@ -6357,6 +6368,9 @@ export class AgentManagementService {
       action === WAIT_FOR_MESSAGE_ACTION &&
       (toolName === 'p1_system' || toolName === 'p1_system_wait_for_message')
     ) {
+      return true;
+    }
+    if (toolName === 'p1_system' && action === 'request_clarification') {
       return true;
     }
 

@@ -1,4 +1,4 @@
-#!/Users/allen/.nvm/versions/node/v22.20.0/bin/node
+#!/usr/bin/env node
 /**
  * Chrome Native Messaging Host
  *
@@ -12,10 +12,38 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 // Log file for debugging (Chrome captures stdout, so we log to a file)
-const logDir = path.join(process.env.HOME || '', 'Library/Application Support/Aglit AI (Dev)/logs');
+function expandHomeDir(candidate) {
+  if (!candidate || typeof candidate !== 'string') {
+    return candidate;
+  }
+  if (candidate.startsWith('~/')) {
+    return path.join(os.homedir(), candidate.slice(2));
+  }
+  return candidate;
+}
+
+function resolveUserDataPath() {
+  if (process.env.AGLIT_USER_DATA_PATH) {
+    return expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
+  }
+
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+  }
+
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA || process.env.LOCALAPPDATA || os.homedir();
+    return path.join(base, 'Aglit AI (Dev)');
+  }
+
+  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Aglit AI (Dev)');
+}
+
+const logDir = path.join(resolveUserDataPath(), 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
 
 function log(message) {

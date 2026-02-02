@@ -1,5 +1,6 @@
 import bpy
 import math
+import os
 
 # Clear existing objects
 bpy.ops.object.select_all(action='SELECT')
@@ -102,8 +103,9 @@ sun.data.energy = 3
 bpy.context.scene.render.engine = 'CYCLES'
 bpy.context.scene.cycles.samples = 128
 
-# Save the file
-output_path = "/Users/allen/Projects/aglit-ai/packages/desktop-app/bottle_cap_aglit.blend"
+# Save the file next to this script for cross-platform consistency
+script_dir = os.path.dirname(os.path.abspath(__file__))
+output_path = os.path.join(script_dir, "bottle_cap_aglit.blend")
 bpy.ops.wm.save_as_mainfile(filepath=output_path)
 
 print(f"Bottle cap saved to: {output_path}")

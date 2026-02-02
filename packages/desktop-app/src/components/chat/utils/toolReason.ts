@@ -1,7 +1,7 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
 const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
-const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/i;
+const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_browser: 'use the browser',
   p1_terminal: 'use the terminal',
@@ -23,7 +23,7 @@ const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_camera: 'use the camera',
 };
 
-const normalizeApprovalRequest = (
+const normalizeToolIdText = (
   value: string,
   pendingToolApproval?: SessionPausedAction | null
 ): string | null => {
@@ -31,21 +31,17 @@ const normalizeApprovalRequest = (
   if (!trimmed) {
     return null;
   }
-  const match = trimmed.match(TOOL_ID_APPROVAL_PATTERN);
-  if (!match) {
+  if (!TOOL_ID_APPROVAL_PATTERN.test(trimmed)) {
     return trimmed;
   }
-  const toolId = match[1].toLowerCase();
-  const replacement =
-    TOOL_ID_APPROVAL_REPLACEMENTS[toolId] ??
-    (pendingToolApproval?.tool?.displayName?.trim()
-      ? `use ${pendingToolApproval.tool.displayName.trim()}`
-      : null);
-  if (!replacement) {
-    return null;
-  }
-  const token = match[1];
-  return trimmed.replace(new RegExp(`\\b${token}\\b`, 'i'), replacement);
+  const fallbackDisplay = pendingToolApproval?.tool?.displayName?.trim();
+  return trimmed.replace(TOOL_ID_APPROVAL_PATTERN, match => {
+    const toolId = match.toLowerCase();
+    return (
+      TOOL_ID_APPROVAL_REPLACEMENTS[toolId] ??
+      (fallbackDisplay ? `use ${fallbackDisplay}` : 'use a tool')
+    );
+  });
 };
 
 export const extractReasonString = (value: unknown): string | null => {
@@ -156,16 +152,17 @@ export const resolvePendingToolReason = (
   // Check approvalRequest first (natural language from LLM)
   const approvalRequest = pendingToolApproval.approvalRequest;
   if (typeof approvalRequest === 'string' && approvalRequest.trim().length > 0) {
-    return approvalRequest.trim();
+    return normalizeToolIdText(approvalRequest, pendingToolApproval);
   }
   const pendingArgs = pendingToolApproval.tool?.arguments;
   if (pendingArgs && typeof pendingArgs === 'object') {
     const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
     if (fromArgs) {
-      return fromArgs;
+      return normalizeToolIdText(fromArgs, pendingToolApproval);
     }
   }
-  return extractReasonString(pendingToolApproval.message);
+  const fallback = extractReasonString(pendingToolApproval.message);
+  return fallback ? normalizeToolIdText(fallback, pendingToolApproval) : null;
 };
 
 export const resolvePendingApprovalRequest = (
@@ -176,7 +173,7 @@ export const resolvePendingApprovalRequest = (
   }
   const approvalRequest = pendingToolApproval.approvalRequest;
   if (typeof approvalRequest === 'string') {
-    const normalized = normalizeApprovalRequest(approvalRequest, pendingToolApproval);
+    const normalized = normalizeToolIdText(approvalRequest, pendingToolApproval);
     if (normalized) {
       return normalized;
     }
@@ -185,7 +182,7 @@ export const resolvePendingApprovalRequest = (
   if (pendingArgs && typeof pendingArgs === 'object') {
     const argsApproval = (pendingArgs as Record<string, unknown>).x_aglit_ai_approval_request;
     if (typeof argsApproval === 'string') {
-      const normalized = normalizeApprovalRequest(argsApproval, pendingToolApproval);
+      const normalized = normalizeToolIdText(argsApproval, pendingToolApproval);
       if (normalized) {
         return normalized;
       }
@@ -204,10 +201,11 @@ export const resolvePendingToolReasonOnly = (
   if (pendingArgs && typeof pendingArgs === 'object') {
     const fromArgs = extractReasonFromRecord(pendingArgs as Record<string, unknown>);
     if (fromArgs) {
-      return fromArgs;
+      return normalizeToolIdText(fromArgs, pendingToolApproval);
     }
   }
-  return extractReasonString(pendingToolApproval.message);
+  const fallback = extractReasonString(pendingToolApproval.message);
+  return fallback ? normalizeToolIdText(fallback, pendingToolApproval) : null;
 };
 
 export default resolveToolReason;

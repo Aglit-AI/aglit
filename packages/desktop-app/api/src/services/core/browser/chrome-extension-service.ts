@@ -607,7 +607,11 @@ export class ChromeExtensionService {
    * Send a message to the Chrome extension via native messaging
    * This connects to the native host's HTTP server which forwards messages to the extension
    */
-  private async sendNativeMessage(message: any, timeoutMs: number = 5000): Promise<any> {
+  private async sendNativeMessage(
+    message: any,
+    timeoutMs: number = 5000,
+    attempt: number = 0
+  ): Promise<any> {
     const port = await this.resolveNativeHostPort();
     if (port === null) {
       throw new Error(
@@ -616,8 +620,40 @@ export class ChromeExtensionService {
     }
 
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const finalize = (fn: () => void) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+
+      const handleTimeout = async (reason: string) => {
+        console.warn(`[ChromeExtensionService] ${reason}`);
+        this.clearNativeHostPortFile();
+        this.refreshAvailability();
+        if (attempt < 1) {
+          const discovered = await this.discoverNativeHostPort();
+          if (discovered !== null) {
+            try {
+              const retry = await this.sendNativeMessage(message, timeoutMs, attempt + 1);
+              resolve(retry);
+              return;
+            } catch (retryError) {
+              reject(retryError);
+              return;
+            }
+          }
+        }
+        reject(new Error(reason));
+      };
+
       const timer = setTimeout(() => {
-        reject(new Error('Native messaging timeout'));
+        finalize(() => {
+          void handleTimeout('Native messaging timeout');
+        });
       }, timeoutMs);
 
       try {
@@ -643,56 +679,63 @@ export class ChromeExtensionService {
               body += chunk.toString();
             });
             res.on('end', () => {
-              clearTimeout(timer);
-              try {
-                const response = JSON.parse(body);
-                resolve(response);
-              } catch (error) {
-                console.warn(
-                  '⚠️ [ChromeExtensionService] Invalid JSON response from native host:',
-                  body
-                );
-                reject(new Error(`Invalid JSON response from native host: ${body}`));
-              }
+              finalize(() => {
+                try {
+                  const response = JSON.parse(body);
+                  resolve(response);
+                } catch (error) {
+                  console.warn(
+                    '[ChromeExtensionService] Invalid JSON response from native host:',
+                    body
+                  );
+                  reject(new Error(`Invalid JSON response from native host: ${body}`));
+                }
+              });
             });
           }
         );
 
         req.on('error', async (error: Error) => {
-          clearTimeout(timer);
-          console.warn('⚠️ [ChromeExtensionService] Native host connection failed:', error.message);
-          if (error.message.includes('ECONNREFUSED')) {
-            this.clearNativeHostPortFile();
-            this.refreshAvailability();
-            const discovered = await this.discoverNativeHostPort();
-            if (discovered !== null && discovered !== port) {
-              try {
-                const retry = await this.sendNativeMessage(message, timeoutMs);
-                resolve(retry);
-                return;
-              } catch (retryError) {
-                reject(retryError);
-                return;
+          finalize(() => {
+            void (async () => {
+              console.warn(
+                '[ChromeExtensionService] Native host connection failed:',
+                error.message
+              );
+              if (error.message.includes('ECONNREFUSED') && attempt < 1) {
+                this.clearNativeHostPortFile();
+                this.refreshAvailability();
+                const discovered = await this.discoverNativeHostPort();
+                if (discovered !== null) {
+                  try {
+                    const retry = await this.sendNativeMessage(message, timeoutMs, attempt + 1);
+                    resolve(retry);
+                    return;
+                  } catch (retryError) {
+                    reject(retryError);
+                    return;
+                  }
+                }
               }
-            }
-          }
-          void this.ensureNativeHostInstalled('connection-failed');
-          reject(new Error(`Native host connection failed: ${error.message}`));
+              void this.ensureNativeHostInstalled('connection-failed');
+              reject(new Error(`Native host connection failed: ${error.message}`));
+            })();
+          });
         });
 
         req.on('timeout', () => {
           req.destroy();
-          clearTimeout(timer);
-          console.warn('⚠️ [ChromeExtensionService] Native host request timeout');
-          this.refreshAvailability();
-          reject(new Error('Native host request timeout'));
+          finalize(() => {
+            void handleTimeout('Native host request timeout');
+          });
         });
 
         req.write(postData);
         req.end();
       } catch (error) {
-        clearTimeout(timer);
-        reject(error);
+        finalize(() => {
+          reject(error);
+        });
       }
     });
   }

@@ -142,6 +142,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
+  const platformSource =
+    (typeof window !== 'undefined' && (window as any).electronAPI?.platform) ||
+    (typeof navigator !== 'undefined'
+      ? ((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)
+      : '');
+  const isWindows =
+    typeof platformSource === 'string' && platformSource.toLowerCase().includes('win');
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
@@ -822,8 +829,14 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           <Keyboard className="h-3 w-3" />
           <span>{t('home.keyboardShortcutTip')}</span>
           <kbd className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-            <Command className="h-2.5 w-2.5" />
-            <span>⌥</span>
+            {isWindows ? (
+              <span>⊞</span>
+            ) : (
+              <>
+                <Command className="h-2.5 w-2.5" />
+                <span>⌥</span>
+              </>
+            )}
             <span>L</span>
           </kbd>
           {wakeWordSummonEnabled && <span>or say "Hey Lucas"</span>}

@@ -1132,7 +1132,7 @@ class VoiceWebSocketService {
             const warmSessionManager = container.resolve(WarmSessionManager);
             const pendingUserMessageService = container.resolve(PendingUserMessageService);
             const initResult = await initializeAgentSession(
-              { agentId: msg.agentId },
+              { agentId: msg.agentId, userInitiated: true },
               {
                 agentManagementService,
                 systemSettingsService,

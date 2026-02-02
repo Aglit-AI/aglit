@@ -1,4 +1,6 @@
 #!/usr/bin/env -S npx ts-node
+import os from 'node:os';
+import path from 'node:path';
 import { executeTool as execTool } from '@aglit-ai/sdk';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -254,11 +256,12 @@ async function createCheckerboardSheet(
       await runTool('p1_terminal', { action: 'open' }, 'Opening a terminal for spreadsheet demo')
     );
 
-  const csvPath = '/tmp/lucas_checkerboard.csv';
+  const csvPath = path.join(os.tmpdir(), 'lucas_checkerboard.csv');
+  const csvPathForPython = csvPath.replace(/\\/g, '\\\\');
   const pythonScript = `python3 - <<'PY'
 import csv
 size = ${checkerboardSize}
-path = '${csvPath}'
+path = '${csvPathForPython}'
 
 def base_color(r, c):
     return 'Black' if (r + c) % 2 == 0 else 'White'

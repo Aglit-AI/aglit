@@ -115,6 +115,7 @@ export const useChatAPI = (options: UseChatAPIOptions = {}): UseChatAPIResult =>
 
       const result = await apiRef.current.initSession({
         ...params,
+        userInitiated: params.userInitiated ?? true,
         agentId: targetAgentId,
       });
 

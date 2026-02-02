@@ -96,24 +96,26 @@ export const useAutoApproveHandler = ({
     const targetSessionId =
       pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
     const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
+    let shouldSkipTouchId = false;
     if (requireApproval) {
       const allowed = await requireApproval('Approve all pending tools');
       if (!allowed) {
         return;
       }
+      shouldSkipTouchId = true;
     }
     if (!targetSessionId) {
       return;
     }
 
     try {
-      const result = await executeTool({
-        toolName: 'p1_approvals',
-        args: {
-          action: 'approve_all',
-          sessionId: targetSessionId,
-          skipTouchId: true,
-        },
+        const result = await executeTool({
+          toolName: 'p1_approvals',
+          args: {
+            action: 'approve_all',
+            sessionId: targetSessionId,
+            ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
+          },
         agentId: normalizedAgentId ?? undefined,
         x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
       });

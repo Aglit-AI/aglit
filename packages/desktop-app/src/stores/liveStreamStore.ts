@@ -315,40 +315,52 @@ const hasStreamChanged = (
  * Priority: last tool time > created time > session start time (0 as fallback)
  */
 function getActivityTimestamp(event: LiveStream): number {
-  // Priority 1: Use latestAnnotationTimestamp (last tool activity time)
+  const candidates: number[] = [];
+
   if (
     typeof event.latestAnnotationTimestamp === 'number' &&
     Number.isFinite(event.latestAnnotationTimestamp)
   ) {
-    return event.latestAnnotationTimestamp;
+    candidates.push(event.latestAnnotationTimestamp);
   }
 
-  // Priority 2: Use last annotation timestamp from array (last tool activity time)
   const annotations = event.annotations || [];
   if (annotations.length > 0) {
     const lastAnnotation = annotations[annotations.length - 1];
     const annotationTimestamp = lastAnnotation?.timestamp;
-    if (typeof annotationTimestamp === 'number') {
-      return annotationTimestamp;
+    if (typeof annotationTimestamp === 'number' && Number.isFinite(annotationTimestamp)) {
+      candidates.push(annotationTimestamp);
     }
   }
 
-  // Priority 3: Use createdAt (stream creation time)
-  if (typeof event.createdAt === 'number' && Number.isFinite(event.createdAt)) {
-    return event.createdAt;
+  const frames = event.frames || [];
+  if (frames.length > 0) {
+    const lastFrameTimestamp = frames.reduce((latest, frame) => {
+      const ts = frame?.timestamp;
+      return typeof ts === 'number' && Number.isFinite(ts) && ts > latest ? ts : latest;
+    }, 0);
+    if (lastFrameTimestamp > 0) {
+      candidates.push(lastFrameTimestamp);
+    }
   }
 
-  // Priority 4: Use timestamp or updatedAt as fallback
+  if (typeof event.createdAt === 'number' && Number.isFinite(event.createdAt)) {
+    candidates.push(event.createdAt);
+  }
+
   if (typeof event.timestamp === 'number' && Number.isFinite(event.timestamp)) {
-    return event.timestamp;
+    candidates.push(event.timestamp);
   }
 
   if (typeof event.updatedAt === 'number' && Number.isFinite(event.updatedAt)) {
-    return event.updatedAt;
+    candidates.push(event.updatedAt);
   }
 
-  // Final fallback: 0 (session start time not available here)
-  return 0;
+  if (candidates.length === 0) {
+    return 0;
+  }
+
+  return Math.max(...candidates);
 }
 
 /** Generic window titles that indicate utility/popup windows */

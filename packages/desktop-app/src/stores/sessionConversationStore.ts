@@ -270,9 +270,20 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           };
         }
 
-        const mergedMessages = [...nextMessages, ...preservedMessages].sort(
-          (a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
-        );
+        const mergedMessages = (() => {
+          const combined = [...nextMessages, ...preservedMessages];
+          const stableOrder = new Map<SessionMessage, number>();
+          combined.forEach((message, index) => {
+            stableOrder.set(message, index);
+          });
+          return combined.sort((a, b) => {
+            const timeDiff = new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime();
+            if (timeDiff !== 0) {
+              return timeDiff;
+            }
+            return (stableOrder.get(a) ?? 0) - (stableOrder.get(b) ?? 0);
+          });
+        })();
 
         return {
           conversations: {

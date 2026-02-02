@@ -114,6 +114,9 @@ components:
         context:
           type: string
           description: Initial context/instructions
+        userInitiated:
+          type: boolean
+          description: True when the session was initiated directly by a user in the UI
 
     InitSessionResponse:
       type: object

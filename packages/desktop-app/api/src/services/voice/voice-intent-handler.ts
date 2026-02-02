@@ -314,6 +314,17 @@ export class VoiceIntentHandler {
       return result;
     }
 
+    if (hasPending && !wakeWordDetected) {
+      return {
+        intent: 'ignore',
+        confidence: 'low',
+        handled: true,
+        transcription,
+        wakeWordDetected,
+        strippedTranscription: strippedText,
+      };
+    }
+
     if (this.isProviderBusy(VoiceIntentHandler.BUSY_PROVIDER)) {
       console.log(
         `🎤 [VoiceIntentHandler] Skipping LLM intent classification (${VoiceIntentHandler.BUSY_PROVIDER} busy)`

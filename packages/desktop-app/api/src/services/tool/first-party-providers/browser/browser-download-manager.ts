@@ -13,6 +13,8 @@ export interface DownloadState {
   fileName: string;
   filePath: string;
   url: string;
+  /** Chrome downloads API ID (when available) */
+  downloadId?: number;
   /** Smoothed bytes/sec estimate based on filesize deltas */
   averageBytesPerSecond?: number;
   error?: string;
@@ -64,7 +66,26 @@ export class BrowserDownloadManager {
   constructor(
     @inject('StorageManager') private readonly storageManager: FileStorageManager
   ) {
-    this.downloadsDir = path.join(os.homedir(), 'Downloads');
+    this.downloadsDir = this.resolveDownloadsDir();
+  }
+
+  public getDownloadsDir(): string {
+    return this.downloadsDir;
+  }
+
+  private resolveDownloadsDir(): string {
+    try {
+      const { app } = require('electron');
+      if (app?.getPath) {
+        const downloadsPath = app.getPath('downloads');
+        if (typeof downloadsPath === 'string' && downloadsPath.trim().length > 0) {
+          return downloadsPath;
+        }
+      }
+    } catch {
+      // ignore, fallback below
+    }
+    return path.join(os.homedir(), 'Downloads');
   }
 
   /**
@@ -104,15 +125,59 @@ export class BrowserDownloadManager {
   }
 
   /**
+   * Attach a Chrome downloads API ID to an existing download.
+   */
+  public attachDownloadId(streamId: string, downloadId: number): void {
+    const state = this.activeDownloads.get(streamId);
+    if (!state) {
+      return;
+    }
+    state.downloadId = downloadId;
+    if (state.status === 'pending') {
+      state.status = 'running';
+    }
+  }
+
+  /**
+   * Update download metadata from external progress sources.
+   */
+  public updateDownloadMetadata(
+    streamId: string,
+    updates: Partial<Pick<
+      DownloadState,
+      | 'status'
+      | 'totalBytesDownloaded'
+      | 'totalBytesExpected'
+      | 'fileName'
+      | 'expectedFileName'
+      | 'filePath'
+      | 'error'
+    >>
+  ): void {
+    const state = this.activeDownloads.get(streamId);
+    if (!state) {
+      return;
+    }
+    const normalizedUpdates = Object.fromEntries(
+      Object.entries(updates).filter(([, value]) => value !== undefined)
+    ) as typeof updates;
+    Object.assign(state, normalizedUpdates);
+    if (typeof normalizedUpdates.totalBytesDownloaded === 'number') {
+      this.updateSpeedEstimate(state, normalizedUpdates.totalBytesDownloaded);
+    }
+  }
+
+  /**
    * Prepare a target path inside the session downloads directory.
    * Returns an absolute path and stores it on the download state.
    */
   public prepareSessionFilePath(streamId: string, preferredFileName?: string): string {
     const state = this.getStateOrThrow(streamId);
-    const baseName =
-      (preferredFileName && preferredFileName.trim().length > 0
+    const preferred =
+      preferredFileName && preferredFileName.trim().length > 0
         ? preferredFileName.trim()
-        : state.expectedFileName) || 'download';
+        : state.expectedFileName;
+    const baseName = preferred ? path.basename(preferred) : 'download';
     const targetPath =
       state.sessionFilePath && this.isPathWithin(state.sessionFilePath, state.sessionDownloadsDir)
         ? state.sessionFilePath

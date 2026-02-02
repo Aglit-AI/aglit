@@ -252,4 +252,21 @@ describe('VoiceIntentHandler fallback', () => {
     expect(result.intent).toBe('approve');
     expect(result.wakeWordDetected).toBe(true);
   });
+
+  it('skips LLM intent classification when wake word is missing', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const llmSpy = jest.spyOn(handler as any, 'classifyWithLLMInternal');
+
+    const result = await handler.classifyIntent('hello there', 'session-1', 'agent-1', {
+      execute: true,
+    });
+
+    expect(llmSpy).not.toHaveBeenCalled();
+    expect(result.intent).toBe('ignore');
+    expect(result.handled).toBe(true);
+    expect(result.wakeWordDetected).toBe(false);
+  });
 });

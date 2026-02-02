@@ -325,9 +325,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return null;
     }
 
+    const normalized = ensureFinalExpressionReturns(code);
+    const executableCode = `(() => {\n${normalized.code}\n})()`;
+    if (normalized.addedImplicitReturn) {
+      console.log(
+        '[BrowserAutomationService] Auto-added return statement to capture script result.'
+      );
+    }
+
     const extensionSession = this.getExtensionSessionByWindowId(windowId);
     const extensionResult = await this.chromeExtensionService.executeJavaScript(
-      code,
+      executableCode,
       this.withExtensionAvailability({ tabId })
     );
     if (extensionResult.success) {

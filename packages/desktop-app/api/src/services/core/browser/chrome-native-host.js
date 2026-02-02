@@ -1,4 +1,4 @@
-#!/Users/allen/.nvm/versions/node/v22.20.0/bin/node
+#!/usr/bin/env node
 /**
  * Chrome Native Messaging Host
  *

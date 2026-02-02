@@ -280,7 +280,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
   }
 
   get categories(): string[] {

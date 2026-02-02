@@ -85,6 +85,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       : this.browserService.getSessionForAgent(agentId, undefined, windowId);
 
     const downloadReason = extractReasonFromArgs(args);
+    const waitForCompletion = args.wait_for_completion === true;
 
     // Determine browser type from session info
     const sessionInfo = this.browserService.getSessionInfo(sessionId);
@@ -117,13 +118,50 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         const extensionAvailable = await this.extensionService.isExtensionAvailable();
         if (extensionAvailable) {
           console.log(`[BrowserDownload] Using Chrome extension for download: ${args.url}`);
-          const extensionResult = await this.downloadViaExtension(
-            streamId,
-            args.url,
-            expectedFileName
-          );
-          if (extensionResult) {
-            savedFile = extensionResult;
+          if (waitForCompletion) {
+            const extensionResult = await this.downloadViaExtension(
+              streamId,
+              args.url,
+              expectedFileName
+            );
+            if (extensionResult) {
+              savedFile = extensionResult;
+            }
+          } else {
+            const extensionResult = await this.extensionService.requestDownload(
+              args.url,
+              expectedFileName,
+              streamId
+            );
+            if (!extensionResult.success || !extensionResult.downloadId) {
+              throw new Error(extensionResult.error || 'Extension download request failed');
+            }
+            this.downloadManager.attachDownloadId(streamId, extensionResult.downloadId);
+            return {
+              result: {
+                content: [
+                  {
+                    type: 'text',
+                    text: `✅ Download started. Stream ID: ${streamId}\n\nUse p1_browser with action "check_download_progress" and this stream ID to check progress.`,
+                  },
+                ],
+                isError: false,
+                _meta: {
+                  sessionId,
+                  windowId,
+                  agentId,
+                  action: 'browser_download',
+                  streamId,
+                  expectedFileName,
+                  reason: downloadReason,
+                  url: args.url,
+                  browserType,
+                  tabId,
+                },
+              },
+              sessionId,
+              skipAutomaticCapture: true,
+            };
           }
         }
       }
@@ -137,6 +175,36 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         );
       } else if (!savedFile) {
         // Try browser fetch first (preserves cookies/auth), fall back for CORS-blocked resources
+        if (!waitForCompletion) {
+          await this.triggerNativeDownload(windowId, args.url, expectedFileName, tabId);
+          this.downloadManager.updateDownloadMetadata(streamId, { status: 'running' });
+          return {
+            result: {
+              content: [
+                {
+                  type: 'text',
+                  text: `✅ Download started. Stream ID: ${streamId}\n\nUse p1_browser with action "check_download_progress" and this stream ID to check progress.`,
+                },
+              ],
+              isError: false,
+              _meta: {
+                sessionId,
+                windowId,
+                agentId,
+                action: 'browser_download',
+                streamId,
+                expectedFileName,
+                reason: downloadReason,
+                url: args.url,
+                browserType,
+                tabId,
+              },
+            },
+            sessionId,
+            skipAutomaticCapture: true,
+          };
+        }
+
         try {
           savedFile = await this.downloadViaBrowserFetch(
             windowId,
@@ -148,33 +216,25 @@ export class BrowserDownloadTool extends BaseBrowserTool {
         } catch (browserError) {
           const errorMsg =
             browserError instanceof Error ? browserError.message : String(browserError);
-          // CORS errors manifest as "Failed to load" or "Failed to execute 'send'"
-          if (
-            errorMsg.includes('Failed to load') ||
-            errorMsg.includes("Failed to execute 'send'")
-          ) {
+          console.log(
+            `[BrowserDownload] Browser fetch failed (${errorMsg}), trying Node.js: ${args.url}`
+          );
+          try {
+            savedFile = await this.downloadViaNodeFetch(streamId, args.url, expectedFileName);
+          } catch (nodeError) {
+            // Node.js failed (likely needs auth cookies), try native download as last resort
+            const nodeErrorMsg =
+              nodeError instanceof Error ? nodeError.message : String(nodeError);
             console.log(
-              `[BrowserDownload] Browser fetch blocked by CORS, trying Node.js: ${args.url}`
+              `[BrowserDownload] Node.js fetch failed (${nodeErrorMsg}), trying native download link`
             );
-            try {
-              savedFile = await this.downloadViaNodeFetch(streamId, args.url, expectedFileName);
-            } catch (nodeError) {
-              // Node.js failed (likely needs auth cookies), try native download as last resort
-              const nodeErrorMsg =
-                nodeError instanceof Error ? nodeError.message : String(nodeError);
-              console.log(
-                `[BrowserDownload] Node.js fetch failed (${nodeErrorMsg}), trying native download link`
-              );
-              savedFile = await this.downloadViaNativeLink(
-                windowId,
-                streamId,
-                args.url,
-                expectedFileName,
-                tabId
-              );
-            }
-          } else {
-            throw browserError;
+            savedFile = await this.downloadViaNativeLink(
+              windowId,
+              streamId,
+              args.url,
+              expectedFileName,
+              tabId
+            );
           }
         }
       }
@@ -554,7 +614,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       }
 
       // Find the downloaded file in Chrome's download directory
-      const downloadsDir = path.join(os.homedir(), 'Downloads');
+      const downloadsDir = this.downloadManager.getDownloadsDir();
       const downloadedPath = path.isAbsolute(finalFileName)
         ? finalFileName
         : path.join(downloadsDir, finalFileName);
@@ -618,7 +678,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     expectedFileName: string,
     tabId?: number
   ): Promise<{ filePath: string; fileName: string; size: number }> {
-    const downloadsDir = path.join(os.homedir(), 'Downloads');
+    const downloadsDir = this.downloadManager.getDownloadsDir();
 
     // Get list of files before download
     const filesBefore = new Set(await fs.promises.readdir(downloadsDir).catch(() => []));
@@ -699,6 +759,38 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       fileName: path.basename(sessionPath),
       size: stats.size,
     };
+  }
+
+  /**
+   * Trigger a native browser download without waiting for completion.
+   */
+  private async triggerNativeDownload(
+    windowId: string,
+    url: string,
+    expectedFileName: string,
+    tabId?: number
+  ): Promise<void> {
+    const script = `
+      (function() {
+        try {
+          var a = document.createElement('a');
+          a.href = ${JSON.stringify(url)};
+          a.download = ${JSON.stringify(expectedFileName)};
+          a.style.display = 'none';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          return { ok: true, message: 'Download triggered' };
+        } catch (error) {
+          return { ok: false, error: error.message || String(error) };
+        }
+      })();
+    `;
+
+    const jsResult = await this.browserService.executeJavaScript(windowId, script, { tabId });
+    if (!jsResult.success) {
+      throw new Error(`Failed to trigger native download: ${jsResult.error || 'Unknown error'}`);
+    }
   }
 
   /**

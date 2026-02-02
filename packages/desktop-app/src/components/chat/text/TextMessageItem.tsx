@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useRef } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type {
   SessionConversation,
@@ -392,6 +392,64 @@ export const MessageItem = memo(function MessageItem({
     });
   }, [tools, item.timestamp]);
   const previousToolCountRef = useRef<number>(toolDisplayList.length);
+  const wasToolScrollAtEndRef = useRef(true);
+  const lastToolScrollLeftRef = useRef(0);
+  const handleToolPillWheel = useCallback((event: React.WheelEvent<HTMLDivElement>) => {
+    if (event.shiftKey) {
+      return;
+    }
+    const container = toolScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const canScroll = container.scrollWidth > container.clientWidth + 4;
+    if (!canScroll) {
+      return;
+    }
+    const delta =
+      Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if (delta === 0) {
+      return;
+    }
+    event.preventDefault();
+    container.scrollLeft += delta;
+    const maxScrollLeft = container.scrollWidth - container.clientWidth;
+    wasToolScrollAtEndRef.current =
+      maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+    lastToolScrollLeftRef.current = container.scrollLeft;
+  }, []);
+
+  useEffect(() => {
+    const container = toolScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    const wheelHandler = (event: WheelEvent) => {
+      if (event.shiftKey) {
+        return;
+      }
+      const canScroll = container.scrollWidth > container.clientWidth + 4;
+      if (!canScroll) {
+        return;
+      }
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (delta === 0) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      container.scrollLeft += delta;
+      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+      wasToolScrollAtEndRef.current =
+        maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+      lastToolScrollLeftRef.current = container.scrollLeft;
+    };
+    container.addEventListener('wheel', wheelHandler, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', wheelHandler as EventListener);
+    };
+  }, [toolDisplayList.length]);
   const hasPendingToolPill = useMemo(() => {
     const hasPendingApproval =
       pendingToolApproval?.status === 'pending' && pendingToolApproval.type === 'tool';
@@ -407,19 +465,42 @@ export const MessageItem = memo(function MessageItem({
     return Boolean(hasPendingApproval || hasPendingExecution);
   }, [pendingToolApproval, toolDisplayList]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isAssistantMessage) {
       previousToolCountRef.current = toolDisplayList.length;
       return;
     }
-    if (toolDisplayList.length > previousToolCountRef.current) {
-      const container = toolScrollContainerRef.current;
-      if (container) {
+    const container = toolScrollContainerRef.current;
+    if (!container) {
+      previousToolCountRef.current = toolDisplayList.length;
+      return;
+    }
+    const hasNewTool = toolDisplayList.length > previousToolCountRef.current;
+    if (hasNewTool && wasToolScrollAtEndRef.current) {
+      requestAnimationFrame(() => {
         container.scrollTo({ left: container.scrollWidth, behavior: 'smooth' });
-      }
+      });
     }
     previousToolCountRef.current = toolDisplayList.length;
   }, [isAssistantMessage, toolDisplayList.length]);
+
+  useLayoutEffect(() => {
+    if (!isAssistantMessage) {
+      return;
+    }
+    const container = toolScrollContainerRef.current;
+    if (!container) {
+      return;
+    }
+    if (wasToolScrollAtEndRef.current) {
+      container.scrollLeft = container.scrollWidth;
+      lastToolScrollLeftRef.current = container.scrollLeft;
+      return;
+    }
+    if (lastToolScrollLeftRef.current > 0 && container.scrollLeft === 0) {
+      container.scrollLeft = Math.min(lastToolScrollLeftRef.current, container.scrollWidth);
+    }
+  }, [hasPendingToolPill, isAssistantMessage, toolDisplayList.length]);
 
   useEffect(() => {
     if (!isAssistantMessage || !hasPendingToolPill) {
@@ -524,6 +605,15 @@ export const MessageItem = memo(function MessageItem({
               <div
                 ref={toolScrollContainerRef}
                 className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent"
+                onScroll={event => {
+                  const container = event.currentTarget;
+                  const maxScrollLeft = container.scrollWidth - container.clientWidth;
+                  wasToolScrollAtEndRef.current =
+                    maxScrollLeft <= 0 || container.scrollLeft >= maxScrollLeft - 8;
+                  lastToolScrollLeftRef.current = container.scrollLeft;
+                }}
+                onWheel={handleToolPillWheel}
+                onWheelCapture={handleToolPillWheel}
               >
                 {toolDisplayList.map((tool, toolIdx) => {
                   const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';

@@ -912,9 +912,9 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
       return res.status(400).json({ error: 'agentId is required' });
     }
-    const { provider, model, context } = req.body ?? {};
+    const { provider, model, context, userInitiated } = req.body ?? {};
     const result = await initializeAgentSession(
-      { agentId: agentId.trim(), provider, model, context },
+      { agentId: agentId.trim(), provider, model, context, userInitiated },
       {
         agentManagementService,
         systemSettingsService,

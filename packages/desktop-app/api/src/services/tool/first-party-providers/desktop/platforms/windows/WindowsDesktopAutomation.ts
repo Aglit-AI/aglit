@@ -478,9 +478,11 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     try {
       const normalizedName = appIdentifier ? path.basename(appIdentifier) : undefined;
       const nameWithoutExt = normalizedName ? normalizedName.replace(/\.exe$/i, '') : undefined;
+      const isApplicationFrameHost =
+        !!nameWithoutExt && nameWithoutExt.toLowerCase() === 'applicationframehost';
       const enumerated = await enumerateWindows({
         appId: appIdentifier,
-        appName: nameWithoutExt || normalizedName || appIdentifier,
+        appName: isApplicationFrameHost ? undefined : nameWithoutExt || normalizedName || appIdentifier,
       });
       return enumerated.map((window, index) => {
         const numericIdMatch = window.id.match(/window:(\d+):/);

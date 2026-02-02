@@ -4,6 +4,7 @@ import { resolveToolInput } from './shared/args.js';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
 import { execFile } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 
@@ -36,6 +37,8 @@ const CAPTION_FETCH_TIMEOUT_MS = 15000;
 const TRANSCRIPT_TIMEOUT_MS = 20000;
 const MAX_TRANSCRIPTION_ENTRIES = 20;
 const execFileAsync = promisify(execFile);
+const TMP_DIR = os.tmpdir();
+const tmpPath = (fileName: string) => path.join(TMP_DIR, fileName);
 const findRepoRoot = () => {
   let current = process.cwd();
   while (true) {
@@ -182,7 +185,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
 
     // Log the raw response for debugging
     fs.writeFileSync(
-      '/tmp/youtube-raw-response.log',
+      tmpPath('youtube-raw-response.log'),
       JSON.stringify(response, null, 2).substring(0, 5000)
     );
 
@@ -191,7 +194,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
 
     // Log the unwrapped result
     fs.writeFileSync(
-      '/tmp/youtube-unwrapped-result.log',
+      tmpPath('youtube-unwrapped-result.log'),
       JSON.stringify(result, null, 2).substring(0, 5000)
     );
 
@@ -561,7 +564,7 @@ const extractTranscription = async (
       kind: track.kind ?? null,
       name: track.name?.simpleText ?? null,
     }));
-    fs.writeFileSync('/tmp/youtube-caption-tracks.log', JSON.stringify(captionTracks, null, 2));
+    fs.writeFileSync(tmpPath('youtube-caption-tracks.log'), JSON.stringify(captionTracks, null, 2));
 
     const selectedTrack =
       captionTracks.find((track: CaptionTrack) =>
@@ -590,7 +593,7 @@ const extractTranscription = async (
     debugInfo.captionContentType = captionResponse.headers.get('content-type');
 
     let captionText = await captionResponse.text();
-    fs.writeFileSync('/tmp/youtube-caption-response.log', captionText.substring(0, 5000));
+    fs.writeFileSync(tmpPath('youtube-caption-response.log'), captionText.substring(0, 5000));
     if (!captionText.trim() && !captionUrl.includes('fmt=')) {
       debugInfo.captionRetry = 'fmt_json3';
       const retryUrl = `${captionUrl}&fmt=json3`;
@@ -600,7 +603,7 @@ const extractTranscription = async (
         const retryText = await retryResponse.text();
         if (retryText.trim()) {
           captionText = retryText;
-          fs.writeFileSync('/tmp/youtube-caption-response.log', retryText.substring(0, 5000));
+          fs.writeFileSync(tmpPath('youtube-caption-response.log'), retryText.substring(0, 5000));
         }
       }
     }
@@ -625,7 +628,7 @@ const extractTranscription = async (
           debugInfo.captionFallbackStatus = browserResult.status;
           debugInfo.captionFallbackContentType = browserResult.contentType;
           fs.writeFileSync(
-            '/tmp/youtube-caption-response.log',
+            tmpPath('youtube-caption-response.log'),
             browserResult.text.substring(0, 5000)
           );
           captions = parseCaptionXml(browserResult.text);
@@ -658,7 +661,7 @@ const extractTranscription = async (
     debugInfo.extractionError = error instanceof Error ? error.message : String(error);
     return { _debug: debugInfo };
   } finally {
-    fs.writeFileSync('/tmp/youtube-extraction-debug.log', JSON.stringify(debugInfo, null, 2));
+    fs.writeFileSync(tmpPath('youtube-extraction-debug.log'), JSON.stringify(debugInfo, null, 2));
   }
 };
 
@@ -730,7 +733,7 @@ const run = async () => {
       }));
       transcriptionTotal = transcription.length;
       if (transcriptionTotal > MAX_TRANSCRIPTION_ENTRIES) {
-        transcriptionPath = '/tmp/youtube-transcription.json';
+        transcriptionPath = tmpPath('youtube-transcription.json');
         fs.writeFileSync(transcriptionPath, safeStringify(transcription));
         transcription = transcription.slice(0, MAX_TRANSCRIPTION_ENTRIES);
       }
@@ -767,7 +770,7 @@ const run = async () => {
   // Log debug info to file for debugging
   if (input.action === 'get_transcription' && data) {
     fs.writeFileSync(
-      '/tmp/youtube-extraction.log',
+      tmpPath('youtube-extraction.log'),
       JSON.stringify(
         {
           transcriptionLength: (data as any)?.transcription?.length || 0,
@@ -795,7 +798,7 @@ const run = async () => {
   };
 
   const outputText = safeStringify(output);
-  fs.writeFileSync('/tmp/youtube-tool-output.json', outputText);
+  fs.writeFileSync(tmpPath('youtube-tool-output.json'), outputText);
   console.log(outputText);
   process.exit(0);
 };
@@ -817,7 +820,7 @@ run().catch(error => {
     } as any,
   };
   const outputText = safeStringify(output);
-  fs.writeFileSync('/tmp/youtube-tool-output.json', outputText);
+  fs.writeFileSync(tmpPath('youtube-tool-output.json'), outputText);
   console.log(outputText);
   process.exit(1);
 });
@@ -830,7 +833,7 @@ process.on('unhandledRejection', reason => {
     error: `Unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`,
   };
   const outputText = safeStringify(output);
-  fs.writeFileSync('/tmp/youtube-tool-output.json', outputText);
+  fs.writeFileSync(tmpPath('youtube-tool-output.json'), outputText);
   console.log(outputText);
   process.exit(1);
 });

@@ -78,9 +78,9 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
     async (req, res) => {
       const { agentId } = req.params;
-      const { provider, model, context } = req.body ?? {};
+      const { provider, model, context, userInitiated } = req.body ?? {};
       const result = await initializeAgentSession(
-        { agentId, provider, model, context },
+        { agentId, provider, model, context, userInitiated },
         {
           agentManagementService,
           systemSettingsService,

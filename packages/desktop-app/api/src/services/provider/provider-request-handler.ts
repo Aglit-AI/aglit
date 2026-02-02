@@ -894,31 +894,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // full agent instructions (speak-first, planning, etc.). Prefix the user's
         // message with context so the LLM knows to acknowledge and plan before acting.
         const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
-        const delivered = pendingUserMessageService.tryDeliverToWaiter(
-          targetSessionId,
-          prefixedQuery,
-          { displayMessage: userQuery }
-        );
-        if (delivered) {
-          const sessionPath = storageManager.getFullFilePath(
-            ['agents', agentId, 'sessions', targetSessionId],
-            { ensureParent: false }
-          );
-          await updateSessionPrewarmState(sessionPath, {
-            hiddenUntilUserMessage: false,
-            awaitingUserMessage: false,
-            context: null,
-          });
-          setSessionHiddenUntilUserMessage(targetSessionId, false);
-          clearFinalizedFlag(targetSessionId);
-          return true;
-        }
-
-        // If the prewarm invocation is still active but the waiter isn't registered yet,
-        // queue the message so finalize can consume it when it reaches wait_for_message.
-        const activeInvocation = getActiveProviderInvocations(true).find(
-          entry => entry.sessionId === targetSessionId && entry.status === 'active'
-        );
         const sessionPath = storageManager.getFullFilePath(
           ['agents', agentId, 'sessions', targetSessionId],
           { ensureParent: false }
@@ -940,7 +915,46 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           awaitingOnDisk = false;
         }
 
-        if (activeInvocation && awaitingOnDisk) {
+        // Only deliver to a prewarm waiter if the provider invocation is still active.
+        const activeInvocation = getActiveProviderInvocations(true).find(
+          entry => entry.sessionId === targetSessionId && entry.status === 'active'
+        );
+        if (!activeInvocation) {
+          if (awaitingOnDisk) {
+            console.warn(
+              `WARN [Prewarm] No active invocation for ${targetSessionId}; clearing stale prewarm state`
+            );
+            pendingUserMessageService.cancelWaiters(targetSessionId);
+            await updateSessionPrewarmState(sessionPath, {
+              hiddenUntilUserMessage: false,
+              awaitingUserMessage: false,
+              context: null,
+            });
+            setSessionHiddenUntilUserMessage(targetSessionId, false);
+            clearFinalizedFlag(targetSessionId);
+          }
+          return false;
+        }
+
+        const delivered = pendingUserMessageService.tryDeliverToWaiter(
+          targetSessionId,
+          prefixedQuery,
+          { displayMessage: userQuery }
+        );
+        if (delivered) {
+          await updateSessionPrewarmState(sessionPath, {
+            hiddenUntilUserMessage: false,
+            awaitingUserMessage: false,
+            context: null,
+          });
+          setSessionHiddenUntilUserMessage(targetSessionId, false);
+          clearFinalizedFlag(targetSessionId);
+          return true;
+        }
+
+        // If the prewarm invocation is still active but the waiter isn't registered yet,
+        // queue the message so finalize can consume it when it reaches wait_for_message.
+        if (awaitingOnDisk) {
           pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
             displayMessage: userQuery,
           });
@@ -953,7 +967,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           clearFinalizedFlag(targetSessionId);
           return true;
         }
-
         // No active waiter - clear any stale disk state for observability.
         try {
           if (fs.existsSync(configPath)) {
@@ -1077,7 +1090,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
-      if (sessionId && query) {
+      if (sessionId && query && !isPrewarmInvocation) {
         try {
           // Check if there's an active prewarm session waiting for this message.
           // We must verify the session is BOTH awaiting a message AND actively running.
@@ -1154,7 +1167,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 `✅ [ProviderInvocationRouter] Resumed paused prewarm session ${sessionId} before reconnect`
               );
             }
-            if (await handleReconnection({ req, res, sessionId, agentId })) {
+            if (await handleReconnection({ req, res, sessionId, agentId, allowFallback: true })) {
               return;
             }
           }
@@ -2048,7 +2061,7 @@ Example respond_to_user call:
         );
       }
 
-      if (sessionId && query) {
+      if (sessionId && query && !isPrewarmInvocation) {
         try {
           await consumePrewarmMessage(sessionId, query);
         } catch (error) {
@@ -3007,3 +3020,4 @@ Example respond_to_user call:
     processQueuedMessages: maybeProcessQueuedMessages,
   };
 };
+

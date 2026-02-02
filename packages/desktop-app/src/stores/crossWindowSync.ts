@@ -116,6 +116,17 @@ export function crossWindowSync<T extends object>(
         if (senderId === windowId) return;
 
         if (type === 'state-update' && incomingState) {
+          if (channelName === 'agent-store') {
+            const incomingAgents = Array.isArray((incomingState as any).agents)
+              ? ((incomingState as any).agents as unknown[])
+              : null;
+            const currentAgents = Array.isArray((get() as any).agents)
+              ? ((get() as any).agents as unknown[])
+              : null;
+            if (currentAgents && currentAgents.length > 0 && incomingAgents && incomingAgents.length === 0) {
+              return; // Ignore empty agent list from another window (overlay bootstrap)
+            }
+          }
           // For live-stream-store: Don't apply empty incoming state if we already have streams with frames.
           if (channelName === 'live-stream-store') {
             const streams = (incomingState as any).streams || {};

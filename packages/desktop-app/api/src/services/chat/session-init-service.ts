@@ -68,6 +68,7 @@ export interface InitSessionParams {
   provider?: string;
   model?: string;
   context?: string | null;
+  userInitiated?: boolean;
 }
 
 export interface InitSessionResult {
@@ -98,7 +99,7 @@ export async function initializeAgentSession(
   deps: InitSessionDeps
 ): Promise<InitSessionResult> {
   const initStart = performance.now();
-  const { agentId, provider, model, context } = params;
+  const { agentId, provider, model, context, userInitiated } = params;
   const {
     agentManagementService,
     systemSettingsService,
@@ -468,6 +469,10 @@ export async function initializeAgentSession(
           prewarmClaimedAt: new Date().toISOString(),
           hiddenUntilUserMessage: false,
         });
+        if (userInitiated === true) {
+          const { updateSessionLearningState } = await import('./chat-history-service');
+          await updateSessionLearningState(sessionPath, { userInitiated: true });
+        }
         clearKnownAwaiting(agentId, prewarmedSessionId);
       } catch (error) {
         console.warn(
@@ -568,6 +573,7 @@ export async function initializeAgentSession(
       createdAt: now,
       updatedAt: now,
       context: sessionContext,
+      userInitiated: userInitiated === true,
       toolIds: toolIdsSnapshot,
     };
 

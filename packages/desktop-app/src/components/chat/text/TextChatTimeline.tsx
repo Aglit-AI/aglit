@@ -187,21 +187,51 @@ export function buildTimelineItems(
   const items: TextChatTimelineItem[] = [];
   const includeHiddenMessages = options?.includeHiddenMessages === true;
   const hidePrewarmGreeting = options?.hidePrewarmGreeting === true;
-  const sourceMessages = includeHiddenMessages
-    ? (session.messages ?? [])
-    : (session.messages ?? []).filter(message => {
-        if (message.hidden === true) {
-          return false;
+  const allMessages = session.messages ?? [];
+  const visibleMessages = includeHiddenMessages
+    ? allMessages
+    : allMessages.filter(message => message.hidden !== true);
+  const userIndices = visibleMessages
+    .map((message, index) => (message.role === 'user' ? index : -1))
+    .filter(index => index >= 0);
+  const displayMessages: typeof visibleMessages = [];
+  if (userIndices.length === 0) {
+    displayMessages.push(
+      ...(includeHiddenMessages
+        ? visibleMessages
+        : visibleMessages.filter(message => {
+            if (message.messageType === 'thought') {
+              return false;
+            }
+            const metadata = message.metadata as Record<string, unknown> | undefined;
+            if (metadata?.isReasoning === true) {
+              return false;
+            }
+            return true;
+          }))
+    );
+  } else {
+    userIndices.forEach((userIndex, windowIndex) => {
+      const windowEnd =
+        windowIndex + 1 < userIndices.length ? userIndices[windowIndex + 1] : visibleMessages.length;
+      const userMessage = visibleMessages[userIndex];
+      if (userMessage) {
+        displayMessages.push(userMessage);
+      }
+      let lastAssistant: (typeof visibleMessages)[number] | null = null;
+      for (let i = userIndex + 1; i < windowEnd; i += 1) {
+        const message = visibleMessages[i];
+        if (!message || message.role !== 'assistant') {
+          continue;
         }
-        if (message.messageType === 'thought') {
-          return false;
-        }
-        const metadata = message.metadata as Record<string, unknown> | undefined;
-        if (metadata?.isReasoning === true) {
-          return false;
-        }
-        return true;
-      });
+        lastAssistant = message;
+      }
+      if (lastAssistant) {
+        displayMessages.push(lastAssistant);
+      }
+    });
+  }
+  const sourceMessages = displayMessages;
   const hasVisibleUserMessage = sourceMessages.some(message => message.role === 'user');
   const hidePrewarmAssistant =
     !includeHiddenMessages &&
@@ -489,7 +519,7 @@ export function buildTimelineItems(
   }
 
   const assistantResponseTimestamps = sourceMessages
-    .filter(message => message.role === 'assistant' && message.messageType !== 'thought')
+    .filter(message => message.role === 'assistant')
     .map(message => toTimestampValue(message.timestamp))
     .filter((timestamp): timestamp is number => timestamp !== null)
     .sort((a, b) => a - b);

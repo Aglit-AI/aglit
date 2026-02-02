@@ -788,6 +788,10 @@ export class WindowRecordingService {
       const metadataById = new Map<string, any>();
       for (const window of enumeratedWindows) {
         metadataById.set(window.id, window);
+        const numericId = parseWindowIdentifier(String(window.id));
+        if (numericId !== null) {
+          metadataById.set(String(numericId), window);
+        }
       }
 
       const normalizedFilter = filterBundleId ? filterBundleId.toLowerCase() : null;
@@ -798,7 +802,9 @@ export class WindowRecordingService {
 
       // Filter sources based on Electron's native window list
       const filtered = sources.filter((source: Electron.DesktopCapturerSource) => {
-        const metadata = metadataById.get(source.id);
+        const metadata =
+          metadataById.get(source.id) ??
+          metadataById.get(String(parseWindowIdentifier(String(source.id)) ?? ''));
         const sourceName = source.name || '';
         const sourceNameLower = sourceName.toLowerCase();
 
@@ -889,7 +895,9 @@ export class WindowRecordingService {
       }
 
       return filtered.map((source: Electron.DesktopCapturerSource) => {
-        const metadata = metadataById.get(source.id);
+        const metadata =
+          metadataById.get(source.id) ??
+          metadataById.get(String(parseWindowIdentifier(String(source.id)) ?? ''));
         const sourceName = source.name || '';
 
         // Extract app name from source.name (format: "Window Title - App Name")
@@ -2091,6 +2099,9 @@ export class WindowRecordingService {
       const sourceNumericId = parseWindowIdentifier(sourceId);
       if (targetNumericId && sourceNumericId && sourceNumericId === targetNumericId) {
         return true;
+      }
+      if (process.platform === 'win32' && targetNumericId) {
+        return false;
       }
       if (targetTitle && sourceName.includes(targetTitle)) {
         return true;
