@@ -431,6 +431,9 @@ try {
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   app.setName(`Aglit AI${appNameSuffix}`);
 
+  process.env.AGLIT_IS_PACKAGED = app.isPackaged ? '1' : '0';
+  process.env.AGLIT_DISABLE_STANDALONE_SERVER_AUTOSTART = '1';
+
   // Set AGLIT_USER_DATA_PATH for API server and other processes that don't have access to app
   process.env.AGLIT_USER_DATA_PATH = app.getPath('userData');
 

@@ -500,7 +500,23 @@ export default startServer;
 const isRunDirectly =
   require.main === module ||
   (process.argv[1]?.endsWith('server.ts') && !process.argv[1]?.includes('dev-server'));
-if (isRunDirectly) {
+const isPackaged = process.env.AGLIT_IS_PACKAGED === '1';
+const disableAutostart = process.env.AGLIT_DISABLE_STANDALONE_SERVER_AUTOSTART === '1';
+const isElectronRuntime = Boolean(process.versions?.electron);
+const isProduction = process.env.NODE_ENV === 'production';
+const execPath = process.execPath || '';
+const argvPath = process.argv[1] || '';
+const isAppBundle =
+  execPath.includes('.app/Contents/') || argvPath.includes('.app/Contents/');
+const isAsarPath = __dirname.includes('.asar') || argvPath.includes('.asar');
+const enableAutostart = process.env.AGLIT_ENABLE_STANDALONE_SERVER_AUTOSTART === '1';
+const shouldAutostart =
+  isRunDirectly &&
+  !isElectronRuntime &&
+  !disableAutostart &&
+  (enableAutostart || (!isPackaged && !isProduction && !isAppBundle && !isAsarPath));
+
+if (shouldAutostart) {
   startServer()
     .then(server => {
       // Handle graceful shutdown
