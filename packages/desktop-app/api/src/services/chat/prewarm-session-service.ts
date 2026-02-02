@@ -33,10 +33,7 @@ const PREWARM_BACKOFF_MS = Math.max(
   30_000,
   Number.parseInt(process.env.AGLIT_PREWARM_BACKOFF_MS ?? '300000', 10) || 300_000
 );
-const PREWARM_ERROR_BACKOFF_MS = Math.max(
-  30_000,
-  Number.parseInt(process.env.AGLIT_PREWARM_ERROR_BACKOFF_MS ?? '30000', 10) || 30_000
-);
+const PREWARM_ERROR_BACKOFF_MS = 30_000;
 
 // ============================================================================
 // HMR-SAFE STATE STORAGE
@@ -117,13 +114,29 @@ const setPrewarmBackoff = (agentId: string, reason: string, ms = PREWARM_BACKOFF
   console.warn(`⚠️ [Prewarm] Backing off ${agentId} for ${ms}ms (${reason})`);
 };
 
-const isProviderBusy = (provider: string): boolean => {
+const isProviderBusy = (provider: string, agentId?: string): boolean => {
   const target = provider.toLowerCase();
-  return getActiveProviderInvocations(true).some(entry => {
+  const active = getActiveProviderInvocations(false).filter(entry => {
     const entryProvider = typeof entry.provider === 'string' ? entry.provider.toLowerCase() : '';
     const status = entry.status ?? 'active';
-    return entryProvider === target && status !== 'ended';
+    if (entryProvider !== target || status === 'ended') {
+      return false;
+    }
+    if (entry.prewarm === true) {
+      return false;
+    }
+    return true;
   });
+
+  if (active.length === 0) {
+    return false;
+  }
+
+  if (agentId) {
+    return active.some(entry => entry.agentId === agentId);
+  }
+
+  return true;
 };
 
 interface PrewarmContext {
@@ -737,7 +750,7 @@ export async function ensurePrewarmPoolForAgent(options: {
       return;
     }
     const expectedSettings = await resolveExpectedProviderSettings(agentId);
-    if (expectedSettings.provider && isProviderBusy(expectedSettings.provider)) {
+    if (expectedSettings.provider && isProviderBusy(expectedSettings.provider, agentId)) {
       logPrewarmDebug(
         `ensurePrewarmPoolForAgent skipped for ${agentId}: ${expectedSettings.provider} busy`
       );

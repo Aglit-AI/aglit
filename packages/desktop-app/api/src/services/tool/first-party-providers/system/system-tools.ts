@@ -42,7 +42,9 @@ import { ApiKeyService } from '../../../auth/api-key-service';
 import {
   ChatHistoryService,
   readSessionConfig,
+  type SessionConfigPayload,
   updateSessionAgentMode,
+  updateSessionLearningState,
   updateSessionPrewarmState,
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
@@ -1506,6 +1508,9 @@ export class SystemToolsProvider {
           context.sessionId
         );
         await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
+        await updateSessionLearningState(sessionPath, {
+          respondedAt: new Date().toISOString(),
+        });
         setSessionAutoApproveTools(context.sessionId, false);
         console.log(
           `🛑 [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
@@ -1671,31 +1676,61 @@ export class SystemToolsProvider {
         !hideFinalMessageInConversation &&
         targetAgentId !== 'unknown' &&
         context?.sessionId &&
-        this.agentLearningService
+        this.agentLearningService &&
+        !shouldSkipNotifications
       ) {
+        let learningConfig: SessionConfigPayload | null = null;
         try {
-          await this.agentLearningService.recordFinalizedSession({
-            agentId: targetAgentId,
-            sessionId: context.sessionId,
-            summary: typeof summary === 'string' ? summary : undefined,
-            finalMessage:
-              typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
-            feedback: typeof feedback === 'string' ? feedback : undefined,
-            overallScore: overallScore ?? undefined,
-            subscores: resolvedSubscores ?? undefined,
-            followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-            bugs,
-            suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
-              ? suggestedExamplePhrasesInput
-              : undefined,
-            suggestedIntroductionPhrase:
-              typeof suggestedIntroductionPhraseInput === 'string'
-                ? suggestedIntroductionPhraseInput.trim()
-                : undefined,
-          });
-          suggestedPhrasesUpdated = true;
+          const sessionPath = path.join(
+            PathManager.getUserDataPath(),
+            'agents',
+            targetAgentId,
+            'sessions',
+            context.sessionId
+          );
+          learningConfig = await readSessionConfig(sessionPath);
         } catch (error) {
-          console.warn('⚠️ [SystemTools] Failed to enqueue agent learning:', error);
+          console.warn('[SystemTools] Failed to load session config for learning:', error);
+        }
+        const shouldQueueLearning =
+          learningConfig?.userInitiated === true &&
+          !learningConfig?.learningQueuedAt &&
+          learningConfig?.hiddenUntilUserMessage !== true;
+        if (shouldQueueLearning) {
+          try {
+            await this.agentLearningService.recordFinalizedSession({
+              agentId: targetAgentId,
+              sessionId: context.sessionId,
+              summary: typeof summary === 'string' ? summary : undefined,
+              finalMessage:
+                typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
+              feedback: typeof feedback === 'string' ? feedback : undefined,
+              overallScore: overallScore ?? undefined,
+              subscores: resolvedSubscores ?? undefined,
+              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
+              bugs,
+              suggestedExamplePhrases: Array.isArray(suggestedExamplePhrasesInput)
+                ? suggestedExamplePhrasesInput
+                : undefined,
+              suggestedIntroductionPhrase:
+                typeof suggestedIntroductionPhraseInput === 'string'
+                  ? suggestedIntroductionPhraseInput.trim()
+                  : undefined,
+            });
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              targetAgentId,
+              'sessions',
+              context.sessionId
+            );
+            await updateSessionLearningState(sessionPath, {
+              learningQueuedAt: new Date().toISOString(),
+            });
+            suggestedPhrasesUpdated = true;
+          } catch (error) {
+            console.warn('[SystemTools] Failed to enqueue agent learning:', error);
+          }
         }
       }
 

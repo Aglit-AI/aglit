@@ -3954,11 +3954,14 @@ export function useChatDialogController({
         init = await chatAPI.initSession({
           agentId,
           context: normalizedSessionContext ?? undefined,
+          userInitiated: true,
         });
       } else {
         init = await typedApi.post(
           '/agents/{agentId}/sessions/init',
-          normalizedSessionContext ? { context: normalizedSessionContext } : {},
+          normalizedSessionContext
+            ? { context: normalizedSessionContext, userInitiated: true }
+            : { userInitiated: true },
           { params: { agentId } }
         );
       }
@@ -5613,7 +5616,7 @@ export function useChatDialogController({
           if (handleApproveToolRef.current) {
             void handleApproveToolRef.current(pausedAction.id, {
               silent: true,
-              skipBiometric: true,
+              skipBiometric: !biometricToolApprovalEnabled || !shouldRequireTouchId(),
               pendingApproval: pausedAction,
             });
           }
@@ -6444,10 +6447,40 @@ export function useChatDialogController({
         return;
       }
 
-      const isSessionStreaming = Boolean(
+      const streamingLastActivity =
+        storeActiveSession?.streamingUpdatedAt ?? storeActiveSession?.lastActivity ?? 0;
+      const isStreamingStale =
+        streamingLastActivity > 0 && Date.now() - streamingLastActivity > 15000;
+      const hasStreamingOutput =
+        typeof storeActiveSession?.streamingOutput === 'string' &&
+        storeActiveSession.streamingOutput.length > 0;
+      let isSessionStreaming = Boolean(
         storeActiveSession &&
         (storeActiveSession.isStreaming || storeActiveSession.hasPendingApproval)
       );
+      if (
+        isSessionStreaming &&
+        storeActiveSession?.isStreaming &&
+        !storeActiveSession?.hasPendingApproval &&
+        isStreamingStale &&
+        !streamingOutput &&
+        !streamingBufferRef.current &&
+        !liveStreamsRunning &&
+        !hasStreamingOutput
+      ) {
+        console.warn('[ChatDialogController] Clearing stale streaming state', {
+          sessionId: activeSessionId,
+          streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+          lastActivity: storeActiveSession.lastActivity,
+        });
+        if (activeSessionId) {
+          markSessionActive(activeSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: false,
+          });
+        }
+        isSessionStreaming = false;
+      }
       if (isSessionStreaming) {
         if (attachments && attachments.length > 0) {
           showError('Attachments are not supported while a session is active.');
@@ -6557,13 +6590,16 @@ export function useChatDialogController({
             init = await chatAPI.initSession({
               agentId,
               context: normalizedSessionContext ?? undefined,
+              userInitiated: true,
             });
           } else {
             // Standard desktop path - use typed API
             init = await typedApi.post(
               '/agents/{agentId}/sessions/init',
               // Don't pass provider or model - let backend derive from agent/system settings
-              normalizedSessionContext ? { context: normalizedSessionContext } : {},
+              normalizedSessionContext
+                ? { context: normalizedSessionContext, userInitiated: true }
+                : { userInitiated: true },
               { params: { agentId } }
             );
           }

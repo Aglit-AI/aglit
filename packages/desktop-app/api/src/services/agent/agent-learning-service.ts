@@ -15,7 +15,7 @@ import {
 import { inject, singleton, delay } from 'tsyringe';
 
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
-import { ChatHistoryService } from '../chat/chat-history-service';
+import { ChatHistoryService, readSessionConfig } from '../chat/chat-history-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { normalizeSampleUtterances } from '../tool/sample-utterance-matching-service';
 import { resolveToolDirectory } from '../tool/shared/tool-filesystem';
@@ -280,6 +280,29 @@ export class AgentLearningService {
 
   async handleToolFailure(failure: ToolFailureRecord): Promise<void> {
     if (!failure.toolId || !failure.toolName) {
+      return;
+    }
+    if (!failure.sessionId) {
+      return;
+    }
+    const sessionId = failure.sessionId.trim();
+    if (!sessionId || sessionId.toLowerCase() === 'hidden') {
+      return;
+    }
+    const sessionPath = path.join(
+      this.storageManager.userDataPath,
+      'agents',
+      failure.agentId,
+      'sessions',
+      sessionId
+    );
+    const config = readSessionConfig(sessionPath);
+    const learningEligible =
+      config?.userInitiated === true &&
+      typeof config?.respondedAt === 'string' &&
+      config.respondedAt.trim().length > 0 &&
+      config.hiddenUntilUserMessage !== true;
+    if (!learningEligible) {
       return;
     }
 

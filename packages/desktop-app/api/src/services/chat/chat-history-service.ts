@@ -2223,6 +2223,9 @@ export interface SessionConfigPayload {
   updatedAt?: string;
   prewarmed?: boolean;
   title?: string | null;
+  userInitiated?: boolean;
+  learningQueuedAt?: string | null;
+  respondedAt?: string | null;
   profiles?: SessionConfigProfiles;
   toolIds?: string[];
   securitySnapshot?: SessionSecuritySnapshot;
@@ -2415,6 +2418,12 @@ export interface SessionAgentModePayload {
   autoApproveTools?: boolean;
 }
 
+export interface SessionLearningStatePayload {
+  userInitiated?: boolean;
+  learningQueuedAt?: string | null;
+  respondedAt?: string | null;
+}
+
 export async function updateSessionAgentMode(
   sessionPath: string,
   updates: SessionAgentModePayload
@@ -2460,6 +2469,64 @@ export async function updateSessionAgentMode(
     );
   } catch (error) {
     console.warn('⚠️ [SessionConfig] Failed to update session agent mode:', error);
+  }
+}
+
+export async function updateSessionLearningState(
+  sessionPath: string,
+  updates: SessionLearningStatePayload
+): Promise<void> {
+  if (!sessionPath) {
+    return;
+  }
+
+  const { userInitiated, learningQueuedAt, respondedAt } = updates;
+  if (userInitiated === undefined && learningQueuedAt === undefined && respondedAt === undefined) {
+    return;
+  }
+
+  try {
+    const configPath = path.join(sessionPath, SESSION_CONFIG_FILENAME);
+    let config: SessionConfigPayload = {};
+
+    try {
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      config = JSON.parse(raw) as SessionConfigPayload;
+    } catch (error) {
+      config = {};
+      const timestamp = new Date().toISOString();
+      config.createdAt = timestamp;
+    }
+
+    let changed = false;
+    if (userInitiated !== undefined && config.userInitiated !== userInitiated) {
+      config.userInitiated = userInitiated;
+      changed = true;
+    }
+    if (learningQueuedAt !== undefined && config.learningQueuedAt !== learningQueuedAt) {
+      config.learningQueuedAt = learningQueuedAt;
+      changed = true;
+    }
+    if (respondedAt !== undefined && config.respondedAt !== respondedAt) {
+      config.respondedAt = respondedAt;
+      changed = true;
+    }
+
+    if (!changed) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    config.updatedAt = now;
+    if (!config.createdAt) {
+      config.createdAt = now;
+    }
+
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await writeSessionConfigFile(configPath, config);
+    console.log(`✅ [SessionConfig] Updated learning state for ${sessionPath}`);
+  } catch (error) {
+    console.warn('⚠️ [SessionConfig] Failed to update learning state:', error);
   }
 }
 

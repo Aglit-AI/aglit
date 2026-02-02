@@ -4411,6 +4411,9 @@ components:
         context:
           type: string
           description: Optional session context string
+        userInitiated:
+          type: boolean
+          description: True when the session was initiated directly by a user in the UI
 
     # LOCAL API ONLY - Do not use for remote access routes
     # For remote access, use PublicChatInitResponse or UserChatInitResponse
