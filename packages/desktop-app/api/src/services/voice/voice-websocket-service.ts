@@ -2620,6 +2620,16 @@ class VoiceWebSocketService {
       const wasFromInterrupt = session.isFromInterrupt;
       session.isFromInterrupt = false; // Reset flag
 
+      // If awaiting wake word, ignore transcriptions before any intent checks to avoid hidden LLM calls.
+      const inGracePeriod = session.conversationGraceUntil > Date.now();
+      if (session.awaitingWakeWord && !inGracePeriod) {
+        voiceConsoleLog(
+          `🎤 [VoiceWS] Awaiting wake word - skipping intent checks for: "${transcription.substring(0, 50)}..."`
+        );
+        session.isProcessing = false;
+        return;
+      }
+
       // Only run intent classification when there are pending approvals
       // Otherwise, rely on wake word detection (string matching) to save LLM tokens
       let hasPendingApprovals = false;
@@ -4554,7 +4564,7 @@ class VoiceWebSocketService {
         // No wake word detected - only allow approval commands when pending approvals exist.
         // IMPORTANT: Pre-filter with keywords to avoid burning LLM quota on background noise
         const chatSessionId = this.resolveApprovalSessionId(session);
-        if (chatSessionId) {
+        if (chatSessionId && !session.awaitingWakeWord) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
           const pausedToolService = container.resolve(PTS) as any;
           const pendingApprovals =
