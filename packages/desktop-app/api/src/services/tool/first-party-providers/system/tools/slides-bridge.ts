@@ -6,7 +6,6 @@ import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
 import { getPythonEnv } from '../../../../../utils/python-env';
 import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
-
 // ============================================================================
 // Configuration
 // ============================================================================
