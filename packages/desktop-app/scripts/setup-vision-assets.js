@@ -14,6 +14,29 @@ function getAppDirectory() {
   return path.resolve(__dirname, '..');
 }
 
+function getUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    if (override.startsWith('~/')) {
+      return path.join(os.homedir(), override.slice(2));
+    }
+    if (override.startsWith('~')) {
+      return path.join(os.homedir(), override.slice(1));
+    }
+    return override;
+  }
+
+  const appName = process.env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
+}
+
 const ROOT = path.resolve(__dirname, '..');
 
 function resolveVisionPaths() {
@@ -58,7 +81,7 @@ const defaultImageLabelsUrl =
   'https://raw.githubusercontent.com/anishathalye/imagenet-simple-labels/master/imagenet-simple-labels.json';
 const defaultImageModelPath = path.join(modelsDir, defaultImageModelName);
 const defaultImageLabelsPath = path.join(modelsDir, defaultImageLabelsName);
-const venvDir = path.join(getAppDirectory(), 'python-venvs', process.platform, 'vision');
+const venvDir = path.join(getUserDataPath(), 'python-venvs', process.platform, 'vision');
 const MAX_REDIRECTS = 5;
 
 function log(msg, prefix = '[setup-vision-assets]') {
