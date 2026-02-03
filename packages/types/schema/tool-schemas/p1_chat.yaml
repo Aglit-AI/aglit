@@ -789,6 +789,20 @@ $defs:
       autoApproveTools:
         type: boolean
         description: "Auto-approve tools."
+      hiddenUntilUserMessage:
+        type: boolean
+        description: Hide session until a user message is logged.
+      awaitingUserMessage:
+        type: boolean
+        description: Session is waiting for its first user message.
+      prewarmGreeting:
+        type: [ string, "null" ]
+        description: Optional greeting to show while awaiting first user message.
+      prewarmExamplePhrases:
+        type: array
+        description: Suggested example phrases while awaiting first user message.
+        items:
+          type: string
   ToolInfo:
     type: object
     additionalProperties: false

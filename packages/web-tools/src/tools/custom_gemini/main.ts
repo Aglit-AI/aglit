@@ -37,6 +37,13 @@ const parseString = (value: unknown): string | undefined => {
   return trimmed ? trimmed : undefined;
 };
 
+const parseStringOrNumber = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return parseString(value);
+};
+
 const parseNumber = (value: unknown): number | undefined => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return value;
@@ -107,21 +114,28 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     throw new Error(`Unsupported action "${action}".`);
   }
 
-  const waitMs = parseNumber(raw.waitMs);
+  const waitMs = parseNumber(raw.waitMs) ?? parseNumber(raw.wait_ms) ?? parseNumber(raw.waitMS);
+  const waitForResponse =
+    parseBoolean(raw.waitForResponse) ??
+    parseBoolean(raw.wait_for_response) ??
+    parseBoolean(raw.wait_for_response);
+  const responseTimeoutMs =
+    parseNumber(raw.responseTimeoutMs) ?? parseNumber(raw.response_timeout_ms);
 
   return {
     action,
     prompt: parseString(raw.prompt),
     query: parseString(raw.query),
-    windowId: parseString(raw.windowId),
-    browserType: parseString(raw.browserType) as GeminiToolInput['browserType'],
-    displayNumber: parseNumber(raw.displayNumber),
+    windowId: parseStringOrNumber(raw.windowId) ?? parseStringOrNumber(raw.window_id),
+    browserType: (parseString(raw.browserType) ??
+      parseString(raw.browser_type)) as GeminiToolInput['browserType'],
+    displayNumber: parseNumber(raw.displayNumber) ?? parseNumber(raw.display_number),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
-    returnView: parseBoolean(raw.returnView) ?? false,
-    openFirst: parseBoolean(raw.openFirst) ?? false,
-    waitForResponse: parseBoolean(raw.waitForResponse) ?? false,
-    responseTimeoutMs: parseNumber(raw.responseTimeoutMs) ?? 30000,
-    imagePath: parseString(raw.imagePath),
+    returnView: parseBoolean(raw.returnView) ?? parseBoolean(raw.return_view) ?? false,
+    openFirst: parseBoolean(raw.openFirst) ?? parseBoolean(raw.open_first) ?? false,
+    waitForResponse: waitForResponse ?? false,
+    responseTimeoutMs: responseTimeoutMs ?? 30000,
+    imagePath: parseString(raw.imagePath) ?? parseString(raw.image_path),
   };
 };
 
@@ -432,7 +446,11 @@ const run = async () => {
   }
 
   const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : BASE_URL;
-  const nav = await navigateTo(targetUrl, input, 'Open Gemini', input.action === 'open');
+  const shouldNavigate =
+    !input.windowId || input.action === 'open' || input.action === 'open_settings';
+  const nav = shouldNavigate
+    ? await navigateTo(targetUrl, input, 'Open Gemini', input.action === 'open')
+    : { windowId: input.windowId, url: targetUrl };
 
   if (input.waitMs) {
     await sleep(input.waitMs);
