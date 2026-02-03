@@ -57,6 +57,34 @@ function findDeployablePackages() {
   return deployable;
 }
 
+function parseEnvList(value) {
+  if (!value) {
+    return [];
+  }
+  return value
+    .split(',')
+    .map(item => item.trim())
+    .filter(Boolean)
+    .map(item => item.toLowerCase());
+}
+
+function matchesPackageFilter(pkg, filters) {
+  if (filters.length === 0) {
+    return true;
+  }
+  const pkgName = (pkg.name || '').toLowerCase();
+  const pkgDir = (pkg.dir || '').toLowerCase();
+  return filters.some(filter => {
+    if (filter.includes('/')) {
+      return pkgName === filter;
+    }
+    if (filter.startsWith('@')) {
+      return pkgName === filter;
+    }
+    return pkgDir === filter || pkgName.endsWith(`/${filter}`);
+  });
+}
+
 function getShortLabel(packageName) {
   // Convert @aglit-ai/desktop-app to DESKTOP, etc.
   const name = packageName.replace('@aglit-ai/', '').replace(/-app$/, '');
@@ -170,7 +198,23 @@ function runDeployParallel(packageName, label, color) {
 
 (async () => {
   try {
-    const deployable = findDeployablePackages();
+    const onlyFilters = parseEnvList(process.env.AGLIT_DEPLOY_ONLY);
+    const excludeFilters = parseEnvList(process.env.AGLIT_DEPLOY_EXCLUDE);
+    const includeMobileOnWindows = process.env.AGLIT_DEPLOY_INCLUDE_MOBILE === '1';
+
+    let deployable = findDeployablePackages();
+
+    if (onlyFilters.length > 0) {
+      deployable = deployable.filter(pkg => matchesPackageFilter(pkg, onlyFilters));
+    }
+
+    if (excludeFilters.length > 0) {
+      deployable = deployable.filter(pkg => !matchesPackageFilter(pkg, excludeFilters));
+    }
+
+    if (process.platform === 'win32' && !includeMobileOnWindows) {
+      deployable = deployable.filter(pkg => pkg.name !== '@aglit-ai/mobile-app');
+    }
     if (deployable.length === 0) {
       console.log('ℹ️  No workspaces with a "deploy" script were found.');
       return;

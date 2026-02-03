@@ -196,6 +196,30 @@ function run(command, options = {}) {
   }
 }
 
+function removeReleaseDir(releaseDir) {
+  if (!fs.existsSync(releaseDir)) {
+    return;
+  }
+
+  try {
+    fs.rmSync(releaseDir, { recursive: true, force: true });
+    return;
+  } catch (err) {
+    const isWindows = process.platform === 'win32';
+    if (!isWindows) {
+      throw err;
+    }
+
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fallbackDir = `${releaseDir}-stale-${timestamp}`;
+    try {
+      fs.renameSync(releaseDir, fallbackDir);
+    } catch (renameErr) {
+      throw err;
+    }
+  }
+}
+
 function runGit(command, { silent = true } = {}) {
   try {
     return execSync(command, {
@@ -354,8 +378,12 @@ function packageInstallers({ noSign = false } = {}) {
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
-  if (fs.existsSync(releaseDir)) {
-    run(`rm -rf ${releaseDir}`);
+  try {
+    removeReleaseDir(releaseDir);
+  } catch (err) {
+    error(`Unable to clean release directory: ${releaseDir}`);
+    error('Close any process using files in the release folder and retry.');
+    process.exit(1);
   }
 
   const env = { ...process.env };
