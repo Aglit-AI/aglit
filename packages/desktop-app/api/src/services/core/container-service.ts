@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, type ExecOptions } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -26,8 +26,19 @@ import {
 } from './container-paths';
 import { DesktopService } from './desktop-automation-service';
 import { TerminalSecurityOptions } from './terminal/terminal-automation-service';
+import { withWindowsHideExec } from '../../utils/subprocess';
 
 const execAsync = promisify(exec);
+const execAsyncHidden = (command: string, options: ExecOptions = {}) => {
+  const merged: ExecOptions = { ...options };
+  if (merged.encoding === undefined) {
+    merged.encoding = 'utf8';
+  }
+  return execAsync(command, withWindowsHideExec(merged)) as Promise<{
+    stdout: string;
+    stderr: string;
+  }>;
+};
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
@@ -38,7 +49,7 @@ const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'
 const isPortAvailable = async (port: number): Promise<boolean> => {
   try {
     // Use lsof to check if port is in use
-    await execAsync(`lsof -i :${port}`);
+    await execAsyncHidden(`lsof -i :${port}`);
     // If lsof succeeds, port is in use
     return false;
   } catch (error) {
@@ -469,7 +480,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     scriptParts.push(`chmod 755 ${shellQuote(CONTAINER_HOME_DIR)} || true`);
 
     try {
-      await execAsync(
+      await execAsyncHidden(
         `podman exec --user 0:0 ${containerId} /bin/sh -lc ${JSON.stringify(
           scriptParts.join(' && ')
         )}`
@@ -487,7 +498,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async ensureCustomImage(): Promise<void> {
     try {
       // Check if image already exists
-      await execAsync(`podman image exists ${this.customImage}`);
+      await execAsyncHidden(`podman image exists ${this.customImage}`);
       return; // Image exists, nothing to do
     } catch {
       // Image doesn't exist, build it
@@ -496,7 +507,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       // Build image using inline Dockerfile
       const buildCmd = `printf 'FROM alpine:latest\\nRUN apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm\\nCMD ["tail", "-f", "/dev/null"]' | podman build -t ${this.customImage} -`;
-      await execAsync(buildCmd);
+      await execAsyncHidden(buildCmd);
       console.log(`✅ [PodmanBackend] Built custom image in ${Date.now() - buildStart}ms`);
     }
   }
@@ -509,7 +520,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       for (const bin of Array.from(missing)) {
         try {
-          await execAsync(
+          await execAsyncHidden(
             `podman exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`
           );
           missing.delete(bin);
@@ -547,7 +558,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const candidatePaths = new Set<string>();
 
       try {
-        const { stdout } = await execAsync(
+        const { stdout } = await execAsyncHidden(
           `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(`command -v ${bin} 2>/dev/null || true`)}`
         );
         const resolved = stdout.trim();
@@ -572,10 +583,10 @@ export class PodmanContainerBackend implements ContainerBackend {
           `exit 1`;
 
         try {
-          await execAsync(
+          await execAsyncHidden(
             `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(script)}`
           );
-          await execAsync(
+          await execAsyncHidden(
             `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(`test -x "${sandboxPath}/${bin}"`)}`
           );
           return;
@@ -605,7 +616,7 @@ export class PodmanContainerBackend implements ContainerBackend {
    */
   private async removeExistingContainer(containerId: string): Promise<void> {
     try {
-      await execAsync(`podman rm -f ${containerId}`);
+      await execAsyncHidden(`podman rm -f ${containerId}`);
       console.log(`♻️ [PodmanBackend] Removed stale container ${containerId} before recreation`);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -624,7 +635,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   async isAvailable(): Promise<boolean> {
     try {
-      await execAsync('podman info --format "{{json .}}"');
+      await execAsyncHidden('podman info --format "{{json .}}"');
       return true;
     } catch {
       return false;
@@ -641,7 +652,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         let started = false;
         for (const command of commands) {
           try {
-            await execAsync(command);
+            await execAsyncHidden(command);
             started = true;
             break;
           } catch {
@@ -665,7 +676,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         let started = false;
         for (const command of commands) {
           try {
-            await execAsync(command);
+            await execAsyncHidden(command);
             started = true;
             break;
           } catch {
@@ -774,7 +785,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private async isContainerRunning(containerId: string): Promise<boolean> {
     try {
-      const { stdout } = await execAsync(
+      const { stdout } = await execAsyncHidden(
         `podman ps --filter "name=${containerId}" --format "{{.Names}}"`
       );
       return stdout
@@ -823,7 +834,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         `--filter label=${CONTAINER_LABEL_CONFIG_VERSION}=${versionLabelValue}`,
         '--format "{{.Names}}"',
       ].join(' ');
-      const { stdout } = await execAsync(listCommand);
+      const { stdout } = await execAsyncHidden(listCommand);
       const containerNames = stdout
         .trim()
         .split('\n')
@@ -838,7 +849,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       for (const name of containerNames) {
         try {
-          const inspectResult = await execAsync(`podman inspect ${shellQuote(name)}`);
+          const inspectResult = await execAsyncHidden(`podman inspect ${shellQuote(name)}`);
           const parsed = JSON.parse(inspectResult.stdout);
           const info = Array.isArray(parsed) ? parsed[0] : parsed;
           if (!info || typeof info !== 'object') {
@@ -896,7 +907,7 @@ export class PodmanContainerBackend implements ContainerBackend {
           const running = info.State?.Running === true;
           if (!running) {
             try {
-              await execAsync(`podman start ${shellQuote(name)}`);
+              await execAsyncHidden(`podman start ${shellQuote(name)}`);
             } catch (startError) {
               console.warn(
                 `⚠️ [PodmanBackend] Failed to start existing container ${name}:`,
@@ -1255,7 +1266,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     podmanCommand.push(this.customImage);
 
     const runPodman = async () => {
-      await execAsync(podmanCommand.join(' '));
+      await execAsyncHidden(podmanCommand.join(' '));
     };
 
     let attempts = 0;
@@ -1281,7 +1292,7 @@ export class PodmanContainerBackend implements ContainerBackend {
             '⚠️ [PodmanBackend] No leftover containers reclaimed, running podman system prune'
           );
           try {
-            await execAsync('podman system prune -f --volumes');
+            await execAsyncHidden('podman system prune -f --volumes');
           } catch (pruneError) {
             console.warn('⚠️ [PodmanBackend] podman system prune failed:', pruneError);
           }
@@ -1301,7 +1312,9 @@ export class PodmanContainerBackend implements ContainerBackend {
     ].join(' && ');
 
     try {
-      await execAsync(`podman exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`);
+      await execAsyncHidden(
+        `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(symlinkCommands)}`
+      );
       console.log(`🔗 [PodmanBackend] Created CLI symlinks inside container ${containerId}`);
     } catch (error) {
       console.warn(`⚠️ [PodmanBackend] Failed to create CLI symlinks for ${containerId}:`, error);
@@ -1366,7 +1379,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     ].join(' && ');
 
     try {
-      await execAsync(
+      await execAsyncHidden(
         `podman exec --user 0:0 ${container.containerId} /bin/sh -lc ${JSON.stringify(script)}`
       );
     } catch (error) {
@@ -1434,7 +1447,9 @@ export class PodmanContainerBackend implements ContainerBackend {
   ): Promise<void> {
     const restricted = this.isRestricted(securityOptions);
     const execWithUser = (userSpec: string, script: string) =>
-      execAsync(`podman exec --user ${userSpec} ${containerId} /bin/sh -c ${shellQuote(script)}`);
+      execAsyncHidden(
+        `podman exec --user ${userSpec} ${containerId} /bin/sh -c ${shellQuote(script)}`
+      );
     const sandboxPath = user.sandboxBinDir.replace(/'/g, "'\\''");
     const restrictionKey = `${containerId}:${user.username}`;
 
@@ -1505,7 +1520,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const assigned = new Set(
         Array.from(this.agentContainers.values(), record => record.containerId)
       );
-      const { stdout } = await execAsync(
+      const { stdout } = await execAsyncHidden(
         'podman ps -a --filter "name=agent-" --format "{{.Names}}|{{.Created}}"'
       );
       const lines = stdout
@@ -1543,7 +1558,7 @@ export class PodmanContainerBackend implements ContainerBackend {
           continue;
         }
         try {
-          await execAsync(`podman rm -f ${name}`);
+          await execAsyncHidden(`podman rm -f ${name}`);
           removed += 1;
           console.log(`🧹 [PodmanBackend] Removed leftover container ${name} to reclaim space`);
         } catch (cleanupError) {
@@ -1650,7 +1665,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const shellSteps = [pathExport, changeDir, command].filter(Boolean).join(' && ');
       const execCommand = `podman exec --user ${user.userSpec} ${containerId} /bin/sh -lc ${JSON.stringify(shellSteps)}`;
 
-      const result = await execAsync(execCommand);
+      const result = await execAsyncHidden(execCommand);
       const duration = Date.now() - startTime;
 
       return {
@@ -1845,7 +1860,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private async execIgnoringMissing(command: string): Promise<void> {
     try {
-      await execAsync(command);
+      await execAsyncHidden(command);
     } catch (error) {
       if (!this.isMissingContainerError(error)) {
         throw error;
@@ -1872,7 +1887,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   async cleanupAllSessions(): Promise<void> {
     try {
-      const { stdout } = await execAsync(
+      const { stdout } = await execAsyncHidden(
         'podman ps -a --filter "name=agent-" --format "{{.Names}}"'
       );
       const containerNames = stdout.trim().split('\n').filter(Boolean);

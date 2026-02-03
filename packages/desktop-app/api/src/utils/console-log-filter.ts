@@ -11,6 +11,8 @@
  *   - debug: All logs
  */
 
+import './windows-hide-child-process';
+
 type LogLevel = 'error' | 'warn' | 'info' | 'debug';
 
 const LOG_LEVEL_PRIORITY: Record<LogLevel, number> = {

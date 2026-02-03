@@ -502,13 +502,6 @@ async function syncUserScriptRegistrations(scripts) {
     return;
   }
   await configureUserScriptsWorld();
-  if (
-    state.userScriptsEnabled === false &&
-    typeof state.userScriptsLastError === 'string' &&
-    state.userScriptsLastError.toLowerCase().includes('user scripts')
-  ) {
-    return;
-  }
   const enabledScripts = scripts.filter(script => script?.enabled !== false);
   const registrations = enabledScripts
     .map(buildUserScriptRegistration)
@@ -1523,16 +1516,29 @@ async function handleCaptureScreenshot(message) {
 }
 
 async function handleStatus() {
-  if (supportsUserScripts()) {
-    await ensureScriptsLoaded();
-    await syncUserScriptRegistrations(state.userScripts);
-  }
   const probe = await probeUserScriptsSupport();
   if (probe) {
     state.userScriptsSupported = probe.supported;
-    if (!probe.supported && probe.error) {
-      state.userScriptsLastError = probe.error;
+    if (!probe.supported) {
+      if (probe.error) {
+        state.userScriptsLastError = probe.error;
+      }
+      state.userScriptsEnabled = false;
+      state.userScriptsConfigured = false;
+      state.userScriptsRegistered = 0;
+    } else if (
+      typeof state.userScriptsLastError === 'string' &&
+      state.userScriptsLastError.toLowerCase().includes('user scripts')
+    ) {
+      state.userScriptsLastError = null;
+      if (state.userScriptsEnabled === false) {
+        state.userScriptsEnabled = true;
+      }
     }
+  }
+  if (supportsUserScripts()) {
+    await ensureScriptsLoaded();
+    await syncUserScriptRegistrations(state.userScripts);
   }
   return {
     ok: true,
