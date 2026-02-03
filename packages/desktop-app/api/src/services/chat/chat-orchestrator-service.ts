@@ -3271,6 +3271,9 @@ export class ChatOrchestratorService {
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
       const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
       const hasSafeHandoff = finalizedWithoutTodos || clarificationRequested;
+      const stopContext = hasUnresolvedTodos
+        ? { hasUnresolvedTodos: true, unresolvedMessage: unresolvedMessage ?? undefined }
+        : {};
       const guardTriggeredAt = sessionId ? (finalizationGuardTriggered.get(sessionId) ?? 0) : 0;
       const isGuardTermination =
         signal === 'SIGTERM' &&
@@ -3368,6 +3371,7 @@ export class ChatOrchestratorService {
               reason: 'Failed to restart for finalization',
               sessionId,
               agentId,
+              ...stopContext,
             });
             clearFinalizedFlag(sessionId);
             doUnregister();
@@ -3377,6 +3381,12 @@ export class ChatOrchestratorService {
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'
           : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
+        if (hasUnresolvedTodos) {
+          console.warn(
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} exiting with unresolved todos; keeping UI active`,
+            { unresolvedMessage: unresolvedMessage ?? null }
+          );
+        }
         console.warn(`⚠️ [ChatOrchestratorService] Session ${sessionId} ${reason}`);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
@@ -3385,6 +3395,7 @@ export class ChatOrchestratorService {
           reason,
           sessionId,
           agentId,
+          ...stopContext,
         });
         if (hasUnresolvedTodos) {
           clearFinalizedFlag(sessionId);
@@ -3401,6 +3412,7 @@ export class ChatOrchestratorService {
           success: true,
           sessionId,
           agentId,
+          ...stopContext,
         });
         doUnregister();
       } else if (code !== 0 || signal) {
@@ -3415,6 +3427,7 @@ export class ChatOrchestratorService {
             success: true,
             sessionId,
             agentId,
+            ...stopContext,
           });
           doUnregister();
         } else {
@@ -3432,6 +3445,7 @@ export class ChatOrchestratorService {
             sessionId,
             agentId,
             reason: signal ? `Terminated by signal: ${signal}` : `Exited with code: ${code}`,
+            ...stopContext,
           });
           doUnregister();
           clearFinalizedFlag(sessionId);

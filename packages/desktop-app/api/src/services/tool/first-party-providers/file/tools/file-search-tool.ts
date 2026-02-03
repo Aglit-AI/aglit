@@ -28,6 +28,8 @@ interface FileSearchArgs {
 const MAX_RESULTS_DEFAULT = 50;
 const MAX_RESULTS_CAP = 200;
 const CONTEXT_LINES_DEFAULT = 2;
+const SEARCH_TIMEOUT_SECONDS = 30;
+const SEARCH_TIMEOUT_EXIT_CODE = 124;
 
 export class FileSearchTool {
   private readonly typeTool = new TypeTool();
@@ -224,6 +226,10 @@ export class FileSearchTool {
     const { cleanedOutput, exitCode } = this.extractCommandOutput(typeResult, statusMarker);
 
     if (exitCode !== null && exitCode > 1) {
+      const timeoutHint =
+        exitCode === SEARCH_TIMEOUT_EXIT_CODE
+          ? 'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
+          : undefined;
       return this.buildErrorResult(
         cleanedOutput || `ripgrep exited with status ${exitCode}`,
         sessionId,
@@ -233,6 +239,7 @@ export class FileSearchTool {
           pattern: args.pattern,
           searchPath,
           exitCode,
+          ...(timeoutHint ? { hint: timeoutHint } : {}),
         }
       );
     }
@@ -255,6 +262,12 @@ export class FileSearchTool {
       if (truncated) {
         summaryParts.push(`showing first ${trimmedLines.length} of ${lines.length} results`);
       }
+    }
+
+    if (exitCode === SEARCH_TIMEOUT_EXIT_CODE) {
+      summaryParts.push(
+        'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
+      );
     }
 
     const summary = summaryParts.filter(Boolean).join(' ');
@@ -335,6 +348,10 @@ export class FileSearchTool {
     const { cleanedOutput, exitCode } = this.extractCommandOutput(typeResult, statusMarker);
 
     if (exitCode !== null && exitCode > 1) {
+      const timeoutHint =
+        exitCode === SEARCH_TIMEOUT_EXIT_CODE
+          ? 'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
+          : undefined;
       return this.buildErrorResult(
         cleanedOutput || `ripgrep exited with status ${exitCode}`,
         sessionId,
@@ -344,6 +361,7 @@ export class FileSearchTool {
           file_pattern: args.file_pattern,
           searchPath,
           exitCode,
+          ...(timeoutHint ? { hint: timeoutHint } : {}),
         }
       );
     }
@@ -358,6 +376,9 @@ export class FileSearchTool {
       `Found ${fileCount} file${fileCount !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
       args.path ? `in ${searchPath}` : `in working directory`,
       exitCode && exitCode > 0 ? `(exit ${exitCode})` : '',
+      exitCode === SEARCH_TIMEOUT_EXIT_CODE
+        ? 'Search timed out after 30s. Check the terminal output for partial results and consider narrowing the path.'
+        : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -404,20 +425,34 @@ export class FileSearchTool {
     const statusMarker = '__AGLIT_RG_STATUS__';
 
     if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
-      const caseSensitiveFlag = args.case_sensitive ? '-CaseSensitive' : '';
       const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
-      const contextFlag =
-        contextLines > 0 ? `-Context ${contextLines},${contextLines}` : '';
       const patternArg = this.escapeArg(args.pattern!, 'powershell');
       const pathArg = this.escapeArg(searchPath, 'powershell');
+      const forceFlag = args.hidden ? '-Force' : '';
       const script = [
         `$ErrorActionPreference = 'Stop'`,
-        `$all = @(Get-ChildItem -Path ${pathArg} -Recurse -File -Force -ErrorAction SilentlyContinue |`,
-        `  Select-String -Pattern ${patternArg} ${caseSensitiveFlag} ${contextFlag})`,
-        `$output = $all | Select-Object -First ${maxResults}`,
-        `$output | ForEach-Object { $_.ToString() }`,
-        `$rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
-        `Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+        `$job = Start-Job -ScriptBlock {`,
+        `  param($path,$pattern,[bool]$caseSensitive,[int]$contextLines,[int]$maxResults,[bool]$force,$statusMarker)`,
+        `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
+        `  if ($force) { $gciArgs.Force = $true }`,
+        `  $selectArgs = @{ Pattern = $pattern }`,
+        `  if ($caseSensitive) { $selectArgs.CaseSensitive = $true }`,
+        `  if ($contextLines -gt 0) { $selectArgs.Context = @($contextLines, $contextLines) }`,
+        `  $all = @(Get-ChildItem @gciArgs | Select-String @selectArgs)`,
+        `  $output = $all | Select-Object -First $maxResults`,
+        `  $output | ForEach-Object { $_.ToString() }`,
+        `  $rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
+        `  Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+        `} -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${contextLines}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
+        `$completed = Wait-Job -Job $job -Timeout ${SEARCH_TIMEOUT_SECONDS}`,
+        `if (-not $completed) {`,
+        `  Stop-Job -Job $job -Force | Out-Null`,
+        `  Remove-Job -Job $job -Force | Out-Null`,
+        `  Write-Output \"\`n${statusMarker}=${SEARCH_TIMEOUT_EXIT_CODE}\`n\"`,
+        `} else {`,
+        `  Receive-Job -Job $job | ForEach-Object { $_ }`,
+        `  Remove-Job -Job $job -Force | Out-Null`,
+        `}`,
       ].join('; ');
 
       return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };
@@ -470,15 +505,30 @@ export class FileSearchTool {
     if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
       const patternArg = this.escapeArg(args.file_pattern!, 'powershell');
       const pathArg = this.escapeArg(searchPath, 'powershell');
-      const likeOperator = args.case_sensitive ? '-clike' : '-like';
+      const forceFlag = args.hidden ? '-Force' : '';
       const script = [
         `$ErrorActionPreference = 'Stop'`,
-        `$all = @(Get-ChildItem -Path ${pathArg} -Recurse -File -Force -ErrorAction SilentlyContinue |`,
-        `  Where-Object { $_.Name ${likeOperator} ${patternArg} } |`,
-        `  Select-Object -First ${maxResults} -ExpandProperty FullName)`,
-        `$all | ForEach-Object { $_ }`,
-        `$rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
-        `Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+        `$job = Start-Job -ScriptBlock {`,
+        `  param($path,$pattern,[bool]$caseSensitive,[int]$maxResults,[bool]$force,$statusMarker)`,
+        `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
+        `  if ($force) { $gciArgs.Force = $true }`,
+        `  if (-not $caseSensitive) { $gciArgs.Filter = $pattern }`,
+        `  $base = Get-ChildItem @gciArgs`,
+        `  if ($caseSensitive) { $base = $base | Where-Object { $_.Name -clike $pattern } }`,
+        `  $all = @($base | Select-Object -First $maxResults -ExpandProperty FullName)`,
+        `  $all | ForEach-Object { $_ }`,
+        `  $rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
+        `  Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
+        `} -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
+        `$completed = Wait-Job -Job $job -Timeout ${SEARCH_TIMEOUT_SECONDS}`,
+        `if (-not $completed) {`,
+        `  Stop-Job -Job $job -Force | Out-Null`,
+        `  Remove-Job -Job $job -Force | Out-Null`,
+        `  Write-Output \"\`n${statusMarker}=${SEARCH_TIMEOUT_EXIT_CODE}\`n\"`,
+        `} else {`,
+        `  Receive-Job -Job $job | ForEach-Object { $_ }`,
+        `  Remove-Job -Job $job -Force | Out-Null`,
+        `}`,
       ].join('; ');
 
       return { command: this.wrapPowerShell(script, shellFlavor), statusMarker };

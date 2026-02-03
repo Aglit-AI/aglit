@@ -3405,6 +3405,8 @@ export class AgentManagementService {
         await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
           toolExecutionId,
           timestamp: toolStartIso,
+          hiddenFromConversation: hideToolExecutionFromConversation,
+          displayName: tool.displayName,
         });
       }
 
@@ -4651,6 +4653,8 @@ export class AgentManagementService {
     options: {
       toolExecutionId: string;
       timestamp: string;
+      hiddenFromConversation?: boolean;
+      displayName?: string;
     }
   ): Promise<void> {
     try {
@@ -4676,6 +4680,11 @@ export class AgentManagementService {
         agentId: agentId,
         mode: 'one-shot',
         isExecuting: true,
+        ...(options.displayName
+          ? {
+              displayName: options.displayName,
+            }
+          : {}),
         toolUseFileName: toolFileName,
         toolUseFilePath: toolFilePath,
       };
@@ -4694,6 +4703,37 @@ export class AgentManagementService {
       await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
       this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
+
+      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+      const hiddenFlags = this.buildHiddenConversationFlags(
+        options.hiddenFromConversation === true
+      );
+      const toolLogEntry = {
+        role: 'tool',
+        tool_name: toolName,
+        tool_use_id: options.toolExecutionId,
+        content: 'PENDING_EXECUTION',
+        arguments: args,
+        is_error: false,
+        timestamp: options.timestamp,
+        metadata: {
+          ...metadata,
+          ...hiddenFlags,
+        },
+        ...hiddenFlags,
+      };
+      const wasUpdated = updateConversationLogEntry(
+        conversationLogPath,
+        options.toolExecutionId,
+        toolLogEntry
+      );
+      if (!wasUpdated) {
+        await fs.promises.appendFile(
+          conversationLogPath,
+          JSON.stringify(toolLogEntry) + '\n',
+          'utf-8'
+        );
+      }
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool start:', error);
     }

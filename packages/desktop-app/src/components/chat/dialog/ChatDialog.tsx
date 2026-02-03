@@ -547,6 +547,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [autoApproveTools, setAutoApproveTools] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const lastAutoApproveAuthAtRef = useRef(0);
+  const autoApproveSyncRef = useRef<{ sessionId: string; value: boolean } | null>(null);
   // Track voice mode override to avoid UI flicker when toggling
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
@@ -1078,6 +1079,43 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setShareUserActionsWithAgent(true);
     prevSessionIdRef.current = activeSessionId;
   }, [autoApproveTools, currentSession?.id, currentSession?.sessionContext?.autoApproveTools]);
+
+  useEffect(() => {
+    const activeSessionId = currentSession?.id ?? null;
+    const override = autoApproveOverrideRef.current;
+    if (!activeSessionId || !override || !agentId) {
+      return;
+    }
+    if (currentSession?.sessionContext?.autoApproveTools === override.value) {
+      return;
+    }
+    const lastSync = autoApproveSyncRef.current;
+    if (lastSync && lastSync.sessionId === activeSessionId && lastSync.value === override.value) {
+      return;
+    }
+    autoApproveSyncRef.current = { sessionId: activeSessionId, value: override.value };
+    updateLocalSessionContext(activeSessionId, { autoApproveTools: override.value });
+    void executeTool({
+      toolName: 'p1_chat',
+      args: {
+        action: 'set_agent_mode',
+        sessionId: activeSessionId,
+        agentId,
+        autoApproveTools: override.value,
+      },
+      agentId,
+      x_aglit_ai_tool_reason: 'UI: Sync autopilot after session init',
+    }).then(result => {
+      if (!result.success) {
+        console.warn('[ChatDialog] Failed to sync autopilot after session init:', result.error);
+      }
+    });
+  }, [
+    agentId,
+    currentSession?.id,
+    currentSession?.sessionContext?.autoApproveTools,
+    updateLocalSessionContext,
+  ]);
   const docsServerPort = useMemo(() => {
     if (typeof window !== 'undefined') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;

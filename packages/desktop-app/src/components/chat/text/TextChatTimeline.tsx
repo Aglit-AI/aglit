@@ -46,6 +46,37 @@ const isClickToolIdentifier = (normalizedToolId: string): boolean => {
   );
 };
 
+const resolveSystemAction = (
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): string => {
+  const directAction = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+  if (directAction) {
+    return directAction;
+  }
+  const metaAction =
+    typeof metadata?.action === 'string' ? metadata.action.trim().toLowerCase() : '';
+  if (metaAction) {
+    return metaAction;
+  }
+  const hasFinalMessage =
+    typeof args?.finalMessage === 'string' && args.finalMessage.trim().length > 0;
+  return hasFinalMessage ? 'respond_to_user' : '';
+};
+
+const isFinalizationSystemTool = (
+  toolId: string,
+  args?: Record<string, unknown> | null,
+  metadata?: Record<string, unknown> | null
+): boolean => {
+  const normalized = normalizeToolIdentifier(toolId);
+  if (normalized !== 'p1_system') {
+    return false;
+  }
+  const action = resolveSystemAction(args, metadata);
+  return action === 'respond_to_user' || action === 'request_clarification';
+};
+
 // ==================== Message Sanitization Helpers ====================
 
 /**
@@ -718,7 +749,26 @@ export function buildTimelineItems(
       return latest;
     }, null) ?? null;
   const lastAssistantTimestamp = lastAssistantEntry?.timestamp.getTime() ?? null;
-  const pendingTools = filteredTools.filter(tool => {
+  const actionableTools = filteredTools.filter(tool => {
+    const metadata =
+      tool.metadata && typeof tool.metadata === 'object'
+        ? (tool.metadata as Record<string, unknown>)
+        : null;
+    const toolId =
+      (typeof tool.toolId === 'string' && tool.toolId.trim().length > 0
+        ? tool.toolId
+        : typeof tool.toolName === 'string'
+          ? tool.toolName
+          : typeof metadata?.resolvedToolId === 'string'
+            ? (metadata.resolvedToolId as string)
+            : '') ?? '';
+    return !isFinalizationSystemTool(
+      toolId,
+      (tool.arguments as Record<string, unknown> | undefined) ?? null,
+      metadata
+    );
+  });
+  const pendingTools = actionableTools.filter(tool => {
     const status = tool.toolExecutionContext?.status;
     return status === 'pending' || status === 'executing' || tool.approvalStatus === 'pending';
   });
@@ -728,12 +778,12 @@ export function buildTimelineItems(
       : pendingTools;
   const toolsAfterLastAssistant =
     lastAssistantTimestamp !== null
-      ? filteredTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
-      : filteredTools;
+      ? actionableTools.filter(tool => resolveToolTimestamp(tool) > lastAssistantTimestamp)
+      : actionableTools;
   const toolsAfterLastUser =
     lastUserTimestamp !== null
-      ? filteredTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
-      : filteredTools;
+      ? actionableTools.filter(tool => resolveToolTimestamp(tool) > lastUserTimestamp)
+      : actionableTools;
   const lastAssistantMessage = lastAssistantEntry?.data as
     | SessionConversation['messages'][number]
     | undefined;
@@ -1427,8 +1477,25 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return collapseAssistantTimelineItems(items, session.toolExecutions ?? []);
   }, [items, session.toolExecutions]);
   const autoApproveTools = session.sessionContext?.autoApproveTools === true;
+  const isFinalizationApproval = useMemo(() => {
+    if (!pendingToolApproval?.tool) {
+      return false;
+    }
+    const toolId =
+      (typeof pendingToolApproval.tool.resolvedId === 'string' &&
+      pendingToolApproval.tool.resolvedId.trim().length > 0
+        ? pendingToolApproval.tool.resolvedId
+        : pendingToolApproval.tool.name) ?? '';
+    const args =
+      pendingToolApproval.tool.arguments && typeof pendingToolApproval.tool.arguments === 'object'
+        ? (pendingToolApproval.tool.arguments as Record<string, unknown>)
+        : null;
+    return isFinalizationSystemTool(toolId, args, null);
+  }, [pendingToolApproval]);
   const shouldShowPendingApprovalBanner =
-    Boolean(pendingToolApproval) && (!autoApproveTools || pendingToolApproval?.type === 'manual');
+    Boolean(pendingToolApproval) &&
+    !isFinalizationApproval &&
+    (!autoApproveTools || pendingToolApproval?.type === 'manual');
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
   const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);

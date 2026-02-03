@@ -60,6 +60,7 @@ import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
+import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
 import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
@@ -5523,6 +5524,13 @@ class VoiceWebSocketService {
               text: displayText, // Show what the user said, not a generic phrase
               timestamp: Date.now(),
             });
+            if (chatSessionId) {
+              emitEventToSession(chatSessionId, {
+                type: 'queued_message',
+                text: displayText,
+                timestamp: Date.now(),
+              });
+            }
 
             this.sendJson(session.ws, {
               type: 'warning',

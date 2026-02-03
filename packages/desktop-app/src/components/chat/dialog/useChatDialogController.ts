@@ -5093,6 +5093,25 @@ export function useChatDialogController({
           return;
         }
 
+        const hasUnresolvedTodos =
+          (event as { hasUnresolvedTodos?: boolean })?.hasUnresolvedTodos === true;
+        if (hasUnresolvedTodos) {
+          sessionEndedRef.current = false;
+          awaitingUserMessageRef.current[trackedSessionId] = true;
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '⏸️ [ChatDialogController] session_stop with unresolved todos; keeping session active',
+              {
+                sessionId: trackedSessionId,
+                unresolvedMessage: (event as any)?.unresolvedMessage ?? null,
+              },
+            ]);
+          }
+          setLoading(false);
+          void refreshQueuedMessages();
+          return;
+        }
+
         // Check if auto-continue is needed (session ended without finalization)
         const autoContinue = (event as any)?.autoContinue === true;
 

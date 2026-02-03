@@ -188,7 +188,8 @@ function createAvatarWindow(
     },
   });
 
-  avatarWindow.setAlwaysOnTop(true, 'floating');
+  const alwaysOnTopLevel = process.platform === 'win32' ? 'screen-saver' : 'floating';
+  avatarWindow.setAlwaysOnTop(true, alwaysOnTopLevel);
 
   // Forward console messages from overlay to main process logs
   avatarWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
@@ -228,7 +229,7 @@ function createAvatarWindow(
       const dock = windowState.streamDockWindow;
       console.log('[SessionOverlay] Raising stream dock to top');
       dock.setAlwaysOnTop(false);
-      dock.setAlwaysOnTop(true, 'floating');
+      dock.setAlwaysOnTop(true, alwaysOnTopLevel);
     } else if (windowState?.streamDockPayload?.streams?.length) {
       console.log('[SessionOverlay] No stream dock found - recreating');
       showStreamDock(
@@ -242,11 +243,11 @@ function createAvatarWindow(
     if (windowState?.dialogPanelWindow && !windowState.dialogPanelWindow.isDestroyed()) {
       const dialog = windowState.dialogPanelWindow;
       dialog.setAlwaysOnTop(false);
-      dialog.setAlwaysOnTop(true, 'floating');
+      dialog.setAlwaysOnTop(true, alwaysOnTopLevel);
     }
     if (!avatarWindow.isDestroyed()) {
       avatarWindow.setAlwaysOnTop(false);
-      avatarWindow.setAlwaysOnTop(true, 'floating');
+      avatarWindow.setAlwaysOnTop(true, alwaysOnTopLevel);
     }
   });
 
