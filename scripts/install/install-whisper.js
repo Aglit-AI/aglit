@@ -125,6 +125,28 @@ class WhisperInstaller {
     console.warn(`${this.logPrefix} ${message}`);
   }
 
+  ensureCtranslate2RocmShim() {
+    if (!this.isWindows) {
+      return;
+    }
+    try {
+      const rocmBins = [
+        path.join(VENV_DIR, 'Lib', 'site-packages', '_rocm_sdk_core', 'bin'),
+        path.join(VENV_DIR, 'Lib', 'site-packages', '_rocm_sdk_libraries_custom', 'bin'),
+      ];
+      for (const rocmBin of rocmBins) {
+        fs.mkdirSync(rocmBin, { recursive: true });
+      }
+      this.log('✅ Ensured ctranslate2 ROCm shim directories exist');
+    } catch (error) {
+      this.warn(
+        `⚠️ Failed to create ctranslate2 ROCm shim directory: ${
+          error instanceof Error ? error.message : error
+        }`
+      );
+    }
+  }
+
   runCommand(command, options = {}) {
     const { allowFail = false, quiet = false, maxBuffer = 1024 * 1024 * 50, timeout = 300000 } = options;
 
@@ -261,6 +283,7 @@ class WhisperInstaller {
     }
 
     this.log('✅ Faster-Whisper installed successfully');
+    this.ensureCtranslate2RocmShim();
 
     // Install audio preprocessing dependencies (scipy, noisereduce, librosa)
     // These improve STT quality with high-pass filtering and spectral denoising
@@ -283,6 +306,7 @@ class WhisperInstaller {
       return;
     }
 
+    this.ensureCtranslate2RocmShim();
     this.log(`📦 Pre-downloading Faster-Whisper model: ${this.options.model}...`);
     this.log('    This will download the model and may take a few minutes...');
 
@@ -352,6 +376,7 @@ except Exception as e:
 
   async verifyInstallation() {
     this.log('🔍 Verifying Faster-Whisper installation...');
+    this.ensureCtranslate2RocmShim();
 
     const result = await this.runCommand(
       `"${this.venvPython}" -c "from faster_whisper import WhisperModel; import faster_whisper; print('Faster-Whisper version:', faster_whisper.__version__)"`,

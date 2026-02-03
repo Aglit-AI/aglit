@@ -1295,6 +1295,7 @@ export class GeminiAdapter implements ProviderAdapter {
             USERPROFILE: sessionHomeDir,
             HOMEDRIVE: sessionHomeDir.substring(0, 2), // e.g., "C:"
             HOMEPATH: sessionHomeDir.substring(2), // e.g., "\Users\..."
+            GEMINI_CLI_HOME: sessionHomeDir,
           }
         : {}),
     };

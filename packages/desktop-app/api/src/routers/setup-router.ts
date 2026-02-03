@@ -987,6 +987,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
     try {
       const activeTerminalService = getTerminalServiceOrRespond(res);
       if (!activeTerminalService) {
+        console.warn('[Setup] Provider login requested but terminal service unavailable');
         return;
       }
 
@@ -1000,6 +1001,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         (req.body.mode === 'login' || req.body.mode === 'relogin')
           ? (req.body.mode as 'login' | 'relogin')
           : null;
+      console.info('[Setup] Provider login requested', {
+        providerId,
+        requestedMode,
+      });
 
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const nodeBinaryDir = path.dirname(nodeExecutable);
@@ -1189,6 +1194,13 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,
+      });
+      console.info('[Setup] Provider login terminal started', {
+        providerId,
+        requestedMode,
+        sessionId,
+        windowId,
+        streamId,
       });
 
       // Write the command to the terminal after a brief delay

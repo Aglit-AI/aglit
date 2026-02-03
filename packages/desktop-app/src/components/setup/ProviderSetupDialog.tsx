@@ -353,7 +353,13 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
         <button
           type="button"
-          onClick={() => void launchAuth(providerSelection, providerAuthAction.mode)}
+          onClick={() => {
+            console.info('[ProviderSetupDialog] Auth action clicked', {
+              provider: providerSelection,
+              mode: providerAuthAction.mode,
+            });
+            void launchAuth(providerSelection, providerAuthAction.mode);
+          }}
           className="rounded-md border border-slate-700/70 px-3 py-1.5 text-[11px] font-semibold text-slate-200 transition hover:bg-slate-800/70"
         >
           {providerAuthAction.label}
@@ -380,8 +386,12 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     </div>
   ) : null;
 
-  const providerRightPanel =
-    providerSelection && showProviderCli ? providerTerminalElement : providerAuthPanel;
+  const providerRightPanel = providerSelection ? (
+    <div className="relative h-full w-full">
+      <div className={showProviderCli ? 'hidden' : 'h-full'}>{providerAuthPanel}</div>
+      <div className={showProviderCli ? 'h-full' : 'hidden'}>{providerTerminalElement}</div>
+    </div>
+  ) : null;
 
   const handleClose = () => {
     setProviderStepError(null);
@@ -855,8 +865,12 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     </div>
   ) : null;
 
-  const visionRightPanel =
-    visionProviderSelection && showVisionCli ? visionProviderTerminalElement : visionAuthPanel;
+  const visionRightPanel = visionProviderSelection ? (
+    <div className="relative h-full w-full">
+      <div className={showVisionCli ? 'hidden' : 'h-full'}>{visionAuthPanel}</div>
+      <div className={showVisionCli ? 'h-full' : 'hidden'}>{visionProviderTerminalElement}</div>
+    </div>
+  ) : null;
 
   return (
     <div>

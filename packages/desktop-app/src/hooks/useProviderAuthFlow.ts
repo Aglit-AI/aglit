@@ -279,6 +279,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const launch = useCallback(
     async (provider: Provider, mode: ProviderAuthMode) => {
       clearTimeouts();
+      console.info('[ProviderAuth] Launch requested', { provider, mode });
       authSequenceSentRef.current = false;
       authCallbackFiredRef.current = false;
       reloginAwaitingLogoutRef.current = mode === 'relogin';
@@ -332,11 +333,23 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
         const data = response?.data;
         if (!response?.success || !data) {
+          console.warn('[ProviderAuth] Login terminal launch failed', {
+            provider,
+            mode,
+            error: response?.error ?? 'Missing response data',
+          });
           throw new Error(
             response?.error || `Unable to launch the ${provider} login. Try again in a moment.`
           );
         }
 
+        console.info('[ProviderAuth] Login terminal launched', {
+          provider,
+          mode,
+          windowId: data.windowId ?? null,
+          sessionId: data.sessionId ?? null,
+          streamId: data.streamId ?? null,
+        });
         setAuthState(prev => ({
           ...prev,
           status: 'waiting',
