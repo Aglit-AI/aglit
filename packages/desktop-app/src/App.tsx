@@ -2300,6 +2300,39 @@ export default function App() {
     },
   ];
 
+  const chromeExtensionSetupTitle = chromeExtensionStatus?.extensionInstalled
+    ? 'Enable user scripts in Chrome'
+    : 'Install the Aglit Chrome Extension';
+
+  const chromeExtensionStatusNote = useMemo(() => {
+    if (!chromeExtensionStatus?.extensionInstalled) {
+      return null;
+    }
+    const lastError =
+      typeof chromeExtensionStatus?.userScriptsLastError === 'string'
+        ? chromeExtensionStatus.userScriptsLastError.trim()
+        : '';
+    if (chromeExtensionStatus.userScriptsSupported === false) {
+      return lastError
+        ? `Detected: user scripts are disabled in Chrome. ${lastError}`
+        : 'Detected: user scripts are disabled in Chrome.';
+    }
+    if (chromeExtensionStatus.userScriptsSupported === true) {
+      if (chromeExtensionStatus.userScriptsEnabled === false) {
+        return 'Detected: user scripts are supported, but not enabled yet.';
+      }
+      if (chromeExtensionStatus.userScriptsEnabled === true) {
+        return 'Detected: user scripts are enabled.';
+      }
+    }
+    return null;
+  }, [
+    chromeExtensionStatus?.extensionInstalled,
+    chromeExtensionStatus?.userScriptsSupported,
+    chromeExtensionStatus?.userScriptsEnabled,
+    chromeExtensionStatus?.userScriptsLastError,
+  ]);
+
   const preloadChromeExtensionImages = useCallback(() => {
     const imageSources = [
       ...chromeExtensionSetupSteps.map(step => step.image),
@@ -2669,11 +2702,13 @@ export default function App() {
           onCopyChromeExtensionsUrl={handleCopyChromeExtensionsUrl}
           onOpenDetails={handleOpenChromeExtensionDetails}
           onCopyDetails={handleCopyChromeExtensionDetailsUrl}
+          statusNote={chromeExtensionStatusNote}
         />
 
         <ChromeExtensionSetupDialog
           isOpen={showChromeExtensionSetupDialog}
           onClose={handleCloseChromeExtensionSetup}
+          title={chromeExtensionSetupTitle}
           steps={chromeExtensionSetupSteps}
           currentStepIndex={chromeExtensionSetupStep}
           onStepChange={setChromeExtensionSetupStep}
@@ -2683,6 +2718,7 @@ export default function App() {
           onCopyWebStore={handleCopyChromeWebStoreUrl}
           onOpenDetails={handleOpenChromeExtensionDetails}
           onCopyDetails={handleCopyChromeExtensionDetailsUrl}
+          statusNote={chromeExtensionStatusNote}
         />
 
         <ChromeExtensionReloadDialog

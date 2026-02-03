@@ -22,6 +22,7 @@ type EnterpriseExtensionSetupDialogProps = {
   onCopyChromeExtensionsUrl: () => void;
   onOpenDetails: () => void;
   onCopyDetails: () => void;
+  statusNote?: string | null;
 };
 
 export function EnterpriseExtensionSetupDialog({
@@ -35,6 +36,7 @@ export function EnterpriseExtensionSetupDialog({
   onCopyChromeExtensionsUrl,
   onOpenDetails,
   onCopyDetails,
+  statusNote,
 }: EnterpriseExtensionSetupDialogProps) {
   const currentStep = steps[currentStepIndex] ?? steps[0];
 
@@ -44,6 +46,11 @@ export function EnterpriseExtensionSetupDialog({
         <p className="text-sm text-blue-100/80 leading-relaxed">
           Use this flow to install the unpacked extension in managed environments.
         </p>
+        {statusNote ? (
+          <div className="rounded-lg border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs text-blue-100/80">
+            {statusNote}
+          </div>
+        ) : null}
 
         <div
           ref={pillsRef}

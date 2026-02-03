@@ -14,6 +14,7 @@ type ChromeExtensionStep = {
 type ChromeExtensionSetupDialogProps = {
   isOpen: boolean;
   onClose: () => void;
+  title: string;
   steps: ChromeExtensionStep[];
   currentStepIndex: number;
   onStepChange: (index: number) => void;
@@ -23,11 +24,13 @@ type ChromeExtensionSetupDialogProps = {
   onCopyWebStore: () => void;
   onOpenDetails: () => void;
   onCopyDetails: () => void;
+  statusNote?: string | null;
 };
 
 export function ChromeExtensionSetupDialog({
   isOpen,
   onClose,
+  title,
   steps,
   currentStepIndex,
   onStepChange,
@@ -37,21 +40,22 @@ export function ChromeExtensionSetupDialog({
   onCopyWebStore,
   onOpenDetails,
   onCopyDetails,
+  statusNote,
 }: ChromeExtensionSetupDialogProps) {
   const currentStep = steps[currentStepIndex] ?? steps[0];
 
   return (
-    <Dialog
-      isOpen={isOpen}
-      onClose={onClose}
-      title="Install the Aglit Chrome Extension"
-      maxWidth="lg"
-    >
+    <Dialog isOpen={isOpen} onClose={onClose} title={title} maxWidth="lg">
       <div className="space-y-4">
         <p className="text-sm text-blue-100/80 leading-relaxed">
           Install the official Chrome Web Store extension, then enable user scripts so Aglit can
           automate Chrome.
         </p>
+        {statusNote ? (
+          <div className="rounded-lg border border-blue-400/20 bg-blue-500/10 px-3 py-2 text-xs text-blue-100/80">
+            {statusNote}
+          </div>
+        ) : null}
 
         <div
           ref={pillsRef}

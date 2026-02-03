@@ -81,6 +81,30 @@ function supportsUserScripts() {
   return supported;
 }
 
+function probeUserScriptsSupport() {
+  return new Promise(resolve => {
+    if (!chrome?.userScripts || typeof chrome.userScripts.getScripts !== 'function') {
+      resolve({
+        supported: false,
+        error: 'User scripts API unavailable in this extension context.',
+      });
+      return;
+    }
+
+    chrome.userScripts.getScripts({}, scripts => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        resolve({
+          supported: false,
+          error: err.message || 'User scripts are unavailable in this extension context.',
+        });
+        return;
+      }
+      resolve({ supported: true, count: Array.isArray(scripts) ? scripts.length : 0 });
+    });
+  });
+}
+
 function markUserScriptsDisabled(message) {
   state.userScriptsEnabled = false;
   state.userScriptsRegistered = 0;
@@ -1502,6 +1526,13 @@ async function handleStatus() {
   if (supportsUserScripts()) {
     await ensureScriptsLoaded();
     await syncUserScriptRegistrations(state.userScripts);
+  }
+  const probe = await probeUserScriptsSupport();
+  if (probe) {
+    state.userScriptsSupported = probe.supported;
+    if (!probe.supported && probe.error) {
+      state.userScriptsLastError = probe.error;
+    }
   }
   return {
     ok: true,
