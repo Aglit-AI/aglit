@@ -16,6 +16,7 @@ import { formatFrontmostWindowSummary } from '../../../../core/window/window-rec
 import { getFrontmostAppsContext } from '../../../../agent/frontmost-window-context-service';
 import { buildWaitForMessageMacroContext } from '../../../../agent/system-macro-service';
 import { updateSessionPrewarmState } from '../../../../chat/chat-history-service';
+import { ChatHistoryService } from '../../../../chat/chat-history-service';
 import { readSuggestedPhrases } from '../../../../agent/agent-suggested-phrases-storage';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import type { FileStorageManager } from '../../../../core/file-storage-manager';
@@ -60,7 +61,8 @@ export class WaitForMessageTool extends BaseTool {
 
   constructor(
     @inject('SessionManager') private sessionManager: SessionManager,
-    @inject('SessionTodoService') private todoService: SessionTodoService
+    @inject('SessionTodoService') private todoService: SessionTodoService,
+    @inject('ChatHistoryService') private chatHistoryService: ChatHistoryService
   ) {
     super();
   }
@@ -115,12 +117,58 @@ export class WaitForMessageTool extends BaseTool {
     return this.executeSimpleWait(args, context, sessionId, agentId);
   }
 
+  private async hasUnansweredUserMessage(sessionId: string, agentId: string): Promise<boolean> {
+    if (!agentId) {
+      return false;
+    }
+    try {
+      const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+      if (!conversation?.messages || conversation.messages.length === 0) {
+        return false;
+      }
+      let lastUserTs: number | null = null;
+      let lastAssistantTs: number | null = null;
+      for (const message of conversation.messages) {
+        if ((message as { hidden?: boolean }).hidden === true) {
+          continue;
+        }
+        const ts = new Date(message.timestamp).getTime();
+        if (!Number.isFinite(ts)) {
+          continue;
+        }
+        if (message.role === 'user') {
+          lastUserTs = lastUserTs === null ? ts : Math.max(lastUserTs, ts);
+          continue;
+        }
+        if (message.role === 'assistant') {
+          const messageType =
+            (message as { messageType?: string }).messageType ??
+            (message.metadata as { messageType?: string } | undefined)?.messageType;
+          if (messageType === 'thought') {
+            continue;
+          }
+          lastAssistantTs = lastAssistantTs === null ? ts : Math.max(lastAssistantTs, ts);
+        }
+      }
+      return lastUserTs !== null && (lastAssistantTs === null || lastUserTs > lastAssistantTs);
+    } catch (error) {
+      console.warn('⚠️ [WaitForMessage] Failed to check pending user messages:', error);
+      return false;
+    }
+  }
+
   private async executeSimpleWait(
     args: Record<string, unknown>,
     context: ToolExecutionContext | undefined,
     sessionId: string,
     agentId: string
   ): Promise<CallToolResult> {
+    if (await this.hasUnansweredUserMessage(sessionId, agentId)) {
+      return this.createErrorResult(
+        'Cannot use wait_for_message while an unanswered user message is present. ' +
+          'Respond to the user or request clarification instead.'
+      );
+    }
     const greetingText =
       (typeof args.greetingText === 'string' && args.greetingText.trim()) ||
       (typeof (args as { introPhrase?: unknown }).introPhrase === 'string' &&

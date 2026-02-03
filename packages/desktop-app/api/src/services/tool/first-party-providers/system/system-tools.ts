@@ -317,7 +317,11 @@ export class SystemToolsProvider {
     // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
     this.waitTool = new WaitTool();
-    this.waitForMessageTool = new WaitForMessageTool(this.sessionManager, this.sessionTodoService);
+    this.waitForMessageTool = new WaitForMessageTool(
+      this.sessionManager,
+      this.sessionTodoService,
+      this.chatHistoryService
+    );
     this.viewLiveStreamsTool = new ViewLiveStreamsTool(this.streamStateRepository);
     this.emitLiveStreamTool = new EmitLiveStreamTool(this.liveStreamService);
     this.updateSystemTool = new UpdateSystemTool();
