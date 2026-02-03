@@ -1073,9 +1073,6 @@ export default function App() {
       return false;
     }
     if (!bundleVersion || !installedVersion) {
-      if (bundleVersion && status?.extensionInstalled) {
-        return true;
-      }
       return false;
     }
     if (compareVersionStrings(bundleVersion, installedVersion) <= 0) {
