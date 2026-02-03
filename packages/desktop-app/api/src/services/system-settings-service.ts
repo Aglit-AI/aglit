@@ -74,6 +74,11 @@ export interface SystemSettings {
    */
   showHiddenChats?: boolean;
   /**
+   * When enabled, show the enterprise Chrome extension setup dialog.
+   * Default: false
+   */
+  showEnterpriseExtensionSetup?: boolean;
+  /**
    * When enabled, biometric authentication (Touch ID) is required for tool approvals.
    * Default: true
    */
@@ -327,6 +332,15 @@ export class SystemSettingsService {
    */
   async isShowHiddenChatsEnabled(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('showHiddenChats');
+    return setting === true;
+  }
+
+  /**
+   * Check if enterprise extension setup dialog should be shown.
+   * Default: false
+   */
+  async isShowEnterpriseExtensionSetupEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('showEnterpriseExtensionSetup');
     return setting === true;
   }
 

@@ -3042,6 +3042,26 @@ export class SystemToolsProvider {
 
     try {
       pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
+      // If a tool approval is pending, clear it so the UI can return to idle state.
+      const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+      if (pendingApprovals.length > 0) {
+        const resolvedAt = new Date().toISOString();
+        for (const approval of pendingApprovals) {
+          this.toolApprovalService.consumePendingApproval(approval.id, {
+            status: 'rejected',
+            resolvedAt,
+            message: 'Session stopped',
+          });
+          const resolvedAction = toSessionPausedAction({
+            ...approval,
+            status: 'rejected',
+            resolvedAt,
+            message: 'Session stopped',
+          });
+          emitEventToSession(sessionId, { type: 'paused_action_resolved', data: resolvedAction });
+        }
+        setSessionPendingApproval(sessionId, false);
+      }
       try {
         const agentId = context?.agentId ?? 'root-agent';
         await stopRecordingForSessionFromRegistry(sessionId);

@@ -20,6 +20,7 @@ type ProviderSettings = ProviderModelSettings & {
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
   showHiddenChats?: boolean;
+  showEnterpriseExtensionSetup?: boolean;
   biometricToolApprovalEnabled?: boolean;
   speakReasoningEnabled?: boolean;
 };
@@ -163,6 +164,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const interactiveLearningDiarizationEnabled =
         response.settings.interactiveLearningDiarizationEnabled === true;
       const showHiddenChats = response.settings.showHiddenChats === true;
+      const showEnterpriseExtensionSetup = response.settings.showEnterpriseExtensionSetup === true;
       const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled !== false;
       const speakReasoningEnabled = response.settings.speakReasoningEnabled === true;
 
@@ -179,6 +181,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
         showHiddenChats,
+        showEnterpriseExtensionSetup,
         biometricToolApprovalEnabled,
         speakReasoningEnabled,
       };
@@ -198,6 +201,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
     showHiddenChats: false,
+    showEnterpriseExtensionSetup: false,
     biometricToolApprovalEnabled: true,
     speakReasoningEnabled: false,
   };

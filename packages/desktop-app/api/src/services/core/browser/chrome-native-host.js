@@ -25,27 +25,46 @@ function expandHomeDir(candidate) {
   return candidate;
 }
 
+function inferUserDataPathFromScript() {
+  const parts = path.normalize(__dirname).split(path.sep);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (parts[i] === 'Aglit AI' || parts[i] === 'Aglit AI (Dev)') {
+      return parts.slice(0, i + 1).join(path.sep);
+    }
+  }
+  return null;
+}
+
 function resolveUserDataPath() {
   const override = process.env.AGLIT_USER_DATA_PATH;
   if (override) {
     return expandHomeDir(override);
   }
 
+  const inferred = inferUserDataPathFromScript();
+  if (inferred) {
+    return inferred;
+  }
+
+  const isProd = process.env.NODE_ENV === 'production' || process.env.AGLIT_ENV === 'production';
+  const appName = isProd ? 'Aglit AI' : 'Aglit AI (Dev)';
+
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
   }
 
   if (process.platform === 'win32') {
     const base = process.env.APPDATA || process.env.LOCALAPPDATA || os.homedir();
-    return path.join(base, 'Aglit AI (Dev)');
+    return path.join(base, appName);
   }
 
-  return path.join(os.homedir(), '.config', 'Aglit AI (Dev)');
+  return path.join(os.homedir(), '.config', appName);
 }
 
 // Log file for debugging (Chrome captures stdout, so we log to a file)
 const logDir = path.join(resolveUserDataPath(), 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
+const sharedScriptsPath = path.join(resolveUserDataPath(), 'tools', 'user-scripts.json');
 let portFilePath = null;
 
 function log(message) {
@@ -66,6 +85,45 @@ function cleanupPortFile() {
       log(`Failed to remove port file: ${error.message}`);
     }
   }
+}
+
+function readSharedScripts() {
+  try {
+    if (!fs.existsSync(sharedScriptsPath)) {
+      return [];
+    }
+    const raw = fs.readFileSync(sharedScriptsPath, 'utf8');
+    const data = JSON.parse(raw);
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    log(`Failed to read shared scripts: ${error.message}`);
+    return [];
+  }
+}
+
+function writeSharedScripts(scripts) {
+  try {
+    fs.mkdirSync(path.dirname(sharedScriptsPath), { recursive: true });
+    fs.writeFileSync(sharedScriptsPath, JSON.stringify(scripts, null, 2));
+    return true;
+  } catch (error) {
+    log(`Failed to write shared scripts: ${error.message}`);
+    return false;
+  }
+}
+
+function upsertSharedScript(scripts, script) {
+  if (!script || !script.id) {
+    return scripts;
+  }
+  const next = Array.isArray(scripts) ? [...scripts] : [];
+  const index = next.findIndex(entry => entry?.id === script.id);
+  if (index >= 0) {
+    next[index] = { ...next[index], ...script };
+  } else {
+    next.push(script);
+  }
+  return next;
 }
 
 /**
@@ -245,6 +303,7 @@ const http = require('http');
 
 // Pending requests waiting for extension responses
 const pendingRequests = new Map();
+let lastExtensionMessageAt = Date.now();
 let requestIdCounter = 0;
 
 /**
@@ -300,6 +359,12 @@ function startHttpServer() {
               res.writeHead(504, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: false, error: 'Request timeout' }));
             }
+            const staleMs = Date.now() - lastExtensionMessageAt;
+            if (staleMs > 2 * 60 * 1000) {
+              log(`No extension responses for ${staleMs}ms; shutting down native host.`);
+              cleanupPortFile();
+              process.exit(0);
+            }
           }
         }, 30000);
       } catch (error) {
@@ -345,6 +410,7 @@ function handleExtensionResponse(response) {
     return;
   }
 
+  lastExtensionMessageAt = Date.now();
   const { res } = pendingRequests.get(requestId);
   pendingRequests.delete(requestId);
 
@@ -358,9 +424,48 @@ function handleExtensionResponse(response) {
  * Handle incoming messages from the Chrome extension via stdin
  */
 function handleExtensionMessage(message) {
+  lastExtensionMessageAt = Date.now();
   // Check if this is a response to a pending HTTP request
   if (message.requestId && pendingRequests.has(message.requestId)) {
     handleExtensionResponse(message);
+    return;
+  }
+
+  if (typeof message?.type === 'string' && message.type.startsWith('sharedScripts:')) {
+    const requestId = message.requestId;
+    const sendResponse = payload => sendMessage({ requestId, ...payload });
+
+    if (message.type === 'sharedScripts:list') {
+      const scripts = readSharedScripts();
+      sendResponse({ ok: true, scripts });
+      return;
+    }
+
+    if (message.type === 'sharedScripts:replace') {
+      const scripts = Array.isArray(message.scripts) ? message.scripts : [];
+      const ok = writeSharedScripts(scripts);
+      sendResponse({ ok });
+      return;
+    }
+
+    if (message.type === 'sharedScripts:add' || message.type === 'sharedScripts:update') {
+      const scripts = readSharedScripts();
+      const nextScripts = upsertSharedScript(scripts, message.script);
+      const ok = writeSharedScripts(nextScripts);
+      sendResponse({ ok });
+      return;
+    }
+
+    if (message.type === 'sharedScripts:delete') {
+      const scripts = readSharedScripts();
+      const scriptId = message.scriptId;
+      const nextScripts = scriptId ? scripts.filter(entry => entry?.id !== scriptId) : scripts;
+      const ok = writeSharedScripts(nextScripts);
+      sendResponse({ ok });
+      return;
+    }
+
+    sendResponse({ ok: false, error: 'Unknown sharedScripts action' });
     return;
   }
 
@@ -572,12 +677,28 @@ function handleMessage(message) {
       });
       break;
 
-    default:
+    case 'status':
       sendMessage({
-        ok: false,
-        error: 'Unknown message type',
-        auth: createMessageAuth('error'),
+        type: 'status',
+        requestId: message.requestId,
+        auth: createMessageAuth('status'),
       });
+      break;
+
+    default:
+      if (message.requestId && pendingRequests.has(message.requestId)) {
+        handleExtensionResponse({
+          ok: false,
+          error: `Unknown message type: ${message.type}`,
+          requestId: message.requestId,
+        });
+      } else {
+        sendMessage({
+          ok: false,
+          error: 'Unknown message type',
+          auth: createMessageAuth('error'),
+        });
+      }
       break;
   }
 }
@@ -597,6 +718,18 @@ process.stdin.pause();
 
 // Start reading messages from extension
 readMessage(handleExtensionMessage);
+
+process.stdin.on('end', () => {
+  log('stdin closed; exiting native host');
+  cleanupPortFile();
+  process.exit(0);
+});
+
+process.stdin.on('close', () => {
+  log('stdin closed (close event); exiting native host');
+  cleanupPortFile();
+  process.exit(0);
+});
 
 // Handle process termination
 process.on('SIGTERM', () => {

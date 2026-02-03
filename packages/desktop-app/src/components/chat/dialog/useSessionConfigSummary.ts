@@ -48,7 +48,11 @@ export function useSessionConfigSummary({
           ? normalizeProviderInput(sessionProviderSettings.chatProvider)
           : null;
       providerValue = providerDisplayLabel(normalizedProvider ?? null);
-      modelValue = sessionProviderSettings?.chatModel ?? 'Not recorded';
+      modelValue =
+        sessionProviderSettings?.chatModel ??
+        (normalizedProvider
+          ? (getDefaultModelForProvider(normalizedProvider) ?? 'Not recorded')
+          : 'Not recorded');
 
       normalizedVisionProvider =
         typeof sessionProviderSettings?.visionProvider === 'string'

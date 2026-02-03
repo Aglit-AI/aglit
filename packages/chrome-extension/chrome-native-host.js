@@ -15,7 +15,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-// Log file for debugging (Chrome captures stdout, so we log to a file)
 function expandHomeDir(candidate) {
   if (!candidate || typeof candidate !== 'string') {
     return candidate;
@@ -26,26 +25,47 @@ function expandHomeDir(candidate) {
   return candidate;
 }
 
+function inferUserDataPathFromScript() {
+  const parts = path.normalize(__dirname).split(path.sep);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    if (parts[i] === 'Aglit AI' || parts[i] === 'Aglit AI (Dev)') {
+      return parts.slice(0, i + 1).join(path.sep);
+    }
+  }
+  return null;
+}
+
 function resolveUserDataPath() {
-  if (process.env.AGLIT_USER_DATA_PATH) {
-    return expandHomeDir(process.env.AGLIT_USER_DATA_PATH);
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return expandHomeDir(override);
   }
 
+  const inferred = inferUserDataPathFromScript();
+  if (inferred) {
+    return inferred;
+  }
+
+  const isProd = process.env.NODE_ENV === 'production' || process.env.AGLIT_ENV === 'production';
+  const appName = isProd ? 'Aglit AI' : 'Aglit AI (Dev)';
+
   if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
   }
 
   if (process.platform === 'win32') {
     const base = process.env.APPDATA || process.env.LOCALAPPDATA || os.homedir();
-    return path.join(base, 'Aglit AI (Dev)');
+    return path.join(base, appName);
   }
 
-  return path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'Aglit AI (Dev)');
+  return path.join(os.homedir(), '.config', appName);
 }
 
+// Log file for debugging (Chrome captures stdout, so we log to a file)
 const logDir = path.join(resolveUserDataPath(), 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
 const sharedScriptsPath = path.join(resolveUserDataPath(), 'tools', 'user-scripts.json');
+let portFilePath = null;
 
 function log(message) {
   try {
@@ -54,6 +74,16 @@ function log(message) {
     fs.appendFileSync(logFile, `[${timestamp}] ${message}\n`);
   } catch (error) {
     // Ignore logging errors
+  }
+}
+
+function cleanupPortFile() {
+  if (portFilePath && fs.existsSync(portFilePath)) {
+    try {
+      fs.unlinkSync(portFilePath);
+    } catch (error) {
+      log(`Failed to remove port file: ${error.message}`);
+    }
   }
 }
 
@@ -187,14 +217,10 @@ function readMessage(callback) {
 // ─── Security ──────────────────────────────────────────────────────────────────
 
 const crypto = require('crypto');
-const os = require('os');
 
 // Shared secret stored in a secure location
 // In production, this should be generated during app installation and stored securely
-const SECRET_FILE = path.join(
-  process.env.HOME || os.homedir(),
-  'Library/Application Support/Aglit AI (Dev)/.extension-secret'
-);
+const SECRET_FILE = path.join(resolveUserDataPath(), '.extension-secret');
 
 let SHARED_SECRET = null;
 
@@ -277,6 +303,7 @@ const http = require('http');
 
 // Pending requests waiting for extension responses
 const pendingRequests = new Map();
+let lastExtensionMessageAt = Date.now();
 let requestIdCounter = 0;
 
 /**
@@ -292,6 +319,12 @@ function startHttpServer() {
     if (req.method === 'OPTIONS') {
       res.writeHead(200);
       res.end();
+      return;
+    }
+
+    if (req.method === 'GET' && req.url === '/health') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
 
@@ -326,6 +359,12 @@ function startHttpServer() {
               res.writeHead(504, { 'Content-Type': 'application/json' });
               res.end(JSON.stringify({ ok: false, error: 'Request timeout' }));
             }
+            const staleMs = Date.now() - lastExtensionMessageAt;
+            if (staleMs > 2 * 60 * 1000) {
+              log(`No extension responses for ${staleMs}ms; shutting down native host.`);
+              cleanupPortFile();
+              process.exit(0);
+            }
           }
         }, 30000);
       } catch (error) {
@@ -344,8 +383,8 @@ function startHttpServer() {
     server.listen(port, '127.0.0.1', () => {
       log(`HTTP server listening on http://127.0.0.1:${port}`);
       // Write port to file so desktop app can find it
-      const portFile = path.join(logDir, 'chrome-native-host.port');
-      fs.writeFileSync(portFile, port.toString());
+      portFilePath = path.join(logDir, 'chrome-native-host.port');
+      fs.writeFileSync(portFilePath, port.toString());
     });
   };
 
@@ -371,6 +410,7 @@ function handleExtensionResponse(response) {
     return;
   }
 
+  lastExtensionMessageAt = Date.now();
   const { res } = pendingRequests.get(requestId);
   pendingRequests.delete(requestId);
 
@@ -384,6 +424,7 @@ function handleExtensionResponse(response) {
  * Handle incoming messages from the Chrome extension via stdin
  */
 function handleExtensionMessage(message) {
+  lastExtensionMessageAt = Date.now();
   // Check if this is a response to a pending HTTP request
   if (message.requestId && pendingRequests.has(message.requestId)) {
     handleExtensionResponse(message);
@@ -418,9 +459,7 @@ function handleExtensionMessage(message) {
     if (message.type === 'sharedScripts:delete') {
       const scripts = readSharedScripts();
       const scriptId = message.scriptId;
-      const nextScripts = scriptId
-        ? scripts.filter(entry => entry?.id !== scriptId)
-        : scripts;
+      const nextScripts = scriptId ? scripts.filter(entry => entry?.id !== scriptId) : scripts;
       const ok = writeSharedScripts(nextScripts);
       sendResponse({ ok });
       return;
@@ -444,10 +483,11 @@ function handleMessage(message) {
 
   switch (message.type) {
     case 'ping':
+      // Forward ping request to extension
       sendMessage({
-        ok: true,
-        message: 'pong',
-        auth: createMessageAuth('pong'),
+        type: 'ping',
+        requestId: message.requestId,
+        auth: createMessageAuth('ping'),
       });
       break;
 
@@ -467,8 +507,104 @@ function handleMessage(message) {
       sendMessage({
         type: 'executeScript',
         code: message.code,
+        tabId: message.tabId,
         requestId: message.requestId,
         auth: createMessageAuth('executeScript'),
+      });
+      break;
+
+    case 'evalRuntime':
+      sendMessage({
+        type: 'evalRuntime',
+        expression: message.expression,
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('evalRuntime'),
+      });
+      break;
+
+    case 'getPageInfo':
+      sendMessage({
+        type: 'getPageInfo',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('getPageInfo'),
+      });
+      break;
+
+    case 'getNetworkLogs':
+      sendMessage({
+        type: 'getNetworkLogs',
+        requestId: message.requestId,
+        auth: createMessageAuth('getNetworkLogs'),
+      });
+      break;
+
+    case 'addScript':
+      sendMessage({
+        type: 'addScript',
+        name: message.name,
+        code: message.code,
+        matches: message.matches,
+        excludeMatches: message.excludeMatches,
+        runAt: message.runAt,
+        enabled: message.enabled,
+        observeDom: message.observeDom,
+        createdByAgentId: message.createdByAgentId,
+        createdBySessionId: message.createdBySessionId,
+        requestId: message.requestId,
+        auth: createMessageAuth('addScript'),
+      });
+      break;
+
+    case 'updateScript':
+      sendMessage({
+        type: 'updateScript',
+        scriptId: message.scriptId,
+        name: message.name,
+        code: message.code,
+        matches: message.matches,
+        excludeMatches: message.excludeMatches,
+        runAt: message.runAt,
+        enabled: message.enabled,
+        observeDom: message.observeDom,
+        requestId: message.requestId,
+        auth: createMessageAuth('updateScript'),
+      });
+      break;
+
+    case 'captureScreenshot':
+      sendMessage({
+        type: 'captureScreenshot',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('captureScreenshot'),
+      });
+      break;
+
+    case 'dispatchMouseClick':
+      sendMessage({
+        type: 'dispatchMouseClick',
+        tabId: message.tabId,
+        x: message.x,
+        y: message.y,
+        button: message.button,
+        clickCount: message.clickCount,
+        requestId: message.requestId,
+        auth: createMessageAuth('dispatchMouseClick'),
+      });
+      break;
+
+    case 'dispatchMouseWheel':
+      sendMessage({
+        type: 'dispatchMouseWheel',
+        tabId: message.tabId,
+        x: message.x,
+        y: message.y,
+        deltaX: message.deltaX,
+        deltaY: message.deltaY,
+        requestId: message.requestId,
+        auth: createMessageAuth('dispatchMouseWheel'),
       });
       break;
 
@@ -495,6 +631,52 @@ function handleMessage(message) {
       });
       break;
 
+    case 'listTabs':
+      sendMessage({
+        type: 'listTabs',
+        requestId: message.requestId,
+        auth: createMessageAuth('listTabs'),
+      });
+      break;
+
+    case 'openTab':
+      sendMessage({
+        type: 'openTab',
+        url: message.url,
+        requestId: message.requestId,
+        auth: createMessageAuth('openTab'),
+      });
+      break;
+
+    case 'navigateTab':
+      sendMessage({
+        type: 'navigateTab',
+        url: message.url,
+        tabId: message.tabId,
+        timeoutMs: message.timeoutMs,
+        requestId: message.requestId,
+        auth: createMessageAuth('navigateTab'),
+      });
+      break;
+
+    case 'closeTab':
+      sendMessage({
+        type: 'closeTab',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('closeTab'),
+      });
+      break;
+
+    case 'switchTab':
+      sendMessage({
+        type: 'switchTab',
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('switchTab'),
+      });
+      break;
+
     case 'status':
       sendMessage({
         type: 'status',
@@ -504,11 +686,19 @@ function handleMessage(message) {
       break;
 
     default:
-      sendMessage({
-        ok: false,
-        error: 'Unknown message type',
-        auth: createMessageAuth('error'),
-      });
+      if (message.requestId && pendingRequests.has(message.requestId)) {
+        handleExtensionResponse({
+          ok: false,
+          error: `Unknown message type: ${message.type}`,
+          requestId: message.requestId,
+        });
+      } else {
+        sendMessage({
+          ok: false,
+          error: 'Unknown message type',
+          auth: createMessageAuth('error'),
+        });
+      }
       break;
   }
 }
@@ -529,15 +719,33 @@ process.stdin.pause();
 // Start reading messages from extension
 readMessage(handleExtensionMessage);
 
+process.stdin.on('end', () => {
+  log('stdin closed; exiting native host');
+  cleanupPortFile();
+  process.exit(0);
+});
+
+process.stdin.on('close', () => {
+  log('stdin closed (close event); exiting native host');
+  cleanupPortFile();
+  process.exit(0);
+});
+
 // Handle process termination
 process.on('SIGTERM', () => {
   log('Received SIGTERM, exiting');
+  cleanupPortFile();
   process.exit(0);
 });
 
 process.on('SIGINT', () => {
   log('Received SIGINT, exiting');
+  cleanupPortFile();
   process.exit(0);
+});
+
+process.on('exit', () => {
+  cleanupPortFile();
 });
 
 log('Native messaging host ready');

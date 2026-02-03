@@ -88,6 +88,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setInteractiveLearningDiarizationEnabled,
     showHiddenChats,
     setShowHiddenChats,
+    showEnterpriseExtensionSetup,
+    setShowEnterpriseExtensionSetup,
     biometricToolApprovalEnabled,
     setBiometricToolApprovalEnabled,
     speakReasoningEnabled,
@@ -1542,6 +1544,37 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                           showHiddenChats ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-slate-500/10 flex items-center justify-center">
+                      <Eye size={16} className="text-slate-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">
+                        Enterprise Extension Setup
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        Show the enterprise Chrome extension setup stepper.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400">View Enterprise Extension Setup</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowEnterpriseExtensionSetup(!showEnterpriseExtensionSetup)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
+                        ${showEnterpriseExtensionSetup ? 'bg-slate-500' : 'bg-slate-600/50'}`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          showEnterpriseExtensionSetup ? 'translate-x-4' : 'translate-x-0.5'
                         }`}
                       />
                     </button>

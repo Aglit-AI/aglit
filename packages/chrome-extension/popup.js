@@ -184,7 +184,9 @@ function renderScripts() {
 
   const total = scriptItems.length;
   scriptsSubtitle.textContent =
-    total === 0 ? 'No scripts yet' : `${total} script${total === 1 ? '' : 's'}`;
+    total === 0
+      ? 'No scripts yet. Say "Hey Lucas, make this website capybara themed" (Requires the Aglit AI Desktop app and smart summons enabled)'
+      : `${total} script${total === 1 ? '' : 's'}`;
 
   const totalPages = Math.max(1, Math.ceil(total / SCRIPT_PAGE_SIZE));
   currentPage = Math.min(Math.max(currentPage, 1), totalPages);

@@ -696,6 +696,8 @@ paths:
                         type: boolean
                       showHiddenChats:
                         type: boolean
+                      showEnterpriseExtensionSetup:
+                        type: boolean
                       biometricToolApprovalEnabled:
                         type: boolean
                       speakReasoningEnabled:
@@ -752,6 +754,8 @@ paths:
                       interactiveLearningDiarizationEnabled:
                         type: boolean
                       showHiddenChats:
+                        type: boolean
+                      showEnterpriseExtensionSetup:
                         type: boolean
                       biometricToolApprovalEnabled:
                         type: boolean
@@ -5575,6 +5579,8 @@ components:
         interactiveLearningDiarizationEnabled:
           type: boolean
         showHiddenChats:
+          type: boolean
+        showEnterpriseExtensionSetup:
           type: boolean
         biometricToolApprovalEnabled:
           type: boolean

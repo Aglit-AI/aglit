@@ -77,6 +77,15 @@ function supportsUserScripts() {
   return state.userScriptsSupported === true;
 }
 
+function markUserScriptsDisabled(message) {
+  state.userScriptsEnabled = false;
+  state.userScriptsRegistered = 0;
+  state.userScriptsConfigured = false;
+  if (message) {
+    state.userScriptsLastError = message;
+  }
+}
+
 function shouldUseUserScripts() {
   return (
     supportsUserScripts() && state.userScriptsEnabled === true && state.userScriptsRegistered > 0
@@ -270,7 +279,15 @@ function configureUserScriptsWorld() {
       () => {
         const err = chrome.runtime.lastError;
         if (err) {
-          console.warn('[Aglit] Failed to configure user script world:', err.message);
+          const message = err.message || 'Failed to configure user script world';
+          console.warn('[Aglit] Failed to configure user script world:', message);
+          if (message.toLowerCase().includes('user scripts')) {
+            markUserScriptsDisabled(
+              'User scripts are disabled in Chrome. Enable "Allow user scripts" or Developer mode.'
+            );
+          } else {
+            state.userScriptsLastError = message;
+          }
         } else {
           state.userScriptsConfigured = true;
         }
@@ -307,6 +324,20 @@ function unregisterAllUserScripts() {
 function getRegisteredUserScriptCount() {
   return new Promise(resolve => {
     chrome.userScripts.getScripts({}, scripts => {
+      const err = chrome.runtime.lastError;
+      if (err) {
+        const message = err.message || 'Failed to read user scripts';
+        console.warn('[Aglit] Failed to read user scripts:', message);
+        if (message.toLowerCase().includes('user scripts')) {
+          markUserScriptsDisabled(
+            'User scripts are disabled in Chrome. Enable "Allow user scripts" or Developer mode.'
+          );
+        } else {
+          state.userScriptsLastError = message;
+        }
+        resolve(0);
+        return;
+      }
       resolve(Array.isArray(scripts) ? scripts.length : 0);
     });
   });
@@ -443,19 +474,28 @@ async function syncUserScriptRegistrations(scripts) {
     return;
   }
   await configureUserScriptsWorld();
+  if (
+    state.userScriptsEnabled === false &&
+    typeof state.userScriptsLastError === 'string' &&
+    state.userScriptsLastError.toLowerCase().includes('user scripts')
+  ) {
+    return;
+  }
   const enabledScripts = scripts.filter(script => script?.enabled !== false);
   const registrations = enabledScripts
     .map(buildUserScriptRegistration)
     .filter(entry => entry && entry.matches.length > 0 && entry.js?.[0]?.code);
   try {
-    state.userScriptsEnabled = true;
     await unregisterAllUserScripts();
     if (registrations.length > 0) {
+      state.userScriptsEnabled = true;
       await registerUserScriptsWithFallback(registrations);
     }
     const registeredCount = await getRegisteredUserScriptCount();
     state.userScriptsRegistered = registeredCount;
-    state.userScriptsLastError = null;
+    if (state.userScriptsEnabled !== false) {
+      state.userScriptsLastError = null;
+    }
     if (registrations.length > 0 && registeredCount === 0) {
       state.userScriptsEnabled = false;
       state.userScriptsLastError = 'User scripts did not register';
@@ -1873,6 +1913,8 @@ let nativeHostReconnectTimer = null;
 let nativeHostReconnectAttempts = 0;
 const NATIVE_HOST_RECONNECT_BASE_MS = 500;
 const NATIVE_HOST_RECONNECT_MAX_MS = 30000;
+let offscreenKeepalivePort = null;
+let offscreenSetupPromise = null;
 
 function scheduleNativeHostKeepalive() {
   try {
@@ -1882,6 +1924,34 @@ function scheduleNativeHostKeepalive() {
   } catch (error) {
     console.warn('[Aglit] Failed to schedule native host keepalive:', error.message);
   }
+}
+
+async function ensureOffscreenDocument() {
+  if (!chrome.offscreen?.createDocument) {
+    return;
+  }
+  if (offscreenSetupPromise) {
+    await offscreenSetupPromise;
+    return;
+  }
+  offscreenSetupPromise = (async () => {
+    try {
+      if (chrome.offscreen.hasDocument) {
+        const hasDoc = await chrome.offscreen.hasDocument();
+        if (hasDoc) {
+          return;
+        }
+      }
+      await chrome.offscreen.createDocument({
+        url: 'offscreen.html',
+        reasons: ['DOM_PARSER'],
+        justification: 'Keep native messaging connection alive for the desktop app.',
+      });
+    } catch (error) {
+      console.warn('[Aglit] Failed to create offscreen document:', error.message);
+    }
+  })();
+  await offscreenSetupPromise;
 }
 
 function scheduleNativeHostReconnect() {
@@ -1953,20 +2023,39 @@ function connectToNativeHost() {
   }
 }
 
-chrome.runtime.onInstalled.addListener(() => {
+function ensureNativeHostConnection() {
   scheduleNativeHostKeepalive();
   connectToNativeHost();
+  void ensureOffscreenDocument();
+}
+
+// Ensure the keepalive alarm + native host connection whenever the service worker boots.
+ensureNativeHostConnection();
+
+chrome.runtime.onInstalled.addListener(() => {
+  ensureNativeHostConnection();
 });
 
 chrome.runtime.onStartup.addListener(() => {
-  scheduleNativeHostKeepalive();
-  connectToNativeHost();
+  ensureNativeHostConnection();
 });
 
 chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm?.name === NATIVE_HOST_KEEPALIVE_ALARM) {
     connectToNativeHost();
   }
+});
+
+chrome.runtime.onConnect.addListener(port => {
+  if (port?.name !== 'aglit-offscreen-keepalive') {
+    return;
+  }
+  offscreenKeepalivePort = port;
+  port.onDisconnect.addListener(() => {
+    if (offscreenKeepalivePort === port) {
+      offscreenKeepalivePort = null;
+    }
+  });
 });
 
 async function handleNativeMessage(message) {
@@ -2026,6 +2115,9 @@ async function handleNativeMessage(message) {
       }
       return { ok: true, title: tab.title, url: tab.url };
     }
+
+    case 'status':
+      return handleStatus();
 
     case 'download':
       return handleDownload(message);

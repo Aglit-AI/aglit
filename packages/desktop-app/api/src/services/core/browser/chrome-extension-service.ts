@@ -69,6 +69,8 @@ export class ChromeExtensionService {
   private sharedSecret: string | null = null;
   private lastNativeHostInstallAttempt = 0;
   private readonly nativeHostInstallCooldownMs = 60000;
+  private lastAvailabilityLog = 0;
+  private readonly availabilityLogThrottleMs = 30000;
 
   constructor() {
     this.storageManager = new FileStorageManager();
@@ -84,6 +86,42 @@ export class ChromeExtensionService {
     return this.storageManager.getFullFilePath([SECRET_FILE_NAME], {
       ensureDirectory: false,
     });
+  }
+
+  private getNativeHostDebugInfo(): {
+    portFilePath: string;
+    portFileExists: boolean;
+    portFilePort: number | null;
+    manifestPath: string;
+    manifestExists: boolean;
+  } {
+    const portFilePath = this.getNativeHostPortFilePath();
+    const portFileExists = fs.existsSync(portFilePath);
+    let portFilePort: number | null = null;
+    if (portFileExists) {
+      const raw = fs.readFileSync(portFilePath, 'utf-8').trim();
+      const parsed = parseInt(raw, 10);
+      portFilePort = Number.isNaN(parsed) ? null : parsed;
+    }
+    const manifestPath =
+      process.platform === 'win32'
+        ? path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${NATIVE_HOST_NAME}.json`)
+        : path.join(
+            process.env.HOME || '',
+            'Library/Application Support/Google/Chrome/NativeMessagingHosts',
+            `${NATIVE_HOST_NAME}.json`
+          );
+    const manifestExists = fs.existsSync(manifestPath);
+    return { portFilePath, portFileExists, portFilePort, manifestPath, manifestExists };
+  }
+
+  private logAvailabilityFailure(reason: string, details?: Record<string, any>): void {
+    const now = Date.now();
+    if (now - this.lastAvailabilityLog < this.availabilityLogThrottleMs) {
+      return;
+    }
+    this.lastAvailabilityLog = now;
+    console.warn('⚠️ [ChromeExtensionService] Availability check failed:', reason, details ?? {});
   }
 
   private clearNativeHostPortFile(): void {
@@ -206,7 +244,7 @@ export class ChromeExtensionService {
 
     try {
       // Try to ping the extension via native messaging
-      const result = await this.sendNativeMessage({ type: 'ping' }, 1000);
+      const result = await this.sendNativeMessage({ type: 'ping' }, 2000);
       this.extensionAvailable = result.ok === true && result.message === 'pong';
       this.lastCheckTime = now;
 
@@ -214,12 +252,20 @@ export class ChromeExtensionService {
         console.log('✅ [ChromeExtensionService] Extension is available');
       } else {
         console.log('⚠️ [ChromeExtensionService] Extension ping failed:', result);
+        this.logAvailabilityFailure('ping-failed', {
+          result,
+          ...this.getNativeHostDebugInfo(),
+        });
       }
 
       return this.extensionAvailable;
     } catch (error) {
       this.extensionAvailable = false;
       this.lastCheckTime = now;
+      this.logAvailabilityFailure('ping-error', {
+        error: error instanceof Error ? error.message : String(error),
+        ...this.getNativeHostDebugInfo(),
+      });
       console.log(
         '⚠️ [ChromeExtensionService] Extension not available:',
         error instanceof Error ? error.message : String(error)
@@ -237,7 +283,7 @@ export class ChromeExtensionService {
     extensionVersion?: string | null;
   }> {
     try {
-      const response = await this.sendNativeMessage({ type: 'status' }, 1000);
+      const response = await this.sendNativeMessage({ type: 'status' }, 2000);
       if (!response.ok || typeof response !== 'object') {
         return {};
       }
@@ -641,6 +687,7 @@ export class ChromeExtensionService {
   ): Promise<any> {
     const port = await this.resolveNativeHostPort();
     if (port === null) {
+      this.logAvailabilityFailure('native-host-port-unresolved', this.getNativeHostDebugInfo());
       throw new Error(
         'Native host not running - Chrome extension must be running to use this feature'
       );
@@ -874,8 +921,19 @@ export class ChromeExtensionService {
       let hostExecutablePath = hostScriptPath;
 
       if (platform === 'darwin') {
-        // Make sure the script is executable
-        await execAsync(`chmod +x "${hostScriptPath}"`);
+        // Use a wrapper script so Chrome doesn't rely on PATH to find Node.
+        const hostDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
+          ensureDirectory: true,
+        });
+        const nodePath = PathManager.getNodeExecutablePath();
+        const wrapperPath = path.join(hostDir, 'chrome-native-host.sh');
+        const userDataPath = PathManager.getUserDataPath();
+        const contents =
+          `#!/bin/bash\n` +
+          `export AGLIT_USER_DATA_PATH=\"${userDataPath}\"\n` +
+          `\"${nodePath}\" \"${hostScriptPath}\"\n`;
+        fs.writeFileSync(wrapperPath, contents, { mode: 0o755 });
+        hostExecutablePath = wrapperPath;
       } else if (platform === 'win32') {
         const hostDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
           ensureDirectory: true,
@@ -883,7 +941,11 @@ export class ChromeExtensionService {
         const nodeShort = PathManager.getNodeExecutablePathShort();
         const scriptShort = PathManager.getShortPath(hostScriptPath);
         const hostCmdPath = path.join(hostDir, 'chrome-native-host.cmd');
-        const cmdContents = `@echo off\r\n\"${nodeShort}\" \"${scriptShort}\"\r\n`;
+        const userDataPath = PathManager.getUserDataPath();
+        const cmdContents =
+          `@echo off\r\n` +
+          `set \"AGLIT_USER_DATA_PATH=${userDataPath}\"\r\n` +
+          `\"${nodeShort}\" \"${scriptShort}\"\r\n`;
         fs.writeFileSync(hostCmdPath, cmdContents);
         hostExecutablePath = hostCmdPath;
       }
@@ -909,21 +971,22 @@ export class ChromeExtensionService {
         allowed_origins: Array.from(allowedOrigins),
       };
 
-      let manifestDir: string;
-      let manifestPath: string;
+      let manifestPaths: string[] = [];
 
       if (platform === 'darwin') {
-        // Install location for native messaging host manifest (macOS)
-        manifestDir = path.join(
-          process.env.HOME || '',
-          'Library/Application Support/Google/Chrome/NativeMessagingHosts'
+        const roots = this.getChromeProfileRoots();
+        const uniqueRoots =
+          roots.length > 0
+            ? roots
+            : [path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome')];
+        manifestPaths = uniqueRoots.map(root =>
+          path.join(root, 'NativeMessagingHosts', `${NATIVE_HOST_NAME}.json`)
         );
-        manifestPath = path.join(manifestDir, `${NATIVE_HOST_NAME}.json`);
       } else if (platform === 'win32') {
-        manifestDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
+        const manifestDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
           ensureDirectory: true,
         });
-        manifestPath = path.join(manifestDir, `${NATIVE_HOST_NAME}.json`);
+        manifestPaths = [path.join(manifestDir, `${NATIVE_HOST_NAME}.json`)];
       } else {
         return {
           success: false,
@@ -931,24 +994,24 @@ export class ChromeExtensionService {
         };
       }
 
-      // Ensure directory exists
-      await fs.promises.mkdir(manifestDir, { recursive: true });
-
-      // Write manifest file
-      await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+      for (const manifestPath of manifestPaths) {
+        const manifestDir = path.dirname(manifestPath);
+        await fs.promises.mkdir(manifestDir, { recursive: true });
+        await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+      }
 
       if (platform === 'win32') {
         const regPath = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`;
-        const command = `reg add \"${regPath}\" /ve /t REG_SZ /d \"${manifestPath}\" /f`;
+        const command = `reg add \"${regPath}\" /ve /t REG_SZ /d \"${manifestPaths[0]}\" /f`;
         await execAsync(command);
       }
 
       console.log(
-        `✅ [ChromeExtensionService] Native messaging host manifest installed at ${manifestPath}`
+        `✅ [ChromeExtensionService] Native messaging host manifest installed at ${manifestPaths.join(', ')}`
       );
       console.log(`   Host script: ${hostExecutablePath}`);
 
-      return { success: true, path: manifestPath };
+      return { success: true, path: manifestPaths[0] };
     } catch (error) {
       console.error('❌ [ChromeExtensionService] Failed to install native messaging host:', error);
       return {
@@ -1270,29 +1333,11 @@ export class ChromeExtensionService {
   }
 
   private getChromePreferencesPaths(): string[] {
-    if (process.platform === 'darwin') {
-      const basePath = path.join(
-        os.homedir(),
-        'Library',
-        'Application Support',
-        'Google',
-        'Chrome'
-      );
-      return this.buildChromePreferencesPaths(basePath);
+    const roots = this.getChromeProfileRoots();
+    if (roots.length === 0) {
+      return [];
     }
-
-    if (process.platform === 'win32') {
-      const basePath = path.join(
-        process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-        'Google',
-        'Chrome',
-        'User Data'
-      );
-      return this.buildChromePreferencesPaths(basePath);
-    }
-
-    const basePath = path.join(os.homedir(), '.config', 'google-chrome');
-    return this.buildChromePreferencesPaths(basePath);
+    return roots.flatMap(root => this.buildChromePreferencesPaths(root));
   }
 
   private buildChromePreferencesPaths(basePath: string): string[] {
@@ -1315,6 +1360,175 @@ export class ChromeExtensionService {
       console.warn('⚠️ [ChromeExtensionService] Failed to enumerate Chrome profiles:', error);
       return [];
     }
+  }
+
+  private getChromeProfileRoots(): string[] {
+    const roots: string[] = [];
+    if (process.platform === 'darwin') {
+      const base = path.join(os.homedir(), 'Library', 'Application Support');
+      const candidates = [
+        path.join(base, 'Google', 'Chrome'),
+        path.join(base, 'Google', 'Chrome Beta'),
+        path.join(base, 'Google', 'Chrome Canary'),
+        path.join(base, 'Chromium'),
+      ];
+      return candidates.filter(candidate => fs.existsSync(candidate));
+    }
+
+    if (process.platform === 'win32') {
+      const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+      const candidates = [
+        path.join(base, 'Google', 'Chrome', 'User Data'),
+        path.join(base, 'Google', 'Chrome Beta', 'User Data'),
+        path.join(base, 'Google', 'Chrome SxS', 'User Data'),
+        path.join(base, 'Chromium', 'User Data'),
+      ];
+      return candidates.filter(candidate => fs.existsSync(candidate));
+    }
+
+    const base = path.join(os.homedir(), '.config');
+    const candidates = [
+      path.join(base, 'google-chrome'),
+      path.join(base, 'google-chrome-beta'),
+      path.join(base, 'google-chrome-unstable'),
+      path.join(base, 'chromium'),
+    ];
+    return candidates.filter(candidate => fs.existsSync(candidate));
+  }
+
+  private getChromeProfiles(): Array<{ root: string; profile: string; path: string }> {
+    const roots = this.getChromeProfileRoots();
+    const profiles: Array<{ root: string; profile: string; path: string }> = [];
+    for (const root of roots) {
+      try {
+        if (!fs.existsSync(root)) {
+          continue;
+        }
+        const entries = fs.readdirSync(root, { withFileTypes: true });
+        const profileDirs = entries
+          .filter(entry => entry.isDirectory())
+          .map(entry => entry.name)
+          .filter(name => name === 'Default' || name.startsWith('Profile '));
+        for (const profile of profileDirs) {
+          profiles.push({ root, profile, path: path.join(root, profile) });
+        }
+      } catch (error) {
+        console.warn('⚠️ [ChromeExtensionService] Failed to enumerate Chrome profiles:', error);
+      }
+    }
+    return profiles;
+  }
+
+  private resolveLocaleMessage(baseDir: string, messageKey: string): string | null {
+    const localesDir = path.join(baseDir, '_locales');
+    if (!fs.existsSync(localesDir)) {
+      return null;
+    }
+    const preferred = ['en', 'en_US', 'en_GB'];
+    const available = fs
+      .readdirSync(localesDir, { withFileTypes: true })
+      .filter(entry => entry.isDirectory())
+      .map(entry => entry.name);
+    const candidates = [
+      ...preferred.filter(locale => available.includes(locale)),
+      ...available.filter(locale => !preferred.includes(locale)),
+    ];
+    for (const locale of candidates) {
+      const messagesPath = path.join(localesDir, locale, 'messages.json');
+      if (!fs.existsSync(messagesPath)) {
+        continue;
+      }
+      try {
+        const raw = fs.readFileSync(messagesPath, 'utf8');
+        const messages = JSON.parse(raw) as Record<string, any>;
+        const entry = messages?.[messageKey];
+        const message = typeof entry?.message === 'string' ? entry.message : null;
+        if (message) {
+          return message;
+        }
+      } catch {
+        // Ignore locale parse failures.
+      }
+    }
+    return null;
+  }
+
+  private resolveManifestLabel(baseDir: string, value?: string): string | null {
+    if (!value || typeof value !== 'string') {
+      return null;
+    }
+    const match = value.match(/^__MSG_(.+)__$/);
+    if (!match) {
+      return value;
+    }
+    return this.resolveLocaleMessage(baseDir, match[1]) ?? null;
+  }
+
+  private isAglitManifestMatch(manifest: Record<string, any>, baseDir: string): boolean {
+    const resolvedName = this.resolveManifestLabel(baseDir, manifest?.name) ?? '';
+    const resolvedDescription = this.resolveManifestLabel(baseDir, manifest?.description) ?? '';
+    const homepage = typeof manifest?.homepage_url === 'string' ? manifest.homepage_url : '';
+    const author = typeof manifest?.author === 'string' ? manifest.author : '';
+    const haystack = [resolvedName, resolvedDescription, homepage, author].map(value =>
+      value.toLowerCase()
+    );
+    if (haystack.some(value => value.includes('aglit'))) {
+      return true;
+    }
+    if (homepage.toLowerCase().includes('agli.ai') || homepage.toLowerCase().includes('aglit.ai')) {
+      return true;
+    }
+    return false;
+  }
+
+  private findExtensionIdsFromExtensionDirs(): string[] {
+    const ids = new Set<string>();
+    const profiles = this.getChromeProfiles();
+    for (const profile of profiles) {
+      const extensionsDir = path.join(profile.path, 'Extensions');
+      if (!fs.existsSync(extensionsDir)) {
+        continue;
+      }
+      let extensionIds: string[] = [];
+      try {
+        extensionIds = fs
+          .readdirSync(extensionsDir, { withFileTypes: true })
+          .filter(entry => entry.isDirectory())
+          .map(entry => entry.name);
+      } catch {
+        continue;
+      }
+      for (const extensionId of extensionIds) {
+        const extensionDir = path.join(extensionsDir, extensionId);
+        let versions: string[] = [];
+        try {
+          versions = fs
+            .readdirSync(extensionDir, { withFileTypes: true })
+            .filter(entry => entry.isDirectory())
+            .map(entry => entry.name);
+        } catch {
+          continue;
+        }
+        for (const version of versions) {
+          const baseDir = path.join(extensionDir, version);
+          const manifestPath = path.join(baseDir, 'manifest.json');
+          if (!fs.existsSync(manifestPath)) {
+            continue;
+          }
+          try {
+            const raw = fs.readFileSync(manifestPath, 'utf8');
+            const manifest = JSON.parse(raw) as Record<string, any>;
+            if (this.isAglitManifestMatch(manifest, baseDir)) {
+              ids.add(extensionId);
+              break;
+            }
+          } catch {
+            // Ignore manifest parse failures.
+          }
+        }
+      }
+    }
+    return Array.from(ids);
   }
 
   private findInstalledExtensionIds(): string[] {
@@ -1360,6 +1574,8 @@ export class ChromeExtensionService {
       }
     }
 
+    const extensionDirIds = this.findExtensionIdsFromExtensionDirs();
+    extensionDirIds.forEach(id => ids.add(id));
     return Array.from(ids);
   }
 

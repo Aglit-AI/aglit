@@ -34,7 +34,7 @@ interface PrewarmPhrases {
 
 const DEFAULT_PREWARM_POOL_SIZE = Math.max(
   1,
-  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '1', 10) || 1
+  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '2', 10) || 1
 );
 const MAX_PREWARM_POOL_SIZE = 4;
 const DEBUG_PREWARM = process.env.AGLIT_DEBUG_PREWARM === '1';
@@ -266,8 +266,8 @@ const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
 // Keep these warm longer to avoid cold starts when the pool refreshes on demand.
 const PREWARM_MAX_AGE_MS = 60 * 60 * 1000;
 const PREWARM_MIN_CREATE_INTERVAL_MS = Math.max(
-  5_000,
-  Number.parseInt(process.env.AGLIT_PREWARM_MIN_CREATE_INTERVAL_MS ?? '5000', 10) || 5_000
+  2_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_MIN_CREATE_INTERVAL_MS ?? '2000', 10) || 2_000
 );
 // 24 hours - max time to wait for a prewarmed session to receive a message before cleanup
 const PREWARM_REHYDRATE_WAIT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -783,7 +783,7 @@ const ENSURE_POOL_INFLIGHT = prewarmHmrState.ensurePoolInflight;
 // Brief delay before starting prewarm replenishment to let the user session settle
 const PREWARM_REPLENISH_DELAY_MS = Math.max(
   0,
-  Number.parseInt(process.env.AGLIT_PREWARM_REPLENISH_DELAY_MS ?? '5000', 10) || 5_000
+  Number.parseInt(process.env.AGLIT_PREWARM_REPLENISH_DELAY_MS ?? '2000', 10) || 2_000
 );
 
 export async function ensurePrewarmPoolForAgent(options: {

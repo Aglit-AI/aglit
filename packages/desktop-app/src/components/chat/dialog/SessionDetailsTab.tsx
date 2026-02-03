@@ -8,6 +8,7 @@ import {
   getProviderLogoFile,
   getProviderModels,
   getVisionModels,
+  normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
 import { Bot, ChevronDown } from 'lucide-react';
@@ -268,17 +269,24 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
           <div className="space-y-1.5">
             <span className="text-[11px] sm:text-xs text-slate-400">Chat AI</span>
             <div className="flex items-center gap-1.5">
-              {(chatProvider || sessionConfigSummary.providerRaw) && (
-                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
-                  <img
-                    src={getAssetPath(
-                      getProviderLogoFile(chatProvider ?? sessionConfigSummary.providerRaw!)
-                    )}
-                    alt=""
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              )}
+              {(() => {
+                const iconProvider =
+                  chatProvider ??
+                  sessionConfigSummary.providerRaw ??
+                  normalizeProviderInput(sessionConfigSummary.provider ?? undefined);
+                if (!iconProvider) {
+                  return null;
+                }
+                return (
+                  <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
+                    <img
+                      src={getAssetPath(getProviderLogoFile(iconProvider))}
+                      alt=""
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
+                );
+              })()}
               <select
                 value={chatProvider ?? ''}
                 onChange={event => handleChatProviderChange(event.target.value)}
@@ -318,17 +326,24 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
           <div className="space-y-1.5">
             <span className="text-[11px] sm:text-xs text-slate-400">Vision AI</span>
             <div className="flex items-center gap-1.5">
-              {(visionProvider || sessionConfigSummary.visionProviderRaw) && (
-                <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
-                  <img
-                    src={getAssetPath(
-                      getProviderLogoFile(visionProvider ?? sessionConfigSummary.visionProviderRaw!)
-                    )}
-                    alt=""
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              )}
+              {(() => {
+                const iconProvider =
+                  visionProvider ??
+                  sessionConfigSummary.visionProviderRaw ??
+                  normalizeProviderInput(sessionConfigSummary.visionProvider ?? undefined);
+                if (!iconProvider) {
+                  return null;
+                }
+                return (
+                  <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
+                    <img
+                      src={getAssetPath(getProviderLogoFile(iconProvider))}
+                      alt=""
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
+                );
+              })()}
               <select
                 value={visionProvider ?? ''}
                 onChange={event => handleVisionProviderChange(event.target.value)}

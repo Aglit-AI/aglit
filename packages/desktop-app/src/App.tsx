@@ -117,6 +117,9 @@ const PROACTIVE_AGENT_PROMPT_STORAGE_KEY = 'AGLIT_PROACTIVE_AGENT_PROMPT_DISMISS
 const CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY =
   'AGLIT_CHROME_EXTENSION_USER_SCRIPTS_HINT_DISMISSED';
 const CHROME_EXTENSION_RELOAD_STORAGE_KEY = 'AGLIT_CHROME_EXTENSION_RELOAD_HINT_VERSION';
+const CHROME_EXTENSION_STORE_URL =
+  'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
+const CHROME_EXTENSION_STORE_ID = 'bbobmchijgohbkajmidhccpdgmdfinno';
 
 const compareVersionStrings = (a?: string | null, b?: string | null): number => {
   if (!a || !b) {
@@ -214,21 +217,37 @@ export default function App() {
 
   // Chrome extension setup
   const [showChromeExtensionSetupDialog, setShowChromeExtensionSetupDialog] = useState(false);
+  const [showChromeExtensionStoreDialog, setShowChromeExtensionStoreDialog] = useState(false);
+  const [showChromeExtensionReconnectDialog, setShowChromeExtensionReconnectDialog] =
+    useState(false);
   const [showChromeExtensionReloadDialog, setShowChromeExtensionReloadDialog] = useState(false);
+  const [forceChromeExtensionSetup, setForceChromeExtensionSetup] = useState(false);
   const [chromeExtensionSetupStep, setChromeExtensionSetupStep] = useState(0);
   const [chromeExtensionReloadStep, setChromeExtensionReloadStep] = useState(0);
   const chromeExtensionSetupPillsRef = useRef<HTMLDivElement | null>(null);
   const chromeExtensionReloadPillsRef = useRef<HTMLDivElement | null>(null);
+  const [enterpriseChromeExtensionSetupStep, setEnterpriseChromeExtensionSetupStep] = useState(0);
+  const enterpriseChromeExtensionSetupPillsRef = useRef<HTMLDivElement | null>(null);
   const [chromeExtensionDownloadBusy, setChromeExtensionDownloadBusy] = useState(false);
   const [chromeExtensionStatus, setChromeExtensionStatus] = useState<any | null>(null);
   const chromeExtensionCheckDoneRef = useRef(false);
   const chromeExtensionStatusInFlightRef = useRef(false);
   const chromeExtensionBundleVersionRef = useRef<string | null>(null);
+  const chromeExtensionConnectionStateRef = useRef<boolean | null>(null);
+  const chromeExtensionAutoRetryAtRef = useRef<number>(0);
+  const chromeExtensionDisconnectedAtRef = useRef<number | null>(null);
   const proactiveCaptureInFlightRef = useRef(false);
   const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
   const proactiveLastCaptureRef = useRef(0);
   const proactiveTypingTimeoutRef = useRef<number | null>(null);
-  const isWindows = (window as any)?.electronAPI?.platform === 'win32';
+  const platformRaw = (window as any)?.electronAPI?.platform;
+  const platformHint =
+    platformRaw ?? window.navigator?.platform ?? window.navigator?.userAgent ?? '';
+  const platformLower = String(platformHint).toLowerCase();
+  const isWindows =
+    typeof platformRaw === 'string'
+      ? platformRaw === 'win32'
+      : platformLower.startsWith('win') || platformLower.includes('windows');
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
@@ -305,6 +324,12 @@ export default function App() {
     state => state.proactiveUILearningEnabled
   );
   const proactiveAgentModeEnabled = providerSettingsStore(state => state.proactiveAgentModeEnabled);
+  const showEnterpriseExtensionSetup = providerSettingsStore(
+    state => state.showEnterpriseExtensionSetup
+  );
+  const setShowEnterpriseExtensionSetup = providerSettingsStore(
+    state => state.setShowEnterpriseExtensionSetup
+  );
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
   const setProactiveAgentModeEnabled = providerSettingsStore(
     state => state.setProactiveAgentModeEnabled
@@ -1030,57 +1055,108 @@ export default function App() {
     }
   }, [proactiveAgentModeEnabled]);
 
-  const shouldShowChromeExtensionSetup = useCallback((status?: any) => {
-    if (status?.connected) {
+  const shouldShowChromeExtensionSetup = useCallback(
+    (status?: any) => {
+      if (forceChromeExtensionSetup && !status?.extensionInstalled) {
+        return true;
+      }
+      if (!status?.extensionInstalled) {
+        return false;
+      }
+      if (!status?.connected) {
+        return false;
+      }
+      if (status?.userScriptsEnabled === false || status?.userScriptsLastError) {
+        return true;
+      }
+      if (status?.userScriptsSupported && status?.userScriptsEnabled === false) {
+        return true;
+      }
+      let dismissed = false;
+      try {
+        dismissed =
+          window.localStorage?.getItem(CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY) === 'true';
+      } catch {
+        dismissed = false;
+      }
+      return !dismissed;
+    },
+    [forceChromeExtensionSetup]
+  );
+
+  const shouldShowChromeExtensionStore = useCallback(
+    (status?: any) => {
+      if (forceChromeExtensionSetup) {
+        return false;
+      }
+      if (!status?.chromeInstalled) {
+        return false;
+      }
+      return !status?.extensionInstalled;
+    },
+    [forceChromeExtensionSetup]
+  );
+
+  const shouldShowChromeExtensionReconnect = useCallback((status?: any) => {
+    if (!status?.extensionInstalled) {
       return false;
     }
-    if (!status?.extensionInstalled) {
-      return true;
+    if (status?.connected !== false) {
+      return false;
     }
-    if (status?.userScriptsSupported && status?.userScriptsEnabled === false) {
-      return true;
+    const disconnectedAt = chromeExtensionDisconnectedAtRef.current;
+    if (!disconnectedAt) {
+      return false;
     }
-    let dismissed = false;
-    try {
-      dismissed =
-        window.localStorage?.getItem(CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY) === 'true';
-    } catch {
-      dismissed = false;
-    }
-    return !dismissed;
+    return Date.now() - disconnectedAt > 15000;
   }, []);
 
   const getChromeExtensionSetupStep = useCallback((status?: any) => {
+    if (!status?.connected) {
+      return 0;
+    }
+    if (status?.userScriptsEnabled === false || status?.userScriptsLastError) {
+      return 1;
+    }
     if (
       status?.extensionInstalled &&
       status?.userScriptsSupported &&
       status?.userScriptsEnabled === false
     ) {
-      return 5;
+      return 1;
     }
     return 0;
   }, []);
 
-  const shouldShowChromeExtensionReload = useCallback((status?: any) => {
-    const bundleVersion = status?.bundleVersion;
-    const installedVersion = status?.installedVersion;
-    let dismissedVersion: string | null = null;
-    try {
-      dismissedVersion = window.localStorage?.getItem(CHROME_EXTENSION_RELOAD_STORAGE_KEY);
-    } catch {
-      dismissedVersion = null;
-    }
-    if (bundleVersion && dismissedVersion === bundleVersion) {
-      return false;
-    }
-    if (!bundleVersion || !installedVersion) {
-      return false;
-    }
-    if (compareVersionStrings(bundleVersion, installedVersion) <= 0) {
-      return false;
-    }
-    return dismissedVersion !== bundleVersion;
-  }, []);
+  const shouldShowChromeExtensionReload = useCallback(
+    (status?: any) => {
+      if (!showEnterpriseExtensionSetup) {
+        return false;
+      }
+      const bundleVersion = status?.bundleVersion;
+      const installedVersion = status?.installedVersion;
+      if (status?.extensionId === CHROME_EXTENSION_STORE_ID || status?.extensionFromWebstore) {
+        return false;
+      }
+      let dismissedVersion: string | null = null;
+      try {
+        dismissedVersion = window.localStorage?.getItem(CHROME_EXTENSION_RELOAD_STORAGE_KEY);
+      } catch {
+        dismissedVersion = null;
+      }
+      if (bundleVersion && dismissedVersion === bundleVersion) {
+        return false;
+      }
+      if (!bundleVersion || !installedVersion) {
+        return false;
+      }
+      if (compareVersionStrings(bundleVersion, installedVersion) <= 0) {
+        return false;
+      }
+      return dismissedVersion !== bundleVersion;
+    },
+    [showEnterpriseExtensionSetup]
+  );
 
   useEffect(() => {
     const container = chromeExtensionSetupPillsRef.current;
@@ -1100,15 +1176,42 @@ export default function App() {
     active?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   }, [chromeExtensionReloadStep]);
 
+  useEffect(() => {
+    const container = enterpriseChromeExtensionSetupPillsRef.current;
+    if (!container) {
+      return;
+    }
+    const active = container.querySelector('[data-active-step="true"]') as HTMLElement | null;
+    active?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  }, [enterpriseChromeExtensionSetupStep]);
+
   const refreshChromeExtensionStatus = useCallback(async () => {
     if (chromeExtensionStatusInFlightRef.current) {
-      return;
+      return null;
     }
     chromeExtensionStatusInFlightRef.current = true;
     try {
       await typedApi.post('/system/chrome-extension-ensure', undefined as never);
-      const response = await typedApi.get('/system/chrome-extension-status');
+      const response = (await typedApi.get('/system/chrome-extension-status')) as any;
+      if (
+        response?.extensionInstalled &&
+        response?.connected === false &&
+        response?.nativeHostManifestExists === false
+      ) {
+        try {
+          await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
+        } catch (error) {
+          console.warn('⚠️ [App] Failed to install Chrome native host:', error);
+        }
+      }
       setChromeExtensionStatus(response);
+      if (response?.extensionInstalled && response?.connected === false) {
+        if (!chromeExtensionDisconnectedAtRef.current) {
+          chromeExtensionDisconnectedAtRef.current = Date.now();
+        }
+      } else {
+        chromeExtensionDisconnectedAtRef.current = null;
+      }
       chromeExtensionBundleVersionRef.current =
         typeof response?.bundleVersion === 'string' ? response.bundleVersion : null;
       if (shouldShowChromeExtensionReload(response)) {
@@ -1117,6 +1220,26 @@ export default function App() {
         }
         setShowChromeExtensionReloadDialog(true);
         setShowChromeExtensionSetupDialog(false);
+        setShowChromeExtensionStoreDialog(false);
+        setShowChromeExtensionReconnectDialog(false);
+        return response ?? null;
+      }
+      if (!shouldShowChromeExtensionReload(response) && showChromeExtensionReloadDialog) {
+        setShowChromeExtensionReloadDialog(false);
+      }
+      if (response?.extensionInstalled && forceChromeExtensionSetup) {
+        setForceChromeExtensionSetup(false);
+      }
+      if (shouldShowChromeExtensionStore(response)) {
+        setShowChromeExtensionStoreDialog(true);
+        setShowChromeExtensionSetupDialog(false);
+        setShowChromeExtensionReconnectDialog(false);
+        return response ?? null;
+      }
+      if (shouldShowChromeExtensionReconnect(response)) {
+        setShowChromeExtensionReconnectDialog(true);
+        setShowChromeExtensionSetupDialog(false);
+        setShowChromeExtensionStoreDialog(false);
         return;
       }
       if (shouldShowChromeExtensionSetup(response)) {
@@ -1125,9 +1248,21 @@ export default function App() {
           setChromeExtensionSetupStep(desiredStep);
         }
         setShowChromeExtensionSetupDialog(true);
+        setShowChromeExtensionStoreDialog(false);
+        setShowChromeExtensionReconnectDialog(false);
+      } else if (showChromeExtensionSetupDialog) {
+        setShowChromeExtensionSetupDialog(false);
       }
+      if (!shouldShowChromeExtensionStore(response) && showChromeExtensionStoreDialog) {
+        setShowChromeExtensionStoreDialog(false);
+      }
+      if (!shouldShowChromeExtensionReconnect(response) && showChromeExtensionReconnectDialog) {
+        setShowChromeExtensionReconnectDialog(false);
+      }
+      return response ?? null;
     } catch (error) {
       console.warn('⚠️ [App] Chrome extension status check failed:', error);
+      return null;
     } finally {
       chromeExtensionStatusInFlightRef.current = false;
     }
@@ -1136,8 +1271,41 @@ export default function App() {
     getChromeExtensionSetupStep,
     shouldShowChromeExtensionReload,
     shouldShowChromeExtensionSetup,
+    shouldShowChromeExtensionStore,
+    shouldShowChromeExtensionReconnect,
     showChromeExtensionReloadDialog,
     showChromeExtensionSetupDialog,
+    showChromeExtensionStoreDialog,
+    showChromeExtensionReconnectDialog,
+    forceChromeExtensionSetup,
+  ]);
+
+  useEffect(() => {
+    if (!chromeExtensionStatus?.extensionInstalled || chromeExtensionStatus?.connected) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void refreshChromeExtensionStatus();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [
+    chromeExtensionStatus?.connected,
+    chromeExtensionStatus?.extensionInstalled,
+    refreshChromeExtensionStatus,
+  ]);
+
+  useEffect(() => {
+    if (!chromeExtensionStatus?.extensionInstalled || !chromeExtensionStatus?.connected) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void refreshChromeExtensionStatus();
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [
+    chromeExtensionStatus?.connected,
+    chromeExtensionStatus?.extensionInstalled,
+    refreshChromeExtensionStatus,
   ]);
 
   // Check Chrome extension install status on startup (macOS only)
@@ -1772,12 +1940,26 @@ export default function App() {
   const handleCloseChromeExtensionSetup = useCallback(() => {
     setShowChromeExtensionSetupDialog(false);
     setChromeExtensionSetupStep(0);
+    setForceChromeExtensionSetup(false);
     try {
       window.localStorage?.setItem(CHROME_EXTENSION_USER_SCRIPTS_STORAGE_KEY, 'true');
     } catch {
       // Ignore storage failures
     }
   }, []);
+
+  const handleCloseChromeExtensionStore = useCallback(() => {
+    setShowChromeExtensionStoreDialog(false);
+  }, []);
+
+  const handleCloseChromeExtensionReconnect = useCallback(() => {
+    setShowChromeExtensionReconnectDialog(false);
+  }, []);
+
+  const handleCloseEnterpriseExtensionSetup = useCallback(() => {
+    setShowEnterpriseExtensionSetup(false);
+    setEnterpriseChromeExtensionSetupStep(0);
+  }, [setShowEnterpriseExtensionSetup]);
 
   const handleCloseChromeExtensionReload = useCallback(() => {
     setShowChromeExtensionReloadDialog(false);
@@ -1808,6 +1990,104 @@ export default function App() {
         console.warn('⚠️ [App] Failed to open chrome://extensions:', fallbackError);
       }
       console.warn('⚠️ [App] Failed to open chrome://extensions:', error);
+    }
+  }, []);
+
+  const getChromeExtensionDetailsUrl = useCallback(() => {
+    const extensionId = chromeExtensionStatus?.extensionId || CHROME_EXTENSION_STORE_ID;
+    return `chrome://extensions/?id=${extensionId}`;
+  }, [chromeExtensionStatus?.extensionId]);
+
+  const handleOpenChromeExtensionDetails = useCallback(async () => {
+    const platform = (window as any)?.electronAPI?.platform;
+    if (platform === 'win32') {
+      return;
+    }
+    try {
+      await typedApi.post('/system/chrome-extension-open-page', {
+        extensionId: chromeExtensionStatus?.extensionId || CHROME_EXTENSION_STORE_ID,
+      } as never);
+    } catch (error) {
+      try {
+        await window.electronAPI?.openExternal?.(getChromeExtensionDetailsUrl());
+      } catch (fallbackError) {
+        console.warn('⚠️ [App] Failed to open extension details:', fallbackError);
+      }
+      console.warn('⚠️ [App] Failed to open extension details:', error);
+    }
+  }, [chromeExtensionStatus?.extensionId, getChromeExtensionDetailsUrl]);
+
+  const handleRetryChromeExtensionConnection = useCallback(
+    async (options?: { auto?: boolean }) => {
+      const response = await refreshChromeExtensionStatus();
+      if (!response?.extensionInstalled || response?.connected) {
+        return;
+      }
+
+      try {
+        await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
+      } catch (error) {
+        console.warn('⚠️ [App] Failed to refresh Chrome native host manifest:', error);
+      }
+
+      if (!isWindows && !options?.auto) {
+        await handleOpenChromeExtensionDetails();
+      }
+
+      setTimeout(() => {
+        void refreshChromeExtensionStatus();
+      }, 1500);
+    },
+    [handleOpenChromeExtensionDetails, isWindows, refreshChromeExtensionStatus]
+  );
+
+  useEffect(() => {
+    if (!chromeExtensionStatus?.extensionInstalled) {
+      chromeExtensionConnectionStateRef.current = chromeExtensionStatus?.connected ?? null;
+      return;
+    }
+    const connected = chromeExtensionStatus?.connected;
+    const previous = chromeExtensionConnectionStateRef.current;
+    chromeExtensionConnectionStateRef.current = connected ?? null;
+    if (connected !== false || previous === false) {
+      return;
+    }
+    const now = Date.now();
+    if (now - chromeExtensionAutoRetryAtRef.current < 30000) {
+      return;
+    }
+    chromeExtensionAutoRetryAtRef.current = now;
+    void handleRetryChromeExtensionConnection({ auto: true });
+  }, [
+    chromeExtensionStatus?.connected,
+    chromeExtensionStatus?.extensionInstalled,
+    handleRetryChromeExtensionConnection,
+  ]);
+
+  const handleCopyChromeExtensionDetailsUrl = useCallback(async () => {
+    const url = getChromeExtensionDetailsUrl();
+    try {
+      await copyToClipboard(url);
+      addToast('Copied chrome://extensions link.', 'info', 8000);
+    } catch {
+      addToast(`Copy this link: ${url}`, 'info', 8000);
+    }
+  }, [addToast, getChromeExtensionDetailsUrl]);
+
+  const handleOpenChromeWebStore = useCallback(async () => {
+    try {
+      await window.electronAPI?.openExternal?.(CHROME_EXTENSION_STORE_URL);
+    } catch (error) {
+      console.warn('⚠️ [App] Failed to open Chrome Web Store:', error);
+    }
+  }, []);
+
+  const handleCopyChromeWebStoreUrl = useCallback(async () => {
+    try {
+      await copyToClipboard(CHROME_EXTENSION_STORE_URL);
+      addToast('Copied Chrome Web Store link.', 'info', 8000);
+    } catch {
+      addToast(`Copy this link: ${CHROME_EXTENSION_STORE_URL}`, 'info', 8000);
     }
   }, []);
 
@@ -1952,6 +2232,29 @@ export default function App() {
       disabled: chromeExtensionDownloadBusy,
     },
     {
+      title: 'Enable user scripts',
+      description:
+        'Open the extension details and ensure the extension is enabled, then turn on "Allow user scripts".',
+      image: '/chrome-extension-user-scripts.png',
+      actionLabel: 'Done',
+      onAction: () => handleCloseChromeExtensionSetup(),
+      disabled: false,
+    },
+  ];
+
+  const enterpriseChromeExtensionSetupSteps = [
+    {
+      title: 'Download the extension bundle',
+      description: 'Downloads the latest extension to your Downloads folder.',
+      image: null as string | null,
+      actionLabel: chromeExtensionDownloadBusy ? 'Downloading…' : 'Download Extension',
+      onAction: async () => {
+        await handleDownloadChromeExtension();
+        setEnterpriseChromeExtensionSetupStep(1);
+      },
+      disabled: chromeExtensionDownloadBusy,
+    },
+    {
       title: 'Open chrome://extensions',
       description: isWindows
         ? 'Copy chrome://extensions/ and paste it into Chrome (Ctrl+L, Ctrl+V, Enter).'
@@ -1960,7 +2263,7 @@ export default function App() {
       actionLabel: isWindows ? 'I navigated to the extension page' : 'Open chrome://extensions',
       onAction: async () => {
         await handleOpenChromeExtensions();
-        setChromeExtensionSetupStep(2);
+        setEnterpriseChromeExtensionSetupStep(2);
       },
       disabled: false,
     },
@@ -1969,7 +2272,7 @@ export default function App() {
       description: 'Toggle Developer mode in the top right.',
       image: '/chrome-extension-step-dev-mode.png',
       actionLabel: 'Developer mode enabled',
-      onAction: () => setChromeExtensionSetupStep(3),
+      onAction: () => setEnterpriseChromeExtensionSetupStep(3),
       disabled: false,
     },
     {
@@ -1977,7 +2280,7 @@ export default function App() {
       description: 'Press the Load unpacked button.',
       image: '/chrome-extension-step-load-unpacked.png',
       actionLabel: 'Loaded unpacked',
-      onAction: () => setChromeExtensionSetupStep(4),
+      onAction: () => setEnterpriseChromeExtensionSetupStep(4),
       disabled: false,
     },
     {
@@ -1985,15 +2288,16 @@ export default function App() {
       description: 'Choose the latest aglit-chrome-extension folder in Downloads.',
       image: '/chrome-extension-step-select-folder.png',
       actionLabel: 'Selected folder',
-      onAction: () => setChromeExtensionSetupStep(5),
+      onAction: () => setEnterpriseChromeExtensionSetupStep(5),
       disabled: false,
     },
     {
       title: 'Enable user scripts',
-      description: 'Enable user scripts in the extension details.',
+      description:
+        'Open the extension details and ensure the extension is enabled, then turn on "Allow user scripts" (and Developer mode if needed).',
       image: '/chrome-extension-user-scripts.png',
       actionLabel: 'Enabled user scripts',
-      onAction: () => handleCloseChromeExtensionSetup(),
+      onAction: () => handleCloseEnterpriseExtensionSetup(),
       disabled: false,
     },
   ];
@@ -2025,6 +2329,7 @@ export default function App() {
   const preloadChromeExtensionImages = useCallback(() => {
     const imageSources = [
       ...chromeExtensionSetupSteps.map(step => step.image),
+      ...enterpriseChromeExtensionSetupSteps.map(step => step.image),
       ...chromeExtensionReloadSteps.map(step => step.image),
     ].filter((src): src is string => Boolean(src));
 
@@ -2032,16 +2337,21 @@ export default function App() {
       const img = new Image();
       img.src = src;
     });
-  }, [chromeExtensionReloadSteps, chromeExtensionSetupSteps]);
+  }, [chromeExtensionReloadSteps, chromeExtensionSetupSteps, enterpriseChromeExtensionSetupSteps]);
 
   useEffect(() => {
-    if (showChromeExtensionSetupDialog || showChromeExtensionReloadDialog) {
+    if (
+      showChromeExtensionSetupDialog ||
+      showChromeExtensionReloadDialog ||
+      showEnterpriseExtensionSetup
+    ) {
       preloadChromeExtensionImages();
     }
   }, [
     preloadChromeExtensionImages,
     showChromeExtensionReloadDialog,
     showChromeExtensionSetupDialog,
+    showEnterpriseExtensionSetup,
   ]);
 
   return (
@@ -2364,6 +2674,235 @@ export default function App() {
         </Dialog>
 
         <Dialog
+          isOpen={showChromeExtensionStoreDialog}
+          onClose={handleCloseChromeExtensionStore}
+          title="Install the Aglit Chrome Extension"
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              Install the official Chrome Web Store extension so Aglit can automate Chrome.
+            </p>
+
+            <div className="rounded-xl border border-blue-400/20 bg-blue-500/5 p-4 text-sm text-blue-100/80">
+              <p className="font-semibold text-blue-100">Get it from the Chrome Web Store</p>
+              <p className="mt-2 leading-relaxed">
+                We&rsquo;ll open the store in Chrome. After installing, return here and we&rsquo;ll
+                detect it automatically.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenChromeWebStore}
+                  className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30"
+                >
+                  Open Chrome Web Store
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyChromeWebStoreUrl}
+                  className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                >
+                  Copy link
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-blue-400/20 pt-4">
+              <button
+                type="button"
+                onClick={handleCloseChromeExtensionStore}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/70 transition hover:border-blue-400/60 hover:text-blue-100"
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowChromeExtensionStoreDialog(false);
+                  setChromeExtensionSetupStep(0);
+                  setForceChromeExtensionSetup(true);
+                  setShowChromeExtensionSetupDialog(true);
+                }}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30"
+              >
+                Install unpacked instead
+              </button>
+            </div>
+          </div>
+        </Dialog>
+
+        <Dialog
+          isOpen={showChromeExtensionReconnectDialog}
+          onClose={handleCloseChromeExtensionReconnect}
+          title="Reconnect the Aglit Chrome Extension"
+          maxWidth="lg"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-blue-100/80 leading-relaxed">
+              The extension is installed, but it isn&rsquo;t connected. Reload the extension to
+              restore the native messaging link.
+            </p>
+
+            <div className="rounded-xl border border-blue-400/20 bg-blue-500/5 p-4 text-sm text-blue-100/80">
+              <p className="font-semibold text-blue-100">Reload the extension</p>
+              <p className="mt-2 leading-relaxed">
+                Open the extension details page, confirm the extension is enabled, and press Reload.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                {!isWindows && (
+                  <button
+                    type="button"
+                    onClick={handleOpenChromeExtensionDetails}
+                    className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                  >
+                    Open extension details
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCopyChromeExtensionDetailsUrl}
+                  className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                >
+                  Copy details link
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-blue-400/20 pt-4">
+              <button
+                type="button"
+                onClick={handleCloseChromeExtensionReconnect}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/70 transition hover:border-blue-400/60 hover:text-blue-100"
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleRetryChromeExtensionConnection();
+                }}
+                className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-4 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30"
+              >
+                Retry connection
+              </button>
+            </div>
+          </div>
+        </Dialog>
+
+        <Dialog
+          isOpen={showEnterpriseExtensionSetup}
+          onClose={handleCloseEnterpriseExtensionSetup}
+          title="Enterprise Extension Setup"
+          maxWidth="lg"
+        >
+          {(() => {
+            const currentStep =
+              enterpriseChromeExtensionSetupSteps[enterpriseChromeExtensionSetupStep] ??
+              enterpriseChromeExtensionSetupSteps[0];
+            return (
+              <div className="space-y-4">
+                <p className="text-sm text-blue-100/80 leading-relaxed">
+                  Use this flow to install the unpacked extension in managed environments.
+                </p>
+
+                <div
+                  ref={enterpriseChromeExtensionSetupPillsRef}
+                  className="flex gap-2 overflow-x-auto pb-2 text-xs text-blue-100/70 scroll-smooth overscroll-x-contain"
+                >
+                  {enterpriseChromeExtensionSetupSteps.map((step, index) => {
+                    const isActive = index === enterpriseChromeExtensionSetupStep;
+                    const isCompleted = index < enterpriseChromeExtensionSetupStep;
+                    return (
+                      <button
+                        key={step.title}
+                        type="button"
+                        onClick={() => setEnterpriseChromeExtensionSetupStep(index)}
+                        data-active-step={isActive ? 'true' : 'false'}
+                        className={`flex items-center gap-2 rounded-full border px-3 py-1 transition ${
+                          isActive
+                            ? 'border-blue-400/60 bg-blue-500/20 text-blue-100'
+                            : isCompleted
+                              ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-100'
+                              : 'border-blue-500/10 bg-blue-500/5 text-blue-100/60'
+                        }`}
+                      >
+                        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-blue-500/20 text-[10px] font-semibold text-blue-100">
+                          {index + 1}
+                        </span>
+                        <span className="whitespace-nowrap">{step.title}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-xl border border-blue-400/20 bg-blue-500/5 p-4 text-sm text-blue-100/80">
+                  <p className="font-semibold text-blue-100">{currentStep.title}</p>
+                  <p className="mt-2 leading-relaxed">{currentStep.description}</p>
+                  {isWindows && currentStep.title === 'Open chrome://extensions' && (
+                    <button
+                      type="button"
+                      onClick={handleCopyChromeExtensionsUrl}
+                      className="mt-3 inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                    >
+                      Copy chrome://extensions
+                    </button>
+                  )}
+                  {currentStep.title === 'Enable user scripts' && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {!isWindows && (
+                        <button
+                          type="button"
+                          onClick={handleOpenChromeExtensionDetails}
+                          className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                        >
+                          Open extension details
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleCopyChromeExtensionDetailsUrl}
+                        className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                      >
+                        Copy details link
+                      </button>
+                    </div>
+                  )}
+                  {currentStep.image && (
+                    <div className="mt-4 overflow-hidden rounded-lg border border-blue-400/20">
+                      <img src={currentStep.image} alt={currentStep.title} className="w-full" />
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between border-t border-blue-400/20 pt-4">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEnterpriseChromeExtensionSetupStep(
+                        Math.max(0, enterpriseChromeExtensionSetupStep - 1)
+                      )
+                    }
+                    disabled={enterpriseChromeExtensionSetupStep === 0}
+                    className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/70 transition hover:border-blue-400/60 hover:text-blue-100 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    onClick={currentStep.onAction}
+                    disabled={currentStep.disabled}
+                    className="inline-flex items-center justify-center rounded-full border border-blue-500/40 bg-blue-500/20 px-5 py-2 text-xs font-semibold text-blue-100 transition hover:border-blue-400/60 hover:bg-blue-500/30 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {currentStep.actionLabel}
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
+        </Dialog>
+
+        <Dialog
           isOpen={showChromeExtensionSetupDialog}
           onClose={handleCloseChromeExtensionSetup}
           title="Install the Aglit Chrome Extension"
@@ -2375,7 +2914,8 @@ export default function App() {
             return (
               <div className="space-y-4">
                 <p className="text-sm text-blue-100/80 leading-relaxed">
-                  Install the bundled extension so Aglit can use Chrome automation and user scripts.
+                  Download the extension bundle, then enable user scripts so Aglit can automate
+                  Chrome.
                 </p>
 
                 <div
@@ -2419,6 +2959,26 @@ export default function App() {
                     >
                       Copy chrome://extensions
                     </button>
+                  )}
+                  {currentStep.title === 'Enable user scripts' && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {!isWindows && (
+                        <button
+                          type="button"
+                          onClick={handleOpenChromeExtensionDetails}
+                          className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                        >
+                          Open extension details
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleCopyChromeExtensionDetailsUrl}
+                        className="inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                      >
+                        Copy details link
+                      </button>
+                    </div>
                   )}
                   {currentStep.image && (
                     <div className="mt-4 overflow-hidden rounded-lg border border-blue-400/20">

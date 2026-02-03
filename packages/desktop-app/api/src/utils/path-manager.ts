@@ -643,6 +643,7 @@ export class PathManager {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const override = process.env.AGLIT_NODE_RUNTIME_PATH;
     const candidates: string[] = [];
+    const isProduction = process.env.NODE_ENV === 'production';
 
     if (override) {
       candidates.push(path.resolve(override));
@@ -662,15 +663,17 @@ export class PathManager {
     const userRuntimePath = path.join(this.getUserDataPath(), 'runtime', executableName);
     candidates.push(userRuntimePath);
 
-    // System PATH fallback – essential for dev mode on Windows where there is
-    // no bundled runtime directory.
-    const systemNode = resolveCommandPath(executableName);
-    if (systemNode) {
-      candidates.push(systemNode);
-    }
+    if (!isProduction) {
+      // System PATH fallback – essential for dev mode on Windows where there is
+      // no bundled runtime directory.
+      const systemNode = resolveCommandPath(executableName);
+      if (systemNode) {
+        candidates.push(systemNode);
+      }
 
-    // As a last resort, you *could* use execPath (Electron) if you want:
-    candidates.push(execPath);
+      // As a last resort in dev, fall back to execPath.
+      candidates.push(execPath);
+    }
 
     for (const candidate of candidates) {
       if (isUsableNodeBinary(candidate)) {

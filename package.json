@@ -55,6 +55,7 @@
     "capture:linux-screens": "bash scripts/test/linux-gui-screenshots.sh",
     "prepare": "husky || true",
     "deploy": "pnpm run build && node scripts/deploy/deploy-all.js",
+    "deploy:extension": "node scripts/deploy/prepare-extension-upload.js",
     "deploy:ios": "pnpm --filter @aglit-ai/mobile-app run deploy:ios",
     "deploy:android": "pnpm --filter @aglit-ai/mobile-app run deploy:android",
     "deploy:local": "pnpm --filter @aglit-ai/desktop-app run deploy:local",

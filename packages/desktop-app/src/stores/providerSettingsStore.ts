@@ -54,6 +54,8 @@ interface ProviderSettingsState {
   interactiveLearningDiarizationEnabled: boolean;
   // Show hidden chats in history (developer)
   showHiddenChats: boolean;
+  // Enterprise Chrome extension setup dialog
+  showEnterpriseExtensionSetup: boolean;
 
   // Biometric authentication for tool approvals (default: true)
   biometricToolApprovalEnabled: boolean;
@@ -98,6 +100,8 @@ interface ProviderSettingsState {
   setInteractiveLearningDiarizationEnabled: (enabled: boolean) => Promise<void>;
   /** Update hidden chats visibility */
   setShowHiddenChats: (enabled: boolean) => Promise<void>;
+  /** Update enterprise extension setup visibility */
+  setShowEnterpriseExtensionSetup: (enabled: boolean) => Promise<void>;
   /** Update biometric tool approval setting */
   setBiometricToolApprovalEnabled: (enabled: boolean) => Promise<void>;
   /** Update speak reasoning setting */
@@ -121,6 +125,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setInteractiveLearningEnabled',
       'setInteractiveLearningDiarizationEnabled',
       'setShowHiddenChats',
+      'setShowEnterpriseExtensionSetup',
       'setBiometricToolApprovalEnabled',
       'setSpeakReasoningEnabled',
       'setPreferredUIMode',
@@ -173,6 +178,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
     showHiddenChats: false,
+    showEnterpriseExtensionSetup: false,
 
     // Biometric tool approval - default on
     biometricToolApprovalEnabled: true,
@@ -231,6 +237,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           interactiveLearningDiarizationEnabled:
             (settings as any).interactiveLearningDiarizationEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
+          showEnterpriseExtensionSetup: (settings as any).showEnterpriseExtensionSetup ?? false,
           biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled !== false,
           speakReasoningEnabled: (settings as any).speakReasoningEnabled === true,
           // Preferred UI mode setting (migrate old values)
@@ -405,6 +412,24 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       } catch (err) {
         console.error('[ProviderSettingsStore] Failed to update hidden chat visibility:', err);
         set({ showHiddenChats: !enabled });
+      }
+    },
+
+    setShowEnterpriseExtensionSetup: async (enabled: boolean) => {
+      try {
+        set({ showEnterpriseExtensionSetup: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          showEnterpriseExtensionSetup: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save enterprise extension setup visibility');
+        }
+      } catch (err) {
+        console.error(
+          '[ProviderSettingsStore] Failed to update enterprise extension setup visibility:',
+          err
+        );
+        set({ showEnterpriseExtensionSetup: !enabled });
       }
     },
 

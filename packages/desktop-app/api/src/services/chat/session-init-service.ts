@@ -26,6 +26,7 @@ import {
 import { writeSessionConfigFile } from './session-config-utils';
 import { perfLog } from '../../utils/perf-log';
 import { getActiveProviderInvocations } from './chat-orchestrator-service';
+import { waitForPrewarmAwaitingMessage } from './prewarm-awaiting-message';
 
 /**
  * In-memory cache for prewarmed session configs to reduce disk I/O latency.
@@ -100,6 +101,15 @@ const normalizeModel = (value?: string | null): string | null => {
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
 };
+
+const PREWARM_WAIT_FOR_READY_MS = Math.max(
+  0,
+  Number.parseInt(process.env.AGLIT_PREWARM_WAIT_FOR_READY_MS ?? '1500', 10) || 1_500
+);
+const PREWARM_WAIT_POLL_MS = Math.max(
+  20,
+  Number.parseInt(process.env.AGLIT_PREWARM_WAIT_POLL_MS ?? '100', 10) || 100
+);
 
 export async function initializeAgentSession(
   params: InitSessionParams,
@@ -191,10 +201,17 @@ export async function initializeAgentSession(
       const findPrewarmedSession = async (): Promise<{
         id: string | null;
         config: typeof prewarmedConfig | null;
+        inFlight: { id: string; config: typeof prewarmedConfig; configPath: string } | null;
       }> => {
         const prewarmStart = performance.now();
         let resolvedId: string | null = null;
         let resolvedConfig: typeof prewarmedConfig | null = null;
+        let inFlightCandidate: {
+          id: string;
+          updatedAt: number;
+          config: any;
+          configPath: string;
+        } | null = null;
         const debugPrewarm = process.env.AGLIT_DEBUG_PREWARM === '1';
         const debugStats = {
           scanned: 0,
@@ -202,6 +219,7 @@ export async function initializeAgentSession(
           notHidden: 0,
           claimed: 0,
           notAwaiting: 0,
+          inFlight: 0,
           noWaiter: 0,
           providerMismatch: 0,
           modelMismatch: 0,
@@ -254,7 +272,7 @@ export async function initializeAgentSession(
               if (!pendingUserMessageService.hasWaiter(candidateId)) {
                 pendingUserMessageService.ensureWaiter(candidateId, 24 * 60 * 60 * 1000);
               }
-              return { id: candidateId, config: parsed };
+              return { id: candidateId, config: parsed, inFlight: null };
             } catch {
               clearKnownAwaiting(agentId, candidateId);
               continue;
@@ -360,12 +378,6 @@ export async function initializeAgentSession(
             debugStats.modelMismatch += 1;
             continue;
           }
-          let hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
-          if (!hasWaiter) {
-            debugStats.noWaiter += 1;
-            pendingUserMessageService.ensureWaiter(sessionId, 24 * 60 * 60 * 1000);
-            hasWaiter = true;
-          }
 
           const updatedAt = config?.updatedAt ? Date.parse(config.updatedAt) : NaN;
           const createdAt = config?.createdAt ? Date.parse(config.createdAt) : NaN;
@@ -375,7 +387,7 @@ export async function initializeAgentSession(
               ? createdAt
               : 0;
           const hasActiveInvocation = activeSessionIds.has(sessionId);
-          if (!hasActiveInvocation && !hasWaiter) {
+          if (!hasActiveInvocation) {
             debugStats.inactiveInvocation += 1;
             await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
               hiddenUntilUserMessage: false,
@@ -383,14 +395,25 @@ export async function initializeAgentSession(
             continue;
           }
 
+          let hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
+          if (!hasWaiter) {
+            debugStats.noWaiter += 1;
+            pendingUserMessageService.ensureWaiter(sessionId, 24 * 60 * 60 * 1000);
+            hasWaiter = true;
+          }
+
           debugStats.eligible += 1;
 
           if (!config?.awaitingUserMessage) {
             debugStats.notAwaiting += 1;
-            if (!hasActiveInvocation) {
-              await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
-                hiddenUntilUserMessage: false,
-              });
+            if (!inFlightCandidate || timestamp > inFlightCandidate.updatedAt) {
+              inFlightCandidate = {
+                id: sessionId,
+                updatedAt: timestamp,
+                config,
+                configPath: path.join(sessionsRoot, sessionId, 'session-config.json'),
+              };
+              debugStats.inFlight += 1;
             }
             continue;
           }
@@ -424,19 +447,53 @@ export async function initializeAgentSession(
 
         if (!selectedCandidate) {
           perfLog(
-            `[PERF] Session init prewarm miss: scanned=${debugStats.scanned} missingConfig=${debugStats.missingConfig} notHidden=${debugStats.notHidden} claimed=${debugStats.claimed} notAwaiting=${debugStats.notAwaiting} inactiveInvocation=${debugStats.inactiveInvocation} noWaiter=${debugStats.noWaiter} providerMismatch=${debugStats.providerMismatch} modelMismatch=${debugStats.modelMismatch}`
+            `[PERF] Session init prewarm miss: scanned=${debugStats.scanned} missingConfig=${debugStats.missingConfig} notHidden=${debugStats.notHidden} claimed=${debugStats.claimed} notAwaiting=${debugStats.notAwaiting} inFlight=${debugStats.inFlight} inactiveInvocation=${debugStats.inactiveInvocation} noWaiter=${debugStats.noWaiter} providerMismatch=${debugStats.providerMismatch} modelMismatch=${debugStats.modelMismatch}`
           );
         }
         perfLog(
           `[PERF] Session init prewarm scan total: ${(performance.now() - prewarmStart).toFixed(1)}ms`
         );
-        return { id: resolvedId, config: resolvedConfig };
+        return {
+          id: resolvedId,
+          config: resolvedConfig,
+          inFlight: inFlightCandidate
+            ? {
+                id: inFlightCandidate.id,
+                config: inFlightCandidate.config,
+                configPath: inFlightCandidate.configPath,
+              }
+            : null,
+        };
       };
 
       try {
         const initial = await findPrewarmedSession();
         prewarmedSessionId = initial.id;
         prewarmedConfig = initial.config;
+        if (!prewarmedSessionId && initial.inFlight && PREWARM_WAIT_FOR_READY_MS > 0) {
+          try {
+            const waitResult = await waitForPrewarmAwaitingMessage(initial.inFlight.configPath, {
+              timeoutMs: PREWARM_WAIT_FOR_READY_MS,
+              pollMs: PREWARM_WAIT_POLL_MS,
+            });
+            if (waitResult.status === 'ready') {
+              prewarmedSessionId = initial.inFlight.id;
+              prewarmedConfig = initial.inFlight.config;
+              console.log(
+                `✅ [SessionInit] Used in-flight prewarm session ${prewarmedSessionId} after waiting ${PREWARM_WAIT_FOR_READY_MS}ms`
+              );
+            } else if (waitResult.status === 'claimed') {
+              console.warn(
+                `⚠️ [SessionInit] In-flight prewarm session ${initial.inFlight.id} was claimed before ready`
+              );
+            }
+          } catch (error) {
+            console.warn(
+              `⚠️ [SessionInit] Failed while waiting for in-flight prewarm session ${initial.inFlight.id}:`,
+              error
+            );
+          }
+        }
       } catch (error) {
         console.warn('⚠️ [SessionInit] Failed to find prewarmed session:', error);
         prewarmedSessionId = null;

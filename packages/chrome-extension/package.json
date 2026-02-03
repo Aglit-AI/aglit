@@ -1,0 +1,9 @@
+{
+  "name": "@aglit-ai/chrome-extension",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Aglit AI Chrome extension bundle",
+  "scripts": {
+    "deploy": "node ../../scripts/deploy/prepare-extension-upload.js"
+  }
+}

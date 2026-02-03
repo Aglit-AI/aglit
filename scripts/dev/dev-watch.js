@@ -229,6 +229,18 @@ function postJson(url) {
 
 function watchChromeExtensionChanges() {
   const extensionDir = path.join(ROOT_DIR, 'packages', 'chrome-extension');
+  const hostSource = path.join(
+    ROOT_DIR,
+    'packages',
+    'desktop-app',
+    'api',
+    'src',
+    'services',
+    'core',
+    'browser',
+    'chrome-native-host.js'
+  );
+  const hostTarget = path.join(extensionDir, 'chrome-native-host.js');
   if (!fs.existsSync(extensionDir)) {
     log('⚠️ Chrome extension directory not found; skipping watch', colors.yellow);
     return null;
@@ -268,6 +280,23 @@ function watchChromeExtensionChanges() {
     debounceTimer = setTimeout(triggerEnsure, 500);
   };
 
+  const syncNativeHost = () => {
+    if (!fs.existsSync(hostSource)) {
+      return;
+    }
+    try {
+      const source = fs.readFileSync(hostSource, 'utf8');
+      const target = fs.existsSync(hostTarget) ? fs.readFileSync(hostTarget, 'utf8') : null;
+      if (source !== target) {
+        fs.writeFileSync(hostTarget, source, 'utf8');
+        log('🔁 Synced chrome-native-host.js into extension bundle', colors.green);
+        scheduleEnsure();
+      }
+    } catch (error) {
+      log(`⚠️ Failed to sync chrome-native-host.js: ${error.message}`, colors.yellow, 'warn');
+    }
+  };
+
   const watcher = chokidar.watch(extensionDir, {
     ignored: ['**/.git/**', '**/node_modules/**', '**/dist/**'],
     ignoreInitial: true,
@@ -278,6 +307,14 @@ function watchChromeExtensionChanges() {
   watcher.on('unlink', scheduleEnsure);
 
   log('👀 Watching chrome-extension for changes', colors.cyan);
+  syncNativeHost();
+
+  if (fs.existsSync(hostSource)) {
+    const hostWatcher = chokidar.watch(hostSource, { ignoreInitial: true });
+    hostWatcher.on('change', syncNativeHost);
+    hostWatcher.on('add', syncNativeHost);
+    log('👀 Watching chrome-native-host.js for changes', colors.cyan);
+  }
   return watcher;
 }
 

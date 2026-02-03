@@ -148,7 +148,8 @@ const resolveChromeExecutablePath = (): string | null => {
   return candidates.find(candidate => fs.existsSync(candidate)) ?? null;
 };
 
-const openChromeExtensionsPage = () => {
+const openChromeExtensionsPage = (urlOverride?: string) => {
+  const targetUrl = urlOverride || 'chrome://extensions/';
   if (process.platform === 'win32') {
     const chromePath = resolveChromeExecutablePath();
     if (chromePath) {
@@ -159,7 +160,7 @@ const openChromeExtensionsPage = () => {
           '--no-first-run',
           '--no-default-browser-check',
           '--new-tab',
-          'chrome://extensions/',
+          targetUrl,
         ],
         {
           timeout: 10000,
@@ -168,11 +169,11 @@ const openChromeExtensionsPage = () => {
       );
       return;
     }
-    execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
+    execSync(`cmd /c start "" "${targetUrl}"`, { timeout: 10000, windowsHide: true });
     return;
   }
 
-  execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
+  execSync(`open -a "Google Chrome" "${targetUrl}"`, { timeout: 10000 });
 };
 
 const resolveChromeExtensionPath = (): string | null => {
@@ -294,44 +295,89 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
   }
 };
 
-const getChromePreferencesPaths = (): Array<{ profile: string; path: string }> => {
-  const profiles = ['Default', 'Profile 1', 'Profile 2', 'Profile 3', 'Profile 4', 'Profile 5'];
-
+const getChromePreferenceRoots = (): string[] => {
   if (process.platform === 'darwin') {
-    const basePath = path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome');
-    return profiles.flatMap(profile => [
-      { profile, path: path.join(basePath, profile, 'Preferences') },
-      { profile, path: path.join(basePath, profile, 'Secure Preferences') },
-    ]);
+    const base = path.join(os.homedir(), 'Library', 'Application Support');
+    return [
+      path.join(base, 'Google', 'Chrome'),
+      path.join(base, 'Google', 'Chrome Beta'),
+      path.join(base, 'Google', 'Chrome Canary'),
+      path.join(base, 'Chromium'),
+    ].filter(candidate => fs.existsSync(candidate));
   }
 
   if (process.platform === 'win32') {
-    const basePath = path.join(
-      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
-      'Google',
-      'Chrome',
-      'User Data'
-    );
-    return profiles.flatMap(profile => [
-      { profile, path: path.join(basePath, profile, 'Preferences') },
-      { profile, path: path.join(basePath, profile, 'Secure Preferences') },
-    ]);
+    const base = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    return [
+      path.join(base, 'Google', 'Chrome', 'User Data'),
+      path.join(base, 'Google', 'Chrome Beta', 'User Data'),
+      path.join(base, 'Google', 'Chrome SxS', 'User Data'),
+      path.join(base, 'Chromium', 'User Data'),
+    ].filter(candidate => fs.existsSync(candidate));
   }
 
-  const basePath = path.join(os.homedir(), '.config', 'google-chrome');
-  return profiles.flatMap(profile => [
-    { profile, path: path.join(basePath, profile, 'Preferences') },
-    { profile, path: path.join(basePath, profile, 'Secure Preferences') },
-  ]);
+  const base = path.join(os.homedir(), '.config');
+  return [
+    path.join(base, 'google-chrome'),
+    path.join(base, 'google-chrome-beta'),
+    path.join(base, 'google-chrome-unstable'),
+    path.join(base, 'chromium'),
+  ].filter(candidate => fs.existsSync(candidate));
+};
+
+const getChromePreferencesPaths = (): Array<{ profile: string; path: string }> => {
+  const roots = getChromePreferenceRoots();
+  if (roots.length === 0) {
+    return [];
+  }
+
+  const profileEntries: Array<{ profile: string; path: string }> = [];
+  for (const basePath of roots) {
+    try {
+      if (!fs.existsSync(basePath)) {
+        continue;
+      }
+      const entries = fs.readdirSync(basePath, { withFileTypes: true });
+      const profileDirs = entries
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .filter(name => name === 'Default' || name.startsWith('Profile '));
+
+      for (const profile of profileDirs) {
+        profileEntries.push({ profile, path: path.join(basePath, profile, 'Preferences') });
+        profileEntries.push({
+          profile,
+          path: path.join(basePath, profile, 'Secure Preferences'),
+        });
+      }
+    } catch {
+      // Ignore parse errors for locked/partial profile directories.
+    }
+  }
+
+  return profileEntries;
 };
 
 const findExtensionInPreferences = (
   preferences: Record<string, any>
-): { id: string; enabled: boolean; path?: string } | null => {
+): {
+  id: string;
+  enabled: boolean;
+  path?: string;
+  fromWebstore?: boolean;
+  location?: number;
+} | null => {
   const settings = preferences?.extensions?.settings;
   if (!settings || typeof settings !== 'object') {
     return null;
   }
+  const matches: Array<{
+    id: string;
+    enabled: boolean;
+    path?: string;
+    fromWebstore?: boolean;
+    location?: number;
+  }> = [];
 
   for (const [extensionId, extensionData] of Object.entries(settings)) {
     if (!extensionData || typeof extensionData !== 'object') {
@@ -349,24 +395,63 @@ const findExtensionInPreferences = (
     }
 
     const state = extensionRecord.state;
-    const enabled = typeof state === 'number' ? state === 1 : Boolean(extensionRecord.enabled);
-    return {
+    const enabledField = extensionRecord.enabled;
+    const disableReasons = Array.isArray(extensionRecord.disable_reasons)
+      ? extensionRecord.disable_reasons
+      : [];
+    let enabled: boolean;
+    if (typeof state === 'number') {
+      enabled = state === 1;
+    } else if (typeof enabledField === 'boolean') {
+      enabled = enabledField;
+    } else if (disableReasons.length > 0) {
+      enabled = false;
+    } else {
+      enabled = true;
+    }
+    matches.push({
       id: extensionId,
       enabled,
       path: typeof extensionPath === 'string' ? extensionPath : undefined,
-    };
+      fromWebstore: extensionRecord.from_webstore === true,
+      location: typeof extensionRecord.location === 'number' ? extensionRecord.location : undefined,
+    });
   }
 
-  return null;
+  if (matches.length === 0) {
+    return null;
+  }
+
+  const webstoreEnabled = matches.find(match => match.fromWebstore && match.enabled);
+  if (webstoreEnabled) {
+    return webstoreEnabled;
+  }
+  const enabledMatch = matches.find(match => match.enabled);
+  if (enabledMatch) {
+    return enabledMatch;
+  }
+  const webstoreMatch = matches.find(match => match.fromWebstore);
+  if (webstoreMatch) {
+    return webstoreMatch;
+  }
+  return matches[0];
 };
 
-const findExtensionInChromeProfiles = (): {
+type ChromeExtensionMatch = {
   id: string;
   enabled: boolean;
   path?: string;
   profile?: string;
   source?: string;
-} | null => {
+  fromWebstore?: boolean;
+  location?: number;
+};
+
+const findExtensionInChromeProfiles = (): ChromeExtensionMatch | null => {
+  let fallback: ChromeExtensionMatch | null = null;
+  let webstoreMatch: ChromeExtensionMatch | null = null;
+  let enabledMatch: ChromeExtensionMatch | null = null;
+
   for (const entry of getChromePreferencesPaths()) {
     try {
       if (!fs.existsSync(entry.path)) {
@@ -376,17 +461,29 @@ const findExtensionInChromeProfiles = (): {
       const preferences = JSON.parse(raw) as Record<string, any>;
       const match = findExtensionInPreferences(preferences);
       if (match) {
-        return {
+        const record = {
           ...match,
           profile: entry.profile,
           source: entry.path,
         };
+        if (record.fromWebstore && record.enabled) {
+          return record;
+        }
+        if (record.fromWebstore && !webstoreMatch) {
+          webstoreMatch = record;
+        }
+        if (record.enabled && !enabledMatch) {
+          enabledMatch = record;
+        }
+        if (!fallback) {
+          fallback = record;
+        }
       }
     } catch {
       // Ignore parse errors for locked/partial preference files.
     }
   }
-  return null;
+  return webstoreMatch || enabledMatch || fallback;
 };
 
 export function createSystemRouter(
@@ -1298,6 +1395,8 @@ export function createSystemRouter(
         const interactiveLearningDiarizationEnabled =
           await systemSettingsService.isInteractiveLearningDiarizationEnabled();
         const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
+        const showEnterpriseExtensionSetup =
+          await systemSettingsService.isShowEnterpriseExtensionSetupEnabled();
         const biometricToolApprovalEnabled =
           await systemSettingsService.isBiometricToolApprovalEnabled();
         const speakReasoningEnabled = await systemSettingsService.isSpeakReasoningEnabled();
@@ -1340,6 +1439,7 @@ export function createSystemRouter(
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
               showHiddenChats,
+              showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
               createdAt: user.createdAt,
@@ -1358,6 +1458,7 @@ export function createSystemRouter(
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
               showHiddenChats,
+              showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
             },
@@ -1384,6 +1485,7 @@ export function createSystemRouter(
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
           showHiddenChats,
+          showEnterpriseExtensionSetup,
           biometricToolApprovalEnabled,
           speakReasoningEnabled,
           providerSettings,
@@ -1469,6 +1571,9 @@ export function createSystemRouter(
         if (typeof showHiddenChats === 'boolean') {
           settingsUpdate.showHiddenChats = showHiddenChats;
         }
+        if (typeof showEnterpriseExtensionSetup === 'boolean') {
+          settingsUpdate.showEnterpriseExtensionSetup = showEnterpriseExtensionSetup;
+        }
         if (typeof biometricToolApprovalEnabled === 'boolean') {
           settingsUpdate.biometricToolApprovalEnabled = biometricToolApprovalEnabled;
         }
@@ -1512,6 +1617,7 @@ export function createSystemRouter(
             interactiveLearningDiarizationEnabled:
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
             showHiddenChats: systemSettings.showHiddenChats ?? false,
+            showEnterpriseExtensionSetup: systemSettings.showEnterpriseExtensionSetup ?? false,
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
             speakReasoningEnabled: systemSettings.speakReasoningEnabled === true,
             enableAnywhereAccess: finalRemoteAccessSetting,
@@ -3669,6 +3775,7 @@ export function createSystemRouter(
         ...extensionStatus,
         extensionId: extensionRecord?.id,
         extensionProfile: extensionRecord?.profile,
+        extensionFromWebstore: extensionRecord?.fromWebstore ?? false,
         nativeHostManifestPath: manifestPath,
         nativeHostManifestExists,
         status: 'connected',
@@ -3686,6 +3793,7 @@ export function createSystemRouter(
       ...extensionStatus,
       extensionId: extensionRecord?.id,
       extensionProfile: extensionRecord?.profile,
+      extensionFromWebstore: extensionRecord?.fromWebstore ?? false,
       nativeHostManifestPath: manifestPath,
       nativeHostManifestExists,
       status: 'not_connected',
@@ -3716,9 +3824,15 @@ export function createSystemRouter(
     handler: chromeExtensionEnsureHandler,
   });
 
-  const chromeExtensionOpenPageHandler = async (_req: Request, res: Response) => {
+  const chromeExtensionOpenPageHandler = async (req: Request, res: Response) => {
     try {
-      openChromeExtensionsPage();
+      const extensionId =
+        typeof req.body?.extensionId === 'string' ? req.body.extensionId.trim() : '';
+      if (extensionId) {
+        openChromeExtensionsPage(`chrome://extensions/?id=${extensionId}`);
+      } else {
+        openChromeExtensionsPage();
+      }
       return res.json({ success: true });
     } catch (error) {
       console.warn('⚠️ [SystemRouter] Failed to open chrome://extensions:', error);
