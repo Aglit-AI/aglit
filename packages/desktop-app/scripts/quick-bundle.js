@@ -22,8 +22,22 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(ROOT, '..', '..');
-const RELEASE_DIR = path.join(REPO_ROOT, 'release', 'mac-arm64');
-const APP_PATH = path.join(RELEASE_DIR, 'Aglit AI.app');
+const platform = process.platform;
+const isMac = platform === 'darwin';
+const isWindows = platform === 'win32';
+const isLinux = platform === 'linux';
+
+const RELEASE_DIR = isMac
+  ? path.join(REPO_ROOT, 'release', 'mac-arm64')
+  : isWindows
+    ? path.join(REPO_ROOT, 'release', 'win-unpacked')
+    : path.join(REPO_ROOT, 'release', 'linux-unpacked');
+
+const APP_PATH = isMac
+  ? path.join(RELEASE_DIR, 'Aglit AI.app')
+  : isWindows
+    ? path.join(RELEASE_DIR, 'Aglit AI.exe')
+    : path.join(RELEASE_DIR, 'Aglit AI');
 
 const args = process.argv.slice(2);
 const noOpen = args.includes('--no-open');
@@ -38,6 +52,7 @@ function run(cmd, cmdArgs, options = {}) {
   const result = spawnSync(cmd, cmdArgs, {
     cwd: ROOT,
     stdio: 'inherit',
+    shell: isWindows,
     env: {
       ...process.env,
       NODE_ENV: 'production',
@@ -49,7 +64,10 @@ function run(cmd, cmdArgs, options = {}) {
   const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
   if (result.status !== 0) {
-    console.error(`❌ Command failed: ${cmd} ${cmdArgs.join(' ')}`);
+    if (result.error) {
+      console.error(`??? Command error: ${result.error.message}`);
+    }
+    console.error(`??? Command failed: ${cmd} ${cmdArgs.join(' ')}`);
     process.exit(result.status || 1);
   }
 
@@ -66,10 +84,14 @@ async function main() {
     fs.rmSync(RELEASE_DIR, { recursive: true, force: true });
   }
 
-  // Step 1: Build Swift helpers (uses caching)
+  // Step 1: Build native helpers (uses caching)
   log('Step 1/4: Building native helpers (cached)...');
   run('pnpm', ['run', 'build:screen-capture-helper']);
   run('pnpm', ['run', 'build:camera-capture-helper']);
+  if (isWindows) {
+    run('pnpm', ['run', 'build:windows-audio-capture-helper']);
+    run('pnpm', ['run', 'build:windows-window-enumeration-helper']);
+  }
   run('pnpm', ['run', 'build:home-assistant-helper']);
   run('pnpm', ['run', 'build:sdk-xpc-client']);
   run('pnpm', ['run', 'build:sdk-xpc-broker']);
@@ -100,12 +122,13 @@ async function main() {
 
   // Step 4: Package to directory
   log('\nStep 4/4: Packaging app...');
+  const builderTarget = isMac ? '--mac' : isWindows ? '--win' : '--linux';
   run('pnpm', [
     'exec',
     'electron-builder',
     '--config',
     'electron-builder.config.cjs',
-    '--mac',
+    builderTarget,
     '--dir',
   ]);
 
@@ -120,8 +143,12 @@ async function main() {
   log(`   App: ${APP_PATH}`);
 
   if (!noOpen) {
-    log('\n🚀 Opening app...');
-    spawn('open', [APP_PATH], { detached: true, stdio: 'ignore' }).unref();
+    log('\nOpening app...');
+    if (isMac) {
+      spawn('open', [APP_PATH], { detached: true, stdio: 'ignore' }).unref();
+    } else if (isWindows) {
+      spawn('cmd', ['/c', 'start', '', APP_PATH], { detached: true, stdio: 'ignore' }).unref();
+    }
   }
 }
 

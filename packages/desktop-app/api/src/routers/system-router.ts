@@ -106,12 +106,18 @@ const getChromeExtensionPathCandidates = (): string[] => {
     'desktop-app',
     CHROME_EXTENSION_FOLDER_NAME
   );
+  const extensionResourcesFolder =
+    process.platform === 'win32'
+      ? path.join(installRoot, 'resources', CHROME_EXTENSION_FOLDER_NAME)
+      : null;
   const workspaceRoot = PathManager.findWorkspaceRoot();
   const workspaceCandidates = workspaceRoot
     ? [path.join(workspaceRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME)]
     : [];
   return [
-    ...(process.platform === 'win32' ? [extensionFolder, extensionDesktopFolder] : []),
+    ...(process.platform === 'win32'
+      ? [extensionFolder, extensionDesktopFolder, extensionResourcesFolder].filter(Boolean)
+      : []),
     extensionFolder,
     extensionDesktopFolder,
     path.join(installRoot, CHROME_EXTENSION_FOLDER_NAME),
