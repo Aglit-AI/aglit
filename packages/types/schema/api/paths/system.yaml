@@ -1175,6 +1175,27 @@
                   extensionPath:
                     type: string
                     description: Extension path if detected
+                  bundleVersion:
+                    type: string
+                    description: Version of the bundled extension, if available
+                  installedVersion:
+                    type: string
+                    description: Version of the installed extension, if available
+                  userScriptsSupported:
+                    type: boolean
+                    description: Whether the extension supports user scripts
+                  userScriptsEnabled:
+                    type: boolean
+                    description: Whether user scripts are enabled in Chrome
+                  userScriptsRegistered:
+                    type: number
+                    description: Count of registered user scripts
+                  userScriptsConfigured:
+                    type: boolean
+                    description: Whether user scripts have been configured
+                  userScriptsLastError:
+                    type: string
+                    description: Last user scripts error message, if any
 
   /system/chrome-extension-install:
     post:
@@ -1214,6 +1235,46 @@
                   updated:
                     type: boolean
                   extensionPath:
+                    type: string
+
+  /system/chrome-extension-open-page:
+    post:
+      operationId: openChromeExtensionPage
+      summary: Open chrome://extensions in Google Chrome
+      tags: [System]
+      responses:
+        '200':
+          description: Open helper result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  error:
+                    type: string
+
+  /system/chrome-extension-download:
+    post:
+      operationId: downloadChromeExtensionBundle
+      summary: Copy the bundled Chrome extension into Downloads
+      tags: [System]
+      responses:
+        '200':
+          description: Download helper result
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success]
+                properties:
+                  success:
+                    type: boolean
+                  path:
+                    type: string
+                  version:
                     type: string
                   error:
                     type: string

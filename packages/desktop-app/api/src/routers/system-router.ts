@@ -3485,10 +3485,15 @@ export function createSystemRouter(
         : await chromeExtensionService.isChromeInstalled();
 
     if (!chromeInstalled) {
+      const bundleVersion = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
+        ? readExtensionVersion(CHROME_EXTENSION_TARGET_PATH)
+        : null;
       return res.json({
         chromeInstalled: false,
         extensionInstalled: false,
         connected: false,
+        bundleVersion,
+        installedVersion: null,
         status: 'not_installed',
       });
     }
@@ -3496,12 +3501,23 @@ export function createSystemRouter(
     // Use ChromeExtensionService to ping the extension via native messaging
     // This verifies the extension is actually installed AND the native messaging host is working
     const isAvailable = await chromeExtensionService.isExtensionAvailable();
+    const extensionStatus = isAvailable ? await chromeExtensionService.getExtensionStatus() : {};
 
     const extensionPath = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
       ? CHROME_EXTENSION_TARGET_PATH
       : resolveChromeExtensionPath();
 
     const extensionRecord = findExtensionInChromeProfiles();
+    const bundleVersion = fs.existsSync(CHROME_EXTENSION_TARGET_PATH)
+      ? readExtensionVersion(CHROME_EXTENSION_TARGET_PATH)
+      : extensionPath
+        ? readExtensionVersion(extensionPath)
+        : null;
+    const installedVersionFromPath =
+      extensionRecord?.path && typeof extensionRecord.path === 'string'
+        ? readExtensionVersion(extensionRecord.path)
+        : null;
+    const installedVersion = installedVersionFromPath ?? extensionStatus?.extensionVersion ?? null;
     const manifestPath =
       process.platform === 'win32'
         ? path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${NATIVE_HOST_NAME}.json`)
@@ -3518,6 +3534,9 @@ export function createSystemRouter(
         extensionInstalled: true,
         connected: true,
         extensionPath,
+        bundleVersion,
+        installedVersion,
+        ...extensionStatus,
         extensionId: extensionRecord?.id,
         extensionProfile: extensionRecord?.profile,
         nativeHostManifestPath: manifestPath,
@@ -3532,6 +3551,9 @@ export function createSystemRouter(
       extensionEnabled: extensionRecord?.enabled ?? false,
       connected: false,
       extensionPath,
+      bundleVersion,
+      installedVersion,
+      ...extensionStatus,
       extensionId: extensionRecord?.id,
       extensionProfile: extensionRecord?.profile,
       nativeHostManifestPath: manifestPath,
@@ -3562,6 +3584,58 @@ export function createSystemRouter(
     path: '/chrome-extension-ensure',
     method: 'POST',
     handler: chromeExtensionEnsureHandler,
+  });
+
+  const chromeExtensionOpenPageHandler = async (_req: Request, res: Response) => {
+    try {
+      if (process.platform === 'win32') {
+        execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
+      } else {
+        execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
+      }
+      return res.json({ success: true });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Failed to open chrome://extensions:', error);
+      return res.json({ success: false, error: 'Failed to open chrome://extensions' });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-extension-open-page',
+    method: 'POST',
+    handler: chromeExtensionOpenPageHandler,
+  });
+
+  const chromeExtensionDownloadHandler = async (_req: Request, res: Response) => {
+    const result = ensureChromeExtensionBundle();
+    if (!result.success || !result.path) {
+      return res.json({ success: false, error: 'Extension bundle not found' });
+    }
+
+    try {
+      const version = readExtensionVersion(result.path);
+      const downloadsPath = path.join(os.homedir(), 'Downloads');
+      const targetPath = path.join(downloadsPath, 'aglit-chrome-extension');
+
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      fs.mkdirSync(targetPath, { recursive: true });
+      fs.cpSync(result.path, targetPath, { recursive: true });
+
+      return res.json({
+        success: true,
+        path: targetPath,
+        version,
+      });
+    } catch (error) {
+      console.warn('⚠️ [SystemRouter] Chrome extension download failed:', error);
+      return res.json({ success: false, error: 'Failed to copy extension bundle' });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/chrome-extension-download',
+    method: 'POST',
+    handler: chromeExtensionDownloadHandler,
   });
 
   // Chrome Extension install helper (opens extensions page + extension folder)

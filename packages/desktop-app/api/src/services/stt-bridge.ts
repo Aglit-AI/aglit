@@ -867,11 +867,11 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
     return false;
   }
 
-  // On macOS use mlx_whisper (Apple Silicon GPU), on Windows/Linux use openai-whisper
+  // Use importlib checks to avoid slow imports (mlx_whisper can take >10s to import).
   const checkCommand =
     process.platform === 'darwin'
-      ? 'import mlx_whisper; print("ok")'
-      : 'import whisper; print("ok")';
+      ? 'import importlib.util; spec = importlib.util.find_spec("mlx_whisper"); print("ok") if spec else exit(1)'
+      : 'import importlib.util; spec = importlib.util.find_spec("whisper"); print("ok") if spec else exit(1)';
 
   const effectiveTimeoutMs = typeof timeoutMs === 'number' ? timeoutMs : 15000;
 
@@ -938,6 +938,38 @@ async function findSystemPython(): Promise<{ executable: string; args: string[] 
  * Create the Whisper venv on Windows/Linux with openai-whisper.
  * On macOS, venvs are pre-bundled with mlx-whisper.
  */
+function getWhisperPackages(): { label: string; packages: string[] } {
+  if (process.platform === 'darwin') {
+    return { label: 'mlx-whisper', packages: ['mlx-whisper'] };
+  }
+  return { label: 'openai-whisper', packages: ['openai-whisper', 'numpy', 'scipy'] };
+}
+
+function installWhisperPackages(): void {
+  const { label, packages } = getWhisperPackages();
+
+  console.log(`📥 [STTBridge] Installing ${label} (this may take a few minutes)...`);
+  const pipResult = spawnSync(getVenvPython(), ['-m', 'pip', 'install', '--upgrade', 'pip'], {
+    encoding: 'utf8',
+    timeout: 120000,
+    env: getPythonEnv(),
+  });
+  if (pipResult.status !== 0) {
+    console.warn(`⚠️ [STTBridge] pip upgrade warning: ${pipResult.stderr}`);
+  }
+
+  const installResult = spawnSync(
+    getVenvPython(),
+    ['-m', 'pip', 'install', ...packages],
+    { encoding: 'utf8', timeout: 600000, env: getPythonEnv() }
+  );
+  if (installResult.status !== 0) {
+    throw new Error(
+      `Failed to install ${label}: ${installResult.stderr || installResult.error}`
+    );
+  }
+}
+
 async function createWhisperVenv(): Promise<void> {
   const venvDir = getVenvDir();
   const python = await findSystemPython();
@@ -957,28 +989,7 @@ async function createWhisperVenv(): Promise<void> {
     throw new Error(`Failed to create venv: ${venvResult.stderr || venvResult.error}`);
   }
 
-  // Install openai-whisper and dependencies
-  console.log(`📥 [STTBridge] Installing openai-whisper (this may take a few minutes)...`);
-  const pipResult = spawnSync(getVenvPython(), ['-m', 'pip', 'install', '--upgrade', 'pip'], {
-    encoding: 'utf8',
-    timeout: 120000,
-    env: getPythonEnv(),
-  });
-  if (pipResult.status !== 0) {
-    console.warn(`⚠️ [STTBridge] pip upgrade warning: ${pipResult.stderr}`);
-  }
-
-  const installResult = spawnSync(
-    getVenvPython(),
-    ['-m', 'pip', 'install', 'openai-whisper', 'numpy', 'scipy'],
-    { encoding: 'utf8', timeout: 600000, env: getPythonEnv() }
-  );
-  if (installResult.status !== 0) {
-    throw new Error(
-      `Failed to install openai-whisper: ${installResult.stderr || installResult.error}`
-    );
-  }
-
+  installWhisperPackages();
   console.log(`✅ [STTBridge] Whisper venv created successfully`);
 }
 
@@ -1010,7 +1021,18 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
     );
   }
 
-  // On macOS: wait for bundled venv extraction (runs in background on startup)
+  // On macOS in dev: auto-create the venv if it doesn't exist.
+  if (process.platform === 'darwin' && PathManager.isDevMode() && !fs.existsSync(pythonPath)) {
+    await createWhisperVenv();
+    if (await isPythonEnvReady()) {
+      return;
+    }
+    throw new Error(
+      `Whisper venv was created at ${venvPath} but mlx_whisper package verification failed.`
+    );
+  }
+
+  // On macOS (prod): wait for bundled venv extraction (runs in background on startup)
   if (!fs.existsSync(pythonPath)) {
     const startWait = Date.now();
     const checkIntervalMs = 2000;
@@ -1048,6 +1070,17 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
         `✅ [STTBridge] Whisper venv fully ready after ${Math.round((Date.now() - startWait) / 1000)}s`
       );
       return;
+    }
+  }
+
+  if (process.platform === 'darwin' && PathManager.isDevMode()) {
+    try {
+      installWhisperPackages();
+      if (await isPythonEnvReady()) {
+        return;
+      }
+    } catch (error: any) {
+      console.warn(`⚠️ [STTBridge] Whisper repair failed: ${error.message}`);
     }
   }
 

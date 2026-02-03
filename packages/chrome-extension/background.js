@@ -151,6 +151,11 @@ function logUserScriptEvent(event) {
   }
 }
 
+const SHARED_SCRIPT_REQUEST_TIMEOUT_MS = 5000;
+const sharedScriptRequests = new Map();
+let sharedScriptsHydrated = false;
+let sharedScriptsHydrating = null;
+
 function describeDebuggerException(details) {
   if (!details) {
     return 'unknown error';
@@ -469,6 +474,61 @@ async function syncUserScriptRegistrations(scripts) {
   }
 }
 
+function buildSharedScriptRequestId() {
+  return `ext_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function sendSharedScriptRequest(type, payload = {}) {
+  return new Promise(resolve => {
+    if (!nativePort) {
+      resolve({ ok: false, error: 'native_host_unavailable' });
+      return;
+    }
+    const requestId = buildSharedScriptRequestId();
+    const timeoutId = setTimeout(() => {
+      if (sharedScriptRequests.has(requestId)) {
+        sharedScriptRequests.delete(requestId);
+      }
+      resolve({ ok: false, error: 'native_host_timeout' });
+    }, SHARED_SCRIPT_REQUEST_TIMEOUT_MS);
+
+    sharedScriptRequests.set(requestId, response => {
+      clearTimeout(timeoutId);
+      resolve(response || { ok: false, error: 'native_host_error' });
+    });
+
+    nativePort.postMessage({ type, requestId, ...payload });
+  });
+}
+
+async function hydrateScriptsFromSharedStore(localScripts) {
+  if (sharedScriptsHydrated || sharedScriptsHydrating) {
+    return;
+  }
+  if (!nativePort) {
+    return;
+  }
+
+  sharedScriptsHydrating = (async () => {
+    const response = await sendSharedScriptRequest('sharedScripts:list');
+    const remoteScripts = Array.isArray(response?.scripts) ? response.scripts : [];
+
+    if (remoteScripts.length > 0) {
+      await updateScriptCache(remoteScripts, { skipSharedSync: true });
+    } else if (Array.isArray(localScripts) && localScripts.length > 0) {
+      await sendSharedScriptRequest('sharedScripts:replace', { scripts: localScripts });
+    }
+
+    sharedScriptsHydrated = true;
+  })();
+
+  try {
+    await sharedScriptsHydrating;
+  } finally {
+    sharedScriptsHydrating = null;
+  }
+}
+
 function readScriptsFromStorage() {
   return new Promise(resolve => {
     chrome.storage.local.get({ [SCRIPT_STORAGE_KEY]: [] }, result => {
@@ -486,6 +546,7 @@ async function ensureScriptsLoaded() {
   state.userScripts = scripts;
   state.scriptsLoaded = true;
   await syncUserScriptRegistrations(state.userScripts);
+  await hydrateScriptsFromSharedStore(state.userScripts);
   return scripts;
 }
 
@@ -495,11 +556,15 @@ function writeScriptsToStorage(scripts) {
   });
 }
 
-async function updateScriptCache(scripts) {
+async function updateScriptCache(scripts, options = {}) {
   state.userScripts = scripts;
   state.scriptsLoaded = true;
   await writeScriptsToStorage(scripts);
   await syncUserScriptRegistrations(state.userScripts);
+  if (options.skipSharedSync) {
+    return;
+  }
+  await sendSharedScriptRequest('sharedScripts:replace', { scripts });
 }
 
 function isRestrictedUrl(url) {
@@ -1390,11 +1455,21 @@ async function handleCaptureScreenshot(message) {
 }
 
 async function handleStatus() {
+  if (supportsUserScripts()) {
+    await ensureScriptsLoaded();
+    await syncUserScriptRegistrations(state.userScripts);
+  }
   return {
     ok: true,
     attachedTabId: state.attachedTabId,
     networkLogCount: state.networkLogs.length,
     activeDownloads: state.downloads.size,
+    extensionVersion: chrome.runtime.getManifest()?.version || null,
+    userScriptsSupported: supportsUserScripts(),
+    userScriptsEnabled: state.userScriptsEnabled,
+    userScriptsRegistered: state.userScriptsRegistered,
+    userScriptsConfigured: state.userScriptsConfigured,
+    userScriptsLastError: state.userScriptsLastError,
   };
 }
 
@@ -1814,6 +1889,12 @@ function connectToNativeHost() {
     nativePort = chrome.runtime.connectNative('com.aglit.ai.chrome_bridge');
 
     nativePort.onMessage.addListener(async message => {
+      if (message?.requestId && sharedScriptRequests.has(message.requestId)) {
+        const resolver = sharedScriptRequests.get(message.requestId);
+        sharedScriptRequests.delete(message.requestId);
+        resolver(message);
+        return;
+      }
       try {
         const response = await handleNativeMessage(message);
         // Include requestId in response for request routing
@@ -1839,6 +1920,7 @@ function connectToNativeHost() {
     });
 
     console.log('[Aglit] Connected to native messaging host');
+    void hydrateScriptsFromSharedStore(state.userScripts);
   } catch (error) {
     console.warn('[Aglit] Failed to connect to native host:', error.message);
     nativePort = null;

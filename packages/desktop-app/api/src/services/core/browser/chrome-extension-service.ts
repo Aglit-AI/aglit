@@ -228,6 +228,33 @@ export class ChromeExtensionService {
     }
   }
 
+  async getExtensionStatus(): Promise<{
+    userScriptsSupported?: boolean;
+    userScriptsEnabled?: boolean;
+    userScriptsRegistered?: number;
+    userScriptsConfigured?: boolean;
+    userScriptsLastError?: string | null;
+    extensionVersion?: string | null;
+  }> {
+    try {
+      const response = await this.sendNativeMessage({ type: 'status' }, 1000);
+      if (!response.ok || typeof response !== 'object') {
+        return {};
+      }
+      return {
+        extensionVersion: response.extensionVersion ?? null,
+        userScriptsSupported: response.userScriptsSupported,
+        userScriptsEnabled: response.userScriptsEnabled,
+        userScriptsRegistered: response.userScriptsRegistered,
+        userScriptsConfigured: response.userScriptsConfigured,
+        userScriptsLastError: response.userScriptsLastError ?? null,
+      };
+    } catch (error) {
+      console.warn('⚠️ [ChromeExtensionService] Failed to fetch extension status:', error);
+      return {};
+    }
+  }
+
   /**
    * Force refresh the extension availability check
    */

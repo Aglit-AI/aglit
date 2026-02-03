@@ -45,6 +45,7 @@ function resolveUserDataPath() {
 
 const logDir = path.join(resolveUserDataPath(), 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
+const sharedScriptsPath = path.join(resolveUserDataPath(), 'tools', 'user-scripts.json');
 
 function log(message) {
   try {
@@ -54,6 +55,45 @@ function log(message) {
   } catch (error) {
     // Ignore logging errors
   }
+}
+
+function readSharedScripts() {
+  try {
+    if (!fs.existsSync(sharedScriptsPath)) {
+      return [];
+    }
+    const raw = fs.readFileSync(sharedScriptsPath, 'utf8');
+    const data = JSON.parse(raw);
+    return Array.isArray(data) ? data : [];
+  } catch (error) {
+    log(`Failed to read shared scripts: ${error.message}`);
+    return [];
+  }
+}
+
+function writeSharedScripts(scripts) {
+  try {
+    fs.mkdirSync(path.dirname(sharedScriptsPath), { recursive: true });
+    fs.writeFileSync(sharedScriptsPath, JSON.stringify(scripts, null, 2));
+    return true;
+  } catch (error) {
+    log(`Failed to write shared scripts: ${error.message}`);
+    return false;
+  }
+}
+
+function upsertSharedScript(scripts, script) {
+  if (!script || !script.id) {
+    return scripts;
+  }
+  const next = Array.isArray(scripts) ? [...scripts] : [];
+  const index = next.findIndex(entry => entry?.id === script.id);
+  if (index >= 0) {
+    next[index] = { ...next[index], ...script };
+  } else {
+    next.push(script);
+  }
+  return next;
 }
 
 /**
@@ -350,6 +390,46 @@ function handleExtensionMessage(message) {
     return;
   }
 
+  if (typeof message?.type === 'string' && message.type.startsWith('sharedScripts:')) {
+    const requestId = message.requestId;
+    const sendResponse = payload => sendMessage({ requestId, ...payload });
+
+    if (message.type === 'sharedScripts:list') {
+      const scripts = readSharedScripts();
+      sendResponse({ ok: true, scripts });
+      return;
+    }
+
+    if (message.type === 'sharedScripts:replace') {
+      const scripts = Array.isArray(message.scripts) ? message.scripts : [];
+      const ok = writeSharedScripts(scripts);
+      sendResponse({ ok });
+      return;
+    }
+
+    if (message.type === 'sharedScripts:add' || message.type === 'sharedScripts:update') {
+      const scripts = readSharedScripts();
+      const nextScripts = upsertSharedScript(scripts, message.script);
+      const ok = writeSharedScripts(nextScripts);
+      sendResponse({ ok });
+      return;
+    }
+
+    if (message.type === 'sharedScripts:delete') {
+      const scripts = readSharedScripts();
+      const scriptId = message.scriptId;
+      const nextScripts = scriptId
+        ? scripts.filter(entry => entry?.id !== scriptId)
+        : scripts;
+      const ok = writeSharedScripts(nextScripts);
+      sendResponse({ ok });
+      return;
+    }
+
+    sendResponse({ ok: false, error: 'Unknown sharedScripts action' });
+    return;
+  }
+
   // Otherwise, handle as a normal message
   log(`Received message from extension: ${JSON.stringify(message)}`);
 }
@@ -412,6 +492,14 @@ function handleMessage(message) {
         downloadId: message.downloadId,
         requestId: message.requestId,
         auth: createMessageAuth('getDownloadProgress'),
+      });
+      break;
+
+    case 'status':
+      sendMessage({
+        type: 'status',
+        requestId: message.requestId,
+        auth: createMessageAuth('status'),
       });
       break;
 
