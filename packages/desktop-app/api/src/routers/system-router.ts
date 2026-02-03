@@ -119,6 +119,41 @@ const getChromeExtensionPathCandidates = (): string[] => {
   ];
 };
 
+const resolveChromeExecutablePath = (): string | null => {
+  if (process.platform !== 'win32') {
+    return null;
+  }
+
+  const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
+  const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const localAppData = process.env.LOCALAPPDATA;
+
+  const candidates = [
+    path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    localAppData ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe') : null,
+  ].filter(Boolean) as string[];
+
+  return candidates.find(candidate => fs.existsSync(candidate)) ?? null;
+};
+
+const openChromeExtensionsPage = () => {
+  if (process.platform === 'win32') {
+    const chromePath = resolveChromeExecutablePath();
+    if (chromePath) {
+      execFileSync(chromePath, ['--new-tab', 'chrome://extensions'], {
+        timeout: 10000,
+        windowsHide: true,
+      });
+      return;
+    }
+    execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
+    return;
+  }
+
+  execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
+};
+
 const resolveChromeExtensionPath = (): string | null => {
   for (const candidate of getChromeExtensionPathCandidates()) {
     if (fs.existsSync(candidate)) {
@@ -3588,11 +3623,7 @@ export function createSystemRouter(
 
   const chromeExtensionOpenPageHandler = async (_req: Request, res: Response) => {
     try {
-      if (process.platform === 'win32') {
-        execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
-      } else {
-        execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
-      }
+      openChromeExtensionsPage();
       return res.json({ success: true });
     } catch (error) {
       console.warn('⚠️ [SystemRouter] Failed to open chrome://extensions:', error);
@@ -3651,13 +3682,13 @@ export function createSystemRouter(
 
     try {
       if (process.platform === 'win32') {
-        execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
+        openChromeExtensionsPage();
         execSync(`cmd /c start "" "${extensionPath.replace(/"/g, '\\"')}"`, {
           timeout: 5000,
           windowsHide: true,
         });
       } else {
-        execSync(`open -a "Google Chrome" "chrome://extensions"`, { timeout: 10000 });
+        openChromeExtensionsPage();
         execSync(`open "${extensionPath.replace(/"/g, '\\"')}"`, { timeout: 5000 });
       }
       return res.json({ success: true });
