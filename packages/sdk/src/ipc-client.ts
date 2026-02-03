@@ -454,6 +454,17 @@ const runHelperOnce = async (
       });
     }, timeoutMs);
 
+    if (!child.stdout || !child.stderr || !child.stdin) {
+      clearTimeout(timer);
+      child.kill('SIGKILL');
+      finalize({
+        ok: false,
+        error: 'Local SDK IPC helper failed to initialize stdio pipes',
+        retryable: true,
+      });
+      return;
+    }
+
     child.stdout.on('data', chunk => {
       stdoutChunks.push(Buffer.from(chunk));
     });
