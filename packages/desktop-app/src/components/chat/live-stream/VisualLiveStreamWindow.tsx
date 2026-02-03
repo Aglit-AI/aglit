@@ -20,7 +20,7 @@ import type {
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import { Loader2 } from 'lucide-react';
 
-import { p1_desktopTools } from '../../../generated/tool-client';
+import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
@@ -1133,14 +1133,49 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [isInteractive]);
 
-  // Handle focus button click - brings the window/app to the foreground
+  // Handle focus button click - brings the window/app/tab to the foreground
   const handleFocusWindow = useCallback(async () => {
-    if (!appId || appId === WELL_KNOWN_APP_IDS.DESKTOP || isExtensionBrowserStream) {
-      // Desktop streams don't have a specific app to focus
+    if (!appId || appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+      // Desktop streams don't have a specific app/tab to focus
       return;
     }
 
     try {
+      if (isExtensionBrowserStream) {
+        if (browserTabId == null) {
+          return;
+        }
+        await p1_browserTools.browser(
+          {
+            action: 'switch_tab',
+            tabId: browserTabId,
+            windowId: windowId ?? streamId,
+          },
+          'UI: Focus browser tab from live stream',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        );
+        await p1_desktopTools.desktop(
+          {
+            action: 'focus',
+            appId,
+            appName: appName ?? undefined,
+            windowTitle: windowName ?? undefined,
+          },
+          'UI: Focus browser window from live stream',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        );
+        return;
+      }
       const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
       await p1_desktopTools.desktop(
         {
@@ -1159,16 +1194,22 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     } catch (error) {
       console.error('[VisualLiveStreamWindow] Failed to focus window:', error);
     }
-  }, [appId, windowId, agentId, sessionId]);
+  }, [
+    appId,
+    appName,
+    windowName,
+    windowId,
+    streamId,
+    agentId,
+    sessionId,
+    isExtensionBrowserStream,
+    browserTabId,
+  ]);
 
   // Determine if focus button should be shown
   // Only show for app streams (not desktop/display-level streams)
   const canFocusWindow = Boolean(
-    appId &&
-    appId !== WELL_KNOWN_APP_IDS.DESKTOP &&
-    !isExtensionBrowserStream &&
-    sessionId &&
-    agentId
+    appId && appId !== WELL_KNOWN_APP_IDS.DESKTOP && sessionId && agentId
   );
 
   // Container classes based on variant
