@@ -36,7 +36,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     error: null,
     terminalSessionId: null,
   });
-  const lineBreak = '\r';
+  const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
+  const lineBreak = isWindows ? '\r\n' : '\n';
+  const claudeLineBreak = '\r';
   const timeoutsRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const authSequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const authSequenceDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -46,6 +48,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const authStartedAtRef = useRef<number | null>(null);
   const firstOutputAtRef = useRef<number | null>(null);
   const sawOauthPromptRef = useRef(false);
+  const claudeSafetyPromptHandledRef = useRef(false);
+  const claudeEnterPromptHandledRef = useRef(false);
+  const claudeLoginCommandSentRef = useRef(false);
+  const claudeReadyForLoginRef = useRef(false);
+  const claudeLoginChoiceConfirmedRef = useRef(false);
   const authDialogConfirmedRef = useRef(false);
   const skipAuthSequenceRef = useRef(false);
   const launchToastShownRef = useRef(false);
@@ -76,6 +83,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     authStartedAtRef.current = null;
     firstOutputAtRef.current = null;
     sawOauthPromptRef.current = false;
+    claudeSafetyPromptHandledRef.current = false;
+    claudeEnterPromptHandledRef.current = false;
+    claudeLoginCommandSentRef.current = false;
+    claudeReadyForLoginRef.current = false;
+    claudeLoginChoiceConfirmedRef.current = false;
     authDialogConfirmedRef.current = false;
     skipAuthSequenceRef.current = false;
     launchToastShownRef.current = false;
@@ -101,6 +113,13 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       firstOutputAtRef.current = Date.now();
     }
     const chunk = terminalState.lastChunk.toLowerCase();
+    console.info(
+      `[ProviderAuth] Terminal output ${JSON.stringify({
+        provider: authState.provider,
+        mode: authState.mode,
+        preview: terminalState.lastChunk.slice(0, 400),
+      })}`
+    );
     if (
       chunk.includes('http://') ||
       chunk.includes('https://') ||
@@ -113,6 +132,111 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         '[ProviderAuth] OAuth prompt detected from terminal output',
         { provider: authState.provider, mode: authState.mode },
       ]);
+    }
+
+    if (authState.provider === 'claude') {
+      if (
+        chunk.includes('press enter') ||
+        chunk.includes('press return') ||
+        chunk.includes('hit enter') ||
+        chunk.includes('continue') ||
+        chunk.includes('ready') ||
+        chunk.includes('type /login') ||
+        chunk.includes('run /login') ||
+        chunk.includes('use /login') ||
+        chunk.includes('log in') ||
+        chunk.includes('login to continue') ||
+        chunk.includes('claude>')
+      ) {
+        claudeReadyForLoginRef.current = true;
+      }
+    }
+
+    if (
+      authState.provider === 'claude' &&
+      !claudeSafetyPromptHandledRef.current &&
+      (chunk.includes('quick safety check') || chunk.includes('is this a project you created'))
+    ) {
+      claudeSafetyPromptHandledRef.current = true;
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput('y');
+        setTimeout(() => {
+          if (!enabled) {
+            return;
+          }
+          terminalState.sendInput(claudeLineBreak);
+        }, 200);
+        console.info('[ProviderAuth] Auto-confirmed Claude safety prompt');
+        if (!claudeLoginCommandSentRef.current) {
+          setTimeout(() => {
+            if (!enabled || claudeLoginCommandSentRef.current) {
+              return;
+            }
+            claudeLoginCommandSentRef.current = true;
+            terminalState.sendInput(`/login${claudeLineBreak}`);
+            setTimeout(() => {
+              if (!enabled) {
+                return;
+              }
+              terminalState.sendInput(claudeLineBreak);
+            }, 400);
+            console.warn('[ProviderAuth] Sent /login after Claude safety prompt');
+          }, 1200);
+        }
+      }, 300);
+    }
+
+    if (
+      authState.provider === 'claude' &&
+      !claudeEnterPromptHandledRef.current &&
+      (chunk.includes('press enter') ||
+        chunk.includes('press return') ||
+        chunk.includes('hit enter') ||
+        chunk.includes('continue to proceed'))
+    ) {
+      claudeEnterPromptHandledRef.current = true;
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput(claudeLineBreak);
+        console.info('[ProviderAuth] Confirmed Claude prompt with Enter');
+      }, 200);
+    }
+
+    if (
+      authState.provider === 'claude' &&
+      !claudeLoginChoiceConfirmedRef.current &&
+      (chunk.includes('select login method') ||
+        chunk.includes('claude account with subscription') ||
+        chunk.includes('sign in with your anthropic account'))
+    ) {
+      claudeLoginChoiceConfirmedRef.current = true;
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput(claudeLineBreak);
+        console.warn('[ProviderAuth] Confirmed Claude login choice with Enter');
+      }, 400);
+    }
+
+    if (
+      authState.provider === 'claude' &&
+      !claudeLoginCommandSentRef.current &&
+      claudeReadyForLoginRef.current
+    ) {
+      claudeLoginCommandSentRef.current = true;
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput(`/login${claudeLineBreak}`);
+        console.info('[ProviderAuth] Sent /login after Claude prompt');
+      }, 300);
     }
 
     if (
@@ -264,7 +388,19 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         return;
       }
 
-      const commands = buildProviderAuthSequence(authState.provider, authState.mode);
+      const commands =
+        authState.provider === 'claude'
+          ? ['', '']
+          : buildProviderAuthSequence(authState.provider, authState.mode);
+      console.info(
+        `[ProviderAuth] Sending auth sequence ${JSON.stringify({
+          provider: authState.provider,
+          mode: authState.mode,
+          reason,
+          commandCount: commands.length,
+          lineBreak: isWindows ? '\\r\\n' : '\\n',
+        })}`
+      );
       const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
       if (
         reason === 'output' &&
@@ -284,7 +420,14 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       }
 
       const baseDelay = reason === 'output' ? 200 : slowerProvider ? 1200 : 700;
-      const stepDelay = authState.mode === 'relogin' ? 900 : slowerProvider ? 900 : 650;
+      const stepDelay =
+        authState.provider === 'claude'
+          ? 400
+          : authState.mode === 'relogin'
+            ? 900
+            : slowerProvider
+              ? 900
+              : 650;
 
       commands.forEach((command, index) => {
         const timer = setTimeout(
@@ -292,7 +435,17 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             if (!enabled) {
               return;
             }
-            const payload = command ? `${command}${lineBreak}` : lineBreak;
+            const effectiveLineBreak =
+              authState.provider === 'claude' ? claudeLineBreak : lineBreak;
+            const payload = command ? `${command}${effectiveLineBreak}` : effectiveLineBreak;
+            console.info(
+              `[ProviderAuth] Sending auth input ${JSON.stringify({
+                provider: authState.provider,
+                mode: authState.mode,
+                command: command || '<enter>',
+                lineBreak: authState.provider === 'claude' ? '\\r' : isWindows ? '\\r\\n' : '\\n',
+              })}`
+            );
             providerAuthDebugLog('[ProviderAuth] Sending auth command', {
               provider: authState.provider,
               mode: authState.mode,
@@ -306,6 +459,24 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         timeoutsRef.current.push(timer);
       });
 
+      if (authState.provider === 'claude') {
+        const fallbackTimer = setTimeout(() => {
+          if (!enabled || claudeLoginCommandSentRef.current || claudeReadyForLoginRef.current) {
+            return;
+          }
+          claudeLoginCommandSentRef.current = true;
+          terminalState.sendInput(`/login${claudeLineBreak}`);
+          setTimeout(() => {
+            if (!enabled) {
+              return;
+            }
+            terminalState.sendInput(claudeLineBreak);
+          }, 400);
+          console.warn('[ProviderAuth] Sent /login fallback after Claude priming');
+        }, 4500);
+        timeoutsRef.current.push(fallbackTimer);
+      }
+
       const finalKickDelay = baseDelay + commands.length * stepDelay + 600;
       const finalKickTimer = setTimeout(() => {
         if (!enabled) {
@@ -316,7 +487,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           mode: authState.mode,
           reason,
         });
-        terminalState.sendInput(lineBreak);
+        terminalState.sendInput(authState.provider === 'claude' ? claudeLineBreak : lineBreak);
       }, finalKickDelay);
       timeoutsRef.current.push(finalKickTimer);
     },

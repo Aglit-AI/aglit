@@ -586,7 +586,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
-  const { error: showError } = useToast();
+  const { error: showError, info: showInfo } = useToast();
   const sessionTitle = useMemo(
     () => currentSession?.title ?? initialSession?.title ?? 'Session',
     [currentSession?.title, initialSession?.title]
@@ -631,12 +631,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [dismissProviderQuotaDialog, providerUpgradeUrl]);
 
   const handleProviderSwapProviderOrAccount = useCallback(() => {
-    if (window.electronAPI?.focusApp) {
-      window.electronAPI.focusApp().catch(() => {});
+    showInfo(
+      'Opening provider settings… this can take a few seconds. Complete biometrics if prompted.',
+      7000
+    );
+    if (window.electronAPI?.openSettings) {
+      window.electronAPI.openSettings('ai').catch(() => {});
+    } else {
+      if (window.electronAPI?.focusApp) {
+        window.electronAPI.focusApp().catch(() => {});
+      }
+      openGlobalSettings('ai');
     }
-    openGlobalSettings('ai');
     dismissProviderQuotaDialog();
-  }, [dismissProviderQuotaDialog, openGlobalSettings]);
+  }, [dismissProviderQuotaDialog, openGlobalSettings, showInfo]);
 
   const resolveFirstUnauthedProvider = useCallback(
     async (providers: Array<Provider | null | undefined>) => {
@@ -672,12 +680,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleProviderSwitch = useCallback(async () => {
     await abortStreaming();
+    showInfo(
+      'Opening provider settings… this can take a few seconds. Complete biometrics if prompted.',
+      7000
+    );
     if (window.electronAPI?.focusApp) {
       window.electronAPI.focusApp().catch(() => {});
     }
     openGlobalSettings('ai');
     dismissProviderQuotaDialog();
-  }, [abortStreaming, dismissProviderQuotaDialog, openGlobalSettings]);
+  }, [abortStreaming, dismissProviderQuotaDialog, openGlobalSettings, showInfo]);
 
   // Chat title rename logic - extracted to dedicated hook
   const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;

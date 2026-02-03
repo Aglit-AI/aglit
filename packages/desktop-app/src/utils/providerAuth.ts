@@ -16,17 +16,19 @@ export const getProviderUpgradeUrl = (provider?: Provider | null): string | null
 };
 
 const LOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
-  claude: ['', '', '/login', ''],
+  // Send two blank lines first so terminals at an idle prompt register input.
+  claude: ['', '', '', '/login', ''],
   codex: ['/login', 'login'],
-  gemini: ['/auth', ''],
-  qwen: ['/auth', ''],
+  gemini: ['', '', '/auth', ''],
+  qwen: ['', '', '/auth', ''],
 };
 
 const RELOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
-  claude: ['', '', '/login', ''],
+  // Keep the same sequence unless the CLI supports an explicit logout command.
+  claude: ['', '', '', '/login', ''],
   codex: ['/logout', '', '/login', 'login'],
-  gemini: ['/auth', ''],
-  qwen: ['/auth', ''],
+  gemini: ['', '', '/auth', ''],
+  qwen: ['', '', '/auth', ''],
 };
 
 export const buildProviderAuthSequence = (provider: Provider, mode: ProviderAuthMode): string[] => {

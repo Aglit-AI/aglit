@@ -210,7 +210,7 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
   }
 };
 
-const RECENT_CONVERSATIONS_PAGE_SIZE = 20;
+const RECENT_CONVERSATIONS_PAGE_SIZE = 10;
 // const APPROVAL_PAGE_SIZE = 8;
 
 /*

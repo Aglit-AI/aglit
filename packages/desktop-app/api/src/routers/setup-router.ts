@@ -1191,15 +1191,33 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         environment: environmentVars,
       });
 
-      console.log(`🔐 [Setup] Launching ${providerId} login terminal: ${launchCommand}`);
-
       // Write the command to the terminal after a brief delay
       setTimeout(() => {
         try {
           const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
           activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
+          if (providerId === 'claude') {
+            const claudeBreak = '\r';
+            const send = (payload: string, delayMs: number, label: string) => {
+              setTimeout(() => {
+                try {
+                  console.log(`?? [Setup] Sending Claude login input (${label})`);
+                  activeTerminalService.writeToTerminal(windowId, payload);
+                } catch (writeError) {
+                  console.warn(
+                    '[Setup] Failed to send Claude login input to terminal:',
+                    writeError
+                  );
+                }
+              }, delayMs);
+            };
+            send(claudeBreak, 1500, 'enter-1');
+            send(claudeBreak, 2200, 'enter-2');
+            send(`/login${claudeBreak}`, 5200, '/login');
+            send(claudeBreak, 6000, 'enter-3');
+          }
         } catch (writeError) {
-          console.warn('⚠️ [Setup] Failed to send provider login command to terminal:', writeError);
+          console.warn('[Setup] Failed to send provider login command to terminal:', writeError);
         }
       }, 500);
 

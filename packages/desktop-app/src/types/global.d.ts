@@ -121,6 +121,10 @@ declare global {
       silent?: boolean;
     }) => Promise<{ success: boolean; message?: string; error?: string }>;
     focusApp: () => Promise<{ success: boolean; message?: string; error?: string }>;
+    openSettings?: (
+      tab?: string
+    ) => Promise<{ success: boolean; message?: string; error?: string }>;
+    onOpenSettings?: (callback: (data: { tab?: string }) => void) => (() => void) | void;
     quit: () => Promise<{ success: boolean }>;
   }
 

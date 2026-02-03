@@ -49,6 +49,7 @@ import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/T
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
+import { useSettingsStore } from './stores/settingsStore';
 import { useTvStore } from './stores/tvStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
@@ -573,6 +574,16 @@ export default function App() {
 
     return cleanup;
   }, [isDesktop, setPendingAgentImport, setCurrentView]);
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    const electronAPI = (window as any).electronAPI;
+    if (!electronAPI?.onOpenSettings) return;
+    const cleanup = electronAPI.onOpenSettings((data: { tab?: string }) => {
+      useSettingsStore.getState().openSettings(data?.tab as any);
+    });
+    return cleanup;
+  }, [isDesktop]);
 
   // Handle voice commands from overlay windows
   // Overlay sends start/stop commands via IPC, main window controls the WebSocket

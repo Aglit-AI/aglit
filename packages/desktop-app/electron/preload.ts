@@ -247,6 +247,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   showNotification: (args: { title?: string; body?: string; silent?: boolean }) =>
     ipcRenderer.invoke('showNotification', args),
   focusApp: () => ipcRenderer.invoke('app:focus'),
+  openSettings: (tab?: string) => ipcRenderer.invoke('app:open-settings', { tab }),
 
   // Auto-updater API
   updater: {
@@ -464,6 +465,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const listener = (_event: any, data: { provider: string }) => callback(data);
     ipcRenderer.on('oauth-complete', listener);
     return () => ipcRenderer.removeListener('oauth-complete', listener);
+  },
+  onOpenSettings: (callback: (data: { tab?: string }) => void): (() => void) => {
+    const listener = (_event: any, data: { tab?: string }) => callback(data);
+    ipcRenderer.on('app:open-settings', listener);
+    return () => ipcRenderer.removeListener('app:open-settings', listener);
   },
   onOAuthError: (callback: (data: { provider: string; error: string }) => void): (() => void) => {
     const listener = (_event: any, data: { provider: string; error: string }) => callback(data);

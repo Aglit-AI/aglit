@@ -2,7 +2,7 @@ import { exec, spawn, spawnSync } from 'child_process';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
-import type { Event, WebContents } from 'electron';
+import type { Event, IpcMainInvokeEvent, WebContents } from 'electron';
 import log from 'electron-log/main';
 import { EventEmitter } from 'events';
 import * as fs from 'fs';
@@ -2102,6 +2102,28 @@ const registerAppLevelIpcHandlers = () => {
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
     }
   });
+
+  ipcMain.removeHandler('app:open-settings');
+  ipcMain.handle(
+    'app:open-settings',
+    async (_event: IpcMainInvokeEvent, args?: { tab?: string }) => {
+      try {
+        focusMainApplicationWindow();
+        if (mainWindow) {
+          if (process.platform === 'win32') {
+            mainWindow.setAlwaysOnTop(true);
+            mainWindow.setAlwaysOnTop(false);
+          }
+          mainWindow.webContents.send('app:open-settings', { tab: args?.tab });
+          return { success: true };
+        }
+        return { success: false, error: 'No main window available' };
+      } catch (error) {
+        console.error('❌ Main process: Failed to open settings', error);
+        return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
+      }
+    }
+  );
 
   // Quit handler
   ipcMain.removeHandler('app:quit');

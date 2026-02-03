@@ -29,7 +29,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   totalCount: 0,
   hasMore: true,
 
-  loadRecentConversations: async (limit = 50, agentId?: string) => {
+  loadRecentConversations: async (limit = 10, agentId?: string) => {
     set({ loading: true });
 
     try {

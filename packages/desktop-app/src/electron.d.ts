@@ -99,6 +99,7 @@ interface ElectronAPI {
     silent?: boolean;
   }) => Promise<{ success: boolean; message?: string; error?: string }>;
   focusApp: () => Promise<{ success: boolean; message?: string; error?: string }>;
+  openSettings?: (tab?: string) => Promise<{ success: boolean; message?: string; error?: string }>;
 
   // Auto-updater API
   updater: {
@@ -155,6 +156,7 @@ interface ElectronAPI {
   // OAuth deep link callbacks
   onOAuthComplete?: (callback: (data: { provider: string }) => void) => () => void;
   onOAuthError?: (callback: (data: { provider: string; error: string }) => void) => () => void;
+  onOpenSettings?: (callback: (data: { tab?: string }) => void) => () => void;
 
   // Agent import deep link callback (aglit-ai://users/{userId}/agents/{agentId})
   onAgentImport?: (callback: (data: { userId: string; agentId: string }) => void) => () => void;

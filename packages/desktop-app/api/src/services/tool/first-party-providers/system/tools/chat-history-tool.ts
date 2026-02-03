@@ -277,7 +277,7 @@ export class ChatHistoryTool extends BaseTool {
     const requestedLimit =
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
-        : 20; // Reduced default limit for faster response
+        : 10; // Reduced default limit for faster response
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
     const includeHidden = args.includeHidden === true;
 
