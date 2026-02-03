@@ -584,6 +584,7 @@ function commitAndPush(version) {
 
   // Create and push tag
   run(`git tag v${version}`);
+  run('git pull --rebase --autostash origin master');
   run('git push origin master');
   run(`git push origin v${version}`);
 
