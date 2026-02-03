@@ -61,6 +61,7 @@ import {
   providerSupportsVision,
 } from './utils/providerSettings';
 import { type SetupStepKey, fetchProviderSetupStatus } from './utils/setupChecks';
+import { copyToClipboard } from './utils/urlUtils';
 
 const resolveSkipSetupFlag = (): boolean => {
   if (
@@ -273,7 +274,7 @@ export default function App() {
   const { errors, removeError } = useConsoleErrorToast();
 
   // Toast notifications
-  const { toasts, removeToast } = useToastStore();
+  const { toasts, removeToast, addToast } = useToastStore();
 
   // Auto-updater notifications
   const {
@@ -1049,7 +1050,11 @@ export default function App() {
   }, []);
 
   const getChromeExtensionSetupStep = useCallback((status?: any) => {
-    if (status?.extensionInstalled && status?.userScriptsSupported && status?.userScriptsEnabled === false) {
+    if (
+      status?.extensionInstalled &&
+      status?.userScriptsSupported &&
+      status?.userScriptsEnabled === false
+    ) {
       return 5;
     }
     return 0;
@@ -1792,6 +1797,30 @@ export default function App() {
   }, [chromeExtensionStatus?.bundleVersion]);
 
   const handleOpenChromeExtensions = useCallback(async () => {
+    const platform = (window as any)?.electronAPI?.platform;
+    if (platform === 'win32') {
+      const targetUrl = 'chrome://extensions/';
+      try {
+        await copyToClipboard(targetUrl);
+        addToast(
+          'Paste chrome://extensions/ into the Chrome address bar (Ctrl+L, Ctrl+V, Enter).',
+          'info',
+          10000
+        );
+      } catch {
+        addToast(
+          'Copy chrome://extensions/ and paste it into the Chrome address bar (Ctrl+L, Ctrl+V, Enter).',
+          'info',
+          10000
+        );
+      }
+      try {
+        await typedApi.post('/system/chrome-extension-open-page', undefined as never);
+      } catch (error) {
+        console.warn('⚠️ [App] Failed to open chrome://extensions:', error);
+      }
+      return;
+    }
     try {
       await typedApi.post('/system/chrome-extension-open-page', undefined as never);
     } catch (error) {
@@ -2323,9 +2352,9 @@ export default function App() {
               chromeExtensionSetupSteps[chromeExtensionSetupStep] ?? chromeExtensionSetupSteps[0];
             return (
               <div className="space-y-4">
-            <p className="text-sm text-blue-100/80 leading-relaxed">
-              Install the bundled extension so Aglit can use Chrome automation and user scripts.
-            </p>
+                <p className="text-sm text-blue-100/80 leading-relaxed">
+                  Install the bundled extension so Aglit can use Chrome automation and user scripts.
+                </p>
 
                 <div
                   ref={chromeExtensionSetupPillsRef}
@@ -2362,11 +2391,7 @@ export default function App() {
                   <p className="mt-2 leading-relaxed">{currentStep.description}</p>
                   {currentStep.image && (
                     <div className="mt-4 overflow-hidden rounded-lg border border-blue-400/20">
-                      <img
-                        src={currentStep.image}
-                        alt={currentStep.title}
-                        className="w-full"
-                      />
+                      <img src={currentStep.image} alt={currentStep.title} className="w-full" />
                     </div>
                   )}
                 </div>
@@ -2404,7 +2429,8 @@ export default function App() {
         >
           {(() => {
             const currentStep =
-              chromeExtensionReloadSteps[chromeExtensionReloadStep] ?? chromeExtensionReloadSteps[0];
+              chromeExtensionReloadSteps[chromeExtensionReloadStep] ??
+              chromeExtensionReloadSteps[0];
             return (
               <div className="space-y-4">
                 <p className="text-sm text-blue-100/80 leading-relaxed">
@@ -2447,11 +2473,7 @@ export default function App() {
                   <p className="mt-2 leading-relaxed">{currentStep.description}</p>
                   {currentStep.image && (
                     <div className="mt-4 overflow-hidden rounded-lg border border-blue-400/20">
-                      <img
-                        src={currentStep.image}
-                        alt={currentStep.title}
-                        className="w-full"
-                      />
+                      <img src={currentStep.image} alt={currentStep.title} className="w-full" />
                     </div>
                   )}
                 </div>
