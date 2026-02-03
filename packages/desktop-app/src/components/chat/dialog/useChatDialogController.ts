@@ -85,6 +85,22 @@ const QUOTA_ERROR_TOKENS = [
   'status 429',
   '429',
 ];
+const AUTH_ERROR_TOKENS = [
+  'unauthorized',
+  'unauthorised',
+  'authentication required',
+  'auth required',
+  'unauthenticated',
+  'invalid api key',
+  'invalid_api_key',
+  'invalid token',
+  'token expired',
+  'expired token',
+  'http 401',
+  'status 401',
+  'error 401',
+  '401',
+];
 const TERMINAL_CAPACITY_TOKENS = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
 const QUOTA_ERROR_PHRASE = "you've used up your limits";
 
@@ -108,6 +124,37 @@ export const isTerminalCapacityMessage = (value: string): boolean => {
     return false;
   }
   return TERMINAL_CAPACITY_TOKENS.some(token => normalized.includes(token));
+};
+
+const isAuthErrorMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return AUTH_ERROR_TOKENS.some(token => normalized.includes(token));
+};
+
+const hasAuthStatus = (value: unknown): boolean => {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === 'number') {
+    return value === 401;
+  }
+  if (typeof value === 'string') {
+    return /\b401\b/.test(value);
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return (
+      hasAuthStatus(record.status) ||
+      hasAuthStatus(record.statusCode) ||
+      hasAuthStatus(record.httpStatus) ||
+      hasAuthStatus(record.code) ||
+      hasAuthStatus(record.errorCode)
+    );
+  }
+  return false;
 };
 
 export const resolveSessionIdForRef = ({
@@ -334,6 +381,14 @@ type ProviderQuotaDialogState = {
   providerLabel: string;
   message: string;
   sessionId: string;
+};
+
+type ProviderAuthRequiredPayload = {
+  provider: Provider | null;
+  providerLabel: string;
+  sessionId: string;
+  message?: string | null;
+  retryMessage?: string | null;
 };
 
 type ToolStreamPayload = {
@@ -1566,7 +1621,9 @@ const extractToolOutputText = (result: unknown): string | null => {
   return null;
 };
 
-type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessionActions'>;
+type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessionActions'> & {
+  onProviderAuthRequired?: (payload: ProviderAuthRequiredPayload) => void;
+};
 
 export type AttachmentPayload = SessionMessageAttachment & {
   mimeType: string;
@@ -1666,6 +1723,7 @@ export function useChatDialogController({
   sessionContext = null,
   examplePhraseTagFilter = null,
   windowed = false,
+  onProviderAuthRequired,
 }: ControllerConfig): ChatDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
@@ -4779,6 +4837,20 @@ export function useChatDialogController({
             : typeof (eventRecord.details as { detail?: unknown } | null)?.detail === 'string'
               ? (eventRecord.details as { detail?: string }).detail
               : null;
+        const statusValue =
+          (eventRecord as { status?: unknown }).status ??
+          (eventRecord as { statusCode?: unknown }).statusCode ??
+          (eventRecord as { httpStatus?: unknown }).httpStatus ??
+          (eventRecord.details as { status?: unknown } | null)?.status ??
+          (eventRecord.details as { statusCode?: unknown } | null)?.statusCode ??
+          (eventRecord.details as { httpStatus?: unknown } | null)?.httpStatus ??
+          (eventRecord.details as { code?: unknown } | null)?.code ??
+          (eventRecord.details as { errorCode?: unknown } | null)?.errorCode ??
+          null;
+        const isAuthRequired =
+          hasAuthStatus(statusValue) ||
+          (typeof messageTextRaw === 'string' && isAuthErrorMessage(messageTextRaw)) ||
+          (typeof detailText === 'string' && isAuthErrorMessage(detailText));
         const hasQuotaHint =
           (typeof messageTextRaw === 'string' && isQuotaErrorMessage(messageTextRaw)) ||
           (typeof detailText === 'string' && isQuotaErrorMessage(detailText));
@@ -4830,11 +4902,15 @@ export function useChatDialogController({
         const quotaMessage = `You've used up your limits for ${providerLabel}${
           modelLabel ? ` for model ${modelLabel}` : ''
         }. Upgrade your plan or swap accounts to continue.`;
+        const authMessage = `Authentication required for ${providerLabel}. Please reauthenticate to continue.`;
         const shouldOverrideMessage = Boolean(
           isQuotaExceeded && rawMessage && rawMessage !== quotaMessage
         );
-        const fallbackMessage =
-          rawMessage && !isQuotaExceeded
+        const fallbackMessage = isAuthRequired
+          ? rawMessage && isAuthErrorMessage(rawMessage)
+            ? rawMessage
+            : authMessage
+          : rawMessage && !isQuotaExceeded
             ? rawMessage
             : isQuotaExceeded
               ? quotaMessage
@@ -4844,6 +4920,52 @@ export function useChatDialogController({
           providerEventType: event.type,
           provider: providerLabel,
         };
+
+        if (isAuthRequired && onProviderAuthRequired) {
+          const resolveLatestUserMessage = (): string | null => {
+            const events = sessionEventsRef.current[trackedSessionId] ?? [];
+            for (let index = events.length - 1; index >= 0; index -= 1) {
+              const entry = events[index];
+              if (entry.kind !== 'message') {
+                continue;
+              }
+              const candidate = entry.message;
+              if (candidate.role !== 'user') {
+                continue;
+              }
+              if (typeof candidate.content !== 'string') {
+                continue;
+              }
+              const trimmed = candidate.content.trim();
+              if (trimmed) {
+                return trimmed;
+              }
+            }
+            const sessionMessages = currentSession?.messages ?? [];
+            for (let index = sessionMessages.length - 1; index >= 0; index -= 1) {
+              const candidate = sessionMessages[index];
+              if (candidate.role !== 'user' || candidate.hidden === true) {
+                continue;
+              }
+              if (typeof candidate.content !== 'string') {
+                continue;
+              }
+              const trimmed = candidate.content.trim();
+              if (trimmed) {
+                return trimmed;
+              }
+            }
+            return null;
+          };
+
+          onProviderAuthRequired({
+            provider: normalizedProvider,
+            providerLabel,
+            sessionId: trackedSessionId,
+            message: fallbackMessage,
+            retryMessage: resolveLatestUserMessage(),
+          });
+        }
 
         const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
         const hasSessionContext = Boolean(sessionContextRef.current[trackedSessionId]);
@@ -6403,6 +6525,7 @@ export function useChatDialogController({
       updateAwaitingUserMessageState,
       updateLocalSessionContext,
       resolvedAgent?.providerSettings?.chatProvider,
+      onProviderAuthRequired,
       windowed,
     ]
   );

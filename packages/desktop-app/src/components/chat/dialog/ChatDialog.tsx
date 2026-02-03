@@ -469,6 +469,56 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
+  const { error: showError, info: showInfo } = useToast();
+  const openGlobalSettings = useSettingsStore(state => state.openSettings);
+  const [providerAuthDialog, setProviderAuthDialog] = useState<{
+    provider: Provider;
+    mode: ProviderAuthMode;
+  } | null>(null);
+  const [pendingProviderRetry, setPendingProviderRetry] = useState<{
+    sessionId: string;
+    message: string;
+  } | null>(null);
+
+  const handleProviderAuthRequired = useCallback(
+    (payload: {
+      provider: Provider | null;
+      providerLabel: string;
+      sessionId: string;
+      message?: string | null;
+      retryMessage?: string | null;
+    }) => {
+      if (!payload.provider) {
+        showInfo(
+          'Authentication required. Open provider settings to reconnect your account.',
+          7000
+        );
+        if (window.electronAPI?.openSettings) {
+          window.electronAPI.openSettings('ai').catch(() => {});
+        } else {
+          if (window.electronAPI?.focusApp) {
+            window.electronAPI.focusApp().catch(() => {});
+          }
+          openGlobalSettings('ai');
+        }
+        return;
+      }
+
+      if (providerAuthDialog?.provider === payload.provider) {
+        return;
+      }
+
+      if (payload.retryMessage) {
+        setPendingProviderRetry({
+          sessionId: payload.sessionId,
+          message: payload.retryMessage,
+        });
+      }
+
+      setProviderAuthDialog({ provider: payload.provider, mode: 'relogin' });
+    },
+    [openGlobalSettings, providerAuthDialog?.provider, showInfo]
+  );
 
   const {
     message,
@@ -517,7 +567,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     syncSessionId,
     updateLocalSessionContext,
     forceHydrateLiveStreams,
-  } = useChatDialogController({ ...props, providerArgs });
+  } = useChatDialogController({
+    ...props,
+    providerArgs,
+    onProviderAuthRequired: handleProviderAuthRequired,
+  });
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const isSessionActive = useSessionStreamingStore(state => state.isActive);
@@ -552,16 +606,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceModeOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const [shareUserActionsWithAgent, setShareUserActionsWithAgent] = useState(true);
   const [showHiddenMessages, setShowHiddenMessages] = useState(false);
-  const [providerAuthDialog, setProviderAuthDialog] = useState<{
-    provider: Provider;
-    mode: ProviderAuthMode;
-  } | null>(null);
   const [autopilotConfirmOpen, setAutopilotConfirmOpen] = useState(false);
   const autopilotConfirmResolverRef = useRef<((value: boolean) => void) | null>(null);
-  const [pendingProviderRetry, setPendingProviderRetry] = useState<{
-    sessionId: string;
-    message: string;
-  } | null>(null);
   const skipIntroOnToggleRef = useRef(false);
   const { showRejectReasonDialog, setShowRejectReasonDialog, rejectReason, setRejectReason } =
     dialogState;
@@ -588,7 +634,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
-  const { error: showError, info: showInfo } = useToast();
   const sessionTitle = useMemo(
     () => currentSession?.title ?? initialSession?.title ?? 'Session',
     [currentSession?.title, initialSession?.title]
@@ -613,7 +658,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const updateSettingsSession = useChatSettingsStore(state => state.updateSession);
   const clearSettingsSession = useChatSettingsStore(state => state.clearSession);
   const openSettings = useChatSettingsStore(state => state.openSettings);
-  const openGlobalSettings = useSettingsStore(state => state.openSettings);
   const handleOpenSettings = useCallback(() => {
     // Allow opening settings even without a real session (agent-only mode)
     if (!settingsSessionId) return;
@@ -5138,7 +5182,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       provider={providerAuthDialog.provider}
       mode={providerAuthDialog.mode}
       onAuthenticated={handleProviderAuthComplete}
-      onClose={() => setProviderAuthDialog(null)}
+      onClose={() => {
+        setProviderAuthDialog(null);
+        setPendingProviderRetry(null);
+      }}
     />
   ) : null;
   const autopilotConfirmDialog = (

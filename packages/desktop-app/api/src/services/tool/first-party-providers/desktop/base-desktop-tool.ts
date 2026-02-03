@@ -15,10 +15,13 @@ import { ToolExecutionContext } from '../../tool-provider-types';
 import { perfLog } from '../../../../utils/perf-log';
 import {
   resolveSessionDirectories,
+  readLatestScreenshotIndex,
+  writeScreenshotIndexEntry,
   writeLatestScreenshotMetadata,
   readLatestScreenshotMetadata,
   SessionDirectoryInfo,
   LatestScreenshotMetadata,
+  buildWindowScreenshotKey,
 } from '../../utils/session-desktop-artifacts';
 import { DEFAULT_PATHS } from './constants';
 import { DesktopWindow, DisplayInfo } from './types';
@@ -152,6 +155,17 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
     await writeLatestScreenshotMetadata(dirs, metadata);
   }
 
+  protected async recordScreenshotIndexEntry(
+    context: ToolExecutionContext | undefined,
+    metadata: LatestScreenshotMetadata
+  ): Promise<void> {
+    const dirs = this.resolveSessionDirectories(context);
+    if (!dirs) {
+      return;
+    }
+    await writeScreenshotIndexEntry(dirs, metadata);
+  }
+
   protected async getLatestScreenshotMetadata(
     context?: ToolExecutionContext
   ): Promise<LatestScreenshotMetadata | null> {
@@ -174,6 +188,39 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       return metadata;
     } catch (error) {
       console.warn('⚠️ [DesktopTool] Failed to read latest screenshot metadata:', error);
+      return null;
+    }
+  }
+
+  protected async getLatestScreenshotMetadataForWindow(
+    context: ToolExecutionContext | undefined,
+    appId: string,
+    windowId: number | string
+  ): Promise<LatestScreenshotMetadata | null> {
+    const dirs = this.resolveSessionDirectories(context);
+    if (!dirs) {
+      return null;
+    }
+    try {
+      const index = await readLatestScreenshotIndex(dirs);
+      if (!index?.windows) {
+        return null;
+      }
+      const key = buildWindowScreenshotKey(appId, windowId);
+      const metadata = index.windows[key];
+      if (!metadata) {
+        return null;
+      }
+      if ((!metadata.imageWidth || !metadata.imageHeight) && metadata.screenshotPath) {
+        const dimensions = await this.getImageDimensions(metadata.screenshotPath);
+        if (dimensions) {
+          metadata.imageWidth = dimensions.width;
+          metadata.imageHeight = dimensions.height;
+        }
+      }
+      return metadata;
+    } catch (error) {
+      console.warn('⚠️ [DesktopTool] Failed to read latest screenshot metadata index:', error);
       return null;
     }
   }
@@ -377,6 +424,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error('Failed to persist screenshot asset for session.');
     }
 
+    const timestamp = new Date().toISOString();
     let latestDimensions: { width: number; height: number } | null = null;
     if (options?.recordLatest) {
       latestDimensions = await this.getImageDimensions(screenshotPath);
@@ -385,10 +433,21 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appId,
         appBundleId: appId,
         windowTitle: window.title,
+        windowId: window.id,
         screenshotPath,
-        timestamp: new Date().toISOString(),
+        timestamp,
         imageWidth: latestDimensions?.width,
         imageHeight: latestDimensions?.height,
+      });
+    } else {
+      await this.recordScreenshotIndexEntry(context, {
+        appName,
+        appId,
+        appBundleId: appId,
+        windowTitle: window.title,
+        windowId: window.id,
+        screenshotPath,
+        timestamp,
       });
     }
 
@@ -504,6 +563,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       throw new Error('Failed to persist display screenshot for session.');
     }
 
+    const displayTimestamp = new Date().toISOString();
     if (options?.recordLatest) {
       const dimensions = await this.getImageDimensions(screenshotPath);
       await this.recordLatestScreenshotMetadata(context, {
@@ -511,10 +571,21 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appId: undefined,
         appBundleId: undefined,
         windowTitle: `Display ${display.id}`,
+        displayId: display.id,
         screenshotPath,
-        timestamp: new Date().toISOString(),
+        timestamp: displayTimestamp,
         imageWidth: dimensions?.width,
         imageHeight: dimensions?.height,
+      });
+    } else {
+      await this.recordScreenshotIndexEntry(context, {
+        appName: `Display ${display.id}`,
+        appId: undefined,
+        appBundleId: undefined,
+        windowTitle: `Display ${display.id}`,
+        displayId: display.id,
+        screenshotPath,
+        timestamp: displayTimestamp,
       });
     }
 

@@ -161,10 +161,21 @@ export class DesktopClickTool extends BaseDesktopTool {
       const treatInputAsScreen = requestedCoordinateSystem === 'screen';
       let latestScreenshotMetadata: LatestScreenshotMetadata | null = null;
       if (!treatInputAsScreen) {
-        latestScreenshotMetadata = await this.getLatestScreenshotMetadata(context);
+        latestScreenshotMetadata =
+          (normalizedWindowId !== undefined
+            ? await this.getLatestScreenshotMetadataForWindow(context, appId, normalizedWindowId)
+            : null) ?? (await this.getLatestScreenshotMetadata(context));
         if (latestScreenshotMetadata) {
+          const metadataScope =
+            latestScreenshotMetadata.windowId !== undefined &&
+            latestScreenshotMetadata.windowId !== null
+              ? `window ${latestScreenshotMetadata.windowId}`
+              : latestScreenshotMetadata.displayId !== undefined &&
+                  latestScreenshotMetadata.displayId !== null
+                ? `display ${latestScreenshotMetadata.displayId}`
+                : 'latest';
           console.log(
-            `[DesktopClick] Latest screenshot metadata found for ${appId}: path=${
+            `[DesktopClick] Latest screenshot metadata found for ${appId} (${metadataScope}): path=${
               latestScreenshotMetadata.screenshotPath ?? 'unknown'
             }, size=${latestScreenshotMetadata.imageWidth ?? '??'}x${
               latestScreenshotMetadata.imageHeight ?? '??'
@@ -211,54 +222,64 @@ export class DesktopClickTool extends BaseDesktopTool {
         ? { x: inputX - windowBounds.x, y: inputY - windowBounds.y }
         : { x: inputX, y: inputY };
 
-      const shouldScaleToWindow = !treatInputAsScreen && !!latestScreenshotMetadata;
-      if (shouldScaleToWindow && latestScreenshotMetadata) {
-        const metadataApp = latestScreenshotMetadata.appBundleId
-          ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
-          : null;
-        if (!metadataApp || metadataApp === normalizedBundleId) {
-          let dimensions: { width: number; height: number } | null = null;
-          if (
-            typeof latestScreenshotMetadata.imageWidth === 'number' &&
-            typeof latestScreenshotMetadata.imageHeight === 'number'
-          ) {
-            dimensions = {
-              width: latestScreenshotMetadata.imageWidth,
-              height: latestScreenshotMetadata.imageHeight,
-            };
-          } else if (latestScreenshotMetadata.screenshotPath) {
-            dimensions = await this.getImageDimensions(latestScreenshotMetadata.screenshotPath);
-          }
-          if (
-            dimensions &&
-            dimensions.width > 0 &&
-            dimensions.height > 0 &&
-            windowBounds.width > 0 &&
-            windowBounds.height > 0
-          ) {
-            const scaleX = windowBounds.width / dimensions.width;
-            const scaleY = windowBounds.height / dimensions.height;
-            console.log(
-              `[DesktopClick] Scaling coordinates using screenshot size ${dimensions.width}x${dimensions.height} -> window ${windowBounds.width}x${windowBounds.height} (scaleX=${scaleX.toFixed(3)}, scaleY=${scaleY.toFixed(3)})`
-            );
-            windowCoordinates = {
-              x: Math.round(windowCoordinates.x * scaleX),
-              y: Math.round(windowCoordinates.y * scaleY),
-            };
+      let scaleX: number | null = null;
+      let scaleY: number | null = null;
+      let scaleSourceLabel: string | null = null;
+
+      if (!treatInputAsScreen) {
+        let sourceDimensions: { width: number; height: number } | null = null;
+        if (latestScreenshotMetadata) {
+          const metadataApp = latestScreenshotMetadata.appBundleId
+            ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
+            : null;
+          if (!metadataApp || metadataApp === normalizedBundleId) {
+            if (
+              typeof latestScreenshotMetadata.imageWidth === 'number' &&
+              typeof latestScreenshotMetadata.imageHeight === 'number'
+            ) {
+              sourceDimensions = {
+                width: latestScreenshotMetadata.imageWidth,
+                height: latestScreenshotMetadata.imageHeight,
+              };
+              scaleSourceLabel = 'latestScreenshotMetadata';
+            } else if (latestScreenshotMetadata.screenshotPath) {
+              sourceDimensions = await this.getImageDimensions(
+                latestScreenshotMetadata.screenshotPath
+              );
+              scaleSourceLabel = 'latestScreenshotPath';
+            }
           } else {
             console.log(
-              `[DesktopClick] Unable to scale coordinates — missing screenshot dimensions for ${appId}`
+              `[DesktopClick] Latest screenshot metadata belongs to ${metadataApp}, skipping scaling for ${appId}`
             );
           }
+        }
+
+        if (
+          sourceDimensions &&
+          sourceDimensions.width > 0 &&
+          sourceDimensions.height > 0 &&
+          windowBounds.width > 0 &&
+          windowBounds.height > 0
+        ) {
+          scaleX = windowBounds.width / sourceDimensions.width;
+          scaleY = windowBounds.height / sourceDimensions.height;
+          console.log(
+            `[DesktopClick] Scaling coordinates using ${scaleSourceLabel} ${sourceDimensions.width}x${sourceDimensions.height} -> window ${windowBounds.width}x${windowBounds.height} (scaleX=${scaleX.toFixed(3)}, scaleY=${scaleY.toFixed(3)})`
+          );
+          windowCoordinates = {
+            x: Math.round(windowCoordinates.x * scaleX),
+            y: Math.round(windowCoordinates.y * scaleY),
+          };
+        } else if (!sourceDimensions) {
+          console.log(
+            `[DesktopClick] Screenshot metadata unavailable for ${appId} — using raw window-relative coordinates`
+          );
         } else {
           console.log(
-            `[DesktopClick] Latest screenshot metadata belongs to ${metadataApp}, skipping scaling for ${appId}`
+            `[DesktopClick] Unable to scale coordinates — missing source image dimensions for ${appId}`
           );
         }
-      } else if (!treatInputAsScreen) {
-        console.log(
-          `[DesktopClick] Screenshot metadata unavailable for ${appId} — using raw window-relative coordinates`
-        );
       }
 
       const withinBounds =
@@ -345,38 +366,11 @@ export class DesktopClickTool extends BaseDesktopTool {
           : { x: args.dragToX, y: args.dragToY };
 
         // Apply scaling if we have screenshot metadata
-        if (shouldScaleToWindow && latestScreenshotMetadata) {
-          const metadataApp = latestScreenshotMetadata.appBundleId
-            ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
-            : null;
-          if (!metadataApp || metadataApp === normalizedBundleId) {
-            let dimensions: { width: number; height: number } | null = null;
-            if (
-              typeof latestScreenshotMetadata.imageWidth === 'number' &&
-              typeof latestScreenshotMetadata.imageHeight === 'number'
-            ) {
-              dimensions = {
-                width: latestScreenshotMetadata.imageWidth,
-                height: latestScreenshotMetadata.imageHeight,
-              };
-            } else if (latestScreenshotMetadata.screenshotPath) {
-              dimensions = await this.getImageDimensions(latestScreenshotMetadata.screenshotPath);
-            }
-            if (
-              dimensions &&
-              dimensions.width > 0 &&
-              dimensions.height > 0 &&
-              windowBounds.width > 0 &&
-              windowBounds.height > 0
-            ) {
-              const scaleX = windowBounds.width / dimensions.width;
-              const scaleY = windowBounds.height / dimensions.height;
-              dragWindowCoords = {
-                x: Math.round(dragWindowCoords.x * scaleX),
-                y: Math.round(dragWindowCoords.y * scaleY),
-              };
-            }
-          }
+        if (scaleX !== null && scaleY !== null) {
+          dragWindowCoords = {
+            x: Math.round(dragWindowCoords.x * scaleX),
+            y: Math.round(dragWindowCoords.y * scaleY),
+          };
         }
 
         // Validate drag end coordinates are within window bounds
@@ -530,6 +524,13 @@ export class DesktopClickTool extends BaseDesktopTool {
       };
 
       const actionLabel = isDragOperation ? 'Drag' : 'Click';
+      const actionType = isDragOperation
+        ? 'drag'
+        : clickType === 'double'
+          ? 'double_click'
+          : clickType === 'right'
+            ? 'right_click'
+            : 'click';
       const result = this.formatSuccessResult(
         `${actionLabel} performed in ${appName}${
           originalWindowId
@@ -585,6 +586,12 @@ export class DesktopClickTool extends BaseDesktopTool {
         {
           appId,
           windowId: String(originalWindowId ?? windowId),
+          action: actionType,
+          x: screenX,
+          y: screenY,
+          windowCoordinates,
+          windowBounds,
+          screenCoordinates: { x: screenX, y: screenY },
         }
       );
 
@@ -743,6 +750,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       action: 'click',
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
+      x,
+      y,
       screenCoordinates: { x, y },
       clickType,
       visualTarget: 'desktop',

@@ -870,6 +870,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         return null;
       }
 
+      const timestamp = new Date().toISOString();
       if (recordLatest) {
         const dimensions = await this.getImageDimensions(persistedPath);
         await this.recordLatestScreenshotMetadata(context, {
@@ -877,10 +878,21 @@ export class DesktopViewTool extends BaseDesktopTool {
           appId,
           appBundleId: appId,
           windowTitle: window.title ?? stream?.windowName ?? appId,
+          windowId: window.id,
           screenshotPath: persistedPath,
-          timestamp: new Date().toISOString(),
+          timestamp,
           imageWidth: dimensions?.width,
           imageHeight: dimensions?.height,
+        });
+      } else {
+        await this.recordScreenshotIndexEntry(context, {
+          appName: appName ?? stream?.appName ?? appId,
+          appId,
+          appBundleId: appId,
+          windowTitle: window.title ?? stream?.windowName ?? appId,
+          windowId: window.id,
+          screenshotPath: persistedPath,
+          timestamp,
         });
       }
 
