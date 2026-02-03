@@ -1787,8 +1787,15 @@ export class GeminiAdapter implements ProviderAdapter {
       'too many requests',
       'exceeded your current quota',
       'exhausted your capacity',
+      'resource exhausted',
+      'resource_exhausted',
+      'insufficient quota',
+      'limit exceeded',
       'resource has been exhausted',
       'billing has not been enabled',
+      'usage limit',
+      'usage limits',
+      'http 429',
     ];
     return indicators.some(indicator => lower.includes(indicator)) ? text : null;
   }

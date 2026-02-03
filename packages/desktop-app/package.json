@@ -264,6 +264,13 @@
     ],
     "extraResources": [
       {
+        "from": "../../packages/chrome-extension",
+        "to": "chrome-extension",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "resources/assets",
         "to": "assets",
         "filter": [
