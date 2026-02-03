@@ -150,15 +150,9 @@ interface PrewarmContext {
 const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): string => {
   const parts: string[] = [];
 
-  if (phrases.introPhrase) {
-    parts.push(
-      `Call p1_system with action: "respond_to_user" and finalMessage set to "${phrases.introPhrase}".`
-    );
-  } else {
-    parts.push(
-      'Call p1_system with action: "respond_to_user" and finalMessage set to a brief greeting.'
-    );
-  }
+  parts.push(
+    'Call p1_system with action: "wait_for_message" immediately. Do not respond or greet yet.'
+  );
 
   // Include resolved frontmost app context (or fall back to macros)
   if (context?.frontMostApps) {
@@ -174,15 +168,15 @@ const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): s
     parts.push(`Context for generating suggestions:\n${macroContext}`);
   }
 
-  // Respond immediately - respond_to_user now waits for the next message automatically.
+  // Provide context for the eventual follow-up suggestions once the user message arrives.
   if (phrases.examplePhrases.length > 0) {
     const phrasesJson = JSON.stringify(phrases.examplePhrases);
     parts.push(
-      `Include followUpSuggestions based on the frontmost app context above. If no relevant app-specific suggestions, use these defaults: ${phrasesJson}.`
+      `When you receive the next user message, include followUpSuggestions based on the frontmost app context above. If no relevant app-specific suggestions, use these defaults: ${phrasesJson}.`
     );
   } else {
     parts.push(
-      'Include followUpSuggestions based on the frontmost app and recommended tools context above.'
+      'When you receive the next user message, include followUpSuggestions based on the frontmost app and recommended tools context above.'
     );
   }
 

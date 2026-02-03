@@ -13,6 +13,7 @@ p1_browser:
   x_aglit_ai_autoexecute:
     - list
     - list_tabs
+    - view
     - view_logs
     - check_download_progress
   inputSchema:
@@ -24,6 +25,7 @@ p1_browser:
           [
             navigate,
             list,
+            view,
             execute_javascript,
             add_script,
             update_script,

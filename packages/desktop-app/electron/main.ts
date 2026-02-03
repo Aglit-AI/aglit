@@ -2741,13 +2741,16 @@ async function initializeServices() {
         container.resolve<DesktopAppSecurityService>(DesktopAppSecurityService);
       container.registerInstance('DesktopAppSecurityService', desktopAppSecurityService);
 
-      const allAgentIds = agentManagementService.getAllAgentIds();
-      if (allAgentIds.length > 0) {
+      const allAgents = await agentManagementService.getAllAgents(true);
+      const agentsToWarm = allAgents
+        .filter(agent => agent.prewarmOnStartup === true && agent.disabled !== true)
+        .map(agent => agent.id);
+      if (agentsToWarm.length > 0) {
         console.log(
-          `🔥 Scheduling warm containers for ${allAgentIds.length} agent(s): ${allAgentIds.join(', ')}`
+          `🔥 Scheduling warm containers for ${agentsToWarm.length} agent(s): ${agentsToWarm.join(', ')}`
         );
         // Don't await - let prewarm run in background
-        void warmSessionManager.prewarmAgents(allAgentIds);
+        void warmSessionManager.prewarmAgents(agentsToWarm);
       }
       logTiming('ServicesBeforeExpress', startTime);
 

@@ -396,7 +396,14 @@ export abstract class BaseBrowserTool extends BaseTool {
       context
     );
 
-    return this.stripScreenshotMetadata(annotatedResult);
+    const resultWithFrame = await this.attachLatestFramePreview(
+      annotatedResult,
+      args,
+      context,
+      runResult.sessionId
+    );
+
+    return this.stripScreenshotMetadata(resultWithFrame);
   }
 
   private async ensureConsoleStreamingForSessions(
@@ -943,5 +950,130 @@ export abstract class BaseBrowserTool extends BaseTool {
       metadata && typeof metadata === 'object' ? { ...(metadata as Record<string, unknown>) } : {};
     baseMetadata.toolReason = toolReason;
     return baseMetadata;
+  }
+
+  private async attachLatestFramePreview(
+    result: CallToolResult,
+    args: Record<string, any>,
+    context?: ToolExecutionContext,
+    browserSessionId?: string | string[]
+  ): Promise<CallToolResult> {
+    if (result.isError) {
+      return result;
+    }
+
+    const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
+    const sessionId = context?.sessionId;
+    if (!agentId || !sessionId) {
+      return result;
+    }
+
+    const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
+    const rawWindowId = meta.windowId ?? args?.windowId;
+    const windowId =
+      typeof rawWindowId === 'string'
+        ? rawWindowId
+        : typeof rawWindowId === 'number'
+          ? String(rawWindowId)
+          : undefined;
+    const appId = typeof meta.appId === 'string' ? meta.appId : undefined;
+    const streamId = typeof meta.streamId === 'string' ? meta.streamId : undefined;
+
+    const streamControllerService = container.resolve(LiveStreamControllerService);
+    const desktopService = container.resolve(DesktopService);
+
+    const fetchFrame = async () =>
+      streamControllerService.getLatestVisualFrameForIdentity({
+        agentId,
+        sessionId,
+        streamId,
+        appId,
+        windowId,
+        streamType: 'browser',
+      });
+
+    let frameResult = await fetchFrame();
+    if (!frameResult.frame?.path) {
+      const normalizedBrowserSessionId = Array.isArray(browserSessionId)
+        ? browserSessionId.find(Boolean)
+        : browserSessionId;
+      if (normalizedBrowserSessionId) {
+        const isExtensionSession = this.browserService.isExtensionSession(
+          normalizedBrowserSessionId,
+          agentId,
+          windowId
+        );
+        if (isExtensionSession) {
+          await this.browserService.captureExtensionLiveFrameNow(
+            normalizedBrowserSessionId,
+            agentId,
+            windowId,
+            this.id
+          );
+        } else if (appId && windowId) {
+          await desktopService.captureAppFrame({
+            agentId,
+            sessionId,
+            streamId: windowId,
+            appId,
+            windowId,
+          });
+        }
+      }
+
+      await new Promise(resolve => setTimeout(resolve, 200));
+      frameResult = await fetchFrame();
+    }
+    if (!frameResult.frame?.path) {
+      const content = Array.isArray(result.content) ? [...result.content] : [];
+      content.push({
+        type: 'text',
+        text: '❌ Failed to capture a browser frame for this action. A screenshot is required.',
+      });
+      return {
+        ...result,
+        isError: true,
+        content,
+        _meta: {
+          ...meta,
+          frameError: 'missing_browser_frame',
+        },
+      };
+    }
+
+    const framePath = frameResult.frame.path;
+    const content = Array.isArray(result.content) ? [...result.content] : [];
+    const alreadyIncluded = content.some(
+      entry =>
+        entry &&
+        typeof entry === 'object' &&
+        (entry as any).type === 'resource_link' &&
+        (entry as any).uri === framePath
+    );
+
+    if (!alreadyIncluded) {
+      content.push({
+        type: 'resource_link',
+        name: 'Browser frame',
+        uri: framePath,
+        description: 'Latest browser frame',
+        _meta: {
+          'x-type-subtype': 'image',
+          sessionAssetUri: framePath,
+          appId,
+          windowId,
+          streamId,
+        },
+      });
+    }
+
+    return {
+      ...result,
+      content,
+      _meta: {
+        ...meta,
+        latestFramePath: framePath,
+      },
+    };
   }
 }

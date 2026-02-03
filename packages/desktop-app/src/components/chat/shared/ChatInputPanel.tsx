@@ -183,8 +183,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isStreaming = useMemo(() => {
     // Use override if provided (for local loading states like hydration)
     if (isLoadingOverride !== undefined) return isLoadingOverride;
-    return activeSessionEntry?.isStreaming ?? false;
-  }, [isLoadingOverride, activeSessionEntry?.isStreaming]);
+    return Boolean(activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval);
+  }, [isLoadingOverride, activeSessionEntry?.isStreaming, activeSessionEntry?.hasPendingApproval]);
 
   // isSending is effectively the same as isStreaming for UI purposes
   const isSending = isStreaming;
@@ -252,7 +252,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [canQueueCurrentMessage, todo]);
 
   // Check if we have a valid session (not a placeholder/fallback ID)
-  const hasActiveSession = Boolean(activeSessionEntry?.isStreaming);
+  const hasActiveSession = Boolean(
+    activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval
+  );
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {

@@ -20,6 +20,7 @@ import { BrowserSelectFileTool } from './select-file';
 import { BrowserScrollTool } from './scroll';
 import { SwitchTabTool } from './switch-tab';
 import { BrowserTypeTextTool } from './type-text';
+import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
 
 type BrowserSessionOperation =
@@ -37,6 +38,7 @@ type BrowserSessionOperation =
   | 'click'
   | 'scroll'
   | 'type_text'
+  | 'view'
   | 'view_logs'
   | 'select_file'
   | 'download_file'
@@ -62,6 +64,7 @@ export class BrowserSessionTool extends BaseTool {
   private readonly switchTabTool: SwitchTabTool;
   private readonly scrollTool: BrowserScrollTool;
   private readonly typeTextTool: BrowserTypeTextTool;
+  private readonly viewTool: BrowserViewTool;
   private readonly viewLogsTool: ViewBrowserLogsTool;
   private readonly selectFileTool: BrowserSelectFileTool;
   private readonly downloadTool: BrowserDownloadTool;
@@ -83,6 +86,7 @@ export class BrowserSessionTool extends BaseTool {
     this.switchTabTool = container.resolve(SwitchTabTool);
     this.scrollTool = container.resolve(BrowserScrollTool);
     this.typeTextTool = container.resolve(BrowserTypeTextTool);
+    this.viewTool = container.resolve(BrowserViewTool);
     this.viewLogsTool = container.resolve(ViewBrowserLogsTool);
     this.selectFileTool = container.resolve(BrowserSelectFileTool);
     this.downloadTool = container.resolve(BrowserDownloadTool);
@@ -150,6 +154,8 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.scrollTool, args, context);
       case 'type_text':
         return await this.runTool(this.typeTextTool, args, context);
+      case 'view':
+        return await this.runTool(this.viewTool, args, context);
       case 'view_logs':
         return await this.runTool(this.viewLogsTool, args, context);
       case 'select_file':

@@ -116,6 +116,7 @@ describe('First-party tool schema coverage', () => {
       'p1_browser_open_tab',
       'p1_browser_select_file',
       'p1_browser_switch_tab',
+      'p1_browser_view',
       'p1_browser',
 
       // Legacy individual desktop tools - replaced by p1_desktop_app/p1_desktop_input/p1_desktop_window
