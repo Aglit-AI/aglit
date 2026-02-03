@@ -408,6 +408,16 @@ function handleMessage(message) {
       });
       break;
 
+    case 'evalRuntime':
+      sendMessage({
+        type: 'evalRuntime',
+        expression: message.expression,
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('evalRuntime'),
+      });
+      break;
+
     case 'getPageInfo':
       sendMessage({
         type: 'getPageInfo',
@@ -464,6 +474,32 @@ function handleMessage(message) {
         tabId: message.tabId,
         requestId: message.requestId,
         auth: createMessageAuth('captureScreenshot'),
+      });
+      break;
+
+    case 'dispatchMouseClick':
+      sendMessage({
+        type: 'dispatchMouseClick',
+        tabId: message.tabId,
+        x: message.x,
+        y: message.y,
+        button: message.button,
+        clickCount: message.clickCount,
+        requestId: message.requestId,
+        auth: createMessageAuth('dispatchMouseClick'),
+      });
+      break;
+
+    case 'dispatchMouseWheel':
+      sendMessage({
+        type: 'dispatchMouseWheel',
+        tabId: message.tabId,
+        x: message.x,
+        y: message.y,
+        deltaX: message.deltaX,
+        deltaY: message.deltaY,
+        requestId: message.requestId,
+        auth: createMessageAuth('dispatchMouseWheel'),
       });
       break;
 

@@ -659,19 +659,34 @@ export class ChromeExtensionService {
 
       const handleTimeout = async (reason: string) => {
         console.warn(`[ChromeExtensionService] ${reason}`);
-        this.clearNativeHostPortFile();
         this.refreshAvailability();
+        const hostHealthy = await this.probeNativeHostPort(port);
         if (attempt < 1) {
-          const discovered = await this.discoverNativeHostPort();
-          if (discovered !== null) {
-            try {
-              const retry = await this.sendNativeMessage(message, timeoutMs, attempt + 1);
-              resolve(retry);
-              return;
-            } catch (retryError) {
-              reject(retryError);
-              return;
+          try {
+            const retry = await this.sendNativeMessage(message, timeoutMs, attempt + 1);
+            resolve(retry);
+            return;
+          } catch (retryError) {
+            if (!hostHealthy) {
+              this.clearNativeHostPortFile();
+              const discovered = await this.discoverNativeHostPort();
+              if (discovered !== null) {
+                try {
+                  const retryAfterDiscover = await this.sendNativeMessage(
+                    message,
+                    timeoutMs,
+                    attempt + 1
+                  );
+                  resolve(retryAfterDiscover);
+                  return;
+                } catch (secondError) {
+                  reject(secondError);
+                  return;
+                }
+              }
             }
+            reject(retryError);
+            return;
           }
         }
         reject(new Error(reason));

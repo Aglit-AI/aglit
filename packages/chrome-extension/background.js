@@ -1869,6 +1869,10 @@ chrome.downloads.onChanged.addListener(delta => {
 let nativePort = null;
 const NATIVE_HOST_KEEPALIVE_ALARM = 'aglit-native-host-keepalive';
 const NATIVE_HOST_KEEPALIVE_MINUTES = 1;
+let nativeHostReconnectTimer = null;
+let nativeHostReconnectAttempts = 0;
+const NATIVE_HOST_RECONNECT_BASE_MS = 500;
+const NATIVE_HOST_RECONNECT_MAX_MS = 30000;
 
 function scheduleNativeHostKeepalive() {
   try {
@@ -1878,6 +1882,21 @@ function scheduleNativeHostKeepalive() {
   } catch (error) {
     console.warn('[Aglit] Failed to schedule native host keepalive:', error.message);
   }
+}
+
+function scheduleNativeHostReconnect() {
+  if (nativeHostReconnectTimer) {
+    return;
+  }
+  const delay = Math.min(
+    NATIVE_HOST_RECONNECT_MAX_MS,
+    NATIVE_HOST_RECONNECT_BASE_MS * 2 ** nativeHostReconnectAttempts
+  );
+  nativeHostReconnectAttempts = Math.min(nativeHostReconnectAttempts + 1, 10);
+  nativeHostReconnectTimer = setTimeout(() => {
+    nativeHostReconnectTimer = null;
+    connectToNativeHost();
+  }, delay);
 }
 
 function connectToNativeHost() {
@@ -1917,13 +1936,20 @@ function connectToNativeHost() {
         console.warn('[Aglit] Native host disconnected:', err.message);
       }
       nativePort = null;
+      scheduleNativeHostReconnect();
     });
 
     console.log('[Aglit] Connected to native messaging host');
+    nativeHostReconnectAttempts = 0;
+    if (nativeHostReconnectTimer) {
+      clearTimeout(nativeHostReconnectTimer);
+      nativeHostReconnectTimer = null;
+    }
     void hydrateScriptsFromSharedStore(state.userScripts);
   } catch (error) {
     console.warn('[Aglit] Failed to connect to native host:', error.message);
     nativePort = null;
+    scheduleNativeHostReconnect();
   }
 }
 

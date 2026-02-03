@@ -10,6 +10,7 @@ import {
 import { execFileSync, execSync } from 'child_process';
 import { BrowserWindow, shell } from 'electron';
 import { Request, Response, Router } from 'express';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -197,6 +198,63 @@ const readExtensionVersion = (extensionPath: string): string | null => {
   }
 };
 
+const computeExtensionBundleSignature = (extensionPath: string): string | null => {
+  try {
+    if (!fs.existsSync(extensionPath)) {
+      return null;
+    }
+    const hash = crypto.createHash('sha1');
+    const visit = (dir: string, relBase: string) => {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue;
+        const absPath = path.join(dir, entry.name);
+        const relPath = path.join(relBase, entry.name);
+        if (entry.isDirectory()) {
+          visit(absPath, relPath);
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const stat = fs.statSync(absPath);
+        hash.update(relPath);
+        hash.update(String(stat.size));
+        hash.update(String(stat.mtimeMs));
+      }
+    };
+    visit(extensionPath, '');
+    return hash.digest('hex');
+  } catch {
+    return null;
+  }
+};
+
+const coerceDevBundleVersion = (sourceVersion: string | null, signature: string | null): string => {
+  const fallback = sourceVersion || '0.0.0';
+  const baseParts = fallback
+    .split('.')
+    .map(part => parseInt(part, 10))
+    .filter(n => !Number.isNaN(n));
+  const major = baseParts[0] ?? 0;
+  const minor = baseParts[1] ?? 0;
+  const patch = baseParts[2] ?? 0;
+  const build =
+    typeof signature === 'string' && signature.length >= 8
+      ? parseInt(signature.slice(0, 8), 16) % 100000
+      : 0;
+  return `${major}.${minor}.${patch}.${build}`;
+};
+
+const writeExtensionVersion = (extensionPath: string, version: string): void => {
+  const manifestPath = path.join(extensionPath, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    return;
+  }
+  const raw = fs.readFileSync(manifestPath, 'utf8');
+  const manifest = JSON.parse(raw) as Record<string, unknown>;
+  manifest.version = version;
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+};
+
 const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; path?: string } => {
   const sourcePath = resolveChromeExtensionPath();
   if (!sourcePath) {
@@ -206,13 +264,27 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
   try {
     const sourceVersion = readExtensionVersion(sourcePath);
     const targetVersion = readExtensionVersion(CHROME_EXTENSION_TARGET_PATH);
+    const sourceSignature = computeExtensionBundleSignature(sourcePath);
+    const signaturePath = path.join(CHROME_EXTENSION_TARGET_PATH, '.bundle-signature');
+    const targetSignature = fs.existsSync(signaturePath)
+      ? fs.readFileSync(signaturePath, 'utf8').trim()
+      : null;
     const shouldCopy =
-      !fs.existsSync(CHROME_EXTENSION_TARGET_PATH) || sourceVersion !== targetVersion;
+      !fs.existsSync(CHROME_EXTENSION_TARGET_PATH) ||
+      sourceVersion !== targetVersion ||
+      Boolean(sourceSignature && sourceSignature !== targetSignature);
 
     if (shouldCopy) {
       fs.rmSync(CHROME_EXTENSION_TARGET_PATH, { recursive: true, force: true });
       fs.mkdirSync(CHROME_EXTENSION_TARGET_PATH, { recursive: true });
       fs.cpSync(sourcePath, CHROME_EXTENSION_TARGET_PATH, { recursive: true });
+      if (process.env.NODE_ENV !== 'production') {
+        const devVersion = coerceDevBundleVersion(sourceVersion, sourceSignature);
+        writeExtensionVersion(CHROME_EXTENSION_TARGET_PATH, devVersion);
+      }
+      if (sourceSignature) {
+        fs.writeFileSync(signaturePath, sourceSignature, 'utf8');
+      }
     }
 
     return { success: true, updated: shouldCopy, path: CHROME_EXTENSION_TARGET_PATH };

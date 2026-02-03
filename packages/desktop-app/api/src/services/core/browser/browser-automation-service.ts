@@ -84,6 +84,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private readonly extensionSessions: Map<string, ExtensionSessionRecord>;
   private readonly extensionSessionsByWindowId: Map<string, string>;
   private readonly chromeExtensionService: ChromeExtensionService;
+  private extensionAppIconCache?: string | null;
+  private readonly extensionCaptureInFlight = new Map<string, Promise<void>>();
+  private readonly extensionLastCaptureAt = new Map<string, number>();
+  private static readonly EXTENSION_CAPTURE_COOLDOWN_MS = 1200;
 
   constructor(
     @inject('StorageManager') storageManager: FileStorageManager,
@@ -2002,138 +2006,170 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return;
     }
     const streamId = this.getExtensionStreamId(streamWindowId);
-
-    const screenshot = await this.chromeExtensionService.captureScreenshot({
-      tabId: extensionSession?.tabId,
-      skipAvailabilityCheck: true,
-    });
-    if (!screenshot.success || !screenshot.dataUrl) {
-      console.warn(
-        `⚠️ [BrowserAutomationService] Extension live frame capture failed: ${
-          screenshot.error || 'unknown error'
-        }`
-      );
+    const captureKey = `${sessionId}:${extensionSession?.tabId ?? streamWindowId}`;
+    const lastCaptureAt = this.extensionLastCaptureAt.get(captureKey);
+    const now = Date.now();
+    if (
+      lastCaptureAt &&
+      now - lastCaptureAt < BrowserAutomationService.EXTENSION_CAPTURE_COOLDOWN_MS
+    ) {
       return;
     }
-
-    const base64 = screenshot.dataUrl.split(',')[1] ?? '';
-    if (!base64) {
-      return;
+    const existingCapture = this.extensionCaptureInFlight.get(captureKey);
+    if (existingCapture) {
+      return await existingCapture;
     }
-
-    const sanitizedStreamId = this.sanitizeWindowIdForPath(streamId);
-    const framesDir = this.storageManagerRef.getFullFilePath(
-      [
-        'agents',
-        agentId,
-        'sessions',
-        sessionId,
-        'browsers',
-        sanitizedStreamId,
-        'live-stream',
-        'browser',
-        sanitizedStreamId,
-      ],
-      { ensureDirectory: true }
-    );
-
-    const timestamp = Date.now();
-    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.png`;
-    const hostPath = path.join(framesDir, filename);
-    await fs.promises.writeFile(hostPath, Buffer.from(base64, 'base64'));
-
-    const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
-    const frameEntry: VisualFrame = {
-      type: 'visual',
-      path: framePath,
-      timestamp,
-    };
-
-    let pageTitle: string | undefined;
-    let pageUrl: string | undefined;
-    try {
-      const info = await this.chromeExtensionService.getPageInfo({
+    this.extensionLastCaptureAt.set(captureKey, now);
+    const capturePromise = (async () => {
+      const screenshot = await this.chromeExtensionService.captureScreenshot({
         tabId: extensionSession?.tabId,
         skipAvailabilityCheck: true,
       });
-      pageTitle = info?.title;
-      pageUrl = info?.url;
-    } catch {
-      pageTitle = undefined;
-    }
-
-    if (!pageTitle) {
-      try {
-        const result = await this.chromeExtensionService.executeJavaScript(
-          'document.title',
-          this.withExtensionAvailability({ tabId: extensionSession?.tabId })
+      if (!screenshot.success || !screenshot.dataUrl) {
+        console.warn(
+          `⚠️ [BrowserAutomationService] Extension live frame capture failed: ${
+            screenshot.error || 'unknown error'
+          }`
         );
-        if (result.success && typeof result.result === 'string') {
-          pageTitle = result.result;
-        }
-      } catch {
-        // Ignore fallback failures.
+        return;
       }
-    }
 
-    if (!pageUrl) {
+      const base64 = screenshot.dataUrl.split(',')[1] ?? '';
+      if (!base64) {
+        return;
+      }
+
+      const sanitizedStreamId = this.sanitizeWindowIdForPath(streamId);
+      const framesDir = this.storageManagerRef.getFullFilePath(
+        [
+          'agents',
+          agentId,
+          'sessions',
+          sessionId,
+          'browsers',
+          sanitizedStreamId,
+          'live-stream',
+          'browser',
+          sanitizedStreamId,
+        ],
+        { ensureDirectory: true }
+      );
+
+      const timestamp = Date.now();
+      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.png`;
+      const hostPath = path.join(framesDir, filename);
+      await fs.promises.writeFile(hostPath, Buffer.from(base64, 'base64'));
+
+      const framePath = this.toSessionAssetUri(hostPath) ?? hostPath;
+      const frameEntry: VisualFrame = {
+        type: 'visual',
+        path: framePath,
+        timestamp,
+      };
+
+      let pageTitle: string | undefined;
+      let pageUrl: string | undefined;
       try {
-        const result = await this.chromeExtensionService.executeJavaScript(
-          'location.href',
-          this.withExtensionAvailability({ tabId: extensionSession?.tabId })
-        );
-        if (result.success && typeof result.result === 'string') {
-          pageUrl = result.result;
-        }
+        const info = await this.chromeExtensionService.getPageInfo({
+          tabId: extensionSession?.tabId,
+          skipAvailabilityCheck: true,
+        });
+        pageTitle = info?.title;
+        pageUrl = info?.url;
       } catch {
-        // Ignore fallback failures.
+        pageTitle = undefined;
       }
-    }
 
-    const appId = this.getExtensionAppId();
-    const appName = this.getExtensionAppName();
-    const windowName = pageTitle || pageUrl || appName;
+      if (!pageTitle) {
+        try {
+          const result = await this.chromeExtensionService.executeJavaScript(
+            'document.title',
+            this.withExtensionAvailability({ tabId: extensionSession?.tabId })
+          );
+          if (result.success && typeof result.result === 'string') {
+            pageTitle = result.result;
+          }
+        } catch {
+          // Ignore fallback failures.
+        }
+      }
 
-    const liveStreamController = container.resolve<LiveStreamControllerService>(
-      LiveStreamControllerService
-    );
-    await liveStreamController.publishEvent(agentId, sessionId, {
-      streamId,
-      sessionId,
-      agentId,
-      appId,
-      appName,
-      windowId: streamWindowId,
-      windowName,
-      timestamp,
-      frames: [frameEntry],
-    });
+      if (!pageUrl) {
+        try {
+          const result = await this.chromeExtensionService.executeJavaScript(
+            'location.href',
+            this.withExtensionAvailability({ tabId: extensionSession?.tabId })
+          );
+          if (result.success && typeof result.result === 'string') {
+            pageUrl = result.result;
+          }
+        } catch {
+          // Ignore fallback failures.
+        }
+      }
 
-    await liveStreamController.persistStreamSnapshot({
-      agentId,
-      sessionId,
-      streamId,
-      streamType: 'browser',
-      snapshot: {
+      const appId = this.getExtensionAppId();
+      const appName = this.getExtensionAppName();
+      if (typeof this.extensionAppIconCache === 'undefined') {
+        try {
+          this.extensionAppIconCache =
+            await this.windowManagementServiceRef.getAppIconBase64(appId);
+        } catch {
+          this.extensionAppIconCache = null;
+        }
+      }
+      const appIcon = this.extensionAppIconCache ?? undefined;
+      const windowName = pageTitle || pageUrl || appName;
+
+      const liveStreamController = container.resolve<LiveStreamControllerService>(
+        LiveStreamControllerService
+      );
+      await liveStreamController.publishEvent(agentId, sessionId, {
         streamId,
         sessionId,
         agentId,
         appId,
         appName,
+        appIcon,
         windowId: streamWindowId,
         windowName,
         timestamp,
-        updatedAt: timestamp,
-        status: 'running',
         frames: [frameEntry],
-      },
-    });
+      });
 
-    console.log(
-      `✅ [BrowserAutomationService] Captured extension live frame for ${streamId}${
-        toolName ? ` (${toolName})` : ''
-      }`
-    );
+      await liveStreamController.persistStreamSnapshot({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: {
+          streamId,
+          sessionId,
+          agentId,
+          appId,
+          appName,
+          appIcon,
+          windowId: streamWindowId,
+          windowName,
+          timestamp,
+          updatedAt: timestamp,
+          status: 'running',
+          frames: [frameEntry],
+        },
+      });
+
+      console.log(
+        `✅ [BrowserAutomationService] Captured extension live frame for ${streamId}${
+          toolName ? ` (${toolName})` : ''
+        }`
+      );
+    })();
+    this.extensionCaptureInFlight.set(captureKey, capturePromise);
+    try {
+      await capturePromise;
+    } finally {
+      this.extensionCaptureInFlight.delete(captureKey);
+    }
   }
 
   async screenshot(
