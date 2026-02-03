@@ -117,16 +117,20 @@ export class WaitForMessageTool extends BaseTool {
     return this.executeSimpleWait(args, context, sessionId, agentId);
   }
 
-  private async hasUnansweredUserMessage(sessionId: string, agentId: string): Promise<boolean> {
+  private async getPendingUserMessageFromConversation(
+    sessionId: string,
+    agentId: string
+  ): Promise<string | null> {
     if (!agentId) {
-      return false;
+      return null;
     }
     try {
       const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
       if (!conversation?.messages || conversation.messages.length === 0) {
-        return false;
+        return null;
       }
       let lastUserTs: number | null = null;
+      let lastUserMessage: string | null = null;
       let lastAssistantTs: number | null = null;
       for (const message of conversation.messages) {
         if ((message as { hidden?: boolean }).hidden === true) {
@@ -138,6 +142,9 @@ export class WaitForMessageTool extends BaseTool {
         }
         if (message.role === 'user') {
           lastUserTs = lastUserTs === null ? ts : Math.max(lastUserTs, ts);
+          if (lastUserMessage === null || ts >= (lastUserTs ?? ts)) {
+            lastUserMessage = typeof message.content === 'string' ? message.content.trim() : null;
+          }
           continue;
         }
         if (message.role === 'assistant') {
@@ -150,10 +157,15 @@ export class WaitForMessageTool extends BaseTool {
           lastAssistantTs = lastAssistantTs === null ? ts : Math.max(lastAssistantTs, ts);
         }
       }
-      return lastUserTs !== null && (lastAssistantTs === null || lastUserTs > lastAssistantTs);
+      if (!lastUserMessage) {
+        return null;
+      }
+      const isPending =
+        lastUserTs !== null && (lastAssistantTs === null || lastUserTs > lastAssistantTs);
+      return isPending ? lastUserMessage : null;
     } catch (error) {
       console.warn('⚠️ [WaitForMessage] Failed to check pending user messages:', error);
-      return false;
+      return null;
     }
   }
 
@@ -163,11 +175,84 @@ export class WaitForMessageTool extends BaseTool {
     sessionId: string,
     agentId: string
   ): Promise<CallToolResult> {
-    if (await this.hasUnansweredUserMessage(sessionId, agentId)) {
-      return this.createErrorResult(
-        'Cannot use wait_for_message while an unanswered user message is present. ' +
-          'Respond to the user or request clarification instead.'
+    const pendingService = container.resolve(PendingUserMessageService);
+    const queuedMessage = pendingService.consumePending(sessionId);
+    const existingMessage =
+      queuedMessage || (await this.getPendingUserMessageFromConversation(sessionId, agentId));
+    if (existingMessage) {
+      const waitResolvedAt = Date.now();
+      pendingService.markDelivered(sessionId, waitResolvedAt, existingMessage.length);
+      const queuedAt = pendingService.takeLastQueuedAt(sessionId);
+      const deliveredMeta = pendingService.takeLastDeliveredMeta(sessionId);
+      const displayMessage = deliveredMeta?.displayMessage?.trim() ?? '';
+      const nextUserMessage = displayMessage || existingMessage;
+      if (agentId) {
+        try {
+          const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+          const sessionPath = storageManager.getFullFilePath(
+            ['agents', agentId, 'sessions', sessionId],
+            { ensureParent: false }
+          );
+          await updateSessionPrewarmState(sessionPath, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+            prewarmGreeting: null,
+            prewarmExamplePhrases: null,
+          });
+        } catch (error) {
+          console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
+        }
+      }
+
+      emitEventToSession(sessionId, {
+        type: 'follow_up_received',
+        queuedAt: queuedAt ?? undefined,
+        timestamp: new Date().toISOString(),
+      });
+      emitEventToSession(sessionId, {
+        type: 'session_resumed',
+        reason: 'follow_up',
+        sessionId,
+        agentId: agentId || undefined,
+      });
+
+      const recommendedCustomTools = await this.getRecommendedTools(nextUserMessage);
+      let frontMostApps: FrontmostAppInfo | null = null;
+      try {
+        const settingsService = container.resolve(SystemSettingsService);
+        const proactiveEnabled = await settingsService.isProactiveAgentModeEnabled();
+        if (proactiveEnabled) {
+          frontMostApps = await this.getFrontmostApps(sessionId);
+        }
+      } catch {
+        frontMostApps = await this.getFrontmostApps(sessionId);
+      }
+      const macroContext = buildWaitForMessageMacroContext();
+      const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
+
+      const responseMessage = ['User message received.', '', '[USER MESSAGE]', nextUserMessage]
+        .filter(line => line !== '')
+        .join('\n');
+
+      const result = this.createSuccessResult(
+        {
+          action: 'wait_for_message',
+          success: true,
+          message: nextUserMessage,
+          nextUserMessage,
+          recommendedCustomTools,
+          frontMostApps: frontMostApps?.label ?? undefined,
+          frontMostAppTitle: frontMostApps?.title ?? undefined,
+          macroContext,
+          examplePhrases,
+        },
+        'system',
+        responseMessage
       );
+      if (result._meta) {
+        result._meta.x_aglit_user_msg = nextUserMessage;
+      }
+      return result;
     }
     const greetingText =
       (typeof args.greetingText === 'string' && args.greetingText.trim()) ||
@@ -205,7 +290,6 @@ export class WaitForMessageTool extends BaseTool {
       }
     }
 
-    const pendingService = container.resolve(PendingUserMessageService);
     emitEventToSession(sessionId, {
       type: 'session_paused',
       reason: 'awaiting_user_message',
