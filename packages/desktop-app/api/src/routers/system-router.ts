@@ -114,10 +114,14 @@ const getChromeExtensionPathCandidates = (): string[] => {
   const workspaceCandidates = workspaceRoot
     ? [path.join(workspaceRoot, 'packages', CHROME_EXTENSION_FOLDER_NAME)]
     : [];
+  const windowsCandidates = [
+    extensionFolder,
+    extensionDesktopFolder,
+    extensionResourcesFolder,
+  ].filter((candidate): candidate is string => Boolean(candidate));
+
   return [
-    ...(process.platform === 'win32'
-      ? [extensionFolder, extensionDesktopFolder, extensionResourcesFolder].filter(Boolean)
-      : []),
+    ...(process.platform === 'win32' ? windowsCandidates : []),
     extensionFolder,
     extensionDesktopFolder,
     path.join(installRoot, CHROME_EXTENSION_FOLDER_NAME),
