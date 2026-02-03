@@ -64,7 +64,10 @@ const SSML_OTHER_TAGS_REGEX = /<\/?(?:prosody|emphasis|say-as|voice|sub|lang|p|s
  * stripPhonemeSyntax('<speak>Hello, <phoneme alphabet="ipa" ph="ˈæɡlɪt">Aglit</phoneme></speak>')
  * // Returns: "Hello, Aglit"
  */
-export function stripPhonemeSyntax(text: string): string {
+export function stripPhonemeSyntax(
+  text: string,
+  options?: { preserveWhitespace?: boolean }
+): string {
   if (!text) return text;
 
   let result = text;
@@ -87,8 +90,10 @@ export function stripPhonemeSyntax(text: string): string {
   // Remove other SSML tags but keep content
   result = result.replace(SSML_OTHER_TAGS_REGEX, '');
 
-  // Clean up extra whitespace
-  result = result.replace(/\s+/g, ' ').trim();
+  if (!options?.preserveWhitespace) {
+    // Clean up extra whitespace
+    result = result.replace(/\s+/g, ' ').trim();
+  }
 
   return result;
 }
@@ -255,11 +260,18 @@ export function stripNamespaceMarkers(text: string): string {
  * stripAllTTSFormatting("${action:wave} Hey ${knowledge:firstName || 'there'}!", { firstName: "Allen" })
  * // Returns: "Hey Allen!"
  */
-export function stripAllTTSFormatting(text: string, userInfo?: UserInfoForSubstitution): string {
+export function stripAllTTSFormatting(
+  text: string,
+  userInfo?: UserInfoForSubstitution,
+  options?: { preserveWhitespace?: boolean }
+): string {
   if (!text) return text;
   // Order: phonemes -> knowledge substitution -> action/emotion stripping
-  let result = stripPhonemeSyntax(text);
+  let result = stripPhonemeSyntax(text, options);
   result = substituteKnowledgeVariables(result, userInfo);
   result = stripNamespaceMarkers(result);
+  if (!options?.preserveWhitespace) {
+    result = result.replace(/\s+/g, ' ').trim();
+  }
   return result;
 }

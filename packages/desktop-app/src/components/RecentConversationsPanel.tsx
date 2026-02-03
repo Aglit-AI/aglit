@@ -308,13 +308,22 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
   );
-  const isHiddenSessionContext = React.useCallback((sessionContext: unknown): boolean => {
-    if (!sessionContext || typeof sessionContext !== 'object') {
+  const isHiddenSessionContext = React.useCallback(
+    (sessionContext: unknown, hasUserMessage: boolean): boolean => {
+      if (!sessionContext || typeof sessionContext !== 'object') {
+        return false;
+      }
+      const ctx = sessionContext as Record<string, unknown>;
+      if (ctx.hiddenUntilUserMessage === true) {
+        return true;
+      }
+      if (ctx.awaitingUserMessage === true && !hasUserMessage) {
+        return true;
+      }
       return false;
-    }
-    const ctx = sessionContext as Record<string, unknown>;
-    return ctx.hiddenUntilUserMessage === true || ctx.awaitingUserMessage === true;
-  }, []);
+    },
+    []
+  );
   const visibleStreamingSessionEntries = React.useMemo(
     () =>
       streamingSessionEntries.filter(([sessionId, session]) => {
@@ -322,12 +331,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           return false;
         }
         const conversation = conversations[sessionId];
-        if (isHiddenSessionContext(conversation?.sessionContext)) {
-          return false;
-        }
         const hasUserMessage = Boolean(
           conversation?.messages?.some(message => message.role === 'user')
         );
+        if (isHiddenSessionContext(conversation?.sessionContext, hasUserMessage)) {
+          return false;
+        }
         return hasUserMessage;
       }),
     [streamingSessionEntries, conversations, isHiddenSessionContext]
@@ -451,7 +460,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
-      if (isHiddenSessionContext(summary.sessionContext)) {
+      const hasUserMessage = summary.messageCount > 0;
+      if (isHiddenSessionContext(summary.sessionContext, hasUserMessage)) {
         continue;
       }
       const normalizedSummary: P1ChatConversationSummary = {

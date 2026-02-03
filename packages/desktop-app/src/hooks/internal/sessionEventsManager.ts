@@ -197,6 +197,7 @@ class SessionEventsManager {
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
   private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();
+  private resolvedApprovalIds: Map<string, { order: string[]; set: Set<string> }> = new Map();
   private wakeWordPipeline = createConversationPipeline({
     isEnabled: () => true,
     getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
@@ -804,6 +805,27 @@ class SessionEventsManager {
       event && typeof event === 'object'
         ? ((event as Record<string, unknown>).type as string | undefined)
         : undefined;
+    const approvalId = this.getApprovalId(event);
+
+    if (normalizedType === 'paused_action_created' && approvalId) {
+      if (this.isApprovalResolved(sessionId, approvalId)) {
+        sessionEventsDebugLog(
+          `🧹 [SessionEventsManager] Dropping stale paused_action_created for ${sessionId}: ${approvalId}`
+        );
+        return;
+      }
+    }
+
+    if (normalizedType === 'paused_action_resolved' && approvalId) {
+      this.markApprovalResolved(sessionId, approvalId);
+      store.events = store.events.filter(
+        stored =>
+          !(
+            (stored as Record<string, unknown>).type === 'paused_action_created' &&
+            this.getApprovalId(stored) === approvalId
+          )
+      );
+    }
     const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
     if (isOverlay) {
       if (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot') {
@@ -1053,6 +1075,45 @@ class SessionEventsManager {
 
     const excess = store.events.length - this.MAX_EVENTS_PER_SESSION;
     store.events.splice(0, excess);
+  }
+
+  private getApprovalId(event: SessionEvent): string | null {
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+    const record = event as Record<string, unknown>;
+    const data = (record.data as Record<string, unknown> | undefined) ?? record;
+    const rawId =
+      (typeof data?.id === 'string' && data.id) ||
+      (typeof (data as { toolExecutionId?: unknown }).toolExecutionId === 'string' &&
+        (data as { toolExecutionId: string }).toolExecutionId) ||
+      (typeof record.id === 'string' && record.id) ||
+      '';
+    const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
+    return trimmed.length ? trimmed : null;
+  }
+
+  private markApprovalResolved(sessionId: string, approvalId: string): void {
+    let bucket = this.resolvedApprovalIds.get(sessionId);
+    if (!bucket) {
+      bucket = { order: [], set: new Set() };
+      this.resolvedApprovalIds.set(sessionId, bucket);
+    }
+    if (!bucket.set.has(approvalId)) {
+      bucket.set.add(approvalId);
+      bucket.order.push(approvalId);
+      if (bucket.order.length > 100) {
+        const oldest = bucket.order.shift();
+        if (oldest) {
+          bucket.set.delete(oldest);
+        }
+      }
+    }
+  }
+
+  private isApprovalResolved(sessionId: string, approvalId: string): boolean {
+    const bucket = this.resolvedApprovalIds.get(sessionId);
+    return bucket?.set.has(approvalId) ?? false;
   }
 
   private buildEventSignature(event: SessionEvent): string | null {

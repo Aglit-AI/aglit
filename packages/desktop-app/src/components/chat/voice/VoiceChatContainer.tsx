@@ -9,6 +9,7 @@ import { useSessionStreamingStore } from '@/stores/sessionStreamingStore';
 import { useVoiceServiceStore } from '@/stores/voiceServiceStore';
 import {
   type TTSPhoneme,
+  getApprovalHandlers,
   useApprovalHandlers,
   useTTSPlayer,
   useVoiceSession,
@@ -536,6 +537,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
+  const [dismissedApproval, setDismissedApproval] = useState<{ id: string; ts: number } | null>(
+    null
+  );
+  const SUPPRESS_APPROVAL_MS = 3000;
 
   const normalizePausedAction = useCallback(
     (action: SessionPausedAction | null | undefined): SessionPausedAction | null => {
@@ -569,6 +574,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const candidates = [conversationPausedAction, streamingPendingApproval].filter(
       (candidate): candidate is SessionPausedAction => Boolean(candidate)
     );
+    if (dismissedApproval) {
+      const cutoff = Date.now() - dismissedApproval.ts;
+      if (cutoff < SUPPRESS_APPROVAL_MS) {
+        const filtered = candidates.filter(candidate => candidate.id !== dismissedApproval.id);
+        if (filtered.length === 0) {
+          return null;
+        }
+        return filtered.sort((a, b) => {
+          const aTime = (a.updatedAt ?? a.createdAt)?.getTime?.() ?? 0;
+          const bTime = (b.updatedAt ?? b.createdAt)?.getTime?.() ?? 0;
+          return bTime - aTime;
+        })[0];
+      }
+    }
     if (candidates.length === 0) {
       return null;
     }
@@ -580,6 +599,21 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [conversationPausedAction, streamingPendingApproval]);
 
   const setPendingApproval = useVoiceSessionStore(state => state.setPendingApproval);
+
+  useEffect(() => {
+    if (!dismissedApproval) {
+      return;
+    }
+    const elapsed = Date.now() - dismissedApproval.ts;
+    if (elapsed >= SUPPRESS_APPROVAL_MS) {
+      setDismissedApproval(null);
+      return;
+    }
+    const timeoutId = setTimeout(() => {
+      setDismissedApproval(null);
+    }, SUPPRESS_APPROVAL_MS - elapsed);
+    return () => clearTimeout(timeoutId);
+  }, [dismissedApproval]);
 
   useEffect(() => {
     if (pendingApprovalFromStore) {
@@ -603,8 +637,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     setStickyPendingApproval(null);
   }, [pendingApprovalFromStore]);
 
+  const suppressApprovalId = dismissedApproval?.id ?? null;
   const effectivePendingApproval =
-    pendingApprovalFromStore ?? stickyPendingApproval ?? fallbackPendingApproval;
+    (pendingApprovalFromStore && pendingApprovalFromStore.id !== suppressApprovalId
+      ? pendingApprovalFromStore
+      : null) ??
+    (stickyPendingApproval && stickyPendingApproval.id !== suppressApprovalId
+      ? stickyPendingApproval
+      : null) ??
+    (fallbackPendingApproval && fallbackPendingApproval.id !== suppressApprovalId
+      ? fallbackPendingApproval
+      : null);
 
   useEffect(() => {
     if (!resolvedSessionId) return;
@@ -1026,25 +1069,145 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     ? (manualActions[1]?.label ?? manualActions[0]?.label ?? 'Find alternative')
     : 'Reject';
   const handleApprovePendingToolClick = useCallback(() => {
+    const approvalSessionId = effectivePendingApproval?.sessionId ?? resolvedSessionId ?? null;
+    const handlersAvailable = approvalSessionId
+      ? Boolean(getApprovalHandlers(approvalSessionId))
+      : false;
+    const shouldUseFallback = isOverlayWindow() || !handlersAvailable;
+    const approvalAgentId = agentId ?? effectivePendingApproval?.agentId ?? null;
     suppressFillerAfterApproval();
-    onApprovePendingTool?.();
-  }, [onApprovePendingTool, suppressFillerAfterApproval]);
+    if (effectivePendingApproval?.id && resolvedSessionId) {
+      setDismissedApproval({ id: effectivePendingApproval.id, ts: Date.now() });
+      setPendingApproval(resolvedSessionId, null);
+      setStickyPendingApproval(null);
+    }
+    if (!shouldUseFallback) {
+      onApprovePendingTool?.();
+      return;
+    }
+    if (!effectivePendingApproval || !approvalSessionId || !approvalAgentId) {
+      return;
+    }
+    const manualActionId =
+      effectivePendingApproval.type === 'manual'
+        ? (effectivePendingApproval.manualActions?.[0]?.id ?? undefined)
+        : undefined;
+    void (async () => {
+      try {
+        await executeTool({
+          toolName: 'p1_system',
+          args: {
+            action: 'approve',
+            toolExecutionId: effectivePendingApproval.id,
+            tool: effectivePendingApproval.tool,
+            targetSessionId: approvalSessionId,
+            ...(manualActionId ? { manualActionId } : {}),
+          },
+          agentId: approvalAgentId,
+          x_aglit_ai_tool_reason: 'UI: Approve pending tool (voice fallback)',
+        });
+      } catch (error) {
+        console.error('[VoiceChat] Fallback approve failed:', error);
+        setDismissedApproval(null);
+        setStickyPendingApproval(effectivePendingApproval);
+        if (resolvedSessionId) {
+          setPendingApproval(resolvedSessionId, effectivePendingApproval);
+        }
+      }
+    })();
+  }, [
+    agentId,
+    effectivePendingApproval?.id,
+    effectivePendingApproval,
+    onApprovePendingTool,
+    resolvedSessionId,
+    setPendingApproval,
+    suppressFillerAfterApproval,
+  ]);
 
   const handleRejectPendingToolClick = useCallback(() => {
+    const approvalSessionId = effectivePendingApproval?.sessionId ?? resolvedSessionId ?? null;
+    const handlersAvailable = approvalSessionId
+      ? Boolean(getApprovalHandlers(approvalSessionId))
+      : false;
+    const shouldUseFallback = isOverlayWindow() || !handlersAvailable;
+    const approvalAgentId = agentId ?? effectivePendingApproval?.agentId ?? null;
     if (isManualApproval) {
       suppressFillerAfterApproval();
     }
-    onRejectPendingTool?.();
-  }, [isManualApproval, onRejectPendingTool, suppressFillerAfterApproval]);
+    if (effectivePendingApproval?.id && resolvedSessionId) {
+      setDismissedApproval({ id: effectivePendingApproval.id, ts: Date.now() });
+      setPendingApproval(resolvedSessionId, null);
+      setStickyPendingApproval(null);
+    }
+    if (!shouldUseFallback) {
+      onRejectPendingTool?.();
+      return;
+    }
+    if (!effectivePendingApproval || !approvalSessionId || !approvalAgentId) {
+      return;
+    }
+    const manualActionId =
+      effectivePendingApproval.type === 'manual'
+        ? (effectivePendingApproval.manualActions?.[1]?.id ??
+          effectivePendingApproval.manualActions?.[0]?.id ??
+          undefined)
+        : undefined;
+    void (async () => {
+      try {
+        await executeTool({
+          toolName: 'p1_system',
+          args: {
+            action: effectivePendingApproval.type === 'manual' ? 'approve' : 'reject',
+            toolExecutionId: effectivePendingApproval.id,
+            tool: effectivePendingApproval.tool,
+            targetSessionId: approvalSessionId,
+            ...(manualActionId ? { manualActionId } : {}),
+            ...(effectivePendingApproval.type === 'manual'
+              ? {}
+              : { reason: 'User rejected in voice overlay' }),
+          },
+          agentId: approvalAgentId,
+          x_aglit_ai_tool_reason:
+            effectivePendingApproval.type === 'manual'
+              ? 'UI: Resolve manual action (voice fallback)'
+              : 'UI: Reject pending tool (voice fallback)',
+        });
+      } catch (error) {
+        console.error('[VoiceChat] Fallback reject failed:', error);
+        setDismissedApproval(null);
+        setStickyPendingApproval(effectivePendingApproval);
+        if (resolvedSessionId) {
+          setPendingApproval(resolvedSessionId, effectivePendingApproval);
+        }
+      }
+    })();
+  }, [
+    agentId,
+    effectivePendingApproval?.id,
+    effectivePendingApproval,
+    isManualApproval,
+    onRejectPendingTool,
+    resolvedSessionId,
+    setPendingApproval,
+    suppressFillerAfterApproval,
+  ]);
 
   const handleAutopilotClick = useCallback(() => {
     suppressFillerAfterApproval();
-    if (resolvedSessionId) {
+    if (effectivePendingApproval?.id && resolvedSessionId) {
+      setDismissedApproval({ id: effectivePendingApproval.id, ts: Date.now() });
       setPendingApproval(resolvedSessionId, null);
+      setStickyPendingApproval(null);
     }
-    setStickyPendingApproval(null);
     onApproveAllTools?.();
-  }, [onApproveAllTools, resolvedSessionId, setPendingApproval, suppressFillerAfterApproval]);
+  }, [
+    effectivePendingApproval?.id,
+    onApproveAllTools,
+    resolvedSessionId,
+    setPendingApproval,
+    suppressFillerAfterApproval,
+  ]);
 
   // Track previous approval status to detect transitions
   const prevApprovalStatusRef = useRef<string | null>(null);
@@ -1167,10 +1330,62 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     return { text: latestText, kind: latestKind };
   }, [conversation?.messages, conversation?.toolExecutions]);
 
+  const lastRespondToUser = useMemo(() => {
+    const executions = conversation?.toolExecutions ?? [];
+    for (let i = executions.length - 1; i >= 0; i -= 1) {
+      const execution = executions[i];
+      if (!execution) {
+        continue;
+      }
+      if (execution.toolName !== 'p1_system') {
+        continue;
+      }
+      const args = execution.arguments ?? {};
+      if (args.action !== 'respond_to_user') {
+        continue;
+      }
+      const text = typeof args.finalMessage === 'string' ? args.finalMessage.trim() : '';
+      if (text) {
+        return text;
+      }
+    }
+    return null;
+  }, [conversation?.toolExecutions]);
+
+  const lastFinalAssistantMessage = useMemo(() => {
+    const messages = conversation?.messages ?? [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (!message || message.role !== 'assistant') {
+        continue;
+      }
+      if (message.hidden) {
+        continue;
+      }
+      const metadata = message.metadata as { messageType?: string } | undefined;
+      const messageType = metadata?.messageType;
+      if (messageType && messageType !== 'message') {
+        continue;
+      }
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (content) {
+        return content;
+      }
+    }
+    return null;
+  }, [conversation?.messages]);
+
   const resolvedDialogText =
-    conversation?.sessionContext?.lastDialogContent ?? fallbackDialog?.text ?? '';
-  const resolvedDialogKind =
-    conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null;
+    lastRespondToUser ??
+    lastFinalAssistantMessage ??
+    conversation?.sessionContext?.lastDialogContent ??
+    fallbackDialog?.text ??
+    '';
+  const resolvedDialogKind = lastRespondToUser
+    ? 'assistant'
+    : lastFinalAssistantMessage
+      ? 'assistant'
+      : (conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null);
 
   useEffect(() => {
     if (resolvedDialogKind !== 'spoken') {
@@ -1210,12 +1425,15 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const dialogSourceText =
     effectivelySpeaking && spokenDialogHold ? spokenDialogHold : resolvedDialogText;
   const dialogSourceKind = effectivelySpeaking && spokenDialogHold ? 'spoken' : resolvedDialogKind;
-  const displayDialogText = stripAllTTSFormatting(dialogSourceText, userInfoForSubstitution);
+  const displayDialogText = stripAllTTSFormatting(dialogSourceText, userInfoForSubstitution, {
+    preserveWhitespace: true,
+  });
   const shouldShowFillerText = !displayDialogText && effectiveIsLoading;
   const fillerText = shouldShowFillerText
     ? stripAllTTSFormatting(
         getAgentFillerPhrase(fillerPhrases) ?? 'Give me a second...',
-        userInfoForSubstitution
+        userInfoForSubstitution,
+        { preserveWhitespace: true }
       )
     : '';
   const isItalicDialogText = !errorDialogText && dialogSourceKind !== 'spoken' && !fillerText;
@@ -1464,7 +1682,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     // Call avatar tool directly to speak the intro - this handles variable substitution
     // and TTS generation on the backend, bypassing the speech queue
     // Show text immediately (with frontend stripping) while TTS generates on backend
-    const immediateDisplayText = stripAllTTSFormatting(phrase, userInfoForSubstitution);
+    const immediateDisplayText = stripAllTTSFormatting(phrase, userInfoForSubstitution, {
+      preserveWhitespace: true,
+    });
     updateDialogText(immediateDisplayText);
     setIsPlayingIntro(true);
     void (async () => {
