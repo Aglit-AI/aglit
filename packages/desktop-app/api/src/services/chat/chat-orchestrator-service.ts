@@ -3271,12 +3271,17 @@ export class ChatOrchestratorService {
       const clarificationRequested = wasSessionClarificationRequested(sessionId);
       const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
       const hasSafeHandoff = finalizedWithoutTodos || clarificationRequested;
+      const guardTriggeredAt = sessionId ? (finalizationGuardTriggered.get(sessionId) ?? 0) : 0;
+      const isGuardTermination =
+        signal === 'SIGTERM' &&
+        guardTriggeredAt > 0 &&
+        Date.now() - guardTriggeredAt < FINALIZATION_GUARD_COOLDOWN_MS + 5000;
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
       // (missing respond_to_user OR unresolved todos).
       // If so, restart to steer the agent to respond properly (max 3 attempts).
       const shouldRestart =
-        code === 0 &&
+        (code === 0 || isGuardTermination) &&
         !hasSafeHandoff &&
         !wasSessionUserCancelled(sessionId) &&
         shouldRestartForFinalization(sessionId);

@@ -470,29 +470,37 @@ export async function initializeAgentSession(
         const initial = await findPrewarmedSession();
         prewarmedSessionId = initial.id;
         prewarmedConfig = initial.config;
-        if (!prewarmedSessionId && initial.inFlight && PREWARM_WAIT_FOR_READY_MS > 0) {
+        const inFlightCandidate = initial.inFlight;
+        if (!prewarmedSessionId && inFlightCandidate && PREWARM_WAIT_FOR_READY_MS > 0) {
           try {
-            const waitResult = await waitForPrewarmAwaitingMessage(initial.inFlight.configPath, {
+            const waitResult = await waitForPrewarmAwaitingMessage(inFlightCandidate.configPath, {
               timeoutMs: PREWARM_WAIT_FOR_READY_MS,
               pollMs: PREWARM_WAIT_POLL_MS,
             });
             if (waitResult.status === 'ready') {
-              prewarmedSessionId = initial.inFlight.id;
-              prewarmedConfig = initial.inFlight.config;
+              prewarmedSessionId = inFlightCandidate.id;
+              prewarmedConfig = inFlightCandidate.config;
               console.log(
                 `✅ [SessionInit] Used in-flight prewarm session ${prewarmedSessionId} after waiting ${PREWARM_WAIT_FOR_READY_MS}ms`
               );
             } else if (waitResult.status === 'claimed') {
               console.warn(
-                `⚠️ [SessionInit] In-flight prewarm session ${initial.inFlight.id} was claimed before ready`
+                `⚠️ [SessionInit] In-flight prewarm session ${inFlightCandidate.id} was claimed before ready`
               );
             }
           } catch (error) {
             console.warn(
-              `⚠️ [SessionInit] Failed while waiting for in-flight prewarm session ${initial.inFlight.id}:`,
+              `⚠️ [SessionInit] Failed while waiting for in-flight prewarm session ${inFlightCandidate.id}:`,
               error
             );
           }
+        }
+        if (!prewarmedSessionId && inFlightCandidate) {
+          prewarmedSessionId = inFlightCandidate.id;
+          prewarmedConfig = inFlightCandidate.config;
+          console.warn(
+            `⚠️ [SessionInit] Using in-flight prewarm session ${prewarmedSessionId} before waiter ready`
+          );
         }
       } catch (error) {
         console.warn('⚠️ [SessionInit] Failed to find prewarmed session:', error);
