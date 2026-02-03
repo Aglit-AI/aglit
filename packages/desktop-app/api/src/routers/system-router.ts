@@ -157,8 +157,8 @@ const openChromeExtensionsPage = () => {
           '--profile-directory=Default',
           '--no-first-run',
           '--no-default-browser-check',
-          '--new-window',
-          'chrome://extensions',
+          '--new-tab',
+          'chrome://extensions/',
         ],
         {
           timeout: 10000,
