@@ -1,5 +1,5 @@
 /* eslint-disable max-lines */
-import { ActiveSessionSnapshot } from '@aglit-ai/types';
+import { ActiveSessionSnapshot, SessionPausedAction } from '@aglit-ai/types';
 
 import { chatAPI } from '../../api/chat-api';
 import { clearRemoteSessionToken, setRemoteSessionId } from '../../config/api';
@@ -60,6 +60,7 @@ export interface ActiveSession {
   toolExecutionActive?: boolean; // True when tools are executing (for loading state)
   hasPendingApproval?: boolean; // True when session is waiting for user approval
   prewarm?: boolean; // True when this is a prewarmed session awaiting first message
+  pausedAction?: SessionPausedAction | null; // Pending approval details (if available)
 }
 
 function generateStreamId(): string {
@@ -855,6 +856,59 @@ class SSESubscriptionManager {
       };
     };
 
+    const normalizePausedAction = (payload: any): SessionPausedAction | null => {
+      const candidate =
+        payload?.data && typeof payload.data === 'object'
+          ? payload.data
+          : payload?.pausedAction && typeof payload.pausedAction === 'object'
+            ? payload.pausedAction
+            : payload;
+      if (!candidate || typeof candidate !== 'object') {
+        return null;
+      }
+      const raw = candidate as Record<string, unknown>;
+      const rawId = raw.id;
+      if (typeof rawId !== 'string' || rawId.trim().length === 0) {
+        return null;
+      }
+      const rawCreatedAt = raw.createdAt ?? (raw['created_at'] as unknown);
+      const rawUpdatedAt = raw.updatedAt ?? (raw['updated_at'] as unknown);
+      const createdAt = rawCreatedAt ? new Date(rawCreatedAt as any) : new Date();
+      const updatedAt = rawUpdatedAt ? new Date(rawUpdatedAt as any) : undefined;
+      const base = raw as Partial<SessionPausedAction> & Record<string, unknown>;
+      const normalized: SessionPausedAction = {
+        id: rawId.trim(),
+        type: typeof base.type === 'string' ? (base.type as SessionPausedAction['type']) : 'tool',
+        status:
+          typeof base.status === 'string'
+            ? (base.status as SessionPausedAction['status'])
+            : 'pending',
+        createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+        ...(updatedAt && !Number.isNaN(updatedAt.getTime()) ? { updatedAt } : {}),
+        agentId:
+          typeof base.agentId === 'string'
+            ? base.agentId
+            : (session?.agentId ?? eventAgentId ?? 'unknown-agent'),
+        sessionId: typeof base.sessionId === 'string' ? base.sessionId : (sessionId ?? undefined),
+        tool: base.tool as SessionPausedAction['tool'],
+        streamId: typeof base.streamId === 'string' ? base.streamId : undefined,
+        manualActions: Array.isArray(base.manualActions)
+          ? (base.manualActions as SessionPausedAction['manualActions'])
+          : undefined,
+        chosenActionId: typeof base.chosenActionId === 'string' ? base.chosenActionId : undefined,
+        permission: base.permission as SessionPausedAction['permission'],
+        message: typeof base.message === 'string' ? base.message : undefined,
+        approvalRequest:
+          typeof base.approvalRequest === 'string' ? base.approvalRequest : undefined,
+        appId: typeof base.appId === 'string' ? base.appId : undefined,
+        appName: typeof base.appName === 'string' ? base.appName : undefined,
+        windowId: typeof base.windowId === 'string' ? base.windowId : undefined,
+        windowName: typeof base.windowName === 'string' ? base.windowName : undefined,
+        appIcon: typeof base.appIcon === 'string' ? base.appIcon : undefined,
+      };
+      return normalized;
+    };
+
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
         if (session.status !== 'active') {
@@ -987,9 +1041,13 @@ class SSESubscriptionManager {
       this.notifyListeners(true);
     } else if (eventType === 'paused_action_created') {
       // Tool approval needed
+      const pausedAction = normalizePausedAction(event);
       if (session) {
         session.hasPendingApproval = true;
         session.messageStreamActive = false;
+        if (pausedAction) {
+          session.pausedAction = pausedAction;
+        }
         this.clearToolExecutionState(sessionId);
         this.notifyListeners();
       }
@@ -1001,8 +1059,14 @@ class SSESubscriptionManager {
       }
     } else if (eventType === 'paused_action_resolved') {
       // Tool approval resolved
+      const pausedAction = normalizePausedAction(event);
       if (session) {
         session.hasPendingApproval = false;
+        if (pausedAction) {
+          session.pausedAction = pausedAction;
+        } else if (session.pausedAction) {
+          session.pausedAction = null;
+        }
         this.clearToolExecutionState(sessionId);
         this.notifyListeners();
       }
@@ -1123,6 +1187,13 @@ class SSESubscriptionManager {
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
         prewarm: snapshot.prewarm ?? false,
       };
+      const previousPausedAction = previousSession?.pausedAction ?? null;
+      if (
+        previousPausedAction &&
+        (session.hasPendingApproval || previousPausedAction.status === 'pending')
+      ) {
+        session.pausedAction = previousPausedAction;
+      }
       if (session.hasPendingApproval) {
         session.messageStreamActive = false;
         this.clearToolExecutionState(sessionId);

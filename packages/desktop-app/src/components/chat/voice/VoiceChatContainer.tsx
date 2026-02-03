@@ -525,6 +525,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const streamingHasPendingApproval = useSessionStreamingStore(state =>
     resolvedSessionId ? state.activeSessions[resolvedSessionId]?.hasPendingApproval : undefined
   );
+  const streamingPausedAction = useSessionStreamingStore(state =>
+    resolvedSessionId ? (state.activeSessions[resolvedSessionId]?.pausedAction ?? null) : null
+  );
 
   // Approval state from store
   const pendingApprovalFromStore = storeState.pendingApproval ?? null;
@@ -533,6 +536,50 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
     null
   );
+
+  const normalizePausedAction = useCallback(
+    (action: SessionPausedAction | null | undefined): SessionPausedAction | null => {
+      if (!action) return null;
+      const createdAt =
+        action.createdAt instanceof Date ? action.createdAt : new Date(action.createdAt as any);
+      const updatedAt =
+        action.updatedAt instanceof Date
+          ? action.updatedAt
+          : action.updatedAt
+            ? new Date(action.updatedAt as any)
+            : undefined;
+      return {
+        ...action,
+        createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
+        ...(updatedAt && !Number.isNaN(updatedAt.getTime()) ? { updatedAt } : {}),
+      };
+    },
+    []
+  );
+
+  const conversationPausedAction = useMemo(
+    () => normalizePausedAction(conversation?.pausedAction ?? null),
+    [conversation?.pausedAction, normalizePausedAction]
+  );
+  const streamingPendingApproval = useMemo(
+    () => normalizePausedAction(streamingPausedAction),
+    [streamingPausedAction, normalizePausedAction]
+  );
+  const fallbackPendingApproval = useMemo(() => {
+    const candidates = [conversationPausedAction, streamingPendingApproval].filter(
+      (candidate): candidate is SessionPausedAction => Boolean(candidate)
+    );
+    if (candidates.length === 0) {
+      return null;
+    }
+    return candidates.sort((a, b) => {
+      const aTime = (a.updatedAt ?? a.createdAt)?.getTime?.() ?? 0;
+      const bTime = (b.updatedAt ?? b.createdAt)?.getTime?.() ?? 0;
+      return bTime - aTime;
+    })[0];
+  }, [conversationPausedAction, streamingPendingApproval]);
+
+  const setPendingApproval = useVoiceSessionStore(state => state.setPendingApproval);
 
   useEffect(() => {
     if (pendingApprovalFromStore) {
@@ -556,7 +603,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     setStickyPendingApproval(null);
   }, [pendingApprovalFromStore]);
 
-  const effectivePendingApproval = pendingApprovalFromStore ?? stickyPendingApproval;
+  const effectivePendingApproval =
+    pendingApprovalFromStore ?? stickyPendingApproval ?? fallbackPendingApproval;
+
+  useEffect(() => {
+    if (!resolvedSessionId) return;
+    if (pendingApprovalFromStore || !fallbackPendingApproval) return;
+    if (fallbackPendingApproval.status && fallbackPendingApproval.status !== 'pending') {
+      return;
+    }
+    setPendingApproval(resolvedSessionId, fallbackPendingApproval);
+  }, [fallbackPendingApproval, pendingApprovalFromStore, resolvedSessionId, setPendingApproval]);
 
   // Approval handlers from store (registered by ChatDialog)
   const {
@@ -565,7 +622,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     onApproveAllTools,
     onViewApprovalDetails,
   } = useApprovalHandlers(resolvedSessionId ?? undefined);
-  const setPendingApproval = useVoiceSessionStore(state => state.setPendingApproval);
 
   // Wake word state from store
   const effectiveIsWakeWordListening = storeState.isWakeWordListening;

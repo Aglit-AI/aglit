@@ -13,6 +13,7 @@
  * receive updates via BroadcastChannel.
  */
 
+import type { SessionPausedAction } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
@@ -21,22 +22,6 @@ import { crossWindowSync } from './crossWindowSync';
 // ============================================================================
 // Types
 // ============================================================================
-
-interface ActivePausedAction {
-  id: string;
-  type: 'tool';
-  status: 'pending' | 'approved' | 'rejected';
-  createdAt: string;
-  updatedAt?: string;
-  agentId: string;
-  sessionId?: string;
-  tool: {
-    name: string;
-    resolvedId?: string | null;
-    arguments: Record<string, unknown>;
-  };
-  message?: string;
-}
 
 interface ActiveSessionMetadata {
   agentId?: string;
@@ -51,7 +36,7 @@ interface ActiveSessionMetadata {
   isStreaming?: boolean;
   hasPendingApproval?: boolean;
   prewarm?: boolean;
-  pausedAction?: ActivePausedAction | null;
+  pausedAction?: SessionPausedAction | null;
   status?: 'active' | 'stopped' | 'ended';
 }
 
@@ -118,8 +103,7 @@ const toActiveSessionEntry = (session: ActiveSession): ActiveSessionEntry => {
     // Use hasPendingApproval from backend SSE data
     hasPendingApproval: session.hasPendingApproval ?? false,
     prewarm: session.prewarm ?? false,
-    // pausedAction requires more context - use hasPendingApproval for now
-    pausedAction: null,
+    pausedAction: session.pausedAction ?? null,
   };
 };
 
