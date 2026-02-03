@@ -3605,6 +3605,9 @@ export function createSystemRouter(
 
   // Chrome Extension status check - uses native messaging ping to verify extension is actually connected
   const chromeExtensionStatusHandler = async (_req: Request, res: Response) => {
+    if (process.env.NODE_ENV === 'production') {
+      ensureChromeExtensionBundle();
+    }
     const chromeExtensionService = container.resolve(ChromeExtensionService);
     const chromeInstalled =
       process.platform === 'darwin'

@@ -15,6 +15,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const { execSync } = require('child_process');
+const chokidar = require('chokidar');
 
 function resolveDevLogDir() {
   if (process.env.AGLIT_DEV_LOG_DIR) {
@@ -217,6 +218,67 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       reject(error);
     });
   });
+}
+
+function postJson(url) {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function watchChromeExtensionChanges() {
+  const extensionDir = path.join(ROOT_DIR, 'packages', 'chrome-extension');
+  if (!fs.existsSync(extensionDir)) {
+    log('⚠️ Chrome extension directory not found; skipping watch', colors.yellow);
+    return null;
+  }
+
+  const serverPort = process.env.SERVER_PORT || '49117';
+  const ensureUrl = `http://localhost:${serverPort}/system/chrome-extension-ensure`;
+  let debounceTimer = null;
+  let inFlight = false;
+
+  const triggerEnsure = () => {
+    if (inFlight) return;
+    inFlight = true;
+    postJson(ensureUrl)
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const payload = await res.json().catch(() => null);
+        log(
+          `🧩 Extension bundle refreshed (updated=${payload?.updated === true ? 'yes' : 'no'})`,
+          colors.green
+        );
+      })
+      .catch((error) => {
+        log(`⚠️ Failed to refresh extension bundle: ${error.message}`, colors.yellow, 'warn');
+      })
+      .finally(() => {
+        inFlight = false;
+      });
+  };
+
+  const scheduleEnsure = () => {
+    if (debounceTimer) {
+      clearTimeout(debounceTimer);
+    }
+    debounceTimer = setTimeout(triggerEnsure, 500);
+  };
+
+  const watcher = chokidar.watch(extensionDir, {
+    ignored: ['**/.git/**', '**/node_modules/**', '**/dist/**'],
+    ignoreInitial: true,
+  });
+
+  watcher.on('add', scheduleEnsure);
+  watcher.on('change', scheduleEnsure);
+  watcher.on('unlink', scheduleEnsure);
+
+  log('👀 Watching chrome-extension for changes', colors.cyan);
+  return watcher;
 }
 
 function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options = {}) {
@@ -515,6 +577,8 @@ async function main() {
       )
     );
 
+    const extensionWatcher = watchChromeExtensionChanges();
+
     log('✅ Development environment ready!', colors.bright);
     log('💡 Press Ctrl+C to stop all watchers', colors.dim);
 
@@ -542,6 +606,13 @@ async function main() {
           console.error(`Error stopping watcher ${index + 1}: ${error.message}`);
         }
       });
+      if (extensionWatcher) {
+        try {
+          extensionWatcher.close();
+        } catch (error) {
+          console.error(`Error stopping extension watcher: ${error.message}`);
+        }
+      }
 
       setTimeout(() => {
         log('👋 Development watch stopped', colors.green);
