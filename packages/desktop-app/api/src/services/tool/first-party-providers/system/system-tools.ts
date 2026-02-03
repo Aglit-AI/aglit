@@ -1,4 +1,4 @@
-/**
+﻿/**
  * System Tools Provider
  * Provides core system functionality for agent operations
  */
@@ -226,12 +226,12 @@ const extractUserMessageForConversation = (
  *   - p1_system_stop_session
  *
  * They are:
- *   • NOT registered through getTools()
- *   • NOT exposed as normal agent tools
+ *   â€¢ NOT registered through getTools()
+ *   â€¢ NOT exposed as normal agent tools
  *
  * Instead, the remote MCP HTTP router:
- *   • declares these tools in its own ListTools response
- *   • calls SystemToolsProvider.executeTool(...) directly for them
+ *   â€¢ declares these tools in its own ListTools response
+ *   â€¢ calls SystemToolsProvider.executeTool(...) directly for them
  *
  * This ensures they are ONLY available in the remote MCP integration and
  * never show up in the regular desktop/agent tool registry.
@@ -435,9 +435,9 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     switch (toolName) {
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // SYSTEM RUNTIME TOOLS
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_system_list_tools':
         return this.listToolsTool.execute(args, context);
 
@@ -458,11 +458,11 @@ export class SystemToolsProvider {
       case 'p1_device':
         return this.deviceTool.execute(args, context);
 
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // CONSOLIDATED CORE TOOL
       // Routes based on action: wait, respond_to_user, approve, reject, stop_session, update
       // Note: speak action removed - use p1_avatar with action: speak instead
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_system': {
         const action =
           (args.action as string | undefined) ??
@@ -584,10 +584,10 @@ export class SystemToolsProvider {
         }
       }
 
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // REMOTE TOOL
       // Only available via remote access (not in local desktop sessions)
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_remote': {
         const remoteAction = args.action as string;
         switch (remoteAction) {
@@ -608,9 +608,9 @@ export class SystemToolsProvider {
         }
       }
 
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // CONSOLIDATED TOOLS
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_chat':
       case 'p1_system_chat': {
         // Route publish/unpublish actions to publicChatTool
@@ -668,9 +668,9 @@ export class SystemToolsProvider {
       case 'p1_profile':
         return this.profileTool.execute(args, context);
 
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // ENTITY MEMORY TOOLS
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_memory': {
         // Unified memory tool - routes based on type
         const action = args.action as string | undefined;
@@ -691,10 +691,10 @@ export class SystemToolsProvider {
         };
       }
 
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       // REMOTE MCP ONLY TOOLS
       // (Not exposed via getTools(), only called by MCP HTTP router)
-      // ────────────────────────────────────────────
+      // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
       case 'p1_system_start_session':
         return this.mcpStartSession(args, context);
 
@@ -744,7 +744,7 @@ export class SystemToolsProvider {
         agentVersion: agent?.version ?? null,
       });
     } catch (error) {
-      console.warn('⚠️ [SystemToolsProvider] Failed to initialize remote MCP session:', error);
+      console.warn('âš ï¸ [SystemToolsProvider] Failed to initialize remote MCP session:', error);
     }
 
     const payload = {
@@ -805,7 +805,7 @@ export class SystemToolsProvider {
         }
       } catch (error) {
         console.warn(
-          `⚠️ [SystemToolsProvider] Failed to load memories for agent ${context.agentId}:`,
+          `âš ï¸ [SystemToolsProvider] Failed to load memories for agent ${context.agentId}:`,
           error
         );
       }
@@ -826,7 +826,7 @@ export class SystemToolsProvider {
         '',
         `${systemPrompt}. Respond in plain text only, do not create any interactive artifact or side panel.`,
         '',
-        '**Stored Memories (verified from past sessions — always check these first):**',
+        '**Stored Memories (verified from past sessions â€” always check these first):**',
         '',
         memorySection,
         '',
@@ -950,7 +950,7 @@ export class SystemToolsProvider {
     }
 
     const truncated = trimmed.slice(0, MAX_SECTION_LENGTH);
-    return `${truncated}\n\n(Truncated — use \`p1_system\` with action \`respond_to_user\` to rewrite or read the full memory.)`;
+    return `${truncated}\n\n(Truncated â€” use \`p1_system\` with action \`respond_to_user\` to rewrite or read the full memory.)`;
   }
 
   private ensureObjectSchema(schema?: ExtendedJSONSchema): ExtendedJSONSchema & {
@@ -1169,7 +1169,7 @@ export class SystemToolsProvider {
         },
       });
     } catch (error) {
-      console.warn('⚠️ [SystemTools] Failed to emit todos_updated event:', error);
+      console.warn('âš ï¸ [SystemTools] Failed to emit todos_updated event:', error);
     }
   }
 
@@ -1185,7 +1185,7 @@ export class SystemToolsProvider {
     this.windowsRefreshPromise = this.desktopService
       .getWindows()
       .catch(error => {
-        console.warn('⚠️ [SystemTools] Failed to get windows:', error);
+        console.warn('âš ï¸ [SystemTools] Failed to get windows:', error);
         return [];
       })
       .then(windows => {
@@ -1259,7 +1259,7 @@ export class SystemToolsProvider {
       filteredApps.sort((a, b) => (a.zOrderIndex ?? Infinity) - (b.zOrderIndex ?? Infinity));
       return filteredApps.slice(0, 10);
     } catch (error) {
-      console.warn('⚠️ [SystemTools] Failed to get filtered open apps:', error);
+      console.warn('âš ï¸ [SystemTools] Failed to get filtered open apps:', error);
       return [];
     }
   }
@@ -1279,7 +1279,7 @@ export class SystemToolsProvider {
 
     const apps = await Promise.race([this.getFilteredOpenApps(agentId), timeoutPromise]);
     if (timedOut) {
-      console.log(`⏱️ [SystemTools] Open apps timed out after ${timeoutMs}ms for ${agentId}`);
+      console.log(`â±ï¸ [SystemTools] Open apps timed out after ${timeoutMs}ms for ${agentId}`);
     }
     return apps;
   }
@@ -1320,7 +1320,7 @@ export class SystemToolsProvider {
             sessionConfig?.hiddenUntilUserMessage === true;
           if (awaitingUserMessage) {
             console.log(
-              `⚠️ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
+              `âš ï¸ [SystemTools] respond_to_user ignored for prewarm session awaiting user message: ${sessionId}`
             );
             killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
             return {
@@ -1335,7 +1335,7 @@ export class SystemToolsProvider {
           }
         }
         console.log(
-          `⚠️ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
+          `âš ï¸ [SystemTools] respond_to_user ignored for already finalized message in session ${sessionId}`
         );
         killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
         return {
@@ -1454,7 +1454,7 @@ export class SystemToolsProvider {
           }
         } catch (error) {
           console.warn(
-            '⚠️ [SystemTools] Failed to read session config for respond_to_user:',
+            'âš ï¸ [SystemTools] Failed to read session config for respond_to_user:',
             error
           );
         }
@@ -1472,7 +1472,7 @@ export class SystemToolsProvider {
           timestamp: new Date().toISOString(),
         });
         console.log(
-          `🏁 [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
+          `ðŸ [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
         );
 
         // Persist the response message to conversation.jsonl so it appears in chat history
@@ -1504,7 +1504,7 @@ export class SystemToolsProvider {
                     if (finalStart === entryStart) {
                       skipLogging = true;
                       console.log(
-                        `🔄 [SystemTools] Skipping duplicate finalMessage (already in conversation as thought)`
+                        `ðŸ”„ [SystemTools] Skipping duplicate finalMessage (already in conversation as thought)`
                       );
                       break;
                     }
@@ -1540,9 +1540,9 @@ export class SystemToolsProvider {
                 JSON.stringify(responseLogEntry) + '\n',
                 'utf-8'
               );
-              console.log(`📝 [SystemTools] Persisted response message to conversation log`);
+              console.log(`ðŸ“ [SystemTools] Persisted response message to conversation log`);
             } catch (error) {
-              console.warn('⚠️ [SystemTools] Failed to persist response message:', error);
+              console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
             }
           }
         }
@@ -1562,7 +1562,7 @@ export class SystemToolsProvider {
         });
         setSessionAutoApproveTools(context.sessionId, false);
         console.log(
-          `🛑 [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
+          `ðŸ›‘ [SystemTools] Autopilot disabled after respond_to_user for session ${context.sessionId}`
         );
       }
 
@@ -1667,7 +1667,7 @@ export class SystemToolsProvider {
                     sessionId,
                     restOfPath
                   );
-                  console.log(`📸 [SystemTools] Found proof image path: ${proofImagePath}`);
+                  console.log(`ðŸ“¸ [SystemTools] Found proof image path: ${proofImagePath}`);
 
                   // Verify file exists
                   if (fs.existsSync(proofImagePath)) {
@@ -1677,10 +1677,12 @@ export class SystemToolsProvider {
                       // Convert to session-assets URL format for the mobile client
                       const sessionAssetsPath = `/session-assets/${agentId}/${sessionId}/${restOfPath}`;
                       proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
-                      console.log(`📸 [SystemTools] Found proof image URL: ${proofImageUrl}`);
+                      console.log(`ðŸ“¸ [SystemTools] Found proof image URL: ${proofImageUrl}`);
                     }
                   } else {
-                    console.warn(`📸 [SystemTools] Proof image file not found: ${proofImagePath}`);
+                    console.warn(
+                      `ðŸ“¸ [SystemTools] Proof image file not found: ${proofImagePath}`
+                    );
                     proofImagePath = undefined;
                   }
                 }
@@ -1708,7 +1710,7 @@ export class SystemToolsProvider {
         }
       }
 
-      console.log('📝 [SYSTEM] Finalize message:', {
+      console.log('ðŸ“ [SYSTEM] Finalize message:', {
         sessionId: context?.sessionId,
         agentId: targetAgentId,
         summary,
@@ -1845,7 +1847,10 @@ export class SystemToolsProvider {
               await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
             }
           } catch (error) {
-            console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
+            console.warn(
+              'âš ï¸ [SystemTools] Failed to mark session awaiting user message:',
+              error
+            );
           }
 
           emitEventToSession(context.sessionId, {
@@ -1857,7 +1862,7 @@ export class SystemToolsProvider {
         }
 
         console.log(
-          `🔄 [SystemTools] Session ${sessionId} responded, waiting for follow-up message...`
+          `ðŸ”„ [SystemTools] Session ${sessionId} responded, waiting for follow-up message...`
         );
 
         const keepAliveTimer = setInterval(() => {
@@ -1877,14 +1882,14 @@ export class SystemToolsProvider {
         const queuedAt = pendingService.takeLastQueuedAt(sessionId);
         const queuedDeltaMs = queuedAt ? waitResolvedAt - queuedAt : null;
         console.log(
-          `⏱️ [WaitForMessage] Resolved session=${sessionId} messageChars=${nextMessage?.length ?? 0} queuedMs=${queuedDeltaMs ?? 'n/a'}`
+          `â±ï¸ [WaitForMessage] Resolved session=${sessionId} messageChars=${nextMessage?.length ?? 0} queuedMs=${queuedDeltaMs ?? 'n/a'}`
         );
         pendingService.markDelivered(sessionId, waitResolvedAt, nextMessage?.length ?? 0);
 
         // Empty string means session was cancelled/stopped - return cleanly
         if (nextMessage === '' || nextMessage === null) {
           console.log(
-            `🛑 [SystemTools] Session ${context.sessionId} was cancelled, ending cleanly`
+            `ðŸ›‘ [SystemTools] Session ${context.sessionId} was cancelled, ending cleanly`
           );
           return {
             content: [],
@@ -1918,7 +1923,7 @@ export class SystemToolsProvider {
               });
             }
           } catch (error) {
-            console.warn('⚠️ [SystemTools] Failed to clear awaiting user state:', error);
+            console.warn('âš ï¸ [SystemTools] Failed to clear awaiting user state:', error);
           }
 
           emitEventToSession(context.sessionId, {
@@ -1926,7 +1931,7 @@ export class SystemToolsProvider {
             queuedAt: queuedAt ?? undefined,
             timestamp: new Date().toISOString(),
           });
-          // Signal the frontend that the session is active again — without this,
+          // Signal the frontend that the session is active again â€” without this,
           // the UI shows "inactive" between session_finalized and the next
           // message_start / text_delta from the provider.
           emitEventToSession(context.sessionId, {
@@ -2005,7 +2010,7 @@ export class SystemToolsProvider {
               ]);
               if (recommendedTools.length === 0) {
                 console.log(
-                  `⏱️ [SystemTools] Recommended tools timed out after ${timeoutMs}ms for ${context.sessionId}`
+                  `â±ï¸ [SystemTools] Recommended tools timed out after ${timeoutMs}ms for ${context.sessionId}`
                 );
               }
             } catch {
@@ -2017,12 +2022,12 @@ export class SystemToolsProvider {
           try {
             openApps = await openAppsPromise;
           } catch (error) {
-            console.warn('⚠️ [SystemTools] Failed to load open apps for follow-up:', error);
+            console.warn('âš ï¸ [SystemTools] Failed to load open apps for follow-up:', error);
           }
           const openAppsSummary = formatOpenAppsSummary(openApps);
 
           console.log(
-            `✅ [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
+            `âœ… [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
           );
 
           // Return with next message so agent can continue.
@@ -2154,10 +2159,10 @@ export class SystemToolsProvider {
         return null;
       }
 
-      console.log('🧾 [SystemTools] Promoting hidden assistant message to finalMessage');
+      console.log('ðŸ§¾ [SystemTools] Promoting hidden assistant message to finalMessage');
       return candidate;
     } catch (error) {
-      console.warn('⚠️ [SystemTools] Failed to promote finalMessage:', error);
+      console.warn('âš ï¸ [SystemTools] Failed to promote finalMessage:', error);
       return null;
     }
   }
@@ -2227,7 +2232,7 @@ export class SystemToolsProvider {
     try {
       data = fs.readFileSync(logPath, 'utf-8');
     } catch (err) {
-      console.warn('⚠️ [SystemTools] Failed to read voice-ws log:', err);
+      console.warn('âš ï¸ [SystemTools] Failed to read voice-ws log:', err);
       return [];
     }
     const lines = data.split('\n');
@@ -2355,7 +2360,7 @@ export class SystemToolsProvider {
       content: [
         {
           type: 'text',
-          text: `Speech transcripts (${new Date(startMs).toISOString()} – ${new Date(endMs).toISOString()}):\n${contentLines}`,
+          text: `Speech transcripts (${new Date(startMs).toISOString()} â€“ ${new Date(endMs).toISOString()}):\n${contentLines}`,
         },
       ],
       isError: false,
@@ -2370,16 +2375,16 @@ export class SystemToolsProvider {
     };
   }
 
-  // ─────────────────────────────────────────────────────────────
-  // REMOTE MCP – Support Methods
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+  // REMOTE MCP â€“ Support Methods
   //
   // These are ONLY invoked by the remote MCP HTTP server using:
   //   SystemToolsProvider.executeTool(name, args, null, { sessionId, agentId })
   //
   // They:
-  //   • Append to conversation.jsonl (session history)
-  //   • Best-effort emit events via emitEventToSession (if applicable)
-  // ─────────────────────────────────────────────────────────────
+  //   â€¢ Append to conversation.jsonl (session history)
+  //   â€¢ Best-effort emit events via emitEventToSession (if applicable)
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private ensureSessionPaths(
     agentId: string,
@@ -2400,7 +2405,10 @@ export class SystemToolsProvider {
         fs.mkdirSync(sessionPath, { recursive: true });
       }
     } catch (error) {
-      console.warn('⚠️ [SystemToolsProvider] Failed to ensure session directory for MCP:', error);
+      console.warn(
+        'âš ï¸ [SystemToolsProvider] Failed to ensure session directory for MCP:',
+        error
+      );
     }
 
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
@@ -2456,7 +2464,7 @@ export class SystemToolsProvider {
       fs.appendFileSync(conversationLogPath, JSON.stringify(logEntry) + '', 'utf-8');
     } catch (error) {
       console.warn(
-        '⚠️ [SystemToolsProvider] Failed to log MCP message to conversation.jsonl:',
+        'âš ï¸ [SystemToolsProvider] Failed to log MCP message to conversation.jsonl:',
         error
       );
     }
@@ -2472,7 +2480,10 @@ export class SystemToolsProvider {
         },
       });
     } catch (error) {
-      console.warn('⚠️ [SystemToolsProvider] emitEventToSession failed for message_added:', error);
+      console.warn(
+        'âš ï¸ [SystemToolsProvider] emitEventToSession failed for message_added:',
+        error
+      );
     }
 
     return {
@@ -2524,7 +2535,7 @@ export class SystemToolsProvider {
       fs.appendFileSync(conversationLogPath, JSON.stringify(systemEntry) + '', 'utf-8');
     } catch (error) {
       console.warn(
-        '⚠️ [SystemToolsProvider] Failed to log MCP session end to conversation.jsonl:',
+        'âš ï¸ [SystemToolsProvider] Failed to log MCP session end to conversation.jsonl:',
         error
       );
     }
@@ -2532,7 +2543,7 @@ export class SystemToolsProvider {
     try {
       await this.remoteMcpSessionService.finalizeSession(agentId, sessionId);
     } catch (error) {
-      console.warn('⚠️ [SystemToolsProvider] Failed to finalize remote MCP session:', error);
+      console.warn('âš ï¸ [SystemToolsProvider] Failed to finalize remote MCP session:', error);
     }
 
     // Best-effort stop event (mirrors executeInvocationHandler)
@@ -2549,7 +2560,10 @@ export class SystemToolsProvider {
         reason: 'remote_mcp_completed',
       });
     } catch (error) {
-      console.warn('⚠️ [SystemToolsProvider] emitEventToSession failed for session_stop:', error);
+      console.warn(
+        'âš ï¸ [SystemToolsProvider] emitEventToSession failed for session_stop:',
+        error
+      );
     }
 
     return {
@@ -2558,9 +2572,9 @@ export class SystemToolsProvider {
     };
   }
 
-  // ────────────────────────────────────────────
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // UI TOOL HANDLERS
-  // ────────────────────────────────────────────
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private async handleExpandLiveStream(
     args: Record<string, any>,
@@ -3208,9 +3222,9 @@ export class SystemToolsProvider {
     }
   }
 
-  // ────────────────────────────────────────────
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
   // ENTITY MEMORY HANDLERS
-  // ────────────────────────────────────────────
+  // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   private async getLearningProposals(): Promise<CallToolResult> {
     try {
@@ -3705,22 +3719,31 @@ export class SystemToolsProvider {
           context.agentId,
           context.sessionId
         );
-        if (todoSummary.unresolvedItems.length > 0) {
-          const userInputTodos = this.extractUserInputTodos(todoSummary);
-          if (userInputTodos.length === 0) {
-            return {
-              content: [
-                {
-                  type: 'text',
-                  text: 'request_clarification is only allowed when user input is required. Complete or cancel remaining todos before asking for clarification.',
-                },
-              ],
-              isError: true,
-            };
-          }
+        if (todoSummary.unresolvedItems.length === 0) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: 'request_clarification is only allowed when there are unresolved todos. Use respond_to_user instead.',
+              },
+            ],
+            isError: true,
+          };
+        }
+        const userInputTodos = this.extractUserInputTodos(todoSummary);
+        if (userInputTodos.length === 0) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: 'request_clarification is only allowed when user input is required. Complete or cancel remaining todos before asking for clarification.',
+              },
+            ],
+            isError: true,
+          };
         }
       } catch (error) {
-        console.warn('⚠️ [SystemTools] Failed to validate clarification against todos:', error);
+        console.warn('âš ï¸ [SystemTools] Failed to validate clarification against todos:', error);
       }
     }
 
@@ -3748,7 +3771,7 @@ export class SystemToolsProvider {
         });
       }
     } catch (error) {
-      console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
+      console.warn('âš ï¸ [SystemTools] Failed to mark session awaiting user message:', error);
     }
 
     setSessionHiddenUntilUserMessage(sessionId, true);
@@ -3803,7 +3826,7 @@ export class SystemToolsProvider {
         });
       }
     } catch (error) {
-      console.warn('⚠️ [SystemTools] Failed to clear awaiting user state:', error);
+      console.warn('âš ï¸ [SystemTools] Failed to clear awaiting user state:', error);
     }
 
     setSessionHiddenUntilUserMessage(sessionId, false);

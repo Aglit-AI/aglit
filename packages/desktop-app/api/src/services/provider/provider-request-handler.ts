@@ -1,4 +1,4 @@
-import * as crypto from 'crypto';
+﻿import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -152,7 +152,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     windowsRefreshPromise = desktopService
       .getWindows()
       .catch(error => {
-        console.warn('⚠️ [ProviderRequestHandler] Failed to get windows:', error);
+        console.warn('âš ï¸ [ProviderRequestHandler] Failed to get windows:', error);
         return [];
       })
       .then(windows => {
@@ -240,7 +240,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       filteredApps.sort((a, b) => (a.zOrderIndex ?? Infinity) - (b.zOrderIndex ?? Infinity));
       return filteredApps.slice(0, 10);
     } catch (error) {
-      console.warn('⚠️ [ProviderRequestHandler] Failed to get filtered open apps:', error);
+      console.warn('âš ï¸ [ProviderRequestHandler] Failed to get filtered open apps:', error);
       return [];
     }
   };
@@ -387,7 +387,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const windows = await desktopService.getWindows();
       return formatFrontmostWindowSummary(windows, { maxApps: 10 });
     } catch (error) {
-      console.warn('⚠️ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
+      console.warn('âš ï¸ [ProviderRequestHandler] Failed to resolve frontmost app:', error);
       return null;
     }
   };
@@ -591,7 +591,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       };
     } catch (error) {
       console.warn(
-        '⚠️ [ProviderInvocationRouter] Failed to load system defaults:',
+        'âš ï¸ [ProviderInvocationRouter] Failed to load system defaults:',
         error instanceof Error ? error.message : error
       );
       return { model: null, provider: null, visionModel: null, visionProvider: null };
@@ -621,7 +621,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         },
       });
     } catch (error) {
-      console.warn('⚠️ [ProviderInvocationRouter] Failed to broadcast queue state:', error);
+      console.warn('âš ï¸ [ProviderInvocationRouter] Failed to broadcast queue state:', error);
     }
   };
 
@@ -631,24 +631,24 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     reason: string = 'unknown'
   ): Promise<void> => {
     verboseLog(
-      `🔄 [ChatQueue] maybeProcessQueuedMessages called: reason=${reason}, agentId=${agentId}, sessionId=${sessionId}`
+      `ðŸ”„ [ChatQueue] maybeProcessQueuedMessages called: reason=${reason}, agentId=${agentId}, sessionId=${sessionId}`
     );
 
     if (!agentId || !sessionId) {
-      verboseLog(`🔄 [ChatQueue] Skipping: missing agentId or sessionId`);
+      verboseLog(`ðŸ”„ [ChatQueue] Skipping: missing agentId or sessionId`);
       return;
     }
 
     const queueKey = `${agentId}:${sessionId}`;
     if (queueProcessingSessions.has(queueKey)) {
-      verboseLog(`🔄 [ChatQueue] Skipping: already processing queue for ${queueKey}`);
+      verboseLog(`ðŸ”„ [ChatQueue] Skipping: already processing queue for ${queueKey}`);
       return;
     }
 
     const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {
       verboseLog(
-        `🔄 [ChatQueue] Skipping: ${pendingApprovals.length} pending approvals for session`
+        `ðŸ”„ [ChatQueue] Skipping: ${pendingApprovals.length} pending approvals for session`
       );
       return;
     }
@@ -659,19 +659,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
     if (activeInvocation) {
       verboseLog(
-        `🔄 [ChatQueue] Skipping: active invocation exists for session (streamId=${activeInvocation.streamId})`
+        `ðŸ”„ [ChatQueue] Skipping: active invocation exists for session (streamId=${activeInvocation.streamId})`
       );
       return;
     }
 
     const claimed = await sessionTodoService.claimNextPending(agentId, sessionId);
     if (!claimed) {
-      verboseLog(`🔄 [ChatQueue] No pending messages to process`);
+      verboseLog(`ðŸ”„ [ChatQueue] No pending messages to process`);
       return;
     }
 
     verboseLog(
-      `🔄 [ChatQueue] Claimed queued message: ${claimed.id} - "${claimed.content.substring(0, 50)}..."`
+      `ðŸ”„ [ChatQueue] Claimed queued message: ${claimed.id} - "${claimed.content.substring(0, 50)}..."`
     );
 
     queueProcessingSessions.add(queueKey);
@@ -681,7 +681,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       ?.fetch;
 
     if (!fetchImpl) {
-      console.warn('⚠️ [ChatQueue] Fetch API unavailable; queued message cannot be processed');
+      console.warn('âš ï¸ [ChatQueue] Fetch API unavailable; queued message cannot be processed');
       await sessionTodoService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
@@ -699,7 +699,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         throw new Error('Health check failed');
       }
     } catch {
-      console.warn('⚠️ [ChatQueue] Server not ready, deferring queue processing');
+      console.warn('âš ï¸ [ChatQueue] Server not ready, deferring queue processing');
       await sessionTodoService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       // Retry after a delay instead of immediately
@@ -723,7 +723,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         normalizeProvider(agentConfig?.providerSettings?.chatProvider) ?? systemDefaultProvider;
 
       if (!providerFromConfig) {
-        verboseLog(`❌ [ChatQueue] No provider configured for agent ${agentId}`);
+        verboseLog(`âŒ [ChatQueue] No provider configured for agent ${agentId}`);
         await sessionTodoService.updateStatus(agentId, sessionId, claimed.id, 'cancelled');
         queueProcessingSessions.delete(queueKey);
         return;
@@ -820,7 +820,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         void maybeProcessQueuedMessages(agentId, sessionId, 'follow-up');
       });
     } catch (error) {
-      console.error('❌ [ChatQueue] Failed to process queued message:', error);
+      console.error('âŒ [ChatQueue] Failed to process queued message:', error);
       await sessionTodoService.markPending(agentId, sessionId, claimed.id);
       queueProcessingSessions.delete(queueKey);
       await broadcastQueueState(agentId, sessionId);
@@ -850,9 +850,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     const endE2E = timeStart('TOTAL E2E');
     const requestReceivedAt = performance.now();
 
-    verboseLog('🎯 [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
-    verboseLog('🎯 [ProviderInvocationRouter] Request params:', req.params);
-    verboseLog('🎯 [ProviderInvocationRouter] Request body:', req.body);
+    verboseLog('ðŸŽ¯ [ProviderInvocationRouter] executeInvocationHandler (streaming) called');
+    verboseLog('ðŸŽ¯ [ProviderInvocationRouter] Request params:', req.params);
+    verboseLog('ðŸŽ¯ [ProviderInvocationRouter] Request body:', req.body);
     perfLog(
       `[PERF] Provider stream request start agentId=${req.params.agentId} sessionId=${req.body?.sessionId ?? 'new'}`
     );
@@ -901,7 +901,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
           `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) The FINAL tool call MUST be p1_system respond_to_user or p1_system request_clarification. Never end without one of them.\n\n` +
+          `4) The FINAL tool call MUST be p1_system respond_to_user. Use p1_system request_clarification ONLY when unresolved todos remain and user input is required.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = storageManager.getFullFilePath(
           ['agents', agentId, 'sessions', targetSessionId],
@@ -998,7 +998,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             const rawConfig = fs.readFileSync(configPath, 'utf-8');
             const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
             if (parsedConfig.awaitingUserMessage === true) {
-              console.log(`🧹 [Prewarm] Clearing stale awaitingUserMessage for ${targetSessionId}`);
+              console.log(
+                `ðŸ§¹ [Prewarm] Clearing stale awaitingUserMessage for ${targetSessionId}`
+              );
               await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: false });
             }
           }
@@ -1031,7 +1033,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             pendingUserMessageService.queue(targetSessionId, trimmedQuery);
           }
         } catch (error) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to queue follow-up message:', error);
+          console.warn(
+            'âš ï¸ [ProviderInvocationRouter] Failed to queue follow-up message:',
+            error
+          );
         }
 
         if (!suppressUserMessageLog) {
@@ -1047,7 +1052,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             });
           } catch (logError) {
             console.warn(
-              '⚠️ [ProviderInvocationRouter] Failed to log queued user message:',
+              'âš ï¸ [ProviderInvocationRouter] Failed to log queued user message:',
               logError
             );
           }
@@ -1066,7 +1071,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           setSessionHiddenUntilUserMessage(targetSessionId, false);
         } catch (updateError) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to update prewarm state for follow-up:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to update prewarm state for follow-up:',
             updateError
           );
         }
@@ -1080,15 +1085,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Check for API key if x-api-key header is present (for remote access)
       const apiKey = req.headers['x-api-key'] as string | undefined;
       if (apiKey) {
-        verboseLog('🔐 [ProviderInvocationRouter] API key provided, validating...');
+        verboseLog('ðŸ” [ProviderInvocationRouter] API key provided, validating...');
         const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
         if (!isValid) {
-          verboseLog('❌ [ProviderInvocationRouter] Invalid API key');
+          verboseLog('âŒ [ProviderInvocationRouter] Invalid API key');
           res.write(`data: ${JSON.stringify({ type: 'error', error: 'Invalid API key' })}\n\n`);
           res.end();
           return;
         }
-        verboseLog('✅ [ProviderInvocationRouter] API key validated');
+        verboseLog('âœ… [ProviderInvocationRouter] API key validated');
       }
 
       // Allow reconnection without query - just subscribe to existing streams
@@ -1103,7 +1108,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return;
         }
       } else if (!query) {
-        verboseLog('❌ [ProviderInvocationRouter] Missing query');
+        verboseLog('âŒ [ProviderInvocationRouter] Missing query');
         // Send error as SSE event
         res.write(
           `data: ${JSON.stringify({
@@ -1144,7 +1149,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     if (entry.role === 'user' && entry.content === query) {
                       alreadyLogged = true;
                       verboseLog(
-                        '⚠️ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
+                        'âš ï¸ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
                       );
                       break;
                     }
@@ -1172,11 +1177,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                     'utf-8'
                   );
                   verboseLog(
-                    '📝 [ProviderInvocationRouter] Logged user message for prewarmed session'
+                    'ðŸ“ [ProviderInvocationRouter] Logged user message for prewarmed session'
                   );
                 } catch (logError) {
                   console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to log user message for prewarm:',
+                    'âš ï¸ [ProviderInvocationRouter] Failed to log user message for prewarm:',
                     logError
                   );
                 }
@@ -1184,12 +1189,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
 
             verboseLog(
-              `✅ [ProviderInvocationRouter] Prewarmed session ${sessionId} received message, reconnecting`
+              `âœ… [ProviderInvocationRouter] Prewarmed session ${sessionId} received message, reconnecting`
             );
             const resumeResult = resumePausedSession(sessionId);
             if (resumeResult.resumed) {
               verboseLog(
-                `✅ [ProviderInvocationRouter] Resumed paused prewarm session ${sessionId} before reconnect`
+                `âœ… [ProviderInvocationRouter] Resumed paused prewarm session ${sessionId} before reconnect`
               );
             }
             if (
@@ -1206,7 +1211,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
           }
         } catch (error) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to consume prewarm message:', error);
+          console.warn(
+            'âš ï¸ [ProviderInvocationRouter] Failed to consume prewarm message:',
+            error
+          );
         }
       }
 
@@ -1228,7 +1236,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               setSessionHiddenUntilUserMessage(sessionId, false);
             } catch (error) {
               console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to clear prewarm state on resume:',
+                'âš ï¸ [ProviderInvocationRouter] Failed to clear prewarm state on resume:',
                 error
               );
             }
@@ -1245,7 +1253,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   });
                 } catch (logError) {
                   console.warn(
-                    '⚠️ [ProviderInvocationRouter] Failed to log resumed user message:',
+                    'âš ï¸ [ProviderInvocationRouter] Failed to log resumed user message:',
                     logError
                   );
                 }
@@ -1262,12 +1270,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Log streamId if provided (used for process tracking and cancellation)
       if (streamId) {
-        verboseLog('📡 [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
+        verboseLog('ðŸ“¡ [ProviderInvocationRouter] Stream ID for process tracking:', streamId);
       }
 
       if (suppressUserMessageLog) {
         verboseLog(
-          '🔇 [ProviderInvocationRouter] Suppressing user message logging to conversation.jsonl'
+          'ðŸ”‡ [ProviderInvocationRouter] Suppressing user message logging to conversation.jsonl'
         );
       }
 
@@ -1284,7 +1292,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             await queueFollowUpMessage(sessionId, query, 'text_barge_in');
           }
           console.warn(
-            `⚠️ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
+            `âš ï¸ [ProviderInvocationRouter] Session ${sessionId} already active, redirecting to reconnect`
           );
           if (await handleReconnection({ req, res, sessionId, agentId })) return;
         }
@@ -1299,9 +1307,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // Debug logging for session_stop events
         if (eventType === 'session_stop') {
           console.log(
-            `📝 [ProviderInvocationRouter] Writing session_stop event for streamId: ${registryStreamId}`
+            `ðŸ“ [ProviderInvocationRouter] Writing session_stop event for streamId: ${registryStreamId}`
           );
-          console.log(`📝 [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
+          console.log(`ðŸ“ [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
         }
 
         const payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
@@ -1334,16 +1342,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             res.write(`data: ${JSON.stringify(payload)}\n\n`);
             if (eventType === 'session_stop') {
               console.log(
-                `✅ [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
+                `âœ… [ProviderInvocationRouter] Wrote session_stop to primary SSE response`
               );
             }
           } else if (eventType === 'session_stop') {
             console.warn(
-              `⚠️ [ProviderInvocationRouter] Could not write session_stop - res already ended`
+              `âš ï¸ [ProviderInvocationRouter] Could not write session_stop - res already ended`
             );
           }
         } catch (writeError) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to write SSE event:', writeError);
+          console.warn('âš ï¸ [ProviderInvocationRouter] Failed to write SSE event:', writeError);
         }
 
         if (actualSessionId) {
@@ -1355,7 +1363,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           broadcastToSubscribers(registryStreamId, payload);
         } catch (broadcastError) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to broadcast SSE event:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to broadcast SSE event:',
             broadcastError
           );
         }
@@ -1371,13 +1379,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         `[PERF] Sent start SSE event after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
       );
 
-      verboseLog('🚀 [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
-      verboseLog('🚀 [ProviderInvocationRouter] Session ID:', actualSessionId);
-      verboseLog('🚀 [ProviderInvocationRouter] Query:', query);
+      verboseLog('ðŸš€ [ProviderInvocationRouter] Executing one-shot for agent:', agentId);
+      verboseLog('ðŸš€ [ProviderInvocationRouter] Session ID:', actualSessionId);
+      verboseLog('ðŸš€ [ProviderInvocationRouter] Query:', query);
 
       finalizeQueuedMessage = async (status: 'completed' | 'failed') => {
         verboseLog(
-          `🔄 [ChatQueue] finalizeQueuedMessage called: status=${status}, queuedMessageId=${queuedMessageId}, agentId=${agentId}, sessionId=${actualSessionId}`
+          `ðŸ”„ [ChatQueue] finalizeQueuedMessage called: status=${status}, queuedMessageId=${queuedMessageId}, agentId=${agentId}, sessionId=${actualSessionId}`
         );
 
         // Only mark the queued message if this session was processing one
@@ -1390,7 +1398,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               await sessionTodoService.markPending(agentId, actualSessionId, queuedMessageId);
             }
           } catch (error) {
-            console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize queued message:', error);
+            console.warn(
+              'âš ï¸ [ProviderInvocationRouter] Failed to finalize queued message:',
+              error
+            );
           }
         }
 
@@ -1400,17 +1411,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           let pendingFollowUp = pendingUserMessageService.consumePending(actualSessionId);
           while (pendingFollowUp) {
             verboseLog(
-              `🔄 [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
+              `ðŸ”„ [ChatQueue] Found unconsumed pending message for session ${actualSessionId}, sending as follow-up: "${pendingFollowUp.substring(0, 50)}..."`
             );
             // Add to session todo service so it gets processed as a follow-up
             try {
               await sessionTodoService.enqueue(agentId, actualSessionId, pendingFollowUp);
               verboseLog(
-                `🔄 [ChatQueue] Added pending message to session todo for follow-up processing`
+                `ðŸ”„ [ChatQueue] Added pending message to session todo for follow-up processing`
               );
             } catch (error) {
               console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to add pending message to session todo:',
+                'âš ï¸ [ProviderInvocationRouter] Failed to add pending message to session todo:',
                 error
               );
             }
@@ -1420,7 +1431,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         // Always broadcast queue state and trigger processing of any pending queued messages
         verboseLog(
-          `🔄 [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
+          `ðŸ”„ [ChatQueue] Broadcasting queue state and triggering queue processing for session ${actualSessionId}`
         );
         await broadcastQueueState(agentId, actualSessionId);
         setImmediate(() => {
@@ -1436,7 +1447,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         const [fetchedAgent, fetchedSettings] = await Promise.all([
           agentManagementService.getAgent(agentId).catch(agentLookupError => {
             console.warn(
-              '⚠️ [ProviderInvocationRouter] Unable to fetch agent config for system prompt:',
+              'âš ï¸ [ProviderInvocationRouter] Unable to fetch agent config for system prompt:',
               agentLookupError
             );
             return null;
@@ -1447,7 +1458,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         persistedProviderSettings = fetchedSettings;
       } catch (error) {
         console.warn(
-          '⚠️ [ProviderInvocationRouter] Failed to fetch agent config or settings:',
+          'âš ï¸ [ProviderInvocationRouter] Failed to fetch agent config or settings:',
           error
         );
       }
@@ -1482,7 +1493,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             ) as Provider;
             sessionConfigModel = parsed.providerSettings.chatModel || undefined;
             verboseLog(
-              `ℹ️ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
+              `â„¹ï¸ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
             );
           }
         } catch {
@@ -1509,30 +1520,30 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveProviderForAgent = normalizedRequestBodyProvider;
         providerSource = 'request';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using request body provider override: ${effectiveProviderForAgent}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using request body provider override: ${effectiveProviderForAgent}`
         );
       } else if (sessionConfigProvider) {
         effectiveProviderForAgent = sessionConfigProvider;
         providerSource = 'session';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using session-config provider override: ${effectiveProviderForAgent}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using session-config provider override: ${effectiveProviderForAgent}`
         );
       } else if (agentProvider) {
         effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;
         providerSource = 'agent';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using agent provider: ${effectiveProviderForAgent}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using agent provider: ${effectiveProviderForAgent}`
         );
       } else if (systemDefaultProvider) {
         effectiveProviderForAgent = systemDefaultProvider;
         providerSource = 'system';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using system default provider: ${systemDefaultProvider}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using system default provider: ${systemDefaultProvider}`
         );
       } else {
         const errorMsg =
           'No provider configured. Please configure a provider in agent settings or system settings.';
-        verboseLog(`❌ [ProviderInvocationRouter] ${errorMsg}`);
+        verboseLog(`âŒ [ProviderInvocationRouter] ${errorMsg}`);
         res.write(`data: ${JSON.stringify({ type: 'error', error: errorMsg })}\n\n`);
         res.end();
         return;
@@ -1570,20 +1581,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       ) {
         effectiveModelForAgent = sessionConfigModel;
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using session-config model: ${sessionConfigModel}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using session-config model: ${sessionConfigModel}`
         );
       } else if (providerSource === 'session') {
         // Session-config provider override but no compatible model - let the provider use its default
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Session-config provider ${effectiveProviderForAgent} - using provider default model`
+          `â„¹ï¸ [ProviderInvocationRouter] Session-config provider ${effectiveProviderForAgent} - using provider default model`
         );
       } else if (providerSource === 'agent' && agentModel) {
         effectiveModelForAgent = agentModel;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
+        verboseLog(`â„¹ï¸ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
       } else if (providerSource === 'system' && systemDefaultModel) {
         effectiveModelForAgent = systemDefaultModel;
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
         );
       }
 
@@ -1601,31 +1612,33 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionProvider = normalizeProvider(agentVisionProvider) as Provider;
         visionProviderSource = 'agent';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using agent vision provider: ${effectiveVisionProvider}`
         );
       } else if (systemDefaultVisionProvider) {
         effectiveVisionProvider = systemDefaultVisionProvider;
         visionProviderSource = 'system';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using system default vision provider: ${systemDefaultVisionProvider}`
         );
       } else {
         // Fall back to chat provider if no vision provider configured
         effectiveVisionProvider = effectiveProviderForAgent;
         visionProviderSource = 'chat';
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using chat provider for vision: ${effectiveProviderForAgent}`
         );
       }
 
       let effectiveVisionModel: string | null = null;
       if (visionProviderSource === 'agent' && agentVisionModel) {
         effectiveVisionModel = agentVisionModel;
-        verboseLog(`ℹ️ [ProviderInvocationRouter] Using agent vision model: ${agentVisionModel}`);
+        verboseLog(
+          `â„¹ï¸ [ProviderInvocationRouter] Using agent vision model: ${agentVisionModel}`
+        );
       } else if (visionProviderSource === 'system' && systemDefaultVisionModel) {
         effectiveVisionModel = systemDefaultVisionModel;
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`
+          `â„¹ï¸ [ProviderInvocationRouter] Using system default vision model: ${systemDefaultVisionModel}`
         );
       } else if (visionProviderSource === 'chat' && effectiveModelForAgent) {
         effectiveVisionModel = effectiveModelForAgent;
@@ -1641,7 +1654,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       if (prewarm === true) {
         // Prewarm mode: skip all context building for minimal latency
-        verboseLog('🚀 [ProviderInvocationRouter] PREWARM mode: using minimal context');
+        verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM mode: using minimal context');
         // Only fetch user info for personalization (name substitution)
         userInfo = await getUserInfo({ allowFrontmostCapture: false });
       } else {
@@ -1658,7 +1671,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             agentConfig?.memoryEnabled !== false
               ? readAgentMemories(agentId).catch(error => {
                   console.warn(
-                    `⚠️ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
+                    `âš ï¸ [ProviderRequestHandler] Failed to load memories for ${agentId}:`,
                     error
                   );
                   return null;
@@ -1666,7 +1679,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               : Promise.resolve(null),
             // Session todos
             sessionTodoService.list(agentId, actualSessionId).catch(error => {
-              verboseLog('⚠️ [ProviderRequestHandler] Failed to fetch current todos:', error);
+              verboseLog('âš ï¸ [ProviderRequestHandler] Failed to fetch current todos:', error);
               return [];
             }),
             // Open applications (pass agentConfig to avoid duplicate fetch)
@@ -1730,7 +1743,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         } catch (configError) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to read existing session-config.json:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to read existing session-config.json:',
             configError
           );
         }
@@ -1740,7 +1753,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       if (typeof autoApproveTools === 'boolean') {
         sessionAutoApproveTools = autoApproveTools;
         verboseLog(
-          `🤖 [ProviderInvocationRouter] autoApproveTools=${autoApproveTools} from request body`
+          `ðŸ¤– [ProviderInvocationRouter] autoApproveTools=${autoApproveTools} from request body`
         );
       }
 
@@ -1754,11 +1767,11 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             : [];
         const searchToolsElapsed = performance.now() - searchToolsStart;
         if (searchToolsElapsed > 50) {
-          perfLog(`⚠️ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`);
+          perfLog(`âš ï¸ [PERF] getRecommendedCustomTools took ${searchToolsElapsed.toFixed(1)}ms`);
         }
         if (recommendedCustomTools.length > 0) {
           verboseLog(
-            `🔧 [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools
+            `ðŸ”§ [ProviderInvocationRouter] Found ${recommendedCustomTools.length} recommended custom tools: ${recommendedCustomTools
               .map((tool: { id?: string }) => tool.id ?? 'unknown')
               .join(', ')}`
           );
@@ -1777,7 +1790,7 @@ Your task is simple: immediately call p1_system with action: "wait_for_message".
 When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
 For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
 Do NOT call respond_to_user unless you have completed the user's request.`;
-        verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');
+        verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig
           ? buildSystemPromptWithAssets(agentConfig, {
@@ -1808,7 +1821,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               existingConfig = JSON.parse(rawConfig);
             } catch (parseError) {
               console.warn(
-                '⚠️ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:',
+                'âš ï¸ [ProviderInvocationRouter] Failed to parse existing session-config.json, will overwrite:',
                 parseError
               );
             }
@@ -1877,11 +1890,11 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
 
           await writeSessionConfigFile(sessionConfigPath, updatedConfig);
           console.log(
-            `✅ [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
+            `âœ… [ProviderInvocationRouter] Updated session-config.json with chat=${effectiveProviderForAgent}/${effectiveModelForAgent ?? 'not recorded'}, vision=${effectiveVisionProvider}/${effectiveVisionModel ?? 'not recorded'}`
           );
         } catch (writeError) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to write session-config.json:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to write session-config.json:',
             writeError
           );
         }
@@ -1892,7 +1905,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
         setSessionAutoApproveTools(actualSessionId, sessionAutoApproveTools);
         if (sessionAutoApproveTools) {
           console.log(
-            `🤖 [ProviderInvocationRouter] Autopilot enabled for session ${actualSessionId}`
+            `ðŸ¤– [ProviderInvocationRouter] Autopilot enabled for session ${actualSessionId}`
           );
         }
       }
@@ -1918,7 +1931,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           hasConversationHistory = conversationStat.size > 0;
         } catch (conversationStatError) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to inspect existing conversation log:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to inspect existing conversation log:',
             conversationStatError
           );
         }
@@ -1931,7 +1944,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
         clearFinalizedFlag(actualSessionId);
         clearClarificationFlag(actualSessionId);
         verboseLog(
-          `🔄 [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`
+          `ðŸ”„ [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`
         );
       }
 
@@ -1973,7 +1986,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           );
           return lines;
         } catch (error) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to read conversation tail:', error);
+          console.warn('âš ï¸ [ProviderInvocationRouter] Failed to read conversation tail:', error);
           return [];
         }
       };
@@ -2045,7 +2058,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               if (isToolEntry && content.length > TOOL_RESPONSE_PREVIEW_LIMIT) {
                 content =
                   content.slice(0, TOOL_RESPONSE_PREVIEW_LIMIT) +
-                  '… [tool output truncated to 500 chars]';
+                  'â€¦ [tool output truncated to 500 chars]';
               }
 
               transcriptParts.push(`${roleLabel}: ${content}`);
@@ -2072,7 +2085,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           ].join('\n');
         } catch (error) {
           console.warn(
-            `⚠️ [ProviderInvocationRouter] Failed to build ${providerName} conversation prefill:`,
+            `âš ï¸ [ProviderInvocationRouter] Failed to build ${providerName} conversation prefill:`,
             error
           );
           return null;
@@ -2090,7 +2103,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
 
       if (conversationPrefill) {
         verboseLog(
-          `📜 [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`
+          `ðŸ“œ [ProviderInvocationRouter] Conversation prefill built (${conversationPrefill.length} chars)`
         );
       }
 
@@ -2098,7 +2111,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
         try {
           await consumePrewarmMessage(sessionId, query);
         } catch (error) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to finalize prewarm state:', error);
+          console.warn('âš ï¸ [ProviderInvocationRouter] Failed to finalize prewarm state:', error);
         }
       }
 
@@ -2118,16 +2131,16 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
         };
         try {
           fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
-          verboseLog('📝 [ProviderInvocationRouter] Logged user message to conversation.jsonl');
+          verboseLog('ðŸ“ [ProviderInvocationRouter] Logged user message to conversation.jsonl');
         } catch (error) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to log user message to conversation.jsonl:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to log user message to conversation.jsonl:',
             error
           );
         }
       } else if (!hidden) {
         verboseLog(
-          '🔇 [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
+          'ðŸ”‡ [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
         );
       }
 
@@ -2138,7 +2151,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
         const toolIdsForMatching =
           agentId === ROOT_AGENT_ID || hasCustomToolAccess ? undefined : agentConfig?.toolIds;
         verboseLog(
-          `🔍 [Shortcut] agentId=${agentId} hasCustomToolAccess=${hasCustomToolAccess} toolIdsCount=${toolIdsForMatching?.length ?? 'all'} query="${query.slice(0, 50)}"`
+          `ðŸ” [Shortcut] agentId=${agentId} hasCustomToolAccess=${hasCustomToolAccess} toolIdsCount=${toolIdsForMatching?.length ?? 'all'} query="${query.slice(0, 50)}"`
         );
         const resolution = await toolsProviderService.resolveCustomToolSampleUtterance?.({
           utterance: query,
@@ -2150,7 +2163,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           : [];
         if (matches.length > 0) {
           verboseLog(
-            `🔍 [Shortcut] Matched ${matches.length} tool(s): ${matches.map(m => m.name || m.id).join(', ')}`
+            `ðŸ” [Shortcut] Matched ${matches.length} tool(s): ${matches.map(m => m.name || m.id).join(', ')}`
           );
         }
         const matchType = resolution?.matchType;
@@ -2190,7 +2203,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               hasCustomToolAccess ||
               agentConfig?.toolIds?.includes('p1_avatar'));
           verboseLog(
-            `⚡ [ProviderInvocationRouter] ${reasonLabel} matched "${query.trim()}" -> ${toolLabel} (${toolId})`
+            `âš¡ [ProviderInvocationRouter] ${reasonLabel} matched "${query.trim()}" -> ${toolLabel} (${toolId})`
           );
 
           registerProviderInvocation(
@@ -2219,7 +2232,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               });
               if (overviewResult.error) {
                 console.warn(
-                  `⚠️ [ProviderInvocationRouter] Shortcut overview failed: ${overviewResult.error}`
+                  `âš ï¸ [ProviderInvocationRouter] Shortcut overview failed: ${overviewResult.error}`
                 );
               }
             }
@@ -2276,11 +2289,11 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
 
             if (executionFailed) {
               console.warn(
-                `⚠️ [ProviderInvocationRouter] Shortcut execution failed for "${query.trim()}" -> ${toolLabel}, LLM will process`
+                `âš ï¸ [ProviderInvocationRouter] Shortcut execution failed for "${query.trim()}" -> ${toolLabel}, LLM will process`
               );
             } else {
               verboseLog(
-                `✅ [ProviderInvocationRouter] Shortcut succeeded for "${query.trim()}" -> ${toolLabel}, LLM will process`
+                `âœ… [ProviderInvocationRouter] Shortcut succeeded for "${query.trim()}" -> ${toolLabel}, LLM will process`
               );
             }
             // Fall through to normal provider flow for LLM to process the result
@@ -2302,7 +2315,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
             )}. ` +
             'Do not auto-run a shortcut. Resolve via normal tool selection or ask for clarification, and suggest revising the shortcut phrase to be unique.';
           console.warn(
-            `⚠️ [ProviderInvocationRouter] Sample utterance collision for "${query.trim()}": ${labels.join(
+            `âš ï¸ [ProviderInvocationRouter] Sample utterance collision for "${query.trim()}": ${labels.join(
               ', '
             )}`
           );
@@ -2325,7 +2338,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
       }
       // For voice mode, prefix with transcription notice to help with mishearing
       const userQuery = voiceMode
-        ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" → "Aglit".)\n\n${String(query)}`
+        ? `(This is a voice transcription and may be misheard. Please use common sense to assess what the actual phrase/spelling was, e.g., "Aglett" â†’ "Aglit".)\n\n${String(query)}`
         : String(query);
       promptParts.push(userQuery);
       const effectivePrompt = promptParts.join('\n\n');
@@ -2342,7 +2355,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
       );
       if (existingForSession && !isRecoverySession) {
         console.warn(
-          `⚠️ [ProviderInvocationRouter] Skipping duplicate invocation for session ${actualSessionId} - already active`
+          `âš ï¸ [ProviderInvocationRouter] Skipping duplicate invocation for session ${actualSessionId} - already active`
         );
         safeWrite({
           type: 'error',
@@ -2409,7 +2422,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 fs.mkdirSync(toolUseDir, { recursive: true });
               } catch (dirError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
+                  'âš ï¸ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
                   dirError
                 );
               }
@@ -2426,11 +2439,11 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 followUpFirstTextLogged = true;
                 const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
                 console.log(
-                  `🎤 [VoiceLatency] Provider first text_delta after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
+                  `ðŸŽ¤ [VoiceLatency] Provider first text_delta after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
                 );
               }
               assistantOutputBuffer += chunk;
-              verboseLog('📤 [ProviderInvocationRouter] Assistant chunk:', chunk.slice(0, 200));
+              verboseLog('ðŸ“¤ [ProviderInvocationRouter] Assistant chunk:', chunk.slice(0, 200));
 
               // Emit text_delta SSE event for real-time UI updates
               // This allows the frontend to render partial text as it streams in
@@ -2446,7 +2459,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 invocationHandle.kill(signal);
               } catch (error) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Failed to terminate provider invocation:',
+                  'âš ï¸ [ProviderInvocationRouter] Failed to terminate provider invocation:',
                   error
                 );
               }
@@ -2489,7 +2502,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                     );
                   } catch (error) {
                     console.warn(
-                      '⚠️ [ProviderInvocationRouter] Failed to log assistant message:',
+                      'âš ï¸ [ProviderInvocationRouter] Failed to log assistant message:',
                       error
                     );
                   }
@@ -2510,7 +2523,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 );
               } catch (adapterError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle invocation start:',
+                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle invocation start:',
                   adapterError
                 );
               }
@@ -2566,7 +2579,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               try {
                 const serialized = JSON.stringify(event, (_key, value) => {
                   if (typeof value === 'string' && value.length > 200) {
-                    return `${value.slice(0, 200)}…`;
+                    return `${value.slice(0, 200)}â€¦`;
                   }
                   return value;
                 });
@@ -2574,7 +2587,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                   return '';
                 }
                 return serialized.length > maxLength
-                  ? `${serialized.slice(0, maxLength)}…`
+                  ? `${serialized.slice(0, maxLength)}â€¦`
                   : serialized;
               } catch (error) {
                 return `[unserializable event: ${String(error)}]`;
@@ -2631,7 +2644,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 handleInvocationEvent(event);
               } catch (parseError) {
                 console.warn(
-                  `⚠️ [ProviderInvocationRouter] Failed to parse buffered provider event on ${label}:`,
+                  `âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider event on ${label}:`,
                   { buffer: remaining.slice(0, 500), error: parseError }
                 );
               } finally {
@@ -2680,7 +2693,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                       return { value, rest: trimmed.slice(i + 1) };
                     } catch (parseError) {
                       console.warn(
-                        '⚠️ [ProviderInvocationRouter] Failed to parse buffered provider JSON:',
+                        'âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider JSON:',
                         { buffer: jsonText.slice(0, 500), error: parseError }
                       );
                       return null;
@@ -2699,7 +2712,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               if (!firstParsedEventLogged) {
                 firstParsedEventLogged = true;
                 console.log(
-                  `🧾 [ProviderInvocationRouter] First parsed event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, type=${event?.type ?? 'unknown'}):`,
+                  `ðŸ§¾ [ProviderInvocationRouter] First parsed event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, type=${event?.type ?? 'unknown'}):`,
                   formatEventPreview(event).replace(/\n/g, '\\n')
                 );
               }
@@ -2707,9 +2720,9 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 const content = extractEventText(event);
                 if (content) {
                   firstContentEventLogged = true;
-                  const preview = content.length > 500 ? `${content.slice(0, 500)}…` : content;
+                  const preview = content.length > 500 ? `${content.slice(0, 500)}â€¦` : content;
                   console.log(
-                    `🧾 [ProviderInvocationRouter] First content event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}):`,
+                    `ðŸ§¾ [ProviderInvocationRouter] First content event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}):`,
                     preview.replace(/\n/g, '\\n')
                   );
                 }
@@ -2739,7 +2752,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 }
               } catch (adapterError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle invocation event:',
+                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle invocation event:',
                   adapterError
                 );
               }
@@ -2777,7 +2790,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               if (followUpLatencyMark) {
                 const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
                 console.log(
-                  `🎤 [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
+                  `ðŸŽ¤ [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
                 );
               }
 
@@ -2796,7 +2809,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 );
               } catch (adapterError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle stdout chunk:',
+                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stdout chunk:',
                   adapterError
                 );
               }
@@ -2834,7 +2847,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                     jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
                     break;
                   }
-                  console.warn('⚠️ [ProviderInvocationRouter] Failed to parse provider event:', {
+                  console.warn('âš ï¸ [ProviderInvocationRouter] Failed to parse provider event:', {
                     line,
                     error: parseError,
                   });
@@ -2860,7 +2873,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
               const stripped = stripAnsi(chunk);
               if (chunk.trim()) {
                 verboseLog(
-                  `⚠️ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
+                  `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
                   chunk
                 );
               }
@@ -2869,7 +2882,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 adapter.handleStderrChunk?.({ raw: chunk, stripped }, adapterContext);
               } catch (adapterError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Adapter failed to handle stderr chunk:',
+                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stderr chunk:',
                   adapterError
                 );
               }
@@ -2894,7 +2907,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 providerEventPayload = providerEventPayload ?? processResult?.providerEvent;
               } catch (adapterError) {
                 console.warn(
-                  '⚠️ [ProviderInvocationRouter] Adapter failed during process exit handling:',
+                  'âš ï¸ [ProviderInvocationRouter] Adapter failed during process exit handling:',
                   adapterError
                 );
               }
@@ -2995,7 +3008,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
 
             // Handle process error
             invocationHandle.onError((error: Error) => {
-              console.error('❌ [ProviderInvocationRouter] Process error:', error);
+              console.error('âŒ [ProviderInvocationRouter] Process error:', error);
               safeWrite({
                 type: 'error',
                 error: error.message,
@@ -3004,7 +3017,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           })
           .catch(err => {
             console.error(
-              '❌ [ProviderInvocationRouter] Failed to create provider invocation spec:',
+              'âŒ [ProviderInvocationRouter] Failed to create provider invocation spec:',
               err
             );
             safeWrite({
@@ -3021,7 +3034,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           });
       });
     } catch (error) {
-      console.error('❌ [ProviderInvocationRouter] Handler error:', error);
+      console.error('âŒ [ProviderInvocationRouter] Handler error:', error);
 
       // Send error as SSE event
       if (!res.headersSent && !res.writableEnded) {
@@ -3034,7 +3047,7 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
           );
         } catch (writeError) {
           console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to send SSE error during exception handling:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to send SSE error during exception handling:',
             writeError
           );
         }

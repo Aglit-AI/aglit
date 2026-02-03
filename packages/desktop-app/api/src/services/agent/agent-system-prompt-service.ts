@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   AgentAsset,
   AgentConfig,
   AgentFact,
@@ -35,10 +35,10 @@ const MEMORY_GUIDELINES =
 const MEMORY_GUIDELINES_COMPACT = 'Memory <=5KB; reusable context.';
 
 const MARKDOWN_MATH_GUIDANCE =
-  'Math formatting: Use ```math code blocks for block equations and `math:expression` in inline code for inline equations. Do NOT use $ or $$ delimiters for math—they will not render.';
+  'Math formatting: Use ```math code blocks for block equations and `math:expression` in inline code for inline equations. Do NOT use $ or $$ delimiters for mathâ€”they will not render.';
 
 const TOOL_REJECTION_GUIDANCE =
-  'Tool rejections: When you see a REJECTED tool followed by a user message with metadata.x_aglit_ai_rejection_reason, that user message IS the rejection reason and is the user\'s actual words. Acknowledge it immediately as you would any user message. In voice mode, rejection reasons may be mishearings (e.g., "aglit ai" instead of "no, not that"). Respond to what they said, ask for clarification if unclear, and treat it as their next request. Do NOT just retry the rejected tool with a different approach—acknowledge their actual message first.';
+  'Tool rejections: When you see a REJECTED tool followed by a user message with metadata.x_aglit_ai_rejection_reason, that user message IS the rejection reason and is the user\'s actual words. Acknowledge it immediately as you would any user message. In voice mode, rejection reasons may be mishearings (e.g., "aglit ai" instead of "no, not that"). Respond to what they said, ask for clarification if unclear, and treat it as their next request. Do NOT just retry the rejected tool with a different approachâ€”acknowledge their actual message first.';
 
 const USER_FOLLOWUP_GUIDANCE =
   'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
@@ -118,7 +118,7 @@ function generateFinalizeSchemaGuidance(): string {
  */
 function formatReadOnlyToolsAndActionsForSystemPrompt(): string {
   const lines: string[] = [
-    'Read-only tools/actions (no approval needed — use these first for research and information gathering before escalating to tools that require approval):',
+    'Read-only tools/actions (no approval needed â€” use these first for research and information gathering before escalating to tools that require approval):',
   ];
 
   for (const [toolId, schema] of Object.entries(TOOL_SCHEMAS)) {
@@ -141,7 +141,7 @@ function formatReadOnlyToolsAndActionsForSystemPrompt(): string {
       continue;
     }
 
-    // readOnly is false/undefined — no auto-execute actions, skip
+    // readOnly is false/undefined â€” no auto-execute actions, skip
   }
 
   return lines.join('\n');
@@ -156,7 +156,7 @@ const formatAssetLine = (asset: AgentAsset): string => {
   const kind = ASSET_TYPE_LABELS[asset.type] || 'Resource';
   const description =
     asset.description && asset.description.trim().length > 0
-      ? ` — ${asset.description.trim()}`
+      ? ` â€” ${asset.description.trim()}`
       : '';
 
   return `- ${asset.label} (${kind}: ${asset.uri})${description}`;
@@ -190,12 +190,12 @@ function formatTodosForSystemPrompt(todos?: SessionTodoItem[] | null): string | 
   for (const todo of todos) {
     const statusIcon =
       todo.status === 'completed'
-        ? '✓'
+        ? 'âœ“'
         : todo.status === 'in_progress'
-          ? '→'
+          ? 'â†’'
           : todo.status === 'cancelled'
-            ? '✗'
-            : '○';
+            ? 'âœ—'
+            : 'â—‹';
     const statusLabel = `[${todo.status}]`;
     lines.push(`  ${statusIcon} ${statusLabel} ${todo.content} (id: ${todo.id})`);
   }
@@ -312,7 +312,7 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   const trimmed = memories.trim();
   const maxChars = 4000;
   const header =
-    'Stored Memories (verified from past sessions — always check these first before searching):';
+    'Stored Memories (verified from past sessions â€” always check these first before searching):';
 
   if (trimmed.length <= maxChars) {
     return `${header}\n${trimmed}`;
@@ -321,7 +321,7 @@ function formatMemoriesForSystemPrompt(memories?: string | null): string | null 
   const truncated = trimmed.slice(0, maxChars);
   const lastNewline = truncated.lastIndexOf('\n');
   const sliced = lastNewline > 0 ? truncated.slice(0, lastNewline) : truncated;
-  return `${header}\n${sliced}\n\n(More memories available — use p1_system action "respond_to_user" to rewrite or revisit the full memory.)`;
+  return `${header}\n${sliced}\n\n(More memories available â€” use p1_system action "respond_to_user" to rewrite or revisit the full memory.)`;
 }
 
 /**
@@ -567,15 +567,15 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
   };
 
   return [
-    'VOICE MODE: User speaks. ASR may mishear—infer intent from similar sounds.',
+    'VOICE MODE: User speaks. ASR may mishearâ€”infer intent from similar sounds.',
     '',
     'CRITICAL: Immediately acknowledge with p1_avatar speak within 1 second of receiving a user message. This must be the FIRST tool call, before any reasoning or other actions.',
     'CRITICAL: Issue exactly one p1_avatar speak per user message. Do not repeat or send multiple acknowledgements.',
-    'If unclear, use p1_system view_speech or request_clarification. Use wait_for_message only when all todos are complete.',
+    'If unclear, use p1_system view_speech or request_clarification ONLY when unresolved todos remain and user input is required. If no todos remain, respond_to_user with your question. Use wait_for_message only when all todos are complete.',
     '',
-    `PERSONALITY: ${personality.toUpperCase()} — ${personalityGuidance[personality] || personalityGuidance.casual}`,
+    `PERSONALITY: ${personality.toUpperCase()} â€” ${personalityGuidance[personality] || personalityGuidance.casual}`,
     '',
-    'Sound natural. Say "Done", "Got it", "All set"—not "successfully completed".',
+    'Sound natural. Say "Done", "Got it", "All set"â€”not "successfully completed".',
     'Never speak technical details, JSON, or internal reasoning.',
     'Assume anything you output could be spoken aloud; avoid tool narration (e.g., "I need to call...").',
     'Include 1-3 follow-up suggestions in speak calls.',
@@ -666,7 +666,7 @@ export function buildSystemPromptWithAssets(
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
   const mcpOnlyInstruction =
-    'Use only Aglit MCP tools first; when you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). The only built-in tool allowed is view_image. Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessary—prefer targeted, bounded searches.';
+    'Use only Aglit MCP tools first; when you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). The only built-in tool allowed is view_image. Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessaryâ€”prefer targeted, bounded searches.';
   const toolReasonGuidance =
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. May I proceed?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
   const chatTitleGuidance =
@@ -679,7 +679,7 @@ export function buildSystemPromptWithAssets(
         ? 'AUTOPILOT: Off. Use p1_system wait_for_message with action choices for approvals and choices.'
         : null;
   const sessionCompletionGuidance =
-    'END OF TURN: The final tool call MUST be p1_system respond_to_user or p1_system request_clarification. Do not end a run without one of them. When done, call respond_to_user and ensure todos are complete.';
+    'END OF TURN: The final tool call MUST be p1_system respond_to_user. Use p1_system request_clarification ONLY when unresolved todos remain and user input is required. Do not end a run without respond_to_user when todos are complete.';
   const todoPlanningGuidance =
     'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing.';
 

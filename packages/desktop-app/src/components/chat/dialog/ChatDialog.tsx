@@ -511,6 +511,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedMessages,
     queuedPendingCount,
     queueing,
+    refreshQueuedMessages,
     awaitingUserMessage,
     ensureSessionForVoice,
     syncSessionId,
@@ -3721,8 +3722,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [handleQueueMessage]);
 
   const handleOpenTodoDialog = useCallback(() => {
+    void refreshQueuedMessages();
     setTodoDialogSignal(prev => prev + 1);
-  }, []);
+  }, [refreshQueuedMessages]);
 
   const queueDisabled = queueing || message.trim().length === 0;
 

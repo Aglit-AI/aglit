@@ -1628,6 +1628,7 @@ type ChatDialogController = {
   reconnectSession: () => Promise<void>;
   handleQueueMessage: () => Promise<void>;
   handleQueuePendingMessage: () => Promise<void>;
+  refreshQueuedMessages: (targetSessionId?: string) => Promise<void>;
   appendQueuedMessageLocally: (text: string, sessionId: string | null) => void;
   queuedMessages: SessionTodoItem[];
   queuedPendingCount: number;
@@ -8057,6 +8058,7 @@ export function useChatDialogController({
     queuedMessages,
     queuedPendingCount,
     queueing: queueSubmitting,
+    refreshQueuedMessages,
     // Report as manually stopped immediately when locally aborted
     wasManuallyStoppedSession: wasManuallyStoppedSession || locallyAborted,
     hydratingSession,
