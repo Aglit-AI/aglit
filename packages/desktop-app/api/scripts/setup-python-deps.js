@@ -87,7 +87,7 @@ const ENVIRONMENTS = [
     platforms: ['darwin', 'win32', 'linux'],
     packagesByPlatform: {
       darwin: ['mlx-whisper'],
-      win32: ['faster-whisper', 'openai-whisper', 'torch', 'numpy', 'scipy'],
+      win32: ['faster-whisper', 'ctranslate2<4.7', 'openai-whisper', 'torch', 'numpy', 'scipy'],
       linux: ['faster-whisper', 'openai-whisper', 'torch', 'numpy', 'scipy'],
     },
     testImportByPlatform: {

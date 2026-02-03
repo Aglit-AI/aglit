@@ -82,6 +82,8 @@ __pycache__/
 *.so
 .Python
 build/
+!packages/desktop-app/build/
+!packages/desktop-app/build/installer.nsh
 develop-eggs/
 dist/
 downloads/
