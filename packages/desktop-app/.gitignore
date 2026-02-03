@@ -2,3 +2,4 @@
 # Bundled Python venvs - tar.gz tracked by LFS, hash files are local cache
 resources/python-venvs/*.hash
 python-standalone-packaged
+native/**/obj/
