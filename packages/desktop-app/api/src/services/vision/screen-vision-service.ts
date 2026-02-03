@@ -10,7 +10,7 @@ import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
 import { perfLog } from '../../utils/perf-log';
-import { withWindowsHideSpawn } from '../../utils/subprocess';
+import { withWindowsHideExecFile, withWindowsHideSpawn } from '../../utils/subprocess';
 import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
 
 /**
@@ -206,15 +206,14 @@ export class ScreenVisionService {
 
   private async getImageSize(imagePath: string): Promise<{ width: number; height: number } | null> {
     try {
-      const { stdout } = await execFileAsync('sips', [
-        '-g',
-        'pixelWidth',
-        '-g',
-        'pixelHeight',
-        imagePath,
-      ]);
-      const widthMatch = stdout.match(/pixelWidth: (\d+)/);
-      const heightMatch = stdout.match(/pixelHeight: (\d+)/);
+      const { stdout } = await execFileAsync(
+        'sips',
+        ['-g', 'pixelWidth', '-g', 'pixelHeight', imagePath],
+        withWindowsHideExecFile({ encoding: 'utf8' })
+      );
+      const stdoutText = typeof stdout === 'string' ? stdout : stdout.toString('utf8');
+      const widthMatch = stdoutText.match(/pixelWidth: (\d+)/);
+      const heightMatch = stdoutText.match(/pixelHeight: (\d+)/);
       if (widthMatch && heightMatch) {
         return {
           width: parseInt(widthMatch[1], 10),
@@ -255,7 +254,7 @@ export class ScreenVisionService {
         resizedPath,
         imagePath,
       ];
-      await execFileAsync('sips', args);
+      await execFileAsync('sips', args, withWindowsHideExecFile());
       if (!fs.existsSync(resizedPath)) {
         console.warn(
           `[Vision] Downscale output missing (${resizedPath}); falling back to original image.`
@@ -414,7 +413,7 @@ export class ScreenVisionService {
     const timeoutMs = Number(process.env.AGLIT_VISION_TIMEOUT_MS ?? 120_000);
 
     try {
-      await execFileAsync(pythonExec, args, { timeout: timeoutMs });
+      await execFileAsync(pythonExec, args, withWindowsHideExecFile({ timeout: timeoutMs }));
       const indexPath = path.join(params.outputDir, 'index.json');
       const raw = await fs.promises.readFile(indexPath, 'utf8');
       const payload = JSON.parse(raw) as ScreenVisionPayload;

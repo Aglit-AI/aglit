@@ -305,6 +305,107 @@ function buildIosDev(simulatorName, reason = 'not found') {
 
 // ─── Android emulator helpers ───
 
+function shouldAutoOpenAndroidStudio() {
+  const value = process.env.AGLIT_ANDROID_AUTO_OPEN_STUDIO;
+  if (!value) return true;
+  const normalized = String(value).trim().toLowerCase();
+  return !['0', 'false', 'no', 'off'].includes(normalized);
+}
+
+function resolveAndroidStudioPath() {
+  const envPaths = [
+    process.env.ANDROID_STUDIO_PATH,
+    process.env.ANDROID_STUDIO_HOME,
+    process.env.ANDROID_STUDIO_DIR,
+  ].filter(Boolean);
+  for (const candidate of envPaths) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  const homeDir = require('node:os').homedir();
+  if (process.platform === 'win32') {
+    const programFiles = process.env['PROGRAMFILES'] || 'C:\\Program Files';
+    const programFilesX86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+    const localAppData = process.env['LOCALAPPDATA'] || path.join(homeDir, 'AppData', 'Local');
+    const candidates = [
+      path.join(programFiles, 'Android', 'Android Studio', 'bin', 'studio64.exe'),
+      path.join(programFiles, 'Android', 'Android Studio', 'bin', 'studio.exe'),
+      path.join(programFilesX86, 'Android', 'Android Studio', 'bin', 'studio.exe'),
+      path.join(localAppData, 'Programs', 'Android Studio', 'bin', 'studio64.exe'),
+      path.join(localAppData, 'Programs', 'Android Studio', 'bin', 'studio.exe'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  } else if (process.platform === 'darwin') {
+    const candidate = '/Applications/Android Studio.app/Contents/MacOS/studio';
+    if (fs.existsSync(candidate)) return candidate;
+  } else {
+    const candidates = [
+      path.join(homeDir, 'android-studio', 'bin', 'studio.sh'),
+      '/opt/android-studio/bin/studio.sh',
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+
+  return null;
+}
+
+function openAndroidStudio(reason) {
+  if (!shouldAutoOpenAndroidStudio()) {
+    return false;
+  }
+
+  const studioPath = resolveAndroidStudioPath();
+  if (!studioPath) {
+    console.warn('[mobile-app] Android Studio not found on disk.');
+    return false;
+  }
+
+  try {
+    if (process.platform === 'darwin') {
+      spawn('open', ['-a', 'Android Studio'], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', `"${studioPath}"`], {
+        detached: true,
+        stdio: 'ignore',
+      }).unref();
+    } else {
+      spawn('bash', ['-lc', `"${studioPath}"`], { detached: true, stdio: 'ignore' }).unref();
+    }
+    console.log(`[mobile-app] Opened Android Studio${reason ? ` (${reason})` : ''}.`);
+    console.log(
+      '[mobile-app] If no AVDs exist yet, open Device Manager in Android Studio to create one.'
+    );
+    return true;
+  } catch (err) {
+    console.warn('[mobile-app] Failed to launch Android Studio:', err.message);
+    return false;
+  }
+}
+
+function waitForAndroidAvdList(emulatorBin, timeoutMs = 180000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const output = execSync(`\"${emulatorBin}\" -list-avds`, { encoding: 'utf8' });
+      const avds = output
+        .split('\\n')
+        .map(l => l.trim())
+        .filter(Boolean);
+      if (avds.length > 0) {
+        return avds;
+      }
+    } catch {
+      // ignore and retry
+    }
+    sleepMs(3000);
+  }
+  return [];
+}
+
 /**
  * Resolve ANDROID_HOME from env, falling back to common locations.
  */
@@ -315,6 +416,7 @@ function resolveAndroidHome() {
   const candidates = [
     path.join(homeDir, 'Library/Android/sdk'),
     path.join(homeDir, 'AppData/Local/Android/Sdk'),
+    path.join(process.env['LOCALAPPDATA'] || path.join(homeDir, 'AppData', 'Local'), 'Android/Sdk'),
     'C:\\Android\\sdk',
     path.join(homeDir, 'Android/Sdk'),
     '/opt/android-sdk',
@@ -323,6 +425,38 @@ function resolveAndroidHome() {
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+function ensureAndroidSdkEnv() {
+  const androidHome = resolveAndroidHome();
+  if (!androidHome) {
+    return null;
+  }
+
+  process.env.ANDROID_HOME = androidHome;
+  process.env.ANDROID_SDK_ROOT = androidHome;
+
+  const platformTools = path.join(androidHome, 'platform-tools');
+  const emulatorDir = path.join(androidHome, 'emulator');
+  const toolsDir = path.join(androidHome, 'tools');
+
+  const pathParts = (process.env.PATH || '').split(path.delimiter);
+  const prepend = [];
+  if (fs.existsSync(platformTools) && !pathParts.includes(platformTools)) {
+    prepend.push(platformTools);
+  }
+  if (fs.existsSync(emulatorDir) && !pathParts.includes(emulatorDir)) {
+    prepend.push(emulatorDir);
+  }
+  if (fs.existsSync(toolsDir) && !pathParts.includes(toolsDir)) {
+    prepend.push(toolsDir);
+  }
+
+  if (prepend.length > 0) {
+    process.env.PATH = [...prepend, ...pathParts].join(path.delimiter);
+  }
+
+  return androidHome;
 }
 
 function getAdbPath(androidHome) {
@@ -446,6 +580,7 @@ function bootAndroidEmulatorIfNeeded() {
   if (!androidHome) {
     console.error('[mobile-app] ANDROID_HOME not set and SDK not found at default location.');
     console.error('[mobile-app] Install Android SDK or set ANDROID_HOME.');
+    openAndroidStudio('SDK missing');
     return null;
   }
 
@@ -454,6 +589,7 @@ function bootAndroidEmulatorIfNeeded() {
     console.error(
       `[mobile-app] emulator binary not found at ${path.join(androidHome, 'emulator')}`
     );
+    openAndroidStudio('emulator binary missing');
     return null;
   }
 
@@ -473,7 +609,13 @@ function bootAndroidEmulatorIfNeeded() {
     console.error(
       '[mobile-app] No Android AVDs found. Create one with Android Studio or avdmanager.'
     );
-    return null;
+    openAndroidStudio('no AVDs found');
+    console.log('[mobile-app] Waiting for an AVD to appear (up to 3 minutes)...');
+    avds = waitForAndroidAvdList(emulatorBin, 180000);
+    if (avds.length === 0) {
+      console.error('[mobile-app] Still no AVDs detected. Aborting Android launch.');
+      return null;
+    }
   }
 
   const avdName = avds[0];
@@ -929,11 +1071,12 @@ async function prepareDevClient() {
     // Ensure the correct JDK is selected (reads .java-version lock file)
     ensureJavaHome();
 
-    // Ensure ANDROID_HOME is in the process env for Gradle/adb
-    const androidHome = resolveAndroidHome();
-    if (androidHome) {
-      process.env.ANDROID_HOME = androidHome;
-      process.env.ANDROID_SDK_ROOT = androidHome;
+    // Ensure ANDROID_HOME is in the process env for Gradle/adb and PATH is updated.
+    const androidHome = ensureAndroidSdkEnv();
+    if (!androidHome) {
+      console.error('[mobile-app] Android SDK not found. Install Android Studio + SDK first.');
+      openAndroidStudio('SDK missing');
+      process.exit(1);
     }
 
     const emulator = bootAndroidEmulatorIfNeeded();

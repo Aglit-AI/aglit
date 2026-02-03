@@ -1730,7 +1730,8 @@ export class GeminiAdapter implements ProviderAdapter {
       const stderr = runtime.stderrBuffer.trim();
       const stdout = runtime.stdoutBuffer.trim();
       const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
-      const limitHint = this.extractLimitHint(combined);
+      const limitHint = this.extractTerminalCapacityHint(combined);
+      const shouldSuppressLimitNotice = this.shouldSuppressLimitNotice(combined);
       const detail = combined ? this.truncateForDisplay(combined) : null;
 
       if (limitHint) {
@@ -1741,6 +1742,14 @@ export class GeminiAdapter implements ProviderAdapter {
         providerEvent = {
           type: 'provider_quota_exceeded',
           message: guidance,
+          details: detail ? { detail } : undefined,
+        };
+      } else if (shouldSuppressLimitNotice) {
+        // Suppress non-terminal quota/rate-limit errors from surfacing in chat.
+        assistantResponse = undefined;
+        providerEvent = {
+          type: 'provider_error',
+          message: detail ?? combined,
           details: detail ? { detail } : undefined,
         };
       } else if (combined) {
@@ -1775,19 +1784,27 @@ export class GeminiAdapter implements ProviderAdapter {
     }
   }
 
-  private extractLimitHint(text: string | null): string | null {
+  private extractTerminalCapacityHint(text: string | null): string | null {
     if (!text) {
       return null;
     }
     const lower = text.toLowerCase();
+    const indicators = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
+    return indicators.some(indicator => lower.includes(indicator)) ? text : null;
+  }
+
+  private shouldSuppressLimitNotice(text: string | null): boolean {
+    if (!text) {
+      return false;
+    }
+    const lower = text.toLowerCase();
     const indicators = [
       'quota exceeded',
-      'terminalquotaerror',
-      'terminal quota',
       'rate limit',
       'too many requests',
       'exceeded your current quota',
       'exhausted your capacity',
+      'capacity on this model',
       'resource exhausted',
       'resource_exhausted',
       'insufficient quota',
@@ -1798,7 +1815,7 @@ export class GeminiAdapter implements ProviderAdapter {
       'usage limits',
       'http 429',
     ];
-    return indicators.some(indicator => lower.includes(indicator)) ? text : null;
+    return indicators.some(indicator => lower.includes(indicator));
   }
 
   private extractMessageFromDetail(detail: string | null): string | null {

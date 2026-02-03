@@ -140,6 +140,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (localSession.hasPendingApproval) {
           return true;
         }
+        if (localSession.status === 'active') {
+          return true;
+        }
         if (localSession.isStreaming === true) {
           return true;
         }
@@ -155,6 +158,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       // Fall back to SSE manager (only has data in main window)
       const session = sseSubscriptionManager.getSession(sessionId);
       if (session?.hasPendingApproval) {
+        return true;
+      }
+      if (session?.status === 'active') {
         return true;
       }
       if (session?.messageStreamActive === true) {

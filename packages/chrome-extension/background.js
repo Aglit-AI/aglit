@@ -74,7 +74,11 @@ function normalizePatternList(list) {
 }
 
 function supportsUserScripts() {
-  return state.userScriptsSupported === true;
+  const supported =
+    typeof chrome !== 'undefined' &&
+    !!(chrome.userScripts && typeof chrome.userScripts.register === 'function');
+  state.userScriptsSupported = supported;
+  return supported;
 }
 
 function markUserScriptsDisabled(message) {
@@ -2051,6 +2055,11 @@ chrome.runtime.onConnect.addListener(port => {
     return;
   }
   offscreenKeepalivePort = port;
+  port.onMessage.addListener(() => {
+    if (!nativePort) {
+      connectToNativeHost();
+    }
+  });
   port.onDisconnect.addListener(() => {
     if (offscreenKeepalivePort === port) {
       offscreenKeepalivePort = null;

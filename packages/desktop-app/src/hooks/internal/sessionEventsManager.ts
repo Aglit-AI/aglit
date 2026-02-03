@@ -65,6 +65,15 @@ const PROVIDER_ERROR_EVENT_TYPES = new Set(['provider_error', 'provider_quota_ex
 const MIN_RETRY_DELAY_MS = 1000;
 const MAX_RETRY_DELAY_MS = 30000;
 const MAX_RETRY_ATTEMPTS = 10;
+const TOOL_EVENT_STALE_MS = 30000;
+const TOOL_EVENT_WATCHDOG_INTERVAL_MS = 5000;
+const TOOL_EVENT_TYPES = new Set([
+  'tool_start',
+  'tool_complete',
+  'tool_error',
+  'tool_update',
+  'tool_log',
+]);
 
 const isTerminalEvent = (event: any): boolean => {
   if (!event || typeof event !== 'object') {
@@ -135,6 +144,7 @@ interface SessionEventsStore {
   agentId: string;
   events: SessionEvent[];
   lastEventTime: number;
+  lastToolEventTime: number;
   connectionState: 'connecting' | 'connected' | 'disconnected' | 'reconnecting';
   retryAttempt: number;
 }
@@ -193,6 +203,7 @@ class SessionEventsManager {
   private isElectron = false;
   private notifyTimers: Map<string, number> = new Map();
   private retryTimers: Map<string, number> = new Map();
+  private toolWatchdogTimers: Map<string, number> = new Map();
   private readonly NOTIFY_THROTTLE_MS = 50; // Throttle notifications to max 20/sec per session (reduced from 100ms)
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
@@ -344,6 +355,7 @@ class SessionEventsManager {
         agentId: '',
         events: [],
         lastEventTime: Date.now(),
+        lastToolEventTime: 0,
         connectionState: 'disconnected',
         retryAttempt: 0,
       };
@@ -370,6 +382,9 @@ class SessionEventsManager {
     store.events.push(event);
     this.trimEvents(store);
     store.lastEventTime = Date.now();
+    if (this.isToolEvent(normalizedType)) {
+      store.lastToolEventTime = Date.now();
+    }
 
     // Forward injected events to overlay window (same as processEvent does).
     // Without this, events arriving via global broadcast before a per-session
@@ -419,6 +434,7 @@ class SessionEventsManager {
         agentId,
         events: [],
         lastEventTime: Date.now(),
+        lastToolEventTime: 0,
         connectionState: 'connecting',
         retryAttempt: 0,
       });
@@ -440,6 +456,8 @@ class SessionEventsManager {
         existingStore.events = [];
         existingStore.retryAttempt = 0;
         existingStore.connectionState = 'connecting';
+        existingStore.lastEventTime = Date.now();
+        existingStore.lastToolEventTime = 0;
       }
     }
 
@@ -452,6 +470,8 @@ class SessionEventsManager {
     }
 
     sessionEventsDebugLog(`🔌 [SessionEventsManager] Subscribing to session: ${sessionId}`);
+
+    this.startToolWatchdog(sessionId, agentId);
 
     if (this.isElectron) {
       this.subscribeElectron(sessionId, agentId);
@@ -801,10 +821,11 @@ class SessionEventsManager {
       return;
     }
 
-    const normalizedType =
+    const rawType =
       event && typeof event === 'object'
         ? ((event as Record<string, unknown>).type as string | undefined)
         : undefined;
+    const normalizedType = typeof rawType === 'string' ? rawType.trim().toLowerCase() : '';
     const approvalId = this.getApprovalId(event);
 
     if (normalizedType === 'paused_action_created' && approvalId) {
@@ -1011,6 +1032,9 @@ class SessionEventsManager {
     store.events.push(event);
     this.trimEvents(store);
     store.lastEventTime = Date.now();
+    if (this.isToolEvent(normalizedType)) {
+      store.lastToolEventTime = Date.now();
+    }
 
     const avatarMode =
       typeof window !== 'undefined' ? (window as any).electronAPI?.avatarMode : null;
@@ -1222,6 +1246,8 @@ class SessionEventsManager {
       this.electronUnsubscribes.delete(sessionId);
     }
 
+    this.stopToolWatchdog(sessionId);
+
     // Keep the session data for replay
   }
 
@@ -1244,6 +1270,72 @@ class SessionEventsManager {
     // Remove store
     this.sessions.delete(sessionId);
     this.recentEventSignatures.delete(sessionId);
+    this.stopToolWatchdog(sessionId);
+  }
+
+  private isToolEvent(type: string): boolean {
+    return TOOL_EVENT_TYPES.has(type);
+  }
+
+  private startToolWatchdog(sessionId: string, agentId: string): void {
+    if (this.toolWatchdogTimers.has(sessionId)) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      const store = this.sessions.get(sessionId);
+      if (!store) {
+        this.stopToolWatchdog(sessionId);
+        return;
+      }
+
+      if (store.connectionState !== 'connected') {
+        return;
+      }
+
+      const lastEvent = store.events[store.events.length - 1] as
+        | Record<string, unknown>
+        | undefined;
+      const eventType = typeof lastEvent?.type === 'string' ? lastEvent.type : '';
+      if (
+        eventType === 'session_stop' ||
+        eventType === 'stopped' ||
+        eventType === 'session_end' ||
+        eventType === 'ended'
+      ) {
+        this.stopToolWatchdog(sessionId);
+        return;
+      }
+
+      if (store.lastToolEventTime === 0) {
+        return;
+      }
+
+      const timeSinceTool = Date.now() - store.lastToolEventTime;
+      if (timeSinceTool < TOOL_EVENT_STALE_MS) {
+        return;
+      }
+
+      sessionEventsDebugWarn(
+        `⚠️ [SessionEventsManager] No tool events for ${Math.round(
+          timeSinceTool / 1000
+        )}s; reconnecting session stream: ${sessionId}`
+      );
+
+      store.lastToolEventTime = Date.now();
+      this.unsubscribeFromStream(sessionId);
+      this.scheduleReconnect(sessionId, agentId);
+    }, TOOL_EVENT_WATCHDOG_INTERVAL_MS);
+
+    this.toolWatchdogTimers.set(sessionId, timer);
+  }
+
+  private stopToolWatchdog(sessionId: string): void {
+    const timer = this.toolWatchdogTimers.get(sessionId);
+    if (timer) {
+      clearInterval(timer);
+      this.toolWatchdogTimers.delete(sessionId);
+    }
   }
 
   /**

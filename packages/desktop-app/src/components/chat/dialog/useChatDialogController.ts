@@ -85,6 +85,7 @@ const QUOTA_ERROR_TOKENS = [
   'status 429',
   '429',
 ];
+const TERMINAL_CAPACITY_TOKENS = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
 const QUOTA_ERROR_PHRASE = "you've used up your limits";
 
 const isQuotaErrorMessage = (value: string): boolean => {
@@ -99,6 +100,14 @@ const isQuotaErrorMessage = (value: string): boolean => {
     return true;
   }
   return QUOTA_ERROR_TOKENS.some(token => normalized.includes(token));
+};
+
+export const isTerminalCapacityMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return TERMINAL_CAPACITY_TOKENS.some(token => normalized.includes(token));
 };
 
 export const resolveSessionIdForRef = ({
@@ -2036,7 +2045,7 @@ export function useChatDialogController({
     if (handleApproveToolRef.current) {
       void handleApproveToolRef.current(pendingToolApproval.id, {
         silent: true,
-        skipBiometric: true,
+        skipBiometric: !biometricToolApprovalEnabled,
         pendingApproval: pendingToolApproval,
       });
     }
@@ -2045,6 +2054,7 @@ export function useChatDialogController({
     pendingToolApproval?.type,
     currentSession?.sessionContext?.autoApproveTools,
     approvingToolId,
+    biometricToolApprovalEnabled,
   ]);
 
   const updateAwaitingUserMessageState = useCallback((targetSessionId: string | null) => {
@@ -2355,6 +2365,12 @@ export function useChatDialogController({
 
   const initialSessionId = initialSession?.id ?? null;
   const storeSessionKey = sessionId ?? initialSessionId ?? forkSessionId ?? null;
+  const storeSessionIsActive = useSessionStreamingStore(
+    useCallback(
+      state => (storeSessionKey ? state.isActive(storeSessionKey) : false),
+      [storeSessionKey]
+    )
+  );
   const storeActiveSession = storeSessionKey ? activeSessionsMap[storeSessionKey] : undefined;
   const storeSessionEnded = storeSessionKey ? Boolean(endedSessionsMap[storeSessionKey]) : false;
   const storeSessionStopped =
@@ -4583,7 +4599,7 @@ export function useChatDialogController({
           pendingApproval: approval,
           manualActionId: targetActionId,
           silent: true,
-          skipBiometric: true,
+          skipBiometric: !biometricToolApprovalEnabled,
         });
         setRejectingToolId(null);
         return true;
@@ -4617,6 +4633,7 @@ export function useChatDialogController({
     },
     [
       agentId,
+      biometricToolApprovalEnabled,
       currentSession?.id,
       info,
       handleApproveTool,
@@ -4765,6 +4782,9 @@ export function useChatDialogController({
           (typeof messageTextRaw === 'string' && isQuotaErrorMessage(messageTextRaw)) ||
           (typeof detailText === 'string' && isQuotaErrorMessage(detailText));
         const isQuotaExceeded = event.type === 'provider_quota_exceeded' || hasQuotaHint;
+        const isTerminalCapacity =
+          (typeof messageTextRaw === 'string' && isTerminalCapacityMessage(messageTextRaw)) ||
+          (typeof detailText === 'string' && isTerminalCapacityMessage(detailText));
         const resolveModelLabel = (value: unknown): string | null => {
           if (typeof value !== 'string') {
             return null;
@@ -4797,6 +4817,15 @@ export function useChatDialogController({
           return;
         }
         lastProviderErrorSignatureRef.current[trackedSessionId] = errorSignature;
+        if (isQuotaExceeded && !isTerminalCapacity) {
+          info(
+            `${providerLabel} is running into capacity issues right now. ` +
+              'Please try again in a bit or switch providers.'
+          );
+          setLoading(false);
+          sessionEndedRef.current = true;
+          return;
+        }
         const quotaMessage = `You've used up your limits for ${providerLabel}${
           modelLabel ? ` for model ${modelLabel}` : ''
         }. Upgrade your plan or swap accounts to continue.`;
@@ -5370,6 +5399,56 @@ export function useChatDialogController({
       }
 
       if (
+        (normalizedEventType === 'tool_complete' || normalizedEventType === 'tool_error') &&
+        event.data &&
+        typeof event.data === 'object'
+      ) {
+        const toolData = event.data as ToolStreamPayload & {
+          toolName?: string;
+          name?: string;
+          metadata?: Record<string, unknown>;
+          arguments?: Record<string, unknown>;
+          args?: Record<string, unknown>;
+          input?: Record<string, unknown>;
+          parameters?: Record<string, unknown>;
+          action?: string;
+        };
+        const toolArgs =
+          toolData.arguments ?? toolData.args ?? toolData.input ?? toolData.parameters ?? undefined;
+        const toolMeta = toolData.metadata;
+        const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
+        const toolName = toolData.toolName || toolData.name;
+        const toolAction =
+          (toolArgs && typeof toolArgs === 'object'
+            ? (toolArgs as { action?: string }).action
+            : undefined) ??
+          toolData.action ??
+          (toolMeta && typeof toolMeta === 'object'
+            ? (toolMeta as { action?: string }).action
+            : undefined);
+        const hiddenFromConversation =
+          toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
+        const isUserInitiated =
+          (toolArgs && typeof toolArgs === 'object'
+            ? (toolArgs as { __userInitiated?: boolean }).__userInitiated === true
+            : false) || toolSource === 'user';
+        const isWaitForMessage =
+          toolName === 'p1_system_wait_for_message' ||
+          (toolName === 'p1_system' && toolAction === 'wait_for_message');
+        const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
+        const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
+        const shouldHoldStop =
+          !isUserInitiated &&
+          !hiddenFromConversation &&
+          !isWaitForMessage &&
+          !isRespondToUser &&
+          !isAwaitingUserMessage;
+        if (shouldHoldStop) {
+          activateStopLatch(1500);
+        }
+      }
+
+      if (
         hideToolEvents &&
         normalizedEventType === 'tool_start' &&
         event.data &&
@@ -5714,7 +5793,7 @@ export function useChatDialogController({
           if (handleApproveToolRef.current) {
             void handleApproveToolRef.current(pausedAction.id, {
               silent: true,
-              skipBiometric: !biometricToolApprovalEnabled || !shouldRequireTouchId(),
+              skipBiometric: !biometricToolApprovalEnabled,
               pendingApproval: pausedAction,
             });
           }
@@ -6546,6 +6625,15 @@ export function useChatDialogController({
         return;
       }
 
+      if (recordUserMessage !== false) {
+        if (providerQuotaDialog) {
+          setProviderQuotaDialog(null);
+        }
+        if (providerQuotaDialogOpen) {
+          setProviderQuotaDialogOpen(false);
+        }
+      }
+
       const activeSessionId = sessionId || currentSession?.id || null;
       const awaitingUserMessage = activeSessionId
         ? awaitingUserMessageRef.current[activeSessionId] ||
@@ -7237,6 +7325,8 @@ export function useChatDialogController({
       handleRejectTool,
       endedSessionsMap,
       updateAwaitingUserMessageState,
+      providerQuotaDialog,
+      providerQuotaDialogOpen,
     ]
   );
 
@@ -7958,7 +8048,7 @@ export function useChatDialogController({
     clearErrorBanner,
     abortStreaming,
     // Suppress active state immediately when locally aborted (before store updates)
-    isChatActive: storeSessionActiveStatus && !locallyAborted,
+    isChatActive: storeSessionIsActive && !locallyAborted,
     streamPreferences,
     reconnectSession,
     handleQueueMessage,
