@@ -151,10 +151,20 @@ const openChromeExtensionsPage = () => {
   if (process.platform === 'win32') {
     const chromePath = resolveChromeExecutablePath();
     if (chromePath) {
-      execFileSync(chromePath, ['--new-tab', 'chrome://extensions'], {
-        timeout: 10000,
-        windowsHide: true,
-      });
+      execFileSync(
+        chromePath,
+        [
+          '--profile-directory=Default',
+          '--no-first-run',
+          '--no-default-browser-check',
+          '--new-window',
+          'chrome://extensions',
+        ],
+        {
+          timeout: 10000,
+          windowsHide: true,
+        }
+      );
       return;
     }
     execSync(`cmd /c start "" "chrome://extensions"`, { timeout: 10000, windowsHide: true });
