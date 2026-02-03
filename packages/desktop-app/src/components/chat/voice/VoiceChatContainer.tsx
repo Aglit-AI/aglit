@@ -5,6 +5,7 @@ import { useTypedTranslation } from '@/i18n';
 import { useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionConversationStore } from '@/stores/sessionConversationStore';
+import { useSessionStreamingStore } from '@/stores/sessionStreamingStore';
 import { useVoiceServiceStore } from '@/stores/voiceServiceStore';
 import {
   type TTSPhoneme,
@@ -521,6 +522,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   // Session state from store
   const effectiveIsLoading = storeState.isLoading;
+  const streamingHasPendingApproval = useSessionStreamingStore(state =>
+    resolvedSessionId ? state.activeSessions[resolvedSessionId]?.hasPendingApproval : undefined
+  );
 
   // Approval state from store
   const pendingApprovalFromStore = storeState.pendingApproval ?? null;
@@ -1000,6 +1004,36 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
     prevApprovalStatusRef.current = currentStatus;
   }, [effectivePendingApproval?.status]);
+
+  // Fallback: clear stale approval UI if execution already resolved but store didn't update.
+  useEffect(() => {
+    if (!effectivePendingApproval || !resolvedSessionId) {
+      return;
+    }
+    const status = effectivePendingApproval.status;
+    if (status && status !== 'pending') {
+      setPendingApproval(resolvedSessionId, null);
+      setStickyPendingApproval(null);
+      return;
+    }
+    if (streamingHasPendingApproval === false) {
+      setPendingApproval(resolvedSessionId, null);
+      setStickyPendingApproval(null);
+      return;
+    }
+    const executions = conversation?.toolExecutions ?? [];
+    const matching = executions.find(execution => execution?.id === effectivePendingApproval.id);
+    if (matching && matching.approvalStatus && matching.approvalStatus !== 'pending') {
+      setPendingApproval(resolvedSessionId, null);
+      setStickyPendingApproval(null);
+    }
+  }, [
+    conversation?.toolExecutions,
+    effectivePendingApproval,
+    resolvedSessionId,
+    setPendingApproval,
+    streamingHasPendingApproval,
+  ]);
 
   type DialogKind = 'assistant' | 'tool' | 'reasoning' | 'spoken' | 'system' | 'other';
   const fallbackDialog: { text: string; kind: DialogKind } | null = useMemo(() => {

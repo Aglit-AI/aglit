@@ -71,7 +71,20 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
-const QUOTA_ERROR_TOKENS = ['quota', 'used up', 'limit', 'limits', 'exceeded'];
+const QUOTA_ERROR_TOKENS = [
+  'quota exceeded',
+  'resource exhausted',
+  'insufficient quota',
+  'billing',
+  'rate limit',
+  'too many requests',
+  'usage limit',
+  'usage limits',
+  'http 429',
+  'error 429',
+  'status 429',
+  '429',
+];
 const QUOTA_ERROR_PHRASE = "you've used up your limits";
 
 const isQuotaErrorMessage = (value: string): boolean => {
@@ -82,8 +95,8 @@ const isQuotaErrorMessage = (value: string): boolean => {
   if (normalized.includes(QUOTA_ERROR_PHRASE)) {
     return true;
   }
-  if (!normalized.includes('quota') && !normalized.includes('limit')) {
-    return false;
+  if (normalized.includes('quota') || normalized.includes('resource exhausted')) {
+    return true;
   }
   return QUOTA_ERROR_TOKENS.some(token => normalized.includes(token));
 };
@@ -1867,6 +1880,28 @@ export function useChatDialogController({
   const FILLER_DELAY_MS = 3000;
 
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
+  const resolvedApprovalIdsRef = useRef<string[]>([]);
+  const resolvedApprovalIdSetRef = useRef<Set<string>>(new Set());
+  const rememberResolvedApproval = useCallback((id: string) => {
+    if (!id) {
+      return;
+    }
+    if (resolvedApprovalIdSetRef.current.has(id)) {
+      return;
+    }
+    resolvedApprovalIdSetRef.current.add(id);
+    resolvedApprovalIdsRef.current.push(id);
+    if (resolvedApprovalIdsRef.current.length > 50) {
+      const removed = resolvedApprovalIdsRef.current.shift();
+      if (removed) {
+        resolvedApprovalIdSetRef.current.delete(removed);
+      }
+    }
+  }, []);
+  const wasResolvedApproval = useCallback(
+    (id: string) => resolvedApprovalIdSetRef.current.has(id),
+    []
+  );
   // Track local abort state to immediately suppress active UI when stop is pressed
   // This avoids the flash where store hasn't updated yet but local state has
   const [locallyAborted, setLocallyAborted] = useState(false);
@@ -2799,8 +2834,7 @@ export function useChatDialogController({
     const providerEventType =
       typeof metadata?.providerEventType === 'string' ? metadata.providerEventType : null;
     const messageText = latestAssistant.content as string;
-    const isQuotaEvent =
-      providerEventType === 'provider_quota_exceeded' || isQuotaErrorMessage(messageText);
+    const isQuotaEvent = providerEventType === 'provider_quota_exceeded';
     if (!isQuotaEvent) {
       return;
     }
@@ -5637,6 +5671,15 @@ export function useChatDialogController({
             },
           ]);
         }
+        if (wasResolvedApproval(pausedAction.id)) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '⏭️ [ChatDialogController] Ignoring stale paused_action_created (already resolved):',
+              { actionId: pausedAction.id, sessionId: trackedSessionId },
+            ]);
+          }
+          return;
+        }
         // If we receive a paused_action_created event, the session is actively running
         // even if sessionEndedRef was set (perhaps due to a premature session_stop event
         // during approval transitions). Reset the flag and process the event.
@@ -5774,6 +5817,7 @@ export function useChatDialogController({
           approvalTimeoutRef.current = null;
         }
 
+        let resolvedId: string | null = null;
         // Update tool execution approval status based on resolution
         if (event.data && typeof event.data === 'object') {
           const eventData = event.data as SessionPausedAction;
@@ -5785,6 +5829,8 @@ export function useChatDialogController({
 
           const toolExecutionId = resolvedAction.id;
           const resolvedStatus = resolvedAction.status; // 'approved' or 'rejected'
+          resolvedId = toolExecutionId;
+          rememberResolvedApproval(toolExecutionId);
 
           if (ENABLE_SESSION_DEBUG_LOGS) {
             sessionDebugLog(() => [
@@ -5822,13 +5868,28 @@ export function useChatDialogController({
           );
         }
 
-        // Clear after a microtask to ensure the status update renders first
-        queueMicrotask(() => {
-          setPendingToolApproval(null);
-          setApprovingToolId(null);
-        });
-        if (ENABLE_SESSION_DEBUG_LOGS) {
-          sessionDebugLog('✅ [ChatDialogController] Cleared pendingToolApproval state');
+        const currentPendingId = pendingToolApproval?.id ?? null;
+        const shouldClearPending =
+          !currentPendingId || (!!resolvedId && currentPendingId === resolvedId);
+
+        if (shouldClearPending) {
+          // Clear after a microtask to ensure the status update renders first
+          queueMicrotask(() => {
+            setPendingToolApproval(null);
+            setApprovingToolId(null);
+          });
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog('✅ [ChatDialogController] Cleared pendingToolApproval state');
+          }
+        } else if (ENABLE_SESSION_DEBUG_LOGS) {
+          sessionDebugLog(() => [
+            '⏭️ [ChatDialogController] Ignoring paused_action_resolved for non-matching approval:',
+            {
+              resolvedId,
+              currentPendingId,
+              sessionId: trackedSessionId,
+            },
+          ]);
         }
         return;
       }
@@ -5843,13 +5904,39 @@ export function useChatDialogController({
               reason: pauseReason,
               message: (event as any)?.message ?? null,
               greetingText: (event as any)?.greetingText ?? null,
+              examplePhrases: Array.isArray((event as any)?.examplePhrases)
+                ? (event as any)?.examplePhrases.length
+                : null,
               skipIntro: (event as any)?.skipIntro ?? null,
             },
           ]);
         }
         if (pauseReason === 'awaiting_user_message') {
           awaitingUserMessageRef.current[trackedSessionId] = true;
-          updateLocalSessionContext(trackedSessionId, { autoApproveTools: false });
+          const rawGreeting =
+            (event as any)?.greetingText ??
+            (event as any)?.message ??
+            (event as any)?.finalMessage ??
+            null;
+          const trimmedGreeting = typeof rawGreeting === 'string' ? rawGreeting.trim() : null;
+          const greeting =
+            trimmedGreeting && trimmedGreeting !== 'Session is ready and waiting for your message.'
+              ? trimmedGreeting
+              : null;
+          const rawExamples = Array.isArray((event as any)?.examplePhrases)
+            ? (event as any)?.examplePhrases
+            : [];
+          const examplePhrases = rawExamples
+            .map((phrase: unknown) => (typeof phrase === 'string' ? phrase.trim() : ''))
+            .filter((phrase: string) => phrase.length > 0);
+
+          updateLocalSessionContext(trackedSessionId, {
+            autoApproveTools: false,
+            awaitingUserMessage: true,
+            hiddenUntilUserMessage: true,
+            prewarmGreeting: greeting ?? null,
+            prewarmExamplePhrases: examplePhrases.length > 0 ? examplePhrases : undefined,
+          });
           const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
           if (trackedSessionId === activeSessionId) {
             updateAwaitingUserMessageState(trackedSessionId);
@@ -5884,6 +5971,12 @@ export function useChatDialogController({
           ]);
         }
         awaitingUserMessageRef.current[trackedSessionId] = false;
+        updateLocalSessionContext(trackedSessionId, {
+          awaitingUserMessage: false,
+          hiddenUntilUserMessage: false,
+          prewarmGreeting: null,
+          prewarmExamplePhrases: [],
+        });
         const activeSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
         if (trackedSessionId === activeSessionId) {
           updateAwaitingUserMessageState(trackedSessionId);
@@ -7513,6 +7606,9 @@ export function useChatDialogController({
       const event = events[i] as { type?: string; data?: unknown };
       if (event.type === 'paused_action_created' && event.data && typeof event.data === 'object') {
         const rawPausedAction = event.data as SessionPausedAction;
+        if (wasResolvedApproval(rawPausedAction.id)) {
+          continue;
+        }
         if (rawPausedAction.status === 'pending') {
           console.log(
             `🔄 [ChatDialogController] Recovering pending approval from event buffer:`,
@@ -7528,9 +7624,10 @@ export function useChatDialogController({
           break;
         }
       }
-      // Stop scanning if we hit a paused_action_resolved — the approval was already resolved
-      if (event.type === 'paused_action_resolved') {
-        break;
+      if (event.type === 'paused_action_resolved' && event.data && typeof event.data === 'object') {
+        const resolvedAction = event.data as SessionPausedAction;
+        rememberResolvedApproval(resolvedAction.id);
+        continue;
       }
     }
   }, [
@@ -7539,6 +7636,8 @@ export function useChatDialogController({
     sessionId,
     initialSession?.id,
     storeSessionKey,
+    rememberResolvedApproval,
+    wasResolvedApproval,
   ]);
 
   // Cross-window sync: Subscribe to shared conversation store

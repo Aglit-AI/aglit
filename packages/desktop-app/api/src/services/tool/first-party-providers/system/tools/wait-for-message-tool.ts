@@ -28,6 +28,7 @@ import {
 } from '../../../../agent/paused-tool-service';
 import {
   emitEventToSession,
+  pauseSessionById,
   setSessionPendingApproval,
 } from '../../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -35,6 +36,7 @@ import { SessionTodoService } from '../../../../chat/session-todo-service';
 import { SessionManager } from '../../../../core/session-manager';
 
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
+const KEEPALIVE_INTERVAL_MS = 15000;
 
 type RecommendedTool = { id: string; name: string; description: string };
 type FrontmostAppInfo = { label: string; title?: string | null };
@@ -119,6 +121,22 @@ export class WaitForMessageTool extends BaseTool {
     sessionId: string,
     agentId: string
   ): Promise<CallToolResult> {
+    const greetingText =
+      (typeof args.greetingText === 'string' && args.greetingText.trim()) ||
+      (typeof (args as { introPhrase?: unknown }).introPhrase === 'string' &&
+        (args as { introPhrase?: string }).introPhrase?.trim()) ||
+      '';
+    const greetingValue = greetingText.length > 0 ? greetingText : null;
+    const prewarmExamplePhrasesInput = Array.isArray(
+      (args as { examplePhrases?: unknown }).examplePhrases
+    )
+      ? ((args as { examplePhrases?: unknown }).examplePhrases as unknown[])
+      : [];
+    const prewarmExamplePhrases = prewarmExamplePhrasesInput
+      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+      .filter((phrase): phrase is string => phrase.length > 0)
+      .slice(0, 8);
+
     // Mark session as awaiting user message so it can be found by session-init
     if (agentId) {
       try {
@@ -130,6 +148,8 @@ export class WaitForMessageTool extends BaseTool {
         await updateSessionPrewarmState(sessionPath, {
           awaitingUserMessage: true,
           hiddenUntilUserMessage: true,
+          prewarmGreeting: greetingValue,
+          prewarmExamplePhrases: prewarmExamplePhrases.length > 0 ? prewarmExamplePhrases : null,
         });
         console.log(`[WaitForMessage] Marked session ${sessionId} as awaiting user message`);
       } catch (error) {
@@ -138,7 +158,31 @@ export class WaitForMessageTool extends BaseTool {
     }
 
     const pendingService = container.resolve(PendingUserMessageService);
-    const message = await pendingService.waitForMessage(sessionId, WAIT_FOR_MESSAGE_TIMEOUT_MS);
+    emitEventToSession(sessionId, {
+      type: 'session_paused',
+      reason: 'awaiting_user_message',
+      sessionId,
+      agentId: agentId || undefined,
+      ...(greetingValue ? { message: greetingValue } : {}),
+      ...(greetingValue ? { greetingText: greetingValue } : {}),
+      ...(prewarmExamplePhrases.length > 0 ? { examplePhrases: prewarmExamplePhrases } : {}),
+      timestamp: new Date().toISOString(),
+    });
+    pauseSessionById(sessionId, { reason: 'awaiting_user_message', emitEvent: false });
+
+    const keepAliveTimer = setInterval(() => {
+      emitEventToSession(sessionId, {
+        type: 'session_keepalive',
+        timestamp: new Date().toISOString(),
+      });
+    }, KEEPALIVE_INTERVAL_MS);
+
+    let message: string | null = null;
+    try {
+      message = await pendingService.waitForMessage(sessionId, WAIT_FOR_MESSAGE_TIMEOUT_MS);
+    } finally {
+      clearInterval(keepAliveTimer);
+    }
 
     if (!message) {
       return this.createErrorResult('wait_for_message timed out waiting for user input.', {
@@ -146,6 +190,13 @@ export class WaitForMessageTool extends BaseTool {
         timeoutMs: WAIT_FOR_MESSAGE_TIMEOUT_MS,
       });
     }
+
+    const waitResolvedAt = Date.now();
+    const queuedAt = pendingService.takeLastQueuedAt(sessionId);
+    pendingService.markDelivered(sessionId, waitResolvedAt, message.length);
+    const deliveredMeta = pendingService.takeLastDeliveredMeta(sessionId);
+    const displayMessage = deliveredMeta?.displayMessage?.trim() ?? '';
+    const nextUserMessage = displayMessage || message;
     if (agentId) {
       try {
         const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
@@ -156,6 +207,8 @@ export class WaitForMessageTool extends BaseTool {
         await updateSessionPrewarmState(sessionPath, {
           awaitingUserMessage: false,
           hiddenUntilUserMessage: false,
+          prewarmGreeting: null,
+          prewarmExamplePhrases: null,
         });
       } catch (error) {
         console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
@@ -176,11 +229,28 @@ export class WaitForMessageTool extends BaseTool {
     const macroContext = buildWaitForMessageMacroContext();
     const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
 
-    return this.createSuccessResult(
+    emitEventToSession(sessionId, {
+      type: 'follow_up_received',
+      queuedAt: queuedAt ?? undefined,
+      timestamp: new Date().toISOString(),
+    });
+    emitEventToSession(sessionId, {
+      type: 'session_resumed',
+      reason: 'follow_up',
+      sessionId,
+      agentId: agentId || undefined,
+    });
+
+    const responseMessage = ['User message received.', '', '[USER MESSAGE]', nextUserMessage]
+      .filter(line => line !== '')
+      .join('\n');
+
+    const result = this.createSuccessResult(
       {
         action: 'wait_for_message',
         success: true,
-        message,
+        message: nextUserMessage,
+        nextUserMessage,
         recommendedCustomTools,
         frontMostApps: frontMostApps?.label ?? undefined,
         frontMostAppTitle: frontMostApps?.title ?? undefined,
@@ -188,8 +258,12 @@ export class WaitForMessageTool extends BaseTool {
         examplePhrases,
       },
       'system',
-      'User message received.'
+      responseMessage
     );
+    if (result._meta) {
+      result._meta.x_aglit_user_msg = message;
+    }
+    return result;
   }
 
   private async executeWithPausedUI(
@@ -300,7 +374,7 @@ export class WaitForMessageTool extends BaseTool {
     const macroContext = buildWaitForMessageMacroContext();
     const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
 
-    return this.createSuccessResult(
+    const result = this.createSuccessResult(
       {
         action: 'wait_for_message',
         success: true,
@@ -318,6 +392,10 @@ export class WaitForMessageTool extends BaseTool {
       'system',
       chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.'
     );
+    if (result._meta && chosenLabel) {
+      result._meta.x_aglit_user_msg = chosenLabel;
+    }
+    return result;
   }
 
   private async getRecommendedTools(message: string): Promise<RecommendedTool[]> {

@@ -153,7 +153,11 @@ const ensureApprovalQuestion = (value: string): string => {
   if (trimmed.endsWith('?')) {
     return trimmed;
   }
-  return `${trimmed}. May I proceed?`;
+  const cleaned = trimmed.replace(/[.!…]+$/u, '').trim();
+  if (!cleaned) {
+    return 'May I proceed?';
+  }
+  return `${cleaned}. May I proceed?`;
 };
 
 const buildFriendlyToolAction = (
@@ -3082,13 +3086,20 @@ export class AgentManagementService {
             ? args.x_aglit_approval_request.trim() || null
             : null);
         if (!providedApprovalRequest) {
-          verboseLog(
-            '[AgentManagementService] Missing x_aglit_ai_approval_request; using fallback',
-            {
-              toolName,
-              sessionId: requestSessionId,
-            }
-          );
+          const errorResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            error: {
+              code: -32602,
+              message: 'x_aglit_ai_approval_request is required for approval-gated tools',
+              data: {
+                instructions:
+                  'Include a clear approval prompt in `x_aglit_ai_approval_request` for every tool that requires approval (for example: "I need to run a script in the browser to do this. May I proceed?").',
+              },
+            },
+          };
+          res.status(400).json(errorResponse);
+          return;
         }
         const approvalRequest = buildApprovalRequest({
           provided: providedApprovalRequest,

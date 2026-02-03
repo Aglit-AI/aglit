@@ -37,6 +37,8 @@ interface ImageAnalysisArgs {
 }
 
 export class ImageAnalysisTool {
+  private static readonly IMAGE_ANALYSIS_TIMEOUT_MS = 30_000;
+
   get name(): string {
     return 'p1_file_image_analyze';
   }
@@ -496,7 +498,10 @@ export class ImageAnalysisTool {
     });
 
     try {
-      return await this.captureAssistantResponse(handle);
+      return await this.captureAssistantResponse(
+        handle,
+        ImageAnalysisTool.IMAGE_ANALYSIS_TIMEOUT_MS
+      );
     } finally {
       try {
         await handle.cleanup();
@@ -506,10 +511,15 @@ export class ImageAnalysisTool {
     }
   }
 
-  private captureAssistantResponse(handle: ProviderInvocationHandle): Promise<string> {
+  private captureAssistantResponse(
+    handle: ProviderInvocationHandle,
+    timeoutMs: number
+  ): Promise<string> {
     return new Promise((resolve, reject) => {
       let stdoutBuffer = '';
       let fullResponse = '';
+      let settled = false;
+      let timeoutId: NodeJS.Timeout | undefined;
 
       const processChunk = (chunk: string | Buffer) => {
         stdoutBuffer += chunk.toString();
@@ -542,15 +552,30 @@ export class ImageAnalysisTool {
         (handle.stderr as EventEmitter | undefined)?.removeListener('data', handleStderr);
       };
 
+      const finalize = (fn: () => void) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+          timeoutId = undefined;
+        }
+        detachListeners();
+        fn();
+      };
+
       (handle.stdout as EventEmitter | undefined)?.on('data', handleStdout);
       (handle.stderr as EventEmitter | undefined)?.on('data', handleStderr);
 
       handle.onError(error => {
-        detachListeners();
-        reject(error);
+        finalize(() => reject(error));
       });
 
       handle.onExit((code, signal) => {
+        if (settled) {
+          return;
+        }
         if (stdoutBuffer.trim().length > 0) {
           const extracted = this.extractAssistantLine(stdoutBuffer);
           if (extracted) {
@@ -562,24 +587,38 @@ export class ImageAnalysisTool {
           }
           stdoutBuffer = '';
         }
-        detachListeners();
 
         if (code !== 0) {
-          reject(
-            new Error(
-              `Provider exited with code ${code ?? 'unknown'}${signal ? ` (${signal})` : ''}`
+          finalize(() =>
+            reject(
+              new Error(
+                `Provider exited with code ${code ?? 'unknown'}${signal ? ` (${signal})` : ''}`
+              )
             )
           );
           return;
         }
 
         if (!fullResponse) {
-          reject(new Error('Provider finished without returning any assistant response.'));
+          finalize(() =>
+            reject(new Error('Provider finished without returning any assistant response.'))
+          );
           return;
         }
 
-        resolve(fullResponse.trim());
+        finalize(() => resolve(fullResponse.trim()));
       });
+
+      timeoutId = setTimeout(() => {
+        const error = new Error(`Provider response timed out after ${timeoutMs}ms.`);
+        try {
+          handle.kill?.('SIGKILL');
+        } catch (killError) {
+          console.warn('[ImageAnalysisTool] Failed to kill timed-out provider:', killError);
+        }
+        console.warn(`[ImageAnalysisTool] Timeout after ${timeoutMs}ms waiting for provider.`);
+        finalize(() => reject(error));
+      }, timeoutMs);
     });
   }
 

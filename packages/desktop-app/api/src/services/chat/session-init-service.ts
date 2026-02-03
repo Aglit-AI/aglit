@@ -330,9 +330,6 @@ export async function initializeAgentSession(
 
         // Step 2: Filter in-memory for eligible prewarmed sessions
         let bestCandidate: { id: string; updatedAt: number; config: any } | null = null;
-        let fallbackCandidate: { id: string; updatedAt: number; config: any } | null = null;
-
-        const PREWARM_RECENT_FALLBACK_MS = 2 * 60 * 1000;
 
         for (const result of configResults) {
           if (!result) {
@@ -377,11 +374,8 @@ export async function initializeAgentSession(
             : Number.isFinite(createdAt)
               ? createdAt
               : 0;
-          const isRecent = Number.isFinite(timestamp)
-            ? Date.now() - timestamp <= PREWARM_RECENT_FALLBACK_MS
-            : false;
           const hasActiveInvocation = activeSessionIds.has(sessionId);
-          if (!hasActiveInvocation && !hasWaiter && !isRecent) {
+          if (!hasActiveInvocation && !hasWaiter) {
             debugStats.inactiveInvocation += 1;
             await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
               hiddenUntilUserMessage: false,
@@ -393,8 +387,10 @@ export async function initializeAgentSession(
 
           if (!config?.awaitingUserMessage) {
             debugStats.notAwaiting += 1;
-            if (!fallbackCandidate || timestamp > fallbackCandidate.updatedAt) {
-              fallbackCandidate = { id: sessionId, updatedAt: timestamp, config };
+            if (!hasActiveInvocation) {
+              await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
+                hiddenUntilUserMessage: false,
+              });
             }
             continue;
           }
@@ -404,7 +400,7 @@ export async function initializeAgentSession(
           }
         }
 
-        const selectedCandidate = bestCandidate ?? fallbackCandidate;
+        const selectedCandidate = bestCandidate;
         if (selectedCandidate) {
           resolvedId = selectedCandidate.id;
           resolvedConfig = selectedCandidate.config;
@@ -463,6 +459,8 @@ export async function initializeAgentSession(
         agentManagementService,
         storageManager,
         agentId,
+        providerOverride: prewarmedProvider ?? normalizedProvider ?? null,
+        modelOverride: prewarmedModel ?? null,
       }).catch(error => {
         console.warn(`⚠️ [SessionInit] Failed to replenish prewarm pool for ${agentId}:`, error);
       });
@@ -544,6 +542,8 @@ export async function initializeAgentSession(
         agentManagementService,
         storageManager,
         agentId,
+        providerOverride: normalizedProvider ?? null,
+        modelOverride: normalizedModel ?? null,
       }).catch(error => {
         console.warn(`⚠️ [SessionInit] Failed to seed prewarm pool for ${agentId}:`, error);
       });

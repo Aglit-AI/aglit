@@ -1757,7 +1757,7 @@ export class GeminiAdapter implements ProviderAdapter {
         };
       } else {
         assistantResponse =
-          '⚠️ Gemini exited without returning a response. It may have reached usage limits. ' +
+          '⚠️ Gemini exited without returning a response. ' +
           'Try switching models or retrying in a moment.';
         providerEvent = {
           type: 'provider_error',

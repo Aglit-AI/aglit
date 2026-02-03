@@ -1197,7 +1197,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       onClick={async () => {
                         const allowed = await requireSettingsAuth('Update vision model settings');
                         if (allowed) {
-                          await openSetupStepper('vision');
+                          await openSetupStepper('vision-provider');
                         }
                       }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"

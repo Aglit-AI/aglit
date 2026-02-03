@@ -49,16 +49,18 @@ import {
   clearFinalizedFlag,
   emitEventToSession,
   killProcessBySessionId,
+  markSessionAsClarificationRequested,
   pauseSessionById,
   sendDesktopSessionCompletedNotification,
   setSessionAutoApproveTools,
+  setSessionHiddenUntilUserMessage,
   setSessionPendingApproval,
   setSessionTitle,
   wasSessionFinalized,
 } from '../../../chat/chat-orchestrator-service';
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
-import { SessionTodoService } from '../../../chat/session-todo-service';
+import { SessionTodoService, type TodoListSummary } from '../../../chat/session-todo-service';
 import {
   DesktopService,
   stopRecordingForSessionFromRegistry,
@@ -1276,6 +1278,20 @@ export class SystemToolsProvider {
       console.log(`⏱️ [SystemTools] Open apps timed out after ${timeoutMs}ms for ${agentId}`);
     }
     return apps;
+  }
+
+  private extractUserInputTodos(summary?: TodoListSummary | null): string[] {
+    if (!summary?.unresolvedItems?.length) {
+      return [];
+    }
+    const USER_INPUT_TODO_PATTERN =
+      /(clarify|confirm|provide|share|upload|describe|specify|choose|select|tell me|need .*info|reference|details?|format|scale|constraints?|requirements?|preferences?|pose|style|size)/i;
+    return summary.unresolvedItems
+      .filter(
+        item => typeof item.content === 'string' && USER_INPUT_TODO_PATTERN.test(item.content)
+      )
+      .map(item => item.content.trim())
+      .filter(Boolean);
   }
 
   private async finalizeTask(
@@ -3659,6 +3675,31 @@ export class SystemToolsProvider {
       };
     }
 
+    if (context?.agentId && context?.sessionId) {
+      try {
+        const todoSummary = await this.sessionTodoService.getSummary(
+          context.agentId,
+          context.sessionId
+        );
+        if (todoSummary.unresolvedItems.length > 0) {
+          const userInputTodos = this.extractUserInputTodos(todoSummary);
+          if (userInputTodos.length === 0) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: 'request_clarification is only allowed when user input is required. Complete or cancel remaining todos before asking for clarification.',
+                },
+              ],
+              isError: true,
+            };
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ [SystemTools] Failed to validate clarification against todos:', error);
+      }
+    }
+
     const cutoffSignal = detectCutoff
       ? this.detectRecentSpeechCutoff()
       : { suspected: false, entries: [] };
@@ -3677,11 +3718,16 @@ export class SystemToolsProvider {
           'sessions',
           context.sessionId
         );
-        await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
+        await updateSessionPrewarmState(sessionPath, {
+          awaitingUserMessage: true,
+          hiddenUntilUserMessage: true,
+        });
       }
     } catch (error) {
       console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
     }
+
+    setSessionHiddenUntilUserMessage(sessionId, true);
 
     emitEventToSession(sessionId, {
       type: 'session_paused',
@@ -3689,6 +3735,8 @@ export class SystemToolsProvider {
       message: details || summary,
       timestamp: new Date().toISOString(),
     });
+
+    markSessionAsClarificationRequested(sessionId);
 
     const keepAliveTimer = setInterval(() => {
       emitEventToSession(sessionId, {
@@ -3733,6 +3781,8 @@ export class SystemToolsProvider {
     } catch (error) {
       console.warn('⚠️ [SystemTools] Failed to clear awaiting user state:', error);
     }
+
+    setSessionHiddenUntilUserMessage(sessionId, false);
 
     emitEventToSession(sessionId, {
       type: 'follow_up_received',

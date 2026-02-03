@@ -1171,6 +1171,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         executionMode: 'unrestricted' as const,
         enableNetworking: options.enableNetworking ?? true,
         environmentVariables: sanitizedEnv,
+        timeoutMs: 15000,
       };
 
       const result = await TerminalService.executeCommand(command, executionOptions);

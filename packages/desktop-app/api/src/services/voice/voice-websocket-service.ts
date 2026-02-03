@@ -4629,6 +4629,7 @@ class VoiceWebSocketService {
       const parsed = JSON.parse(rawConfig) as {
         awaitingUserMessage?: boolean;
         hiddenUntilUserMessage?: boolean;
+        prewarmGreeting?: string | null;
       };
 
       if (parsed.awaitingUserMessage === true) {
@@ -4639,7 +4640,10 @@ class VoiceWebSocketService {
 
         // Extract the prewarmed greeting from the conversation log
         // The prewarm invocation called respond_to_user which stored the greeting
-        let prewarmGreeting: string | null = null;
+        let prewarmGreeting: string | null =
+          typeof parsed.prewarmGreeting === 'string' && parsed.prewarmGreeting.trim().length > 0
+            ? parsed.prewarmGreeting.trim()
+            : null;
         try {
           const conversationPath = path.join(sessionPath, 'conversation.jsonl');
           if (fs.existsSync(conversationPath)) {
@@ -4676,9 +4680,12 @@ class VoiceWebSocketService {
         this.sendJson(session.ws, {
           type: 'session_paused',
           reason: 'awaiting_user_message',
-          message: 'Session is ready and waiting for your message.',
-          skipIntro: true,
+          sessionId,
+          agentId,
+          // Only skip the client intro if we already have a prewarm greeting to show.
+          skipIntro: Boolean(prewarmGreeting),
           ...(greetingText ? { greetingText } : {}),
+          ...(greetingText ? { message: greetingText } : {}),
           timestamp: Date.now(),
         });
 
@@ -5203,8 +5210,17 @@ class VoiceWebSocketService {
     if (activeSessionId) {
       return activeSessionId;
     }
+    // Only allow approval gating when a real voice session is active.
+    // When all windows are closed (wake-word listener only), we must not
+    // hijack wake-word summons with stale approvals.
+    if (!session.config.serverLoop) {
+      return null;
+    }
     const fallbackSessionId = session.config.sessionId?.trim();
-    return fallbackSessionId || null;
+    if (!fallbackSessionId || fallbackSessionId === 'wake-word-summon-listener') {
+      return null;
+    }
+    return fallbackSessionId;
   }
 
   private ensureTtsRouting(session: VoiceSession, chatSessionId: string): void {

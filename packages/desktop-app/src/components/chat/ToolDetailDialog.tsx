@@ -177,6 +177,20 @@ function ToolDetailDialogComponent({
     typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
       ? approvalRequest.trim()
       : null;
+  const approvalRequestFallback = useMemo(() => {
+    if (approvalRequestText) return approvalRequestText;
+    if (!pendingApproval) return null;
+    const direct = pendingApproval.approvalRequest;
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      return direct.trim();
+    }
+    const args = pendingApproval.tool?.arguments as Record<string, any> | undefined;
+    const fromArgs = args?.x_aglit_ai_approval_request;
+    if (typeof fromArgs === 'string' && fromArgs.trim().length > 0) {
+      return fromArgs.trim();
+    }
+    return null;
+  }, [approvalRequestText, pendingApproval]);
   const headerText = toolDisplayName;
   const approvalButtonBase =
     'inline-flex flex-1 basis-0 min-w-0 items-center justify-center rounded-lg px-4 py-2.5 text-sm font-medium transition-colors disabled:opacity-60';
@@ -451,7 +465,7 @@ function ToolDetailDialogComponent({
   );
 
   const summaryText = isApprovalMode
-    ? (approvalRequestText ?? `The agent wants to run ${toolDisplayName}. Allow access?`)
+    ? (approvalRequestFallback ?? `The agent wants to run ${toolDisplayName}. Allow access?`)
     : !hasResult
       ? 'Tool execution is in progress. Expand details to review the request.'
       : execution?.isError

@@ -144,6 +144,8 @@ export interface ActiveSessionSnapshot {
   hasErrors?: boolean;
   /** Prewarm invocation awaiting its first user message */
   prewarm?: boolean;
+  /** Whether the session is paused awaiting user input */
+  pausedByUser?: boolean;
 }
 
 type AttachmentIdentity = Partial<
@@ -229,6 +231,10 @@ export interface SessionContext {
   hiddenUntilUserMessage?: boolean;
   /** Prewarm flag indicating the session is waiting for its first user message. */
   awaitingUserMessage?: boolean;
+  /** Optional greeting to show while awaiting the first user message. */
+  prewarmGreeting?: string | null;
+  /** Suggested example phrases to show while awaiting the first user message. */
+  prewarmExamplePhrases?: string[];
 }
 
 /**

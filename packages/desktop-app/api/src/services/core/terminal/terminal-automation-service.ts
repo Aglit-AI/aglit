@@ -103,6 +103,8 @@ export interface TerminalSecurityOptions {
   networkAccess?: 'proxy' | 'host' | 'none';
   privacyMode?: 'standard' | 'private';
   shell?: string;
+  /** Max execution time in ms for executeCommand/executeBasic */
+  timeoutMs?: number;
 }
 
 /**
@@ -230,6 +232,14 @@ export class TerminalService {
   private nodePtyPrewarmStarted = false;
   private osaTerminalProvider: DesktopAutomationTerminalProvider | null = null;
   private osaProviderInitialized = false;
+  private static readonly DEFAULT_EXEC_TIMEOUT_MS = 60000;
+
+  private resolveTimeoutMs(value?: number): number {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      return TerminalService.DEFAULT_EXEC_TIMEOUT_MS;
+    }
+    return Math.floor(value);
+  }
 
   private getSessionStorageBase(
     agentId: string | undefined,
@@ -1432,8 +1442,7 @@ export class TerminalService {
     command: string,
     options: TerminalSecurityOptions = {}
   ): Promise<TerminalExecutionResult> {
-    // 60-second timeout for custom tools that may do browser automation with async operations
-    const timeoutMs = 60000;
+    const timeoutMs = this.resolveTimeoutMs(options.timeoutMs);
 
     const resolvedWorkingDirectory = options.workingDirectory
       ? this.normalizePath(options.workingDirectory)
@@ -1518,7 +1527,10 @@ export class TerminalService {
           environmentVariables: pseudoSession.environmentVariables,
         };
 
-        return await this.executeBasic(command, basicExecutionOptions);
+        return await this.executeBasic(command, {
+          ...basicExecutionOptions,
+          timeoutMs,
+        });
       }
 
       return await this.executeSandboxedCommand(command, pseudoSession, options, timeoutMs);
@@ -1541,8 +1553,7 @@ export class TerminalService {
     options: TerminalSecurityOptions
   ): Promise<TerminalExecutionResult> {
     const { workingDirectory } = options;
-    // 60-second timeout for custom tools that may do browser automation with async operations
-    const timeoutMs = 60000;
+    const timeoutMs = this.resolveTimeoutMs(options.timeoutMs);
 
     console.log(`⚠️ [TerminalService] Executing basic command (no sandboxing): ${command}`);
     console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);

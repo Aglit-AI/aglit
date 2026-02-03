@@ -679,7 +679,7 @@ export function buildSystemPromptWithAssets(
         ? 'AUTOPILOT: Off. Use p1_system wait_for_message with action choices for approvals and choices.'
         : null;
   const sessionCompletionGuidance =
-    'When done, call p1_system respond_to_user and ensure todos are complete.';
+    'END OF TURN: The final tool call MUST be p1_system respond_to_user or p1_system request_clarification. Do not end a run without one of them. When done, call respond_to_user and ensure todos are complete.';
   const todoPlanningGuidance =
     'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing.';
 

@@ -45,6 +45,8 @@ import { writeSessionConfigFile } from '../chat/session-config-utils';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
+  recordSessionActivity,
+  clearClarificationFlag,
   clearFinalizedFlag,
   emitEventToSession,
   getActiveProviderInvocations,
@@ -893,7 +895,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         // The prewarm invocation runs under a minimal system prompt that lacks the
         // full agent instructions (speak-first, planning, etc.). Prefix the user's
         // message with context so the LLM knows to acknowledge and plan before acting.
-        const prefixedQuery = `[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" to briefly acknowledge this request (e.g. "Sure, I'll help with that."). If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n[USER MESSAGE] ${userQuery}`;
+        const prefixedQuery =
+          `[INSTRUCTIONS]\n` +
+          `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), your FIRST tool call MUST be p1_desktop action:"view". ` +
+          `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
+          `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
+          `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
+          `4) The FINAL tool call MUST be p1_system respond_to_user or p1_system request_clarification. Never end without one of them.\n\n` +
+          `[USER MESSAGE] ${userQuery}`;
         const sessionPath = storageManager.getFullFilePath(
           ['agents', agentId, 'sessions', targetSessionId],
           { ensureParent: false }
@@ -915,25 +924,39 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           awaitingOnDisk = false;
         }
 
-        // Only deliver to a prewarm waiter if the provider invocation is still active.
+        // Only deliver to a prewarm waiter if the provider invocation is still running
+        // OR paused awaiting a user message. Paused prewarm sessions are marked
+        // status="stopped" with pausedByUser=true, so treat them as eligible.
         const activeInvocation = getActiveProviderInvocations(true).find(
-          entry => entry.sessionId === targetSessionId && entry.status === 'active'
+          entry =>
+            entry.sessionId === targetSessionId &&
+            (entry.status === 'active' || entry.pausedByUser === true)
         );
         if (!activeInvocation) {
-          if (awaitingOnDisk) {
-            console.warn(
-              `WARN [Prewarm] No active invocation for ${targetSessionId}; clearing stale prewarm state`
-            );
-            pendingUserMessageService.cancelWaiters(targetSessionId);
-            await updateSessionPrewarmState(sessionPath, {
-              hiddenUntilUserMessage: false,
-              awaitingUserMessage: false,
-              context: null,
-            });
-            setSessionHiddenUntilUserMessage(targetSessionId, false);
-            clearFinalizedFlag(targetSessionId);
+          if (!awaitingOnDisk) {
+            return false;
           }
-          return false;
+          // Prewarm invocation might still be starting or paused; queue the message so the
+          // waiter can consume it once it is ready. Do NOT clear state as stale here.
+          const delivered = pendingUserMessageService.tryDeliverToWaiter(
+            targetSessionId,
+            prefixedQuery,
+            { displayMessage: userQuery }
+          );
+          if (!delivered) {
+            pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
+              displayMessage: userQuery,
+            });
+          }
+          await updateSessionPrewarmState(sessionPath, {
+            hiddenUntilUserMessage: false,
+            awaitingUserMessage: false,
+            context: null,
+          });
+          setSessionHiddenUntilUserMessage(targetSessionId, false);
+          clearFinalizedFlag(targetSessionId);
+          clearClarificationFlag(targetSessionId);
+          return true;
         }
 
         const delivered = pendingUserMessageService.tryDeliverToWaiter(
@@ -949,11 +972,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           });
           setSessionHiddenUntilUserMessage(targetSessionId, false);
           clearFinalizedFlag(targetSessionId);
+          clearClarificationFlag(targetSessionId);
           return true;
         }
 
         // If the prewarm invocation is still active but the waiter isn't registered yet,
-        // queue the message so finalize can consume it when it reaches wait_for_message.
+        // queue the message so it can be consumed once wait_for_message is reached.
         if (awaitingOnDisk) {
           pendingUserMessageService.queue(targetSessionId, prefixedQuery, {
             displayMessage: userQuery,
@@ -965,6 +989,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           });
           setSessionHiddenUntilUserMessage(targetSessionId, false);
           clearFinalizedFlag(targetSessionId);
+          clearClarificationFlag(targetSessionId);
           return true;
         }
         // No active waiter - clear any stale disk state for observability.
@@ -1167,7 +1192,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 `✅ [ProviderInvocationRouter] Resumed paused prewarm session ${sessionId} before reconnect`
               );
             }
-            if (await handleReconnection({ req, res, sessionId, agentId, allowFallback: true })) {
+            if (
+              await handleReconnection({
+                req,
+                res,
+                sessionId,
+                agentId,
+                allowFallback: true,
+                includeHidden: true,
+              })
+            ) {
               return;
             }
           }
@@ -1310,6 +1344,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           }
         } catch (writeError) {
           console.warn('⚠️ [ProviderInvocationRouter] Failed to write SSE event:', writeError);
+        }
+
+        if (actualSessionId) {
+          recordSessionActivity(actualSessionId);
         }
 
         // Broadcast to any additional subscribers
@@ -1732,19 +1770,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const endBuildSystemPrompt = timeStart('buildSystemPromptWithAssets');
       if (prewarm === true) {
-        // PREWARM: Use minimal system prompt for fast greeting
+        // PREWARM: Use minimal system prompt to idle until a real user message arrives.
         const userName = userInfo?.firstName || 'there';
         systemPromptForSession = `You are ${agentConfig?.name || 'Lucas'}, an AI assistant.
-Your task is simple: in the FIRST TURN ONLY, immediately call p1_system with action: "respond_to_user".
-Set finalMessage to the greeting provided in the prompt (this will be spoken automatically by the client).
-Use \${knowledge:firstName || '${userName}'} for the user's name in the greeting.
-Include any provided followUpSuggestions in the respond_to_user call.
-Do not do any other work before that respond_to_user call. Do not call other tools before it.
-For any follow-up user message after the initial respond_to_user, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
-After the respond_to_user tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the new user message and continue normally using the available tools.
-If the tool output includes openApps or recommendedCustomTools, treat them as the latest context and use them to tailor your response and suggestions (prefer them over any earlier context).
-Example respond_to_user call:
-{"action":"respond_to_user","finalMessage":"<greeting>","followUpSuggestions":["..."]}`;
+Your task is simple: immediately call p1_system with action: "wait_for_message". Do not respond, greet, or call any other tools before that.
+When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
+For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
+Do NOT call respond_to_user unless you have completed the user's request.`;
         verboseLog('🚀 [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig
@@ -1897,6 +1929,7 @@ Example respond_to_user call:
       // IMPORTANT: Don't clear if this is a recovery session, as that would reset the restart counter
       if (hasConversationHistory && !isRecoverySession) {
         clearFinalizedFlag(actualSessionId);
+        clearClarificationFlag(actualSessionId);
         verboseLog(
           `🔄 [ProviderInvocationRouter] Cleared finalized flag for follow-up on session ${actualSessionId}`
         );
@@ -3020,4 +3053,3 @@ Example respond_to_user call:
     processQueuedMessages: maybeProcessQueuedMessages,
   };
 };
-

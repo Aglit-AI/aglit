@@ -708,8 +708,11 @@ class CodexInvocationRuntime {
       }
 
       // Emit this as an assistant message so the user sees it in the chat
+      const quotaMetadata = isUsageLimitError
+        ? { providerEventType: 'provider_quota_exceeded', provider: 'codex' }
+        : { providerEventType: 'provider_error', provider: 'codex' };
       this.hasEmittedAssistantMessage = true;
-      logAssistantMessage(userMessage);
+      logAssistantMessage(userMessage, { metadata: quotaMetadata });
       this.appendStreamingOutput(userMessage + '\n');
       safeWrite({
         type: 'message_added',
@@ -717,8 +720,18 @@ class CodexInvocationRuntime {
           role: 'assistant',
           content: userMessage,
           timestamp: new Date(),
+          metadata: quotaMetadata,
         },
       });
+      if (isUsageLimitError) {
+        safeWrite({
+          type: 'provider_quota_exceeded',
+          provider: 'codex',
+          message: userMessage,
+          details: { error: errorMessage },
+          sessionId,
+        });
+      }
 
       return { handled: true };
     }

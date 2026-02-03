@@ -1331,7 +1331,21 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     [user?.firstName, user?.lastName, user?.email]
   );
 
+  const isAwaitingUserMessage =
+    session.sessionContext?.awaitingUserMessage === true ||
+    session.sessionContext?.hiddenUntilUserMessage === true;
+  const prewarmExamplePhrases = useMemo(() => {
+    const raw = session.sessionContext?.prewarmExamplePhrases;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+      .filter((phrase): phrase is string => phrase.length > 0);
+  }, [session.sessionContext?.prewarmExamplePhrases]);
+
   const examplePhrases = useMemo(() => {
+    if (isAwaitingUserMessage && prewarmExamplePhrases.length > 0) {
+      return prewarmExamplePhrases;
+    }
     // Use filtered example phrases if provided (already filtered by ChatDialog controller)
     if (filteredExamplePhrases && filteredExamplePhrases.length > 0) {
       return filteredExamplePhrases;
@@ -1341,7 +1355,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return (agent.examplePhrases as Array<string | { phrase: string }>)
       .map(ep => (typeof ep === 'string' ? ep : ep.phrase))
       .filter((p): p is string => typeof p === 'string' && p.trim().length > 0);
-  }, [filteredExamplePhrases, agent?.examplePhrases]);
+  }, [filteredExamplePhrases, agent?.examplePhrases, isAwaitingUserMessage, prewarmExamplePhrases]);
 
   // ============================================================================
   // Store reads - session streaming state
@@ -1510,9 +1524,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     [examplePhrases]
   );
 
-  const isAwaitingUserMessage =
-    session.sessionContext?.awaitingUserMessage === true ||
-    session.sessionContext?.hiddenUntilUserMessage === true;
+  const prewarmGreeting =
+    typeof session.sessionContext?.prewarmGreeting === 'string'
+      ? session.sessionContext.prewarmGreeting.trim()
+      : '';
   const hasUserMessage = useMemo(
     () => items.some(item => item.type === 'message' && item.data?.role === 'user'),
     [items]
@@ -2103,6 +2118,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return (
       <div className="flex w-full h-full flex-col items-start justify-start px-4 py-4 text-left text-slate-300 sm:px-6 sm:py-4 overflow-y-auto">
         <div className="flex flex-col items-start gap-2 sm:gap-4 my-auto w-full">
+          {prewarmGreeting && !hidePrewarmGreeting ? (
+            <div className="w-full max-w-2xl mx-auto px-2 sm:px-0">
+              <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+                {prewarmGreeting}
+              </div>
+            </div>
+          ) : null}
           {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
             <div
               ref={exampleCarouselContainerRef}

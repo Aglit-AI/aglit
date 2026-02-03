@@ -1023,7 +1023,7 @@ function ProviderStep({
           description: 'Requires a subscription.',
           image: getAssetPath('chat-gpt.png'),
           costTier: 'paid' as const,
-          supportsVision: false,
+          supportsVision: true,
         },
         {
           id: 'qwen' as Provider,

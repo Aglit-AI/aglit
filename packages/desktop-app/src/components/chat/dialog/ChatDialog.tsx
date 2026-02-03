@@ -1533,7 +1533,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
         // Handle prewarmed session waiting for user message
         if (pausedEvent.reason === 'awaiting_user_message') {
-          const greetingText = (pausedEvent as { greetingText?: string }).greetingText;
+          const greetingText =
+            (pausedEvent as { greetingText?: string }).greetingText ??
+            (typeof pausedEvent.message === 'string' ? pausedEvent.message : undefined);
           if (activeVoiceSessionId) {
             const last = lastPrewarmHandledRef.current[activeVoiceSessionId];
             const samePayload =
@@ -1556,7 +1558,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             'greeting:',
             greetingText?.slice(0, 60)
           );
-          const activeSessionId = sessionIdForStreams ?? null;
+          const activeSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
           if (activeSessionId) {
             const existingContext = useSessionConversationStore
               .getState()

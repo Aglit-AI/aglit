@@ -48,6 +48,14 @@ p1_system:
           session_id:
             type: string
             description: "Optional session ID to wait on (defaults to current session)."
+          greetingText:
+            type: string
+            description: "Optional greeting text to show while waiting (e.g., an intro phrase)."
+          examplePhrases:
+            type: array
+            items:
+              type: string
+            description: "Optional example phrases to suggest while waiting."
           summary:
             type: string
             description: "Optional: Short description shown in paused UI when actions provided."

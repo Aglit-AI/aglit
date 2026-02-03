@@ -54,8 +54,15 @@ export function useSessionConfigSummary({
         typeof sessionProviderSettings?.visionProvider === 'string'
           ? normalizeProviderInput(sessionProviderSettings.visionProvider)
           : null;
+      if (!normalizedVisionProvider && normalizedProvider) {
+        normalizedVisionProvider = normalizedProvider;
+      }
       visionProviderValue = providerDisplayLabel(normalizedVisionProvider ?? null) || 'Unknown';
-      visionModelValue = sessionProviderSettings?.visionModel ?? 'Not recorded';
+      visionModelValue =
+        sessionProviderSettings?.visionModel ??
+        (normalizedVisionProvider
+          ? (getDefaultVisionModelForProvider(normalizedVisionProvider) ?? 'Not recorded')
+          : 'Not recorded');
     } else {
       const agentChatProvider = agent?.providerSettings?.chatProvider;
       const effectiveAgentProvider =

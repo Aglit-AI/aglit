@@ -165,8 +165,11 @@ interface ChatOrchestratorHMRState {
   lastToolEventSignature: Map<string, string>;
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
+  clarificationSessions: Set<string>;
   sessionRestartAttempts: Map<string, number>;
   pauseTimeouts: Map<string, NodeJS.Timeout>;
+  activeToolCounts: Map<string, number>;
+  finalizationGuardTriggered: Map<string, number>;
 }
 
 const HMR_STATE_KEY = '__aglit_chat_orchestrator_hmr_state__';
@@ -179,8 +182,11 @@ if (!globalAny[HMR_STATE_KEY]) {
     lastToolEventSignature: new Map<string, string>(),
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
+    clarificationSessions: new Set<string>(),
     sessionRestartAttempts: new Map<string, number>(),
     pauseTimeouts: new Map<string, NodeJS.Timeout>(),
+    activeToolCounts: new Map<string, number>(),
+    finalizationGuardTriggered: new Map<string, number>(),
   };
 }
 
@@ -195,11 +201,14 @@ const userCancelledSessions = hmrState.userCancelledSessions;
 // Track sessions that were properly finalized (called p1_system respond_to_user)
 // If a session exits without finalizing, we should restart it
 const finalizedSessions = hmrState.finalizedSessions;
+const clarificationSessions = hmrState.clarificationSessions;
 
 // Track how many times we've restarted a session to steer it to finalize
 // Max 3 attempts before giving up
 const sessionRestartAttempts = hmrState.sessionRestartAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
+const activeToolCounts = hmrState.activeToolCounts;
+const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
 const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
 const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
@@ -208,6 +217,7 @@ const MAX_CANCELLED_SESSIONS = 1000;
 
 // Maximum entries to keep in finalizedSessions to prevent memory leaks
 const MAX_FINALIZED_SESSIONS = 1000;
+const MAX_CLARIFICATION_SESSIONS = 1000;
 
 const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
 
@@ -218,8 +228,79 @@ const emitMissThrottle = new Map<string, number>();
 const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
 const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 
+// Finalization guard: if a session goes idle without respond_to_user/request_clarification,
+// terminate the invocation so the finalization restart logic can recover it.
+const FINALIZATION_GUARD_IDLE_MS = 60 * 1000; // 60 seconds
+const FINALIZATION_GUARD_SWEEP_INTERVAL_MS = 2 * 1000; // every 2 seconds
+const FINALIZATION_GUARD_COOLDOWN_MS = 15 * 1000; // avoid repeated kills
+
 const SWEEP_TIMER_KEY = '__aglit_idle_session_sweep_timer__';
+const FINALIZATION_GUARD_TIMER_KEY = '__aglit_finalization_guard_timer__';
 const sweepGlobal = globalThis as unknown as { [SWEEP_TIMER_KEY]?: NodeJS.Timeout };
+const guardGlobal = globalThis as unknown as { [FINALIZATION_GUARD_TIMER_KEY]?: NodeJS.Timeout };
+
+const bumpSessionActivity = (sessionId: string, timestamp = Date.now()): void => {
+  if (!sessionId) {
+    return;
+  }
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId === sessionId) {
+      entry.lastActivity = timestamp;
+    }
+  }
+};
+
+const updateActiveToolCount = (sessionId: string, delta: number): void => {
+  if (!sessionId || !Number.isFinite(delta)) {
+    return;
+  }
+  const current = activeToolCounts.get(sessionId) ?? 0;
+  const next = Math.max(0, current + delta);
+  if (next === 0) {
+    activeToolCounts.delete(sessionId);
+  } else {
+    activeToolCounts.set(sessionId, next);
+  }
+};
+
+const terminateInvocationForFinalization = (streamId: string, reason: string): boolean => {
+  const entry = activeProviderInvocations.get(streamId);
+  if (!entry) {
+    return false;
+  }
+  const sessionId = entry.sessionId;
+  const agentId = entry.agentId;
+  console.warn(
+    `⚠️ [FinalizationGuard] Terminating invocation streamId=${streamId} sessionId=${sessionId ?? '?'} agent=${agentId ?? '?'} reason=${reason}`
+  );
+  try {
+    if (typeof entry.terminate === 'function') {
+      entry.terminate('SIGTERM');
+    }
+  } catch (error) {
+    console.warn(
+      `⚠️ [FinalizationGuard] Failed to terminate invocation for ${sessionId ?? streamId}:`,
+      error
+    );
+  }
+  const pid = entry.pid;
+  if (pid && pid > 0) {
+    const target = process.platform !== 'win32' ? -pid : pid;
+    try {
+      process.kill(target, 'SIGTERM');
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
+      try {
+        process.kill(target, 'SIGKILL');
+      } catch {
+        // ignore
+      }
+    }, 2000);
+  }
+  return true;
+};
 
 function sweepIdleSessions(): void {
   const now = Date.now();
@@ -258,6 +339,47 @@ if (sweepGlobal[SWEEP_TIMER_KEY]) {
   clearInterval(sweepGlobal[SWEEP_TIMER_KEY]);
 }
 sweepGlobal[SWEEP_TIMER_KEY] = setInterval(sweepIdleSessions, IDLE_SESSION_SWEEP_INTERVAL_MS);
+
+const sweepFinalizationGuard = (): void => {
+  const now = Date.now();
+  for (const [streamId, entry] of activeProviderInvocations.entries()) {
+    if (entry.status && entry.status !== 'active') {
+      continue;
+    }
+    if (entry.pausedByUser || entry.hasPendingApproval || entry.hiddenUntilUserMessage) {
+      continue;
+    }
+    const sessionId = entry.sessionId;
+    if (!sessionId) {
+      continue;
+    }
+    if (wasSessionFinalized(sessionId) || wasSessionClarificationRequested(sessionId)) {
+      continue;
+    }
+    const activeTools = activeToolCounts.get(sessionId) ?? 0;
+    if (activeTools > 0) {
+      continue;
+    }
+    const lastActive = entry.lastActivity ?? entry.startTime;
+    if (now - lastActive < FINALIZATION_GUARD_IDLE_MS) {
+      continue;
+    }
+    const lastTriggered = finalizationGuardTriggered.get(sessionId) ?? 0;
+    if (now - lastTriggered < FINALIZATION_GUARD_COOLDOWN_MS) {
+      continue;
+    }
+    finalizationGuardTriggered.set(sessionId, now);
+    terminateInvocationForFinalization(streamId, 'idle-without-finalization');
+  }
+};
+
+if (guardGlobal[FINALIZATION_GUARD_TIMER_KEY]) {
+  clearInterval(guardGlobal[FINALIZATION_GUARD_TIMER_KEY]);
+}
+guardGlobal[FINALIZATION_GUARD_TIMER_KEY] = setInterval(
+  sweepFinalizationGuard,
+  FINALIZATION_GUARD_SWEEP_INTERVAL_MS
+);
 
 // Callback for when active sessions change
 export type ActiveSessionsChangeReason = 'session-start' | 'session-end' | 'session-refresh';
@@ -1271,10 +1393,15 @@ export function getActiveProviderInvocations(includeHidden = false): ActiveSessi
       provider: entry.provider,
       prewarm: entry.prewarm,
       hasPendingApproval: entry.hasPendingApproval ?? false,
+      pausedByUser: entry.pausedByUser ?? false,
     });
   }
 
   return result;
+}
+
+export function recordSessionActivity(sessionId: string, timestamp = Date.now()): void {
+  bumpSessionActivity(sessionId, timestamp);
 }
 
 /**
@@ -1777,6 +1904,17 @@ export function emitEventToSession(
     markSessionFinalized(sessionId);
   }
 
+  const eventType = typeof event.type === 'string' ? event.type : '';
+  if (eventType === 'tool_start' || eventType === 'tool_started') {
+    updateActiveToolCount(sessionId, 1);
+  } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
+    updateActiveToolCount(sessionId, -1);
+  } else if (eventType === 'session_stop') {
+    activeToolCounts.delete(sessionId);
+  }
+
+  bumpSessionActivity(sessionId);
+
   // Try direct lookup by sessionId as key first
   const directEntry = activeProviderInvocations.get(sessionId);
   if (directEntry) {
@@ -1916,6 +2054,8 @@ export function markSessionAsFinalized(sessionId: string): void {
   finalizedSessions.add(sessionId);
   // Clean up restart attempts since finalization was successful
   sessionRestartAttempts.delete(sessionId);
+  finalizationGuardTriggered.delete(sessionId);
+  activeToolCounts.delete(sessionId);
 }
 
 /**
@@ -1931,6 +2071,42 @@ export function wasSessionFinalized(sessionId: string): boolean {
 export function clearFinalizedFlag(sessionId: string): void {
   finalizedSessions.delete(sessionId);
   sessionRestartAttempts.delete(sessionId);
+  finalizationGuardTriggered.delete(sessionId);
+}
+
+/**
+ * Mark a session as having requested clarification (p1_system request_clarification).
+ * This counts as a valid handoff to the user.
+ */
+export function markSessionAsClarificationRequested(sessionId: string): void {
+  if (!sessionId) {
+    return;
+  }
+  if (clarificationSessions.size >= MAX_CLARIFICATION_SESSIONS) {
+    const iterator = clarificationSessions.values();
+    for (let i = 0; i < 100; i += 1) {
+      const next = iterator.next();
+      if (next.done) break;
+      clarificationSessions.delete(next.value);
+    }
+  }
+  clarificationSessions.add(sessionId);
+  finalizationGuardTriggered.delete(sessionId);
+  activeToolCounts.delete(sessionId);
+}
+
+/**
+ * Check if a session requested clarification.
+ */
+export function wasSessionClarificationRequested(sessionId: string): boolean {
+  return clarificationSessions.has(sessionId);
+}
+
+/**
+ * Clear clarification tracking for a session.
+ */
+export function clearClarificationFlag(sessionId: string): void {
+  clarificationSessions.delete(sessionId);
 }
 
 export function sendDesktopSessionCompletedNotification(
@@ -3092,14 +3268,16 @@ export class ChatOrchestratorService {
       );
 
       const isFinalized = wasSessionFinalized(sessionId);
+      const clarificationRequested = wasSessionClarificationRequested(sessionId);
       const finalizedWithoutTodos = isFinalized && !hasUnresolvedTodos;
+      const hasSafeHandoff = finalizedWithoutTodos || clarificationRequested;
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
       // (missing respond_to_user OR unresolved todos).
       // If so, restart to steer the agent to respond properly (max 3 attempts).
       const shouldRestart =
         code === 0 &&
-        !finalizedWithoutTodos &&
+        !hasSafeHandoff &&
         !wasSessionUserCancelled(sessionId) &&
         shouldRestartForFinalization(sessionId);
 
@@ -3135,8 +3313,9 @@ export class ChatOrchestratorService {
           (hasUnresolvedTodos
             ? `There are unresolved todos that must be resolved before you finalize. `
             : '') +
-          `You MUST call p1_system respond_to_user with your finalMessage, summary, feedback, and overallScore ` +
-          `once the work is complete. Do not exit early; keep the session waiting for the next user message.` +
+          `Before ending this run you MUST call either p1_system respond_to_user ` +
+          `(with finalMessage, summary, feedback, overallScore) OR p1_system request_clarification ` +
+          `if you need more information. Do not exit early; keep the session waiting for the next user message.` +
           todoReminder;
 
         // Restart the invocation asynchronously
@@ -3192,7 +3371,7 @@ export class ChatOrchestratorService {
       } else if (code === 0 && !finalizedWithoutTodos && !wasSessionUserCancelled(sessionId)) {
         const reason = hasUnresolvedTodos
           ? 'Exited with unresolved todos (max restart attempts reached)'
-          : 'Exited without finalizing (max restart attempts reached)';
+          : 'Exited without respond_to_user or request_clarification (max restart attempts reached)';
         console.warn(`⚠️ [ChatOrchestratorService] Session ${sessionId} ${reason}`);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
@@ -3206,7 +3385,7 @@ export class ChatOrchestratorService {
           clearFinalizedFlag(sessionId);
         }
         doUnregister();
-      } else if (code === 0 && finalizedWithoutTodos) {
+      } else if (code === 0 && hasSafeHandoff) {
         // Session properly finalized - emit session_stop to close the UI.
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
@@ -3220,10 +3399,10 @@ export class ChatOrchestratorService {
         });
         doUnregister();
       } else if (code !== 0 || signal) {
-        if (finalizedWithoutTodos) {
-          // Treat post-finalize termination (often SIGTERM) as expected and avoid restarting.
+        if (finalizedWithoutTodos || clarificationRequested) {
+          // Treat post-handoff termination (often SIGTERM) as expected and avoid restarting.
           console.log(
-            `✅ [ChatOrchestratorService] Session ${sessionId} already finalized; ignoring exit (code=${code}, signal=${signal})`
+            `✅ [ChatOrchestratorService] Session ${sessionId} already handed off; ignoring exit (code=${code}, signal=${signal})`
           );
           // Emit session_stop BEFORE unregistering so global broadcast works
           emitEventToSession(sessionId, {

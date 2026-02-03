@@ -13,8 +13,8 @@ const { callLocalSdkIpc } = ipcClient;
 /** Arguments type that includes the required x_aglit_ai_tool_reason field */
 type ToolArguments = { x_aglit_ai_tool_reason: string } & Record<string, unknown>;
 
-// Browser operations can take a while - use 60 second timeout
-const IPC_TIMEOUT_MS = 60000;
+// Default tool timeout: 15 seconds
+const IPC_TIMEOUT_MS = 15000;
 
 export type ToolRunRequest = {
   toolName: string;
@@ -65,7 +65,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   };
 
   const apiKey = resolveApiKey();
-  const timeoutMs = request.timeoutMs ?? IPC_TIMEOUT_MS;
+  const timeoutMs = Math.min(request.timeoutMs ?? IPC_TIMEOUT_MS, IPC_TIMEOUT_MS);
 
   const body = {
     jsonrpc: '2.0',

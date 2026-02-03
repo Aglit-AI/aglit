@@ -108,6 +108,8 @@ type ExtractedLLMInfo = {
   lastDialogUpdatedAt?: number;
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
+  prewarmGreeting?: string | null;
+  prewarmExamplePhrases?: string[];
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -362,6 +364,12 @@ export class ChatHistoryService {
             : {}),
           ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
           ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+          ...(extractedInfo.prewarmGreeting
+            ? { prewarmGreeting: extractedInfo.prewarmGreeting }
+            : {}),
+          ...(extractedInfo.prewarmExamplePhrases && extractedInfo.prewarmExamplePhrases.length > 0
+            ? { prewarmExamplePhrases: extractedInfo.prewarmExamplePhrases }
+            : {}),
         },
       };
     }
@@ -672,6 +680,12 @@ export class ChatHistoryService {
           : {}),
         ...(extractedInfo.hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
         ...(extractedInfo.awaitingUserMessage ? { awaitingUserMessage: true } : {}),
+        ...(extractedInfo.prewarmGreeting
+          ? { prewarmGreeting: extractedInfo.prewarmGreeting }
+          : {}),
+        ...(extractedInfo.prewarmExamplePhrases && extractedInfo.prewarmExamplePhrases.length > 0
+          ? { prewarmExamplePhrases: extractedInfo.prewarmExamplePhrases }
+          : {}),
       };
       return {
         id: sessionId,
@@ -1796,6 +1810,14 @@ ${toolsList}
         : undefined;
     const hiddenUntilUserMessage = sessionConfig?.hiddenUntilUserMessage === true;
     const awaitingUserMessage = sessionConfig?.awaitingUserMessage === true;
+    const prewarmGreeting =
+      typeof sessionConfig?.prewarmGreeting === 'string' ? sessionConfig.prewarmGreeting : null;
+    const prewarmExamplePhrases = Array.isArray(sessionConfig?.prewarmExamplePhrases)
+      ? sessionConfig.prewarmExamplePhrases.filter(
+          (phrase: unknown): phrase is string =>
+            typeof phrase === 'string' && phrase.trim().length > 0
+        )
+      : undefined;
 
     const sessionChatProvider = sessionConfig?.providerSettings?.chatProvider;
 
@@ -1834,6 +1856,10 @@ ${toolsList}
           ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
           ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
           ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+          ...(prewarmGreeting ? { prewarmGreeting } : {}),
+          ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
+            ? { prewarmExamplePhrases }
+            : {}),
         };
       }
     }
@@ -1899,6 +1925,10 @@ ${toolsList}
                 ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
                 ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
                 ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+                ...(prewarmGreeting ? { prewarmGreeting } : {}),
+                ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
+                  ? { prewarmExamplePhrases }
+                  : {}),
               };
             }
           } catch (error) {
@@ -1929,6 +1959,10 @@ ${toolsList}
             ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
             ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
             ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+            ...(prewarmGreeting ? { prewarmGreeting } : {}),
+            ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
+              ? { prewarmExamplePhrases }
+              : {}),
           };
         }
       } catch (error) {
@@ -1956,6 +1990,10 @@ ${toolsList}
       ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
       ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
       ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+      ...(prewarmGreeting ? { prewarmGreeting } : {}),
+      ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
+        ? { prewarmExamplePhrases }
+        : {}),
     };
   }
 
@@ -2709,6 +2747,8 @@ export interface SessionPrewarmStatePayload {
   awaitingUserMessage?: boolean;
   context?: string | null;
   prewarmClaimedAt?: string | null;
+  prewarmGreeting?: string | null;
+  prewarmExamplePhrases?: string[] | null;
 }
 
 export async function updateSessionPrewarmState(
@@ -2719,12 +2759,21 @@ export async function updateSessionPrewarmState(
     return;
   }
 
-  const { hiddenUntilUserMessage, awaitingUserMessage, context, prewarmClaimedAt } = updates;
+  const {
+    hiddenUntilUserMessage,
+    awaitingUserMessage,
+    context,
+    prewarmClaimedAt,
+    prewarmGreeting,
+    prewarmExamplePhrases,
+  } = updates;
   if (
     hiddenUntilUserMessage === undefined &&
     awaitingUserMessage === undefined &&
     context === undefined &&
-    prewarmClaimedAt === undefined
+    prewarmClaimedAt === undefined &&
+    prewarmGreeting === undefined &&
+    prewarmExamplePhrases === undefined
   ) {
     return;
   }
@@ -2757,6 +2806,29 @@ export async function updateSessionPrewarmState(
     }
     if (prewarmClaimedAt !== undefined) {
       config.prewarmClaimedAt = prewarmClaimedAt;
+      changed = true;
+    }
+    if (prewarmGreeting !== undefined) {
+      if (prewarmGreeting === null || prewarmGreeting.trim?.() === '') {
+        delete config.prewarmGreeting;
+      } else {
+        config.prewarmGreeting = prewarmGreeting;
+      }
+      changed = true;
+    }
+    if (prewarmExamplePhrases !== undefined) {
+      if (!Array.isArray(prewarmExamplePhrases) || prewarmExamplePhrases.length === 0) {
+        delete config.prewarmExamplePhrases;
+      } else {
+        const trimmed = prewarmExamplePhrases
+          .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+          .filter((phrase): phrase is string => phrase.length > 0);
+        if (trimmed.length === 0) {
+          delete config.prewarmExamplePhrases;
+        } else {
+          config.prewarmExamplePhrases = trimmed;
+        }
+      }
       changed = true;
     }
 

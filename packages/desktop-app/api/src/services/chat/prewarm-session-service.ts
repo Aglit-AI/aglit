@@ -1,5 +1,10 @@
-import type { AgentConfig, Provider } from '@aglit-ai/types';
-import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID, normalizeProviderInput } from '@aglit-ai/types';
+import type { AgentConfig } from '@aglit-ai/types';
+import {
+  ALWAYS_ENABLED_TOOL_IDS,
+  ROOT_AGENT_ID,
+  normalizeProviderInput,
+  type Provider,
+} from '@aglit-ai/types';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { container } from 'tsyringe';
@@ -27,7 +32,11 @@ interface PrewarmPhrases {
   examplePhrases: string[];
 }
 
-const DEFAULT_PREWARM_POOL_SIZE = 1;
+const DEFAULT_PREWARM_POOL_SIZE = Math.max(
+  1,
+  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '1', 10) || 1
+);
+const MAX_PREWARM_POOL_SIZE = 4;
 const DEBUG_PREWARM = process.env.AGLIT_DEBUG_PREWARM === '1';
 const PREWARM_BACKOFF_MS = Math.max(
   30_000,
@@ -150,9 +159,24 @@ interface PrewarmContext {
 const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): string => {
   const parts: string[] = [];
 
-  parts.push(
-    'Call p1_system with action: "wait_for_message" immediately. Do not respond or greet yet.'
-  );
+  const introText = phrases.introPhrase?.trim() ?? '';
+  const exampleList =
+    phrases.examplePhrases.length > 0 ? JSON.stringify(phrases.examplePhrases) : null;
+  if (introText) {
+    parts.push(
+      `Call p1_system with action: "wait_for_message" immediately and include greetingText: ${JSON.stringify(
+        introText
+      )}${exampleList ? ` and examplePhrases: ${exampleList}` : ''}. Do not respond or greet yet.`
+    );
+  } else if (exampleList) {
+    parts.push(
+      `Call p1_system with action: "wait_for_message" immediately and include examplePhrases: ${exampleList}. Do not respond or greet yet.`
+    );
+  } else {
+    parts.push(
+      'Call p1_system with action: "wait_for_message" immediately. Do not respond or greet yet.'
+    );
+  }
 
   // Include resolved frontmost app context (or fall back to macros)
   if (context?.frontMostApps) {
@@ -241,7 +265,10 @@ const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
 // Max age for prewarmed sessions before they're considered stale and replaced.
 // Keep these warm longer to avoid cold starts when the pool refreshes on demand.
 const PREWARM_MAX_AGE_MS = 60 * 60 * 1000;
-const PREWARM_MIN_CREATE_INTERVAL_MS = 60 * 60 * 1000;
+const PREWARM_MIN_CREATE_INTERVAL_MS = Math.max(
+  5_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_MIN_CREATE_INTERVAL_MS ?? '5000', 10) || 5_000
+);
 // 24 hours - max time to wait for a prewarmed session to receive a message before cleanup
 const PREWARM_REHYDRATE_WAIT_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 
@@ -441,7 +468,11 @@ const hasAwaitingPrewarmSession = async (
 
 const initSession = async (
   agent: AgentConfig,
-  storageManager: FileStorageManager
+  storageManager: FileStorageManager,
+  options?: {
+    providerOverride?: Provider | null;
+    modelOverride?: string | null;
+  }
 ): Promise<string | null> => {
   try {
     const systemSettingsService = container.resolve(SystemSettingsService);
@@ -450,8 +481,18 @@ const initSession = async (
 
     const agentProvider = resolveProvider(agent.providerSettings?.chatProvider);
     const systemProvider = resolveProvider(systemSettings?.providerSettings?.chatProvider);
-    const normalizedProvider = agentProvider ?? systemProvider;
-    const providerSource = agentProvider ? 'agent' : systemProvider ? 'system' : null;
+    const overrideProvider =
+      options?.providerOverride && resolveProvider(options.providerOverride)
+        ? resolveProvider(options.providerOverride)
+        : null;
+    const normalizedProvider = overrideProvider ?? agentProvider ?? systemProvider;
+    const providerSource = overrideProvider
+      ? 'session'
+      : agentProvider
+        ? 'agent'
+        : systemProvider
+          ? 'system'
+          : null;
 
     if (!normalizedProvider || !providerSource) {
       console.warn(`⚠️ [Prewarm] No provider configured for ${agent.id}`);
@@ -459,7 +500,10 @@ const initSession = async (
     }
 
     const normalizedModel =
-      agent.providerSettings?.chatModel ?? systemSettings?.providerSettings?.chatModel ?? null;
+      options?.modelOverride ??
+      agent.providerSettings?.chatModel ??
+      systemSettings?.providerSettings?.chatModel ??
+      null;
 
     // Skip warm session manager for prewarm - we want a fresh session for the greeting
     void warmSessionManager; // Silence unused warning
@@ -639,6 +683,8 @@ export async function createPrewarmSession(options: {
   storageManager: FileStorageManager;
   agentId: string;
   minCount?: number;
+  providerOverride?: Provider | null;
+  modelOverride?: string | null;
 }): Promise<string | null> {
   const inflightKey = options.agentId;
   if (PREWARM_INFLIGHT.has(inflightKey)) {
@@ -648,7 +694,10 @@ export async function createPrewarmSession(options: {
   PREWARM_INFLIGHT.add(inflightKey);
 
   const { agentManagementService, storageManager, agentId } = options;
-  const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
+  const minCount = Math.min(
+    MAX_PREWARM_POOL_SIZE,
+    Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE)
+  );
 
   try {
     const lastCreatedAt = PREWARM_LAST_CREATED_AT.get(agentId) ?? 0;
@@ -692,7 +741,10 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
-    const sessionId = await initSession(agent, storageManager);
+    const sessionId = await initSession(agent, storageManager, {
+      providerOverride: options.providerOverride ?? null,
+      modelOverride: options.modelOverride ?? null,
+    });
     if (!sessionId) {
       setPrewarmBackoff(agentId, 'prewarm init failed', PREWARM_ERROR_BACKOFF_MS);
       return null;
@@ -729,13 +781,18 @@ export async function createPrewarmSession(options: {
 const ENSURE_POOL_INFLIGHT = prewarmHmrState.ensurePoolInflight;
 
 // Brief delay before starting prewarm replenishment to let the user session settle
-const PREWARM_REPLENISH_DELAY_MS = 250;
+const PREWARM_REPLENISH_DELAY_MS = Math.max(
+  0,
+  Number.parseInt(process.env.AGLIT_PREWARM_REPLENISH_DELAY_MS ?? '5000', 10) || 5_000
+);
 
 export async function ensurePrewarmPoolForAgent(options: {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
   agentId: string;
   minCount?: number;
+  providerOverride?: Provider | null;
+  modelOverride?: string | null;
 }): Promise<void> {
   const { agentManagementService, storageManager, agentId } = options;
 
@@ -758,24 +815,27 @@ export async function ensurePrewarmPoolForAgent(options: {
       );
       return;
     }
-    const expectedSettings = await resolveExpectedProviderSettings(agentId);
-    if (expectedSettings.provider && isProviderBusy(expectedSettings.provider, agentId)) {
-      logPrewarmDebug(
-        `ensurePrewarmPoolForAgent skipped for ${agentId}: ${expectedSettings.provider} busy`
-      );
-      console.warn(
-        `?? [Prewarm] Skipping prewarm for ${agentId} - ${expectedSettings.provider} invocation active`
-      );
-      return;
-    }
+    const minCount = Math.min(
+      MAX_PREWARM_POOL_SIZE,
+      Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE)
+    );
+    let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
+    logPrewarmDebug(`ensurePrewarmPoolForAgent ${agentId} pool=${awaitingCount}/${minCount}`);
 
     // Brief delay to let the user session settle before replenishing the pool.
     // The prewarm is a lightweight greeting call that can run alongside user sessions.
     await new Promise(resolve => setTimeout(resolve, PREWARM_REPLENISH_DELAY_MS));
 
-    const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
-    let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
-    logPrewarmDebug(`ensurePrewarmPoolForAgent ${agentId} pool=${awaitingCount}/${minCount}`);
+    const expectedSettings = await resolveExpectedProviderSettings(agentId);
+    const expectedProvider = options.providerOverride ?? expectedSettings.provider ?? null;
+    if (expectedProvider && isProviderBusy(expectedProvider, agentId)) {
+      logPrewarmDebug(
+        `ensurePrewarmPoolForAgent provider busy for ${agentId}: ${expectedProvider}`
+      );
+      console.warn(
+        `?? [Prewarm] Provider busy for ${agentId} (${expectedProvider}) - continuing because pool=${awaitingCount}/${minCount}`
+      );
+    }
     let attempts = 0;
 
     while (awaitingCount < minCount && attempts < minCount) {
@@ -785,6 +845,8 @@ export async function ensurePrewarmPoolForAgent(options: {
         storageManager,
         agentId,
         minCount,
+        providerOverride: options.providerOverride ?? null,
+        modelOverride: options.modelOverride ?? null,
       });
       if (!created) {
         break;
@@ -802,7 +864,10 @@ export async function prewarmAgentSessions(options: {
   minCount?: number;
 }): Promise<void> {
   const { agentManagementService, storageManager } = options;
-  const minCount = Math.min(1, Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE));
+  const minCount = Math.min(
+    MAX_PREWARM_POOL_SIZE,
+    Math.max(1, options.minCount ?? DEFAULT_PREWARM_POOL_SIZE)
+  );
   const agents = await agentManagementService.getAllAgents(true);
   const targets = resolvePrewarmAgents(agents);
 

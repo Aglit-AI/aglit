@@ -13,6 +13,7 @@ interface ReconnectHandlerParams {
   sessionId: string;
   agentId: string;
   allowFallback?: boolean;
+  includeHidden?: boolean;
 }
 
 /**
@@ -25,10 +26,11 @@ export const handleReconnection = async ({
   sessionId,
   agentId,
   allowFallback = false,
+  includeHidden = false,
 }: ReconnectHandlerParams): Promise<boolean> => {
   console.log(`🔄 [ProviderInvocationRouter] Reconnecting to session: ${sessionId}`);
 
-  const registeredInvocations = getActiveProviderInvocations();
+  const registeredInvocations = getActiveProviderInvocations(includeHidden);
   const existingSession = registeredInvocations.find(
     (inv: ActiveSessionSnapshot) => inv.sessionId === sessionId || inv.streamId === sessionId
   );

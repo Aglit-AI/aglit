@@ -184,7 +184,9 @@ export class ViewFileTool {
               text: isImage
                 ? `Image file: ${absolutePath} (${fileSize}).${
                     sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-                  } To inspect this image, use p1_file_session with action: "image_analyze" and a query describing what you want to know.`
+                  } To inspect this image, prefer the built-in view_image tool if available${
+                    sessionReadPath ? ` (use the session read path above)` : ''
+                  }. Otherwise, use p1_file with action: "image_analyze" and a query describing what you want to know.`
                 : `Binary file: ${absolutePath} (${fileSize}).${
                     sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
                   }`,

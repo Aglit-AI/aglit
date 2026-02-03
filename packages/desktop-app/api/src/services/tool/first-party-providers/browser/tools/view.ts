@@ -13,10 +13,15 @@ import { SessionManager } from '../../../../core/session-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 
-const SUPPORTED_BROWSER_TYPES = new Set<string>(['chrome', 'safari', 'firefox', 'edge']);
+const SUPPORTED_BROWSER_TYPES: ReadonlySet<SupportedBrowserType> = new Set([
+  'chrome',
+  'safari',
+  'firefox',
+  'edge',
+]);
 
 const isSupportedBrowserType = (value: unknown): value is SupportedBrowserType =>
-  typeof value === 'string' && SUPPORTED_BROWSER_TYPES.has(value);
+  typeof value === 'string' && SUPPORTED_BROWSER_TYPES.has(value as SupportedBrowserType);
 
 const sanitizeWindowIdForPath = (windowId: string): string => {
   const trimmed = typeof windowId === 'string' ? windowId.trim() : '';
