@@ -38,7 +38,10 @@ const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 
 // Deploy log file path
-const DEPLOY_LOG_DIR = path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
+const DEPLOY_LOG_DIR =
+  process.platform === 'win32'
+    ? path.join(process.env.APPDATA || os.homedir(), 'Aglit AI (Dev)', 'logs')
+    : path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
 const DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
 
 // Ensure log directory exists
@@ -165,10 +168,11 @@ function run(command, options = {}) {
   log(`Running: ${command}`);
   try {
     const result = execSync(command, {
-      stdio: 'pipe',
+      stdio: options.stdio || 'pipe',
       cwd: options.cwd || process.cwd(),
       encoding: 'utf8',
       env: options.env || process.env,
+      maxBuffer: 50 * 1024 * 1024,
     });
     if (result) {
       if (!options.silent) {
@@ -201,23 +205,30 @@ function removeReleaseDir(releaseDir) {
     return;
   }
 
-  try {
-    fs.rmSync(releaseDir, { recursive: true, force: true });
-    return;
-  } catch (err) {
-    const isWindows = process.platform === 'win32';
-    if (!isWindows) {
-      throw err;
-    }
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const fallbackDir = `${releaseDir}-stale-${timestamp}`;
+  const maxAttempts = process.platform === 'win32' ? 3 : 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
-      fs.renameSync(releaseDir, fallbackDir);
-    } catch (renameErr) {
-      throw err;
+      fs.rmSync(releaseDir, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (attempt === maxAttempts) {
+        throw err;
+      }
+      const delayMs = 500 * attempt;
+      const start = Date.now();
+      while (Date.now() - start < delayMs) {
+        // Busy wait for a short retry delay (no async in deploy script).
+      }
     }
   }
+  const isWindows = process.platform === 'win32';
+  if (!isWindows) {
+    return;
+  }
+
+  const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const fallbackDir = `${releaseDir}-stale-${timestamp}`;
+  fs.renameSync(releaseDir, fallbackDir);
 }
 
 function runGit(command, { silent = true } = {}) {
@@ -275,11 +286,16 @@ function bumpVersion(type = 'patch') {
 async function runCheckAsync(name, command, options = {}) {
   return new Promise((resolve, reject) => {
     const startTime = Date.now();
-    const child = require('child_process').spawn('sh', ['-c', command], {
-      cwd: options.cwd || process.cwd(),
-      env: process.env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const isWindows = process.platform === 'win32';
+    const child = require('child_process').spawn(
+      isWindows ? 'cmd.exe' : 'sh',
+      isWindows ? ['/d', '/s', '/c', command] : ['-c', command],
+      {
+        cwd: options.cwd || process.cwd(),
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
 
     let stderr = '';
     child.stderr.on('data', data => {
@@ -378,6 +394,15 @@ function packageInstallers({ noSign = false } = {}) {
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
+  if (process.platform === 'win32') {
+    // Best-effort: stop any running app instances that could lock the release dir.
+    try {
+      execSync('taskkill /F /IM "Aglit AI.exe" /T', { stdio: 'ignore' });
+    } catch {}
+    try {
+      execSync('taskkill /F /IM "Aglit AI (Dev).exe" /T', { stdio: 'ignore' });
+    } catch {}
+  }
   try {
     removeReleaseDir(releaseDir);
   } catch (err) {
@@ -394,7 +419,7 @@ function packageInstallers({ noSign = false } = {}) {
     env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
   }
 
-  run(`pnpm run package -- ${targets.join(' ')}`, { env });
+  run(`pnpm run package -- ${targets.join(' ')}`, { env, stdio: 'inherit' });
 
   success('Installers packaged successfully');
 
@@ -548,7 +573,7 @@ Automated release created from manual deployment.
 
   const releaseArguments = `--repo ${RELEASE_REPO} --title "${releaseName}" --draft --notes-file "${resolvedNotesPath}"`;
 
-  run(`gh release create ${tagName} ${releaseArguments}`);
+  run(`gh release create ${tagName} ${releaseArguments}`, { stdio: 'inherit' });
 
   // Upload installer files
   if (fs.existsSync(releaseDir)) {
@@ -568,7 +593,9 @@ Automated release created from manual deployment.
     for (const file of installerFiles) {
       const filePath = path.join(releaseDir, file);
       log(`Uploading ${file}...`);
-      run(`gh release upload ${tagName} "${filePath}" --repo ${RELEASE_REPO}`);
+      run(`gh release upload ${tagName} "${filePath}" --repo ${RELEASE_REPO}`, {
+        stdio: 'inherit',
+      });
     }
   }
 
@@ -679,6 +706,12 @@ async function main() {
     run('gh --version', { silent: true });
   } catch (err) {
     error('GitHub CLI (gh) is required. Install it from: https://cli.github.com/');
+    process.exit(1);
+  }
+  try {
+    run('gh auth status -h github.com', { silent: true });
+  } catch (err) {
+    error('GitHub CLI is not authenticated. Run: gh auth login');
     process.exit(1);
   }
 
