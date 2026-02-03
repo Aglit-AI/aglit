@@ -7,6 +7,34 @@ const { spawn, spawnSync, execSync } = require('child_process');
 const root = path.resolve(__dirname, '..', '..');
 const packagesDir = path.join(root, 'packages');
 
+function loadEnvFile(envPath) {
+  if (!fs.existsSync(envPath)) return;
+  const contents = fs.readFileSync(envPath, 'utf8');
+  contents.split(/\r?\n/).forEach(line => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) return;
+    const match = trimmed.match(/^([^=:#]+)=(.*)$/);
+    if (!match) return;
+    const key = match[1].trim();
+    if (!key || process.env[key]) return;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  });
+}
+
+function loadRootEnv() {
+  loadEnvFile(path.join(root, '.env.shared'));
+  loadEnvFile(path.join(root, '.env.production'));
+  loadEnvFile(path.join(root, '.env.development'));
+}
+
+
 // Color codes for console output
 const colors = {
   reset: '\x1b[0m',
@@ -98,7 +126,7 @@ function tmuxAvailable() {
 
 function buildDeployCommand(pkgName) {
   const cd = `cd '${root}'`;
-  return `${cd} && npm run deploy --workspace ${pkgName}`;
+  return `${cd} && pnpm run deploy --filter ${pkgName}`;
 }
 
 function runDeployTmux(packages) {
@@ -153,7 +181,7 @@ function runDeployParallel(packageName, label, color) {
   return new Promise((resolve, reject) => {
     console.log(`${color}[${label}]${colors.reset} 🚀 Starting deployment...`);
 
-    const child = spawn('npm', ['run', 'deploy', '--workspace', packageName], {
+    const child = spawn('pnpm', ['run', 'deploy', '--filter', packageName], {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: true
@@ -198,6 +226,7 @@ function runDeployParallel(packageName, label, color) {
 
 (async () => {
   try {
+    loadRootEnv();
     const onlyFilters = parseEnvList(process.env.AGLIT_DEPLOY_ONLY);
     const excludeFilters = parseEnvList(process.env.AGLIT_DEPLOY_EXCLUDE);
     const includeMobileOnWindows = process.env.AGLIT_DEPLOY_INCLUDE_MOBILE === '1';

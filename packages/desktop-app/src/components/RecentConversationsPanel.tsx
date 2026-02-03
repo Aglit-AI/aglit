@@ -308,6 +308,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     () => Object.entries(activeSessionsMap),
     [activeSessionsMap]
   );
+  const isHiddenSessionContext = React.useCallback((sessionContext: unknown): boolean => {
+    if (!sessionContext || typeof sessionContext !== 'object') {
+      return false;
+    }
+    const ctx = sessionContext as Record<string, unknown>;
+    return ctx.hiddenUntilUserMessage === true || ctx.awaitingUserMessage === true;
+  }, []);
   const visibleStreamingSessionEntries = React.useMemo(
     () =>
       streamingSessionEntries.filter(([sessionId, session]) => {
@@ -315,7 +322,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
           return false;
         }
         const conversation = conversations[sessionId];
-        if (conversation?.sessionContext?.hiddenUntilUserMessage === true) {
+        if (isHiddenSessionContext(conversation?.sessionContext)) {
           return false;
         }
         const hasUserMessage = Boolean(
@@ -323,7 +330,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         );
         return hasUserMessage;
       }),
-    [streamingSessionEntries, conversations]
+    [streamingSessionEntries, conversations, isHiddenSessionContext]
   );
 
   const runningSessionEntries = React.useMemo(
@@ -444,10 +451,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
-      if (
-        summary.sessionContext?.hiddenUntilUserMessage === true ||
-        summary.sessionContext?.awaitingUserMessage === true
-      ) {
+      if (isHiddenSessionContext(summary.sessionContext)) {
         continue;
       }
       const normalizedSummary: P1ChatConversationSummary = {
