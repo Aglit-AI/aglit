@@ -5,6 +5,7 @@ import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
 import { getPythonEnv } from '../../../../../utils/python-env';
+import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 
 // ============================================================================
 // Configuration
@@ -129,10 +130,14 @@ class SlidesServer {
     console.log('📊 [SlidesServer] Starting presentation server...');
 
     return new Promise((resolve, reject) => {
-      this.process = spawn(getVenvPython(), [serverPath], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: getPythonEnv(),
-      });
+      this.process = spawn(
+        getVenvPython(),
+        [serverPath],
+        withWindowsHideSpawn({
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: getPythonEnv(),
+        })
+      );
 
       this.rl = readline.createInterface({
         input: this.process.stdout!,
@@ -306,19 +311,29 @@ interface RunCommandResult {
 
 function runCommand(command: string, args: string[], timeoutMs = 30000): Promise<RunCommandResult> {
   return new Promise(resolve => {
-    const proc = spawn(command, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: getPythonEnv(),
-    });
+    const proc = spawn(
+      command,
+      args,
+      withWindowsHideSpawn({
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getPythonEnv(),
+      })
+    );
 
     let stdout = '';
     let stderr = '';
+    const stdoutStream = proc.stdout;
+    const stderrStream = proc.stderr;
+    if (!stdoutStream || !stderrStream) {
+      resolve({ success: false, stdout, stderr: 'Process streams unavailable' });
+      return;
+    }
 
-    proc.stdout.on('data', chunk => {
+    stdoutStream.on('data', chunk => {
       stdout += chunk.toString();
     });
 
-    proc.stderr.on('data', chunk => {
+    stderrStream.on('data', chunk => {
       stderr += chunk.toString();
     });
 

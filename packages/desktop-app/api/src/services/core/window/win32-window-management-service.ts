@@ -14,6 +14,7 @@ import type {
 } from './window-management-interface';
 import { normalizeFilterValue, normalizeWindowIdInput, windowMatchesId } from './window-utils';
 import { PathManager } from '../../../utils/path-manager';
+import { withWindowsHideSpawn } from '../../../utils/subprocess';
 
 const execFileAsync = promisify(execFile);
 
@@ -101,7 +102,7 @@ async function enumerateWindowsWithHelper(
   const filterPayload = JSON.stringify(filter ?? {});
 
   return new Promise((resolve, reject) => {
-    const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(helperPath, [], withWindowsHideSpawn({ stdio: ['pipe', 'pipe', 'pipe'] }));
     let stdout = '';
     let stderr = '';
 

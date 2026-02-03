@@ -6,6 +6,7 @@ import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
 import { getPythonEnv } from '../../utils/python-env';
+import { withWindowsHideSpawn } from '../../utils/subprocess';
 import { SmartHomeCredentialStore } from './smart-home-credential-store';
 
 const DEFAULT_HOST = '127.0.0.1';
@@ -74,23 +75,34 @@ export class HomeAssistantService {
           : ['-c', configDir];
         this.usingHelper = Boolean(helperExecutable);
 
-        this.process = spawn(command, args, {
-          env: {
-            ...getPythonEnv(),
-            PYTHONUNBUFFERED: '1',
-            HASS_HTTP_HOST: host,
-          },
-        });
+        const child = spawn(
+          command,
+          args,
+          withWindowsHideSpawn({
+            env: {
+              ...getPythonEnv(),
+              PYTHONUNBUFFERED: '1',
+              HASS_HTTP_HOST: host,
+            },
+            stdio: ['pipe', 'pipe', 'pipe'],
+          })
+        );
+
+        if (!child.stdin || !child.stdout || !child.stderr) {
+          throw new Error('Home Assistant process streams unavailable');
+        }
+        const processRef = child as ChildProcessWithoutNullStreams;
+        this.process = processRef;
 
         // Save PID to file for recovery after restarts
-        if (this.process.pid) {
-          this.writePidFile(this.process.pid);
+        if (processRef.pid) {
+          this.writePidFile(processRef.pid);
         }
 
-        this.process.stdout.on('data', chunk => logStream.write(chunk));
-        this.process.stderr.on('data', chunk => logStream.write(chunk));
+        processRef.stdout.on('data', chunk => logStream.write(chunk));
+        processRef.stderr.on('data', chunk => logStream.write(chunk));
 
-        this.process.on('exit', (code, signal) => {
+        processRef.on('exit', (code, signal) => {
           logStream.write(
             `\n[HomeAssistant] Exited with code=${code ?? 'null'} signal=${signal ?? 'null'}\n`
           );
@@ -128,7 +140,7 @@ export class HomeAssistantService {
     // Wait for the process to exit gracefully after SIGTERM.
     // This gives bleak/CoreBluetooth time to clean up BLE scanning
     // before Python finalizes - prevents crash in PyObjC callbacks.
-    await new Promise<void>((resolve) => {
+    await new Promise<void>(resolve => {
       const timeout = setTimeout(() => {
         // Force kill if it doesn't exit within 5 seconds
         try {

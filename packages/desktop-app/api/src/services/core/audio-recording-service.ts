@@ -8,6 +8,7 @@ import { promisify } from 'util';
 import { inject, singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
+import { withWindowsHideSpawn } from '../../utils/subprocess';
 import { DesktopService } from './desktop-automation-service';
 
 interface AudioCaptureResponse {
@@ -121,10 +122,19 @@ class AudioCaptureHelperClient {
     return new Promise((resolve, reject) => {
       try {
         this.ensureLogStream();
-        const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const child = spawn(
+          helperPath,
+          [],
+          withWindowsHideSpawn({ stdio: ['pipe', 'pipe', 'pipe'] })
+        );
         this.process = child;
 
-        const rlInterface = readline.createInterface({ input: child.stdout });
+        const stdoutStream = child.stdout;
+        if (!stdoutStream) {
+          reject(new Error('Audio helper stdout stream unavailable'));
+          return;
+        }
+        const rlInterface = readline.createInterface({ input: stdoutStream });
         this.rl = rlInterface;
 
         rlInterface.on('line', line => {
@@ -307,10 +317,19 @@ class WindowsAudioCaptureHelperClient {
     return new Promise((resolve, reject) => {
       try {
         this.ensureLogStream();
-        const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+        const child = spawn(
+          helperPath,
+          [],
+          withWindowsHideSpawn({ stdio: ['pipe', 'pipe', 'pipe'] })
+        );
         this.process = child;
 
-        const rlInterface = readline.createInterface({ input: child.stdout });
+        const stdoutStream = child.stdout;
+        if (!stdoutStream) {
+          reject(new Error('Audio helper stdout stream unavailable'));
+          return;
+        }
+        const rlInterface = readline.createInterface({ input: stdoutStream });
         this.rl = rlInterface;
 
         rlInterface.on('line', line => {

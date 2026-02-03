@@ -5,6 +5,7 @@ import { randomUUID } from 'crypto';
 import { spawn } from 'child_process';
 import * as ExcelJS from 'exceljs';
 import sharp from 'sharp';
+import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 
 type WaterfallDatum = {
   label: string;
@@ -50,7 +51,10 @@ export class SpreadsheetsTool extends BaseTool {
     return 'Create Spreadsheets';
   }
 
-  async execute(args: Record<string, any>, _context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    _context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     try {
       const action = args.action as string;
       switch (action) {
@@ -255,10 +259,7 @@ export class SpreadsheetsTool extends BaseTool {
     return state.workbook;
   }
 
-  private getOrCreateWorksheet(
-    workbook: ExcelJS.Workbook,
-    sheetName: string
-  ): ExcelJS.Worksheet {
+  private getOrCreateWorksheet(workbook: ExcelJS.Workbook, sheetName: string): ExcelJS.Worksheet {
     return workbook.getWorksheet(sheetName) ?? workbook.addWorksheet(sheetName);
   }
 
@@ -387,12 +388,7 @@ function buildWaterfallSvg(options: {
     const yTop = scaleY(Math.max(startValue, endValue));
     const yBottom = scaleY(Math.min(startValue, endValue));
     const barHeight = Math.max(yBottom - yTop, 2);
-    const fill =
-      item.isTotal
-        ? COLORS.total
-        : item.value >= 0
-          ? COLORS.positive
-          : COLORS.negative;
+    const fill = item.isTotal ? COLORS.total : item.value >= 0 ? COLORS.positive : COLORS.negative;
 
     svgParts.push(
       `<rect x="${x}" y="${yTop}" width="${barWidth}" height="${barHeight}" fill="${fill}" />`
@@ -459,25 +455,27 @@ type RunCommandResult = {
   stderr: string;
 };
 
-function runCommand(
-  command: string,
-  args: string[],
-  timeoutMs = 30000
-): Promise<RunCommandResult> {
+function runCommand(command: string, args: string[], timeoutMs = 30000): Promise<RunCommandResult> {
   return new Promise(resolve => {
-    const child = spawn(command, args, { stdio: 'pipe' });
+    const child = spawn(command, args, withWindowsHideSpawn({ stdio: 'pipe' }));
     let stdout = '';
     let stderr = '';
+    const stdoutStream = child.stdout;
+    const stderrStream = child.stderr;
+    if (!stdoutStream || !stderrStream) {
+      resolve({ success: false, stdout, stderr: 'Process streams unavailable' });
+      return;
+    }
 
     const timeout = setTimeout(() => {
       child.kill('SIGKILL');
       resolve({ success: false, stdout, stderr: 'Command timed out' });
     }, timeoutMs);
 
-    child.stdout.on('data', data => {
+    stdoutStream.on('data', data => {
       stdout += data.toString();
     });
-    child.stderr.on('data', data => {
+    stderrStream.on('data', data => {
       stderr += data.toString();
     });
     child.on('error', error => {

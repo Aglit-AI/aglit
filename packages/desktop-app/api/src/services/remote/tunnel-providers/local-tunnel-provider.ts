@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
+import { withWindowsHideSpawn } from '../../../utils/subprocess';
 import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
@@ -139,9 +140,13 @@ export class LocalTunnelProvider implements TunnelProvider {
       );
     }
 
-    const child = spawn(nodeExecutable, [scriptPath], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      nodeExecutable,
+      [scriptPath],
+      withWindowsHideSpawn({
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    );
 
     const label = `local:${agentId}`;
 
@@ -225,11 +230,9 @@ export class LocalTunnelProvider implements TunnelProvider {
 
   private isPortAvailable(port: number): boolean {
     try {
-      const result = spawnSync(
-        'lsof',
-        ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'],
-        { encoding: 'utf8' }
-      );
+      const result = spawnSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN'], {
+        encoding: 'utf8',
+      });
       if (result.status === 0 && result.stdout.trim().length > 0) {
         return false;
       }

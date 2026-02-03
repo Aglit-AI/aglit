@@ -3,12 +3,22 @@ import fs from 'fs';
 import net from 'net';
 import os from 'os';
 import path from 'path';
-import { spawn } from 'child_process';
+import { spawn, type SpawnOptions } from 'child_process';
 
 import type { paths as DesktopPaths } from '@aglit-ai/types/generated/desktop-api-types';
 
 import { type FetchLike } from './http';
 import { createDesktopClient, type ClientResult } from './desktop-client';
+
+const withWindowsHide = (options: SpawnOptions): SpawnOptions => {
+  if (process.platform !== 'win32') {
+    return options;
+  }
+  if (typeof options.windowsHide === 'boolean') {
+    return options;
+  }
+  return { ...options, windowsHide: true };
+};
 
 type IpcTransport = 'pipe' | 'unix' | 'xpc';
 
@@ -266,9 +276,13 @@ class PersistentHelper {
       this.readyResolve = resolve;
       this.readyReject = reject;
 
-      this.child = spawn(this.helperPath, ['--persistent'], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      this.child = spawn(
+        this.helperPath,
+        ['--persistent'],
+        withWindowsHide({
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+      );
 
       this.child.stdout?.setEncoding('utf8');
       this.child.stdout?.on('data', (chunk: string) => this.handleData(chunk));
@@ -420,7 +434,7 @@ const runHelperOnce = async (
   timeoutMs: number
 ): Promise<HelperRunResult> => {
   return new Promise((resolve, reject) => {
-    const child = spawn(helperPath, [], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(helperPath, [], withWindowsHide({ stdio: ['pipe', 'pipe', 'pipe'] }));
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let settled = false;

@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../utils/path-manager';
 import { fixVenvConfig } from '../utils/python-env';
+import { withWindowsHideSpawn } from '../utils/subprocess';
 import { randomUUID } from 'crypto';
 import * as readline from 'readline';
 
@@ -378,10 +379,14 @@ class WhisperServer {
     console.log(`🎤 [STTServer] Spawn: ${getVenvPython()} ${serverPath} (backend=${STT_BACKEND})`);
 
     return new Promise((resolve, reject) => {
-      this.process = spawn(getVenvPython(), [serverPath], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: getPythonEnv(),
-      });
+      this.process = spawn(
+        getVenvPython(),
+        [serverPath],
+        withWindowsHideSpawn({
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: getPythonEnv(),
+        })
+      );
       console.log(`🎤 [STTServer] PID ${this.process.pid}`);
       if (this.process.pid) {
         writeSttPid(this.process.pid);
@@ -876,10 +881,14 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
   const effectiveTimeoutMs = typeof timeoutMs === 'number' ? timeoutMs : 15000;
 
   return new Promise(resolve => {
-    const proc = spawn(getVenvPython(), ['-c', checkCommand], {
-      timeout: effectiveTimeoutMs,
-      env: getPythonEnv(),
-    });
+    const proc = spawn(
+      getVenvPython(),
+      ['-c', checkCommand],
+      withWindowsHideSpawn({
+        timeout: effectiveTimeoutMs,
+        env: getPythonEnv(),
+      })
+    );
 
     let resolved = false;
     const cleanup = (result: boolean) => {
@@ -958,15 +967,13 @@ function installWhisperPackages(): void {
     console.warn(`⚠️ [STTBridge] pip upgrade warning: ${pipResult.stderr}`);
   }
 
-  const installResult = spawnSync(
-    getVenvPython(),
-    ['-m', 'pip', 'install', ...packages],
-    { encoding: 'utf8', timeout: 600000, env: getPythonEnv() }
-  );
+  const installResult = spawnSync(getVenvPython(), ['-m', 'pip', 'install', ...packages], {
+    encoding: 'utf8',
+    timeout: 600000,
+    env: getPythonEnv(),
+  });
   if (installResult.status !== 0) {
-    throw new Error(
-      `Failed to install ${label}: ${installResult.stderr || installResult.error}`
-    );
+    throw new Error(`Failed to install ${label}: ${installResult.stderr || installResult.error}`);
   }
 }
 
@@ -1123,11 +1130,15 @@ async function runPythonScriptStreaming<T>(
       return;
     }
 
-    const python = spawn(getVenvPython(), [getScriptPath(), ...options.args], {
-      cwd: options.cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: getPythonEnv(),
-    });
+    const python = spawn(
+      getVenvPython(),
+      [getScriptPath(), ...options.args],
+      withWindowsHideSpawn({
+        cwd: options.cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getPythonEnv(),
+      })
+    );
 
     let stderr = '';
     let killed = false;
@@ -1144,8 +1155,16 @@ async function runPythonScriptStreaming<T>(
       }
     }, timeoutMs);
 
-    python.stdout.setEncoding('utf8');
-    python.stdout.on('data', chunk => {
+    const stdout = python.stdout;
+    const stderrStream = python.stderr;
+    if (!stdout || !stderrStream) {
+      clearTimeout(timeout);
+      resolve({ error: 'Python process streams unavailable' });
+      return;
+    }
+
+    stdout.setEncoding('utf8');
+    stdout.on('data', chunk => {
       buffer += chunk;
       const lines = buffer.split('\n');
       buffer = lines.pop() ?? '';
@@ -1161,8 +1180,8 @@ async function runPythonScriptStreaming<T>(
       }
     });
 
-    python.stderr.setEncoding('utf8');
-    python.stderr.on('data', chunk => {
+    stderrStream.setEncoding('utf8');
+    stderrStream.on('data', chunk => {
       stderr += chunk;
       // Log stderr in real-time for debugging
       if (chunk.trim()) {
@@ -1211,11 +1230,15 @@ async function runPythonScript<T>(
       return;
     }
 
-    const python = spawn(pythonPath, [scriptPath, ...options.args], {
-      cwd: options.cwd,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: getPythonEnv(),
-    });
+    const python = spawn(
+      pythonPath,
+      [scriptPath, ...options.args],
+      withWindowsHideSpawn({
+        cwd: options.cwd,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getPythonEnv(),
+      })
+    );
 
     let stdout = '';
     let stderr = '';
@@ -1234,13 +1257,21 @@ async function runPythonScript<T>(
       }
     }, timeoutMs);
 
-    python.stdout.setEncoding('utf8');
-    python.stdout.on('data', chunk => {
+    const stdoutStream = python.stdout;
+    const stderrStream = python.stderr;
+    if (!stdoutStream || !stderrStream) {
+      clearTimeout(timeout);
+      resolve({ error: 'Python process streams unavailable' });
+      return;
+    }
+
+    stdoutStream.setEncoding('utf8');
+    stdoutStream.on('data', chunk => {
       stdout += chunk;
     });
 
-    python.stderr.setEncoding('utf8');
-    python.stderr.on('data', chunk => {
+    stderrStream.setEncoding('utf8');
+    stderrStream.on('data', chunk => {
       stderr += chunk;
     });
 
@@ -1912,10 +1943,14 @@ async function isPreprocessingAvailable(): Promise<boolean> {
   }
 
   return new Promise(resolve => {
-    const proc = spawn(getVenvPython(), ['-c', 'import onnxruntime; print("ok")'], {
-      timeout: 5000,
-      env: getPythonEnv(),
-    });
+    const proc = spawn(
+      getVenvPython(),
+      ['-c', 'import onnxruntime; print("ok")'],
+      withWindowsHideSpawn({
+        timeout: 5000,
+        env: getPythonEnv(),
+      })
+    );
 
     let resolved = false;
     const cleanup = (result: boolean) => {
@@ -1963,7 +1998,7 @@ export async function ensurePreprocessingDeps(): Promise<void> {
       const proc = spawn(
         getVenvPython(),
         ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', ...packages],
-        { timeout: 300000, env: getPythonEnv() } // 5 minutes
+        withWindowsHideSpawn({ timeout: 300000, env: getPythonEnv() }) // 5 minutes
       );
 
       let stderr = '';

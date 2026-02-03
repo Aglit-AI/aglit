@@ -10,6 +10,7 @@ import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
 import { perfLog } from '../../utils/perf-log';
+import { withWindowsHideSpawn } from '../../utils/subprocess';
 import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
 
 /**
@@ -492,22 +493,32 @@ export class ScreenVisionService {
         workerArgs.push('--ocr-lang', workerOcrLang);
       }
       console.log(`[Vision] Spawning worker using ${pythonExec} ${scriptPath}`);
-      const child = spawn(pythonExec, workerArgs, {
-        stdio: ['pipe', 'pipe', 'pipe'],
-      });
+      const child = spawn(
+        pythonExec,
+        workerArgs,
+        withWindowsHideSpawn({
+          stdio: ['pipe', 'pipe', 'pipe'],
+        })
+      );
       perfLog(
         `[Perf] Vision worker spawn call took ${(performance.now() - spawnStart).toFixed(0)}ms`
       );
 
+      const stdoutStream = child.stdout;
+      const stderrStream = child.stderr;
+      if (!stdoutStream || !stderrStream) {
+        throw new Error('Vision worker streams unavailable');
+      }
+
       // Capture stderr for debugging - Python errors would otherwise be silent
-      child.stderr.on('data', (data: Buffer) => {
+      stderrStream.on('data', (data: Buffer) => {
         const msg = data.toString().trim();
         if (msg) {
           console.log(`[Vision:stderr] ${msg}`);
         }
       });
 
-      const rl = readline.createInterface({ input: child.stdout });
+      const rl = readline.createInterface({ input: stdoutStream });
       const pending = new Map<
         string,
         {
@@ -604,8 +615,13 @@ export class ScreenVisionService {
       // Wait for the worker to be ready before returning
       await readyPromise;
 
-      this.worker = { process: child, reader: rl, pending };
-      return this.worker;
+      const workerHandle = {
+        process: child as import('child_process').ChildProcessWithoutNullStreams,
+        reader: rl,
+        pending,
+      };
+      this.worker = workerHandle;
+      return workerHandle;
     })();
 
     try {

@@ -3,6 +3,7 @@ import { EventEmitter } from 'events';
 import { singleton } from 'tsyringe';
 
 import { ProviderIdentifier, ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
+import { withWindowsHideSpawn } from '../../utils/subprocess';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -114,7 +115,7 @@ export class ProviderProcessManagerService {
     try {
       // Note: spawn() uses streaming pipes so there's no maxBuffer limit like exec()
       // The pipes automatically handle backpressure, so we don't need to worry about buffer overflow
-      const spawnOptions: Parameters<typeof spawn>[2] = {
+      const spawnOptions: Parameters<typeof spawn>[2] = withWindowsHideSpawn({
         cwd,
         // IMPORTANT: Only pass specific env vars needed by the provider CLI
         // DO NOT spread process.env to avoid leaking Electron helper flags
@@ -138,7 +139,7 @@ export class ProviderProcessManagerService {
           ...env,
         },
         stdio: ['pipe', 'pipe', 'pipe'],
-      };
+      });
       if (process.platform !== 'win32') {
         spawnOptions.detached = true;
       }

@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 
 import { PathManager } from '../../../utils/path-manager';
+import { withWindowsHideSpawn } from '../../../utils/subprocess';
 
 type CameraCommandType = 'list' | 'start' | 'stop';
 
@@ -152,8 +153,12 @@ export class CameraCaptureWorker {
 
       const helperPath = this.resolveHelperPath();
       this.helperLogStream = this.createHelperLogStream();
-      const child = spawn(helperPath, [], { stdio: 'pipe' });
-      this.child = child;
+      const child = spawn(helperPath, [], withWindowsHideSpawn({ stdio: 'pipe' }));
+      if (!child.stdin || !child.stdout || !child.stderr) {
+        reject(new Error('Camera capture helper streams unavailable'));
+        return;
+      }
+      this.child = child as ChildProcessWithoutNullStreams;
 
       child.on('error', error => {
         this.cleanup(new Error(`Camera capture helper failed: ${error.message}`));

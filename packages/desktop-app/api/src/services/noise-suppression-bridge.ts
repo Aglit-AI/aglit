@@ -14,6 +14,7 @@ import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../utils/path-manager';
 import { getPythonEnv } from '../utils/python-env';
+import { withWindowsHideSpawn } from '../utils/subprocess';
 
 // ─── Configuration ───────────────────────────────────────────────────────────
 
@@ -225,10 +226,14 @@ class DeepFilterServer {
     log(`Starting server: ${venvPython} ${scriptPath}`);
 
     return new Promise((resolve, reject) => {
-      this.process = spawn(venvPython, [scriptPath], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...getPythonEnv(), PYTHONUNBUFFERED: '1' },
-      });
+      this.process = spawn(
+        venvPython,
+        [scriptPath],
+        withWindowsHideSpawn({
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: { ...getPythonEnv(), PYTHONUNBUFFERED: '1' },
+        })
+      );
 
       this.readline = readline.createInterface({
         input: this.process.stdout!,

@@ -10,6 +10,7 @@ import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { PathManager } from '../utils/path-manager';
+import { withWindowsHideSpawn } from '../utils/subprocess';
 import { RouteRegistry } from '../utils/route-registry';
 import {
   buildDependencyBootstrapScript,
@@ -275,13 +276,17 @@ async function checkSystemDependency(
   const mergedPath = mergedPathEntries.join(path.delimiter);
 
   const commandSucceeded = await new Promise<boolean>(resolve => {
-    const child = spawn('sh', ['-c', checkCommand], {
-      stdio: 'ignore',
-      env: {
-        ...process.env,
-        PATH: mergedPath,
-      },
-    });
+    const child = spawn(
+      'sh',
+      ['-c', checkCommand],
+      withWindowsHideSpawn({
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          PATH: mergedPath,
+        },
+      })
+    );
     child.on('close', code => {
       resolve(code === 0);
     });
@@ -566,7 +571,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       }
 
       // Run installer in background
-      const child = spawn('node', [installerPath], { stdio: 'pipe', detached: false });
+      const child = spawn(
+        'node',
+        [installerPath],
+        withWindowsHideSpawn({ stdio: 'pipe', detached: false })
+      );
       let errorOutput = '';
       child.stderr?.on('data', data => {
         errorOutput += data.toString();
@@ -716,20 +725,24 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
           try {
             await new Promise<void>((resolve, reject) => {
-              const child = spawn(nodeExecutable!, [installerPath], {
-                stdio: 'pipe',
-                detached: false,
-                env: {
-                  ...process.env,
-                  PATH: [
-                    path.join(PathManager.getUserDataPath(), 'bin'),
-                    path.join(os.homedir(), '.local', 'bin'),
-                    '/usr/local/bin',
-                    '/opt/homebrew/bin',
-                    process.env.PATH ?? '',
-                  ].join(path.delimiter),
-                },
-              });
+              const child = spawn(
+                nodeExecutable!,
+                [installerPath],
+                withWindowsHideSpawn({
+                  stdio: 'pipe',
+                  detached: false,
+                  env: {
+                    ...process.env,
+                    PATH: [
+                      path.join(PathManager.getUserDataPath(), 'bin'),
+                      path.join(os.homedir(), '.local', 'bin'),
+                      '/usr/local/bin',
+                      '/opt/homebrew/bin',
+                      process.env.PATH ?? '',
+                    ].join(path.delimiter),
+                  },
+                })
+              );
 
               let errorOutput = '';
               child.stderr?.on('data', data => {

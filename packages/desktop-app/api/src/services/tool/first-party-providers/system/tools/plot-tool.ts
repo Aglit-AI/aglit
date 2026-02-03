@@ -7,6 +7,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import { PathManager } from '../../../../../utils/path-manager';
 import { BaseRouter } from '../../../../../utils/base-router';
+import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 
 type PlotTheme = 'business_light' | 'business_dark';
 
@@ -645,19 +646,25 @@ type RunCommandResult = {
 
 function runCommand(command: string, args: string[], timeoutMs = 30000): Promise<RunCommandResult> {
   return new Promise(resolve => {
-    const child = spawn(command, args, { stdio: 'pipe' });
+    const child = spawn(command, args, withWindowsHideSpawn({ stdio: 'pipe' }));
     let stdout = '';
     let stderr = '';
+    const stdoutStream = child.stdout;
+    const stderrStream = child.stderr;
+    if (!stdoutStream || !stderrStream) {
+      resolve({ success: false, stdout, stderr: 'Process streams unavailable' });
+      return;
+    }
 
     const timeout = setTimeout(() => {
       child.kill('SIGKILL');
       resolve({ success: false, stdout, stderr: 'Command timed out' });
     }, timeoutMs);
 
-    child.stdout.on('data', data => {
+    stdoutStream.on('data', data => {
       stdout += data.toString();
     });
-    child.stderr.on('data', data => {
+    stderrStream.on('data', data => {
       stderr += data.toString();
     });
     child.on('error', error => {

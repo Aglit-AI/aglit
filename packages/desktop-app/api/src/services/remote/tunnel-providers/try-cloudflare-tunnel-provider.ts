@@ -5,6 +5,7 @@ import os from 'os';
 import path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
+import { withWindowsHideSpawn } from '../../../utils/subprocess';
 import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
@@ -129,11 +130,15 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       }`
     );
 
-    const child = spawn(binaryPath, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      // Don't detach - tunnels should die with the parent process on app restart
-      // to avoid orphaned cloudflared processes accumulating
-    });
+    const child = spawn(
+      binaryPath,
+      args,
+      withWindowsHideSpawn({
+        stdio: ['ignore', 'pipe', 'pipe'],
+        // Don't detach - tunnels should die with the parent process on app restart
+        // to avoid orphaned cloudflared processes accumulating
+      })
+    );
 
     // Pipe stderr/stdout for diagnostics so we can see CF errors (e.g., 1033/530)
     child.stdout?.setEncoding('utf-8');

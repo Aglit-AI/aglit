@@ -6,6 +6,7 @@ import * as readline from 'readline';
 import { randomUUID } from 'crypto';
 import { PathManager } from '../../../../../utils/path-manager';
 import { getPythonEnv, fixVenvConfig } from '../../../../../utils/python-env';
+import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
 import {
@@ -436,10 +437,14 @@ class KokoroServer {
           process.env.AGLIT_KOKORO_USE_COREML ?? (process.platform === 'darwin' ? '1' : '0'),
       };
 
-      this.process = spawn(getVenvPython(), [serverPath], {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env,
-      });
+      this.process = spawn(
+        getVenvPython(),
+        [serverPath],
+        withWindowsHideSpawn({
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env,
+        })
+      );
       if (this.process.pid) {
         try {
           ensureKokoroPidDir();
@@ -1611,6 +1616,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
           'espeakng-loader',
           'misaki[en]', // Misaki G2P with English support
           'num2words', // Required by Misaki
+          'onnxruntime',
         ],
         240000
       );
@@ -1847,19 +1853,30 @@ interface RunCommandResult {
 
 function runCommand(command: string, args: string[], timeoutMs = 30000): Promise<RunCommandResult> {
   return new Promise(resolve => {
-    const proc = spawn(command, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: getPythonEnv(),
-    });
+    const proc = spawn(
+      command,
+      args,
+      withWindowsHideSpawn({
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getPythonEnv(),
+      })
+    );
 
     let stdout = '';
     let stderr = '';
 
-    proc.stdout.on('data', chunk => {
+    const stdoutStream = proc.stdout;
+    const stderrStream = proc.stderr;
+    if (!stdoutStream || !stderrStream) {
+      resolve({ success: false, stdout, stderr: 'Process streams unavailable' });
+      return;
+    }
+
+    stdoutStream.on('data', chunk => {
       stdout += chunk.toString();
     });
 
-    proc.stderr.on('data', chunk => {
+    stderrStream.on('data', chunk => {
       stderr += chunk.toString();
     });
 
@@ -2133,17 +2150,27 @@ sf.write('${outputPath}', samples, sr)
 print('OK')
 `;
 
-    const proc = spawn(getVenvPython(), ['-c', pythonScript], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: getPythonEnv(),
-    });
+    const proc = spawn(
+      getVenvPython(),
+      ['-c', pythonScript],
+      withWindowsHideSpawn({
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getPythonEnv(),
+      })
+    );
 
     let stdout = '';
     let stderr = '';
-    proc.stdout.on('data', chunk => {
+    const stdoutStream = proc.stdout;
+    const stderrStream = proc.stderr;
+    if (!stdoutStream || !stderrStream) {
+      return { outputPath: '', error: 'Process streams unavailable' };
+    }
+
+    stdoutStream.on('data', chunk => {
       stdout += chunk.toString();
     });
-    proc.stderr.on('data', chunk => {
+    stderrStream.on('data', chunk => {
       stderr += chunk.toString();
     });
 
@@ -2383,10 +2410,20 @@ for i in range(0, len(data), chunk_size):
     out.flush()
 `;
 
-    const proc = spawn(getVenvPython(), ['-c', pythonScript], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: getPythonEnv(),
-    });
+    const proc = spawn(
+      getVenvPython(),
+      ['-c', pythonScript],
+      withWindowsHideSpawn({
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: getPythonEnv(),
+      })
+    );
+
+    const stdoutStream = proc.stdout;
+    const stderrStream = proc.stderr;
+    if (!stdoutStream || !stderrStream) {
+      throw new Error('Process streams unavailable');
+    }
 
     let stderr = '';
     let headerBuffer = Buffer.alloc(0);
@@ -2411,7 +2448,7 @@ for i in range(0, len(data), chunk_size):
       }
     };
 
-    proc.stdout.on('data', chunk => {
+    stdoutStream.on('data', chunk => {
       if (!wavInfo) {
         headerBuffer = Buffer.concat([headerBuffer, chunk]);
         const parsed = parseWavInfo(headerBuffer);
@@ -2434,7 +2471,7 @@ for i in range(0, len(data), chunk_size):
       flushChunks();
     });
 
-    proc.stderr.on('data', chunk => {
+    stderrStream.on('data', chunk => {
       stderr += chunk.toString();
     });
 

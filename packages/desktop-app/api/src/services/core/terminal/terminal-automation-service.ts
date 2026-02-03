@@ -7,6 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
+import { withWindowsHideExec, withWindowsHideSpawn } from '../../../utils/subprocess';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import {
@@ -1559,7 +1560,7 @@ export class TerminalService {
     console.log(`🔍 [TerminalService] Working directory: ${workingDirectory}`);
     console.log(`⏱️ [TerminalService] Timeout: ${timeoutMs}ms`);
 
-    const execOptions: any = {
+    let execOptions: any = {
       timeout: timeoutMs,
       maxBuffer: 10 * 1024 * 1024, // 10MB buffer (increased for large browser analysis output)
     };
@@ -1580,6 +1581,7 @@ export class TerminalService {
       }
     }
     execOptions.env = env;
+    execOptions = withWindowsHideExec(execOptions);
 
     return new Promise(resolve => {
       const startTime = Date.now();
@@ -1640,12 +1642,16 @@ export class TerminalService {
       let stderr = '';
       let timedOut = false;
 
-      const child = spawn(shellBinary, spawnArgs, {
-        cwd,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsVerbatimArguments: process.platform === 'win32',
-      });
+      const child = spawn(
+        shellBinary,
+        spawnArgs,
+        withWindowsHideSpawn({
+          cwd,
+          env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsVerbatimArguments: process.platform === 'win32',
+        })
+      );
 
       const cleanup = () => {
         child.stdout?.removeListener('data', handleStdout);
@@ -2540,20 +2546,24 @@ This README is generated once per session and provides guidance for analyzing te
         const spawnArgs = this.getShellLoginArgs();
 
         // Use non-interactive shell for better output capture
-        const shellProcess = spawn(spawnCommand, spawnArgs, {
-          cwd: session.workingDirectory,
-          env: {
-            ...process.env,
-            ...session.environmentVariables,
-            PS1: '$ ', // Simple prompt
-            TERM: 'xterm-256color',
-            AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
-              session.allowedReadDirectories?.join(path.delimiter) || '',
-            AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
-              session.allowedWriteDirectories?.join(path.delimiter) || '',
-          },
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
+        const shellProcess = spawn(
+          spawnCommand,
+          spawnArgs,
+          withWindowsHideSpawn({
+            cwd: session.workingDirectory,
+            env: {
+              ...process.env,
+              ...session.environmentVariables,
+              PS1: '$ ', // Simple prompt
+              TERM: 'xterm-256color',
+              AGLIT_SANDBOX_ALLOWED_READ_DIRECTORIES:
+                session.allowedReadDirectories?.join(path.delimiter) || '',
+              AGLIT_SANDBOX_ALLOWED_WRITE_DIRECTORIES:
+                session.allowedWriteDirectories?.join(path.delimiter) || '',
+            },
+            stdio: ['pipe', 'pipe', 'pipe'],
+          })
+        );
 
         // Store the process in the session
         session.process = shellProcess;
