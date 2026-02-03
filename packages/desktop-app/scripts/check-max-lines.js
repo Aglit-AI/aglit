@@ -7,7 +7,9 @@ const IGNORE_CONFIG = path.join(ROOT, 'max-lines-ignore.json');
 const MAX_LINES = 750;
 
 const IGNORED_PATHS = fs.existsSync(IGNORE_CONFIG)
-  ? new Set(JSON.parse(fs.readFileSync(IGNORE_CONFIG, 'utf-8')))
+  ? new Set(
+      JSON.parse(fs.readFileSync(IGNORE_CONFIG, 'utf-8')).map(entry => entry.replace(/\\/g, '/'))
+    )
   : new Set();
 
 const violations = [];
@@ -20,7 +22,8 @@ function walk(dir) {
     }
     const fullPath = path.join(dir, entry.name);
     const relativePath = path.relative(ROOT, fullPath);
-    if (IGNORED_PATHS.has(relativePath)) {
+    const normalizedRelativePath = relativePath.replace(/\\/g, '/');
+    if (IGNORED_PATHS.has(normalizedRelativePath)) {
       continue;
     }
     if (entry.isDirectory()) {

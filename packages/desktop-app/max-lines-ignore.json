@@ -113,6 +113,7 @@
   "src/components/chat/live-stream/FileLiveStreamWindow.tsx",
   "src/components/chat/live-stream/VisualLiveStreamWindow.tsx",
   "src/components/chat/text/TextChatTimeline.tsx",
+  "src/components/chat/text/TextMessageItem.tsx",
   "src/components/chat/tools/request/system/index.tsx",
   "src/components/chat/tools/response/browser/index.tsx",
   "src/components/chat/tools/response/desktop/index.tsx",
