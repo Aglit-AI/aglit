@@ -228,6 +228,7 @@ export default function App() {
   const proactivePendingActionRef = useRef<'click' | 'type' | 'scroll' | null>(null);
   const proactiveLastCaptureRef = useRef(0);
   const proactiveTypingTimeoutRef = useRef<number | null>(null);
+  const isWindows = (window as any)?.electronAPI?.platform === 'win32';
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
@@ -1030,7 +1031,7 @@ export default function App() {
   }, [proactiveAgentModeEnabled]);
 
   const shouldShowChromeExtensionSetup = useCallback((status?: any) => {
-    if (!status?.chromeInstalled) {
+    if (status?.connected) {
       return false;
     }
     if (!status?.extensionInstalled) {
@@ -1796,26 +1797,6 @@ export default function App() {
   const handleOpenChromeExtensions = useCallback(async () => {
     const platform = (window as any)?.electronAPI?.platform;
     if (platform === 'win32') {
-      const targetUrl = 'chrome://extensions/';
-      try {
-        await copyToClipboard(targetUrl);
-        addToast(
-          'Paste chrome://extensions/ into the Chrome address bar (Ctrl+L, Ctrl+V, Enter).',
-          'info',
-          10000
-        );
-      } catch {
-        addToast(
-          'Copy chrome://extensions/ and paste it into the Chrome address bar (Ctrl+L, Ctrl+V, Enter).',
-          'info',
-          10000
-        );
-      }
-      try {
-        await typedApi.post('/system/chrome-extension-open-page', undefined as never);
-      } catch (error) {
-        console.warn('⚠️ [App] Failed to open chrome://extensions:', error);
-      }
       return;
     }
     try {
@@ -1827,6 +1808,24 @@ export default function App() {
         console.warn('⚠️ [App] Failed to open chrome://extensions:', fallbackError);
       }
       console.warn('⚠️ [App] Failed to open chrome://extensions:', error);
+    }
+  }, []);
+
+  const handleCopyChromeExtensionsUrl = useCallback(async () => {
+    const targetUrl = 'chrome://extensions/';
+    try {
+      await copyToClipboard(targetUrl);
+      addToast(
+        'Copied chrome://extensions/. Paste it into Chrome (Ctrl+L, Ctrl+V, Enter).',
+        'info',
+        10000
+      );
+    } catch {
+      addToast(
+        'Copy chrome://extensions/ and paste it into Chrome (Ctrl+L, Ctrl+V, Enter).',
+        'info',
+        10000
+      );
     }
   }, []);
 
@@ -1954,9 +1953,11 @@ export default function App() {
     },
     {
       title: 'Open chrome://extensions',
-      description: 'Open the Chrome extensions page.',
+      description: isWindows
+        ? 'Copy chrome://extensions/ and paste it into Chrome (Ctrl+L, Ctrl+V, Enter).'
+        : 'Open the Chrome extensions page.',
       image: '/chrome-extension-step-extensions-page.png',
-      actionLabel: 'Open chrome://extensions',
+      actionLabel: isWindows ? 'I navigated to the extension page' : 'Open chrome://extensions',
       onAction: async () => {
         await handleOpenChromeExtensions();
         setChromeExtensionSetupStep(2);
@@ -2000,9 +2001,11 @@ export default function App() {
   const chromeExtensionReloadSteps = [
     {
       title: 'Open chrome://extensions',
-      description: 'Open the Chrome extensions page.',
+      description: isWindows
+        ? 'Copy chrome://extensions/ and paste it into Chrome (Ctrl+L, Ctrl+V, Enter).'
+        : 'Open the Chrome extensions page.',
       image: '/chrome-extension-step-extensions-url.png',
-      actionLabel: 'Open chrome://extensions',
+      actionLabel: isWindows ? 'I navigated to the extension page' : 'Open chrome://extensions',
       onAction: async () => {
         await handleOpenChromeExtensions();
         setChromeExtensionReloadStep(1);
@@ -2018,6 +2021,28 @@ export default function App() {
       disabled: false,
     },
   ];
+
+  const preloadChromeExtensionImages = useCallback(() => {
+    const imageSources = [
+      ...chromeExtensionSetupSteps.map(step => step.image),
+      ...chromeExtensionReloadSteps.map(step => step.image),
+    ].filter((src): src is string => Boolean(src));
+
+    imageSources.forEach(src => {
+      const img = new Image();
+      img.src = src;
+    });
+  }, [chromeExtensionReloadSteps, chromeExtensionSetupSteps]);
+
+  useEffect(() => {
+    if (showChromeExtensionSetupDialog || showChromeExtensionReloadDialog) {
+      preloadChromeExtensionImages();
+    }
+  }, [
+    preloadChromeExtensionImages,
+    showChromeExtensionReloadDialog,
+    showChromeExtensionSetupDialog,
+  ]);
 
   return (
     <>
@@ -2386,6 +2411,15 @@ export default function App() {
                 <div className="rounded-xl border border-blue-400/20 bg-blue-500/5 p-4 text-sm text-blue-100/80">
                   <p className="font-semibold text-blue-100">{currentStep.title}</p>
                   <p className="mt-2 leading-relaxed">{currentStep.description}</p>
+                  {isWindows && currentStep.title === 'Open chrome://extensions' && (
+                    <button
+                      type="button"
+                      onClick={handleCopyChromeExtensionsUrl}
+                      className="mt-3 inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                    >
+                      Copy chrome://extensions
+                    </button>
+                  )}
                   {currentStep.image && (
                     <div className="mt-4 overflow-hidden rounded-lg border border-blue-400/20">
                       <img src={currentStep.image} alt={currentStep.title} className="w-full" />
@@ -2468,6 +2502,15 @@ export default function App() {
                 <div className="rounded-xl border border-blue-400/20 bg-blue-500/5 p-4 text-sm text-blue-100/80">
                   <p className="font-semibold text-blue-100">{currentStep.title}</p>
                   <p className="mt-2 leading-relaxed">{currentStep.description}</p>
+                  {isWindows && currentStep.title === 'Open chrome://extensions' && (
+                    <button
+                      type="button"
+                      onClick={handleCopyChromeExtensionsUrl}
+                      className="mt-3 inline-flex items-center justify-center rounded-full border border-blue-500/30 px-4 py-2 text-xs font-semibold text-blue-100/80 transition hover:border-blue-400/60 hover:text-blue-100"
+                    >
+                      Copy chrome://extensions
+                    </button>
+                  )}
                   {currentStep.image && (
                     <div className="mt-4 overflow-hidden rounded-lg border border-blue-400/20">
                       <img src={currentStep.image} alt={currentStep.title} className="w-full" />

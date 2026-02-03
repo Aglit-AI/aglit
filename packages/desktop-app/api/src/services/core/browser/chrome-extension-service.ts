@@ -1353,10 +1353,16 @@ export class ChromeExtensionService {
     if (process.platform === 'darwin') {
       return fs.existsSync('/Applications/Google Chrome.app');
     } else if (process.platform === 'win32') {
+      const programFiles = process.env['ProgramFiles'] || 'C:\\Program Files';
+      const programFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+      const localAppData = process.env.LOCALAPPDATA;
       const paths = [
-        'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-        'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-      ];
+        path.join(programFiles, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(programFilesX86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        localAppData
+          ? path.join(localAppData, 'Google', 'Chrome', 'Application', 'chrome.exe')
+          : null,
+      ].filter(Boolean) as string[];
       return paths.some(p => fs.existsSync(p));
     }
     return false;
