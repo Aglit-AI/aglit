@@ -293,6 +293,18 @@ export class ChatHistoryTool extends BaseTool {
       );
     };
 
+    const hasRealUserMessage = (conversation: SessionConversation): boolean => {
+      if ((conversation.messages ?? []).some(message => message.role === 'user')) {
+        return true;
+      }
+      const sessionContext = conversation.sessionContext as Record<string, unknown> | undefined;
+      const firstUserMessage =
+        typeof sessionContext?.firstUserMessage === 'string'
+          ? sessionContext.firstUserMessage.trim()
+          : '';
+      return firstUserMessage.length > 0;
+    };
+
     const isHiddenSession = (conversation: SessionConversation): boolean => {
       const sessionContext = conversation.sessionContext as Record<string, unknown> | undefined;
       if (sessionContext?.hidden === true) {
@@ -362,7 +374,8 @@ export class ChatHistoryTool extends BaseTool {
         includeToolExecutions: false,
       } as const;
       const allowEmptySummaries =
-        query.includeMessages === false && query.includeToolExecutions === false;
+        includeHidden ||
+        !(query.includeMessages === false && query.includeToolExecutions === false);
 
       const result = await this.chatHistoryService.getRecentConversations(query);
       fetchedTotal = result.totalCount;
@@ -381,6 +394,9 @@ export class ChatHistoryTool extends BaseTool {
         }
 
         if (shouldHidePrewarm(conversation as SessionConversation)) {
+          continue;
+        }
+        if (!includeHidden && !hasRealUserMessage(conversation as SessionConversation)) {
           continue;
         }
 

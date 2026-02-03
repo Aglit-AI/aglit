@@ -1379,14 +1379,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Derived state - timeline items and latest assistant message
   // ============================================================================
 
+  const shouldHidePrewarmGreeting =
+    hidePrewarmGreeting || (isAwaitingUserMessage && !hasVisibleUserMessage);
+
   // Build timeline items internally from session
   const items = useMemo(
     () =>
       buildTimelineItems(session, {
         includeHiddenMessages: showHiddenMessages,
-        hidePrewarmGreeting,
+        hidePrewarmGreeting: shouldHidePrewarmGreeting,
       }),
-    [session, showHiddenMessages, hidePrewarmGreeting]
+    [session, showHiddenMessages, shouldHidePrewarmGreeting]
   );
 
   // Derive latest assistant message from timeline items
@@ -1528,10 +1531,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     typeof session.sessionContext?.prewarmGreeting === 'string'
       ? session.sessionContext.prewarmGreeting.trim()
       : '';
-  const hasUserMessage = useMemo(
-    () => items.some(item => item.type === 'message' && item.data?.role === 'user'),
-    [items]
-  );
+  const hasUserMessage = hasVisibleUserMessage;
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
     isSessionActive &&
@@ -2118,7 +2118,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return (
       <div className="flex w-full h-full flex-col items-start justify-start px-4 py-4 text-left text-slate-300 sm:px-6 sm:py-4 overflow-y-auto">
         <div className="flex flex-col items-start gap-2 sm:gap-4 my-auto w-full">
-          {prewarmGreeting && !hidePrewarmGreeting ? (
+          {prewarmGreeting && !shouldHidePrewarmGreeting ? (
             <div className="w-full max-w-2xl mx-auto px-2 sm:px-0">
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {prewarmGreeting}

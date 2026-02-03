@@ -4,7 +4,12 @@ import { resolveToolInput } from './shared/args.js';
 import fs from 'node:fs';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime.js';
 
-type GeminiAction = GeminiToolInput['action'] | 'send_chat' | 'generate_image' | 'attach_image';
+type GeminiAction =
+  | GeminiToolInput['action']
+  | 'send_chat'
+  | 'generate_image'
+  | 'attach_image'
+  | 'check_status';
 
 type NavigationResult = {
   windowId: string;
@@ -23,6 +28,8 @@ type ViewSummary = {
 
 const BASE_URL = 'https://gemini.google.com/app';
 const DEFAULT_WAIT_MS = 1200;
+const NAVIGATION_TIMEOUT_MS = 8000;
+const NAVIGATION_TOOL_TIMEOUT_MS = 10000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -38,6 +45,39 @@ const parseNumber = (value: unknown): number | undefined => {
 const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
+};
+
+const isTimeoutError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes('timed out') ||
+    normalized.includes('timeout') ||
+    normalized.includes('time out') ||
+    normalized.includes('etimedout')
+  );
+};
+
+const runToolWithTimeout = async <T>(promise: Promise<T>, timeoutMs: number): Promise<T> => {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  let didTimeout = false;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      didTimeout = true;
+      reject(new Error(`Timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
+    if (didTimeout) {
+      void promise.catch(() => undefined);
+    }
+  }
 };
 
 type NormalizedInput = GeminiToolInput & {
@@ -59,6 +99,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'send_chat',
     'generate_image',
     'attach_image',
+    'check_status',
     'new_chat',
     'open_settings',
   ];
@@ -87,19 +128,61 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
 const navigateTo = async (
   url: string,
   input: NormalizedInput,
-  reason: string
+  reason: string,
+  allowTimeout: boolean
 ): Promise<NavigationResult> => {
-  const navResponse = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      ...(input.windowId ? { windowId: input.windowId } : {}),
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
-  });
+  let navResponse: unknown;
+  try {
+    const navPromise = runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        url,
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        ...(input.windowId ? { windowId: input.windowId } : {}),
+        ...(input.browserType ? { browserType: input.browserType } : {}),
+        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+      },
+      reason,
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+    navResponse = await runToolWithTimeout(navPromise, NAVIGATION_TOOL_TIMEOUT_MS);
+  } catch (error) {
+    if (allowTimeout && isTimeoutError(error)) {
+      let recoveredWindowId = input.windowId;
+      if (!recoveredWindowId) {
+        try {
+          const listPromise = runTool({
+            toolName: 'p1_browser',
+            args: { action: 'list' },
+            reason: 'List browser sessions after timeout',
+            timeoutMs: 3000,
+          });
+          const listResponse = await runToolWithTimeout(listPromise, 3000);
+          const listResult = unwrapToolResult(listResponse) || {};
+          const browsers = Array.isArray((listResult as any).browsers)
+            ? (listResult as any).browsers
+            : [];
+          const targetSessionId = process.env.AGLIT_SESSION_ID?.trim();
+          const match = targetSessionId
+            ? browsers.find(
+                (browser: any) =>
+                  browser?.sessionId === targetSessionId && typeof browser?.windowId === 'string'
+              )
+            : browsers.find((browser: any) => typeof browser?.windowId === 'string');
+          recoveredWindowId =
+            typeof match?.windowId === 'string' ? match.windowId.trim() : undefined;
+        } catch {
+          recoveredWindowId = undefined;
+        }
+      }
+      return {
+        windowId: recoveredWindowId || input.windowId || 'pending',
+        url,
+      };
+    }
+    throw error;
+  }
 
   const navResult = unwrapToolResult(navResponse) || {};
   const windowId = navResult.windowId || input.windowId;
@@ -122,6 +205,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     toolName: 'p1_browser',
     args: { action: 'execute_javascript', windowId, code },
     reason,
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
   const result = unwrapToolResult(response);
   return result?.result ?? result;
@@ -133,6 +217,7 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     toolName: 'p1_desktop',
     args: { action: 'view', appId },
     reason,
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
   const viewResult = unwrapToolResult(response) || {};
   const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;
@@ -183,35 +268,7 @@ const waitForResponse = async (
   const pollInterval = 1000;
 
   while (Date.now() - startTime < timeoutMs) {
-    const script = `(() => {
-      // Check if still loading (look for loading indicators)
-      const loading = document.querySelector('[aria-label*="loading"], .loading, [data-loading="true"], .animate-pulse');
-      if (loading) {
-        return { loading: true };
-      }
-
-      // Find the latest response - Gemini typically shows responses in message containers
-      const responses = document.querySelectorAll('model-response, [data-message-author-role="assistant"], .response-content, .message-content');
-      if (!responses.length) {
-        return { loading: true };
-      }
-
-      const lastResponse = responses[responses.length - 1];
-      const text = lastResponse?.textContent?.trim() || '';
-
-      // Look for generated images in the response
-      const images = Array.from(lastResponse?.querySelectorAll('img[src*="blob:"], img[src*="data:image"], img.generated-image') || [])
-        .map(img => img.src)
-        .filter(src => src && src.length > 0);
-
-      return {
-        response: text,
-        images: images.length > 0 ? images : undefined,
-        loading: false
-      };
-    })()`;
-
-    const result = await runBrowserScript(windowId, script, 'Check for Gemini response');
+    const result = await checkResponseStatus(windowId);
 
     if (result && !result.loading && (result.response || result.images)) {
       return { response: result.response, images: result.images };
@@ -221,6 +278,36 @@ const waitForResponse = async (
   }
 
   return { error: 'Response timeout' };
+};
+
+const checkResponseStatus = async (
+  windowId: string
+): Promise<{ loading: boolean; response?: string; images?: string[]; error?: string }> => {
+  const script = `(() => {
+    const loadingIndicator = document.querySelector('[aria-label*="loading"], .loading, [data-loading="true"], .animate-pulse');
+    const responses = document.querySelectorAll('model-response, [data-message-author-role="assistant"], .response-content, .message-content');
+    if (!responses.length) {
+      return { loading: true };
+    }
+
+    const lastResponse = responses[responses.length - 1];
+    const text = lastResponse?.textContent?.trim() || '';
+    const images = Array.from(lastResponse?.querySelectorAll('img[src*="blob:"], img[src*="data:image"], img.generated-image') || [])
+      .map(img => img.src)
+      .filter(src => src && src.length > 0);
+
+    return {
+      loading: Boolean(loadingIndicator),
+      response: text || undefined,
+      images: images.length > 0 ? images : undefined
+    };
+  })()`;
+
+  const result = await runBrowserScript(windowId, script, 'Check Gemini response status');
+  if (!result) {
+    return { loading: true, error: 'No response data' };
+  }
+  return result;
 };
 
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
@@ -326,8 +413,26 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
+  if (input.action === 'check_status') {
+    if (!input.windowId) {
+      throw new Error('windowId is required for check_status action.');
+    }
+
+    const data = await checkResponseStatus(input.windowId);
+
+    const output: GeminiToolOutput = {
+      success: true,
+      action: input.action,
+      windowId: input.windowId,
+      data,
+    };
+
+    console.log(JSON.stringify(output, null, 2));
+    process.exit(0);
+  }
+
   const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : BASE_URL;
-  const nav = await navigateTo(targetUrl, input, 'Open Gemini');
+  const nav = await navigateTo(targetUrl, input, 'Open Gemini', input.action === 'open');
 
   if (input.waitMs) {
     await sleep(input.waitMs);

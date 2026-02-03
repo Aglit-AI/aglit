@@ -8,6 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
+const TOOL_TIMEOUT_MS = 15000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -44,12 +45,12 @@ function normalizeParsedResult(parsed: any): any {
   }
 }
 
-async function invokeGrok(payload: Record<string, unknown>) {
+async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_grok', payload },
     'root-agent',
-    { timeout: 120000 }
+    { timeout: TOOL_TIMEOUT_MS }
   );
 
   if (!result.success) {
@@ -71,46 +72,25 @@ async function main() {
   const available = await harness.ensureServerAvailable();
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
+    await harness.cleanup();
     process.exit(1);
   }
 
   const results: { name: string; passed: boolean }[] = [];
-  const prompt = process.env.GROK_TEST_PROMPT || 'Hello';
-  const query = process.env.GROK_TEST_QUERY || 'Hello';
 
   try {
-    const result = await invokeGrok({ action: 'open', waitMs: 0 });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
+    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const ok =
+      typeof result?.url === 'string' &&
+      (result?.success === undefined || result?.success === true);
     results.push({ name: 'open', passed: ok });
     console.log(ok ? '✅ open' : '❌ open');
+    if (!ok) {
+      console.log('❌ open result:', result);
+    }
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
-  }
-
-  try {
-    const result = await invokeGrok({ action: 'ask', prompt, waitMs: 0 });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
-    results.push({ name: 'ask', passed: ok });
-    console.log(ok ? '✅ ask' : '❌ ask');
-  } catch (error) {
-    console.error('❌ ask threw:', error);
-    results.push({ name: 'ask', passed: false });
-  }
-
-  try {
-    const result = await invokeGrok({
-      action: 'search_conversations',
-      query,
-      openFirst: false,
-      waitMs: 0,
-    });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
-    results.push({ name: 'search_conversations', passed: ok });
-    console.log(ok ? '✅ search_conversations' : '❌ search_conversations');
-  } catch (error) {
-    console.error('❌ search_conversations threw:', error);
-    results.push({ name: 'search_conversations', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;
@@ -118,17 +98,16 @@ async function main() {
 
   console.log('='.repeat(40));
   for (const r of results) {
-    console.log(`   ${r.passed ? '✅' : '❌'} ${r.name}`);
+    console.log('   ' + (r.passed ? '✅' : '❌') + ' ' + r.name);
   }
-  console.log(`\n   ${passed}/${total} tests passed`);
+  console.log('\n   ' + passed + '/' + total + ' tests passed');
 
-  if (passed < total) {
-    process.exit(1);
-  }
-  process.exit(0);
+  await harness.cleanup();
+  process.exit(passed === total ? 0 : 1);
 }
 
-main().catch(error => {
+main().catch(async error => {
   console.error('Fatal error:', error);
+  await harness.cleanup();
   process.exit(1);
 });

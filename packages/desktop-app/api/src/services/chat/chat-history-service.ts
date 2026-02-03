@@ -659,6 +659,9 @@ export class ChatHistoryService {
         `Session ${sessionId.split('-').pop()}`;
       const agentName = await this.loadAgentName(sessionPath, agentId);
       const logScan = await this.scanConversationLogLight(sessionPath);
+      const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
+      const hiddenUntilUserMessage =
+        extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
       const sessionContext = {
         totalToolCalls: 0,
         hasError: false,
@@ -678,8 +681,8 @@ export class ChatHistoryService {
         ...(logScan.hasHiddenPrewarmGreeting && !logScan.hasUserMessage
           ? { hiddenUntilUserMessage: true }
           : {}),
-        ...(extractedInfo.hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
-        ...(extractedInfo.awaitingUserMessage ? { awaitingUserMessage: true } : {}),
+        ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
+        ...(awaitingUserMessage ? { awaitingUserMessage: true } : {}),
         ...(extractedInfo.prewarmGreeting
           ? { prewarmGreeting: extractedInfo.prewarmGreeting }
           : {}),
@@ -783,6 +786,9 @@ export class ChatHistoryService {
     let effectiveAwaitingUserMessage = extractedInfo.awaitingUserMessage === true;
     if (effectiveHiddenUntilUserMessage && hasUserMessages) {
       effectiveHiddenUntilUserMessage = false;
+    }
+    if (effectiveAwaitingUserMessage && !hasUserMessages) {
+      effectiveHiddenUntilUserMessage = true;
     }
     if (
       effectiveAwaitingUserMessage &&

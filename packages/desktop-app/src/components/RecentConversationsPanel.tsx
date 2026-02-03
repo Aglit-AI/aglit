@@ -444,6 +444,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const sourceSummaries = includeRecentHistory ? summaries : [];
 
     for (const summary of sourceSummaries) {
+      if (
+        summary.sessionContext?.hiddenUntilUserMessage === true ||
+        summary.sessionContext?.awaitingUserMessage === true
+      ) {
+        continue;
+      }
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
         title: sanitizeTitle(summary.title, 'Session'),

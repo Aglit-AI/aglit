@@ -12,6 +12,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
+const TOOL_TIMEOUT_MS = 15000;
 
 const DEVICE_NAME = process.env.SMARTTV_DEVICE_NAME || 'SmartTV 4k';
 const DEVICE_IP = process.env.SMARTTV_DEVICE_IP || '';
@@ -39,7 +40,12 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
 }
 
 async function getCustomToolsList(): Promise<any[] | null> {
-  const result = await harness.executeCustomTool('p1_custom', { action: 'describe' }, 'root-agent');
+  const result = await harness.executeCustomTool(
+    'p1_custom',
+    { action: 'describe', search: 'smarttv', limit: 100 },
+    'root-agent',
+    { timeout: TOOL_TIMEOUT_MS }
+  );
 
   if (!result.success) {
     console.error('Describe action failed:', result.error);
@@ -62,6 +68,7 @@ async function main() {
   const available = await harness.ensureServerAvailable();
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
+    await harness.cleanup();
     process.exit(1);
   }
 
@@ -101,7 +108,7 @@ async function main() {
         'p1_custom',
         { action: 'invoke', x_aglit_tool_name: 'custom_smarttv_crunchyroll', payload },
         'root-agent',
-        { timeout: 120000 }
+        { timeout: TOOL_TIMEOUT_MS }
       );
 
       if (!result.success) {
@@ -133,12 +140,15 @@ async function main() {
   console.log(`\n   ${passed}/${total} tests passed`);
 
   if (passed < total) {
+    await harness.cleanup();
     process.exit(1);
   }
+  await harness.cleanup();
   process.exit(0);
 }
 
-main().catch(error => {
+main().catch(async error => {
   console.error('Fatal error:', error);
+  await harness.cleanup();
   process.exit(1);
 });

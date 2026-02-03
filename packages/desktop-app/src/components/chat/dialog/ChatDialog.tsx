@@ -1559,13 +1559,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             greetingText?.slice(0, 60)
           );
           const activeSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
+          const existingConversation = activeSessionId
+            ? useSessionConversationStore.getState().getConversation(activeSessionId)
+            : null;
+          const existingContext = existingConversation?.sessionContext ?? null;
+          const hasUserMessage = Boolean(
+            existingConversation?.messages?.some(
+              message => message.role === 'user' && message.hidden !== true
+            )
+          );
           if (activeSessionId) {
-            const existingContext = useSessionConversationStore
-              .getState()
-              .getConversation(activeSessionId)?.sessionContext;
             const alreadyAwaiting = existingContext?.awaitingUserMessage === true;
             updateLocalSessionContext(activeSessionId, {
               awaitingUserMessage: true,
+              hiddenUntilUserMessage: true,
+              prewarmGreeting: greetingText ?? null,
             });
             if (!alreadyAwaiting) {
               markSessionActive(activeSessionId, {
@@ -1585,7 +1593,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             setSkipIntroFromPrewarm(true);
           }
           // Show prewarmed greeting text in voice dialog if available
-          if (greetingText) {
+          if (greetingText && hasUserMessage && existingContext?.hiddenUntilUserMessage !== true) {
             queueVoiceDialogUpdate(activeSessionId, greetingText, 'assistant', Date.now());
           }
           // Clear any stale approval UI while waiting for user input

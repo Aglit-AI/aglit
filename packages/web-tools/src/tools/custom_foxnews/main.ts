@@ -22,6 +22,8 @@ type ViewSummary = {
 
 const BASE_URL = 'https://www.foxnews.com';
 const DEFAULT_WAIT_MS = 1200;
+const NAVIGATION_TIMEOUT_MS = 8000;
+const NAVIGATION_TOOL_TIMEOUT_MS = 10000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -37,6 +39,11 @@ const parseNumber = (value: unknown): number | undefined => {
 const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
+};
+
+const isTimeoutError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.toLowerCase().includes('timed out');
 };
 
 type NormalizedInput = FoxnewsToolInput & {
@@ -67,19 +74,33 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
 const navigateTo = async (
   url: string,
   input: NormalizedInput,
-  reason: string
+  reason: string,
+  allowTimeout: boolean
 ): Promise<NavigationResult> => {
-  const navResponse = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'navigate',
-      url,
-      ...(input.windowId ? { windowId: input.windowId } : {}),
-      ...(input.browserType ? { browserType: input.browserType } : {}),
-      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
-    },
-    reason,
-  });
+  let navResponse: unknown;
+  try {
+    navResponse = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        url,
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        ...(input.windowId ? { windowId: input.windowId } : {}),
+        ...(input.browserType ? { browserType: input.browserType } : {}),
+        ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+      },
+      reason,
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if (allowTimeout && isTimeoutError(error)) {
+      return {
+        windowId: input.windowId || 'pending',
+        url,
+      };
+    }
+    throw error;
+  }
 
   const navResult = unwrapToolResult(navResponse) || {};
   const windowId = navResult.windowId || input.windowId;
@@ -102,6 +123,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     toolName: 'p1_browser',
     args: { action: 'execute_javascript', windowId, code },
     reason,
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
   const result = unwrapToolResult(response);
   return result?.result ?? result;
@@ -113,6 +135,7 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     toolName: 'p1_desktop',
     args: { action: 'view', appId },
     reason,
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
   const viewResult = unwrapToolResult(response) || {};
   const window = Array.isArray(viewResult.windows) ? viewResult.windows[0] : undefined;

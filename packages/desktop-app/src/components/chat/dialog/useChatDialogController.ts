@@ -5045,6 +5045,24 @@ export function useChatDialogController({
 
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
+        const awaitingUserMessage =
+          awaitingUserMessageRef.current[trackedSessionId] === true ||
+          hiddenUntilUserMessageRef.current[trackedSessionId] === true;
+        const hasUserMessage = Boolean(
+          currentSession?.messages?.some(
+            message => message.role === 'user' && message.hidden !== true
+          )
+        );
+        if (awaitingUserMessage && !hasUserMessage) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(
+              '🛑 [ChatDialogController] Ignoring session_stop for hidden prewarm session'
+            );
+          }
+          setLoading(false);
+          return;
+        }
+
         // Check if auto-continue is needed (session ended without finalization)
         const autoContinue = (event as any)?.autoContinue === true;
 

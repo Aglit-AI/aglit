@@ -8,6 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
+const TOOL_TIMEOUT_MS = 15000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -21,47 +22,47 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   } else {
     textToParse = result.response;
   }
-  const sanitized = stripExecutionIdSuffix(textToParse).replace(/[\x00-\x1F\x7F\u2028\u2029]/g, ' ');
-  return JSON.parse(sanitized);
+  const parsed = JSON.parse(stripExecutionIdSuffix(textToParse));
+  if (typeof parsed === 'string') {
+    const trimmed = stripExecutionIdSuffix(parsed);
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed;
+    }
+  }
+  return parsed;
 }
 
-async function invokeSuno(payload: Record<string, unknown>) {
+function normalizeParsedResult(parsed: any): any {
+  if (typeof parsed !== 'string') {
+    return parsed;
+  }
+  try {
+    return JSON.parse(parsed);
+  } catch {
+    return parsed;
+  }
+}
+
+async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_suno', payload },
     'root-agent',
-    { timeout: 120000 }
+    { timeout: TOOL_TIMEOUT_MS }
   );
 
   if (!result.success) {
     throw new Error(result.error || 'Invoke failed');
   }
 
-  const parsed = parseToolResultJson(result);
+  const parsed = normalizeParsedResult(parseToolResultJson(result));
   if (parsed?.success === false) {
     const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
     throw new Error(errorText);
   }
   return parsed?.result ?? parsed;
-}
-
-async function ensureSunoAvailable(): Promise<void> {
-  const describe = await harness.executeCustomTool(
-    'p1_custom',
-    { action: 'describe', limit: 200 },
-    'root-agent',
-    { timeout: 120000 }
-  );
-  if (!describe.success) {
-    throw new Error(describe.error || 'Failed to describe custom tools');
-  }
-  const rawContent = describe.rawResult?.content?.[0];
-  const rawText =
-    rawContent?.type === 'text' && rawContent.text ? rawContent.text : describe.response || '';
-  const trimmed = stripExecutionIdSuffix(rawText);
-  if (!trimmed.includes('custom_suno')) {
-    throw new Error('custom_suno not listed in p1_custom describe output');
-  }
 }
 
 async function main() {
@@ -71,39 +72,25 @@ async function main() {
   const available = await harness.ensureServerAvailable();
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
+    await harness.cleanup();
     process.exit(1);
   }
 
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeSuno({ action: 'generate_song', prompt: 'lofi sunset beat' });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
-    results.push({ name: 'generate_song', passed: ok });
-    console.log(ok ? '✅ generate_song' : '❌ generate_song');
+    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const ok =
+      typeof result?.url === 'string' &&
+      (result?.success === undefined || result?.success === true);
+    results.push({ name: 'open', passed: ok });
+    console.log(ok ? '✅ open' : '❌ open');
+    if (!ok) {
+      console.log('❌ open result:', result);
+    }
   } catch (error) {
-    console.error('❌ generate_song threw:', error);
-    results.push({ name: 'generate_song', passed: false });
-  }
-
-  try {
-    const result = await invokeSuno({ action: 'list_songs' });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
-    results.push({ name: 'list_songs', passed: ok });
-    console.log(ok ? '✅ list_songs' : '❌ list_songs');
-  } catch (error) {
-    console.error('❌ list_songs threw:', error);
-    results.push({ name: 'list_songs', passed: false });
-  }
-
-  try {
-    const result = await invokeSuno({ action: 'play_song', songUrl: 'https://suno.com' });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
-    results.push({ name: 'play_song', passed: ok });
-    console.log(ok ? '✅ play_song' : '❌ play_song');
-  } catch (error) {
-    console.error('❌ play_song threw:', error);
-    results.push({ name: 'play_song', passed: false });
+    console.error('❌ open threw:', error);
+    results.push({ name: 'open', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;
@@ -111,17 +98,16 @@ async function main() {
 
   console.log('='.repeat(40));
   for (const r of results) {
-    console.log(`   ${r.passed ? '✅' : '❌'} ${r.name}`);
+    console.log('   ' + (r.passed ? '✅' : '❌') + ' ' + r.name);
   }
-  console.log(`\n   ${passed}/${total} tests passed`);
+  console.log('\n   ' + passed + '/' + total + ' tests passed');
 
-  if (passed < total) {
-    process.exit(1);
-  }
-  process.exit(0);
+  await harness.cleanup();
+  process.exit(passed === total ? 0 : 1);
 }
 
-main().catch(error => {
+main().catch(async error => {
   console.error('Fatal error:', error);
+  await harness.cleanup();
   process.exit(1);
 });

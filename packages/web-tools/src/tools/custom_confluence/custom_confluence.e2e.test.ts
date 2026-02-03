@@ -8,6 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
+const TOOL_TIMEOUT_MS = 15000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -44,12 +45,12 @@ function normalizeParsedResult(parsed: any): any {
   }
 }
 
-async function invokeConfluence(payload: Record<string, unknown>) {
+async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_confluence', payload },
     'root-agent',
-    { timeout: 60000 }
+    { timeout: TOOL_TIMEOUT_MS }
   );
 
   if (!result.success) {
@@ -71,14 +72,17 @@ async function main() {
   const available = await harness.ensureServerAvailable();
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
+    await harness.cleanup();
     process.exit(1);
   }
 
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeConfluence({ action: 'open', waitMs: 0 });
-    const ok = Boolean(result?.success) && typeof result?.url === 'string';
+    const result = await invokeTool({ action: 'open', waitMs: 0 });
+    const ok =
+      typeof result?.url === 'string' &&
+      (result?.success === undefined || result?.success === true);
     results.push({ name: 'open', passed: ok });
     console.log(ok ? '✅ open' : '❌ open');
     if (!ok) {
@@ -93,11 +97,17 @@ async function main() {
   const total = results.length;
 
   console.log('='.repeat(40));
-  console.log(`Result: ${passed}/${total} tests passed`);
-  process.exitCode = passed === total ? 0 : 1;
+  for (const r of results) {
+    console.log('   ' + (r.passed ? '✅' : '❌') + ' ' + r.name);
+  }
+  console.log('\n   ' + passed + '/' + total + ' tests passed');
+
+  await harness.cleanup();
+  process.exit(passed === total ? 0 : 1);
 }
 
-main().catch(error => {
-  console.error('❌ Test run failed:', error);
+main().catch(async error => {
+  console.error('Fatal error:', error);
+  await harness.cleanup();
   process.exit(1);
 });

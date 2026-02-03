@@ -561,6 +561,11 @@ const callViaHelper = async (
   throw new Error('Local SDK IPC helper retry attempts exhausted.');
 };
 
+const shouldLogIpc = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_LOG_IPC_REQUESTS ?? ''}`.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+};
+
 const allowSocketFallback = (): boolean => {
   const raw = `${process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK ?? ''}`.trim().toLowerCase();
   if (raw === '1' || raw === 'true' || raw === 'yes') {
@@ -799,6 +804,9 @@ export async function callLocalSdkIpc(
   request: IpcEnvelope['request'],
   options?: IpcClientOptions
 ): Promise<unknown> {
+  if (shouldLogIpc()) {
+    console.error('[sdk-ipc] request', { method: request.method, path: request.path });
+  }
   const configPath = resolveConfigPath(options?.configPath);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const config = loadConfig(configPath);
