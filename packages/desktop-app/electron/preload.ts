@@ -26,7 +26,8 @@ interface Message {
 }
 
 const serverHost = resolveRuntimeEnvValue('SERVER_HOST', 'localhost') ?? 'localhost';
-const serverPort = resolveRuntimeEnvValue('SERVER_PORT', '49117') ?? '49117';
+const serverPort =
+  resolveRuntimeEnvValue('SERVER_PORT') ?? resolveRuntimeEnvValue('PORT') ?? '49117';
 const apiBaseUrl =
   resolveRuntimeEnvValue('VITE_API_BASE_URL') ?? `http://${serverHost}:${serverPort}`;
 

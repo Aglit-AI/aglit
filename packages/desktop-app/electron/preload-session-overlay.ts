@@ -8,6 +8,7 @@
 
 import { contextBridge, ipcRenderer } from 'electron';
 import log from 'electron-log/renderer';
+import { resolveRuntimeEnvValue } from '../shared/runtime-env';
 
 // Initialize renderer logging - forwards to main process log file
 log.transports.ipc.level = 'info';
@@ -22,6 +23,15 @@ type AgentConfig = ApiAgent & {
   scope?: 'local' | 'personal' | 'team' | 'organization';
   apiKeys?: Array<{ id?: string; name?: string }>;
 };
+
+const serverHost = resolveRuntimeEnvValue('SERVER_HOST', 'localhost') ?? 'localhost';
+const serverPort =
+  resolveRuntimeEnvValue('SERVER_PORT') ?? resolveRuntimeEnvValue('PORT') ?? '49117';
+const apiBaseUrl =
+  resolveRuntimeEnvValue('VITE_API_BASE_URL') ?? `http://${serverHost}:${serverPort}`;
+
+// Ensure overlay renderers use the runtime API port (prod uses 49217 on Windows).
+(window as any).__API_BASE_URL__ = apiBaseUrl;
 
 // Types for avatar overlay API
 type ChatUIMode = 'text' | 'voice';

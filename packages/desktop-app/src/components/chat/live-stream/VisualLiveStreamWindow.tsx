@@ -18,6 +18,7 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
+import log from 'electron-log/renderer';
 import { Loader2 } from 'lucide-react';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
@@ -204,6 +205,15 @@ const toRgba = (color: string | undefined, alpha: number): string => {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 };
 
+const logLiveStream = (level: 'info' | 'warn' | 'error', message: string, payload?: unknown) => {
+  if (typeof window === 'undefined') return;
+  if (!(window as any).electronAPI) return;
+  const data = payload ? ` ${JSON.stringify(payload)}` : '';
+  if (level === 'info') log.info(`${message}${data}`);
+  if (level === 'warn') log.warn(`${message}${data}`);
+  if (level === 'error') log.error(`${message}${data}`);
+};
+
 /**
  * Props for VisualLiveStreamWindow.
  */
@@ -367,6 +377,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Debug: Log when we have no visual frames but have a stream
   useEffect(() => {
     if (visualFrames.length === 0 && streamId) {
+      logLiveStream('warn', '[LiveStream] No visual frames', {
+        streamId,
+        sessionId,
+        totalFrames: frames?.length ?? 0,
+        frameTypes: frames?.map(f => f.type) ?? [],
+        status,
+      });
       console.warn('[VisualLiveStreamWindow] No visual frames for stream:', {
         streamId,
         sessionId,
@@ -379,6 +396,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   useEffect(() => {
     if (!streamId) return;
+    logLiveStream('info', '[LiveStream] Window mounted', {
+      streamId,
+      sessionId,
+      appId,
+      appName,
+      windowName,
+      status,
+      apiBaseUrl: typeof window !== 'undefined' ? ((window as any).__API_BASE_URL__ ?? null) : null,
+      locationHref: typeof window !== 'undefined' ? window.location.href : null,
+      protocol: typeof window !== 'undefined' ? window.location.protocol : null,
+    });
     const payload = {
       streamId,
       sessionId,
@@ -387,6 +415,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       annotations: annotations?.length ?? 0,
       status,
     };
+    logLiveStream('info', '[LiveStream] Frame counts', payload);
     console.log(`[VisualLiveStreamWindow] Frame counts ${JSON.stringify(payload)}`);
   }, [streamId, sessionId, frames?.length, visualFrames.length, annotations?.length, status]);
 
@@ -588,6 +617,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       return;
     }
     if (!rawFrameSrc) {
+      logLiveStream('warn', '[LiveStream] Frame path unresolved', {
+        streamId,
+        sessionId,
+        path: selectedFrame.path,
+        appId,
+        status,
+        apiBaseUrl:
+          typeof window !== 'undefined' ? ((window as any).__API_BASE_URL__ ?? null) : null,
+        locationHref: typeof window !== 'undefined' ? window.location.href : null,
+      });
       console.warn('[VisualLiveStreamWindow] Frame path could not be resolved', {
         streamId,
         sessionId,
@@ -611,6 +650,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       desiredFrameSrcType: typeof desiredFrameSrc,
       desiredFrameSrc,
     };
+    logLiveStream('info', '[LiveStream] Frame src resolved', payload);
     console.log(`[VisualLiveStreamWindow] Frame src resolved ${JSON.stringify(payload)}`);
   }, [desiredFrameSrc, rawFrameSrc, selectedFrame?.path, sessionId, signedUrl, streamId]);
 
@@ -622,6 +662,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         rawFrameSrc: rawFrameSrc.slice(0, 200),
         chatMode: typeof window !== 'undefined' ? (window as any).__CHAT_MODE__ : null,
       };
+      logLiveStream('warn', '[LiveStream] Frame URL not signed', payload);
       console.warn(`[VisualLiveStreamWindow] Frame URL not signed ${JSON.stringify(payload)}`);
     }
   }, [rawFrameSrc, sessionId, signedUrl, streamId]);
@@ -695,10 +736,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       pending: framePending,
     };
     if (desiredFrameSrc && !frameSrc) {
+      logLiveStream('warn', '[LiveStream] Frame buffer pending', payload);
       console.warn(`[VisualLiveStreamWindow] Frame buffer pending ${JSON.stringify(payload)}`);
       return;
     }
     if (frameSrc) {
+      logLiveStream('info', '[LiveStream] Frame buffer ready', payload);
       console.log(`[VisualLiveStreamWindow] Frame buffer ready ${JSON.stringify(payload)}`);
     }
   }, [desiredFrameSrc, framePending, frameSrc, sessionId, streamId]);
@@ -707,6 +750,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!frameSrc || !streamId) return;
     const probe = new Image();
     probe.onload = () => {
+      logLiveStream('info', '[LiveStream] Probe image loaded', {
+        streamId,
+        sessionId,
+        src: frameSrc.slice(0, 200),
+      });
       console.log(
         `[VisualLiveStreamWindow] Probe image loaded ${JSON.stringify({
           streamId,
@@ -716,6 +764,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       );
     };
     probe.onerror = () => {
+      logLiveStream('warn', '[LiveStream] Probe image failed', {
+        streamId,
+        sessionId,
+        src: frameSrc.slice(0, 200),
+      });
       console.warn(
         `[VisualLiveStreamWindow] Probe image failed ${JSON.stringify({
           streamId,
@@ -1385,6 +1438,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 onLoad={e => {
                   handleImageLoad(e);
                   const target = e.currentTarget as HTMLImageElement;
+                  logLiveStream('info', '[LiveStream] Image loaded', {
+                    streamId,
+                    sessionId,
+                    src: frameSrc?.slice(0, 200),
+                    currentSrc: target.currentSrc?.slice(0, 200),
+                    naturalWidth: target.naturalWidth,
+                    naturalHeight: target.naturalHeight,
+                  });
                   console.log(
                     `[VisualLiveStreamWindow] Image loaded ${JSON.stringify({
                       streamId,
@@ -1398,6 +1459,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 }}
                 onError={e => {
                   const target = e.currentTarget as HTMLImageElement;
+                  logLiveStream('error', '[LiveStream] Image load error', {
+                    streamId,
+                    sessionId,
+                    src: frameSrc?.slice(0, 200),
+                    currentSrc: target.currentSrc?.slice(0, 200),
+                    complete: target.complete,
+                    naturalWidth: target.naturalWidth,
+                    naturalHeight: target.naturalHeight,
+                    apiBaseUrl:
+                      typeof window !== 'undefined'
+                        ? ((window as any).__API_BASE_URL__ ?? null)
+                        : null,
+                  });
                   console.error('[VisualLiveStreamWindow] Image load error:', {
                     src: frameSrc?.slice(0, 80),
                     currentSrc: target.currentSrc?.slice(0, 80),

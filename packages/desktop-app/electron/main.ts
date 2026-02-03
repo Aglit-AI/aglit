@@ -1132,7 +1132,7 @@ const resolveEnvPreset = (): 'development' | 'production' => {
   }
 
   const execPath = process.execPath || process.argv[0] || '';
-  if (execPath.includes('.app/Contents/MacOS/')) {
+  if (isBundledExecPath(execPath)) {
     return 'production';
   }
 
@@ -5671,7 +5671,7 @@ async function handleDeepLink(url: string): Promise<void> {
         console.log('🍎 [DeepLink] Processing Apple OAuth callback...');
 
         // Call the local OAuth endpoint to complete the sign-in
-        const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
+        const serverPort = process.env.SERVER_PORT || '49117';
         const response = await fetch(`http://localhost:${serverPort}/oauth/apple/callback`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -1212,6 +1212,7 @@ export class ChromeExtensionService {
   private resolveNativeHostScriptPath(): string | null {
     const candidates = [
       path.join(__dirname, 'chrome-native-host.js'),
+      path.join(PathManager.getUserDataPath(), 'chrome-extension', 'chrome-native-host.js'),
       path.join(
         PathManager.getAppInstallationPath(),
         'api',
@@ -1232,6 +1233,7 @@ export class ChromeExtensionService {
         'chrome-native-host.js'
       ),
       ...PathManager.getBundledResourceCandidates([
+        ['chrome-extension', 'chrome-native-host.js'],
         ['dist-electron', 'desktop-app', 'electron', 'chrome-native-host.js'],
         [
           'dist-electron',
