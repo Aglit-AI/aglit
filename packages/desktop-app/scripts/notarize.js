@@ -65,43 +65,72 @@ exports.default = async function notarizing(context) {
     console.log('⚠️  Cleanup skipped (no temp files found)\n');
   }
 
-  try {
-    const result = await notarize({
-      appPath,
-      appleId,
-      appleIdPassword,
-      teamId,
-      tool: 'notarytool',
-    });
+  const maxRetries = Number(process.env.AGLIT_NOTARIZE_RETRIES || '3');
+  const retryDelayMs = Number(process.env.AGLIT_NOTARIZE_RETRY_DELAY_MS || '30000');
 
-    console.log('✅ Notarization submitted and completed successfully!\n');
-  } catch (error) {
-    // Check if it's a stapling error (stapling errors happen after successful notarization)
-    if (error.message && error.message.includes('staple') && error.message.includes('code: 65')) {
-      console.log('✅ Notarization completed successfully!');
-      console.warn(
-        '⚠️  Stapling failed (this is non-fatal). The app is notarized but the ticket needs to be stapled manually.'
-      );
-      console.log('   You can staple manually with:');
-      console.log(`   xcrun stapler staple "${appPath}"`);
-      console.log(
-        '\n   Or wait a few minutes and the build system will staple automatically on next build.\n'
-      );
-      // Don't throw - stapling failure is non-fatal
+  const isTimeoutError = error => {
+    const message = String(error?.message || error);
+    return (
+      message.includes('timed out') ||
+      message.includes('NSURLErrorDomain Code=-1001') ||
+      message.includes('HTTPError(statusCode: nil') ||
+      message.includes('The request timed out')
+    );
+  };
+
+  for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    try {
+      await notarize({
+        appPath,
+        appleId,
+        appleIdPassword,
+        teamId,
+        tool: 'notarytool',
+      });
+
+      console.log('✅ Notarization submitted and completed successfully!\n');
       return;
+    } catch (error) {
+      // Check if it's a stapling error (stapling errors happen after successful notarization)
+      if (error.message && error.message.includes('staple') && error.message.includes('code: 65')) {
+        console.log('✅ Notarization completed successfully!');
+        console.warn(
+          '⚠️  Stapling failed (this is non-fatal). The app is notarized but the ticket needs to be stapled manually.'
+        );
+        console.log('   You can staple manually with:');
+        console.log(`   xcrun stapler staple "${appPath}"`);
+        console.log(
+          '\n   Or wait a few minutes and the build system will staple automatically on next build.\n'
+        );
+        // Don't throw - stapling failure is non-fatal
+        return;
+      }
+
+      if (attempt < maxRetries && isTimeoutError(error)) {
+        const delay = retryDelayMs * attempt;
+        console.warn(
+          `⚠️  Notarization timeout (attempt ${attempt}/${maxRetries}). Retrying in ${
+            delay / 1000
+          }s...`
+        );
+        await new Promise(resolve => setTimeout(resolve, delay));
+        continue;
+      }
+
+      console.error('\n❌ Notarization failed:', error.message);
+
+      // Provide helpful debugging info
+      if (error.message.includes('Invalid') || error.message.includes('code signing')) {
+        console.error('\n💡 The app may have code signing issues. Common causes:');
+        console.error('   1. App contains unsigned binaries or libraries');
+        console.error('   2. Entitlements are missing or incorrect');
+        console.error('   3. Hardened runtime is not enabled properly');
+        console.error('\nCheck the detailed error above for specific files causing issues.');
+      }
+
+      throw error;
     }
-
-    console.error('\n❌ Notarization failed:', error.message);
-
-    // Provide helpful debugging info
-    if (error.message.includes('Invalid') || error.message.includes('code signing')) {
-      console.error('\n💡 The app may have code signing issues. Common causes:');
-      console.error('   1. App contains unsigned binaries or libraries');
-      console.error('   2. Entitlements are missing or incorrect');
-      console.error('   3. Hardened runtime is not enabled properly');
-      console.error('\nCheck the detailed error above for specific files causing issues.');
-    }
-
-    throw error;
   }
+
+  throw new Error('Notarization failed after all retry attempts.');
 };

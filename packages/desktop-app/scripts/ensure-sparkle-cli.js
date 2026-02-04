@@ -20,6 +20,42 @@ function log(message) {
   console.log(`✨ [Sparkle] ${message}`);
 }
 
+function normalizeFrameworkSymlinks(sparkleAppRoot) {
+  const frameworkPath = path.join(sparkleAppRoot, 'Contents', 'Frameworks', 'Sparkle.framework');
+  const versionsDir = path.join(frameworkPath, 'Versions');
+  if (!fs.existsSync(versionsDir)) {
+    return;
+  }
+
+  const versionDirs = fs
+    .readdirSync(versionsDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name !== 'Current')
+    .map(entry => entry.name);
+
+  if (versionDirs.length === 0) {
+    return;
+  }
+
+  const versionName = versionDirs[0];
+  const currentLink = path.join(versionsDir, 'Current');
+
+  try {
+    fs.rmSync(currentLink, { force: true, recursive: true });
+  } catch {}
+  fs.symlinkSync(versionName, currentLink);
+
+  const linkNames = ['Sparkle', 'Autoupdate', 'Updater.app', 'Resources', 'XPCServices'];
+  for (const name of linkNames) {
+    const linkPath = path.join(frameworkPath, name);
+    try {
+      fs.rmSync(linkPath, { force: true, recursive: true });
+    } catch {}
+    fs.symlinkSync(path.join('Versions', 'Current', name), linkPath);
+  }
+
+  log('Normalized Sparkle.framework symlinks.');
+}
+
 function ensureDir(target) {
   if (!fs.existsSync(target)) {
     fs.mkdirSync(target, { recursive: true });
@@ -55,6 +91,7 @@ function ensureSparkleTools() {
         }
       }
     }
+    normalizeFrameworkSymlinks(path.join(resourcesDir, 'sparkle.app'));
     log('Sparkle CLI already present; skipping download.');
     return;
   }
@@ -96,6 +133,7 @@ function ensureSparkleTools() {
   log('Copying sparkle.app...');
   fs.rmSync(path.join(resourcesDir, 'sparkle.app'), { recursive: true, force: true });
   fs.cpSync(sparkleAppSrc, path.join(resourcesDir, 'sparkle.app'), { recursive: true });
+  normalizeFrameworkSymlinks(path.join(resourcesDir, 'sparkle.app'));
   try {
     fs.chmodSync(sparkleAppPath, 0o755);
   } catch (error) {
