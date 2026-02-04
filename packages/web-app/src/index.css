@@ -309,7 +309,6 @@ h6 {
 }
 
 .home-page {
-  scrollbar-gutter: stable both-edges;
   height: 100vh;
   overflow: hidden;
 }
