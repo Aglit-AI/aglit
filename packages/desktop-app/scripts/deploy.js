@@ -76,6 +76,21 @@ function quote(value) {
   return `"${String(value).replace(/"/g, '\\"')}"`;
 }
 
+function clearXattrsRecursive(targetPath, { fatal = false } = {}) {
+  const primary = `xattr -cr ${quote(targetPath)}`;
+  if (tryRun(primary, { silent: true })) {
+    return;
+  }
+
+  // Fallback for macOS builds where xattr doesn't support -r.
+  const fallback = `find ${quote(targetPath)} -print0 | xargs -0 xattr -c`;
+  if (fatal) {
+    run(fallback);
+  } else {
+    tryRun(fallback, { silent: true });
+  }
+}
+
 function tryRun(command, options = {}) {
   log(`Running (optional): ${command}`);
   try {
@@ -546,7 +561,7 @@ function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir })
   }
 
   log(`Sanitizing extended attributes for previous app (${zipName})...`);
-  tryRun(`xattr -cr ${quote(appPath)}`);
+  clearXattrsRecursive(appPath);
 
   const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${arch}${SPARKLE_ZIP_SUFFIX}`;
   const sparkleZipPath = path.join(releaseDir, sparkleZipName);
@@ -609,7 +624,7 @@ function createSparkleZips(version, { releaseDir, sparkleDir }) {
     fs.cpSync(bundle.appPath, stagingAppPath, { recursive: true });
 
     log(`Sanitizing extended attributes for ${bundle.appName} (${bundle.arch})...`);
-    run(`xattr -cr ${quote(stagingAppPath)}`);
+    clearXattrsRecursive(stagingAppPath, { fatal: true });
 
     const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${bundle.arch}${SPARKLE_ZIP_SUFFIX}`;
     const sparkleZipPath = path.join(sparkleDir, sparkleZipName);
@@ -968,6 +983,7 @@ Version Types:
 Options:
   --dry-run, -n   - Show what would happen without making changes
   --no-sign       - Skip codesign + notarization (fast local build)
+  --no-bump       - Keep current package.json version (no version bump commit)
   --required      - Mark this release as a required update (blocks app until installed)
 
 Examples:
@@ -1003,6 +1019,7 @@ async function main() {
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const noSign = args.includes('--no-sign');
   const isRequired = args.includes('--required');
+  const noBump = args.includes('--no-bump');
 
   if (noSign) {
     process.env.SKIP_CODE_SIGNING = '1';
@@ -1021,6 +1038,9 @@ async function main() {
 
   log('Starting deployment...');
   log(`Version bump type: ${versionType}`);
+  if (noBump) {
+    log('Keeping current version (--no-bump)');
+  }
   if (noSign) {
     log('Skipping signing & notarization (--no-sign)');
   }
@@ -1055,22 +1075,28 @@ async function main() {
     if (isDryRun) {
       // Dry run - just show what would happen
       const currentVersion = getCurrentVersion();
-      const newVersion = bumpVersion(versionType);
+      const newVersion = noBump ? currentVersion : bumpVersion(versionType);
       log('Would run pre-build checks:');
       log('  - ESLint on frontend (src/)');
       log('  - ESLint on API (api/src/)');
       log('  - TypeScript check on frontend');
       log('  - TypeScript check on electron/API');
-      log(`Would bump version: ${currentVersion} → ${newVersion}`);
+      log(
+        noBump
+          ? `Would keep version at ${currentVersion}`
+          : `Would bump version: ${currentVersion} → ${newVersion}`
+      );
       log('Would build application');
       log(`Would package installers for Mac only${noSign ? ' (signing skipped)' : ''}`);
       log(`Would create GitHub release: v${newVersion}`);
       log('Would commit and push changes');
 
       // Revert version change
-      const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
-      packageJson.version = currentVersion;
-      fs.writeFileSync(PACKAGE_JSON_PATH, JSON.stringify(packageJson, null, 2) + '\n');
+      if (!noBump) {
+        const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
+        packageJson.version = currentVersion;
+        fs.writeFileSync(PACKAGE_JSON_PATH, JSON.stringify(packageJson, null, 2) + '\n');
+      }
 
       success('Dry run completed - no changes made');
       return;
@@ -1080,8 +1106,11 @@ async function main() {
     await runChecks();
 
     // 2. Bump version
-    const previousVersion = getCurrentVersion();
-    const newVersion = bumpVersion(versionType);
+    const currentVersion = getCurrentVersion();
+    const previousVersion = noBump
+      ? process.env.AGLIT_SPARKLE_PREVIOUS_VERSION || currentVersion
+      : currentVersion;
+    const newVersion = noBump ? currentVersion : bumpVersion(versionType);
 
     // 3. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
@@ -1095,7 +1124,13 @@ async function main() {
     createGitHubRelease(newVersion, notesPath);
 
     // 5. Commit and push
-    commitAndPush(newVersion);
+    if (noBump) {
+      log('Committing version bump skipped (--no-bump). Tagging current commit only...');
+      run(`git tag v${newVersion}`);
+      run(`git push origin v${newVersion}`);
+    } else {
+      commitAndPush(newVersion);
+    }
 
     success(`Deployment complete! Version ${newVersion} released.`);
     success(`View release: https://github.com/${RELEASE_REPO}/releases`);
