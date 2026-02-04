@@ -1238,6 +1238,21 @@ async function main() {
       ? process.env.AGLIT_SPARKLE_PREVIOUS_VERSION || currentVersion
       : currentVersion;
     const newVersion = noBump ? currentVersion : bumpVersion(versionType);
+    const allowVersionReuse = (process.env.AGLIT_ALLOW_VERSION_REUSE || '').trim() === '1';
+    if (noBump && !allowVersionReuse) {
+      const tagName = `v${newVersion}`;
+      const releaseExists = tryRun(`gh release view ${tagName} --repo ${RELEASE_REPO}`, {
+        silent: true,
+      });
+      if (releaseExists) {
+        error(`Release ${tagName} already exists in ${RELEASE_REPO}.`);
+        error(
+          'Reusing a version can cause differential update checksum mismatches due to cached assets.'
+        );
+        error('Bump the version, or set AGLIT_ALLOW_VERSION_REUSE=1 to override.');
+        process.exit(1);
+      }
+    }
 
     // 3. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
