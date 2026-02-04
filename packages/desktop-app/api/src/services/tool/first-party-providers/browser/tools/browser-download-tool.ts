@@ -108,7 +108,7 @@ export class BrowserDownloadTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     this.validateArgs(args);
     const agentId = this.resolveAgentId(args, context);
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     const tabId = this.getTabId(args);
     const url = String(args.url ?? '').trim();
 

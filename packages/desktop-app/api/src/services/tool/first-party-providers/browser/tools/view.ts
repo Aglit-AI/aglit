@@ -88,7 +88,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       (typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
         ? args.sessionId.trim()
         : undefined) ?? context?.sessionId;
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
 
     if (!sessionId) {
       const result: CallToolResult = {

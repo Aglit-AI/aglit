@@ -37,7 +37,7 @@ export class OpenTabTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);

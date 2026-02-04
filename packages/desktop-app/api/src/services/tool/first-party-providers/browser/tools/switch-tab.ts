@@ -54,7 +54,7 @@ export class SwitchTabTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     const tabId = this.getTabId(args);
     const tabIndex = typeof args.tabIndex === 'number' ? args.tabIndex : tabId!;
     let sessionId: string | undefined;

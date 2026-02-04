@@ -69,7 +69,7 @@ export class BrowserScrollTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const agentId = this.resolveAgentId(args, context);
     const sessionId = context?.sessionId;
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
 
     if (!sessionId) {
       const result: CallToolResult = {

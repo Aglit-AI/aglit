@@ -44,7 +44,7 @@ export class ListTabsTool extends BaseBrowserTool {
     let sessionId: string | undefined;
     try {
       const agentId = this.resolveAgentId(args, context);
-      const windowId = this.getBrowserId(args, context);
+      const windowId = this.getBrowserTabOrWindowId(args, context);
       const session = this.getSessionForAgent(agentId, windowId, context);
       sessionId = session?.sessionId;
       if (!sessionId) {
@@ -160,7 +160,7 @@ ${tabsList}
         captureUrl: tabs.find(tab => tab.isActive)?.url ?? session?.page.url() ?? '',
       };
     } catch (error) {
-      const windowId = this.getBrowserId(args, context);
+      const windowId = this.getBrowserTabOrWindowId(args, context);
       const result: CallToolResult = {
         content: [
           {

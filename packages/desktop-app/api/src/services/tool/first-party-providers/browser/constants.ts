@@ -20,7 +20,7 @@ export const INTERACTIVE_ELEMENT_SELECTORS = [
   '[role="menuitem"]',
   '[tabindex]:not([tabindex="-1"])',
   'summary', // details/summary elements
-  '[contenteditable="true"]'
+  '[contenteditable="true"]',
 ];
 
 export const INPUT_ELEMENT_SELECTORS = [
@@ -34,5 +34,5 @@ export const INPUT_ELEMENT_SELECTORS = [
   'input:not([type])', // inputs with no type default to text
   'textarea',
   '[contenteditable="true"]',
-  '[role="textbox"]'
+  '[role="textbox"]',
 ];

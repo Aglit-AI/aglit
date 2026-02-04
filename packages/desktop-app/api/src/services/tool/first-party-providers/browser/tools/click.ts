@@ -64,7 +64,7 @@ export class BrowserClickTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const agentId = this.resolveAgentId(args, context);
     const sessionId = context?.sessionId;
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     const clickType: ClickType = args?.clickType ?? 'left';
     const x = Math.round(args.x);
     const y = Math.round(args.y);

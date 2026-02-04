@@ -80,13 +80,21 @@ export abstract class BaseBrowserTool extends BaseTool {
     );
   }
 
-  protected getBrowserId(args?: Record<string, any>, context?: ToolExecutionContext): string {
+  protected getBrowserTabOrWindowId(
+    args?: Record<string, any>,
+    context?: ToolExecutionContext
+  ): string {
     if (args && typeof args.windowId === 'string' && args.windowId.trim().length > 0) {
       return args.windowId.trim();
     }
     // Coerce number to string
     if (args && typeof args.windowId === 'number') {
       return String(args.windowId);
+    }
+    // Allow tabId to stand in for windowId (Chrome extension / legacy window abstraction)
+    const tabId = this.getTabId(args);
+    if (typeof tabId === 'number') {
+      return String(tabId);
     }
     if (context && typeof context.windowId === 'string' && context.windowId.trim().length > 0) {
       return context.windowId.trim();
@@ -178,7 +186,7 @@ export abstract class BaseBrowserTool extends BaseTool {
   } {
     const { required = true } = options;
     const agentId = this.resolveAgentId(args, context);
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     let session = this.getSessionForAgent(agentId, windowId, context);
 
     // Recovery: if we have a window-scoped windowId but no session, try resolving by windowId

@@ -27,6 +27,7 @@ import {
   setupSessionOverlayHandlers,
   enableSessionOverlay,
   broadcastOverlayFocusState,
+  disableSessionOverlay,
 } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
@@ -5360,6 +5361,16 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       if (app.dock && typeof app.dock.hide === 'function') {
         app.dock.hide();
       }
+      return;
+    }
+
+    if (process.platform !== 'darwin' && !app.isQuitting) {
+      event.preventDefault();
+      (app as any).isQuitting = true;
+      Promise.resolve(disableSessionOverlay(mainWindow)).finally(() => {
+        app.quit();
+      });
+      return;
     }
   });
 

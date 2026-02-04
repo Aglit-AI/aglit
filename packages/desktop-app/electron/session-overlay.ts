@@ -97,6 +97,9 @@ const STREAM_DOCK_GAP = 8; // Gap between stream dock and main overlay
 const DIALOG_PANEL_WIDTH = 480; // Wide enough for expanded live streams
 const DIALOG_PANEL_GAP = 8; // Gap between panels
 
+const getOverlayAlwaysOnTopLevel = (): 'screen-saver' | 'floating' =>
+  process.platform === 'win32' ? 'screen-saver' : 'floating';
+
 /**
  * Get the preload script path for avatar overlay
  */
@@ -188,7 +191,7 @@ function createAvatarWindow(
     },
   });
 
-  const alwaysOnTopLevel = process.platform === 'win32' ? 'screen-saver' : 'floating';
+  const alwaysOnTopLevel = getOverlayAlwaysOnTopLevel();
   avatarWindow.setAlwaysOnTop(true, alwaysOnTopLevel);
 
   // Forward console messages from overlay to main process logs
@@ -541,7 +544,7 @@ export async function enableSessionOverlay(
         console.log(`[SessionOverlay] Window closed: ${windowKey}`);
       });
 
-      avatarWindow.setAlwaysOnTop(true, 'floating');
+      avatarWindow.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
     } else {
       // Create new window (slower path)
       avatarWindow = createAvatarWindow(windowKey, agentId);
@@ -991,7 +994,7 @@ export function showStreamDock(
     },
   });
 
-  streamDock.setAlwaysOnTop(true, 'floating');
+  streamDock.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
 
   // Enable click-through by default - renderer will toggle based on mouse position
   streamDock.setIgnoreMouseEvents(true, { forward: true });
@@ -1198,7 +1201,7 @@ export function showDialogOverlay(
     },
   });
 
-  dialogPanel.setAlwaysOnTop(true, 'floating');
+  dialogPanel.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
 
   // Enable click-through by default - renderer will toggle based on content visibility
   dialogPanel.setIgnoreMouseEvents(true, { forward: true });

@@ -73,7 +73,7 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     const filePath = args.filePath.trim();
     const selector = args.selector?.trim() || 'input[type="file"]';
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     const tabId = this.getTabId(args);
     const agentId = this.resolveAgentId(args, context);
 

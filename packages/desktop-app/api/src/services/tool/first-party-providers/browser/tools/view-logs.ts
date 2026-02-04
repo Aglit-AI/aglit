@@ -73,7 +73,7 @@ export class ViewBrowserLogsTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     let agentId: string;
     let resolvedSessionId: string | undefined;
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
 
     try {
       agentId = this.resolveAgentId(args, context);

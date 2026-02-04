@@ -359,7 +359,7 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<BrowserToolRunResult> {
-    const windowId = this.getBrowserId(args, context);
+    const windowId = this.getBrowserTabOrWindowId(args, context);
     const tabId = this.getTabId(args);
     const agentId = this.resolveAgentId(args, context);
     const sessionId = context?.sessionId;
