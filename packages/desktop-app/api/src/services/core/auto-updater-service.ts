@@ -5,11 +5,18 @@ import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
 import { execSync } from 'node:child_process';
+import log from 'electron-log/main';
+import { NodeHttpExecutor } from './node-http-executor';
+import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
+import { SparkleCli } from './sparkle-cli';
 
 const VERSION_FILE = 'last-version.txt';
 const UPDATE_READY_DELAY_MS = 5000; // 5 seconds delay to allow file system to sync
 const MAX_SIGNATURE_WAIT_MS = 30000; // 30 seconds max wait for signature verification
 const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
+const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB safety guard
+const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB safety guard for full mac downloads
+const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
 
 export interface UpdateInfo {
   version: string;
@@ -17,6 +24,7 @@ export interface UpdateInfo {
   releaseName?: string | null;
   releaseDate?: string | null;
   isRequired?: boolean;
+  files?: Array<{ url?: string; size?: number; path?: string }>;
 }
 
 export interface UpdateProgress {
@@ -44,11 +52,24 @@ export class AutoUpdaterService extends EventEmitter {
   private autoInstallAfterDownload = false;
   private customFeedActive = false;
   private availableVersion: string | null = null;
+  private availableUpdateInfo: UpdateInfo | null = null;
+  private availableUpdateSizeBytes: number | null = null;
   private currentCheckResolve: ((result: UpdateCheckResult) => void) | null = null;
   private multiRepoCheckActive = false;
   private multiRepoCheckNotified = false;
   private activeRepoSlug: string | null = null;
   private lastSuccessfulRepoSlug: string | null = null;
+  private customFeedBaseUrl: string | null = null;
+  private customFeedChannel: string | null = null;
+  private sparkleCli = new SparkleCli();
+  private sparkleEnabled = false;
+  private sparkleFeedUrl: string | null = null;
+  private sparkleAllowMajorUpgrades = false;
+  private sparkleDeferredInstallPending = false;
+  private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
+  private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
+  private nodeHttpExecutor = new NodeHttpExecutor();
+  private defaultHttpExecutor: unknown | null = null;
 
   constructor() {
     super();
@@ -63,12 +84,31 @@ export class AutoUpdaterService extends EventEmitter {
     // Configure auto-updater
     autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
     autoUpdater.autoInstallOnAppQuit = true;
+    this.defaultHttpExecutor = (autoUpdater as { httpExecutor?: unknown }).httpExecutor ?? null;
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
     this.autoInstallAfterDownload = this.shouldAutoInstallAfterDownload(runningInDev);
     console.log(
       `📋 [AutoUpdater] Auto-install after download: ${this.autoInstallAfterDownload} (runningInDev: ${runningInDev})`
     );
+
+    if (process.env.AGLIT_AUTOUPDATE_DEBUG === '1') {
+      autoUpdater.logger = log;
+      log.transports.file.level = 'debug';
+      log.transports.console.level = 'debug';
+      log.debug('🧪 [AutoUpdater] Debug logging enabled');
+    }
+
+    if (this.shouldEnableSparkle(runningInDev)) {
+      this.sparkleEnabled = true;
+      this.autoUpdaterEnabled = true;
+      this.sparkleAllowMajorUpgrades = this.resolveSparkleAllowMajorUpgrades();
+      this.sparkleFeedUrl = this.resolveSparkleFeedUrl();
+      console.log(
+        `✨ [AutoUpdater] Sparkle enabled (feed: ${this.sparkleFeedUrl ?? 'Info.plist'})`
+      );
+      return;
+    }
     const customFeedUrl =
       process.env.AGLIT_UPDATE_FEED_URL ||
       process.env.AGLIT_DEV_UPDATE_FEED_URL ||
@@ -116,7 +156,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     const normalizedUrl = trimmedUrl.replace(/\/+$/, '');
-    const channel = process.env.AGLIT_UPDATE_CHANNEL || 'latest';
+    const channel = (process.env.AGLIT_UPDATE_CHANNEL || 'latest').trim() || 'latest';
 
     try {
       if (runningInDev) {
@@ -142,6 +182,8 @@ export class AutoUpdaterService extends EventEmitter {
 
       this.autoUpdaterEnabled = true;
       this.customFeedActive = true;
+      this.customFeedBaseUrl = normalizedUrl;
+      this.customFeedChannel = channel;
       console.log(`🔧 Auto-updater using custom feed ${normalizedUrl} (channel: ${channel})`);
       return true;
     } catch (error) {
@@ -230,6 +272,8 @@ export class AutoUpdaterService extends EventEmitter {
     });
 
     autoUpdater.on('update-available', info => {
+      this.availableUpdateInfo = info;
+      this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
       const repoSlug =
         this.activeRepoSlug || this.resolveRepoFromUpdateConfig() || this.resolveDefaultRepoSlug();
 
@@ -244,9 +288,16 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       this.emitUpdateAvailable(info, repoSlug);
+
+      if (process.env.AGLIT_AUTOUPDATE_DEBUG_AUTO_DOWNLOAD === '1') {
+        console.log('🧪 [AutoUpdater] Auto-downloading update for debug verification');
+        void this.downloadUpdate();
+      }
     });
 
     autoUpdater.on('update-not-available', info => {
+      this.availableUpdateInfo = null;
+      this.availableUpdateSizeBytes = null;
       if (this.currentCheckResolve) {
         const resolve = this.currentCheckResolve;
         this.currentCheckResolve = null;
@@ -261,6 +312,8 @@ export class AutoUpdaterService extends EventEmitter {
     });
 
     autoUpdater.on('error', error => {
+      this.availableUpdateInfo = null;
+      this.availableUpdateSizeBytes = null;
       if (this.currentCheckResolve) {
         const resolve = this.currentCheckResolve;
         this.currentCheckResolve = null;
@@ -331,6 +384,8 @@ export class AutoUpdaterService extends EventEmitter {
     // Clear stale state so callers don't see old availability results during a fresh check
     this.availableVersion = null;
     this.updateDownloaded = false;
+    this.availableUpdateInfo = null;
+    this.availableUpdateSizeBytes = null;
     this.emit('checking-for-update');
     this.sendToRenderer('update-checking');
   }
@@ -340,6 +395,8 @@ export class AutoUpdaterService extends EventEmitter {
     this.isChecking = false;
     this.availableVersion = info.version;
     this.updateDownloaded = false;
+    this.availableUpdateInfo = info;
+    this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
     const isRequired = this.isRequiredUpdate(info.releaseNotes);
     if (isRequired) {
       console.log('🔴 This is a REQUIRED update');
@@ -363,6 +420,8 @@ export class AutoUpdaterService extends EventEmitter {
     this.isChecking = false;
     this.availableVersion = null;
     this.updateDownloaded = false;
+    this.availableUpdateInfo = null;
+    this.availableUpdateSizeBytes = null;
     this.emit('update-not-available', info ?? { version });
     this.sendToRenderer('update-not-available');
   }
@@ -370,8 +429,723 @@ export class AutoUpdaterService extends EventEmitter {
   private emitUpdateError(error: Error): void {
     console.error('❌ Auto-updater error:', error);
     this.isChecking = false;
-    this.emit('error', error);
+    this.availableUpdateInfo = null;
+    this.availableUpdateSizeBytes = null;
+    if (this.listenerCount('error') > 0) {
+      this.emit('error', error);
+    }
     this.sendToRenderer('update-error', { message: error.message });
+  }
+
+  private resolveMaxUpdateDownloadBytes(): number {
+    const raw = (process.env.AGLIT_MAX_UPDATE_DOWNLOAD_BYTES || '').trim();
+    if (!raw) return DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES;
+    }
+    return parsed;
+  }
+
+  private resolveMaxMacFullUpdateBytes(): number {
+    const raw = (process.env.AGLIT_MAX_MAC_FULL_UPDATE_BYTES || '').trim();
+    if (!raw) return DEFAULT_MAX_MAC_FULL_UPDATE_BYTES;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return DEFAULT_MAX_MAC_FULL_UPDATE_BYTES;
+    }
+    return parsed;
+  }
+
+  private shouldEnableSparkle(runningInDev: boolean): boolean {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+
+    if (process.env.AGLIT_DISABLE_SPARKLE === '1') {
+      return false;
+    }
+
+    if (runningInDev && process.env.AGLIT_SPARKLE_ALLOW_DEV !== '1') {
+      return false;
+    }
+
+    if (!this.sparkleCli.isAvailable()) {
+      return false;
+    }
+
+    const appBundlePath = this.resolveSparkleAppBundlePath();
+    if (!appBundlePath) {
+      console.warn('⚠️ [AutoUpdater] Sparkle app bundle path not found');
+      return false;
+    }
+
+    return true;
+  }
+
+  private resolveSparkleAllowMajorUpgrades(): boolean {
+    return (process.env.AGLIT_SPARKLE_ALLOW_MAJOR_UPGRADES || '').trim() === '1';
+  }
+
+  private resolveSparkleFeedUrl(): string | null {
+    const raw = (
+      process.env.AGLIT_SPARKLE_FEED_URL ||
+      process.env.AGLIT_SPARKLE_UPDATE_URL ||
+      ''
+    ).trim();
+    if (raw) {
+      try {
+        return new URL(raw).toString();
+      } catch (error) {
+        console.warn('⚠️ [AutoUpdater] Invalid Sparkle feed URL override:', error);
+      }
+    }
+
+    const appBundlePath = this.resolveSparkleAppBundlePath();
+    if (!appBundlePath) {
+      return null;
+    }
+    const infoPlistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+    if (!fs.existsSync(infoPlistPath)) {
+      return null;
+    }
+    return this.readInfoPlistValue(infoPlistPath, 'SUFeedURL');
+  }
+
+  private resolveSparkleAppBundlePath(): string | null {
+    const override = (process.env.AGLIT_SPARKLE_APP_BUNDLE_PATH || '').trim();
+    if (override && fs.existsSync(override)) {
+      return override;
+    }
+
+    const execPath = app.getPath('exe');
+    const marker = '.app/Contents/';
+    if (execPath.includes(marker)) {
+      return `${execPath.split(marker)[0]}.app`;
+    }
+
+    return null;
+  }
+
+  private readInfoPlistValue(infoPlistPath: string, key: string): string | null {
+    try {
+      const contents = fs.readFileSync(infoPlistPath, 'utf8');
+      const keyRegex = new RegExp(`<key>\\s*${key}\\s*<\\/key>\\s*<string>([^<]*)<\\/string>`);
+      const match = contents.match(keyRegex);
+      if (match && match[1]) {
+        return match[1].trim();
+      }
+    } catch (error) {
+      console.warn(`⚠️ [AutoUpdater] Failed to read Info.plist (${key}):`, error);
+    }
+    return null;
+  }
+
+  private resolveUpdateConfigPath(): string | null {
+    return (
+      autoUpdater.updateConfigPath ||
+      (app.isPackaged
+        ? path.join(process.resourcesPath, 'app-update.yml')
+        : path.join(app.getAppPath(), 'dev-app-update.yml'))
+    );
+  }
+
+  private hasCachedMacUpdateZip(): boolean {
+    if (process.platform !== 'darwin') return false;
+    const configPath = this.resolveUpdateConfigPath();
+    return hasCachedUpdateZip(app.getName(), configPath);
+  }
+
+  private logUpdaterCacheState(): void {
+    if (process.platform !== 'darwin') return;
+    const configPath = this.resolveUpdateConfigPath();
+    const cacheDir = getUpdaterCacheDir(app.getName(), configPath);
+    const hasCache = this.hasCachedMacUpdateZip();
+    console.log(`🗂️ [AutoUpdater] macOS cache dir: ${cacheDir} (update.zip cached: ${hasCache})`);
+  }
+
+  private shouldUseNodeHttpExecutor(): boolean {
+    if (process.platform !== 'darwin') {
+      return false;
+    }
+    const raw = (process.env.AGLIT_UPDATER_HTTP_EXECUTOR || '').trim().toLowerCase();
+    if (raw === 'node') {
+      return true;
+    }
+    if (raw === 'electron') {
+      return false;
+    }
+    return (
+      typeof this.availableUpdateSizeBytes === 'number' &&
+      this.availableUpdateSizeBytes >= 512 * 1024 * 1024
+    );
+  }
+
+  private async runWithHttpExecutor<T>(
+    executor: unknown | null,
+    task: () => Promise<T>
+  ): Promise<T> {
+    if (!executor) {
+      return task();
+    }
+    const previousExecutor = (autoUpdater as { httpExecutor?: unknown }).httpExecutor ?? null;
+    (autoUpdater as { httpExecutor?: unknown }).httpExecutor = executor;
+    try {
+      return await task();
+    } finally {
+      (autoUpdater as { httpExecutor?: unknown }).httpExecutor =
+        previousExecutor ?? this.defaultHttpExecutor ?? null;
+    }
+  }
+
+  private extractUpdateSizeBytes(info?: UpdateInfo | null): number | null {
+    if (!info) return null;
+    const files = (info.files || []).filter(Boolean);
+    if (files.length === 0) {
+      return null;
+    }
+
+    const pathHint =
+      typeof (info as { path?: unknown }).path === 'string'
+        ? (((info as { path?: string }).path ?? '') || '').trim()
+        : '';
+
+    const matchesPathHint = (file: (typeof files)[number]) => {
+      const url = typeof file?.url === 'string' ? file.url : '';
+      if (!pathHint || !url) return false;
+      return url === pathHint || url.endsWith(`/${pathHint}`) || url.endsWith(pathHint);
+    };
+
+    const pickByExtensions = (exts: string[]) =>
+      files.find(file => {
+        const url = typeof file?.url === 'string' ? file.url : '';
+        return exts.some(ext => url.toLowerCase().endsWith(ext));
+      });
+
+    const platformPreferredExts: string[] =
+      process.platform === 'darwin'
+        ? ['.zip']
+        : process.platform === 'win32'
+          ? ['.exe', '.msi']
+          : ['.appimage', '.deb', '.rpm', '.tar.gz', '.tar.bz2'];
+
+    const ignoreExts = ['.blockmap', '.dmg', '.pkg', '.yml', '.yaml'];
+
+    const preferredByPath = files.find(matchesPathHint);
+    const preferredByExt = pickByExtensions(platformPreferredExts);
+    const preferred = preferredByPath || preferredByExt;
+    if (preferred && typeof preferred.size === 'number' && preferred.size > 0) {
+      return preferred.size;
+    }
+
+    const candidateFiles = files.filter(file => {
+      const url = typeof file?.url === 'string' ? file.url : '';
+      return !ignoreExts.some(ext => url.toLowerCase().endsWith(ext));
+    });
+
+    const candidateSizes = candidateFiles
+      .map(file => (typeof file?.size === 'number' ? file.size : null))
+      .filter((size): size is number => typeof size === 'number' && size > 0);
+    if (candidateSizes.length > 0) {
+      return Math.max(...candidateSizes);
+    }
+
+    const fallbackSizes = files
+      .map(file => (typeof file?.size === 'number' ? file.size : null))
+      .filter((size): size is number => typeof size === 'number' && size > 0);
+    if (fallbackSizes.length > 0) {
+      return Math.max(...fallbackSizes);
+    }
+
+    return null;
+  }
+
+  private formatBytes(bytes?: number | null): string {
+    if (!bytes || !Number.isFinite(bytes)) return 'unknown size';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let value = bytes;
+    let unitIndex = 0;
+    while (value >= 1024 && unitIndex < units.length - 1) {
+      value /= 1024;
+      unitIndex += 1;
+    }
+    return `${value.toFixed(value >= 10 || unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`;
+  }
+
+  private buildGenericMetadataUrls(baseUrl: string, channel: string): string[] {
+    const normalizedBase = baseUrl.replace(/\/+$/, '');
+    const trimmedChannel = channel.trim() || 'latest';
+    const candidates: string[] = [];
+
+    if (trimmedChannel === 'latest') {
+      candidates.push('latest-mac.yml', 'latest.yml');
+    } else {
+      candidates.push(`latest-mac-${trimmedChannel}.yml`);
+      candidates.push(`latest-${trimmedChannel}-mac.yml`);
+      candidates.push(`latest-${trimmedChannel}.yml`);
+      candidates.push('latest-mac.yml');
+      candidates.push('latest.yml');
+    }
+
+    return candidates.map(file => `${normalizedBase}/${file}`);
+  }
+
+  private async preflightCustomFeed(): Promise<boolean> {
+    if (!this.customFeedBaseUrl) {
+      return true;
+    }
+
+    const channel = this.customFeedChannel || 'latest';
+    const urls = this.buildGenericMetadataUrls(this.customFeedBaseUrl, channel);
+
+    for (const url of urls) {
+      const ok = await this.preflightMetadataUrl(url);
+      if (ok) {
+        return true;
+      }
+    }
+
+    const error = new Error(
+      `Update feed preflight failed: no valid metadata found under ${this.customFeedBaseUrl}`
+    );
+    this.emitUpdateError(error);
+    return false;
+  }
+
+  private async preflightMetadataUrl(url: string): Promise<boolean> {
+    try {
+      const response = await fetch(url, { method: 'HEAD' });
+      if (!response.ok) {
+        return false;
+      }
+      const contentLength = response.headers.get('content-length');
+      const contentType = response.headers.get('content-type') || '';
+      const length = contentLength ? Number(contentLength) : null;
+
+      if (length && length > MAX_UPDATE_METADATA_BYTES) {
+        console.warn(
+          `⚠️ [AutoUpdater] Metadata at ${url} is too large (${this.formatBytes(length)}).`
+        );
+        return false;
+      }
+
+      if (!this.isLikelyMetadataContentType(contentType)) {
+        console.warn(
+          `⚠️ [AutoUpdater] Metadata at ${url} has unexpected content-type (${contentType}).`
+        );
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.warn(`⚠️ [AutoUpdater] HEAD preflight failed for ${url}:`, error);
+    }
+
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Range: `bytes=0-${Math.min(1024 * 16 - 1, MAX_UPDATE_METADATA_BYTES - 1)}`,
+        },
+      });
+      if (!response.ok) {
+        response.body?.cancel();
+        return false;
+      }
+      const contentRange = response.headers.get('content-range');
+      const contentLength = response.headers.get('content-length');
+      const contentType = response.headers.get('content-type') || '';
+
+      let totalSize: number | null = null;
+      if (contentRange) {
+        const match = contentRange.match(/\/(\d+)$/);
+        if (match) {
+          totalSize = Number(match[1]);
+        }
+      } else if (contentLength) {
+        totalSize = Number(contentLength);
+      }
+
+      response.body?.cancel();
+
+      if (totalSize && totalSize > MAX_UPDATE_METADATA_BYTES) {
+        console.warn(
+          `⚠️ [AutoUpdater] Metadata at ${url} is too large (${this.formatBytes(totalSize)}).`
+        );
+        return false;
+      }
+
+      if (!this.isLikelyMetadataContentType(contentType)) {
+        console.warn(
+          `⚠️ [AutoUpdater] Metadata at ${url} has unexpected content-type (${contentType}).`
+        );
+        return false;
+      }
+
+      return true;
+    } catch (error) {
+      console.warn(`⚠️ [AutoUpdater] GET preflight failed for ${url}:`, error);
+      return false;
+    }
+  }
+
+  private async checkForUpdatesWithSparkle(): Promise<void> {
+    const appBundlePath = this.resolveSparkleAppBundlePath();
+    if (!appBundlePath) {
+      this.emitUpdateError(new Error('Sparkle app bundle path not found'));
+      return;
+    }
+
+    this.emitCheckingForUpdate();
+
+    let parsedInfo: UpdateInfo | null = null;
+    try {
+      const appcastXml = await this.fetchSparkleAppcast();
+      if (appcastXml) {
+        parsedInfo = this.parseSparkleAppcast(appcastXml);
+      }
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to parse Sparkle appcast:', error);
+    }
+
+    try {
+      const args = this.buildSparkleArgs({
+        appBundlePath,
+        probe: true,
+        interactive: false,
+      });
+      const result = await this.sparkleCli.run(args);
+
+      if (result.status === 'update-available') {
+        this.emitUpdateAvailable(parsedInfo ?? { version: app.getVersion() });
+        return;
+      }
+
+      if (result.status === 'major-upgrade') {
+        if (this.sparkleAllowMajorUpgrades) {
+          this.emitUpdateAvailable(parsedInfo ?? { version: app.getVersion() });
+          return;
+        }
+        console.log('⚠️ [AutoUpdater] Major upgrade available but not allowed');
+        this.emitUpdateNotAvailable(parsedInfo ?? { version: app.getVersion() });
+        return;
+      }
+
+      if (result.status === 'interaction-required' || result.status === 'permission-required') {
+        this.emitUpdateError(
+          new Error(
+            result.stderr ||
+              'Sparkle update requires user interaction or permissions before checking.'
+          )
+        );
+        return;
+      }
+
+      if (result.status === 'error') {
+        this.emitUpdateError(new Error(result.stderr || 'Sparkle update check failed'));
+        return;
+      }
+
+      this.emitUpdateNotAvailable(parsedInfo ?? { version: app.getVersion() });
+    } catch (error) {
+      this.emitUpdateError(error as Error);
+    }
+  }
+
+  private async downloadUpdateWithSparkle(): Promise<void> {
+    const appBundlePath = this.resolveSparkleAppBundlePath();
+    if (!appBundlePath) {
+      this.emitUpdateError(new Error('Sparkle app bundle path not found'));
+      return;
+    }
+
+    this.sparkleDeferredInstallPending = false;
+    console.log('📥 [AutoUpdater] Starting Sparkle update download...');
+
+    try {
+      const args = this.buildSparkleArgs({
+        appBundlePath,
+        probe: false,
+        interactive: true,
+        deferInstall: true,
+      });
+      const result = await this.sparkleCli.run(args, 15 * 60 * 1000);
+
+      if (result.status === 'update-available' || result.status === 'interaction-required') {
+        const appcastXml = await this.fetchSparkleAppcast();
+        const parsedInfo = appcastXml ? this.parseSparkleAppcast(appcastXml) : null;
+        this.availableUpdateInfo = parsedInfo ?? this.availableUpdateInfo;
+        this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(this.availableUpdateInfo);
+        this.updateDownloaded = true;
+        this.sparkleDeferredInstallPending = true;
+        this.emit('update-downloaded', this.availableUpdateInfo ?? { version: app.getVersion() });
+        this.sendToRenderer('update-downloaded', {
+          version: this.availableUpdateInfo?.version ?? app.getVersion(),
+          releaseNotes: this.availableUpdateInfo?.releaseNotes,
+        });
+
+        if (this.autoInstallAfterDownload) {
+          setTimeout(() => {
+            this.installUpdate();
+          }, UPDATE_READY_DELAY_MS);
+        }
+
+        return;
+      }
+
+      if (result.status === 'major-upgrade') {
+        if (this.sparkleAllowMajorUpgrades) {
+          this.updateDownloaded = true;
+          this.emit('update-downloaded', this.availableUpdateInfo ?? { version: app.getVersion() });
+          this.sendToRenderer('update-downloaded', {
+            version: this.availableUpdateInfo?.version ?? app.getVersion(),
+          });
+          return;
+        }
+        this.emitUpdateError(new Error('Major update requires manual approval.'));
+        return;
+      }
+
+      if (result.status === 'permission-required') {
+        this.emitUpdateError(
+          new Error(result.stderr || 'Sparkle requires permission to download the update.')
+        );
+        return;
+      }
+
+      if (result.status === 'permission-denied') {
+        this.emitUpdateError(new Error(result.stderr || 'Sparkle permission denied for update.'));
+        return;
+      }
+
+      if (result.status === 'cancelled') {
+        console.warn('⚠️ [AutoUpdater] Sparkle update cancelled by user');
+        return;
+      }
+
+      if (result.status === 'error') {
+        this.emitUpdateError(new Error(result.stderr || 'Sparkle update download failed'));
+        return;
+      }
+    } catch (error) {
+      this.emitUpdateError(error as Error);
+    }
+  }
+
+  private installUpdateWithSparkle(): void {
+    if (!this.updateDownloaded) {
+      console.warn('⚠️ No update downloaded to install');
+      return;
+    }
+
+    const appBundlePath = this.resolveSparkleAppBundlePath();
+    if (!appBundlePath) {
+      this.emitUpdateError(new Error('Sparkle app bundle path not found'));
+      return;
+    }
+
+    console.log('🚀 [AutoUpdater] Installing update via Sparkle...');
+
+    if (process.platform === 'darwin') {
+      try {
+        console.log('🔄 Syncing file system before Sparkle install...');
+        execSync('sync', { encoding: 'utf8', stdio: 'pipe' });
+        console.log('✅ File system sync complete');
+      } catch (error) {
+        console.warn('⚠️ File system sync failed, continuing anyway:', error);
+      }
+    }
+
+    setImmediate(() => {
+      if (!this.sparkleDeferredInstallPending) {
+        const args = this.buildSparkleArgs({
+          appBundlePath,
+          probe: false,
+          interactive: true,
+          deferInstall: false,
+          installNow: true,
+        });
+
+        void this.sparkleCli.run(args, 15 * 60 * 1000).catch(error => {
+          this.emitUpdateError(error as Error);
+        });
+      }
+
+      try {
+        app.removeAllListeners('window-all-closed');
+        const browserWindows = BrowserWindow.getAllWindows();
+        console.log(
+          `🪟 Closing ${browserWindows.length} browser window(s) before Sparkle install...`
+        );
+        for (const browserWindow of browserWindows) {
+          browserWindow.removeAllListeners('close');
+          browserWindow.close();
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed to close windows before Sparkle install:', error);
+      }
+
+      setTimeout(() => {
+        console.log('📦 Quitting app to allow Sparkle to install...');
+        app.quit();
+      }, 250);
+    });
+  }
+
+  private buildSparkleArgs({
+    appBundlePath,
+    probe,
+    interactive,
+    deferInstall,
+    installNow,
+  }: {
+    appBundlePath: string;
+    probe: boolean;
+    interactive: boolean;
+    deferInstall?: boolean;
+    installNow?: boolean;
+  }): string[] {
+    const args: string[] = [];
+
+    if (probe) {
+      args.push('--probe');
+    }
+
+    if (installNow) {
+      args.push('--install');
+    }
+
+    args.push('--check-immediately');
+    args.push('--user-agent-name', 'Aglit AI');
+
+    if (this.sparkleAllowMajorUpgrades) {
+      args.push('--allow-major-upgrades');
+    }
+
+    const channels = (process.env.AGLIT_SPARKLE_CHANNELS || process.env.AGLIT_UPDATE_CHANNEL || '')
+      .trim()
+      .toLowerCase();
+    if (channels && channels !== 'latest') {
+      args.push('--channels', channels);
+    }
+
+    if (this.sparkleFeedUrl) {
+      args.push('--feed-url', this.sparkleFeedUrl);
+    }
+
+    if (interactive) {
+      args.push('--interactive');
+    }
+
+    if (deferInstall) {
+      args.push('--defer-install');
+    }
+
+    args.push(appBundlePath);
+    return args;
+  }
+
+  private async fetchSparkleAppcast(): Promise<string | null> {
+    const feedUrl = this.sparkleFeedUrl;
+    if (!feedUrl) {
+      return null;
+    }
+
+    try {
+      const response = await fetch(feedUrl, {
+        headers: {
+          Accept: 'application/rss+xml, application/xml, text/xml',
+        },
+      });
+      if (!response.ok) {
+        console.warn(`⚠️ [AutoUpdater] Sparkle appcast fetch failed: ${response.status}`);
+        return null;
+      }
+      const lengthHeader = response.headers.get('content-length');
+      const length = lengthHeader ? Number(lengthHeader) : null;
+      if (length && length > MAX_UPDATE_METADATA_BYTES) {
+        console.warn(`⚠️ [AutoUpdater] Sparkle appcast too large (${this.formatBytes(length)}).`);
+        return null;
+      }
+      return await response.text();
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Sparkle appcast fetch error:', error);
+      return null;
+    }
+  }
+
+  private parseSparkleAppcast(xml: string): UpdateInfo | null {
+    const itemMatch = xml.match(/<item\b[^>]*>[\s\S]*?<\/item>/i);
+    if (!itemMatch) {
+      return null;
+    }
+    const item = itemMatch[0];
+    const enclosureMatch = item.match(/<enclosure\b[^>]*>/i);
+    const enclosureTag = enclosureMatch?.[0] ?? '';
+
+    const version =
+      this.extractSparkleAttr(enclosureTag, 'sparkle:shortVersionString') ||
+      this.extractSparkleTag(item, 'sparkle:shortVersionString') ||
+      this.extractSparkleAttr(enclosureTag, 'sparkle:version') ||
+      this.extractSparkleTag(item, 'sparkle:version');
+
+    if (!version) {
+      return null;
+    }
+
+    const size = Number(this.extractSparkleAttr(enclosureTag, 'length') || '0') || undefined;
+    const url = this.extractSparkleAttr(enclosureTag, 'url') || undefined;
+
+    const releaseNotesLink = this.extractSparkleTag(item, 'sparkle:releaseNotesLink');
+    const description = this.extractSparkleTag(item, 'description');
+    const releaseNotes = releaseNotesLink || description;
+
+    const releaseName = this.extractSparkleTag(item, 'title');
+    const releaseDate = this.extractSparkleTag(item, 'pubDate');
+
+    const info: UpdateInfo = {
+      version,
+      releaseNotes,
+      releaseName,
+      releaseDate,
+      files: [
+        {
+          url,
+          size,
+        },
+      ],
+    };
+
+    return info;
+  }
+
+  private extractSparkleAttr(tag: string, attr: string): string | null {
+    if (!tag) return null;
+    const regex = new RegExp(`${attr}=\"([^\"]+)\"`, 'i');
+    const match = tag.match(regex);
+    return match?.[1]?.trim() ?? null;
+  }
+
+  private extractSparkleTag(source: string, tag: string): string | null {
+    const regex = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i');
+    const match = source.match(regex);
+    if (!match || !match[1]) return null;
+    const value = match[1].replace(/<!\\[CDATA\\[|\\]\\]>/g, '').trim();
+    return value.length > 0 ? value : null;
+  }
+
+  private isLikelyMetadataContentType(contentType: string): boolean {
+    const normalized = contentType.toLowerCase();
+    if (!normalized) return true;
+    return (
+      normalized.includes('text/plain') ||
+      normalized.includes('text/yaml') ||
+      normalized.includes('text/x-yaml') ||
+      normalized.includes('application/x-yaml') ||
+      normalized.includes('application/yaml') ||
+      normalized.includes('application/octet-stream') ||
+      normalized.includes('application/json')
+    );
   }
 
   private async checkForUpdatesForRepo(repoSlug: string): Promise<UpdateCheckResult> {
@@ -634,7 +1408,16 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    if (this.sparkleEnabled) {
+      await this.checkForUpdatesWithSparkle();
+      return;
+    }
+
     if (this.customFeedActive) {
+      const preflightOk = await this.preflightCustomFeed();
+      if (!preflightOk) {
+        return;
+      }
       try {
         await autoUpdater.checkForUpdates();
       } catch (error) {
@@ -704,9 +1487,27 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    if (this.sparkleEnabled) {
+      await this.downloadUpdateWithSparkle();
+      return;
+    }
+
+    this.logUpdaterCacheState();
+
+    if (!this.shouldAllowAutoDownload()) {
+      await this.showManualDownloadDialog();
+      return;
+    }
+
     try {
+      const useNodeExecutor = this.shouldUseNodeHttpExecutor();
+      if (useNodeExecutor) {
+        console.log('🌐 [AutoUpdater] Using Node HTTP executor for update download.');
+      }
       console.log('📥 Starting update download...');
-      await autoUpdater.downloadUpdate();
+      await this.runWithHttpExecutor(useNodeExecutor ? this.nodeHttpExecutor : null, () =>
+        autoUpdater.downloadUpdate()
+      );
     } catch (error) {
       console.error('❌ Failed to download update:', error);
       this.emit('error', error);
@@ -716,6 +1517,11 @@ export class AutoUpdaterService extends EventEmitter {
   public installUpdate(): void {
     if (!this.autoUpdaterEnabled) {
       console.log('🔧 Auto-updater not enabled; skipping install.');
+      return;
+    }
+
+    if (this.sparkleEnabled) {
+      this.installUpdateWithSparkle();
       return;
     }
 
@@ -907,6 +1713,71 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     return false;
+  }
+
+  private shouldAllowAutoDownload(): boolean {
+    if (!this.availableUpdateSizeBytes) {
+      return true;
+    }
+
+    if (this.availableUpdateSizeBytes > this.maxUpdateDownloadBytes) {
+      console.warn(
+        `⚠️ [AutoUpdater] Update size ${this.formatBytes(
+          this.availableUpdateSizeBytes
+        )} exceeds auto-download limit ${this.formatBytes(this.maxUpdateDownloadBytes)}.`
+      );
+      return false;
+    }
+
+    if (
+      process.platform === 'darwin' &&
+      this.availableUpdateSizeBytes > this.maxMacFullUpdateBytes
+    ) {
+      console.warn(
+        `⚠️ [AutoUpdater] macOS update ${this.formatBytes(
+          this.availableUpdateSizeBytes
+        )} exceeds safe in-app limit ${this.formatBytes(this.maxMacFullUpdateBytes)}.`
+      );
+      return false;
+    }
+
+    return true;
+  }
+
+  private async showManualDownloadDialog(): Promise<void> {
+    try {
+      const releaseUrl = this.getGithubRepoUrl();
+      const sizeLabel = this.formatBytes(this.availableUpdateSizeBytes);
+      const macLimit =
+        process.platform === 'darwin' && this.maxMacFullUpdateBytes < this.maxUpdateDownloadBytes
+          ? this.maxMacFullUpdateBytes
+          : null;
+      const limitLabel = this.formatBytes(macLimit ?? this.maxUpdateDownloadBytes);
+      const detail =
+        this.availableUpdateSizeBytes && this.availableUpdateSizeBytes > 0
+          ? `This update is ${sizeLabel}, which exceeds the in-app auto-download limit (${limitLabel}).\n\nPlease download the update manually from the release page.`
+          : 'This update is too large to auto-download. Please download it manually from the release page.';
+
+      if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+        const { response } = await dialog.showMessageBox(this.mainWindow, {
+          type: 'warning',
+          title: 'Manual Update Required',
+          message: 'Manual download required for this update.',
+          detail,
+          buttons: ['Open Release Page', 'Cancel'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (response === 0) {
+          await shell.openExternal(releaseUrl);
+        }
+      } else {
+        console.warn(`⚠️ [AutoUpdater] ${detail}`);
+        await shell.openExternal(releaseUrl);
+      }
+    } catch (error) {
+      console.error('❌ Failed to open manual update dialog:', error);
+    }
   }
 
   private sendToRenderer(channel: string, data?: any): void {

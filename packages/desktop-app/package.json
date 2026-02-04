@@ -308,6 +308,13 @@
         "filter": [
           "**/*"
         ]
+      },
+      {
+        "from": "resources/sparkle-cli",
+        "to": "sparkle-cli",
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "files": [

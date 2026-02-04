@@ -178,6 +178,7 @@ packages/types/src/generated/
 
 # Playwright browser staging (bundled during build, not source code)
 packages/desktop-app/resources/playwright-browsers/
+packages/desktop-app/resources/sparkle-cli/
 
 # Kokoro MLX models are tracked via Git LFS (not ignored)
 

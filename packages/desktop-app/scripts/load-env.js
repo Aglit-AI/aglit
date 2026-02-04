@@ -76,6 +76,13 @@ function loadEnvFile() {
   if (loadedFiles.length > 0) {
     console.log(`🔐 Loading code signing configuration from: ${loadedFiles.join(', ')}`);
 
+    if (envVars.CSC_NAME && envVars.CSC_NAME.startsWith('Developer ID Application:')) {
+      console.log('ℹ️  Using Developer ID Application identity from CSC_NAME');
+      // Some signing tools expect the name without the "Developer ID Application:" prefix.
+      envVars.CSC_NAME = envVars.CSC_NAME.replace(/^Developer ID Application:\s*/i, '').trim();
+      console.log('ℹ️  Stripped "Developer ID Application:" prefix for CSC_NAME');
+    }
+
     // Apply all loaded variables to process.env
     for (const [key, value] of Object.entries(envVars)) {
       process.env[key] = value;

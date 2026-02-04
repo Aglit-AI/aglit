@@ -36,6 +36,10 @@ const resolveReleaseRepo = () => {
 const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const SPARKLE_RESOURCES_DIR = path.join(__dirname, '..', 'resources', 'sparkle-cli');
+const SPARKLE_GENERATE_APPCAST = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_appcast');
+const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip';
+const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
 
 // Deploy log file path
 const DEPLOY_LOG_DIR =
@@ -66,6 +70,45 @@ function logRawToFile(message) {
 function log(message) {
   console.log(`🚀 [Deploy] ${message}`);
   logToFile(`[INFO] ${message}`);
+}
+
+function quote(value) {
+  return `"${String(value).replace(/"/g, '\\"')}"`;
+}
+
+function tryRun(command, options = {}) {
+  log(`Running (optional): ${command}`);
+  try {
+    const result = execSync(command, {
+      stdio: options.stdio || 'pipe',
+      cwd: options.cwd || process.cwd(),
+      encoding: 'utf8',
+      env: options.env || process.env,
+      maxBuffer: 50 * 1024 * 1024,
+    });
+    if (result) {
+      if (!options.silent) {
+        process.stdout.write(result);
+      }
+      logRawToFile(result);
+    }
+    return true;
+  } catch (err) {
+    if (err.stdout) {
+      if (!options.silent) {
+        process.stdout.write(err.stdout);
+      }
+      logRawToFile(err.stdout);
+    }
+    if (err.stderr) {
+      if (!options.silent) {
+        process.stderr.write(err.stderr);
+      }
+      logRawToFile(err.stderr);
+    }
+    log(`⚠️ Optional command failed: ${command}`);
+    return false;
+  }
 }
 
 function parseEnvFile(filePath) {
@@ -128,6 +171,10 @@ function loadEnvFile() {
 
   if (loadedFiles.length > 0) {
     log(`Loaded environment from: ${loadedFiles.join(', ')}`);
+
+    if (envVars.CSC_NAME && envVars.CSC_NAME.startsWith('Developer ID Application:')) {
+      log('Using full Developer ID Application identity from CSC_NAME');
+    }
 
     // Apply all loaded variables to process.env
     for (const [key, value] of Object.entries(envVars)) {
@@ -381,6 +428,288 @@ function buildApp() {
   success('Application built and validated successfully');
 }
 
+function ensureSparkleTools() {
+  if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
+    return;
+  }
+
+  const sparkleScript = path.join(__dirname, 'ensure-sparkle-cli.js');
+  run(`node "${sparkleScript}"`, { stdio: 'inherit' });
+
+  if (!fs.existsSync(SPARKLE_GENERATE_APPCAST)) {
+    error(`Sparkle generate_appcast not found at ${SPARKLE_GENERATE_APPCAST}`);
+    process.exit(1);
+  }
+}
+
+function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
+  if (!previousVersion) {
+    return false;
+  }
+  if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
+    return false;
+  }
+  if (process.env.AGLIT_SPARKLE_FETCH_PREVIOUS === '0') {
+    log('Skipping previous Sparkle asset download (AGLIT_SPARKLE_FETCH_PREVIOUS=0).');
+    return false;
+  }
+
+  const pattern =
+    process.env.AGLIT_SPARKLE_PREVIOUS_ASSET_PATTERN ||
+    `${SPARKLE_ZIP_PREFIX}-${previousVersion}-mac-*${SPARKLE_ZIP_SUFFIX}`;
+  const tag = process.env.AGLIT_SPARKLE_PREVIOUS_TAG || `v${previousVersion}`;
+
+  log(`Fetching previous Sparkle asset (${pattern}) from ${RELEASE_REPO} ${tag}...`);
+  tryRun(
+    `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${pattern}" --skip-existing`,
+    { stdio: 'inherit' }
+  );
+
+  const sparkleFiles = fs
+    .readdirSync(releaseDir)
+    .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
+  if (sparkleFiles.length > 0) {
+    return true;
+  }
+
+  const fallbackPattern =
+    process.env.AGLIT_SPARKLE_PREVIOUS_FALLBACK_PATTERN ||
+    `${SPARKLE_ZIP_PREFIX}-${previousVersion}-mac-*.zip`;
+  log(`⚠️ No Sparkle zips found for ${previousVersion}. Falling back to ${fallbackPattern}...`);
+  const fallbackOk = tryRun(
+    `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${fallbackPattern}" --skip-existing`,
+    { stdio: 'inherit' }
+  );
+
+  if (!fallbackOk) {
+    log(
+      `⚠️ Unable to download previous assets for ${previousVersion}. ` +
+        'Deltas will not be generated.'
+    );
+    return false;
+  }
+
+  const fallbackZips = fs
+    .readdirSync(releaseDir)
+    .filter(
+      file =>
+        file.includes(previousVersion) &&
+        file.toLowerCase().endsWith('.zip') &&
+        !file.endsWith(SPARKLE_ZIP_SUFFIX)
+    );
+
+  if (fallbackZips.length === 0) {
+    return false;
+  }
+
+  let converted = 0;
+  for (const zipName of fallbackZips) {
+    const zipPath = path.join(releaseDir, zipName);
+    if (convertElectronBuilderZipToSparkleZip(zipPath, { version: previousVersion, releaseDir })) {
+      converted += 1;
+    }
+  }
+
+  return converted > 0;
+}
+
+function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir }) {
+  const zipName = path.basename(zipPath);
+  const match = zipName.match(/-mac-([^.]+)\.zip$/i);
+  const arch = match?.[1] || 'universal';
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-prev-'));
+
+  log(`Extracting previous zip ${zipName} for Sparkle delta generation...`);
+  const extractOk = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
+  if (!extractOk) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+    return false;
+  }
+
+  let appPath = null;
+  const candidates = fs.readdirSync(tempDir);
+  for (const entry of candidates) {
+    if (entry.endsWith('.app')) {
+      appPath = path.join(tempDir, entry);
+      break;
+    }
+  }
+
+  if (!appPath) {
+    log(`⚠️ No .app found in ${zipName}; skipping Sparkle conversion.`);
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+    return false;
+  }
+
+  log(`Sanitizing extended attributes for previous app (${zipName})...`);
+  tryRun(`xattr -cr ${quote(appPath)}`);
+
+  const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${arch}${SPARKLE_ZIP_SUFFIX}`;
+  const sparkleZipPath = path.join(releaseDir, sparkleZipName);
+
+  log(`Creating fallback Sparkle zip: ${sparkleZipName}`);
+  const zipOk = tryRun(
+    `ditto -c -k --sequesterRsrc --keepParent ${quote(appPath)} ${quote(sparkleZipPath)}`
+  );
+
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {}
+
+  return zipOk;
+}
+function findMacAppBundles(releaseDir) {
+  const bundles = [];
+  const entries = fs.readdirSync(releaseDir, { withFileTypes: true });
+
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('mac-')) {
+      continue;
+    }
+
+    const macDir = path.join(releaseDir, entry.name);
+    const appCandidates = fs
+      .readdirSync(macDir, { withFileTypes: true })
+      .filter(child => child.isDirectory() && child.name.endsWith('.app'))
+      .map(child => child.name);
+
+    if (appCandidates.length === 0) {
+      continue;
+    }
+
+    const appName = appCandidates[0];
+    const arch = entry.name.replace(/^mac-/, '') || 'universal';
+    bundles.push({ appName, appPath: path.join(macDir, appName), arch });
+  }
+
+  return bundles;
+}
+
+function createSparkleZips(version, { releaseDir, sparkleDir }) {
+  if (process.platform !== 'darwin') {
+    return [];
+  }
+
+  const bundles = findMacAppBundles(releaseDir);
+  if (bundles.length === 0) {
+    error('No macOS app bundles found for Sparkle packaging.');
+    process.exit(1);
+  }
+
+  const sparkleZipPaths = [];
+
+  for (const bundle of bundles) {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-'));
+    const stagingAppPath = path.join(tempDir, bundle.appName);
+
+    fs.cpSync(bundle.appPath, stagingAppPath, { recursive: true });
+
+    log(`Sanitizing extended attributes for ${bundle.appName} (${bundle.arch})...`);
+    run(`xattr -cr ${quote(stagingAppPath)}`);
+
+    const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${bundle.arch}${SPARKLE_ZIP_SUFFIX}`;
+    const sparkleZipPath = path.join(sparkleDir, sparkleZipName);
+
+    log(`Creating Sparkle zip: ${sparkleZipName}`);
+    run(
+      `ditto -c -k --sequesterRsrc --keepParent ${quote(stagingAppPath)} ${quote(sparkleZipPath)}`
+    );
+
+    sparkleZipPaths.push(sparkleZipPath);
+
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+  }
+
+  return sparkleZipPaths;
+}
+
+function copySparkleArtifacts({ sparkleDir, releaseDir, version }) {
+  const files = fs.readdirSync(sparkleDir);
+  for (const file of files) {
+    const lower = file.toLowerCase();
+    if (
+      lower.endsWith('appcast.xml') ||
+      lower.endsWith('.delta') ||
+      lower.endsWith('.delta.zip') ||
+      (lower.endsWith('.zip') && file.includes(`-${version}-`))
+    ) {
+      fs.copyFileSync(path.join(sparkleDir, file), path.join(releaseDir, file));
+    }
+  }
+}
+
+function generateSparkleAppcast(version, { previousVersion } = {}) {
+  if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
+    return;
+  }
+
+  ensureSparkleTools();
+
+  const releaseDir = path.join(REPO_ROOT, 'release');
+  if (!fs.existsSync(releaseDir)) {
+    error('Release directory missing for Sparkle appcast generation.');
+    process.exit(1);
+  }
+
+  const sparkleDir = path.join(releaseDir, 'sparkle');
+  fs.rmSync(sparkleDir, { recursive: true, force: true });
+  fs.mkdirSync(sparkleDir, { recursive: true });
+
+  maybeFetchPreviousSparkleZip({ previousVersion, releaseDir: sparkleDir });
+
+  const sparkleZips = createSparkleZips(version, { releaseDir, sparkleDir });
+  if (sparkleZips.length === 0) {
+    error('No Sparkle zips generated for appcast.');
+    process.exit(1);
+  }
+
+  const downloadUrlPrefix =
+    process.env.AGLIT_SPARKLE_DOWNLOAD_URL_PREFIX ||
+    `https://github.com/${RELEASE_REPO}/releases/download/v${version}`;
+
+  const keyFileOverride = process.env.AGLIT_SPARKLE_KEY_FILE || process.env.SPARKLE_KEY_FILE || '';
+  const privateKey = process.env.AGLIT_SPARKLE_PRIVATE_KEY || process.env.SPARKLE_PRIVATE_KEY || '';
+
+  let keyPath = keyFileOverride;
+  let tempKeyPath = null;
+  if (!keyPath) {
+    if (!privateKey) {
+      error(
+        'Missing Sparkle private key. Set AGLIT_SPARKLE_PRIVATE_KEY or AGLIT_SPARKLE_KEY_FILE.'
+      );
+      process.exit(1);
+    }
+    tempKeyPath = path.join(os.tmpdir(), `sparkle-key-${Date.now()}.txt`);
+    fs.writeFileSync(tempKeyPath, privateKey.trim(), { mode: 0o600 });
+    keyPath = tempKeyPath;
+  }
+
+  const args = [
+    `"${SPARKLE_GENERATE_APPCAST}"`,
+    `--ed-key-file "${keyPath}"`,
+    `--download-url-prefix "${downloadUrlPrefix}"`,
+    `--maximum-deltas "${process.env.AGLIT_SPARKLE_MAX_DELTAS || '1'}"`,
+    `"${sparkleDir}"`,
+  ];
+
+  log('Generating Sparkle appcast + delta updates...');
+  run(args.join(' '), { stdio: 'inherit' });
+
+  copySparkleArtifacts({ sparkleDir, releaseDir, version });
+
+  if (tempKeyPath) {
+    try {
+      fs.rmSync(tempKeyPath, { force: true });
+    } catch {}
+  }
+}
+
 function packageInstallers({ noSign = false } = {}) {
   // Determine target based on platform
   const platform = process.platform;
@@ -585,6 +914,9 @@ Automated release created from manual deployment.
         lower.endsWith('.zip') ||
         lower.endsWith('.zip.blockmap') ||
         lower.endsWith('.exe.blockmap') ||
+        lower.endsWith('.delta') ||
+        lower.endsWith('.delta.zip') ||
+        lower.endsWith('appcast.xml') ||
         lower.endsWith('.exe') ||
         lower.endsWith('.appimage') ||
         lower.endsWith('.yml')
@@ -748,10 +1080,14 @@ async function main() {
     await runChecks();
 
     // 2. Bump version
+    const previousVersion = getCurrentVersion();
     const newVersion = bumpVersion(versionType);
 
     // 3. Package installers (this also builds the app via pnpm run package)
     packageInstallers({ noSign });
+
+    // 3b. Generate Sparkle appcast + deltas (macOS only)
+    generateSparkleAppcast(newVersion, { previousVersion });
 
     const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
 
@@ -781,4 +1117,6 @@ module.exports = {
   packageInstallers,
   createGitHubRelease,
   generateReleaseNotes,
+  generateSparkleAppcast,
+  ensureSparkleTools,
 };

@@ -7,6 +7,13 @@ const config = {
   },
 };
 
+const sparkleFeedUrl =
+  process.env.AGLIT_SPARKLE_FEED_URL ||
+  process.env.AGLIT_SPARKLE_UPDATE_URL ||
+  'https://github.com/Aglit-AI/desktop-app-release-mac/releases/latest/download/appcast.xml';
+const sparklePublicKey =
+  process.env.AGLIT_SPARKLE_PUBLIC_KEY || process.env.SPARKLE_PUBLIC_KEY || '';
+
 if (Array.isArray(config.asarUnpack)) {
   if (!config.asarUnpack.includes('dist-electron/desktop-app/native/**')) {
     config.asarUnpack = [...config.asarUnpack, 'dist-electron/desktop-app/native/**'];
@@ -17,6 +24,17 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   config.files = config.files.filter(
     pattern => pattern !== '!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**'
   );
+}
+
+if (config.mac) {
+  config.mac = {
+    ...config.mac,
+    extendInfo: {
+      ...(config.mac.extendInfo || {}),
+      SUFeedURL: sparkleFeedUrl,
+      ...(sparklePublicKey ? { SUPublicEDKey: sparklePublicKey } : {}),
+    },
+  };
 }
 
 // GCP Cloud KMS signing (takes priority)
