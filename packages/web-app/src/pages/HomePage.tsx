@@ -879,9 +879,6 @@ function MarketingHomePage() {
                         <Apple className="relative h-4 w-4 transition-all duration-1000 group-hover:scale-125" />
                         <span className="relative whitespace-nowrap">
                           {t('webApp.downloadForMac')}
-                          <span className="ml-1 text-[10px] font-normal opacity-80 sm:text-xs">
-                            (Apple Silicon)
-                          </span>
                         </span>
                         <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-125" />
                       </button>
@@ -891,12 +888,7 @@ function MarketingHomePage() {
                         className="group inline-flex h-12 min-w-[220px] items-center justify-center gap-2 rounded-lg border-2 border-sky-300/50 bg-gradient-to-r from-slate-950/70 via-slate-900/70 to-slate-950/70 px-5 py-3 text-sm font-semibold text-sky-100 shadow-[0_0_30px_rgba(14,165,233,0.25)] transition-all duration-300 hover:-translate-y-1 hover:border-sky-200/80 hover:bg-sky-500/20 hover:text-white hover:shadow-[0_0_50px_rgba(14,165,233,0.45)] sm:h-14 sm:min-w-[240px] sm:px-7 sm:py-4 sm:text-base"
                       >
                         <Windows className="relative h-4 w-4 transition-all duration-700 group-hover:scale-110" />
-                        <span className="relative whitespace-nowrap">
-                          Download for Windows
-                          <span className="ml-1 text-[10px] font-normal opacity-80 sm:text-xs">
-                            (Windows 11)
-                          </span>
-                        </span>
+                        <span className="relative whitespace-nowrap">Download for Windows</span>
                         <ArrowRight className="relative h-4 w-4 transition-all duration-700 group-hover:translate-x-2 group-hover:scale-110" />
                       </button>
                     </div>
