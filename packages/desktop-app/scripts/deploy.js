@@ -309,6 +309,74 @@ function runGit(command, { silent = true } = {}) {
   }
 }
 
+function getCurrentBranch() {
+  try {
+    return runGit('git symbolic-ref --short HEAD');
+  } catch {
+    return 'master';
+  }
+}
+
+function syncWithOrigin(branch) {
+  log(`Syncing with origin/${branch}...`);
+  const fetchOk = tryRun(`git fetch origin ${branch}`, { silent: true });
+  if (!fetchOk) {
+    log(`⚠️  Unable to fetch origin/${branch}. Continuing without sync.`);
+    return;
+  }
+
+  try {
+    const counts = runGit(`git rev-list --left-right --count origin/${branch}...HEAD`);
+    const [behind, ahead] = counts.split(/\s+/).map(Number);
+    if (Number.isFinite(behind) && behind > 0) {
+      log(`Local ${branch} is behind origin/${branch} by ${behind} commit(s). Rebasing...`);
+      run(`git pull --rebase --autostash origin ${branch}`);
+    } else if (Number.isFinite(ahead) && ahead > 0) {
+      log(`Local ${branch} is ahead of origin/${branch} by ${ahead} commit(s).`);
+    } else {
+      log(`Local ${branch} is up to date with origin/${branch}.`);
+    }
+  } catch (err) {
+    log(`⚠️  Unable to compare with origin/${branch}. Continuing without sync.`);
+  }
+}
+
+function collectVenvManifestPaths() {
+  const venvRoot = path.join(__dirname, '..', 'resources', 'python-venvs');
+  if (!fs.existsSync(venvRoot)) {
+    return [];
+  }
+  const entries = fs.readdirSync(venvRoot, { withFileTypes: true });
+  return entries
+    .filter(entry => entry.isDirectory())
+    .map(entry => path.join(venvRoot, entry.name, 'manifest.json'))
+    .filter(manifestPath => fs.existsSync(manifestPath));
+}
+
+function ensureTag(tagName) {
+  let tagExists = false;
+  try {
+    runGit(`git rev-parse ${tagName}`);
+    tagExists = true;
+  } catch {
+    tagExists = false;
+  }
+
+  if (tagExists) {
+    const tagCommit = runGit(`git rev-list -n 1 ${tagName}`);
+    const headCommit = runGit('git rev-parse HEAD');
+    if (tagCommit === headCommit) {
+      log(`Tag ${tagName} already exists and points to HEAD. Skipping tag creation.`);
+      return;
+    }
+    error(`Tag ${tagName} already exists and points to ${tagCommit}.`);
+    error('Delete the tag or bump the version before deploying.');
+    process.exit(1);
+  }
+
+  run(`git tag ${tagName}`);
+}
+
 function getCurrentVersion() {
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
@@ -943,8 +1011,16 @@ Automated release created from manual deployment.
   }
 
   const releaseArguments = `--repo ${RELEASE_REPO} --title "${releaseName}" --draft --notes-file "${resolvedNotesPath}"`;
+  const releaseExists = tryRun(`gh release view ${tagName} --repo ${RELEASE_REPO}`, {
+    silent: true,
+  });
 
-  run(`gh release create ${tagName} ${releaseArguments}`, { stdio: 'inherit' });
+  if (releaseExists) {
+    log(`Release ${tagName} already exists. Updating notes...`);
+    run(`gh release edit ${tagName} ${releaseArguments}`, { stdio: 'inherit' });
+  } else {
+    run(`gh release create ${tagName} ${releaseArguments}`, { stdio: 'inherit' });
+  }
 
   // Upload installer files
   if (fs.existsSync(releaseDir)) {
@@ -968,7 +1044,7 @@ Automated release created from manual deployment.
     for (const file of installerFiles) {
       const filePath = path.join(releaseDir, file);
       log(`Uploading ${file}...`);
-      run(`gh release upload ${tagName} "${filePath}" --repo ${RELEASE_REPO}`, {
+      run(`gh release upload ${tagName} "${filePath}" --repo ${RELEASE_REPO} --clobber`, {
         stdio: 'inherit',
       });
     }
@@ -984,14 +1060,22 @@ function commitAndPush(version) {
   log('Committing version bump...');
 
   // Commit the version bump
-  run('git add package.json');
+  const manifestPaths = collectVenvManifestPaths();
+  const packageRoot = path.join(__dirname, '..');
+  const filesToAdd = [
+    path.relative(process.cwd(), path.join(packageRoot, 'package.json')),
+    ...manifestPaths.map(manifestPath => path.relative(process.cwd(), manifestPath)),
+  ];
+  const uniqueFiles = Array.from(new Set(filesToAdd)).filter(Boolean);
+  run(`git add ${uniqueFiles.map(quote).join(' ')}`);
   run(`git commit -m "chore: bump version to ${version} [skip ci]"`);
 
   // Create and push tag
-  run(`git tag v${version}`);
-  run('git pull --rebase --autostash origin master');
-  run('git push origin master');
-  run(`git push origin v${version}`);
+  const branch = getCurrentBranch();
+  const tagName = `v${version}`;
+  ensureTag(tagName);
+  run(`git push origin ${branch}`);
+  run(`git push origin ${tagName}`);
 
   success('Version committed and pushed');
 }
@@ -1011,6 +1095,7 @@ Options:
   --dry-run, -n   - Show what would happen without making changes
   --no-sign       - Skip codesign + notarization (fast local build)
   --no-bump       - Keep current package.json version (no version bump commit)
+  --no-pull       - Skip syncing with origin before deploying
   --required      - Mark this release as a required update (blocks app until installed)
 
 Examples:
@@ -1047,6 +1132,7 @@ async function main() {
   const noSign = args.includes('--no-sign');
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
+  const noPull = args.includes('--no-pull');
 
   if (noSign) {
     process.env.SKIP_CODE_SIGNING = '1';
@@ -1099,6 +1185,13 @@ async function main() {
   }
 
   try {
+    const branch = getCurrentBranch();
+    if (!noPull) {
+      syncWithOrigin(branch);
+    } else {
+      log('Skipping git sync (--no-pull).');
+    }
+
     if (isDryRun) {
       // Dry run - just show what would happen
       const currentVersion = getCurrentVersion();
