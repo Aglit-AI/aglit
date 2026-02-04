@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "0.4.527",
+  "version": "0.4.532",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -417,7 +417,8 @@
         {
           "provider": "github",
           "owner": "Aglit-AI",
-          "repo": "desktop-app-release-win"
+          "repo": "desktop-app-release-win",
+          "updaterCacheDirName": "@aglit-ai-updater"
         }
       ],
       "target": [
@@ -455,6 +456,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "differentialPackage": true,
       "include": "build/installer.nsh"
     },
     "directories": {
