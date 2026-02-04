@@ -42,6 +42,7 @@ export class AutoUpdaterService extends EventEmitter {
   private autoUpdaterEnabled = false;
   private autoUpdaterEventsRegistered = false;
   private autoInstallAfterDownload = false;
+  private customFeedActive = false;
   private availableVersion: string | null = null;
   private currentCheckResolve: ((result: UpdateCheckResult) => void) | null = null;
   private multiRepoCheckActive = false;
@@ -74,9 +75,11 @@ export class AutoUpdaterService extends EventEmitter {
       process.env.AGLIT_LOCAL_UPDATE_URL;
 
     if (customFeedUrl && this.configureCustomFeed(customFeedUrl, runningInDev)) {
+      this.customFeedActive = true;
       this.registerAutoUpdaterEvents();
       return;
     }
+    this.customFeedActive = false;
 
     if (runningInDev) {
       autoUpdater.updateConfigPath = null;
@@ -138,11 +141,72 @@ export class AutoUpdaterService extends EventEmitter {
       });
 
       this.autoUpdaterEnabled = true;
+      this.customFeedActive = true;
       console.log(`🔧 Auto-updater using custom feed ${normalizedUrl} (channel: ${channel})`);
       return true;
     } catch (error) {
       console.error('❌ Failed to configure custom auto-update feed:', error);
       return false;
+    }
+  }
+
+  private resolveUpdaterCacheDirName(): string | null {
+    const configPaths = new Set<string>();
+    if (autoUpdater.updateConfigPath) {
+      configPaths.add(autoUpdater.updateConfigPath);
+    }
+
+    const defaultConfigPath = path.join(process.resourcesPath, 'app-update.yml');
+    configPaths.add(defaultConfigPath);
+
+    for (const configPath of configPaths) {
+      try {
+        if (!fs.existsSync(configPath)) {
+          continue;
+        }
+
+        const contents = fs.readFileSync(configPath, 'utf8');
+        const match = contents.match(/^updaterCacheDirName:\s*['"]?(.+?)['"]?\s*$/m);
+        if (match?.[1]) {
+          return match[1].trim();
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed reading updater cache dir name from config:', error);
+      }
+    }
+
+    return null;
+  }
+
+  private seedWindowsInstallerCache(downloadedFile?: string): void {
+    if (process.platform !== 'win32' || !downloadedFile) {
+      return;
+    }
+
+    const cacheDirName = this.resolveUpdaterCacheDirName();
+    if (!cacheDirName) {
+      return;
+    }
+
+    const sourcePath = downloadedFile.trim();
+    if (!sourcePath || !fs.existsSync(sourcePath)) {
+      return;
+    }
+
+    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
+    const cacheDir = path.join(localAppData, cacheDirName);
+    const installerPath = path.join(cacheDir, 'installer.exe');
+
+    try {
+      if (fs.existsSync(installerPath)) {
+        return;
+      }
+
+      fs.mkdirSync(cacheDir, { recursive: true });
+      fs.copyFileSync(sourcePath, installerPath);
+      console.log(`✅ Seeded updater cache installer at ${installerPath}`);
+    } catch (error) {
+      console.warn('⚠️ Failed to seed updater cache installer:', error);
     }
   }
 
@@ -224,6 +288,7 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('update-downloaded', info => {
       console.log('✅ Update downloaded, ready to install:', info.version);
       console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
+      this.seedWindowsInstallerCache((info as { downloadedFile?: string }).downloadedFile);
       this.updateDownloaded = true;
       this.availableVersion = info.version ?? this.availableVersion;
       this.emit('update-downloaded', info);
@@ -452,11 +517,16 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     candidates.push(this.resolveDefaultRepoSlug());
-    candidates.push(this.resolveLegacyDefaultRepoSlug());
+    if (process.env.AGLIT_INCLUDE_LEGACY_UPDATE_REPO === '1') {
+      candidates.push(this.resolveLegacyDefaultRepoSlug());
+    }
     return this.dedupeRepoSlugs(candidates);
   }
 
   private setGithubFeedForRepo(repoSlug: string): void {
+    if (this.customFeedActive) {
+      return;
+    }
     const [owner, repo] = repoSlug.split('/');
     if (!owner || !repo) {
       console.warn(`⚠️ Invalid GitHub repo slug: ${repoSlug}`);
@@ -561,6 +631,15 @@ export class AutoUpdaterService extends EventEmitter {
 
     if (this.isChecking) {
       console.log('⏳ Already checking for updates...');
+      return;
+    }
+
+    if (this.customFeedActive) {
+      try {
+        await autoUpdater.checkForUpdates();
+      } catch (error) {
+        this.emitUpdateError(error as Error);
+      }
       return;
     }
 

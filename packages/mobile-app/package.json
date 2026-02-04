@@ -19,7 +19,7 @@
     "ios:device": "bash -lc 'nvm use 2>/dev/null; node ./scripts/run-ios-device.js'",
     "ios:device:native": "expo run:ios --device",
     "web": "expo start --web",
-    "deploy": "node scripts/deploy-ios.js",
+    "deploy": "node scripts/deploy.js",
     "deploy:ios": "node scripts/deploy-ios.js",
     "deploy:android": "node scripts/deploy-android.js --android-only"
   },

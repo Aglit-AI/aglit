@@ -584,6 +584,7 @@ Automated release created from manual deployment.
         lower.endsWith('.dmg') ||
         lower.endsWith('.zip') ||
         lower.endsWith('.zip.blockmap') ||
+        lower.endsWith('.exe.blockmap') ||
         lower.endsWith('.exe') ||
         lower.endsWith('.appimage') ||
         lower.endsWith('.yml')
