@@ -248,6 +248,7 @@
   "build": {
     "appId": "ai.aglit.desktop",
     "productName": "Aglit AI",
+    "updaterCacheDirName": "@aglit-ai-updater",
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
@@ -425,8 +426,7 @@
         {
           "provider": "github",
           "owner": "Aglit-AI",
-          "repo": "desktop-app-release-win",
-          "updaterCacheDirName": "@aglit-ai-updater"
+          "repo": "desktop-app-release-win"
         }
       ],
       "target": [

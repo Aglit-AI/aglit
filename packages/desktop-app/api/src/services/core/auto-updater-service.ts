@@ -220,6 +220,40 @@ export class AutoUpdaterService extends EventEmitter {
     return null;
   }
 
+  private getWindowsInstallerCachePath(): string | null {
+    if (process.platform !== 'win32') {
+      return null;
+    }
+
+    const cacheDirName = this.resolveUpdaterCacheDirName();
+    if (!cacheDirName) {
+      return null;
+    }
+
+    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
+    return path.join(localAppData, cacheDirName, 'installer.exe');
+  }
+
+  private configureWindowsDifferentialDownload(): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const installerPath = this.getWindowsInstallerCachePath();
+    if (!installerPath) {
+      return;
+    }
+
+    const hasInstaller = fs.existsSync(installerPath);
+    (autoUpdater as { disableDifferentialDownload?: boolean }).disableDifferentialDownload =
+      !hasInstaller;
+    if (!hasInstaller) {
+      console.warn(
+        `⚠️ [AutoUpdater] Missing cached installer; disabling differential download (${installerPath}).`
+      );
+    }
+  }
+
   private seedWindowsInstallerCache(downloadedFile?: string): void {
     if (process.platform !== 'win32' || !downloadedFile) {
       return;
@@ -1493,6 +1527,17 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     this.logUpdaterCacheState();
+
+    if (!this.availableUpdateInfo) {
+      await this.checkForUpdates();
+      if (!this.availableUpdateInfo) {
+        const error = new Error('No update available. Please check for updates first.');
+        this.emitUpdateError(error);
+        return;
+      }
+    }
+
+    this.configureWindowsDifferentialDownload();
 
     if (!this.shouldAllowAutoDownload()) {
       await this.showManualDownloadDialog();
