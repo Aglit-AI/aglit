@@ -1097,6 +1097,7 @@ Options:
   --no-bump       - Keep current package.json version (no version bump commit)
   --no-pull       - Skip syncing with origin before deploying
   --required      - Mark this release as a required update (blocks app until installed)
+  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
 Examples:
   pnpm run deploy                    # Patch version bump
@@ -1129,10 +1130,16 @@ async function main() {
   }
 
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
-  const noSign = args.includes('--no-sign');
+  let noSign = args.includes('--no-sign');
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
   const noPull = args.includes('--no-pull');
+
+  const forceWindowsSign = (process.env.AGLIT_FORCE_WIN_SIGN || '').trim() === '1';
+  if (process.platform === 'win32' && !noSign && !forceWindowsSign) {
+    noSign = true;
+    log('Windows deploy defaults to no-sign. Set AGLIT_FORCE_WIN_SIGN=1 to enable signing.');
+  }
 
   if (noSign) {
     process.env.SKIP_CODE_SIGNING = '1';
@@ -1207,7 +1214,7 @@ async function main() {
           : `Would bump version: ${currentVersion} → ${newVersion}`
       );
       log('Would build application');
-      log(`Would package installers for Mac only${noSign ? ' (signing skipped)' : ''}`);
+      log(`Would package installers for current platform${noSign ? ' (signing skipped)' : ''}`);
       log(`Would create GitHub release: v${newVersion}`);
       log('Would commit and push changes');
 
