@@ -258,7 +258,7 @@ function tmuxAvailable() {
 
 function buildDeployCommand(pkgName) {
   const cd = `cd '${root}'`;
-  return `${cd} && pnpm run deploy --filter ${pkgName}`;
+  return `${cd} && pnpm --filter ${pkgName} run deploy`;
 }
 
 function runDeployTmux(packages) {
@@ -313,7 +313,7 @@ function runDeployParallel(packageName, label, color) {
   return new Promise((resolve, reject) => {
     console.log(`${color}[${label}]${colors.reset} 🚀 Starting deployment...`);
 
-    const child = spawn('pnpm', ['run', 'deploy', '--filter', packageName], {
+    const child = spawn('pnpm', ['--filter', packageName, 'run', 'deploy'], {
       cwd: root,
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: true
