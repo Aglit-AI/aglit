@@ -256,7 +256,6 @@
     "npmRebuild": false,
     "asarUnpack": [
       "**/*.node",
-      "dist/models/**",
       "dist-electron/runtime/**",
       "dist-electron/desktop-app/bin/**",
       "dist-electron/desktop-app/standalone/**",
