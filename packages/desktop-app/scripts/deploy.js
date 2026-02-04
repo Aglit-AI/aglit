@@ -473,6 +473,21 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
     process.env.AGLIT_SPARKLE_PREVIOUS_ASSET_PATTERN ||
     `${SPARKLE_ZIP_PREFIX}-${previousVersion}-mac-*${SPARKLE_ZIP_SUFFIX}`;
   const tag = process.env.AGLIT_SPARKLE_PREVIOUS_TAG || `v${previousVersion}`;
+  const cleanupNonSparkleZips = () => {
+    const extraZips = fs
+      .readdirSync(releaseDir)
+      .filter(
+        file =>
+          file.includes(previousVersion) &&
+          file.toLowerCase().endsWith('.zip') &&
+          !file.endsWith(SPARKLE_ZIP_SUFFIX)
+      );
+    for (const file of extraZips) {
+      try {
+        fs.rmSync(path.join(releaseDir, file), { force: true });
+      } catch {}
+    }
+  };
 
   log(`Fetching previous Sparkle asset (${pattern}) from ${RELEASE_REPO} ${tag}...`);
   tryRun(
@@ -484,6 +499,7 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
     .readdirSync(releaseDir)
     .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
   if (sparkleFiles.length > 0) {
+    cleanupNonSparkleZips();
     return true;
   }
 
@@ -523,6 +539,10 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
     if (convertElectronBuilderZipToSparkleZip(zipPath, { version: previousVersion, releaseDir })) {
       converted += 1;
     }
+  }
+
+  if (converted > 0) {
+    cleanupNonSparkleZips();
   }
 
   return converted > 0;
@@ -575,6 +595,12 @@ function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir })
     fs.rmSync(tempDir, { recursive: true, force: true });
   } catch {}
 
+  if (zipOk) {
+    try {
+      fs.rmSync(zipPath, { force: true });
+    } catch {}
+  }
+
   return zipOk;
 }
 function findMacAppBundles(releaseDir) {
@@ -621,10 +647,11 @@ function createSparkleZips(version, { releaseDir, sparkleDir }) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-'));
     const stagingAppPath = path.join(tempDir, bundle.appName);
 
-    fs.cpSync(bundle.appPath, stagingAppPath, { recursive: true });
+    // Use ditto to preserve code signatures and extended attributes.
+    run(`ditto ${quote(bundle.appPath)} ${quote(stagingAppPath)}`);
 
     log(`Sanitizing extended attributes for ${bundle.appName} (${bundle.arch})...`);
-    clearXattrsRecursive(stagingAppPath, { fatal: true });
+    clearXattrsRecursive(stagingAppPath, { fatal: false });
 
     const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${bundle.arch}${SPARKLE_ZIP_SUFFIX}`;
     const sparkleZipPath = path.join(sparkleDir, sparkleZipName);
