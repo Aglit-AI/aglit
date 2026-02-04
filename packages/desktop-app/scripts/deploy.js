@@ -600,6 +600,9 @@ Automated release created from manual deployment.
     }
   }
 
+  // Ensure releases remain drafts unless explicitly published.
+  run(`gh release edit ${tagName} --draft=true --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
+
   success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
 }
 
