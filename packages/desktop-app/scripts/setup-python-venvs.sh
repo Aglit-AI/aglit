@@ -65,18 +65,32 @@ $PYTHON311 --version
 create_venv() {
   local name="$1"
   local venv_path="$VENVS_DIR/$name"
+  local bin_dir="bin"
+  local python_bin="python"
+  local pip_bin="pip"
+
+  if [[ "$PLATFORM" == "win32" ]]; then
+    bin_dir="Scripts"
+    python_bin="python.exe"
+    pip_bin="pip.exe"
+  fi
+
+  local python_path="$venv_path/$bin_dir/$python_bin"
+  local pip_path="$venv_path/$bin_dir/$pip_bin"
 
   if [[ -d "$venv_path" ]]; then
     # Check if it's already Python 3.11
     if [[ -f "$venv_path/pyvenv.cfg" ]]; then
       current_version=$(grep "^version" "$venv_path/pyvenv.cfg" | cut -d= -f2 | tr -d ' ')
-      if [[ "$current_version" == 3.11.* ]]; then
+      if [[ "$current_version" == 3.11.* && -x "$python_path" && -x "$pip_path" ]]; then
         echo "  $name: Already Python 3.11 ($current_version)"
         return 0
-      else
-        echo "  $name: Removing old venv (Python $current_version)"
-        rm -rf "$venv_path"
       fi
+      echo "  $name: Removing invalid venv (Python $current_version)"
+      rm -rf "$venv_path"
+    else
+      echo "  $name: Removing invalid venv (missing pyvenv.cfg)"
+      rm -rf "$venv_path"
     fi
   fi
 
@@ -84,7 +98,10 @@ create_venv() {
   $PYTHON311 -m venv "$venv_path"
 
   # Upgrade pip
-  "$venv_path/bin/pip" install --quiet --upgrade pip
+  if [[ ! -x "$pip_path" ]]; then
+    "$python_path" -m ensurepip --upgrade
+  fi
+  "$pip_path" install --quiet --upgrade pip
 }
 
 # Install packages for each venv
