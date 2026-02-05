@@ -2641,12 +2641,6 @@ export default function App(): React.JSX.Element {
       windowWidth * (isTabletDevice ? 0.6 : 0.8),
       isTabletDevice ? 400 : 320
     );
-    const activeDeviceId = activeRemoteDeviceIdRef.current ?? activeRemoteDeviceId;
-    const activeDevice = activeDeviceId
-      ? remoteDevices.find(device => device.deviceId === activeDeviceId)
-      : null;
-    const activeDeviceLabel =
-      activeDevice?.deviceName || (activeDeviceId ? 'Unknown computer' : '');
     return (
       <SlideOver
         visible={showAccountDrawer}
@@ -2678,28 +2672,6 @@ export default function App(): React.JSX.Element {
                     </Text>
                   </View>
                 </View>
-              </View>
-
-              <View style={styles.providerSettingsSection}>
-                <View style={styles.providerSettingsHeader}>
-                  <Globe size={16} color="#38bdf8" strokeWidth={2.2} />
-                  <Text style={styles.providerSettingsTitle}>Computers</Text>
-                </View>
-                <Text style={styles.providerSettingsDescription}>
-                  {activeDeviceId
-                    ? `Current computer: ${activeDeviceLabel}`
-                    : 'Select a computer to control from your account.'}
-                </Text>
-                <TouchableOpacity
-                  style={styles.providerDropdownButton}
-                  onPress={() => {
-                    setDevicePickerMode('switch');
-                    setShowDevicePicker(true);
-                  }}
-                >
-                  <Text style={styles.providerDropdownText}>Switch computer</Text>
-                  <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
-                </TouchableOpacity>
               </View>
 
               {/* Provider API Settings */}
@@ -6778,9 +6750,20 @@ true;
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const targetDeviceId = allowAnyDeviceForTwoFactorRef.current
-        ? twoFactorTargetDeviceIdRef.current
-        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
+      const challengeDeviceId =
+        typeof twoFactorChallenge?.deviceId === 'string'
+          ? twoFactorChallenge.deviceId.trim()
+          : typeof (twoFactorChallenge as { _challengeDeviceId?: unknown })?._challengeDeviceId ===
+              'string'
+            ? String(
+                (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
+              ).trim()
+            : '';
+      const targetDeviceId =
+        challengeDeviceId ||
+        (allowAnyDeviceForTwoFactorRef.current
+          ? twoFactorTargetDeviceIdRef.current
+          : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current));
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
@@ -6990,11 +6973,41 @@ true;
         body: JSON.stringify(body),
       });
 
+      const responseClone = response.clone();
       const payload = await response.json().catch(() => null);
+      if (!payload) {
+        const rawText = await responseClone.text().catch(() => '');
+        console.warn('[2FA] Verify returned non-JSON response', {
+          status: response.status,
+          contentType: response.headers.get('content-type'),
+          bodyPreview: rawText.slice(0, 200),
+        });
+      }
+      console.log('[2FA] Verify response:', {
+        status: response.status,
+        authenticated: payload?.authenticated,
+        requiresTwoFactor: payload?.requiresTwoFactor,
+      });
+      if (payload?.requiresTwoFactor && payload?.challenge) {
+        applyChallengeTargetFromPayload(payload, 'verifyTwoFactorCode');
+        setTwoFactorChallenge(payload.challenge);
+        if (!twoFactorDeviceLabel && payload.challenge.deviceLabel) {
+          setTwoFactorDeviceLabel(payload.challenge.deviceLabel);
+        }
+      }
 
       if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
         const errorMessage =
           payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
+        if (payload?.requiresTwoFactor && payload?.challenge) {
+          setTwoFactorCode('');
+          setTwoFactorError(errorMessage);
+          return;
+        }
+        if (response.status === 401) {
+          setTwoFactorError('Session expired. Please sign in again.');
+          return;
+        }
         setTwoFactorError(errorMessage);
         return;
       }
@@ -7183,6 +7196,7 @@ true;
     twoFactorDeviceLabel,
     getClientInstanceId,
     buildDefaultDeviceLabel,
+    applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
     persistRemoteSessionMap,
     handleAnywhereAccessComplete,
@@ -7375,7 +7389,7 @@ true;
     () => remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
     [remoteDevices, remoteSessionByDevice]
   );
-  const canAddAnotherDevice = unlinkedRemoteDevices.length > 0;
+  const canSwitchComputers = remoteDevices.length > 1;
 
   const buildCardSize = useMemo(() => {
     const gap = 12;
@@ -7976,9 +7990,7 @@ true;
             <TouchableWithoutFeedback>
               <View style={styles.devicePickerContainer}>
                 <View style={styles.devicePickerHeader}>
-                  <Text style={styles.devicePickerTitle}>
-                    {devicePickerMode === 'add' ? 'Add another computer' : 'Switch computer'}
-                  </Text>
+                  <Text style={styles.devicePickerTitle}>Switch to another computer</Text>
                   <TouchableOpacity
                     style={styles.menuCloseButton}
                     onPress={() => setShowDevicePicker(false)}
@@ -7994,11 +8006,7 @@ true;
                   </View>
                 ) : devices.length === 0 ? (
                   <View style={styles.devicePickerEmpty}>
-                    <Text style={styles.devicePickerEmptyText}>
-                      {devicePickerMode === 'add'
-                        ? 'No additional computers found.'
-                        : 'No computers available.'}
-                    </Text>
+                    <Text style={styles.devicePickerEmptyText}>No computers available.</Text>
                   </View>
                 ) : (
                   <ScrollView
@@ -8961,14 +8969,14 @@ true;
                     <Text style={styles.sectionSubtitle}>
                       {HOME_PAGE_COPY.agentsSection.subtitle}
                     </Text>
-                    {canAddAnotherDevice ? (
+                    {canSwitchComputers ? (
                       <TouchableOpacity
                         onPress={() => {
-                          setDevicePickerMode('add');
+                          setDevicePickerMode('switch');
                           setShowDevicePicker(true);
                         }}
                       >
-                        <Text style={styles.sectionSubtitleLink}>Tap to add another computer</Text>
+                        <Text style={styles.sectionSubtitleLink}>Tap to switch computers</Text>
                       </TouchableOpacity>
                     ) : null}
                   </View>
