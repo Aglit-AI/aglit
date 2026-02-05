@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
-import { execSync } from 'node:child_process';
+import { execSync, spawn } from 'node:child_process';
 import log from 'electron-log/main';
 import { NodeHttpExecutor } from './node-http-executor';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
@@ -430,8 +430,10 @@ export class AutoUpdaterService extends EventEmitter {
     });
 
     if (response === 0) {
-      this.updateDownloaded = true;
-      this.installUpdate();
+      if (!this.runPendingWindowsInstaller(installerPath, { silent: false })) {
+        this.updateDownloaded = true;
+        this.installUpdate();
+      }
       return;
     }
 
@@ -480,9 +482,37 @@ export class AutoUpdaterService extends EventEmitter {
     console.log(
       `🧩 [AutoUpdater] Pending update found${pending.version ? ` (v${pending.version})` : ''}; installing...`
     );
-    this.updateDownloaded = true;
-    this.availableVersion = pending.version ?? this.availableVersion;
-    this.installUpdate();
+    if (!this.runPendingWindowsInstaller(pending.installerPath, { silent: true })) {
+      this.updateDownloaded = true;
+      this.availableVersion = pending.version ?? this.availableVersion;
+      this.installUpdate();
+    }
+  }
+
+  private runPendingWindowsInstaller(
+    installerPath: string,
+    { silent }: { silent: boolean }
+  ): boolean {
+    if (process.platform !== 'win32') {
+      return false;
+    }
+
+    try {
+      const args = silent ? ['/S'] : [];
+      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
+      child.unref();
+      console.log(
+        `🚀 [AutoUpdater] Launched pending installer (${silent ? 'silent' : 'interactive'}).`
+      );
+      setTimeout(() => {
+        console.log('🔁 [AutoUpdater] Exiting app so installer can run...');
+        app.exit(0);
+      }, 1500);
+      return true;
+    } catch (error) {
+      console.warn('⚠️ Failed to launch pending installer:', error);
+      return false;
+    }
   }
 
   private registerAutoUpdaterEvents(): void {
