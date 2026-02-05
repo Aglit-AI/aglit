@@ -13,7 +13,8 @@ const os = require('os');
 const path = require('path');
 
 // Load environment variables from env files
-function loadEnvFile(envPath) {
+function loadEnvFile(envPath, options = {}) {
+  const { override = false } = options;
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
     envContent.split('\n').forEach(line => {
@@ -21,7 +22,7 @@ function loadEnvFile(envPath) {
       if (match) {
         const key = match[1].trim();
         const value = match[2].trim();
-        if (!process.env[key]) {
+        if (override || !process.env[key]) {
           process.env[key] = value;
         }
       }
@@ -29,8 +30,11 @@ function loadEnvFile(envPath) {
   }
 }
 
-// Load env from root .env.development
-loadEnvFile(path.join(__dirname, '..', '..', '..', '.env.development'));
+// Load env from repo root (shared first, then development, then local override)
+const repoRoot = path.join(__dirname, '..', '..', '..');
+loadEnvFile(path.join(repoRoot, '.env.shared'));
+loadEnvFile(path.join(repoRoot, '.env.development'));
+loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -68,9 +72,7 @@ function resolveIpcConfigPath() {
 function loadIpcConfig() {
   const configPath = resolveIpcConfigPath();
   if (!fs.existsSync(configPath)) {
-    throw new Error(
-      `Local SDK IPC config not found at ${configPath}. Is the desktop app running?`
-    );
+    throw new Error(`Local SDK IPC config not found at ${configPath}. Is the desktop app running?`);
   }
   const raw = fs.readFileSync(configPath, 'utf8');
   const parsed = JSON.parse(raw);
@@ -214,6 +216,18 @@ function run(command, options = {}) {
   }
 }
 
+function resolveSigningConfig() {
+  const bundleId = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
+  const teamId = process.env.APPLE_TEAM_ID || '8DVJD3J343';
+  const requestedStyle = (process.env.IOS_SIGNING_STYLE || 'automatic').toLowerCase();
+  if (requestedStyle !== 'automatic') {
+    log(
+      `IOS_SIGNING_STYLE=${requestedStyle} requested; using automatic signing to avoid Xcode-managed profile errors.`
+    );
+  }
+  return { bundleId, teamId, signingStyle: 'automatic' };
+}
+
 function getCurrentVersion() {
   const packageJson = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
   return packageJson.version;
@@ -335,14 +349,13 @@ function cleanBuild() {
   });
 }
 
-function buildArchive(exportPath) {
+function buildArchive(exportPath, signingConfig) {
   log('Building iOS archive...');
   log('This may take several minutes...');
 
   const archivePath = path.join(exportPath, `${SCHEME}.xcarchive`);
 
   // Sign during archive to ensure entitlements (including Sign In with Apple) are properly embedded
-  // The -allowProvisioningUpdates flag lets Xcode manage provisioning automatically
   run(
     `xcodebuild archive \
       -workspace ${WORKSPACE} \
@@ -350,6 +363,8 @@ function buildArchive(exportPath) {
       -configuration Release \
       -archivePath "${archivePath}" \
       -destination "generic/platform=iOS" \
+      DEVELOPMENT_TEAM=${signingConfig.teamId} \
+      CODE_SIGN_STYLE=Automatic \
       -allowProvisioningUpdates`,
     { cwd: IOS_PROJECT_PATH }
   );
@@ -358,7 +373,7 @@ function buildArchive(exportPath) {
   return archivePath;
 }
 
-function exportArchive(archivePath, exportPath) {
+function exportArchive(archivePath, exportPath, signingConfig) {
   log('Exporting IPA for App Store...');
 
   // Create export options plist for App Store distribution
@@ -369,7 +384,7 @@ function exportArchive(archivePath, exportPath) {
     <key>method</key>
     <string>app-store</string>
     <key>teamID</key>
-    <string>8DVJD3J343</string>
+    <string>${signingConfig.teamId}</string>
     <key>signingStyle</key>
     <string>automatic</string>
     <key>uploadSymbols</key>
@@ -659,15 +674,12 @@ Options:
   --dry-run, -n      - Show what would happen without making changes
   --build-only       - Build without uploading to App Store
   --upload-only      - Upload latest build without building
-  --agentic-submit   - Force-start agentic App Store submission (default behavior)
-  --no-agentic-submit- Skip agentic App Store submission chat
 
 Examples:
   pnpm run deploy:ios                 # Build and upload to App Store
   pnpm run deploy:ios minor           # Minor version bump
   pnpm run deploy:ios -- --build-only # Build IPA without uploading
   pnpm run deploy:ios -- --dry-run    # Test without changes
-  pnpm run deploy:ios -- --agentic-submit # Upload + start agentic App Store submission
 
 This command will:
 1. Bump the version in package.json and app.json
@@ -675,8 +687,7 @@ This command will:
 3. Clean and build iOS archive with Xcode
 4. Export IPA for App Store distribution
 5. Upload to App Store Connect (unless --build-only)
-6. Optionally start an agentic App Store Connect submission chat (--agentic-submit)
-7. Commit and push the version bump
+6. Commit and push the version bump
 
 Requirements:
 - Xcode installed (with command line tools)
@@ -684,9 +695,10 @@ Requirements:
 - Environment variables:
   * APPLE_ID - Your Apple ID email
   * APPLE_APP_SPECIFIC_PASSWORD - App-specific password from appleid.apple.com
+- Optional overrides:
+  * APPLE_TEAM_ID - Override the default Team ID
 - Valid signing certificates in Keychain
 - Provisioning profiles configured in Xcode
-- For --agentic-submit: Aglit desktop app running locally (or set AGLIT_API_URL)
 `);
 }
 
@@ -701,9 +713,6 @@ async function main() {
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only');
   const uploadOnly = args.includes('--upload-only');
-  const forceAgenticSubmit = args.includes('--agentic-submit');
-  const disableAgenticSubmit = args.includes('--no-agentic-submit');
-  const agenticSubmit = forceAgenticSubmit || !disableAgenticSubmit;
   const versionType =
     args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 
@@ -725,11 +734,8 @@ async function main() {
   if (uploadOnly) {
     log('📤 Upload only - using latest build');
   }
-  log(
-    agenticSubmit
-      ? '🤖 Agentic submit enabled (default) - will start an App Store Connect submission chat'
-      : '🤖 Agentic submit disabled (pass --agentic-submit to re-enable)'
-  );
+
+  const signingConfig = resolveSigningConfig();
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -760,6 +766,11 @@ async function main() {
       log(`Current version: ${currentVersion} (build ${currentBuild})`);
       log(
         `Would bump to: ${versionType === 'major' ? '1.0.0' : versionType === 'minor' ? '0.2.0' : '0.1.7'} (build ${currentBuild + 1})`
+      );
+      log(
+        signingConfig.hasProfiles
+          ? `Using manual signing profiles:\n- ${signingConfig.appProfileName}\n- ${signingConfig.extensionProfileName}`
+          : 'Manual signing profiles not found.'
       );
 
       if (!uploadOnly) {
@@ -798,8 +809,8 @@ async function main() {
       }
 
       cleanBuild();
-      const archivePath = buildArchive(exportPath);
-      ipaPath = exportArchive(archivePath, exportPath);
+      const archivePath = buildArchive(exportPath, signingConfig);
+      ipaPath = exportArchive(archivePath, exportPath, signingConfig);
     } else {
       // Find latest IPA
       const exportPath = path.join(IOS_PROJECT_PATH, 'build', 'export');
@@ -819,21 +830,6 @@ async function main() {
     } else {
       success(`Build complete! IPA location: ${ipaPath}`);
       log('To upload later, run with --upload-only');
-    }
-
-    // 3.5. Optionally start an agentic chat to submit the build for review
-    if (!buildOnly) {
-      try {
-        await maybeTriggerAgenticAppStoreSubmit({
-          enabled: agenticSubmit,
-          ipaPath,
-          version: newVersion,
-          build: newBuild,
-        });
-      } catch (e) {
-        error(e instanceof Error ? e.message : String(e));
-        process.exit(1);
-      }
     }
 
     // 4. Commit and push (unless upload-only)

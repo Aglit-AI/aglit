@@ -8,6 +8,7 @@
 
 import Foundation
 import Security
+import React
 
 @objc(SharedKeychainModule)
 class SharedKeychainModule: NSObject {

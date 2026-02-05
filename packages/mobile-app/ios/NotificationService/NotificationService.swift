@@ -109,10 +109,32 @@ class NotificationService: UNNotificationServiceExtension {
         return "\(normalizedPrefix)\(keychainAccessGroupSuffix)"
     }
 
+    private func extractEncryptedPayload(from userInfo: [AnyHashable: Any]) -> [String: Any]? {
+        if let encrypted = userInfo["encryptedPayload"] as? [String: Any] {
+            return encrypted
+        }
+        if let encryptedString = userInfo["encryptedPayload"] as? String,
+           let data = encryptedString.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            return json
+        }
+        if let data = userInfo["data"] as? [String: Any],
+           let encrypted = data["encryptedPayload"] as? [String: Any] {
+            return encrypted
+        }
+        if let dataString = userInfo["data"] as? String,
+           let data = dataString.data(using: .utf8),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let encrypted = json["encryptedPayload"] as? [String: Any] {
+            return encrypted
+        }
+        return nil
+    }
+
     /// Decrypt the encrypted payload from the notification
     private func decryptPayload(from userInfo: [AnyHashable: Any]) -> [String: Any]? {
         // Check for encrypted payload structure
-        guard let encryptedPayload = userInfo["encryptedPayload"] as? [String: Any],
+        guard let encryptedPayload = extractEncryptedPayload(from: userInfo),
               let senderPublicKeyBase64 = encryptedPayload["senderPublicKey"] as? String,
               let envelope = encryptedPayload["envelope"] as? [String: Any],
               let _ = envelope["_aglitEncrypted"] as? Bool,

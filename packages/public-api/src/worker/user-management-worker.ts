@@ -3752,9 +3752,16 @@ app.get('/me/agents', requireAuth, async c => {
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
+    const shouldAggregate = enabledDevices.length > 1;
+    if (shouldAggregate) {
+      // Ask the desktop to return plaintext so we can aggregate across devices.
+      baseHeaders['x-aglit-response-plaintext'] = '1';
+    }
+
     const signedRequest = hasSignedRemoteSessionHeaders(c);
-    if (signedRequest) {
+    if (signedRequest && !shouldAggregate) {
       // Signed/encrypted requests cannot be aggregated because the response is encrypted.
+      // For multi-device aggregation we request plaintext responses instead.
       // Route to a single device (most recently updated) to avoid nonce reuse.
       const primaryDevice = selectPrimaryDevice(enabledDevices);
       if (!primaryDevice) {

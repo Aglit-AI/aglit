@@ -52,6 +52,7 @@ const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
 const HEADER_REQUEST_SIGNATURE = 'x-aglit-request-signature';
 const HEADER_SERVER_ENCRYPTION_KEY = 'x-aglit-server-encryption-key';
 const ENCRYPTED_RESPONSE_HEADER = 'x-aglit-encrypted';
+const HEADER_RESPONSE_PLAINTEXT = 'x-aglit-response-plaintext';
 const RESPONSE_ENCRYPTION_FLAG = Symbol('aglitResponseEncryption');
 
 /**
@@ -205,6 +206,23 @@ const getClientInstanceId = (req: RemoteAccessRequest): string | null => {
 
 const getDeviceLabel = (req: RemoteAccessRequest): string | null =>
   getHeaderValue(req, HEADER_DEVICE_LABEL);
+
+const PLAINTEXT_RESPONSE_PATHS = new Set(['/agents']);
+
+const isPlaintextResponseRequested = (req: RemoteAccessRequest, isSafeMethod: boolean): boolean => {
+  if (!isSafeMethod) {
+    return false;
+  }
+  const headerValue = getHeaderValue(req, HEADER_RESPONSE_PLAINTEXT);
+  if (!headerValue) {
+    return false;
+  }
+  const normalized = headerValue.toLowerCase();
+  if (normalized !== '1' && normalized !== 'true') {
+    return false;
+  }
+  return PLAINTEXT_RESPONSE_PATHS.has(req.path);
+};
 
 interface SignatureInfo {
   nonce: string | null;
@@ -577,6 +595,7 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
     const response = res as Response;
     const method = req.method.toUpperCase();
     const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+    const allowPlaintextResponse = isPlaintextResponseRequested(remoteReq, isSafeMethod);
 
     const twoFactorRequired = await resolveTwoFactorRequirement();
     if (!twoFactorRequired) {
@@ -590,6 +609,11 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         requiresTwoFactor: true,
         reason: 'challenge_required',
       });
+    }
+
+    if (allowPlaintextResponse) {
+      console.log(`🔓 [2FA] Allowing plaintext response without session (path=${req.path})`);
+      return next();
     }
 
     const remoteSessionService = container.resolve(RemoteSessionService);
@@ -695,7 +719,9 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         }
         remoteReq.encryptionKey = encryptionContext.key;
         remoteReq.encryptionKeyAlgorithm = encryptionContext.algorithm;
-        wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
+        if (!allowPlaintextResponse) {
+          wrapResponseEncryption(response, encryptionContext.key, remoteSessionService);
+        }
         if (!isSafeMethod) {
           const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
           if (!remoteSessionService.isEncryptedEnvelope(payload)) {

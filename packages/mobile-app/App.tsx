@@ -322,10 +322,7 @@ if (Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
 }
 API_BASE_URL = stripTrailingSlashes(API_BASE_URL);
 CHAT_HOST_URL = stripTrailingSlashes(CHAT_HOST_URL);
-if (
-  __DEV__ &&
-  (process.env.EXPO_PUBLIC_ENVIRONMENT || 'development') === 'development'
-) {
+if (__DEV__ && (process.env.EXPO_PUBLIC_ENVIRONMENT || 'development') === 'development') {
   try {
     const apiOrigin = new URL(API_BASE_URL).origin;
     const chatOrigin = new URL(CHAT_HOST_URL).origin;
@@ -457,6 +454,7 @@ const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.'
 const BIOMETRIC_UNLOCK_GRACE_MS = 15 * 60 * 1000;
 const BIOMETRIC_PROMPT_TITLE = 'Unlock Aglit AI';
 const BIOMETRIC_INITIAL_DELAY_MS = 800;
+const BIOMETRIC_AUTH_TIMEOUT_MS = 15000;
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
@@ -524,9 +522,7 @@ const stripPastedTags = (text: string): string => {
   return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
 };
 
-const parseCompositeAgentId = (
-  agentId: string
-): { agentId: string; deviceId: string | null } => {
+const parseCompositeAgentId = (agentId: string): { agentId: string; deviceId: string | null } => {
   const atIndex = agentId.lastIndexOf('@');
   if (atIndex === -1 || atIndex === agentId.length - 1) {
     return { agentId, deviceId: null };
@@ -1164,10 +1160,11 @@ const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) 
 
 const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | ChatPathOptions) => {
   const params = new URLSearchParams();
-  params.set('agentId', agentId);
+  const { agentId: baseAgentId } = parseCompositeAgentId(agentId);
+  params.set('agentId', baseAgentId);
   const options = normalizeChatOptions(sessionIdOrOptions);
   console.log('[buildRemoteChatPath] options:', {
-    agentId,
+    agentId: baseAgentId,
     sessionId: options.sessionId,
     context: options.context?.slice(0, 50),
     examplePhraseFilter: options.examplePhraseFilter,
@@ -1633,7 +1630,36 @@ export default function App(): React.JSX.Element {
       clearTimeout(biometricTimerRef.current);
       biometricTimerRef.current = null;
     }
-  }, []);
+  }, [authenticateBiometricWithTimeout]);
+
+  const authenticateBiometricWithTimeout = useCallback(
+    async (options: LocalAuthentication.LocalAuthenticationOptions) => {
+      let timeoutId: ReturnType<typeof setTimeout> | null = null;
+      const timeoutPromise = new Promise<LocalAuthentication.LocalAuthenticationResult>(resolve => {
+        timeoutId = setTimeout(() => {
+          try {
+            void LocalAuthentication.cancelAuthenticate();
+          } catch {
+            // Ignore cancellation errors.
+          }
+          resolve({ success: false, error: 'timeout' });
+        }, BIOMETRIC_AUTH_TIMEOUT_MS);
+      });
+
+      try {
+        const result = await Promise.race([
+          LocalAuthentication.authenticateAsync(options),
+          timeoutPromise,
+        ]);
+        return result;
+      } finally {
+        if (timeoutId) {
+          clearTimeout(timeoutId);
+        }
+      }
+    },
+    []
+  );
 
   const requestBiometricUnlock = useCallback(async (isManual = false) => {
     if (Platform.OS === 'web') {
@@ -1685,7 +1711,7 @@ export default function App(): React.JSX.Element {
         return true;
       }
 
-      const result = await LocalAuthentication.authenticateAsync({
+      const result = await authenticateBiometricWithTimeout({
         promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
         fallbackLabel: 'Use Passcode',
         cancelLabel: 'Cancel',
@@ -1704,7 +1730,9 @@ export default function App(): React.JSX.Element {
       }
 
       setIsBiometricUnlocked(false);
-      if (result.error === 'not_enrolled') {
+      if (result.error === 'timeout') {
+        setBiometricError('Unlock timed out. Tap Unlock to try again.');
+      } else if (result.error === 'not_enrolled') {
         setBiometricError('Set a device PIN to unlock.');
       } else {
         setBiometricError(result.error ?? 'Unlock required');
@@ -3191,6 +3219,34 @@ export default function App(): React.JSX.Element {
     []
   );
 
+  const syncRemoteSessionMapForActiveDevice = useCallback(
+    (sessionIdOverride?: string | null, sessionTokenOverride?: string | null) => {
+      const deviceId = activeRemoteDeviceIdRef.current;
+      if (!deviceId) {
+        return false;
+      }
+      const sessionId = sessionIdOverride ?? remoteSessionIdRef.current;
+      const sessionToken = sessionTokenOverride ?? remoteSessionTokenRef.current;
+      if (!sessionId || !sessionToken) {
+        return false;
+      }
+      const existing = remoteSessionByDeviceRef.current[deviceId];
+      if (existing?.sessionId === sessionId && existing?.sessionToken === sessionToken) {
+        return true;
+      }
+      const nextMap = {
+        ...remoteSessionByDeviceRef.current,
+        [deviceId]: {
+          sessionId,
+          sessionToken,
+        },
+      };
+      persistRemoteSessionMap(nextMap);
+      return true;
+    },
+    [persistRemoteSessionMap]
+  );
+
   const loadRemoteDevices = useCallback(async () => {
     if (!hasSession) {
       setRemoteDevices([]);
@@ -4207,6 +4263,7 @@ true;
           void SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, token).catch(err =>
             console.warn('[2FA] Failed to persist remote session token:', err)
           );
+          syncRemoteSessionMapForActiveDevice(undefined, token);
         }
         return;
       }
@@ -4293,6 +4350,13 @@ true;
             JSON.stringify({ privateKeyBase64, publicKeyBase64, algorithm })
           ).catch(err => console.warn('[2FA] Failed to persist signing keys:', err));
         }
+        if (sessionId) {
+          remoteSessionIdRef.current = sessionId;
+          void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId).catch(err =>
+            console.warn('[2FA] Failed to persist remote session id:', err)
+          );
+        }
+        syncRemoteSessionMapForActiveDevice(sessionId, undefined);
         return;
       }
 
@@ -4542,7 +4606,13 @@ true;
         console.warn('[notifications] Failed to schedule completion notification', error);
       }
     },
-    [closeChatModal, notificationsEnabled, setNotificationsEnabled, setChatReady]
+    [
+      closeChatModal,
+      notificationsEnabled,
+      setNotificationsEnabled,
+      setChatReady,
+      syncRemoteSessionMapForActiveDevice,
+    ]
   );
 
   const updateAccessToken = useCallback(
@@ -5594,7 +5664,10 @@ true;
         });
       }
 
-      const filteredAgents = listCandidates.filter(agent => !builderAgentIds.has(agent.id));
+      const filteredAgents = listCandidates.filter(agent => {
+        const { agentId: baseId } = parseCompositeAgentId(agent.id);
+        return !builderAgentIds.has(baseId);
+      });
       setAgents(filteredAgents);
       setAgentsPage(0);
     } catch (error) {
@@ -6297,6 +6370,7 @@ true;
       setTwoFactorChallenge(null);
       setTwoFactorCode('');
       setTwoFactorError(null);
+      autoTwoFactorRequestedRef.current = false;
       setShowAnywhereAccessDialog(true);
       openedAnywhereAccessDialogRef.current = true;
     },
@@ -6448,8 +6522,7 @@ true;
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const targetDeviceId =
-        twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const targetDeviceId = twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
@@ -6504,7 +6577,9 @@ true;
           return;
         }
         const errorPayload = await response.json().catch(() => null);
-        setTwoFactorError(errorPayload?.message || 'Unable to start verification. Please try again.');
+        setTwoFactorError(
+          errorPayload?.message || 'Unable to start verification. Please try again.'
+        );
         return;
       }
 
@@ -6597,8 +6672,7 @@ true;
     try {
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
-      const targetDeviceId =
-        twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const targetDeviceId = twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
 
       // Generate native signing and ECDH keys
       console.log('[2FA] Generating native crypto keys...');
@@ -6986,8 +7060,7 @@ true;
   }, [buildShortcuts]);
 
   const unlinkedRemoteDevices = useMemo(
-    () =>
-      remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
+    () => remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
     [remoteDevices, remoteSessionByDevice]
   );
   const canAddAnotherDevice = unlinkedRemoteDevices.length > 0;
@@ -7037,32 +7110,70 @@ true;
   const reachedLastLoadedChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
 
-  const openAgentChat = useCallback(
-    (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
-      console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
-      const { deviceId } = parseCompositeAgentId(agent.id);
-      if (deviceId) {
-        const hasSession = !!remoteSessionByDeviceRef.current[deviceId];
-        if (!hasSession) {
-          console.log('[openAgentChat] Missing session for device, requesting 2FA:', deviceId);
-          openTwoFactorDialogForDevice(deviceId);
-          return;
-        }
+  const ensureRemoteSessionForDevice = useCallback(
+    (deviceId: string | null) => {
+      if (!deviceId) {
+        return true;
+      }
+
+      const existing = remoteSessionByDeviceRef.current[deviceId];
+      if (existing?.sessionId && existing?.sessionToken) {
         if (deviceId !== activeRemoteDeviceIdRef.current) {
           applyRemoteSessionForDevice(deviceId);
         }
+        return true;
+      }
+
+      const sessionId = remoteSessionIdRef.current;
+      const sessionToken = remoteSessionTokenRef.current;
+      const canReuseActiveSession =
+        (activeRemoteDeviceIdRef.current === null ||
+          activeRemoteDeviceIdRef.current === deviceId) &&
+        !!sessionToken &&
+        !!signingKeysRef.current;
+
+      if (canReuseActiveSession) {
+        if (sessionId) {
+          const nextMap = {
+            ...remoteSessionByDeviceRef.current,
+            [deviceId]: {
+              sessionId: sessionId as string,
+              sessionToken: sessionToken as string,
+            },
+          };
+          persistRemoteSessionMap(nextMap);
+          if (deviceId !== activeRemoteDeviceIdRef.current) {
+            applyRemoteSessionForDevice(deviceId);
+          }
+        }
+        return true;
+      }
+
+      return false;
+    },
+    [applyRemoteSessionForDevice, persistRemoteSessionMap]
+  );
+
+  const openAgentChat = useCallback(
+    (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
+      console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
+      const { agentId: baseAgentId, deviceId } = parseCompositeAgentId(agent.id);
+      if (!ensureRemoteSessionForDevice(deviceId)) {
+        console.log('[openAgentChat] Missing session for device, requesting 2FA:', deviceId);
+        openTwoFactorDialogForDevice(deviceId);
+        return;
       }
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
-      const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
+      const examplePhraseFilter = baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
-        agentId: agent.id,
+        agentId: baseAgentId,
         title: agent.name,
         examplePhraseFilter,
         mode,
         scenarioId: scenarioId ?? undefined,
       });
     },
-    [applyRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
+    [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const openRootAgentChat = useCallback(
@@ -7085,13 +7196,19 @@ true;
         sessionId: conversation.id,
         title: conversation.title || conversation.agentName,
       });
+      const { agentId: baseAgentId, deviceId } = parseCompositeAgentId(conversation.agentId);
+      if (!ensureRemoteSessionForDevice(deviceId)) {
+        console.log('[openConversationChat] Missing session for device, requesting 2FA:', deviceId);
+        openTwoFactorDialogForDevice(deviceId);
+        return;
+      }
       queueActiveChat({
-        agentId: conversation.agentId,
+        agentId: baseAgentId,
         sessionId: conversation.id,
         title: conversation.title || conversation.agentName,
       });
     },
-    [queueActiveChat]
+    [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const handleChatPagePrev = useCallback(() => {
@@ -7514,8 +7631,7 @@ true;
   };
 
   const renderDevicePicker = () => {
-    const devices =
-      devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices;
+    const devices = devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices;
     return (
       <Modal
         visible={showDevicePicker}
