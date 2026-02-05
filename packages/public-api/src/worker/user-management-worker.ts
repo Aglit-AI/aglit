@@ -663,6 +663,41 @@ const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration 
   return nonLegacy ?? sorted[0];
 };
 
+const findDeviceById = (record: UserTunnelRecord, deviceId: string): DeviceRegistration | null => {
+  const trimmed = deviceId.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (record.devices && record.devices.length > 0) {
+    return record.devices.find(device => device.deviceId === trimmed && device.enabled) ?? null;
+  }
+
+  if (trimmed === 'legacy' && record.tunnelUrl && record.enabled !== false) {
+    return {
+      deviceId: 'legacy',
+      deviceName: 'Default',
+      tunnelUrl: record.tunnelUrl,
+      enabled: true,
+      registeredAt: record.registeredAt || new Date().toISOString(),
+      lastUpdated: record.lastUpdated || new Date().toISOString(),
+    };
+  }
+
+  return null;
+};
+
+const getRequestedDevice = (
+  c: WorkerContext,
+  record: UserTunnelRecord
+): DeviceRegistration | null => {
+  const requestedDeviceId = c.req.query('deviceId')?.trim();
+  if (!requestedDeviceId) {
+    return null;
+  }
+  return findDeviceById(record, requestedDeviceId);
+};
+
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
     return null;
@@ -3570,6 +3605,66 @@ type DeviceAgentsFetchResult =
   | { kind: 'success'; agents: any[]; device: DeviceRegistration }
   | { kind: 'error'; status: number; body: unknown; device: DeviceRegistration };
 
+type DeviceChallengeFetchResult =
+  | { kind: 'success'; challenge: Record<string, unknown>; device: DeviceRegistration }
+  | { kind: 'error'; status: number; body: unknown; device: DeviceRegistration };
+
+const fetchChallengeFromDevice = async (
+  device: DeviceRegistration,
+  baseHeaders: Record<string, string>,
+  timeoutMs = 5000
+): Promise<DeviceChallengeFetchResult> => {
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const url = buildTunnelPath(device.tunnelUrl, '/remote-access/user/api/chats/auth');
+    const response = await fetch(url, {
+      method: 'GET',
+      headers: baseHeaders,
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+
+    let payload: unknown = null;
+    try {
+      payload = await response.clone().json();
+    } catch {
+      payload = await response.text().catch(() => null);
+    }
+
+    if (!response.ok) {
+      return {
+        kind: 'error',
+        status: response.status,
+        body: payload,
+        device,
+      };
+    }
+
+    if (!payload || typeof payload !== 'object') {
+      return {
+        kind: 'error',
+        status: 502,
+        body: { error: 'invalid_response' },
+        device,
+      };
+    }
+
+    return {
+      kind: 'success',
+      challenge: payload as Record<string, unknown>,
+      device,
+    };
+  } catch (error) {
+    return {
+      kind: 'error',
+      status: 502,
+      body: error instanceof Error ? error.message : 'Unknown error',
+      device,
+    };
+  }
+};
+
 /**
  * Fetch agents from a single device tunnel.
  * Returns an error result if the device is unavailable or rejects auth.
@@ -3601,28 +3696,15 @@ const fetchAgentsFromDevice = async (
       }
 
       if (response.status === 401) {
-        try {
-          const challengeResponse = await fetch(
-            buildTunnelPath(device.tunnelUrl, '/remote-access/user/api/chats/auth'),
-            {
-              method: 'GET',
-              headers: baseHeaders,
-              signal: controller.signal,
-            }
-          );
-          if (challengeResponse.ok) {
-            const challengePayload = await challengeResponse.json().catch(() => null);
-            if (challengePayload && typeof challengePayload === 'object') {
-              const bodyObject =
-                body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
-              body = {
-                ...bodyObject,
-                ...challengePayload,
-              };
-            }
-          }
-        } catch {
-          // Ignore challenge fetch failures - fallback to original body
+        const challengeResult = await fetchChallengeFromDevice(device, baseHeaders);
+        if (challengeResult.kind === 'success') {
+          const challengePayload = challengeResult.challenge;
+          const bodyObject =
+            body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+          body = {
+            ...bodyObject,
+            ...challengePayload,
+          };
         }
       }
 
@@ -3726,8 +3808,23 @@ app.get('/me/agents', requireAuth, async c => {
       );
     }
 
-    // Get all enabled devices
-    const enabledDevices = getEnabledDevices(tunnelRecord);
+    const requestedDeviceId = c.req.query('deviceId')?.trim();
+    const requestedDevice = requestedDeviceId
+      ? findDeviceById(tunnelRecord, requestedDeviceId)
+      : null;
+
+    if (requestedDeviceId && !requestedDevice) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
+        },
+        404
+      );
+    }
+
+    // Get enabled devices (or just the requested device)
+    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
 
     if (enabledDevices.length === 0) {
       return c.json(
@@ -3759,6 +3856,7 @@ app.get('/me/agents', requireAuth, async c => {
     }
 
     const signedRequest = hasSignedRemoteSessionHeaders(c);
+
     if (signedRequest && !shouldAggregate) {
       // Signed/encrypted requests cannot be aggregated because the response is encrypted.
       // For multi-device aggregation we request plaintext responses instead.
@@ -3837,16 +3935,25 @@ app.get('/me/agents', requireAuth, async c => {
       });
     }
 
-    // For single device (legacy or single-device setup), use simpler path
-    if (enabledDevices.length === 1 && enabledDevices[0].deviceId === 'legacy') {
-      // Legacy single-device mode: proxy directly without modification
-      const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents'),
-        init: {
-          method: 'GET',
-          headers: baseHeaders,
+    // For single device, proxy directly to preserve the original desktop status/body.
+    if (enabledDevices.length === 1) {
+      const device = enabledDevices[0];
+      const proxyResult = await proxyDesktopWithRetriesRaw(
+        c,
+        userId,
+        {
+          ...tunnelRecord,
+          tunnelUrl: device.tunnelUrl,
+          enabled: device.enabled,
         },
-      }));
+        tunnelUrl => ({
+          url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents'),
+          init: {
+            method: 'GET',
+            headers: baseHeaders,
+          },
+        })
+      );
 
       if (!proxyResult.ok) {
         if (proxyResult.reason === 'missing') {
@@ -3891,6 +3998,71 @@ app.get('/me/agents', requireAuth, async c => {
         status: proxiedResponse.status,
         headers,
       });
+    }
+
+    if (shouldAggregate && !signedRequest) {
+      // No remote session yet. Probe devices one at a time and stop on the first
+      // device that either succeeds or returns a 401 challenge, to avoid lighting
+      // up multiple desktops at once.
+      const primaryDevice = selectPrimaryDevice(enabledDevices);
+      const orderedDevices = primaryDevice
+        ? [
+            primaryDevice,
+            ...enabledDevices.filter(device => device.deviceId !== primaryDevice.deviceId),
+          ]
+        : enabledDevices;
+
+      for (const device of orderedDevices) {
+        const result = await fetchAgentsFromDevice(device, baseHeaders);
+
+        if (result.kind === 'success') {
+          const { agents } = result;
+          const shortName = shortenDeviceName(device.deviceName);
+          const aggregatedAgents = agents.map(agent => ({
+            ...agent,
+            id: createCompositeAgentId(agent.id, device.deviceId),
+            name: enabledDevices.length > 1 ? `${agent.name} (${shortName})` : agent.name,
+            _originalId: agent.id,
+            _deviceId: device.deviceId,
+            _deviceName: device.deviceName,
+          }));
+
+          return c.json({
+            success: true,
+            agents: aggregatedAgents,
+            totalCount: aggregatedAgents.length,
+            userEmail: oauthEmail,
+            _deviceStatus: {
+              total: enabledDevices.length,
+              online: 1,
+              offline: enabledDevices.length - 1,
+            },
+          });
+        }
+
+        if (result.kind === 'error' && result.status === 401) {
+          const authBody = typeof result.body === 'object' && result.body ? result.body : {};
+          return c.json(
+            {
+              error: 'Unauthorized',
+              message: 'Remote session authentication required.',
+              ...authBody,
+              _challengeDeviceId: result.device.deviceId,
+              _challengeDeviceName: result.device.deviceName,
+            },
+            401
+          );
+        }
+      }
+
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop device is temporarily unavailable while requesting verification. Please retry shortly.',
+        },
+        502
+      );
     }
 
     // Multi-device mode: fetch from all devices in parallel
@@ -3941,11 +4113,14 @@ app.get('/me/agents', requireAuth, async c => {
     if (successfulDevices === 0) {
       const authError = errors.find(err => err.kind === 'error' && err.status === 401);
       if (authError && authError.kind === 'error') {
+        const authBody = typeof authError.body === 'object' && authError.body ? authError.body : {};
         return c.json(
           {
             error: 'Unauthorized',
             message: 'Remote session authentication required.',
-            ...(typeof authError.body === 'object' && authError.body ? authError.body : {}),
+            ...authBody,
+            _challengeDeviceId: authError.device.deviceId,
+            _challengeDeviceName: authError.device.deviceName,
           },
           401
         );
@@ -4051,7 +4226,22 @@ app.get('/me/chats', requireAuth, async c => {
       );
     }
 
-    const enabledDevices = getEnabledDevices(tunnelRecord);
+    const requestedDeviceId = c.req.query('deviceId')?.trim();
+    const requestedDevice = requestedDeviceId
+      ? findDeviceById(tunnelRecord, requestedDeviceId)
+      : null;
+
+    if (requestedDeviceId && !requestedDevice) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
+        },
+        404
+      );
+    }
+
+    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
     if (enabledDevices.length === 0) {
       return c.json(
         {
@@ -4074,7 +4264,8 @@ app.get('/me/chats', requireAuth, async c => {
 
     // Forward query parameters
     const queryParams = c.req.query();
-    const queryString = new URLSearchParams(queryParams).toString();
+    const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
+    const queryString = new URLSearchParams(queryEntries).toString();
     const relativePath = `/remote-access/user/api/chats${queryString ? `?${queryString}` : ''}`;
     const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',
@@ -4200,7 +4391,22 @@ app.get('/me/chats/search', requireAuth, async c => {
       );
     }
 
-    const enabledDevices = getEnabledDevices(tunnelRecord);
+    const requestedDeviceId = c.req.query('deviceId')?.trim();
+    const requestedDevice = requestedDeviceId
+      ? findDeviceById(tunnelRecord, requestedDeviceId)
+      : null;
+
+    if (requestedDeviceId && !requestedDevice) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
+        },
+        404
+      );
+    }
+
+    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
     if (enabledDevices.length === 0) {
       return c.json(
         {
@@ -4223,7 +4429,8 @@ app.get('/me/chats/search', requireAuth, async c => {
 
     // Forward query parameters (q, limit)
     const queryParams = c.req.query();
-    const queryString = new URLSearchParams(queryParams).toString();
+    const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
+    const queryString = new URLSearchParams(queryEntries).toString();
     const relativePath = `/remote-access/user/api/chats/search${queryString ? `?${queryString}` : ''}`;
     const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',
@@ -4356,7 +4563,22 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       );
     }
 
-    const enabledDevices = getEnabledDevices(tunnelRecord);
+    const requestedDeviceId = c.req.query('deviceId')?.trim();
+    const requestedDevice = requestedDeviceId
+      ? findDeviceById(tunnelRecord, requestedDeviceId)
+      : null;
+
+    if (requestedDeviceId && !requestedDevice) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: `Device "${requestedDeviceId}" is not registered or is offline.`,
+        },
+        404
+      );
+    }
+
+    const enabledDevices = requestedDevice ? [requestedDevice] : getEnabledDevices(tunnelRecord);
     if (enabledDevices.length === 0) {
       return c.json(
         {
@@ -4379,7 +4601,8 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
 
     // Forward query parameters
     const queryParams = c.req.query();
-    const queryString = new URLSearchParams(queryParams).toString();
+    const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
+    const queryString = new URLSearchParams(queryEntries).toString();
     const relativePath = `/remote-access/user/api/chats/${sessionId}${queryString ? `?${queryString}` : ''}`;
     const baseHeaders: Record<string, string> = {
       Authorization: c.req.header('Authorization') || '',

@@ -1382,6 +1382,7 @@ export default function App(): React.JSX.Element {
   const [biometricError, setBiometricError] = useState<string | null>(null);
   const biometricTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const biometricInitialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const biometricHardTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const biometricAuthInFlightRef = useRef(false);
   const biometricInitialAttemptedRef = useRef(false);
   const biometricAutoRetryBlockedRef = useRef(false);
@@ -1678,6 +1679,21 @@ export default function App(): React.JSX.Element {
     biometricAuthInFlightRef.current = true;
     setIsBiometricChecking(true);
     setBiometricError(null);
+    if (biometricHardTimeoutRef.current) {
+      clearTimeout(biometricHardTimeoutRef.current);
+      biometricHardTimeoutRef.current = null;
+    }
+    biometricHardTimeoutRef.current = setTimeout(() => {
+      if (!biometricAuthInFlightRef.current) {
+        return;
+      }
+      console.warn('[biometric] hard timeout reached, resetting state');
+      biometricAuthInFlightRef.current = false;
+      setIsBiometricChecking(false);
+      setIsBiometricUnlocked(false);
+      setBiometricError('Unlock timed out. Tap Unlock to try again.');
+      biometricAutoRetryBlockedRef.current = true;
+    }, BIOMETRIC_AUTH_TIMEOUT_MS + 5000);
     if (isManual) {
       biometricAutoRetryBlockedRef.current = false;
     }
@@ -1750,6 +1766,10 @@ export default function App(): React.JSX.Element {
       }
       return false;
     } finally {
+      if (biometricHardTimeoutRef.current) {
+        clearTimeout(biometricHardTimeoutRef.current);
+        biometricHardTimeoutRef.current = null;
+      }
       biometricAuthInFlightRef.current = false;
       setIsBiometricChecking(false);
     }
@@ -1810,6 +1830,16 @@ export default function App(): React.JSX.Element {
     }
     const subscription = AppState.addEventListener('change', nextState => {
       if (nextState !== 'active') {
+        if (biometricAuthInFlightRef.current) {
+          try {
+            void LocalAuthentication.cancelAuthenticate();
+          } catch {
+            // Ignore cancellation errors.
+          }
+          biometricAuthInFlightRef.current = false;
+          setIsBiometricChecking(false);
+          biometricAutoRetryBlockedRef.current = false;
+        }
         return;
       }
 
@@ -1828,7 +1858,7 @@ export default function App(): React.JSX.Element {
       return null;
     }
     return (
-      <Modal visible transparent animationType="fade">
+      <View style={styles.biometricOverlayAbsolute} pointerEvents="auto">
         <View style={styles.biometricOverlay}>
           <LinearGradient
             colors={['rgba(2,6,23,0.98)', 'rgba(15,23,42,0.92)']}
@@ -1852,7 +1882,7 @@ export default function App(): React.JSX.Element {
             </TouchableOpacity>
           </LinearGradient>
         </View>
-      </Modal>
+      </View>
     );
   }, [biometricError, isBiometricChecking, isBiometricUnlocked, requestBiometricUnlock]);
 
@@ -3384,6 +3414,15 @@ export default function App(): React.JSX.Element {
     },
     [resetRemoteAccessCredentials]
   );
+
+  const appendRemoteDeviceId = useCallback((url: string): string => {
+    const deviceId = activeRemoteDeviceIdRef.current;
+    if (!deviceId) {
+      return url;
+    }
+    const separator = url.includes('?') ? '&' : '?';
+    return `${url}${separator}deviceId=${encodeURIComponent(deviceId)}`;
+  }, []);
 
   /**
    * Get signing headers for a mutating request.
@@ -5598,7 +5637,7 @@ true;
 
     try {
       const response = await fetchWithRetry(
-        `${API_BASE_URL}/users/me/agents`,
+        appendRemoteDeviceId(`${API_BASE_URL}/users/me/agents`),
         () => ({
           method: 'GET',
           headers: {
@@ -5672,6 +5711,7 @@ true;
       setAgentsPage(0);
     } catch (error) {
       console.error('Failed to load agents', error);
+      applyChallengeTargetFromPayload((error as any)?.body, 'loadAgents');
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
       // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
       const reason = (error as any)?.body?.reason;
@@ -5707,8 +5747,10 @@ true;
     hasSession,
     builderAgentIds,
     buildAuthHeaders,
+    appendRemoteDeviceId,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
+    applyChallengeTargetFromPayload,
   ]);
 
   const loadChats = useCallback(
@@ -5748,7 +5790,7 @@ true;
 
       try {
         const response = await fetchWithRetry(
-          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
+          appendRemoteDeviceId(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`),
           () => ({
             method: 'GET',
             headers: {
@@ -5853,6 +5895,7 @@ true;
         setChats(normalized);
       } catch (error) {
         console.error('Failed to load chats', error);
+        applyChallengeTargetFromPayload((error as any)?.body, 'loadChats');
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
         // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
         const reason = (error as any)?.body?.reason;
@@ -5897,10 +5940,12 @@ true;
     },
     [
       buildAuthHeaders,
+      appendRemoteDeviceId,
       chatFetchLimit,
       hasSession,
       refreshAccessTokenSafely,
       resetRemoteAccessCredentials,
+      applyChallengeTargetFromPayload,
     ]
   );
 
@@ -5922,7 +5967,9 @@ true;
 
       try {
         const response = await fetchWithRetry(
-          `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+          appendRemoteDeviceId(
+            `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`
+          ),
           () => ({
             method: 'GET',
             headers: {
@@ -5958,7 +6005,7 @@ true;
         setIsSearching(false);
       }
     },
-    [buildAuthHeaders, hasSession, refreshAccessTokenSafely]
+    [buildAuthHeaders, appendRemoteDeviceId, hasSession, refreshAccessTokenSafely]
   );
 
   const handleSearchChange = useCallback(
@@ -6377,6 +6424,21 @@ true;
     [applyRemoteSessionForDevice]
   );
 
+  const applyChallengeTargetFromPayload = useCallback(
+    (payload: unknown, context: string) => {
+      const target = extractChallengeTarget(payload);
+      if (!target?.deviceId) {
+        return;
+      }
+      if (twoFactorTargetDeviceIdRef.current !== target.deviceId) {
+        console.log(`[2FA] Using challenge device ${target.deviceId} from ${context}`);
+      }
+      twoFactorTargetDeviceIdRef.current = target.deviceId;
+      applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+    },
+    [applyRemoteSessionForDevice, extractChallengeTarget]
+  );
+
   // Show Anywhere Access setup dialog when device setup is required, desktop is unreachable, or connection lost
   const needsSetupDialog =
     agentsError === DEVICE_SETUP_REQUIRED ||
@@ -6440,6 +6502,46 @@ true;
     const os = Platform.OS === 'ios' ? 'iOS' : 'Android';
     const parts = [brand, model, os].filter(p => p && p.trim().length > 0);
     return parts.length > 0 ? parts.join(' ') : 'Mobile Device';
+  }, []);
+
+  const extractChallengeTarget = useCallback((payload: unknown) => {
+    if (!payload || typeof payload !== 'object') {
+      return null;
+    }
+    const record = payload as Record<string, unknown>;
+    const candidate =
+      typeof record._challengeDeviceId === 'string'
+        ? record._challengeDeviceId
+        : typeof record.challengeDeviceId === 'string'
+          ? record.challengeDeviceId
+          : null;
+    let deviceId = candidate?.trim() ?? '';
+
+    const challenge = record.challenge as Record<string, unknown> | undefined;
+    if (!deviceId && challenge && typeof challenge.deviceId === 'string') {
+      deviceId = challenge.deviceId.trim();
+    }
+    if (!deviceId && challenge && typeof challenge._challengeDeviceId === 'string') {
+      deviceId = challenge._challengeDeviceId.trim();
+    }
+
+    const deviceName =
+      typeof record._challengeDeviceName === 'string'
+        ? record._challengeDeviceName
+        : typeof record.challengeDeviceName === 'string'
+          ? record.challengeDeviceName
+          : typeof challenge?.deviceName === 'string'
+            ? challenge.deviceName
+            : undefined;
+
+    if (!deviceId) {
+      return null;
+    }
+
+    return {
+      deviceId,
+      deviceName,
+    };
   }, []);
 
   const autoTwoFactorRequestedRef = useRef(false);
@@ -6552,6 +6654,7 @@ true;
         }
 
         const resetPayload = await resetResponse.json().catch(() => null);
+        applyChallengeTargetFromPayload(resetPayload, 'requestTwoFactorChallengeReset');
         if (resetPayload?.challenge) {
           setTwoFactorChallenge(resetPayload.challenge);
           if (!twoFactorDeviceLabel) {
@@ -6577,6 +6680,7 @@ true;
           return;
         }
         const errorPayload = await response.json().catch(() => null);
+        applyChallengeTargetFromPayload(errorPayload, 'requestTwoFactorChallengeError');
         setTwoFactorError(
           errorPayload?.message || 'Unable to start verification. Please try again.'
         );
@@ -6584,6 +6688,7 @@ true;
       }
 
       const payload = await response.json().catch(() => null);
+      applyChallengeTargetFromPayload(payload, 'requestTwoFactorChallenge');
       console.log('[2FA] Auth response:', payload);
 
       if (payload?.authenticated) {
@@ -8824,7 +8929,6 @@ true;
       {renderDevicePicker()}
       {renderApprovalDialog()}
       {renderAnywhereAccessDialog()}
-      {renderBiometricGate()}
     </>
   );
 
@@ -8833,6 +8937,7 @@ true;
     <View style={styles.safeArea}>
       <SafeAreaView style={styles.safeAreaInset}>{appContent}</SafeAreaView>
       {renderChatOverlay()}
+      {renderBiometricGate()}
     </View>
   );
 }
@@ -11010,6 +11115,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
+  },
+  biometricOverlayAbsolute: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 2000,
+    elevation: 2000,
   },
   biometricCard: {
     width: '100%',
