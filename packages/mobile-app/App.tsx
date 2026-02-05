@@ -6456,8 +6456,11 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
+  const allowAnyDeviceForTwoFactorRef = useRef(false);
+
   const openTwoFactorDialogForDevice = useCallback(
-    (deviceId: string | null) => {
+    (deviceId: string | null, options?: { allowAnyDevice?: boolean }) => {
+      allowAnyDeviceForTwoFactorRef.current = Boolean(options?.allowAnyDevice);
       if (deviceId) {
         twoFactorTargetDeviceIdRef.current = deviceId;
         pinnedRemoteDeviceIdRef.current = deviceId;
@@ -6503,7 +6506,7 @@ true;
   useEffect(() => {
     if (needsSetupDialog && !openedAnywhereAccessDialogRef.current) {
       openedAnywhereAccessDialogRef.current = true;
-      openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
     }
   }, [needsSetupDialog, openTwoFactorDialogForDevice]);
 
@@ -6522,7 +6525,7 @@ true;
       if (remoteSessionTokenRef.current && !signingKeysRef.current) {
         console.log('[2FA] Have session token but no signing keys - showing setup dialog');
         openedAnywhereAccessDialogRef.current = true;
-        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
       }
     }
   }, [hasSession, isRestoringSession, openTwoFactorDialogForDevice]);
@@ -6604,6 +6607,7 @@ true;
     setAgentsError(null);
     setChatsError(null);
     openedAnywhereAccessDialogRef.current = false;
+    allowAnyDeviceForTwoFactorRef.current = false;
     forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
     autoTwoFactorRequestedRef.current = false;
     hadValidSessionRef.current = true; // Mark that we now have a valid session
@@ -6676,7 +6680,9 @@ true;
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const targetDeviceId = twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const targetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? twoFactorTargetDeviceIdRef.current
+        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
@@ -6829,7 +6835,9 @@ true;
     try {
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
-      const targetDeviceId = twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const targetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? twoFactorTargetDeviceIdRef.current
+        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
 
       // Generate native signing and ECDH keys
       console.log('[2FA] Generating native crypto keys...');
@@ -7730,7 +7738,7 @@ true;
                         chatsError === DESKTOP_UNREACHABLE ||
                         chatsError === CONNECTION_LOST
                       ) {
-                        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+                        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
                       }
                     }}
                     activeOpacity={0.7}
@@ -8030,6 +8038,7 @@ true;
     const handleClose = () => {
       setShowAnywhereAccessDialog(false);
       openedAnywhereAccessDialogRef.current = false;
+      allowAnyDeviceForTwoFactorRef.current = false;
       setTwoFactorChallenge(null);
       setTwoFactorCode('');
       setTwoFactorError(null);
@@ -8044,6 +8053,7 @@ true;
       setTwoFactorError(null);
       setShowAnywhereAccessDialog(false);
       openedAnywhereAccessDialogRef.current = false;
+      allowAnyDeviceForTwoFactorRef.current = false;
       // Trigger a reload
       loadAgents();
       loadChats();
@@ -8058,6 +8068,7 @@ true;
       setTwoFactorChallenge(null);
       setTwoFactorCode('');
       setTwoFactorError(null);
+      allowAnyDeviceForTwoFactorRef.current = false;
       forceNewChallengeRef.current = true;
       // Trigger a reload which will start fresh 2FA
       loadAgents();
@@ -8828,7 +8839,7 @@ true;
                         agentsError === DESKTOP_UNREACHABLE ||
                         agentsError === CONNECTION_LOST
                       ) {
-                        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+                        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
                       }
                     }}
                     activeOpacity={0.7}
