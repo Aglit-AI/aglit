@@ -205,6 +205,38 @@ function resolveKokoroServerPath(): string {
     candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/kokoro_server.py'));
   }
 
+  // Packaged resources paths
+  if (process.resourcesPath) {
+    candidates.push(
+      path.join(
+        process.resourcesPath,
+        'app.asar.unpacked',
+        'dist-electron',
+        'desktop-app',
+        'scripts',
+        'kokoro_server.py'
+      )
+    );
+    candidates.push(
+      path.join(
+        process.resourcesPath,
+        'dist-electron',
+        'desktop-app',
+        'scripts',
+        'kokoro_server.py'
+      )
+    );
+    candidates.push(
+      path.join(
+        process.resourcesPath,
+        'app.asar.unpacked',
+        'desktop-app',
+        'scripts',
+        'kokoro_server.py'
+      )
+    );
+  }
+
   // Try PathManager.getAppInstallationPath() for packaged app
   try {
     const appPath = PathManager.getAppInstallationPath();
@@ -230,6 +262,7 @@ function resolveKokoroServerPath(): string {
     }
   }
 
+  console.warn('[KokoroServer] Script not found. Tried:', candidates);
   return candidates[0];
 }
 

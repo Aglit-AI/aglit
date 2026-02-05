@@ -9,6 +9,7 @@
  */
 
 import { BrowserWindow, ipcMain, screen, app } from 'electron';
+import log from 'electron-log/main';
 import * as path from 'path';
 
 import type { ApiAgent } from '../src/types/api';
@@ -78,6 +79,72 @@ const EVENT_QUEUE_TTL_MS = 30000;
 const PRELOAD_POOL_SIZE = 1;
 
 // Note: Dialog panels are now per-window (stored in AvatarWindowState.dialogPanelWindow)
+
+const shouldLogRendererMessage = (level: number, message: string): boolean => {
+  if (level >= 1) {
+    return true;
+  }
+  return message.includes('[') || message.includes('🎤') || message.includes('Error');
+};
+
+const logRendererConsoleMessage = (
+  label: string,
+  level: number,
+  message: string,
+  line: number,
+  sourceId: string
+): void => {
+  const formatted = `[Renderer:${label}] ${message} (${sourceId}:${line})`;
+  if (level >= 2) {
+    log.error(formatted);
+    return;
+  }
+  if (level === 1) {
+    log.warn(formatted);
+    return;
+  }
+  log.info(formatted);
+};
+
+const attachOverlayDiagnostics = (window: BrowserWindow, label: string): void => {
+  window.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    if (!message || !shouldLogRendererMessage(level, message)) {
+      return;
+    }
+    logRendererConsoleMessage(label, level, message, line, sourceId);
+  });
+
+  window.webContents.on('render-process-gone', (_event, details) => {
+    log.error(
+      `[SessionOverlay] ${label} render process gone (reason=${details.reason}, exitCode=${details.exitCode})`
+    );
+  });
+
+  window.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+    if (errorCode === -3) {
+      return;
+    }
+    log.error(
+      `[SessionOverlay] ${label} did-fail-load (${errorCode}) ${errorDescription} @ ${validatedURL}`
+    );
+  });
+
+  window.webContents.on(
+    'did-fail-provisional-load',
+    (_event, errorCode, errorDescription, validatedURL) => {
+      if (errorCode === -3) {
+        return;
+      }
+      log.error(
+        `[SessionOverlay] ${label} did-fail-provisional-load (${errorCode}) ${errorDescription} @ ${validatedURL}`
+      );
+    }
+  );
+
+  window.on('unresponsive', () => {
+    log.error(`[SessionOverlay] ${label} became unresponsive`);
+  });
+};
 
 // Window dimensions
 const AVATAR_WINDOW_WIDTH = 320;
@@ -194,13 +261,7 @@ function createAvatarWindow(
   const alwaysOnTopLevel = getOverlayAlwaysOnTopLevel();
   avatarWindow.setAlwaysOnTop(true, alwaysOnTopLevel);
 
-  // Forward console messages from overlay to main process logs
-  avatarWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-    const prefix = `[Renderer:session-overlay]`;
-    if (level >= 1 || message.includes('[') || message.includes('🎤')) {
-      console.log(`${prefix} ${message} (${sourceId}:${line})`);
-    }
-  });
+  attachOverlayDiagnostics(avatarWindow, 'overlay');
 
   // Track focus changes for microphone routing
   // Send events to renderer so it can pause/resume voice recording
@@ -361,17 +422,7 @@ export async function preloadOverlayWindow(): Promise<void> {
           continue;
         }
 
-        // Forward console messages from overlay to main process logs
-        preloadWindow.webContents.on(
-          'console-message',
-          (_event, level, message, line, sourceId) => {
-            const prefix = `[Renderer:session-overlay]`;
-            // Only log warnings and errors, or debug messages
-            if (level >= 1 || message.includes('[') || message.includes('🎤')) {
-              console.log(`${prefix} ${message} (${sourceId}:${line})`);
-            }
-          }
-        );
+        attachOverlayDiagnostics(preloadWindow, 'preload');
 
         // Don't set zoom here - it will be set based on mode when window is activated
         state.preloadedWindows.push(preloadWindow);
@@ -995,6 +1046,7 @@ export function showStreamDock(
   });
 
   streamDock.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
+  attachOverlayDiagnostics(streamDock, 'stream-dock');
 
   // Enable click-through by default - renderer will toggle based on mouse position
   streamDock.setIgnoreMouseEvents(true, { forward: true });
@@ -1202,6 +1254,7 @@ export function showDialogOverlay(
   });
 
   dialogPanel.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
+  attachOverlayDiagnostics(dialogPanel, 'dialog-panel');
 
   // Enable click-through by default - renderer will toggle based on content visibility
   dialogPanel.setIgnoreMouseEvents(true, { forward: true });

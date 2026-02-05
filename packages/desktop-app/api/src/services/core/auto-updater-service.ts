@@ -70,6 +70,9 @@ export class AutoUpdaterService extends EventEmitter {
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
   private defaultHttpExecutor: unknown | null = null;
+  private isDownloadingUpdate = false;
+  private hasRetriedFullDownload = false;
+  private hasRetriedNetworkDownload = false;
 
   constructor() {
     super();
@@ -284,6 +287,94 @@ export class AutoUpdaterService extends EventEmitter {
     } catch (error) {
       console.warn('⚠️ Failed to seed updater cache installer:', error);
     }
+  }
+
+  private resetDownloadRetryState(): void {
+    this.hasRetriedFullDownload = false;
+    this.hasRetriedNetworkDownload = false;
+  }
+
+  private isChecksumMismatchError(error: Error): boolean {
+    const message = (error?.message || '').toLowerCase();
+    return (
+      message.includes('sha512') ||
+      message.includes('checksum') ||
+      message.includes('hashsum') ||
+      message.includes('hash mismatch')
+    );
+  }
+
+  private isNetworkError(error: Error): boolean {
+    const message = (error?.message || '').toLowerCase();
+    return (
+      message.includes('net::err_failed') ||
+      message.includes('net::err_connection') ||
+      message.includes('net::err_internet_disconnected') ||
+      message.includes('net::err_timed_out') ||
+      message.includes('econnreset') ||
+      message.includes('etimedout') ||
+      message.includes('enotfound') ||
+      message.includes('econnrefused') ||
+      message.includes('socket hang up')
+    );
+  }
+
+  private clearWindowsInstallerCache(reason: string): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const installerPath = this.getWindowsInstallerCachePath();
+    try {
+      if (installerPath && fs.existsSync(installerPath)) {
+        fs.rmSync(installerPath, { force: true });
+        console.warn(`🧹 [AutoUpdater] Cleared cached installer (${reason}) at ${installerPath}`);
+      }
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to clear cached installer:', error);
+    }
+
+    this.clearPendingWindowsUpdate(reason);
+  }
+
+  private async handleDownloadError(error: Error): Promise<boolean> {
+    if (!this.isDownloadingUpdate) {
+      return false;
+    }
+
+    if (process.platform === 'win32' && this.isChecksumMismatchError(error)) {
+      if (this.hasRetriedFullDownload) {
+        return false;
+      }
+      this.hasRetriedFullDownload = true;
+      console.warn(
+        '⚠️ [AutoUpdater] Checksum mismatch detected. Retrying full download with differential disabled.'
+      );
+      this.clearWindowsInstallerCache('checksum mismatch');
+      (autoUpdater as { disableDifferentialDownload?: boolean }).disableDifferentialDownload = true;
+      try {
+        await this.downloadUpdate({ isRetry: true });
+        return true;
+      } catch (retryError) {
+        console.error('❌ [AutoUpdater] Full download retry failed:', retryError);
+        return false;
+      }
+    }
+
+    if (this.isNetworkError(error) && !this.hasRetriedNetworkDownload) {
+      this.hasRetriedNetworkDownload = true;
+      console.warn('⚠️ [AutoUpdater] Network error detected. Retrying download.');
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      try {
+        await this.downloadUpdate({ isRetry: true });
+        return true;
+      } catch (retryError) {
+        console.error('❌ [AutoUpdater] Network retry failed:', retryError);
+        return false;
+      }
+    }
+
+    return false;
   }
 
   private getPendingWindowsUpdate(): {
@@ -574,20 +665,26 @@ export class AutoUpdaterService extends EventEmitter {
       this.emitUpdateNotAvailable(info);
     });
 
-    autoUpdater.on('error', error => {
+    autoUpdater.on('error', async error => {
+      const handled = await this.handleDownloadError(error as Error);
+      if (handled) {
+        return;
+      }
+
+      this.isDownloadingUpdate = false;
       this.availableUpdateInfo = null;
       this.availableUpdateSizeBytes = null;
       if (this.currentCheckResolve) {
         const resolve = this.currentCheckResolve;
         this.currentCheckResolve = null;
-        resolve({ status: 'error', error });
+        resolve({ status: 'error', error: error as Error });
       }
 
       if (this.multiRepoCheckActive) {
         return;
       }
 
-      this.emitUpdateError(error);
+      this.emitUpdateError(error as Error);
     });
 
     autoUpdater.on('download-progress', progress => {
@@ -605,6 +702,7 @@ export class AutoUpdaterService extends EventEmitter {
       console.log('✅ Update downloaded, ready to install:', info.version);
       console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
       this.seedWindowsInstallerCache((info as { downloadedFile?: string }).downloadedFile);
+      this.isDownloadingUpdate = false;
       this.updateDownloaded = true;
       this.availableVersion = info.version ?? this.availableVersion;
       this.emit('update-downloaded', info);
@@ -691,7 +789,18 @@ export class AutoUpdaterService extends EventEmitter {
 
   private emitUpdateError(error: Error): void {
     console.error('❌ Auto-updater error:', error);
+    console.error('🧾 [AutoUpdater] Error context:', {
+      availableVersion: this.availableVersion,
+      updateInfoVersion: this.availableUpdateInfo?.version ?? null,
+      autoInstallAfterDownload: this.autoInstallAfterDownload,
+      customFeedBaseUrl: this.customFeedBaseUrl,
+      customFeedChannel: this.customFeedChannel,
+      repoSlug: this.activeRepoSlug ?? this.lastSuccessfulRepoSlug,
+      disableDifferentialDownload: (autoUpdater as { disableDifferentialDownload?: boolean })
+        .disableDifferentialDownload,
+    });
     this.isChecking = false;
+    this.isDownloadingUpdate = false;
     this.availableUpdateInfo = null;
     this.availableUpdateSizeBytes = null;
     if (this.listenerCount('error') > 0) {
@@ -1744,7 +1853,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.emitUpdateNotAvailable(lastNotAvailableInfo);
   }
 
-  public async downloadUpdate(): Promise<void> {
+  public async downloadUpdate(options?: { isRetry?: boolean }): Promise<void> {
     if (!this.autoUpdaterEnabled) {
       console.log('🔧 Auto-updater not enabled; skipping download.');
       return;
@@ -1754,6 +1863,11 @@ export class AutoUpdaterService extends EventEmitter {
       await this.downloadUpdateWithSparkle();
       return;
     }
+
+    if (!options?.isRetry) {
+      this.resetDownloadRetryState();
+    }
+    this.isDownloadingUpdate = true;
 
     this.logUpdaterCacheState();
 
@@ -1783,6 +1897,7 @@ export class AutoUpdaterService extends EventEmitter {
         autoUpdater.downloadUpdate()
       );
     } catch (error) {
+      this.isDownloadingUpdate = false;
       console.error('❌ Failed to download update:', error);
       this.emit('error', error);
     }

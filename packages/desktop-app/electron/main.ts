@@ -113,12 +113,22 @@ function isDevModeEarly(): boolean {
 // Use aglit-ai-dev in development to avoid conflicts with production app
 const APP_SCHEME = process.env.AGLIT_APP_SCHEME || 'aglit-ai';
 
+const WINDOWS_SYSTEM_ROOT = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+const WINDOWS_SYSTEM32 =
+  process.platform === 'win32' ? path.join(WINDOWS_SYSTEM_ROOT, 'System32') : null;
+const WINDOWS_POWERSHELL =
+  process.platform === 'win32'
+    ? path.join(WINDOWS_SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0')
+    : null;
+
 const ADDITIONAL_BINARY_PATHS = [
   '/usr/local/bin',
   '/opt/podman/bin',
   '/opt/homebrew/bin',
   path.join(getUserDataPathEarly(), 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
+  WINDOWS_SYSTEM32,
+  WINDOWS_POWERSHELL,
 ];
 
 const ensureSystemBinaryPaths = (): void => {
@@ -2294,6 +2304,15 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
+const allowMultipleInstances = parseBoolEnv(process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES, false);
+const shouldEnforceSingleInstance =
+  isElectronContext && !!app && app.isPackaged && !allowMultipleInstances;
+const hasSingleInstanceLock = shouldEnforceSingleInstance ? app.requestSingleInstanceLock() : true;
+if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
+  console.warn('âš ï¸ [DesktopApp] Another instance is already running. Exiting this one.');
+  app.quit();
+}
+const shouldStartElectronApp = isElectronContext && hasSingleInstanceLock;
 
 // Dependencies (podman, python, cloudflared, ffmpeg, whisper, piper, etc.) are now
 // managed through Settings → Dependencies dialog instead of auto-installing at startup
@@ -5387,7 +5406,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 }
 
 // Startup logic - different for Electron vs Pure Node.js
-if (isElectronContext) {
+if (shouldStartElectronApp) {
   // Electron application startup
   app.whenReady().then(async () => {
     try {
@@ -5592,7 +5611,7 @@ if (isElectronContext) {
       }
     }
   });
-} else {
+} else if (!isElectronContext) {
   // Pure Node.js startup for Claude Desktop
   console.log('🚀 Starting MCP Server in Node.js mode...');
   (async () => {
@@ -5611,6 +5630,8 @@ if (isElectronContext) {
       process.exit(1);
     }
   })();
+} else {
+  console.log('🚫 [DesktopApp] Skipping startup for secondary instance.');
 }
 
 /**
@@ -5720,7 +5741,7 @@ async function handleDeepLink(url: string): Promise<void> {
 }
 
 // Electron-specific event handlers (only when running in Electron context)
-if (isElectronContext) {
+if (shouldStartElectronApp) {
   // Register as default protocol handler for the app scheme
   // Dev uses aglit-ai-dev://, production uses aglit-ai://
   if (process.defaultApp) {

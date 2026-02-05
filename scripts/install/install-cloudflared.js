@@ -11,6 +11,8 @@ const { spawn, exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const http = require('http');
+const https = require('https');
 
 const CLOUDFLARED_VERSION = 'latest';
 const INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
@@ -80,6 +82,44 @@ class CloudflaredInstaller {
     };
   }
 
+  async downloadWithNode(url, destination) {
+    const download = (downloadUrl) => new Promise((resolve, reject) => {
+      const client = downloadUrl.startsWith('https') ? https : http;
+      const request = client.get(downloadUrl, (response) => {
+        const statusCode = response.statusCode || 0;
+
+        if (statusCode >= 300 && statusCode < 400 && response.headers.location) {
+          response.resume();
+          resolve(download(response.headers.location));
+          return;
+        }
+
+        if (statusCode !== 200) {
+          response.resume();
+          reject(new Error(`Download failed with status ${statusCode}`));
+          return;
+        }
+
+        const fileStream = fs.createWriteStream(destination);
+        response.pipe(fileStream);
+        fileStream.on('finish', () => {
+          fileStream.close(resolve);
+        });
+        fileStream.on('error', (err) => {
+          fileStream.close(() => {
+            fs.unlink(destination, () => reject(err));
+          });
+        });
+      });
+
+      request.on('error', (err) => {
+        fs.unlink(destination, () => reject(err));
+      });
+    });
+
+    await download(url);
+  }
+
   async downloadCloudflared() {
     const downloadInfo = this.getDownloadInfo();
     this.log(`📥 Downloading cloudflared for ${this.platform}-${this.arch}...`);
@@ -93,7 +133,14 @@ class CloudflaredInstaller {
       this.log(`✅ Downloaded to: ${downloadPath}`);
       return { downloadPath, downloadInfo };
     } catch (error) {
-      throw new Error(`Failed to download cloudflared: ${error.message}`);
+      this.log(`⚠️ curl download failed, retrying with Node HTTP: ${error.message}`);
+      try {
+        await this.downloadWithNode(downloadInfo.url, downloadPath);
+        this.log(`✅ Downloaded to: ${downloadPath}`);
+        return { downloadPath, downloadInfo };
+      } catch (nodeError) {
+        throw new Error(`Failed to download cloudflared: ${nodeError.message || nodeError}`);
+      }
     }
   }
 

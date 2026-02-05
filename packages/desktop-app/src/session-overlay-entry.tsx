@@ -25,6 +25,13 @@ import { useThemeStore } from './stores/themeStore';
 
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'session-overlay';
+  window.addEventListener('error', event => {
+    const err = (event as ErrorEvent).error ?? event.message;
+    console.error('[SessionOverlay] Uncaught error:', err);
+  });
+  window.addEventListener('unhandledrejection', event => {
+    console.error('[SessionOverlay] Unhandled rejection:', event.reason);
+  });
 }
 if (typeof document !== 'undefined') {
   document.documentElement.dataset.windowRole = 'session-overlay';
