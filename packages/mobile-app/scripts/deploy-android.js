@@ -41,6 +41,8 @@ const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const ANDROID_PROJECT_PATH = path.join(__dirname, '..', 'android');
 const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle');
 const RELEASE_KEYSTORE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
+const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const LOCAL_GRADLE_HOME = path.join(REPO_ROOT, '.gradle-local');
 
 function log(message) {
   console.log(`📱 [Android Deploy] ${message}`);
@@ -82,6 +84,19 @@ function run(command, options = {}) {
   }
 }
 
+function base64UrlEncode(value) {
+  return Buffer.from(value)
+    .toString('base64')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/g, '');
+}
+
+function getAndroidPackageName() {
+  const appJson = JSON.parse(fs.readFileSync(APP_JSON_PATH, 'utf8'));
+  return appJson?.expo?.android?.package || appJson?.expo?.android?.packageName || null;
+}
+
 function resolveAndroidHome() {
   if (process.env.ANDROID_HOME) return process.env.ANDROID_HOME;
   if (process.env.ANDROID_SDK_ROOT) return process.env.ANDROID_SDK_ROOT;
@@ -97,6 +112,67 @@ function resolveAndroidHome() {
     if (fs.existsSync(candidate)) return candidate;
   }
   return null;
+}
+
+async function getGooglePlayAccessToken(serviceAccount) {
+  const now = Math.floor(Date.now() / 1000);
+  const header = { alg: 'RS256', typ: 'JWT' };
+  const payload = {
+    iss: serviceAccount.client_email,
+    scope: 'https://www.googleapis.com/auth/androidpublisher',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  };
+  const unsigned = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(
+    JSON.stringify(payload)
+  )}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(unsigned);
+  signer.end();
+  const signature = signer.sign(serviceAccount.private_key);
+  const jwt = `${unsigned}.${base64UrlEncode(signature)}`;
+
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }).toString(),
+  });
+
+  const tokenPayload = await tokenResponse.json();
+  if (!tokenResponse.ok) {
+    throw new Error(
+      `Google OAuth token request failed (${tokenResponse.status}): ${JSON.stringify(tokenPayload)}`
+    );
+  }
+
+  return tokenPayload.access_token;
+}
+
+async function googlePlayRequest(url, token, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(options.headers || {}),
+    },
+  });
+
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json')
+    ? await response.json()
+    : await response.text();
+
+  if (!response.ok) {
+    throw new Error(
+      `Google Play API request failed (${response.status}): ${JSON.stringify(payload)}`
+    );
+  }
+
+  return payload;
 }
 
 function getCurrentVersion() {
@@ -223,7 +299,8 @@ function ensureReleaseKeystore() {
 function cleanBuild() {
   log('Cleaning previous builds...');
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  run(`${gradlew} clean`, { cwd: ANDROID_PROJECT_PATH });
+  const env = { GRADLE_USER_HOME: process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME };
+  run(`${gradlew} clean`, { cwd: ANDROID_PROJECT_PATH, env });
 }
 
 function buildAAB() {
@@ -232,10 +309,15 @@ function buildAAB() {
 
   const env = {};
   const androidHome = resolveAndroidHome();
+  const expoProjectRoot = path.join(__dirname, '..');
   if (androidHome) {
     env.ANDROID_HOME = androidHome;
     env.ANDROID_SDK_ROOT = androidHome;
   }
+  env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME;
+  env.EXPO_PROJECT_ROOT = expoProjectRoot;
+  env.EXPO_NO_METRO_WORKSPACE_ROOT = '1';
+  env.NODE_ENV = process.env.NODE_ENV || 'production';
   if (process.env.ANDROID_KEYSTORE_PASSWORD) {
     env.ANDROID_KEYSTORE_PASSWORD = process.env.ANDROID_KEYSTORE_PASSWORD;
     env.ANDROID_KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
@@ -270,10 +352,15 @@ function buildAPK() {
 
   const env = {};
   const androidHome = resolveAndroidHome();
+  const expoProjectRoot = path.join(__dirname, '..');
   if (androidHome) {
     env.ANDROID_HOME = androidHome;
     env.ANDROID_SDK_ROOT = androidHome;
   }
+  env.GRADLE_USER_HOME = process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME;
+  env.EXPO_PROJECT_ROOT = expoProjectRoot;
+  env.EXPO_NO_METRO_WORKSPACE_ROOT = '1';
+  env.NODE_ENV = process.env.NODE_ENV || 'production';
   if (process.env.ANDROID_KEYSTORE_PASSWORD) {
     env.ANDROID_KEYSTORE_PASSWORD = process.env.ANDROID_KEYSTORE_PASSWORD;
     env.ANDROID_KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
@@ -308,8 +395,13 @@ function buildEAS() {
   success('Android build submitted to EAS');
 }
 
-function submitToGooglePlay(artifactPath) {
+async function submitToGooglePlay(artifactPath, track) {
   log('Submitting Android app to Google Play...');
+
+  if (typeof fetch !== 'function') {
+    error('Global fetch is not available. Use Node 18+ to submit to Google Play.');
+    return;
+  }
 
   if (!process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH) {
     error('GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH not set - skipping Google Play submission');
@@ -324,13 +416,93 @@ function submitToGooglePlay(artifactPath) {
     return;
   }
 
-  // Use EAS submit with the local artifact
-  if (artifactPath) {
-    run(`npx eas-cli submit --platform android --path "${artifactPath}" --profile production`);
-  } else {
-    run('npx eas-cli submit --platform android --latest --profile production');
+  const packageName = getAndroidPackageName();
+  if (!packageName) {
+    error('Android package name not found in app.json (expo.android.package)');
+    return;
   }
-  success('Android app submitted to Google Play Console (internal track)');
+
+  const resolvedArtifact =
+    artifactPath ||
+    path.join(
+      ANDROID_PROJECT_PATH,
+      'app',
+      'build',
+      'outputs',
+      'bundle',
+      'release',
+      'app-release.aab'
+    );
+
+  if (!fs.existsSync(resolvedArtifact)) {
+    error(`Android App Bundle not found: ${resolvedArtifact}`);
+    error('Build an AAB first or pass --artifact <path> to submit an existing bundle.');
+    return;
+  }
+
+  const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
+  if (!serviceAccount.client_email || !serviceAccount.private_key) {
+    error('Service account JSON missing client_email or private_key');
+    return;
+  }
+
+  const accessToken = await getGooglePlayAccessToken(serviceAccount);
+  const baseUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${packageName}`;
+
+  log(`Creating edit for ${packageName}...`);
+  const edit = await googlePlayRequest(`${baseUrl}/edits`, accessToken, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  });
+
+  const editId = edit.id;
+  if (!editId) {
+    throw new Error(`Edit ID missing in response: ${JSON.stringify(edit)}`);
+  }
+
+  log('Uploading AAB to Google Play...');
+  const bundleData = fs.readFileSync(resolvedArtifact);
+  const uploadBaseUrl = `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${packageName}`;
+  const uploadResult = await googlePlayRequest(
+    `${uploadBaseUrl}/edits/${editId}/bundles?uploadType=media`,
+    accessToken,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bundleData,
+    }
+  );
+
+  const versionCode = uploadResult.versionCode;
+  if (!versionCode) {
+    throw new Error(`Upload response missing versionCode: ${JSON.stringify(uploadResult)}`);
+  }
+
+  const releaseName = `v${getCurrentVersion()} (${versionCode})`;
+  const releaseTrack = track || process.env.GOOGLE_PLAY_TRACK || 'internal';
+
+  log(`Assigning release to ${releaseTrack} track...`);
+  await googlePlayRequest(`${baseUrl}/edits/${editId}/tracks/${releaseTrack}`, accessToken, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      releases: [
+        {
+          name: releaseName,
+          status: 'completed',
+          versionCodes: [String(versionCode)],
+        },
+      ],
+    }),
+  });
+
+  log('Committing edit...');
+  await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+    method: 'POST',
+  });
+
+  success(`Android app submitted to Google Play Console (${releaseTrack} track)`);
 }
 
 function commitAndTag(version, versionCode) {
@@ -370,6 +542,9 @@ Options:
   --eas              - Use EAS cloud build instead of local Gradle
   --no-bump          - Skip version bump (use current version)
   --skip-clean       - Skip Gradle clean step
+  --skip-git         - Skip git commit/tag/push
+  --track <name>     - Google Play track (internal, alpha, beta, production)
+  --artifact <path>  - Override artifact path for submission
   --android-only     - (Legacy) Android only mode (default behavior)
 
 Examples:
@@ -384,7 +559,7 @@ This command will:
 1. Bump version in package.json, app.json, and build.gradle
 2. Increment Android versionCode
 3. Build AAB locally with ./gradlew bundleRelease
-4. Submit build to Google Play Console (internal track)
+4. Submit build to Google Play Console (internal track by default)
 5. Commit and push the version bump with git tag
 
 Requirements:
@@ -395,7 +570,7 @@ Requirements:
 `);
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2);
 
   if (args.includes('--help') || args.includes('-h')) {
@@ -410,8 +585,41 @@ function main() {
   const useEAS = args.includes('--eas');
   const skipVersionBump = args.includes('--no-bump');
   const skipClean = args.includes('--skip-clean');
+  const skipGit = args.includes('--skip-git');
+  const trackIndex = args.findIndex(arg => arg === '--track');
+  const trackInline = args.find(arg => arg.startsWith('--track='));
+  const track = trackInline
+    ? trackInline.split('=')[1]
+    : trackIndex !== -1
+      ? args[trackIndex + 1]
+      : null;
+
+  const artifactIndex = args.findIndex(arg => arg === '--artifact');
+  const artifactInline = args.find(arg => arg.startsWith('--artifact='));
+  const artifactOverride = artifactInline
+    ? artifactInline.split('=')[1]
+    : artifactIndex !== -1
+      ? args[artifactIndex + 1]
+      : null;
+
+  const ignoredIndexes = new Set();
+  if (trackIndex !== -1) {
+    ignoredIndexes.add(trackIndex);
+    if (args[trackIndex + 1]) ignoredIndexes.add(trackIndex + 1);
+  }
+  if (trackInline) {
+    ignoredIndexes.add(args.indexOf(trackInline));
+  }
+  if (artifactIndex !== -1) {
+    ignoredIndexes.add(artifactIndex);
+    if (args[artifactIndex + 1]) ignoredIndexes.add(artifactIndex + 1);
+  }
+  if (artifactInline) {
+    ignoredIndexes.add(args.indexOf(artifactInline));
+  }
+
   const versionType =
-    args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
+    args.find((arg, index) => !arg.startsWith('-') && !ignoredIndexes.has(index)) || 'patch';
 
   // Validate version type
   if (!['patch', 'minor', 'major'].includes(versionType)) {
@@ -429,6 +637,9 @@ function main() {
   if (useEAS) log('Using EAS cloud build (instead of local Gradle)');
   if (skipVersionBump) log('Skipping version bump (using current version)');
   if (skipClean) log('Skipping Gradle clean step');
+  if (skipGit) log('Skipping git commit/tag/push');
+  if (track) log(`Using Google Play track: ${track}`);
+  if (artifactOverride) log(`Using artifact path: ${artifactOverride}`);
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -494,7 +705,9 @@ function main() {
         );
       }
       if (!buildOnly) {
-        log('Would submit to Google Play (internal track)');
+        log(
+          `Would submit to Google Play (${track || process.env.GOOGLE_PLAY_TRACK || 'internal'} track)`
+        );
       }
       log('Would commit and push changes');
       success('Dry run completed - no changes made');
@@ -511,7 +724,7 @@ function main() {
     }
 
     // 2. Build (unless submit-only)
-    let artifactPath;
+    let artifactPath = artifactOverride;
     if (!submitOnly) {
       if (useEAS) {
         buildEAS();
@@ -527,14 +740,14 @@ function main() {
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {
-      submitToGooglePlay(artifactPath);
+      await submitToGooglePlay(artifactPath, track);
     } else {
       success(`Build complete! Artifact: ${artifactPath || '(EAS cloud)'}`);
       log('To submit later, run with --submit-only');
     }
 
-    // 4. Commit and push (unless submit-only)
-    if (!submitOnly) {
+    // 4. Commit and push (unless submit-only or explicitly skipped)
+    if (!submitOnly && !skipGit) {
       commitAndTag(newVersion, newVersionCode);
     }
 
