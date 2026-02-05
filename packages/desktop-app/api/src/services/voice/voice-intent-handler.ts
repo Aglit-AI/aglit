@@ -19,6 +19,7 @@ import { getActiveProviderInvocations } from '../chat/chat-orchestrator-service'
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import type { SystemSettingsService } from '../system-settings-service';
 import { ApprovalsTool } from '../tool/first-party-providers/system/tools/approvals-tool';
+import { extractRejectionReason, getApprovalIntentMatch } from './voice-approval-keywords';
 
 const INTENT_CLASSIFIER_AGENT_PREFIX = 'voice-intent-classifier';
 const INTENT_CLASSIFIER_TTL_MS = 30_000; // 30 seconds TTL
@@ -172,9 +173,17 @@ export class VoiceIntentHandler {
       voiceSessionId?: string;
       /** Whether TTS is currently playing (helps distinguish echo vs real speech) */
       isTTSPlaying?: boolean;
+      /** Language code for localized intent matching */
+      language?: string;
     } = {}
   ): Promise<VoiceIntentResult> {
-    const { execute = true, fromInterrupt = false, voiceSessionId, isTTSPlaying = false } = options;
+    const {
+      execute = true,
+      fromInterrupt = false,
+      voiceSessionId,
+      isTTSPlaying = false,
+      language,
+    } = options;
 
     // Fast path: Check for known Whisper hallucinations before calling LLM
     if (isWhisperHallucination(transcription)) {
@@ -204,48 +213,11 @@ export class VoiceIntentHandler {
         };
     const wakeWordDetected = wakeWords.length === 0 || hasWakeWordPrefix;
     const lower = strippedText.trim().toLowerCase();
-    const bypassIntent = this.getWakeWordBypassIntent(strippedText);
-    // Match "approve all" variants including common STT errors:
-    // - "approved all" (past tense)
-    // - "approve ball" (STT mishearing "all")
-    // - "a prove all", "prove all" (STT mishearing "approve")
-    // - "approve them all", "approve it all"
-    // - "approve all of them/it" (extra filler words)
-    const normalized = lower.replace(/[^a-z0-9\s]/g, ' ');
-    const tokens = normalized.split(/\s+/).filter(Boolean);
-    const approveTokens = new Set(['approve', 'approved', 'approval', 'prove']);
-    const allTokens = new Set(['all', 'everything', 'ball']);
-    const approveIndex = tokens.findIndex(token => approveTokens.has(token));
-    const allIndex = tokens.findIndex(token => allTokens.has(token));
-    const isApproveAllTokens =
-      approveIndex !== -1 && allIndex !== -1 && Math.abs(allIndex - approveIndex) <= 3;
-    const isApproveAllExplicit =
-      isApproveAllTokens ||
-      /\bapprove(?:d)?\s+(all|everything)\b/.test(lower) ||
-      /\bapprove(?:d)?\s+(them|it)\s+all\b/.test(lower) ||
-      /\bapprove(?:d)?\s+all\s+of\s+(them|it)\b/.test(lower);
-    const isApproveAllFuzzy =
-      pendingCount > 1 &&
-      (/\bfor approval\b/.test(lower) ||
-        /\bapproval all\b/.test(lower) ||
-        /\ball approvals\b/.test(lower) ||
-        /\bapprove the rest\b/.test(lower) ||
-        /\bapprove the remainder\b/.test(lower));
-    const isApproveAll =
-      isApproveAllExplicit ||
-      isApproveAllFuzzy ||
-      /\b(approv(e|ed?)\b.{0,20}?(all|everything|ball)|approv(e|ed?) (them|it|em) all|approv(e|ed?) all( of (them|it))?|yes to all|do (it|them) all|go ahead with (all|everything)|prove (all|everything)|approve (everything|all of them|all of it|them all|it all))\b/.test(
-        lower
-      );
-    const isApprove =
-      bypassIntent === 'approve' ||
-      isApproveAll ||
-      /\b(approved?|approval|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(lower) ||
-      // Common STT errors: "prove", "the prove", "a prove"
-      /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower);
-    const isReject =
-      bypassIntent === 'reject' ||
-      /\b(no|nah|nope|stop|cancel|reject|don['’]t do (it|that)|avoid)\b/.test(lower);
+    const bypassIntent = this.getWakeWordBypassIntent(strippedText, language);
+    const approvalMatch = getApprovalIntentMatch(strippedText, language);
+    const isApproveAll = approvalMatch.approveAll;
+    const isApprove = bypassIntent === 'approve' || approvalMatch.approve;
+    const isReject = bypassIntent === 'reject' || approvalMatch.reject;
 
     // Debug logging for approval intent classification
     console.log(`🎯 [VoiceIntent] Classification debug:`, {
@@ -261,19 +233,12 @@ export class VoiceIntentHandler {
     });
 
     if (isApprove || isReject) {
-      if (hasPending && wakeWords.length > 0 && !hasWakeWordPrefix && !bypassIntent) {
-        return this.resolveUnclearApproval(transcription, chatSessionId, agentId, {
-          execute,
-          wakeWordDetected,
-          strippedTranscription: strippedText,
-        });
-      }
       const intent: VoiceIntent = isReject ? 'reject' : 'approve';
       // Extract a brief reason for reject if present
       let reason: string | undefined;
       let followupMessage: string | undefined;
       if (intent === 'reject') {
-        const extracted = this.extractRejectionDetails(strippedText);
+        const extracted = extractRejectionReason(strippedText, language);
         if (extracted) {
           reason = extracted;
           followupMessage = extracted;
@@ -349,6 +314,7 @@ export class VoiceIntentHandler {
       isTTSPlaying,
       wakeWords,
       hasWakeWordPrefix,
+      language,
     });
   }
 
@@ -534,9 +500,16 @@ export class VoiceIntentHandler {
       isTTSPlaying?: boolean;
       wakeWords?: string[];
       hasWakeWordPrefix?: boolean;
+      language?: string;
     }
   ): Promise<VoiceIntentResult> {
-    const { hasPendingApprovals, fromInterrupt, execute, isTTSPlaying = false } = options;
+    const {
+      hasPendingApprovals,
+      fromInterrupt,
+      execute,
+      isTTSPlaying = false,
+      language,
+    } = options;
     const wakeWordDetected =
       (options.wakeWords?.length ?? 0) === 0 ? true : options.hasWakeWordPrefix === true;
 
@@ -574,7 +547,8 @@ export class VoiceIntentHandler {
         const fallback = await this.fallbackApprovalIntent(
           transcription,
           chatSessionId,
-          resultWithWake
+          resultWithWake,
+          language
         );
         if (fallback) {
           return fallback;
@@ -599,7 +573,8 @@ export class VoiceIntentHandler {
         resultWithWake,
         hasPendingApprovals,
         options.hasWakeWordPrefix ?? true,
-        options.wakeWords ?? []
+        options.wakeWords ?? [],
+        language
       );
 
       if (
@@ -617,13 +592,18 @@ export class VoiceIntentHandler {
       console.error(`❌ [VoiceIntentHandler] Classification failed/timeout:`, errorMsg);
 
       if (execute && hasPendingApprovals) {
-        const fallback = await this.fallbackApprovalIntent(transcription, chatSessionId, {
-          intent: 'message',
-          confidence: 'low',
-          handled: false,
+        const fallback = await this.fallbackApprovalIntent(
           transcription,
-          error: errorMsg,
-        });
+          chatSessionId,
+          {
+            intent: 'message',
+            confidence: 'low',
+            handled: false,
+            transcription,
+            error: errorMsg,
+          },
+          language
+        );
         if (fallback) {
           return fallback;
         }
@@ -665,6 +645,7 @@ export class VoiceIntentHandler {
       isTTSPlaying?: boolean;
       wakeWords?: string[];
       hasWakeWordPrefix?: boolean;
+      language?: string;
     }
   ): Promise<VoiceIntentResult> {
     const { hasPendingApprovals, fromInterrupt, execute, isTTSPlaying = false } = options;
@@ -848,7 +829,8 @@ ${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approva
     result: VoiceIntentResult,
     hasPendingApprovals: boolean,
     hasWakeWordPrefix: boolean,
-    wakeWords: string[]
+    wakeWords: string[],
+    language?: string
   ): VoiceIntentResult {
     if (!hasPendingApprovals) {
       return result;
@@ -860,9 +842,9 @@ ${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approva
 
     const hasExplicitApproval =
       result.intent === 'approve'
-        ? this.hasExplicitApproveKeyword(transcription) ||
-          this.hasExplicitApproveAllKeyword(transcription)
-        : this.hasExplicitRejectKeyword(transcription);
+        ? this.hasExplicitApproveKeyword(transcription, language) ||
+          this.hasExplicitApproveAllKeyword(transcription, language)
+        : this.hasExplicitRejectKeyword(transcription, language);
 
     if (hasExplicitApproval && (wakeWords.length === 0 || hasWakeWordPrefix)) {
       return result;
@@ -874,59 +856,16 @@ ${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approva
     });
   }
 
-  private extractRejectionDetails(transcription: string): string | undefined {
-    const trimmed = transcription.trim();
-    if (!trimmed) {
-      return undefined;
-    }
-
-    const match = trimmed.match(
-      /^(?:no|nope|nah|reject|cancel|stop|do not|don't)\b[\s,.;:-]*(.+)$/i
-    );
-    if (!match || !match[1]) {
-      return undefined;
-    }
-
-    let remainder = match[1].trim();
-    remainder = remainder.replace(/^(do\s+(it|that)|don['’]t\s+do\s+(it|that))\b[\s,.;:-]*/i, '');
-    remainder = remainder.replace(/[\s,.;:!?]+$/g, '').trim();
-
-    if (!remainder) {
-      return undefined;
-    }
-
-    const wordCount = remainder.split(/\s+/).filter(Boolean).length;
-    if (wordCount < 3 && remainder.length < 12) {
-      return undefined;
-    }
-
-    return remainder;
+  private hasExplicitApproveAllKeyword(transcription: string, language?: string): boolean {
+    return getApprovalIntentMatch(transcription, language).approveAll;
   }
 
-  private hasExplicitApproveAllKeyword(transcription: string): boolean {
-    const lower = transcription.trim().toLowerCase();
-    return (
-      /\bapprove(?:d)?\s+(all|everything)\b/.test(lower) ||
-      /\bapprove(?:d)?\s+(them|it)\s+all\b/.test(lower) ||
-      /\bapprove(?:d)?\s+all\s+of\s+(them|it)\b/.test(lower) ||
-      /\byes to all\b/.test(lower) ||
-      /\bapprove the rest\b/.test(lower) ||
-      /\bapprove the remainder\b/.test(lower)
-    );
+  private hasExplicitApproveKeyword(transcription: string, language?: string): boolean {
+    return getApprovalIntentMatch(transcription, language).approve;
   }
 
-  private hasExplicitApproveKeyword(transcription: string): boolean {
-    const lower = transcription.trim().toLowerCase();
-    return (
-      /\b(approve|approved|approval|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed)\b/.test(
-        lower
-      ) || /\b(a?h?,? ?proved?|the prove|a prove)\b/.test(lower)
-    );
-  }
-
-  private hasExplicitRejectKeyword(transcription: string): boolean {
-    const lower = transcription.trim().toLowerCase();
-    return /\b(no|nah|nope|cancel|reject|stop|don['’]t do (it|that)|avoid)\b/.test(lower);
+  private hasExplicitRejectKeyword(transcription: string, language?: string): boolean {
+    return getApprovalIntentMatch(transcription, language).reject;
   }
 
   private async resolveWakeWordContext(
@@ -1020,7 +959,10 @@ ${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approva
     return `${before} ${after}`.replace(/\s+/g, ' ').trim();
   }
 
-  private getWakeWordBypassIntent(transcription: string): VoiceIntent | null {
+  private getWakeWordBypassIntent(
+    transcription: string,
+    language?: string
+  ): VoiceIntent | null {
     const normalized = transcription
       .trim()
       .toLowerCase()
@@ -1028,7 +970,18 @@ ${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approva
       .replace(/['’]/g, '')
       .replace(/\s+/g, ' ');
 
-    return WAKE_WORD_BYPASS_INTENTS[normalized] ?? null;
+    if (WAKE_WORD_BYPASS_INTENTS[normalized]) {
+      return WAKE_WORD_BYPASS_INTENTS[normalized] ?? null;
+    }
+
+    const match = getApprovalIntentMatch(normalized, language);
+    if (match.approve && !match.reject) {
+      return 'approve';
+    }
+    if (match.reject && !match.approve) {
+      return 'reject';
+    }
+    return null;
   }
 
   private shouldClarifyApprovalIntent(transcription: string): boolean {
@@ -1068,24 +1021,15 @@ ${hasPendingApprovals ? '- If intent is approve/reject, you MUST call p1_approva
   private async fallbackApprovalIntent(
     transcription: string,
     chatSessionId: string,
-    baseResult: VoiceIntentResult
+    baseResult: VoiceIntentResult,
+    language?: string
   ): Promise<VoiceIntentResult | null> {
-    const lower = transcription.trim().toLowerCase();
-    const pendingCount = this.getPendingApprovals(chatSessionId).length;
-
-    const approveAllMatch =
-      this.hasExplicitApproveAllKeyword(transcription) ||
-      (pendingCount > 1 &&
-        (/\bfor approval\b/.test(lower) ||
-          /\bapproval all\b/.test(lower) ||
-          /\ball approvals\b/.test(lower) ||
-          /\bapprove the rest\b/.test(lower) ||
-          /\bapprove the remainder\b/.test(lower)));
+    const approveAllMatch = this.hasExplicitApproveAllKeyword(transcription, language);
     const approveMatch =
       approveAllMatch ||
-      this.hasExplicitApproveKeyword(transcription) ||
-      this.hasExplicitApproveAllKeyword(transcription);
-    const rejectMatch = this.hasExplicitRejectKeyword(transcription);
+      this.hasExplicitApproveKeyword(transcription, language) ||
+      this.hasExplicitApproveAllKeyword(transcription, language);
+    const rejectMatch = this.hasExplicitRejectKeyword(transcription, language);
 
     let intent: VoiceIntent | null = null;
     if (approveMatch) {

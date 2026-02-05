@@ -73,6 +73,7 @@ import { LiveStreamControllerService } from '../live-stream/live-stream-controll
 import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { SystemSettingsService } from '../system-settings-service';
+import { matchesApprovalIntent } from './voice-approval-keywords';
 // ─── Modular Services ─────────────────────────────────────────────────────────
 import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
 import {
@@ -1254,6 +1255,15 @@ class VoiceWebSocketService {
           session.config.sessionId === newSessionId && session.config.summonedViaWakeWord === true;
         const summonedViaWakeWord = msg.summonedViaWakeWord === true || previousSummon;
 
+        const baseWakeWords = msg.wakeWords?.length
+          ? msg.wakeWords
+          : this.buildDefaultWakeWords(msg.agentName, msg.language);
+        const expandedWakeWords = voiceWakeWordService.expandWakeWordsForLocale(
+          baseWakeWords,
+          msg.agentName,
+          msg.language
+        );
+
         session.config = {
           sessionId: newSessionId,
           agentId: msg.agentId || session.config.agentId,
@@ -1271,9 +1281,7 @@ class VoiceWebSocketService {
           enableIntentClassification: msg.enableIntentClassification === true,
           serverLoop: msg.serverLoop === true,
           // Use wakeWords from config, or build defaults from agent name
-          wakeWords: msg.wakeWords?.length
-            ? msg.wakeWords
-            : this.buildDefaultWakeWords(msg.agentName),
+          wakeWords: expandedWakeWords,
           ttsVoice,
           ttsSpeed,
           summonedViaWakeWord,
@@ -1362,8 +1370,12 @@ class VoiceWebSocketService {
           // Voice mode always uses wake word detection to filter noise
           // Use wake words from config - this should be set by the UI from agent settings
           const newWakeWords = session.config.wakeWords?.length
-            ? session.config.wakeWords
-            : this.buildDefaultWakeWords(session.config.agentName);
+            ? voiceWakeWordService.expandWakeWordsForLocale(
+                session.config.wakeWords,
+                session.config.agentName,
+                session.config.language
+              )
+            : this.buildDefaultWakeWords(session.config.agentName, session.config.language);
           const wakeWordsChanged =
             JSON.stringify(session.wakeWords) !== JSON.stringify(newWakeWords);
           voiceLog(
@@ -2663,11 +2675,10 @@ class VoiceWebSocketService {
 
       if (chatSessionId && agentId && hasPendingApprovals) {
         // Quick keyword check to avoid LLM calls for obvious non-approval speech
-        const lower = effectiveTranscription.toLowerCase();
-        const mightBeApproval =
-          /\b(approve|approved|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed|no|nah|nope|stop|cancel|reject|don['']t)\b/.test(
-            lower
-          );
+        const mightBeApproval = matchesApprovalIntent(
+          effectiveTranscription,
+          session.config.language
+        );
 
         if (!mightBeApproval) {
           voiceLog(
@@ -2691,6 +2702,7 @@ class VoiceWebSocketService {
                 fromInterrupt: wasFromInterrupt,
                 voiceSessionId: session.id,
                 isTTSPlaying: session.ttsPlaying, // Pass TTS state for barge-in detection
+                language: session.config.language,
               }
             );
 
@@ -4391,8 +4403,8 @@ class VoiceWebSocketService {
    * Build default wake words from agent name.
    * Delegates to voiceWakeWordService.
    */
-  private buildDefaultWakeWords(agentName?: string): string[] {
-    return voiceWakeWordService.buildDefaultWakeWords(agentName);
+  private buildDefaultWakeWords(agentName?: string, language?: string): string[] {
+    return voiceWakeWordService.buildDefaultWakeWords(agentName, language);
   }
 
   /**
@@ -4573,11 +4585,7 @@ class VoiceWebSocketService {
 
           if (pendingApprovals.length > 0) {
             // Quick keyword check to avoid LLM calls for obvious non-approval speech
-            const lower = text.toLowerCase();
-            const mightBeApproval =
-              /\b(approve|approved|yes|yeah|yep|sure|do it|go ahead|ok(ay)?|proceed|no|nah|nope|stop|cancel|reject|don['']t)\b/.test(
-                lower
-              );
+            const mightBeApproval = matchesApprovalIntent(text, session.config.language);
 
             if (mightBeApproval) {
               voiceConsoleLog(
@@ -5079,6 +5087,7 @@ class VoiceWebSocketService {
                   fromInterrupt: true,
                   voiceSessionId: session.id,
                   isTTSPlaying: session.ttsPlaying,
+                  language: session.config.language,
                 }
               );
 
@@ -5575,6 +5584,7 @@ class VoiceWebSocketService {
                       fromInterrupt: false,
                       voiceSessionId: session.id,
                       isTTSPlaying: session.ttsPlaying,
+                      language: session.config.language,
                     }
                   );
 
@@ -5757,6 +5767,7 @@ class VoiceWebSocketService {
         execute: true,
         fromInterrupt: false,
         voiceSessionId: session.id,
+        language: session.config.language,
       });
 
       voiceConsoleLog(

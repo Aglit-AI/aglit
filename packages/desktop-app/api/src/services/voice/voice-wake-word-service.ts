@@ -9,6 +9,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../utils/path-manager';
+import { normalizeLanguageCode, type PrimaryLanguageCode } from '@aglit-ai/types';
 import { sttCorrectionsService } from './stt-corrections-service';
 import { calculateEnergy, transcribeAudioBuffer } from './voice-stt-service';
 
@@ -55,6 +56,25 @@ export const LUCAS_FUZZY_PATTERNS = [
   'ducas',
   'lookas',
 ] as const;
+
+const LUCAS_LOCALIZED_VARIANTS: Record<PrimaryLanguageCode, string[]> = {
+  en: [],
+  zh: ['卢卡斯', '盧卡斯', '路卡斯'],
+  ja: ['ルーカス', 'ルカス', 'ルーカスー'],
+  ko: ['루카스'],
+  hi: ['लुकास'],
+  es: ['lucas'],
+  fr: ['lucas'],
+  de: ['lukas', 'lucas'],
+  it: ['lucas'],
+  pt: ['lucas'],
+  ru: ['лукас'],
+  pl: ['lukas', 'lucas'],
+  nl: ['lucas'],
+  yue: ['盧卡斯', '羅卡斯', '盧卡士'],
+};
+
+const CJK_SCRIPT_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -124,13 +144,34 @@ class VoiceWakeWordService {
    * Build default wake words from agent name.
    * Uses the first word of the name as fallback when no wakeWords configured.
    */
-  buildDefaultWakeWords(agentName?: string): string[] {
+  buildDefaultWakeWords(agentName?: string, language?: string): string[] {
     if (!agentName) {
       return [];
     }
     // Use first word of agent name (e.g., "Aglit" from "Lucas")
     const firstName = agentName.split(/\s+/)[0];
-    return [firstName];
+    return this.expandWakeWordsForLocale([firstName], agentName, language);
+  }
+
+  expandWakeWordsForLocale(
+    wakeWords: string[],
+    agentName?: string,
+    language?: string
+  ): string[] {
+    const normalized = wakeWords
+      .map(word => word.trim())
+      .filter(Boolean);
+    const baseName = agentName?.trim() || '';
+    const isLucas =
+      normalized.some(word => word.toLowerCase().includes('lucas')) ||
+      baseName.toLowerCase().includes('lucas');
+    if (!isLucas) {
+      return Array.from(new Set(normalized));
+    }
+    const lang = normalizeLanguageCode(language);
+    const localized = LUCAS_LOCALIZED_VARIANTS[lang] ?? [];
+    const combined = [...normalized, ...localized];
+    return Array.from(new Set(combined.filter(Boolean)));
   }
 
   /**
@@ -257,10 +298,26 @@ class VoiceWakeWordService {
   private findWholeWordMatch(text: string, word: string): number {
     // Escape special regex characters in the word
     const escapedWord = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    // Use word boundary \b to match whole words only
-    const regex = new RegExp(`\\b${escapedWord}\\b`, 'i');
+    const isAsciiWord = /^[a-z0-9_]+$/i.test(word);
+    if (isAsciiWord) {
+      // Use word boundary \b to match whole words only
+      const regex = new RegExp(`\\b${escapedWord}\\b`, 'i');
+      const match = regex.exec(text);
+      return match ? match.index : -1;
+    }
+
+    // For CJK scripts, fall back to substring match (no word boundaries)
+    if (CJK_SCRIPT_PATTERN.test(word)) {
+      return text.indexOf(word);
+    }
+
+    // Unicode-aware boundary match for non-ASCII alphabetic scripts
+    const regex = new RegExp(`(^|[^\\p{L}\\p{N}_])(${escapedWord})(?![\\p{L}\\p{N}_])`, 'iu');
     const match = regex.exec(text);
-    return match ? match.index : -1;
+    if (!match) {
+      return -1;
+    }
+    return match.index + (match[1] ? match[1].length : 0);
   }
 
   /**
@@ -346,7 +403,14 @@ class VoiceWakeWordService {
         `^(?:\\s*(?:hey|hi|hello|okay|ok|yo)\\s+)?${escapedWakeWord}\\b[\\s,!.?]*`,
         'i'
       );
-      const result = trimmed.replace(prefixPattern, '').trim();
+      let result = trimmed.replace(prefixPattern, '').trim();
+      if (result === trimmed) {
+        const fallbackPattern = new RegExp(
+          `^(?:\\s*(?:hey|hi|hello|okay|ok|yo)\\s+)?${escapedWakeWord}[\\s,!.?，。！？、]*`,
+          'i'
+        );
+        result = trimmed.replace(fallbackPattern, '').trim();
+      }
       if (result !== trimmed) {
         return result;
       }

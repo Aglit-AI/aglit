@@ -138,7 +138,7 @@ describe('VoiceIntentHandler fallback', () => {
       content: [{ type: 'text', text: 'Rejected tool: Demo' }],
     } as any);
 
-    const result = await handler.classifyIntent('you', 'session-1', 'agent-1', {
+    const result = await handler.classifyIntent('Lucas, you', 'session-1', 'agent-1', {
       execute: true,
     });
 
@@ -172,7 +172,7 @@ describe('VoiceIntentHandler fallback', () => {
     } as any);
 
     const result = await handler.classifyIntent(
-      'Just chill, certainly, Lucas',
+      'Lucas, just chill, certainly',
       'session-1',
       'agent-1',
       { execute: true }
@@ -223,6 +223,96 @@ describe('VoiceIntentHandler fallback', () => {
 
     const result = await handler.classifyIntent('do not approve', 'session-1', 'agent-1', {
       execute: true,
+    });
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
+  });
+
+  it('approves without wake word for explicit yes', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Approved tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent('yes', 'session-1', 'agent-1', { execute: true });
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'approve',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('approve');
+  });
+
+  it('rejects without wake word for explicit no', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent('no', 'session-1', 'agent-1', { execute: true });
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'reject',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('reject');
+  });
+
+  it('approves without wake word for explicit spanish yes', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Approved tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent('sí', 'session-1', 'agent-1', {
+      execute: true,
+      language: 'es',
+    });
+
+    expect(approvalsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'approve',
+      }),
+      expect.anything()
+    );
+    expect(result.intent).toBe('approve');
+  });
+
+  it('rejects without wake word for explicit japanese no', async () => {
+    const agentService = new FakeAgentManagementService();
+    const pausedService = new FakePausedToolService();
+    const handler = new VoiceIntentHandler(agentService as any, pausedService as any, {} as any);
+
+    const approvalsSpy = jest.spyOn(ApprovalsTool.prototype, 'execute').mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+    } as any);
+
+    const result = await handler.classifyIntent('いいえ', 'session-1', 'agent-1', {
+      execute: true,
+      language: 'ja',
     });
 
     expect(approvalsSpy).toHaveBeenCalledWith(
