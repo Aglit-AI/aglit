@@ -5795,7 +5795,6 @@ true;
     hasSession,
     builderAgentIds,
     buildAuthHeaders,
-    appendRemoteDeviceId,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
     applyChallengeTargetFromPayload,
@@ -5838,7 +5837,7 @@ true;
 
       try {
         const response = await fetchWithRetry(
-          appendRemoteDeviceId(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`),
+          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
           () => ({
             method: 'GET',
             headers: {
@@ -5988,7 +5987,6 @@ true;
     },
     [
       buildAuthHeaders,
-      appendRemoteDeviceId,
       chatFetchLimit,
       hasSession,
       refreshAccessTokenSafely,
