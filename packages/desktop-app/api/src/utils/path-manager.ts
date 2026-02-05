@@ -246,6 +246,19 @@ export class PathManager {
       return resourcesPath;
     }
 
+    // Packaged Windows/Linux builds expose resourcesPath; prefer it when available.
+    if (process.resourcesPath && fs.existsSync(process.resourcesPath)) {
+      return process.resourcesPath;
+    }
+
+    // Fall back to the executable directory if we can resolve it.
+    if (execPath) {
+      const execDir = path.dirname(execPath);
+      if (fs.existsSync(execDir)) {
+        return execDir;
+      }
+    }
+
     // Fallback
     return process.cwd();
   }

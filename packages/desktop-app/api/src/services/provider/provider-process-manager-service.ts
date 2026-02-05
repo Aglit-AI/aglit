@@ -3,7 +3,8 @@ import { EventEmitter } from 'events';
 import { singleton } from 'tsyringe';
 
 import { ProviderIdentifier, ProviderInvocationHandle } from '../chat/chat-orchestrator-service';
-import { withWindowsHideSpawn } from '../../utils/subprocess';
+import path from 'path';
+import { buildPathEnv, withWindowsHideSpawn } from '../../utils/subprocess';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -115,15 +116,31 @@ export class ProviderProcessManagerService {
     try {
       // Note: spawn() uses streaming pipes so there's no maxBuffer limit like exec()
       // The pipes automatically handle backpressure, so we don't need to worry about buffer overflow
+      const basePathEnv = buildPathEnv();
+      const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+      const windowsShellEnv =
+        process.platform === 'win32'
+          ? {
+              SystemRoot: systemRoot,
+              WINDIR: systemRoot,
+              ComSpec:
+                process.env.ComSpec ||
+                (systemRoot ? path.join(systemRoot, 'System32', 'cmd.exe') : undefined),
+              PATH: basePathEnv,
+              Path: basePathEnv,
+            }
+          : {};
+
       const spawnOptions: Parameters<typeof spawn>[2] = withWindowsHideSpawn({
         cwd,
         // IMPORTANT: Only pass specific env vars needed by the provider CLI
         // DO NOT spread process.env to avoid leaking Electron helper flags
         env: {
           // Keep PATH for command resolution
-          PATH: process.env.PATH,
+          PATH: basePathEnv,
+          Path: basePathEnv,
           // Keep HOME for config file resolution
-          HOME: process.env.HOME,
+          HOME: process.env.HOME ?? process.env.USERPROFILE,
           // On Windows, HOME is not always set; providers need USERPROFILE and
           // HOMEDRIVE/HOMEPATH for config file resolution (e.g. ~/.claude.json)
           ...(process.platform === 'win32'
@@ -133,6 +150,7 @@ export class ProviderProcessManagerService {
                 HOMEPATH: process.env.HOMEPATH,
                 APPDATA: process.env.APPDATA,
                 LOCALAPPDATA: process.env.LOCALAPPDATA,
+                ...windowsShellEnv,
               }
             : {}),
           // Add provider-specific env vars

@@ -10,6 +10,23 @@ import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
 
+function normalizeAsarPath(candidatePath: string): string {
+  if (!candidatePath.includes(`app.asar${path.sep}`)) {
+    return candidatePath;
+  }
+
+  const unpackedPath = candidatePath.replace(
+    `${path.sep}app.asar${path.sep}`,
+    `${path.sep}app.asar.unpacked${path.sep}`
+  );
+
+  if (fs.existsSync(unpackedPath)) {
+    return unpackedPath;
+  }
+
+  return candidatePath;
+}
+
 /**
  * Resolve the path to the cloudflared installer script.
  */
@@ -257,6 +274,16 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     const candidates: string[] = [];
     if (process.resourcesPath) {
       candidates.push(path.join(process.resourcesPath, 'bin', this.binaryName));
+      candidates.push(
+        path.join(
+          process.resourcesPath,
+          'app.asar.unpacked',
+          'node_modules',
+          'cloudflared',
+          'bin',
+          this.binaryName
+        )
+      );
     }
     if (this.npmBinaryPath) {
       candidates.push(this.npmBinaryPath);
@@ -342,7 +369,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { DEFAULT_CLOUDFLARED_BIN } = require('cloudflared/lib/constants.js');
-      return DEFAULT_CLOUDFLARED_BIN;
+      return normalizeAsarPath(DEFAULT_CLOUDFLARED_BIN);
     } catch {
       return null;
     }

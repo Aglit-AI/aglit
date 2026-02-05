@@ -300,7 +300,89 @@ export class AutoUpdaterService extends EventEmitter {
       return typeof parsed?.version === 'string' ? parsed.version : null;
     } catch (error) {
       console.warn('⚠️ [AutoUpdater] Failed to read cached installer version:', error);
+      log.warn('[AutoUpdater] Failed to read cached installer version', error);
       return null;
+    }
+  }
+
+  private readInstallerVersionFromPath(versionPath: string): string | null {
+    if (!versionPath || !fs.existsSync(versionPath)) {
+      return null;
+    }
+    try {
+      const raw = fs.readFileSync(versionPath, 'utf8');
+      const parsed = JSON.parse(raw) as { version?: string };
+      return typeof parsed?.version === 'string' ? parsed.version : null;
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to read installer version:', error);
+      log.warn('[AutoUpdater] Failed to read installer version', error);
+      return null;
+    }
+  }
+
+  private ensureWindowsInstallerCache(): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const cacheDir = this.getWindowsInstallerCacheDir();
+    if (!cacheDir) {
+      return;
+    }
+
+    const installerPath = path.join(cacheDir, 'installer.exe');
+    const versionPath = path.join(cacheDir, 'installer-version.json');
+    const currentVersion = app.getVersion();
+
+    if (fs.existsSync(installerPath) && fs.existsSync(versionPath)) {
+      return;
+    }
+
+    const fallbackDirs = this.getWindowsUpdaterCacheDirs().filter(dir => dir !== cacheDir);
+    for (const dir of fallbackDirs) {
+      const candidateInstaller = path.join(dir, 'installer.exe');
+      if (!fs.existsSync(candidateInstaller)) {
+        continue;
+      }
+
+      const candidateVersionPath = path.join(dir, 'installer-version.json');
+      const candidateVersion = this.readInstallerVersionFromPath(candidateVersionPath);
+      if (candidateVersion && candidateVersion !== currentVersion) {
+        continue;
+      }
+
+      try {
+        fs.mkdirSync(cacheDir, { recursive: true });
+        fs.copyFileSync(candidateInstaller, installerPath);
+        const versionToWrite = candidateVersion ?? currentVersion;
+        fs.writeFileSync(
+          versionPath,
+          JSON.stringify({ version: versionToWrite, source: 'migrated' }),
+          'utf8'
+        );
+        const message = `🔁 [AutoUpdater] Migrated cached installer from ${dir} → ${cacheDir}`;
+        console.log(message);
+        log.info(message);
+        break;
+      } catch (error) {
+        console.warn('⚠️ [AutoUpdater] Failed to migrate cached installer:', error);
+        log.warn('[AutoUpdater] Failed to migrate cached installer', error);
+      }
+    }
+
+    if (fs.existsSync(installerPath) && !fs.existsSync(versionPath)) {
+      try {
+        fs.writeFileSync(
+          versionPath,
+          JSON.stringify({ version: currentVersion, source: 'backfilled' }),
+          'utf8'
+        );
+        console.warn(`⚠️ [AutoUpdater] Backfilled cached installer version for ${currentVersion}.`);
+        log.warn('[AutoUpdater] Backfilled cached installer version', currentVersion);
+      } catch (error) {
+        console.warn('⚠️ [AutoUpdater] Failed to backfill installer version:', error);
+        log.warn('[AutoUpdater] Failed to backfill installer version', error);
+      }
     }
   }
 
@@ -315,8 +397,11 @@ export class AutoUpdaterService extends EventEmitter {
       console.warn(
         '⚠️ [AutoUpdater] updaterCacheDirName missing; disabling differential download.'
       );
+      log.warn('[AutoUpdater] updaterCacheDirName missing; disabling differential download.');
       return;
     }
+
+    this.ensureWindowsInstallerCache();
 
     const installerPath = this.getWindowsInstallerCachePath();
     if (!installerPath) {
@@ -336,9 +421,15 @@ export class AutoUpdaterService extends EventEmitter {
         console.warn(
           `⚠️ [AutoUpdater] Missing cached installer; disabling differential download (${installerPath}).`
         );
+        log.warn(
+          `[AutoUpdater] Missing cached installer; disabling differential download (${installerPath}).`
+        );
       } else if (!versionMatches) {
         console.warn(
           `⚠️ [AutoUpdater] Cached installer version mismatch (cached=${cachedVersion ?? 'unknown'}, current=${currentVersion}); disabling differential download.`
+        );
+        log.warn(
+          `[AutoUpdater] Cached installer version mismatch (cached=${cachedVersion ?? 'unknown'}, current=${currentVersion}); disabling differential download.`
         );
       }
     }

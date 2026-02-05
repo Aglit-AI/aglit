@@ -10,7 +10,7 @@ import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { PathManager } from '../utils/path-manager';
-import { withWindowsHideSpawn } from '../utils/subprocess';
+import { buildPathEnv, withWindowsHideSpawn } from '../utils/subprocess';
 import { RouteRegistry } from '../utils/route-registry';
 import {
   buildDependencyBootstrapScript,
@@ -266,14 +266,7 @@ async function checkSystemDependency(
     );
   }
 
-  const mergedPathEntries = Array.from(
-    new Set([
-      ...(process.env.PATH ? process.env.PATH.split(path.delimiter) : []),
-      ...Array.from(additionalPaths),
-    ])
-  ).filter(Boolean);
-
-  const mergedPath = mergedPathEntries.join(path.delimiter);
+  const mergedPath = buildPathEnv(Array.from(additionalPaths));
 
   const commandSucceeded = await new Promise<boolean>(resolve => {
     const child = spawn(
@@ -284,6 +277,7 @@ async function checkSystemDependency(
         env: {
           ...process.env,
           PATH: mergedPath,
+          Path: mergedPath,
         },
       })
     );
@@ -419,7 +413,11 @@ async function startSetupTerminalSession(params: {
   if (!activeTerminalService) throw new Error('Terminal service not available');
 
   const cwd = workingDirectory?.trim() || os.homedir();
-  const env = { PATH: process.env.PATH ?? '', ...environment };
+  const basePath = buildPathEnv(
+    [],
+    environment?.PATH ?? environment?.Path ?? process.env.PATH ?? process.env.Path
+  );
+  const env = { ...environment, PATH: basePath, Path: basePath };
   const { windowId, streamId } = activeTerminalService.createStandaloneTerminal({
     command,
     workingDirectory: cwd,
@@ -606,17 +604,21 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   const runBootstrapHandler = async (_req: Request, res: Response) => {
     try {
       const scriptPath = ensureBootstrapScript();
+      const bootstrapPath = buildPathEnv(
+        [
+          path.join(PathManager.getUserDataPath(), 'bin'),
+          path.join(os.homedir(), '.local', 'bin'),
+          '/usr/local/bin',
+        ],
+        process.env.PATH ?? process.env.Path
+      );
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService,
         command: `bash "${scriptPath}"`,
         workingDirectory: path.dirname(scriptPath),
         environment: {
-          PATH: [
-            path.join(PathManager.getUserDataPath(), 'bin'),
-            path.join(os.homedir(), '.local', 'bin'),
-            '/usr/local/bin',
-            process.env.PATH ?? '',
-          ].join(path.delimiter),
+          PATH: bootstrapPath,
+          Path: bootstrapPath,
         },
         prefaceLines: [],
       });
@@ -725,6 +727,12 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
           try {
             await new Promise<void>((resolve, reject) => {
+              const installPath = buildPathEnv([
+                path.join(PathManager.getUserDataPath(), 'bin'),
+                path.join(os.homedir(), '.local', 'bin'),
+                '/usr/local/bin',
+                '/opt/homebrew/bin',
+              ]);
               const child = spawn(
                 nodeExecutable!,
                 [installerPath],
@@ -733,13 +741,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
                   detached: false,
                   env: {
                     ...process.env,
-                    PATH: [
-                      path.join(PathManager.getUserDataPath(), 'bin'),
-                      path.join(os.homedir(), '.local', 'bin'),
-                      '/usr/local/bin',
-                      '/opt/homebrew/bin',
-                      process.env.PATH ?? '',
-                    ].join(path.delimiter),
+                    PATH: installPath,
+                    Path: installPath,
                   },
                 })
               );
@@ -1139,8 +1142,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       if (process.platform !== 'win32') {
         pathEntries.push(path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin');
       }
-      pathEntries.push(process.env.PATH ?? '');
-      const envPath = pathEntries.join(path.delimiter);
+      const envPath = buildPathEnv(pathEntries, process.env.PATH ?? process.env.Path);
 
       const nodePathEntries = new Set<string>();
       const addNodePath = (candidate?: string | null) => {
@@ -1172,6 +1174,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       const environmentVars: Record<string, string> = {
         PATH: envPath,
+        Path: envPath,
       };
       // Force the `open` npm package to use the system browser on macOS.
       // Without this, OAuth flows may spawn new Electron windows instead.

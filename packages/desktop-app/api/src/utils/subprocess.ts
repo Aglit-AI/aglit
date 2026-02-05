@@ -1,4 +1,5 @@
 import type { ExecFileOptions, ExecOptions, SpawnOptions } from 'child_process';
+import path from 'path';
 
 type WindowsHideCapable = { windowsHide?: boolean };
 
@@ -31,4 +32,36 @@ export function withWindowsHideExec(options?: ExecOptions): ExecOptions {
 
 export function withWindowsHideExecFile(options?: ExecFileOptions): ExecFileOptions {
   return withWindowsHide(options);
+}
+
+export function buildPathEnv(extraEntries: string[] = [], basePath?: string | null): string {
+  const base = basePath ?? process.env.PATH ?? process.env.Path ?? '';
+  const entries = base.split(path.delimiter).filter(Boolean);
+  const normalizedExtra = extraEntries.filter(Boolean);
+
+  if (process.platform === 'win32') {
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+    if (systemRoot) {
+      const system32 = path.join(systemRoot, 'System32');
+      if (!entries.some(entry => entry.toLowerCase() === system32.toLowerCase())) {
+        entries.unshift(system32);
+      }
+    }
+  }
+
+  for (const entry of normalizedExtra.reverse()) {
+    entries.unshift(entry);
+  }
+
+  const seen = new Set<string>();
+  const deduped = entries.filter(entry => {
+    const key = process.platform === 'win32' ? entry.toLowerCase() : entry;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+
+  return deduped.join(path.delimiter);
 }

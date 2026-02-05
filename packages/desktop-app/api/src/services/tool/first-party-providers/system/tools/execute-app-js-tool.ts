@@ -5,8 +5,8 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_TIMEOUT_MS = 60000;
-// Bridge server port (defaults to 49119, override with ELECTRON_BRIDGE_PORT).
-const DEFAULT_BRIDGE_PORT = 49119;
+// Bridge server port (defaults to 49120, override with ELECTRON_BRIDGE_PORT).
+const DEFAULT_BRIDGE_PORT = 49120;
 const BRIDGE_PORT = Number(process.env.ELECTRON_BRIDGE_PORT || DEFAULT_BRIDGE_PORT);
 const BRIDGE_HOST = '127.0.0.1';
 

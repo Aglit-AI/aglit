@@ -530,7 +530,7 @@ export class ApprovalsTool extends BaseTool {
     };
 
     const attemptBridgePrompt = async (): Promise<boolean> => {
-      const port = process.env.ELECTRON_BRIDGE_PORT || '49119';
+      const port = process.env.ELECTRON_BRIDGE_PORT || '49120';
       const fetch = await getFetch();
       try {
         const response = await fetch(`http://127.0.0.1:${port}/bridge/touch-id`, {
