@@ -2594,14 +2594,31 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return target.toString();
     };
     const orderedDevices = orderDevicesForFallback(enabledDevices);
+    const isVerifyRequest = authMethod === 'POST';
     let devicesToTry = orderedDevices;
     if (requestedDeviceId) {
       const requestedDevice = findDeviceById(tunnelInfo, requestedDeviceId);
       if (!requestedDevice) {
-        console.warn('[RemoteChatProxy] Requested device not found; falling back to others.', {
+        console.warn('[RemoteChatProxy] Requested device not found.', {
           requestedDeviceId,
           availableDevices: enabledDevices.map(d => d.deviceId),
         });
+        if (isVerifyRequest) {
+          return respondWithError(
+            c,
+            {
+              status: 404,
+              code: 'device_not_found',
+              title: 'Device not found',
+              message: 'The requested desktop device is no longer available.',
+              hint: 'Open the desktop app to re-enable Anywhere Access, then request a new code.',
+              actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+            },
+            nonce
+          );
+        }
+      } else if (isVerifyRequest) {
+        devicesToTry = [requestedDevice];
       } else {
         devicesToTry = [
           requestedDevice,
@@ -2611,10 +2628,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     } else if (enabledDevices.length > 1) {
       const randomDevice = enabledDevices[Math.floor(Math.random() * enabledDevices.length)];
       if (randomDevice) {
-        devicesToTry = [
-          randomDevice,
-          ...orderedDevices.filter(device => device.deviceId !== randomDevice.deviceId),
-        ];
+        devicesToTry = isVerifyRequest
+          ? [randomDevice]
+          : [
+              randomDevice,
+              ...orderedDevices.filter(device => device.deviceId !== randomDevice.deviceId),
+            ];
       }
     }
     const forwardedPath = '/remote-access/user/api/chats/auth';

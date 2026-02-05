@@ -1,5 +1,7 @@
 
-# Bundled Python venvs - tar.gz tracked by LFS, hash files are local cache
+# Bundled Python venvs - hash files are local cache, extracted venvs are ephemeral
 resources/python-venvs/*.hash
+resources/python-venvs/darwin/
+python-venvs/
 python-standalone-packaged
 native/**/obj/

@@ -19,6 +19,7 @@ import {
   Keyboard,
   Modal,
   NativeModules,
+  PanResponder,
   PermissionsAndroid,
   PixelRatio,
   Platform,
@@ -487,6 +488,7 @@ const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
 const AGENTS_PER_ROW = 2;
 const DEFAULT_AGENTS_PER_PAGE = 1;
+const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
 const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
 
@@ -1430,8 +1432,12 @@ export default function App(): React.JSX.Element {
     Record<string, RemoteSessionRecord>
   >({});
   const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
+  const remoteDevicesRef = useRef<RemoteDesktopDevice[]>([]);
   const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
+  const [deletingRemoteDeviceIds, setDeletingRemoteDeviceIds] = useState<Record<string, boolean>>(
+    {}
+  );
   const [activeRemoteDeviceId, setActiveRemoteDeviceId] = useState<string | null>(null);
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
   const pinnedRemoteDeviceIdRef = useRef<string | null>(null);
@@ -1440,6 +1446,10 @@ export default function App(): React.JSX.Element {
   const [devicePickerMode, setDevicePickerMode] = useState<'add' | 'switch'>('add');
   // Track when corrupt keys were detected - forces fresh 2FA even if server says "authenticated"
   const forceNewChallengeRef = useRef(false);
+
+  useEffect(() => {
+    remoteDevicesRef.current = remoteDevices;
+  }, [remoteDevices]);
   // Guard against multiple simultaneous auth repair attempts
   const authRepairInProgressRef = useRef(false);
   // Track if we ever had a valid remote session (to distinguish connection lost vs first-time setup)
@@ -6038,6 +6048,77 @@ true;
     ]
   );
 
+  const deleteRemoteDevice = useCallback(
+    async (deviceId: string) => {
+      const token = accessTokenRef.current;
+      if (!token) {
+        Alert.alert('Unable to remove computer', 'Please sign in again to manage devices.');
+        return;
+      }
+
+      setDeletingRemoteDeviceIds(prev => ({ ...prev, [deviceId]: true }));
+
+      try {
+        const bearer = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+        const response = await fetch(
+          `${API_BASE_URL}/users/me/devices/${encodeURIComponent(deviceId)}`,
+          {
+            method: 'DELETE',
+            headers: {
+              Authorization: bearer,
+              'Content-Type': 'application/json',
+            },
+            credentials: 'include',
+          }
+        );
+
+        if (!response.ok) {
+          const errorPayload = await response.json().catch(() => null);
+          throw new Error(errorPayload?.message || 'Failed to remove computer');
+        }
+
+        const nextDevices = remoteDevicesRef.current.filter(device => device.deviceId !== deviceId);
+        remoteDevicesRef.current = nextDevices;
+        setRemoteDevices(nextDevices);
+
+        const nextSessionMap = { ...remoteSessionByDeviceRef.current };
+        if (nextSessionMap[deviceId]) {
+          delete nextSessionMap[deviceId];
+          persistRemoteSessionMap(nextSessionMap);
+        }
+
+        if (pinnedRemoteDeviceIdRef.current === deviceId) {
+          pinnedRemoteDeviceIdRef.current = null;
+        }
+
+        if (activeRemoteDeviceIdRef.current === deviceId) {
+          const fallbackDeviceId = nextDevices[0]?.deviceId ?? null;
+          applyRemoteSessionForDevice(fallbackDeviceId);
+          if (fallbackDeviceId) {
+            void loadAgents();
+            void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+          }
+        }
+      } catch (error) {
+        console.warn('[remote-access] Failed to delete device:', error);
+        Alert.alert(
+          'Unable to remove computer',
+          error instanceof Error ? error.message : 'Please try again.'
+        );
+      } finally {
+        setDeletingRemoteDeviceIds(prev => {
+          if (!prev[deviceId]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[deviceId];
+          return next;
+        });
+      }
+    },
+    [applyRemoteSessionForDevice, loadAgents, loadChats, persistRemoteSessionMap]
+  );
+
   // Search conversations
   const searchChats = useCallback(
     async (query: string) => {
@@ -6916,9 +6997,20 @@ true;
     try {
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
-      const targetDeviceId = allowAnyDeviceForTwoFactorRef.current
-        ? twoFactorTargetDeviceIdRef.current
-        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
+      const challengeDeviceId =
+        typeof twoFactorChallenge?.deviceId === 'string'
+          ? twoFactorChallenge.deviceId.trim()
+          : typeof (twoFactorChallenge as { _challengeDeviceId?: unknown })?._challengeDeviceId ===
+              'string'
+            ? String(
+                (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
+              ).trim()
+            : '';
+      const targetDeviceId =
+        challengeDeviceId ||
+        (allowAnyDeviceForTwoFactorRef.current
+          ? twoFactorTargetDeviceIdRef.current
+          : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current));
 
       // Generate or reuse native signing and ECDH keys (device-based).
       const existingSigningKeys = signingKeysRef.current;
@@ -7976,8 +8068,135 @@ true;
     );
   };
 
+  type DeviceSwipeRowProps = {
+    device: RemoteDesktopDevice;
+    isLinked: boolean;
+    onPress: () => void;
+    onDelete?: () => void;
+    allowSwipe?: boolean;
+    isDeleting?: boolean;
+  };
+
+  const DeviceSwipeRow = ({
+    device,
+    isLinked,
+    onPress,
+    onDelete,
+    allowSwipe,
+    isDeleting,
+  }: DeviceSwipeRowProps) => {
+    const translateX = useRef(new Animated.Value(0)).current;
+    const [isOpen, setIsOpen] = useState(false);
+    const isSwipeEnabled = !!allowSwipe && !!onDelete;
+
+    const animateTo = useCallback(
+      (value: number) => {
+        Animated.timing(translateX, {
+          toValue: value,
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start(() => setIsOpen(value !== 0));
+      },
+      [translateX]
+    );
+
+    const closeRow = useCallback(() => {
+      animateTo(0);
+    }, [animateTo]);
+
+    const openRow = useCallback(() => {
+      animateTo(-DEVICE_SWIPE_ACTION_WIDTH);
+    }, [animateTo]);
+
+    const panResponder = useMemo(
+      () =>
+        PanResponder.create({
+          onMoveShouldSetPanResponder: (_, gesture) =>
+            isSwipeEnabled &&
+            Math.abs(gesture.dx) > 6 &&
+            Math.abs(gesture.dx) > Math.abs(gesture.dy),
+          onPanResponderMove: (_, gesture) => {
+            if (!isSwipeEnabled) {
+              return;
+            }
+            const nextX = Math.min(0, Math.max(-DEVICE_SWIPE_ACTION_WIDTH, gesture.dx));
+            translateX.setValue(nextX);
+          },
+          onPanResponderRelease: (_, gesture) => {
+            if (!isSwipeEnabled) {
+              return;
+            }
+            if (gesture.dx < -DEVICE_SWIPE_ACTION_WIDTH / 2) {
+              openRow();
+            } else {
+              closeRow();
+            }
+          },
+          onPanResponderTerminate: () => {
+            if (isSwipeEnabled) {
+              closeRow();
+            }
+          },
+        }),
+      [closeRow, isSwipeEnabled, openRow, translateX]
+    );
+
+    const handlePress = () => {
+      if (isOpen) {
+        closeRow();
+        return;
+      }
+      onPress();
+    };
+
+    const handleDelete = () => {
+      closeRow();
+      onDelete?.();
+    };
+
+    return (
+      <View style={styles.deviceSwipeRow}>
+        {isSwipeEnabled ? (
+          <View style={styles.deviceSwipeAction}>
+            <TouchableOpacity
+              style={styles.deviceSwipeDeleteButton}
+              onPress={handleDelete}
+              disabled={isDeleting}
+            >
+              {isDeleting ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.deviceSwipeDeleteText}>Delete</Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        <Animated.View
+          style={[styles.deviceSwipeContent, { transform: [{ translateX }] }]}
+          {...(isSwipeEnabled ? panResponder.panHandlers : {})}
+        >
+          <TouchableOpacity
+            style={[styles.devicePickerItem, isDeleting && styles.devicePickerItemDisabled]}
+            onPress={handlePress}
+            disabled={isDeleting}
+          >
+            <View style={styles.devicePickerItemText}>
+              <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
+              <Text style={styles.devicePickerItemSubtitle}>
+                {isLinked ? 'Connected' : 'Not connected yet'}
+              </Text>
+            </View>
+            <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+          </TouchableOpacity>
+        </Animated.View>
+      </View>
+    );
+  };
+
   const renderDevicePicker = () => {
     const devices = devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices;
+    const allowDelete = devicePickerMode === 'switch';
     return (
       <Modal
         visible={showDevicePicker}
@@ -8017,9 +8236,12 @@ true;
                     {devices.map(device => {
                       const isLinked = !!remoteSessionByDevice[device.deviceId];
                       return (
-                        <TouchableOpacity
+                        <DeviceSwipeRow
                           key={device.deviceId}
-                          style={styles.devicePickerItem}
+                          device={device}
+                          isLinked={isLinked}
+                          allowSwipe={allowDelete}
+                          isDeleting={!!deletingRemoteDeviceIds[device.deviceId]}
                           onPress={() => {
                             setShowDevicePicker(false);
                             if (devicePickerMode === 'add') {
@@ -8033,15 +8255,14 @@ true;
                               void loadChats(CHAT_FETCH_LIMIT, { reset: true });
                             }
                           }}
-                        >
-                          <View style={styles.devicePickerItemText}>
-                            <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
-                            <Text style={styles.devicePickerItemSubtitle}>
-                              {isLinked ? 'Connected' : 'Not connected yet'}
-                            </Text>
-                          </View>
-                          <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
-                        </TouchableOpacity>
+                          onDelete={
+                            allowDelete
+                              ? () => {
+                                  void deleteRemoteDevice(device.deviceId);
+                                }
+                              : undefined
+                          }
+                        />
                       );
                     })}
                   </ScrollView>
@@ -10807,6 +11028,35 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingBottom: 4,
   },
+  deviceSwipeRow: {
+    position: 'relative',
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  deviceSwipeAction: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: DEVICE_SWIPE_ACTION_WIDTH,
+    backgroundColor: 'rgba(239, 68, 68, 0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deviceSwipeDeleteButton: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  deviceSwipeDeleteText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 12,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  deviceSwipeContent: {
+    flex: 1,
+  },
   devicePickerItem: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -10817,6 +11067,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(71, 85, 105, 0.4)',
     backgroundColor: 'rgba(15, 23, 42, 0.7)',
+  },
+  devicePickerItemDisabled: {
+    opacity: 0.6,
   },
   devicePickerItemText: {
     flex: 1,
