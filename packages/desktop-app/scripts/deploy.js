@@ -39,6 +39,7 @@ const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const SPARKLE_RESOURCES_DIR = path.join(__dirname, '..', 'resources', 'sparkle-cli');
 const SPARKLE_GENERATE_APPCAST = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_appcast');
 const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip';
+const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION || '').trim();
 const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
 
 // Deploy log file path
@@ -598,12 +599,30 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
     { stdio: 'inherit' }
   );
 
-  const sparkleFiles = fs
+  let sparkleFiles = fs
     .readdirSync(releaseDir)
     .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
   if (sparkleFiles.length > 0) {
-    cleanupNonSparkleZips();
-    return true;
+    const invalidSparkle = sparkleFiles.filter(file =>
+      !verifySparkleZipExtractable(path.join(releaseDir, file))
+    );
+    if (invalidSparkle.length > 0) {
+      log(`⚠️ Previous Sparkle zips failed extraction. Re-downloading with --clobber...`);
+      tryRun(
+        `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${pattern}" --clobber`,
+        { stdio: 'inherit' }
+      );
+      sparkleFiles = fs
+        .readdirSync(releaseDir)
+        .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
+    }
+    const repaired = sparkleFiles.filter(file =>
+      repairSparkleZip(path.join(releaseDir, file))
+    );
+    if (repaired.length > 0 || sparkleFiles.length > 0) {
+      cleanupNonSparkleZips();
+      return true;
+    }
   }
 
   const fallbackPattern =
@@ -640,6 +659,8 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
   for (const zipName of fallbackZips) {
     const zipPath = path.join(releaseDir, zipName);
     if (convertElectronBuilderZipToSparkleZip(zipPath, { version: previousVersion, releaseDir })) {
+      const sparkleZipPath = zipPath.replace(/\.zip$/i, SPARKLE_ZIP_SUFFIX);
+      repairSparkleZip(sparkleZipPath);
       converted += 1;
     }
   }
@@ -649,6 +670,71 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
   }
 
   return converted > 0;
+}
+
+function verifySparkleZipExtractable(zipPath) {
+  if (!fs.existsSync(zipPath)) {
+    return false;
+  }
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-verify-'));
+  let ok = tryRun(`ditto -xk ${SPARKLE_DITTO_COPY_FLAGS} ${quote(zipPath)} ${quote(tempDir)}`);
+  if (!ok) {
+    ok = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
+  }
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {}
+  return ok;
+}
+
+function repairSparkleZip(zipPath) {
+  if (!fs.existsSync(zipPath)) {
+    return false;
+  }
+  if (verifySparkleZipExtractable(zipPath)) {
+    return true;
+  }
+
+  log(`⚠️ Repairing Sparkle zip (ditto failed): ${path.basename(zipPath)}`);
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-repair-'));
+  let extracted = tryRun(`unzip -q ${quote(zipPath)} -d ${quote(tempDir)}`);
+  if (!extracted) {
+    extracted = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
+  }
+  if (!extracted) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+    return false;
+  }
+
+  const appCandidates = fs
+    .readdirSync(tempDir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && entry.name.endsWith('.app'))
+    .map(entry => entry.name);
+  const appPath = appCandidates.length > 0 ? path.join(tempDir, appCandidates[0]) : null;
+  if (!appPath) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+    return false;
+  }
+
+  clearXattrsRecursive(appPath);
+  tryRun(`find ${quote(tempDir)} -name "__MACOSX" -prune -exec rm -rf {} +`);
+
+  const zipOk = tryRun(
+    `ditto -c -k ${SPARKLE_DITTO_ZIP_FLAGS} ${quote(appPath)} ${quote(zipPath)}`
+  );
+
+  try {
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  } catch {}
+
+  if (!zipOk) {
+    return false;
+  }
+  return verifySparkleZipExtractable(zipPath);
 }
 
 function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir }) {
@@ -853,6 +939,9 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
     `--maximum-deltas "${process.env.AGLIT_SPARKLE_MAX_DELTAS || '1'}"`,
     `"${sparkleDir}"`,
   ];
+  if (SPARKLE_DELTA_COMPRESSION) {
+    args.splice(args.length - 1, 0, `--delta-compression "${SPARKLE_DELTA_COMPRESSION}"`);
+  }
 
   log('Generating Sparkle appcast + delta updates...');
   run(args.join(' '), { stdio: 'inherit' });
