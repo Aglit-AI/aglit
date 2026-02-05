@@ -17,6 +17,10 @@ const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
 const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB safety guard
 const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB safety guard for full mac downloads
 const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
+const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
+  '@aglit-ai-updater',
+  '@aglit-aidesktop-app-updater',
+];
 
 export interface UpdateInfo {
   version: string;
@@ -221,6 +225,38 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     return null;
+  }
+
+  private getWindowsUpdaterCacheDirNames(): string[] {
+    if (process.platform !== 'win32') {
+      return [];
+    }
+
+    const names = new Set<string>();
+    const configName = this.resolveUpdaterCacheDirName();
+    if (configName) {
+      names.add(configName);
+    }
+
+    for (const fallback of FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES) {
+      if (fallback) {
+        names.add(fallback);
+      }
+    }
+
+    return Array.from(names);
+  }
+
+  private getWindowsUpdaterCacheDirs(): string[] {
+    if (process.platform !== 'win32') {
+      return [];
+    }
+
+    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
+    const dirs = this.getWindowsUpdaterCacheDirNames()
+      .map(name => path.join(localAppData, name))
+      .filter(dir => fs.existsSync(dir));
+    return dirs;
   }
 
   private getWindowsInstallerCacheDir(): string | null {
@@ -448,47 +484,79 @@ export class AutoUpdaterService extends EventEmitter {
     version: string | null;
     sha512?: string;
     isAdminRightsRequired?: boolean;
+    pendingDir?: string;
   } | null {
     if (process.platform !== 'win32') {
       return null;
     }
 
-    const cacheDirName = this.resolveUpdaterCacheDirName();
-    if (!cacheDirName) {
+    const pendingCandidates: Array<{
+      installerPath: string;
+      fileName: string;
+      version: string | null;
+      sha512?: string;
+      isAdminRightsRequired?: boolean;
+      pendingDir: string;
+    }> = [];
+
+    const cacheDirs = this.getWindowsUpdaterCacheDirs();
+    if (cacheDirs.length === 0) {
       return null;
     }
 
-    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
-    const pendingDir = path.join(localAppData, cacheDirName, 'pending');
-    const infoPath = path.join(pendingDir, 'update-info.json');
-    if (!fs.existsSync(infoPath)) {
+    for (const cacheDir of cacheDirs) {
+      const pendingDir = path.join(cacheDir, 'pending');
+      const infoPath = path.join(pendingDir, 'update-info.json');
+      if (!fs.existsSync(infoPath)) {
+        continue;
+      }
+
+      try {
+        const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
+          fileName?: string;
+          sha512?: string;
+          isAdminRightsRequired?: boolean;
+        };
+        const fileName = info?.fileName?.trim();
+        if (!fileName) {
+          continue;
+        }
+        const installerPath = path.join(pendingDir, fileName);
+        if (!fs.existsSync(installerPath)) {
+          continue;
+        }
+        pendingCandidates.push({
+          installerPath,
+          fileName,
+          version: this.extractVersionFromFileName(fileName),
+          sha512: info?.sha512,
+          isAdminRightsRequired: info?.isAdminRightsRequired,
+          pendingDir,
+        });
+      } catch (error) {
+        console.warn('⚠️ Failed to parse pending update info:', error);
+      }
+    }
+
+    if (pendingCandidates.length === 0) {
       return null;
     }
 
-    try {
-      const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
-        fileName?: string;
-        sha512?: string;
-        isAdminRightsRequired?: boolean;
-      };
-      const fileName = info?.fileName?.trim();
-      if (!fileName) {
-        return null;
-      }
-      const installerPath = path.join(pendingDir, fileName);
-      if (!fs.existsSync(installerPath)) {
-        return null;
-      }
-      return {
-        installerPath,
-        fileName,
-        version: this.extractVersionFromFileName(fileName),
-        sha512: info?.sha512,
-        isAdminRightsRequired: info?.isAdminRightsRequired,
-      };
-    } catch (error) {
-      console.warn('⚠️ Failed to parse pending update info:', error);
-      return null;
+    pendingCandidates.sort((a, b) => {
+      if (!a.version && !b.version) return 0;
+      if (!a.version) return 1;
+      if (!b.version) return -1;
+      return this.compareVersions(b.version, a.version);
+    });
+
+    const best = pendingCandidates[0];
+    return {
+      installerPath: best.installerPath,
+      fileName: best.fileName,
+      version: best.version,
+      sha512: best.sha512,
+      isAdminRightsRequired: best.isAdminRightsRequired,
+      pendingDir: best.pendingDir,
     }
   }
 
@@ -496,12 +564,13 @@ export class AutoUpdaterService extends EventEmitter {
     if (process.platform !== 'win32') {
       return;
     }
-    const cacheDirName = this.resolveUpdaterCacheDirName();
-    if (!cacheDirName) {
+    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
+    const cacheDirName = this.resolveUpdaterCacheDirName() || this.getWindowsUpdaterCacheDirNames()[0];
+    if (!cacheDirName && !pendingDir) {
       return;
     }
-    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
-    const resolvedPendingDir = pendingDir || path.join(localAppData, cacheDirName, 'pending');
+    const resolvedPendingDir =
+      pendingDir || (cacheDirName ? path.join(localAppData, cacheDirName, 'pending') : '');
     try {
       if (fs.existsSync(resolvedPendingDir)) {
         fs.rmSync(resolvedPendingDir, { recursive: true, force: true });
@@ -509,6 +578,63 @@ export class AutoUpdaterService extends EventEmitter {
       }
     } catch (error) {
       console.warn('⚠️ Failed to clear pending update:', error);
+    }
+  }
+
+  private terminateWindowsInstallerProcess(imageName: string): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    if (!imageName) {
+      return;
+    }
+
+    try {
+      execSync(`taskkill /F /IM "${imageName}"`, { stdio: 'ignore' });
+    } catch {
+      // Ignore if process isn't running.
+    }
+  }
+
+  private cleanupStalePendingWindowsUpdates(currentVersion: string): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const cacheDirs = this.getWindowsUpdaterCacheDirs();
+    if (cacheDirs.length === 0) {
+      return;
+    }
+
+    for (const cacheDir of cacheDirs) {
+      const pendingDir = path.join(cacheDir, 'pending');
+      const infoPath = path.join(pendingDir, 'update-info.json');
+      if (!fs.existsSync(infoPath)) {
+        continue;
+      }
+
+      try {
+        const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
+          fileName?: string;
+        };
+        const fileName = info?.fileName?.trim();
+        if (!fileName) {
+          continue;
+        }
+        const installerPath = path.join(pendingDir, fileName);
+        if (!fs.existsSync(installerPath)) {
+          continue;
+        }
+
+        const pendingVersion = this.extractVersionFromFileName(fileName);
+        if (pendingVersion && this.compareVersions(pendingVersion, currentVersion) <= 0) {
+          this.terminateWindowsInstallerProcess(path.basename(installerPath));
+          this.clearPendingWindowsUpdate('stale', pendingDir);
+        }
+      } catch (error) {
+        console.warn('⚠️ Failed to inspect pending update for cleanup:', error);
+      }
     }
   }
 
@@ -607,14 +733,16 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    const currentVersion = app.getVersion();
+    this.cleanupStalePendingWindowsUpdates(currentVersion);
+
     const pending = this.getPendingWindowsUpdate();
     if (!pending) {
       return;
     }
 
-    const currentVersion = app.getVersion();
     if (pending.version && this.compareVersions(pending.version, currentVersion) <= 0) {
-      this.clearPendingWindowsUpdate('stale');
+      this.clearPendingWindowsUpdate('stale', pending.pendingDir);
       return;
     }
 
