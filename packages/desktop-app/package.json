@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -249,7 +249,6 @@
     "appId": "ai.aglit.desktop",
     "productName": "Aglit AI",
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
-    "updaterCacheDirName": "@aglit-ai-updater",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
     "compression": "normal",
@@ -355,7 +354,8 @@
         {
           "provider": "github",
           "owner": "Aglit-AI",
-          "repo": "desktop-app-release-mac"
+          "repo": "desktop-app-release-mac",
+          "updaterCacheDirName": "@aglit-ai-updater"
         }
       ],
       "target": [
@@ -426,7 +426,8 @@
         {
           "provider": "github",
           "owner": "Aglit-AI",
-          "repo": "desktop-app-release-win"
+          "repo": "desktop-app-release-win",
+          "updaterCacheDirName": "@aglit-ai-updater"
         }
       ],
       "target": [
@@ -452,7 +453,8 @@
         {
           "provider": "github",
           "owner": "Aglit-AI",
-          "repo": "desktop-app-release-linux"
+          "repo": "desktop-app-release-linux",
+          "updaterCacheDirName": "@aglit-ai-updater"
         }
       ],
       "target": "AppImage",
