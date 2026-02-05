@@ -16,6 +16,7 @@ import {
   FlatList,
   Image,
   InteractionManager,
+  Keyboard,
   Modal,
   NativeModules,
   PermissionsAndroid,
@@ -8150,6 +8151,7 @@ true;
               style={styles.twoFactorScrollView}
               contentContainerStyle={styles.twoFactorContent}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
               {isConnectionLost ? (
                 <>
@@ -8305,7 +8307,10 @@ true;
                             twoFactorCode.length !== 6) &&
                             styles.twoFactorButtonDisabled,
                         ]}
-                        onPress={verifyTwoFactorCode}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          void verifyTwoFactorCode();
+                        }}
                         disabled={
                           isTwoFactorVerifying ||
                           isTwoFactorLoading ||
