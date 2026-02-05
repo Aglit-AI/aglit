@@ -2146,6 +2146,8 @@ export class AutoUpdaterService extends EventEmitter {
 
     console.log('🚀 Installing update and restarting...');
 
+    const isWindows = process.platform === 'win32';
+
     // Force file system sync on macOS before installing
     // This helps prevent the race condition where ShipIt tries to verify
     // the extracted app before file system operations are complete
@@ -2176,23 +2178,39 @@ export class AutoUpdaterService extends EventEmitter {
         );
         for (const browserWindow of browserWindows) {
           browserWindow.removeAllListeners('close');
-          browserWindow.close();
+          if (isWindows) {
+            browserWindow.destroy();
+          } else {
+            browserWindow.close();
+          }
         }
 
         // Small delay to ensure windows are closed before calling quitAndInstall
         setTimeout(() => {
+          if (isWindows) {
+            this.forceTerminateWindowsAppProcesses();
+          }
+
           console.log('📦 Calling autoUpdater.quitAndInstall...');
           // isSilent=false shows installer UI, isForceRunAfter=true restarts app after install
           autoUpdater.quitAndInstall(false, true);
 
-          // On macOS, quitAndInstall may not actually quit the app.
-          // Squirrel.Mac's ShipIt helper will fail if the app is still running.
-          // We MUST force exit the app so ShipIt can replace the bundle.
-          // Using app.exit() instead of app.quit() to force immediate termination.
-          setTimeout(() => {
-            console.log('🔄 Force exiting app to let Squirrel complete installation...');
-            app.exit(0);
-          }, 500);
+          if (process.platform === 'darwin') {
+            // On macOS, quitAndInstall may not actually quit the app.
+            // Squirrel.Mac's ShipIt helper will fail if the app is still running.
+            // We MUST force exit the app so ShipIt can replace the bundle.
+            // Using app.exit() instead of app.quit() to force immediate termination.
+            setTimeout(() => {
+              console.log('🔄 Force exiting app to let Squirrel complete installation...');
+              app.exit(0);
+            }, 500);
+          } else if (isWindows) {
+            // On Windows, NSIS will refuse to proceed if the app is still running.
+            setTimeout(() => {
+              console.log('🔄 Force exiting app to let NSIS complete installation...');
+              app.exit(0);
+            }, 1500);
+          }
         }, 500);
       } catch (error) {
         console.error('❌ Error during quitAndInstall preparation:', error);
@@ -2205,6 +2223,28 @@ export class AutoUpdaterService extends EventEmitter {
     // On macOS, Squirrel.Mac needs time to extract and install the update.
     // A forced quit would interrupt this process and leave the app un-updated.
     // If quitAndInstall truly fails, the user can manually quit and reopen.
+  }
+
+  private forceTerminateWindowsAppProcesses(): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    try {
+      const child = spawn(
+        'powershell.exe',
+        [
+          '-Command',
+          [
+            "Get-Process | Where-Object { $_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*') } | Stop-Process -Force",
+          ].join(' '),
+        ],
+        { detached: true, stdio: 'ignore' }
+      );
+      child.unref();
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to trigger Windows app termination:', error);
+    }
   }
 
   /**
