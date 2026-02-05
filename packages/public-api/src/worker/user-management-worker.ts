@@ -687,17 +687,6 @@ const findDeviceById = (record: UserTunnelRecord, deviceId: string): DeviceRegis
   return null;
 };
 
-const getRequestedDevice = (
-  c: WorkerContext,
-  record: UserTunnelRecord
-): DeviceRegistration | null => {
-  const requestedDeviceId = c.req.query('deviceId')?.trim();
-  if (!requestedDeviceId) {
-    return null;
-  }
-  return findDeviceById(record, requestedDeviceId);
-};
-
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
   if (!cookieHeader) {
     return null;
