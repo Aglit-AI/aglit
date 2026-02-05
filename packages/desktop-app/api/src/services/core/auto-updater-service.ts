@@ -2144,6 +2144,15 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    if (process.platform === 'win32') {
+      const pending = this.getPendingWindowsUpdate();
+      if (pending?.installerPath) {
+        console.log('🪟 [AutoUpdater] Launching Windows installer via helper...');
+        this.launchWindowsInstallerWithPreKill(pending.installerPath, { silent: false });
+        return;
+      }
+    }
+
     console.log('🚀 Installing update and restarting...');
 
     const isWindows = process.platform === 'win32';
@@ -2245,6 +2254,39 @@ export class AutoUpdaterService extends EventEmitter {
     } catch (error) {
       console.warn('⚠️ [AutoUpdater] Failed to trigger Windows app termination:', error);
     }
+  }
+
+  private launchWindowsInstallerWithPreKill(
+    installerPath: string,
+    { silent }: { silent: boolean }
+  ): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const args = silent ? ['/S'] : [];
+    const quotedInstaller = `"${installerPath.replace(/"/g, '""')}"`;
+    const psCommand = [
+      "Start-Sleep -Milliseconds 500;",
+      "Get-Process | Where-Object { $_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*') } | Stop-Process -Force -ErrorAction SilentlyContinue;",
+      `Start-Process -FilePath ${quotedInstaller}${args.length > 0 ? ` -ArgumentList '${args.join(' ')}'` : ''} -ErrorAction SilentlyContinue;`,
+    ].join(' ');
+
+    try {
+      const child = spawn(
+        'powershell.exe',
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', psCommand],
+        { detached: true, stdio: 'ignore', windowsHide: true }
+      );
+      child.unref();
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to launch installer helper:', error);
+    }
+
+    setTimeout(() => {
+      console.log('🔄 Exiting app for Windows installer...');
+      app.exit(0);
+    }, 250);
   }
 
   /**
