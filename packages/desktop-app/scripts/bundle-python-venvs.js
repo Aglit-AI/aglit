@@ -29,6 +29,9 @@ const VENV_BASE = path.join(ROOT, 'python-venvs');
 const BUNDLE_ROOT = path.join(ROOT, 'resources', 'python-venvs');
 const CACHE_VERSION = '4'; // Bump this to invalidate all caches (v4: fix BSD find -perm syntax)
 const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
+const REQUIRED_VENVS = new Set(['whisper']);
+const ALLOW_STALE_VENV_ARCHIVES = process.env.AGLIT_ALLOW_STALE_VENV_ARCHIVES === '1';
+const SKIP_VENV_IMPORT_CHECK = process.env.AGLIT_SKIP_VENV_IMPORT_CHECK === '1';
 
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
@@ -103,6 +106,40 @@ function validateVenvLayout(venvPath, platform) {
 function recordVenvLayoutError(venvName, reason) {
   venvLayoutErrors.push(`${venvName}: ${reason}`);
   log(`❌ ${venvName}: ${reason}`);
+}
+
+function verifyWhisperImports(venvPath, platform) {
+  if (SKIP_VENV_IMPORT_CHECK) {
+    return { ok: true };
+  }
+  if (platform !== 'darwin') {
+    return { ok: true };
+  }
+
+  const pythonCandidates = getVenvPythonCandidates(venvPath, platform);
+  const pythonBin = pythonCandidates.find(candidate => fs.existsSync(candidate));
+  if (!pythonBin) {
+    return { ok: false, reason: `whisper venv missing python binary (${pythonCandidates.join(', ')})` };
+  }
+
+  const result = spawnSync(
+    pythonBin,
+    [
+      '-c',
+      "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('mlx_whisper') else 1)",
+    ],
+    { encoding: 'utf8', timeout: 10000 }
+  );
+
+  if (result.status !== 0) {
+    const stderr = (result.stderr || '').trim();
+    return {
+      ok: false,
+      reason: stderr || 'mlx_whisper not importable in whisper venv',
+    };
+  }
+
+  return { ok: true };
 }
 
 function getBundleDest(platform) {
@@ -543,13 +580,36 @@ async function compressVenvAsync(venvName, platform) {
   const bundleDest = getBundleDest(platform);
   const venvPath = path.join(getVenvSource(platform), venvName);
   if (!fs.existsSync(venvPath)) {
-    log(`⚠️  Skipping ${venvName} - not found at ${venvPath}`);
-    return null;
+    const archiveName = `${venvName}.tar.gz`;
+    const archivePath = path.join(bundleDest, archiveName);
+    if (fs.existsSync(archivePath) && (!REQUIRED_VENVS.has(venvName) || ALLOW_STALE_VENV_ARCHIVES)) {
+      const stats = fs.statSync(archivePath);
+      if (stats.size >= MIN_ARCHIVE_BYTES) {
+        log(
+          `⚠️  ${venvName} source missing (${venvPath}); using existing archive ${archiveName}`
+        );
+        return { name: venvName, path: archivePath, size: stats.size };
+      }
+    }
+    if (process.env.AGLIT_ALLOW_MISSING_VENVS === '1') {
+      log(`⚠️  Skipping ${venvName} - not found at ${venvPath}`);
+      return null;
+    }
+    throw new Error(`Missing required venv "${venvName}" at ${venvPath}`);
   }
   const layoutCheck = validateVenvLayout(venvPath, platform);
   if (!layoutCheck.ok) {
     recordVenvLayoutError(venvName, layoutCheck.reason);
     return null;
+  }
+  if (venvName === 'whisper') {
+    const whisperCheck = verifyWhisperImports(venvPath, platform);
+    if (!whisperCheck.ok) {
+      throw new Error(
+        `Whisper venv failed dependency check: ${whisperCheck.reason}. ` +
+          'Run scripts/setup-python-venvs.sh whisper to rebuild.'
+      );
+    }
   }
 
   const archiveName = `${venvName}.tar.gz`;

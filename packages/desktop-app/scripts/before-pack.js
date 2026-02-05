@@ -8,34 +8,55 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { validateDistAssets } = require('./validate-dist-assets');
 const { validateMainFile } = require('./validate-electron-main-bundle');
 
+const timerStarts = new Map();
+const ts = () => new Date().toISOString();
+const log = msg => console.log(`[${ts()}] ${msg}`);
+const warn = msg => console.warn(`[${ts()}] ${msg}`);
+const err = msg => console.error(`[${ts()}] ${msg}`);
+const startTimer = label => {
+  timerStarts.set(label, Date.now());
+  log(`⏱️ START ${label}`);
+};
+const endTimer = label => {
+  const start = timerStarts.get(label);
+  const duration = start ? `${((Date.now() - start) / 1000).toFixed(1)}s` : 'unknown';
+  log(`✅ END ${label} (${duration})`);
+};
+
 module.exports = async function beforePack(context) {
-  console.log('🔧 Running beforePack hook...');
+  startTimer('beforePack');
+  log('🔧 Running beforePack hook...');
 
   // CRITICAL: Validate dist assets match index.html before packaging
   // This prevents shipping builds with mismatched/stale assets
   const distPath = path.join(__dirname, '..', 'dist');
-  console.log('🔍 Validating dist assets before packaging...');
+  startTimer('validate dist assets');
+  log('🔍 Validating dist assets before packaging...');
   try {
     validateDistAssets(distPath);
+    endTimer('validate dist assets');
   } catch (error) {
-    console.error('\n❌ PACKAGING ABORTED: Asset validation failed');
-    console.error(error.message);
-    console.error('\nTo fix this, run:');
-    console.error('  pnpm run clean:dist && pnpm run build:ui\n');
+    err('\n❌ PACKAGING ABORTED: Asset validation failed');
+    err(error.message);
+    err('\nTo fix this, run:');
+    err('  pnpm run clean:dist && pnpm run build:ui\n');
     process.exit(1);
   }
 
   if (process.platform === 'darwin' && process.env.AGLIT_DISABLE_SPARKLE !== '1') {
     try {
-      console.log('✨ Ensuring Sparkle tools are available...');
+      startTimer('ensure sparkle tools');
+      log('✨ Ensuring Sparkle tools are available...');
       const { ensureSparkleTools } = require('./ensure-sparkle-cli');
       ensureSparkleTools();
+      endTimer('ensure sparkle tools');
     } catch (error) {
-      console.error('\n❌ PACKAGING ABORTED: Sparkle tools setup failed');
-      console.error(error.message || error);
+      err('\n❌ PACKAGING ABORTED: Sparkle tools setup failed');
+      err(error.message || error);
       process.exit(1);
     }
   }
@@ -50,13 +71,15 @@ module.exports = async function beforePack(context) {
     'main.js'
   );
   try {
+    startTimer('validate main bundle');
     validateMainFile(mainPath);
-    console.log('✅ Electron main bundle passed syntax validation');
+    log('✅ Electron main bundle passed syntax validation');
+    endTimer('validate main bundle');
   } catch (error) {
-    console.error('\n❌ PACKAGING ABORTED: Electron main bundle is invalid');
-    console.error(error.message);
-    console.error('\nTo fix this, run:');
-    console.error('  pnpm run build:electron\n');
+    err('\n❌ PACKAGING ABORTED: Electron main bundle is invalid');
+    err(error.message);
+    err('\nTo fix this, run:');
+    err('  pnpm run build:electron\n');
     process.exit(1);
   }
 
@@ -74,14 +97,15 @@ module.exports = async function beforePack(context) {
 
     const targetLicense = path.join(targetDir, 'LICENSE');
     if (!fs.existsSync(targetLicense)) {
-      console.log('📄 Copying node-pty LICENSE to fix monorepo issue...');
+      log('📄 Copying node-pty LICENSE to fix monorepo issue...');
       fs.copyFileSync(nodePtyLicense, targetLicense);
-      console.log('✅ LICENSE file copied');
+      log('✅ LICENSE file copied');
     }
   }
 
   // Copy @aglit-ai packages to node_modules for MCP server
-  console.log('📦 Copying @aglit-ai packages to node_modules...');
+  startTimer('copy @aglit-ai packages');
+  log('📦 Copying @aglit-ai packages to node_modules...');
   const aglitAiDir = path.join(packageNodeModules, '@aglit-ai');
   if (!fs.existsSync(aglitAiDir)) {
     fs.mkdirSync(aglitAiDir, { recursive: true });
@@ -93,20 +117,22 @@ module.exports = async function beforePack(context) {
     const targetPkg = path.join(aglitAiDir, pkg);
 
     if (fs.existsSync(sourcePkg)) {
-      console.log(`  Copying @aglit-ai/${pkg}...`);
+      log(`  Copying @aglit-ai/${pkg}...`);
 
       // Copy the entire package directory
       copyRecursive(sourcePkg, targetPkg);
 
-      console.log(`  ✅ Copied @aglit-ai/${pkg}`);
+      log(`  ✅ Copied @aglit-ai/${pkg}`);
     } else {
-      console.warn(`  ⚠️  @aglit-ai/${pkg} not found at ${sourcePkg}`);
+      warn(`  ⚠️  @aglit-ai/${pkg} not found at ${sourcePkg}`);
     }
   }
+  endTimer('copy @aglit-ai packages');
 
   // Copy @img packages (sharp native bindings) from root node_modules
   // pnpm hoists these to root, but electron-builder only packages local node_modules
-  console.log('📦 Copying @img packages (sharp native bindings)...');
+  startTimer('copy @img packages');
+  log('📦 Copying @img packages (sharp native bindings)...');
   const imgDir = path.join(packageNodeModules, '@img');
   if (!fs.existsSync(imgDir)) {
     fs.mkdirSync(imgDir, { recursive: true });
@@ -123,20 +149,21 @@ module.exports = async function beforePack(context) {
       if (fs.existsSync(targetPkg)) {
         const stats = fs.lstatSync(targetPkg);
         if (!stats.isSymbolicLink()) {
-          console.log(`  ✅ @img/${pkg} already exists`);
+          log(`  ✅ @img/${pkg} already exists`);
           continue;
         }
         // Remove symlink, we need real files for packaging
         fs.unlinkSync(targetPkg);
       }
 
-      console.log(`  Copying @img/${pkg}...`);
+      log(`  Copying @img/${pkg}...`);
       copyRecursive(sourcePkg, targetPkg);
-      console.log(`  ✅ Copied @img/${pkg}`);
+      log(`  ✅ Copied @img/${pkg}`);
     }
   } else {
-    console.warn('  ⚠️  @img packages not found in root node_modules');
+    warn('  ⚠️  @img packages not found in root node_modules');
   }
+  endTimer('copy @img packages');
 
   if (process.platform === 'win32') {
     syncTransformersSharpDlls({ packageNodeModules, projectRoot });
@@ -144,7 +171,8 @@ module.exports = async function beforePack(context) {
 
   // Copy cloudflared package from root node_modules
   // pnpm hoists this to root, but electron-builder expects it in local node_modules
-  console.log('📦 Copying cloudflared package...');
+  startTimer('copy cloudflared');
+  log('📦 Copying cloudflared package...');
   const cloudflaredSource = path.join(projectRoot, 'node_modules', 'cloudflared');
   const cloudflaredTarget = path.join(packageNodeModules, 'cloudflared');
 
@@ -153,23 +181,25 @@ module.exports = async function beforePack(context) {
     if (fs.existsSync(cloudflaredTarget)) {
       const stats = fs.lstatSync(cloudflaredTarget);
       if (!stats.isSymbolicLink()) {
-        console.log('  ✅ cloudflared already exists');
+        log('  ✅ cloudflared already exists');
       } else {
         // Remove symlink, we need real files for packaging
         fs.unlinkSync(cloudflaredTarget);
         copyRecursive(cloudflaredSource, cloudflaredTarget);
-        console.log('  ✅ Copied cloudflared');
+        log('  ✅ Copied cloudflared');
       }
     } else {
       copyRecursive(cloudflaredSource, cloudflaredTarget);
-      console.log('  ✅ Copied cloudflared');
+      log('  ✅ Copied cloudflared');
     }
   } else {
-    console.warn('  ⚠️  cloudflared not found in root node_modules');
+    warn('  ⚠️  cloudflared not found in root node_modules');
   }
+  endTimer('copy cloudflared');
 
   // Bundle Python virtual environments for the target platform
-  console.log('📦 Bundling Python virtual environments...');
+  startTimer('bundle python venvs');
+  log('📦 Bundling Python virtual environments...');
   const platform = context.electronPlatformName; // darwin, win32, linux
   try {
     const { spawnSync } = require('child_process');
@@ -179,14 +209,27 @@ module.exports = async function beforePack(context) {
       cwd: path.join(__dirname, '..'),
     });
     if (result.status !== 0) {
-      console.warn('⚠️  Python venv bundling failed, continuing without bundled venvs');
+      warn('⚠️  Python venv bundling failed, continuing without bundled venvs');
     }
   } catch (error) {
-    console.warn('⚠️  Python venv bundling error:', error.message);
+    warn(`⚠️  Python venv bundling error: ${error.message}`);
+  }
+  endTimer('bundle python venvs');
+
+  // Validate bundled venvs to avoid shipping broken Whisper/STT bundles
+  startTimer('validate python venv bundles');
+  try {
+    validateBundledVenvs({ platform });
+    endTimer('validate python venv bundles');
+  } catch (error) {
+    err('\n❌ PACKAGING ABORTED: Python venv validation failed');
+    err(error.message || error);
+    process.exit(1);
   }
 
   // Explicitly copy python-standalone to resources (electron-builder struggles with symlinks)
-  console.log('📦 Copying Python standalone runtime...');
+  startTimer('copy python standalone');
+  log('📦 Copying Python standalone runtime...');
   const pythonStandaloneSrc = path.join(__dirname, '..', 'resources', 'python-standalone');
   const pythonStandaloneDest = path.join(
     __dirname,
@@ -197,13 +240,15 @@ module.exports = async function beforePack(context) {
   if (fs.existsSync(pythonStandaloneSrc)) {
     // Copy with symlink preservation
     copyRecursiveWithSymlinks(pythonStandaloneSrc, pythonStandaloneDest);
-    console.log('  ✅ Copied python-standalone for packaging');
+    log('  ✅ Copied python-standalone for packaging');
   } else {
-    console.warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
+    warn('  ⚠️  python-standalone not found, venvs may not work in packaged app');
   }
+  endTimer('copy python standalone');
 
   // Bundle Kokoro MLX models if available
-  console.log('📦 Bundling Kokoro MLX models...');
+  startTimer('bundle kokoro models');
+  log('📦 Bundling Kokoro MLX models...');
   try {
     const { spawnSync } = require('child_process');
     const bundleScript = path.join(__dirname, 'bundle-kokoro-mlx-models.js');
@@ -212,13 +257,15 @@ module.exports = async function beforePack(context) {
       cwd: path.join(__dirname, '..'),
     });
     if (result.status !== 0) {
-      console.warn('⚠️  Kokoro MLX model bundling failed, continuing without bundled models');
+      warn('⚠️  Kokoro MLX model bundling failed, continuing without bundled models');
     }
   } catch (error) {
-    console.warn('⚠️  Kokoro MLX model bundling error:', error.message);
+    warn(`⚠️  Kokoro MLX model bundling error: ${error.message}`);
   }
 
-  console.log('✅ beforePack completed');
+  endTimer('bundle kokoro models');
+  log('✅ beforePack completed');
+  endTimer('beforePack');
 };
 
 function syncTransformersSharpDlls({ packageNodeModules, projectRoot }) {
@@ -257,10 +304,68 @@ function syncTransformersSharpDlls({ packageNodeModules, projectRoot }) {
     }
 
     if (copied > 0) {
-      console.log(`  ✅ Copied ${copied} libvips DLLs for transformers sharp`);
+      log(`  ✅ Copied ${copied} libvips DLLs for transformers sharp`);
     }
 
     return;
+  }
+}
+
+function validateBundledVenvs({ platform }) {
+  const venvRoot = path.join(__dirname, '..', 'resources', 'python-venvs', platform);
+  const manifestPath = path.join(venvRoot, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`Bundled venv manifest missing at ${manifestPath}`);
+  }
+
+  let manifest;
+  try {
+    manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch (error) {
+    throw new Error(`Bundled venv manifest invalid: ${error.message}`);
+  }
+
+  const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
+  const bundleMap = new Map(bundles.map(bundle => [bundle.name, bundle]));
+  const requiredVenvs = ['whisper'];
+
+  for (const name of requiredVenvs) {
+    const entry = bundleMap.get(name);
+    if (!entry || !entry.archive) {
+      throw new Error(`Required venv "${name}" missing from manifest`);
+    }
+    const archivePath = path.join(venvRoot, entry.archive);
+    if (!fs.existsSync(archivePath)) {
+      throw new Error(`Required venv archive missing: ${archivePath}`);
+    }
+    if (platform === 'darwin' && name === 'whisper') {
+      validateWhisperArchive(archivePath);
+    }
+  }
+}
+
+function validateWhisperArchive(archivePath) {
+  const result = spawnSync('tar', ['-tzf', archivePath], { encoding: 'utf8' });
+  if (result.status !== 0) {
+    const stderr = (result.stderr || '').trim();
+    throw new Error(
+      `Unable to inspect whisper archive (${archivePath}): ${stderr || 'tar failed'}`
+    );
+  }
+
+  const entries = (result.stdout || '').split('\n');
+  const hasPython = entries.some(entry => entry.startsWith('whisper/bin/python'));
+  const hasMlx = entries.some(entry =>
+    entry.includes('/site-packages/mlx_whisper')
+  );
+
+  if (!hasPython) {
+    throw new Error(`Whisper archive missing python binary: ${archivePath}`);
+  }
+  if (!hasMlx) {
+    throw new Error(
+      `Whisper archive missing mlx_whisper package. Rebuild the whisper venv before packaging.`
+    );
   }
 }
 
