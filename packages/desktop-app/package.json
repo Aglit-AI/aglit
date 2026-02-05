@@ -249,6 +249,7 @@
     "appId": "ai.aglit.desktop",
     "productName": "Aglit AI",
     "artifactName": "Aglit.AI-${version}-${os}-${arch}.${ext}",
+    "updaterCacheDirName": "@aglit-ai-updater",
     "icon": "../../assets/icons/icon.png",
     "electronVersion": "30.0.9",
     "compression": "normal",

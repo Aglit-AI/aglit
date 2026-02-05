@@ -223,7 +223,7 @@ export class AutoUpdaterService extends EventEmitter {
     return null;
   }
 
-  private getWindowsInstallerCachePath(): string | null {
+  private getWindowsInstallerCacheDir(): string | null {
     if (process.platform !== 'win32') {
       return null;
     }
@@ -234,11 +234,51 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
-    return path.join(localAppData, cacheDirName, 'installer.exe');
+    return path.join(localAppData, cacheDirName);
+  }
+
+  private getWindowsInstallerCachePath(): string | null {
+    const cacheDir = this.getWindowsInstallerCacheDir();
+    if (!cacheDir) {
+      return null;
+    }
+    return path.join(cacheDir, 'installer.exe');
+  }
+
+  private getWindowsInstallerVersionPath(): string | null {
+    const cacheDir = this.getWindowsInstallerCacheDir();
+    if (!cacheDir) {
+      return null;
+    }
+    return path.join(cacheDir, 'installer-version.json');
+  }
+
+  private readCachedInstallerVersion(): string | null {
+    const versionPath = this.getWindowsInstallerVersionPath();
+    if (!versionPath || !fs.existsSync(versionPath)) {
+      return null;
+    }
+    try {
+      const raw = fs.readFileSync(versionPath, 'utf8');
+      const parsed = JSON.parse(raw) as { version?: string };
+      return typeof parsed?.version === 'string' ? parsed.version : null;
+    } catch (error) {
+      console.warn('⚠️ [AutoUpdater] Failed to read cached installer version:', error);
+      return null;
+    }
   }
 
   private configureWindowsDifferentialDownload(): void {
     if (process.platform !== 'win32') {
+      return;
+    }
+
+    const cacheDirName = this.resolveUpdaterCacheDirName();
+    if (!cacheDirName) {
+      (autoUpdater as { disableDifferentialDownload?: boolean }).disableDifferentialDownload = true;
+      console.warn(
+        '⚠️ [AutoUpdater] updaterCacheDirName missing; disabling differential download.'
+      );
       return;
     }
 
@@ -248,16 +288,33 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     const hasInstaller = fs.existsSync(installerPath);
+    const cachedVersion = this.readCachedInstallerVersion();
+    const currentVersion = app.getVersion();
+    const versionMatches = cachedVersion ? cachedVersion === currentVersion : false;
+
+    const disableDifferential = !hasInstaller || !versionMatches;
     (autoUpdater as { disableDifferentialDownload?: boolean }).disableDifferentialDownload =
-      !hasInstaller;
-    if (!hasInstaller) {
+      disableDifferential;
+    if (disableDifferential) {
+      if (!hasInstaller) {
+        console.warn(
+          `⚠️ [AutoUpdater] Missing cached installer; disabling differential download (${installerPath}).`
+        );
+      } else if (!versionMatches) {
+        console.warn(
+          `⚠️ [AutoUpdater] Cached installer version mismatch (cached=${cachedVersion ?? 'unknown'}, current=${currentVersion}); disabling differential download.`
+        );
+      }
+    }
+    if (hasInstaller && !versionMatches) {
       console.warn(
-        `⚠️ [AutoUpdater] Missing cached installer; disabling differential download (${installerPath}).`
+        `🧹 [AutoUpdater] Clearing stale installer cache at ${installerPath} to avoid checksum mismatch.`
       );
+      this.clearWindowsInstallerCache('stale cached installer');
     }
   }
 
-  private seedWindowsInstallerCache(downloadedFile?: string): void {
+  private seedWindowsInstallerCache(downloadedFile?: string, version?: string): void {
     if (process.platform !== 'win32' || !downloadedFile) {
       return;
     }
@@ -272,9 +329,12 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
-    const cacheDir = path.join(localAppData, cacheDirName);
+    const cacheDir = this.getWindowsInstallerCacheDir();
+    if (!cacheDir) {
+      return;
+    }
     const installerPath = path.join(cacheDir, 'installer.exe');
+    const versionPath = path.join(cacheDir, 'installer-version.json');
 
     try {
       if (fs.existsSync(installerPath)) {
@@ -283,7 +343,12 @@ export class AutoUpdaterService extends EventEmitter {
 
       fs.mkdirSync(cacheDir, { recursive: true });
       fs.copyFileSync(sourcePath, installerPath);
-      console.log(`✅ Seeded updater cache installer at ${installerPath}`);
+      if (version) {
+        fs.writeFileSync(versionPath, JSON.stringify({ version }), 'utf8');
+      }
+      console.log(
+        `✅ Seeded updater cache installer at ${installerPath}${version ? ` (v${version})` : ''}`
+      );
     } catch (error) {
       console.warn('⚠️ Failed to seed updater cache installer:', error);
     }
@@ -701,7 +766,10 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('update-downloaded', info => {
       console.log('✅ Update downloaded, ready to install:', info.version);
       console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
-      this.seedWindowsInstallerCache((info as { downloadedFile?: string }).downloadedFile);
+      this.seedWindowsInstallerCache(
+        (info as { downloadedFile?: string }).downloadedFile,
+        info.version ?? undefined
+      );
       this.isDownloadingUpdate = false;
       this.updateDownloaded = true;
       this.availableVersion = info.version ?? this.availableVersion;
