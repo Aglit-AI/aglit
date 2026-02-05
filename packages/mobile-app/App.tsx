@@ -3450,15 +3450,6 @@ export default function App(): React.JSX.Element {
     [resetRemoteAccessCredentials]
   );
 
-  const appendRemoteDeviceId = useCallback((url: string): string => {
-    const deviceId = activeRemoteDeviceIdRef.current;
-    if (!deviceId) {
-      return url;
-    }
-    const separator = url.includes('?') ? '&' : '?';
-    return `${url}${separator}deviceId=${encodeURIComponent(deviceId)}`;
-  }, []);
-
   const appendRemoteAccessDeviceId = useCallback(
     (url: string, overrideDeviceId?: string | null): string => {
       const deviceId = overrideDeviceId ?? activeRemoteDeviceIdRef.current;
@@ -6013,9 +6004,7 @@ true;
 
       try {
         const response = await fetchWithRetry(
-          appendRemoteDeviceId(
-            `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`
-          ),
+          `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
           () => ({
             method: 'GET',
             headers: {
@@ -6051,7 +6040,7 @@ true;
         setIsSearching(false);
       }
     },
-    [buildAuthHeaders, appendRemoteDeviceId, hasSession, refreshAccessTokenSafely]
+    [buildAuthHeaders, hasSession, refreshAccessTokenSafely]
   );
 
   const handleSearchChange = useCallback(
