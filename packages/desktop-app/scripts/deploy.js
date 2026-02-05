@@ -503,7 +503,9 @@ async function runChecks() {
       'ESLint (API)',
       'pnpm exec eslint api/src --ext .ts --quiet --no-config-lookup --config api/eslint.config.mjs'
     ),
-    runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit'),
+    runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit', {
+      cwd: path.join(__dirname, '..'),
+    }),
     runCheckAsync('TypeScript (electron/API)', 'pnpm exec tsc -p tsconfig.electron.json --noEmit'),
   ];
 
