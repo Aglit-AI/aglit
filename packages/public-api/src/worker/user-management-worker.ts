@@ -4648,16 +4648,6 @@ app.get('/me/chats/search', requireAuth, async c => {
       );
     }
 
-    const primaryDevice = selectPrimaryDevice(enabledDevices);
-    const effectiveTunnelRecord =
-      primaryDevice && primaryDevice.tunnelUrl
-        ? {
-            ...tunnelRecord,
-            tunnelUrl: primaryDevice.tunnelUrl,
-            enabled: primaryDevice.enabled,
-          }
-        : tunnelRecord;
-
     // Forward query parameters (q, limit)
     const queryParams = c.req.query();
     const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
@@ -4676,17 +4666,19 @@ app.get('/me/chats/search', requireAuth, async c => {
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetriesRaw(
+    const proxyResult = await proxyDesktopWithDeviceFallback(
       c,
       userId,
-      effectiveTunnelRecord,
+      tunnelRecord,
+      enabledDevices,
       tunnelUrl => ({
         url: buildTunnelPath(tunnelUrl, relativePath),
         init: {
           method: 'GET',
           headers: baseHeaders,
         },
-      })
+      }),
+      'chat-search'
     );
 
     if (!proxyResult.ok) {
@@ -4820,16 +4812,6 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       );
     }
 
-    const primaryDevice = selectPrimaryDevice(enabledDevices);
-    const effectiveTunnelRecord =
-      primaryDevice && primaryDevice.tunnelUrl
-        ? {
-            ...tunnelRecord,
-            tunnelUrl: primaryDevice.tunnelUrl,
-            enabled: primaryDevice.enabled,
-          }
-        : tunnelRecord;
-
     // Forward query parameters
     const queryParams = c.req.query();
     const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
@@ -4848,17 +4830,19 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetriesRaw(
+    const proxyResult = await proxyDesktopWithDeviceFallback(
       c,
       userId,
-      effectiveTunnelRecord,
+      tunnelRecord,
+      enabledDevices,
       tunnelUrl => ({
         url: buildTunnelPath(tunnelUrl, relativePath),
         init: {
           method: 'GET',
           headers: baseHeaders,
         },
-      })
+      }),
+      'chat-details'
     );
 
     if (!proxyResult.ok) {
