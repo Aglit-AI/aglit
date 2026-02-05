@@ -7,24 +7,39 @@
 
 const path = require('path');
 
+const timerStarts = new Map();
+const ts = () => new Date().toISOString();
+const log = msg => console.log(`[${ts()}] ${msg}`);
+const warn = msg => console.warn(`[${ts()}] ${msg}`);
+const err = msg => console.error(`[${ts()}] ${msg}`);
+const startTimer = label => {
+  timerStarts.set(label, Date.now());
+  log(`⏱️ START ${label}`);
+};
+const endTimer = label => {
+  const start = timerStarts.get(label);
+  const duration = start ? `${((Date.now() - start) / 1000).toFixed(1)}s` : 'unknown';
+  log(`✅ END ${label} (${duration})`);
+};
+
 exports.default = async function notarizing(context) {
   const { electronPlatformName, appOutDir } = context;
 
   // Only notarize macOS builds
   if (electronPlatformName !== 'darwin') {
-    console.log('⏭️  Skipping notarization (not macOS)');
+    log('⏭️  Skipping notarization (not macOS)');
     return;
   }
 
   // Skip if explicitly disabled
   if (process.env.APPLE_SKIP_NOTARIZE === '1') {
-    console.log('⏭️  Skipping notarization (APPLE_SKIP_NOTARIZE=1)');
+    log('⏭️  Skipping notarization (APPLE_SKIP_NOTARIZE=1)');
     return;
   }
 
   // Skip if code signing is disabled (local testing)
   if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
-    console.log('⏭️  Skipping notarization (CSC_IDENTITY_AUTO_DISCOVERY=false)');
+    log('⏭️  Skipping notarization (CSC_IDENTITY_AUTO_DISCOVERY=false)');
     return;
   }
 
@@ -34,36 +49,39 @@ exports.default = async function notarizing(context) {
   const teamId = process.env.APPLE_TEAM_ID;
 
   if (!appleId || !appleIdPassword || !teamId) {
-    console.log('⏭️  Skipping notarization (missing credentials)');
-    console.log('   Set APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID to enable');
+    log('⏭️  Skipping notarization (missing credentials)');
+    log('   Set APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID to enable');
     return;
   }
 
   const importResult = await import('@electron/notarize');
   const notarize = importResult.notarize ?? importResult.default?.notarize ?? importResult.default;
   if (typeof notarize !== 'function') {
-    console.log('⏭️  Skipping notarization (notarize helper unavailable)');
+    log('⏭️  Skipping notarization (notarize helper unavailable)');
     return;
   }
 
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(appOutDir, `${appName}.app`);
 
-  console.log('\n🔐 Starting notarization...');
-  console.log(`   App: ${appPath}`);
-  console.log(`   Apple ID: ${appleId}`);
-  console.log(`   Team ID: ${teamId}`);
-  console.log(`   Tool: notarytool\n`);
+  startTimer('notarization');
+  log('🔐 Starting notarization...');
+  log(`   App: ${appPath}`);
+  log(`   Apple ID: ${appleId}`);
+  log(`   Team ID: ${teamId}`);
+  log('   Tool: notarytool');
 
   // Clean up any stray .cstemp files left by codesign
-  console.log('🧹 Cleaning up temporary codesign files...');
+  startTimer('notarization cleanup');
+  log('🧹 Cleaning up temporary codesign files...');
   try {
     const { execSync } = require('child_process');
     execSync(`find "${appPath}" -name "*.cstemp" -delete`, { stdio: 'pipe' });
-    console.log('✅ Cleanup completed\n');
+    log('✅ Cleanup completed');
   } catch (error) {
-    console.log('⚠️  Cleanup skipped (no temp files found)\n');
+    warn('⚠️  Cleanup skipped (no temp files found)');
   }
+  endTimer('notarization cleanup');
 
   const maxRetries = Number(process.env.AGLIT_NOTARIZE_RETRIES || '3');
   const retryDelayMs = Number(process.env.AGLIT_NOTARIZE_RETRY_DELAY_MS || '30000');
@@ -80,6 +98,7 @@ exports.default = async function notarizing(context) {
 
   for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
     try {
+      startTimer(`notarization attempt ${attempt}`);
       await notarize({
         appPath,
         appleId,
@@ -88,27 +107,29 @@ exports.default = async function notarizing(context) {
         tool: 'notarytool',
       });
 
-      console.log('✅ Notarization submitted and completed successfully!\n');
+      endTimer(`notarization attempt ${attempt}`);
+      log('✅ Notarization submitted and completed successfully!');
+      endTimer('notarization');
       return;
     } catch (error) {
+      endTimer(`notarization attempt ${attempt}`);
       // Check if it's a stapling error (stapling errors happen after successful notarization)
       if (error.message && error.message.includes('staple') && error.message.includes('code: 65')) {
-        console.log('✅ Notarization completed successfully!');
-        console.warn(
+        log('✅ Notarization completed successfully!');
+        warn(
           '⚠️  Stapling failed (this is non-fatal). The app is notarized but the ticket needs to be stapled manually.'
         );
-        console.log('   You can staple manually with:');
-        console.log(`   xcrun stapler staple "${appPath}"`);
-        console.log(
-          '\n   Or wait a few minutes and the build system will staple automatically on next build.\n'
-        );
+        log('   You can staple manually with:');
+        log(`   xcrun stapler staple "${appPath}"`);
+        log('   Or wait a few minutes and the build system will staple automatically on next build.');
+        endTimer('notarization');
         // Don't throw - stapling failure is non-fatal
         return;
       }
 
       if (attempt < maxRetries && isTimeoutError(error)) {
         const delay = retryDelayMs * attempt;
-        console.warn(
+        warn(
           `⚠️  Notarization timeout (attempt ${attempt}/${maxRetries}). Retrying in ${
             delay / 1000
           }s...`
@@ -117,15 +138,15 @@ exports.default = async function notarizing(context) {
         continue;
       }
 
-      console.error('\n❌ Notarization failed:', error.message);
+      err(`❌ Notarization failed: ${error.message}`);
 
       // Provide helpful debugging info
       if (error.message.includes('Invalid') || error.message.includes('code signing')) {
-        console.error('\n💡 The app may have code signing issues. Common causes:');
-        console.error('   1. App contains unsigned binaries or libraries');
-        console.error('   2. Entitlements are missing or incorrect');
-        console.error('   3. Hardened runtime is not enabled properly');
-        console.error('\nCheck the detailed error above for specific files causing issues.');
+        err('💡 The app may have code signing issues. Common causes:');
+        err('   1. App contains unsigned binaries or libraries');
+        err('   2. Entitlements are missing or incorrect');
+        err('   3. Hardened runtime is not enabled properly');
+        err('Check the detailed error above for specific files causing issues.');
       }
 
       throw error;

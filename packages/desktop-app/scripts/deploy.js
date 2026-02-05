@@ -62,13 +62,21 @@ function logToFile(message) {
   fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
 }
 
+function timestamp() {
+  return new Date().toISOString();
+}
+
+function logLine(message) {
+  console.log(`[${timestamp()}] ${message}`);
+}
+
 function logRawToFile(message) {
   ensureLogDir();
   fs.appendFileSync(DEPLOY_LOG_PATH, message);
 }
 
 function log(message) {
-  console.log(`🚀 [Deploy] ${message}`);
+  logLine(`🚀 [Deploy] ${message}`);
   logToFile(`[INFO] ${message}`);
 }
 
@@ -217,12 +225,12 @@ function loadEnvFile() {
 }
 
 function error(message) {
-  console.error(`❌ [Deploy] ${message}`);
+  logLine(`❌ [Deploy] ${message}`);
   logToFile(`[ERROR] ${message}`);
 }
 
 function success(message) {
-  console.log(`✅ [Deploy] ${message}`);
+  logLine(`✅ [Deploy] ${message}`);
   logToFile(`[SUCCESS] ${message}`);
 }
 
@@ -455,9 +463,9 @@ async function runChecks() {
       const modifiedFiles = lines.filter(l => !l.startsWith('??')); // Ignore untracked
       if (modifiedFiles.length > 0) {
         log('⚠️  Warning: You have uncommitted changes:');
-        modifiedFiles.slice(0, 5).forEach(l => console.log(`    ${l}`));
+        modifiedFiles.slice(0, 5).forEach(l => logLine(`    ${l}`));
         if (modifiedFiles.length > 5) {
-          console.log(`    ... and ${modifiedFiles.length - 5} more`);
+          logLine(`    ... and ${modifiedFiles.length - 5} more`);
         }
         log('Consider committing or stashing changes before deploying.');
       }
@@ -830,6 +838,8 @@ function packageInstallers({ noSign = false } = {}) {
   log(
     `Packaging installers for ${platformName}${noSign ? ' (signing/notarization skipped)' : ''}...`
   );
+  const packageStartMs = Date.now();
+  log(`⏱️ Packaging start: ${new Date(packageStartMs).toISOString()}`);
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
@@ -861,13 +871,80 @@ function packageInstallers({ noSign = false } = {}) {
   run(`pnpm run package -- ${targets.join(' ')}`, { env, stdio: 'inherit' });
 
   success('Installers packaged successfully');
+  const packageEndMs = Date.now();
+  log(
+    `⏱️ Packaging end: ${new Date(packageEndMs).toISOString()} (${(
+      (packageEndMs - packageStartMs) /
+      1000
+    ).toFixed(1)}s)`
+  );
+
+  // Timing breakdown (macOS only) using artifact mtimes
+  if (platform === 'darwin') {
+    try {
+      const version = getCurrentVersion();
+      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+      const appBundlePath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+      const dmgPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg`);
+      const dmgBlockmapPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.dmg.blockmap`);
+      const zipPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.zip`);
+      const zipBlockmapPath = path.join(releaseDir, `Aglit.AI-${version}-mac-${arch}.zip.blockmap`);
+
+      const toIso = ms => new Date(ms).toISOString();
+      const formatDur = ms => `${(ms / 1000).toFixed(1)}s`;
+      const statMtime = filePath =>
+        fs.existsSync(filePath) ? fs.statSync(filePath).mtimeMs : null;
+
+      const appMtime = statMtime(appBundlePath);
+      const dmgMtime = statMtime(dmgPath);
+      const dmgBlockMtime = statMtime(dmgBlockmapPath);
+      const zipMtime = statMtime(zipPath);
+      const zipBlockMtime = statMtime(zipBlockmapPath);
+
+      log('📊 Packaging timing breakdown (from file mtimes):');
+      if (appMtime) {
+        logLine(
+          `  🧱 App bundle ready: ${toIso(appMtime)} (+${formatDur(
+            appMtime - packageStartMs
+          )})`
+        );
+      } else {
+        logLine(`  🧱 App bundle ready: not found at ${appBundlePath}`);
+      }
+
+      if (appMtime && dmgMtime) {
+        logLine(
+          `  🔏 Signing + notarization window: ${formatDur(dmgMtime - appMtime)}`
+        );
+      }
+
+      if (dmgMtime) {
+        logLine(`  💿 DMG created: ${toIso(dmgMtime)}`);
+      }
+      if (dmgMtime && dmgBlockMtime) {
+        logLine(`  🧱 DMG blockmap: ${formatDur(dmgBlockMtime - dmgMtime)}`);
+      }
+
+      if (zipMtime) {
+        logLine(`  📦 ZIP created: ${toIso(zipMtime)}`);
+      }
+      if (dmgBlockMtime && zipMtime) {
+        logLine(`  📦 ZIP build duration: ${formatDur(zipMtime - dmgBlockMtime)}`);
+      }
+      if (zipMtime && zipBlockMtime) {
+        logLine(`  🧱 ZIP blockmap: ${formatDur(zipBlockMtime - zipMtime)}`);
+      }
+    } catch (err) {
+      log(`⚠️  Unable to compute packaging timing breakdown: ${err.message}`);
+    }
+  }
 
   // List created files
   if (fs.existsSync(releaseDir)) {
     const files = fs.readdirSync(releaseDir);
     log('Created installer files:');
     files.forEach(file => {
-      console.log(`  📦 ${file}`);
+      logLine(`  📦 ${file}`);
     });
   }
 }

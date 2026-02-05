@@ -18,19 +18,37 @@ const { spawnSync } = require('child_process');
 
 const SKIP_RUNTIME_INSTALL = process.env.AGLIT_RUN_AFTER_PACK_INSTALL !== '1';
 
+const timerStarts = new Map();
+const ts = () => new Date().toISOString();
+const log = msg => console.log(`[${ts()}] ${msg}`);
+const warn = msg => console.warn(`[${ts()}] ${msg}`);
+const err = msg => console.error(`[${ts()}] ${msg}`);
+const startTimer = label => {
+  timerStarts.set(label, Date.now());
+  log(`⏱️ START ${label}`);
+};
+const endTimer = label => {
+  const start = timerStarts.get(label);
+  const duration = start ? `${((Date.now() - start) / 1000).toFixed(1)}s` : 'unknown';
+  log(`✅ END ${label} (${duration})`);
+};
+
 module.exports = async function afterPack(context) {
-  console.log('🔧 Running afterPack hook...');
-  console.log(`📁 App path: ${context.appOutDir}`);
-  console.log(`🎯 Platform: ${context.electronPlatformName}`);
+  startTimer('afterPack');
+  log('🔧 Running afterPack hook...');
+  log(`📁 App path: ${context.appOutDir}`);
+  log(`🎯 Platform: ${context.electronPlatformName}`);
 
   // Skip expensive operations during local testing
   if (process.env.AGLIT_FAST_PACK === '1') {
-    console.log('⚡ Fast pack mode - skipping runtime installers and binary signing');
+    log('⚡ Fast pack mode - skipping runtime installers and binary signing');
+    endTimer('afterPack');
     return;
   }
 
   // Validate the packaged app.asar contains a full, parseable main bundle
   try {
+    startTimer('validate app.asar main bundle');
     const productFilename = context.packager.appInfo.productFilename;
     const asarPath =
       context.electronPlatformName === 'darwin'
@@ -43,60 +61,62 @@ module.exports = async function afterPack(context) {
           )
         : path.join(context.appOutDir, 'resources', 'app.asar');
     validateMainFromAsar(asarPath);
-    console.log('✅ app.asar main bundle passed syntax validation');
+    log('✅ app.asar main bundle passed syntax validation');
 
     // Enforce reasonable bundle size before shipping
     reportBundleSize({
       appOutDir: context.appOutDir,
       productFilename,
     });
+    endTimer('validate app.asar main bundle');
   } catch (error) {
-    console.error('❌ app.asar validation failed:', error.message);
+    err(`❌ app.asar validation failed: ${error.message}`);
     throw error;
   }
 
   try {
     if (SKIP_RUNTIME_INSTALL) {
-      console.log(
+      log(
         'ℹ️  Skipping runtime dependency installers during packaging (handled by in-app setup stepper).'
       );
     } else {
+      startTimer('runtime installers');
       // Ensure Python runtime is available for bundled tooling
-      console.log('📦 Ensuring Python runtime...');
+      log('📦 Ensuring Python runtime...');
       if (typeof ensurePython === 'function') {
         const pythonReady = await ensurePython({ logPrefix: '[PythonInstaller:afterPack]' });
         if (pythonReady) {
-          console.log('✅ Python runtime ensured');
+          log('✅ Python runtime ensured');
         } else {
-          console.warn('⚠️  Python installation skipped or failed during packaging');
+          warn('⚠️  Python installation skipped or failed during packaging');
         }
       } else {
-        console.warn('⚠️  Python installer export missing during packaging step');
+        warn('⚠️  Python installer export missing during packaging step');
       }
 
-      console.log('📦 Ensuring Podman runtime...');
+      log('📦 Ensuring Podman runtime...');
       const podmanReady = await ensurePodman({ logPrefix: '[PodmanInstaller:afterPack]' });
 
       if (podmanReady) {
-        console.log('✅ Podman runtime ensured');
+        log('✅ Podman runtime ensured');
       } else {
-        console.warn('⚠️  Podman installation skipped or failed during packaging');
+        warn('⚠️  Podman installation skipped or failed during packaging');
       }
 
       // Install Playwright browsers (Chromium) for browser automation
-      console.log('📦 Installing Playwright browsers...');
+      log('📦 Installing Playwright browsers...');
       const playwrightSuccess = await ensurePlaywrightBrowsers({
         logPrefix: '[PlaywrightInstaller:afterPack]',
         bundleForDistribution: false,
       });
       if (playwrightSuccess) {
-        console.log('✅ Playwright browsers installed locally (not bundled into the app)');
+        log('✅ Playwright browsers installed locally (not bundled into the app)');
       } else {
-        console.warn('⚠️  Playwright browser installation failed, but continuing build');
+        warn('⚠️  Playwright browser installation failed, but continuing build');
       }
 
       // Setup vision dependencies (Python packages and YOLO model)
-      console.log('📦 Setting up vision dependencies...');
+      log('📦 Setting up vision dependencies...');
       const setupVisionScript = path.join(__dirname, 'setup-vision-assets.js');
       if (fs.existsSync(setupVisionScript)) {
         const visionResult = spawnSync('node', [setupVisionScript], {
@@ -104,36 +124,40 @@ module.exports = async function afterPack(context) {
           cwd: path.dirname(__dirname),
         });
         if (visionResult.status === 0) {
-          console.log('✅ Vision dependencies installed successfully');
+          log('✅ Vision dependencies installed successfully');
         } else {
-          console.warn('⚠️  Vision setup failed, detector will use fallback mode');
+          warn('⚠️  Vision setup failed, detector will use fallback mode');
         }
       } else {
-        console.warn('⚠️  Vision setup script not found, skipping');
+        warn('⚠️  Vision setup script not found, skipping');
       }
+      endTimer('runtime installers');
     }
 
     // Skip re-signing on macOS - electron-builder handles proper code signing
     // Re-signing with ad-hoc would break notarization
     if (process.platform === 'darwin') {
-      console.log('✅ Skipping ad-hoc re-sign (electron-builder handles proper signing)');
+      log('✅ Skipping ad-hoc re-sign (electron-builder handles proper signing)');
     }
 
     // Sign vendor binaries for notarization (needed for browser tools)
     if (context.electronPlatformName === 'darwin') {
       if (process.env.SKIP_CODE_SIGNING === '1') {
-        console.log('⏭️  SKIP_CODE_SIGNING=1 - skipping vendor binary signing');
-        console.log('✅ AfterPack completed successfully');
+        log('⏭️  SKIP_CODE_SIGNING=1 - skipping vendor binary signing');
+        log('✅ AfterPack completed successfully');
+        endTimer('afterPack');
         return;
       }
       // Skip vendor signing if code signing is disabled (dev builds)
       if (process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'false') {
-        console.log('⏭️  Skipping vendor binary signing (CSC_IDENTITY_AUTO_DISCOVERY=false)');
-        console.log('✅ AfterPack completed successfully');
+        log('⏭️  Skipping vendor binary signing (CSC_IDENTITY_AUTO_DISCOVERY=false)');
+        log('✅ AfterPack completed successfully');
+        endTimer('afterPack');
         return;
       }
 
-      console.log('🔏 Signing native binaries for notarization...');
+      startTimer('vendor binary signing');
+      log('🔏 Signing native binaries for notarization...');
 
       const appPath = path.join(
         context.appOutDir,
@@ -154,11 +178,11 @@ module.exports = async function afterPack(context) {
       // Get signing identity - use Developer ID Application for notarization
       const identity = 'Developer ID Application: Aglit AI, Inc. (8DVJD3J343)';
       if (!identity) {
-        console.warn('⚠️  No signing identity found, skipping vendor binary signing');
+        warn('⚠️  No signing identity found, skipping vendor binary signing');
       } else {
         for (const vendorDir of vendorDirs) {
           if (fs.existsSync(vendorDir)) {
-            console.log(
+            log(
               `  📦 Signing binaries in: ${path.basename(path.dirname(vendorDir))}/vendor`
             );
 
@@ -174,7 +198,7 @@ module.exports = async function afterPack(context) {
                 file =>
                   file.includes('darwin') || (!file.includes('linux') && !file.includes('win32'))
               );
-              console.log(
+              log(
                 `  🔍 Found ${executables.length} executable files (${macosExecutables.length} macOS binaries)`
               );
 
@@ -195,28 +219,30 @@ module.exports = async function afterPack(context) {
                 );
 
                 if (signResult.status !== 0) {
-                  console.warn(`  ⚠️  Failed to sign: ${path.relative(vendorDir, executable)}`);
+                  warn(`  ⚠️  Failed to sign: ${path.relative(vendorDir, executable)}`);
                   if (signResult.stderr) {
-                    console.warn(`      ${signResult.stderr.trim()}`);
+                    warn(`      ${signResult.stderr.trim()}`);
                   }
                 } else {
-                  console.log(`  ✅ Signed: ${path.relative(vendorDir, executable)}`);
+                  log(`  ✅ Signed: ${path.relative(vendorDir, executable)}`);
                 }
               }
             }
           } else {
-            console.log(
+            log(
               `  ⏭️  Vendor directory not found: ${path.basename(path.dirname(vendorDir))}/vendor`
             );
           }
         }
-        console.log('✅ Native binary signing completed');
+        log('✅ Native binary signing completed');
       }
+      endTimer('vendor binary signing');
     }
 
-    console.log('✅ AfterPack completed successfully');
+    log('✅ AfterPack completed successfully');
+    endTimer('afterPack');
   } catch (error) {
-    console.warn('⚠️  AfterPack warning:', error.message);
+    warn(`⚠️  AfterPack warning: ${error.message}`);
     if (error && error.code === 'CODESIGN_FAILED') {
       throw error;
     }
