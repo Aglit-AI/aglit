@@ -355,11 +355,6 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const cacheDirName = this.resolveUpdaterCacheDirName();
-    if (!cacheDirName) {
-      return;
-    }
-
     const sourcePath = downloadedFile.trim();
     if (!sourcePath || !fs.existsSync(sourcePath)) {
       return;
@@ -371,10 +366,31 @@ export class AutoUpdaterService extends EventEmitter {
     }
     const installerPath = path.join(cacheDir, 'installer.exe');
     const versionPath = path.join(cacheDir, 'installer-version.json');
+    const blockmapPath = path.join(cacheDir, 'current.blockmap');
 
     try {
-      if (fs.existsSync(installerPath)) {
+      const existingVersion = fs.existsSync(versionPath)
+        ? (JSON.parse(fs.readFileSync(versionPath, 'utf8')) as { version?: string }).version
+        : null;
+      const installerExists = fs.existsSync(installerPath);
+
+      if (installerExists && existingVersion && version && existingVersion === version) {
         return;
+      }
+
+      if (installerExists) {
+        try {
+          fs.rmSync(installerPath, { force: true });
+        } catch {
+          // Ignore and attempt overwrite below.
+        }
+      }
+      if (fs.existsSync(blockmapPath)) {
+        try {
+          fs.rmSync(blockmapPath, { force: true });
+        } catch {
+          // Ignore blockmap cleanup failures.
+        }
       }
 
       fs.mkdirSync(cacheDir, { recursive: true });
@@ -425,17 +441,30 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const installerPath = this.getWindowsInstallerCachePath();
-    try {
-      if (installerPath && fs.existsSync(installerPath)) {
-        fs.rmSync(installerPath, { force: true });
-        console.warn(`🧹 [AutoUpdater] Cleared cached installer (${reason}) at ${installerPath}`);
+    const cacheDirs = this.getWindowsUpdaterCacheDirs();
+    for (const cacheDir of cacheDirs) {
+      const installerPath = path.join(cacheDir, 'installer.exe');
+      const versionPath = path.join(cacheDir, 'installer-version.json');
+      const blockmapPath = path.join(cacheDir, 'current.blockmap');
+      try {
+        if (fs.existsSync(installerPath)) {
+          fs.rmSync(installerPath, { force: true });
+          console.warn(
+            `🧹 [AutoUpdater] Cleared cached installer (${reason}) at ${installerPath}`
+          );
+        }
+        if (fs.existsSync(versionPath)) {
+          fs.rmSync(versionPath, { force: true });
+        }
+        if (fs.existsSync(blockmapPath)) {
+          fs.rmSync(blockmapPath, { force: true });
+        }
+      } catch (error) {
+        console.warn('⚠️ [AutoUpdater] Failed to clear cached installer:', error);
       }
-    } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Failed to clear cached installer:', error);
-    }
 
-    this.clearPendingWindowsUpdate(reason);
+      this.clearPendingWindowsUpdate(reason, path.join(cacheDir, 'pending'));
+    }
   }
 
   private async handleDownloadError(error: Error): Promise<boolean> {
