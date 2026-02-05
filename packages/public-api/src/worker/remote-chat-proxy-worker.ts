@@ -114,8 +114,8 @@ const findDeviceById = (
   if (record.devices) {
     return record.devices.find(d => d.deviceId === deviceId && d.enabled);
   }
-  // Legacy format: treat as single device with ID 'legacy'
-  if (deviceId === 'legacy' && record.tunnelUrl && record.enabled !== false) {
+  // Legacy format: only one device exists, so accept any requested ID.
+  if (record.tunnelUrl && record.enabled !== false) {
     return {
       deviceId: 'legacy',
       deviceName: 'Default',
