@@ -322,6 +322,23 @@ if (Platform.OS === 'android' && __DEV__ && shouldForceAndroidLocalhost) {
 }
 API_BASE_URL = stripTrailingSlashes(API_BASE_URL);
 CHAT_HOST_URL = stripTrailingSlashes(CHAT_HOST_URL);
+if (
+  __DEV__ &&
+  (process.env.EXPO_PUBLIC_ENVIRONMENT || 'development') === 'development'
+) {
+  try {
+    const apiOrigin = new URL(API_BASE_URL).origin;
+    const chatOrigin = new URL(CHAT_HOST_URL).origin;
+    if (apiOrigin !== chatOrigin) {
+      console.warn(
+        `[config] Dev parity: forcing CHAT_HOST_URL to API_BASE_URL origin (${apiOrigin}) from ${chatOrigin}`
+      );
+      CHAT_HOST_URL = apiOrigin;
+    }
+  } catch (error) {
+    console.warn('[config] Failed to enforce dev parity for CHAT_HOST_URL:', error);
+  }
+}
 // Remote access API uses a different path prefix that routes to the desktop app's API server
 const REMOTE_ACCESS_API_URL = `${CHAT_HOST_URL}/remote-access/user/api`;
 
@@ -341,7 +358,7 @@ const CONNECTION_LOST = 'connection_lost'; // Desktop restarted or session expir
 // Max reconnection attempts before showing manual reconnect button
 const MAX_RECONNECT_ATTEMPTS = 3;
 const RECONNECT_BACKOFF_MS = [2000, 5000, 10000]; // Exponential backoff delays
-const TWO_FACTOR_REQUEST_TIMEOUT_MS = 8000;
+const TWO_FACTOR_REQUEST_TIMEOUT_MS = 20000;
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
   'signing_key_missing',
@@ -439,6 +456,7 @@ const APPLE_OAUTH_REDIRECT_URI = resolvePlatformEnv(
 const DESKTOP_REQUIREMENT_COPY = 'Requires the Aglit desktop app to be running.';
 const BIOMETRIC_UNLOCK_GRACE_MS = 15 * 60 * 1000;
 const BIOMETRIC_PROMPT_TITLE = 'Unlock Aglit AI';
+const BIOMETRIC_INITIAL_DELAY_MS = 800;
 
 const REFRESH_TOKEN_STORAGE_KEY = 'aglit_refresh_token_secure';
 const USER_EMAIL_STORAGE_KEY = 'aglit_user_email';
@@ -447,6 +465,8 @@ const OAUTH_PROVIDER_STORAGE_KEY = 'aglit_oauth_provider';
 const CSRF_TOKEN_STORAGE_KEY = 'aglit_csrf_token';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit_remote_session_token';
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit_remote_session_id';
+const REMOTE_SESSION_MAP_STORAGE_KEY = 'aglit_remote_session_by_device';
+const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
@@ -485,10 +505,36 @@ type PushRegistration = {
   service: 'apns' | 'fcm';
 };
 
+type RemoteDesktopDevice = {
+  deviceId: string;
+  deviceName: string;
+  enabled?: boolean;
+  registeredAt?: string;
+  lastSeen?: string;
+};
+
+type RemoteSessionRecord = {
+  sessionId: string;
+  sessionToken: string;
+};
+
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
   return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
+};
+
+const parseCompositeAgentId = (
+  agentId: string
+): { agentId: string; deviceId: string | null } => {
+  const atIndex = agentId.lastIndexOf('@');
+  if (atIndex === -1 || atIndex === agentId.length - 1) {
+    return { agentId, deviceId: null };
+  }
+  return {
+    agentId: agentId.slice(0, atIndex),
+    deviceId: agentId.slice(atIndex + 1),
+  };
 };
 
 // Function to detect if we're on a tablet
@@ -1338,7 +1384,10 @@ export default function App(): React.JSX.Element {
   const [isBiometricChecking, setIsBiometricChecking] = useState(false);
   const [biometricError, setBiometricError] = useState<string | null>(null);
   const biometricTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const biometricInitialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const biometricAuthInFlightRef = useRef(false);
+  const biometricInitialAttemptedRef = useRef(false);
+  const biometricAutoRetryBlockedRef = useRef(false);
   const lastBiometricUnlockRef = useRef<number | null>(null);
 
   const [agents, setAgents] = useState<AgentSummary[]>([]);
@@ -1359,6 +1408,18 @@ export default function App(): React.JSX.Element {
   const openedAnywhereAccessDialogRef = useRef(false);
   const remoteSessionTokenRef = useRef<string | null>(null);
   const remoteSessionIdRef = useRef<string | null>(null);
+  const remoteSessionByDeviceRef = useRef<Record<string, RemoteSessionRecord>>({});
+  const [remoteSessionByDevice, setRemoteSessionByDevice] = useState<
+    Record<string, RemoteSessionRecord>
+  >({});
+  const [remoteDevices, setRemoteDevices] = useState<RemoteDesktopDevice[]>([]);
+  const [remoteDevicesLoading, setRemoteDevicesLoading] = useState(false);
+  const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
+  const [activeRemoteDeviceId, setActiveRemoteDeviceId] = useState<string | null>(null);
+  const activeRemoteDeviceIdRef = useRef<string | null>(null);
+  const twoFactorTargetDeviceIdRef = useRef<string | null>(null);
+  const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const [devicePickerMode, setDevicePickerMode] = useState<'add' | 'switch'>('add');
   // Track when corrupt keys were detected - forces fresh 2FA even if server says "authenticated"
   const forceNewChallengeRef = useRef(false);
   // Guard against multiple simultaneous auth repair attempts
@@ -1574,10 +1635,14 @@ export default function App(): React.JSX.Element {
     }
   }, []);
 
-  const requestBiometricUnlock = useCallback(async () => {
+  const requestBiometricUnlock = useCallback(async (isManual = false) => {
     if (Platform.OS === 'web') {
       setIsBiometricUnlocked(true);
       return true;
+    }
+
+    if (!isManual && biometricAutoRetryBlockedRef.current) {
+      return false;
     }
 
     if (biometricAuthInFlightRef.current) {
@@ -1587,6 +1652,9 @@ export default function App(): React.JSX.Element {
     biometricAuthInFlightRef.current = true;
     setIsBiometricChecking(true);
     setBiometricError(null);
+    if (isManual) {
+      biometricAutoRetryBlockedRef.current = false;
+    }
 
     try {
       const platformSupportsBiometrics = Platform.OS === 'ios' || Platform.OS === 'android';
@@ -1609,6 +1677,14 @@ export default function App(): React.JSX.Element {
         hasBiometrics,
       });
 
+      if (!hasDeviceCredential && !hasBiometrics) {
+        // Brand new installs without device credentials can get stuck on the gate.
+        // Allow access when no device security is configured.
+        setIsBiometricUnlocked(true);
+        setBiometricError(null);
+        return true;
+      }
+
       const result = await LocalAuthentication.authenticateAsync({
         promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
         fallbackLabel: 'Use Passcode',
@@ -1623,6 +1699,7 @@ export default function App(): React.JSX.Element {
         lastBiometricUnlockRef.current = Date.now();
         setIsBiometricUnlocked(true);
         setBiometricError(null);
+        biometricAutoRetryBlockedRef.current = false;
         return true;
       }
 
@@ -1632,11 +1709,17 @@ export default function App(): React.JSX.Element {
       } else {
         setBiometricError(result.error ?? 'Unlock required');
       }
+      if (!isManual) {
+        biometricAutoRetryBlockedRef.current = true;
+      }
       return false;
     } catch (error) {
       console.warn('[biometric] Unlock failed', error);
       setIsBiometricUnlocked(false);
       setBiometricError('Unlock required');
+      if (!isManual) {
+        biometricAutoRetryBlockedRef.current = true;
+      }
       return false;
     } finally {
       biometricAuthInFlightRef.current = false;
@@ -1648,7 +1731,26 @@ export default function App(): React.JSX.Element {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
       return;
     }
-    void requestBiometricUnlock();
+    if (biometricInitialAttemptedRef.current) {
+      return;
+    }
+    biometricInitialAttemptedRef.current = true;
+    if (biometricInitialTimerRef.current) {
+      clearTimeout(biometricInitialTimerRef.current);
+    }
+    biometricInitialTimerRef.current = setTimeout(() => {
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      void requestBiometricUnlock(false);
+    }, BIOMETRIC_INITIAL_DELAY_MS);
+
+    return () => {
+      if (biometricInitialTimerRef.current) {
+        clearTimeout(biometricInitialTimerRef.current);
+        biometricInitialTimerRef.current = null;
+      }
+    };
   }, [requestBiometricUnlock]);
 
   useEffect(() => {
@@ -1686,7 +1788,7 @@ export default function App(): React.JSX.Element {
       const lastUnlock = lastBiometricUnlockRef.current;
       const expired = !lastUnlock || Date.now() - lastUnlock >= BIOMETRIC_UNLOCK_GRACE_MS;
       if (!isBiometricUnlocked || expired) {
-        void requestBiometricUnlock();
+        void requestBiometricUnlock(false);
       }
     });
 
@@ -1711,7 +1813,7 @@ export default function App(): React.JSX.Element {
             {biometricError ? <Text style={styles.biometricError}>{biometricError}</Text> : null}
             <TouchableOpacity
               style={styles.biometricButton}
-              onPress={() => void requestBiometricUnlock()}
+              onPress={() => void requestBiometricUnlock(true)}
               disabled={isBiometricChecking}
             >
               {isBiometricChecking ? (
@@ -3029,6 +3131,10 @@ export default function App(): React.JSX.Element {
     derivedAesKeyRef.current = null;
     remoteSessionTokenRef.current = null;
     remoteSessionIdRef.current = null;
+    remoteSessionByDeviceRef.current = {};
+    setRemoteSessionByDevice({});
+    activeRemoteDeviceIdRef.current = null;
+    setActiveRemoteDeviceId(null);
     forceNewChallengeRef.current = true;
     setRemoteSessionCookieResetKey(prev => prev + 1);
     setWebViewReloadKey(prev => prev + 1);
@@ -3036,8 +3142,126 @@ export default function App(): React.JSX.Element {
     void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
     void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
     void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
+    void SecureStore.deleteItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY).catch(() => {});
+    void SecureStore.deleteItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY).catch(() => {});
     return true;
   }, []);
+
+  const persistRemoteSessionMap = useCallback((nextMap: Record<string, RemoteSessionRecord>) => {
+    remoteSessionByDeviceRef.current = nextMap;
+    setRemoteSessionByDevice(nextMap);
+    void SecureStore.setItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY, JSON.stringify(nextMap)).catch(
+      err => console.warn('[remote-access] Failed to persist session map:', err)
+    );
+  }, []);
+
+  const applyRemoteSessionForDevice = useCallback(
+    (deviceId: string | null, options?: { reloadWebView?: boolean }) => {
+      activeRemoteDeviceIdRef.current = deviceId;
+      setActiveRemoteDeviceId(deviceId);
+      if (deviceId && deviceId.trim().length > 0) {
+        void SecureStore.setItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY, deviceId).catch(err =>
+          console.warn('[remote-access] Failed to persist active device id:', err)
+        );
+      } else {
+        void SecureStore.deleteItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY).catch(() => {});
+      }
+
+      const session = deviceId ? remoteSessionByDeviceRef.current[deviceId] : null;
+      if (session?.sessionToken && session.sessionId) {
+        remoteSessionTokenRef.current = session.sessionToken;
+        remoteSessionIdRef.current = session.sessionId;
+        void SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, session.sessionToken).catch(
+          () => {}
+        );
+        void SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, session.sessionId).catch(
+          () => {}
+        );
+      } else {
+        remoteSessionTokenRef.current = null;
+        remoteSessionIdRef.current = null;
+        void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
+        void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
+      }
+
+      if (options?.reloadWebView !== false) {
+        setWebViewReloadKey(prev => prev + 1);
+      }
+    },
+    []
+  );
+
+  const loadRemoteDevices = useCallback(async () => {
+    if (!hasSession) {
+      setRemoteDevices([]);
+      return;
+    }
+    setRemoteDevicesLoading(true);
+    setRemoteDevicesError(null);
+    try {
+      const token = accessTokenRef.current;
+      if (!token) {
+        setRemoteDevices([]);
+        return;
+      }
+      const bearer = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      const response = await fetch(`${API_BASE_URL}/users/me/devices`, {
+        method: 'GET',
+        headers: {
+          Authorization: bearer,
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        setRemoteDevicesError(errorPayload?.message || 'Failed to load devices');
+        setRemoteDevices([]);
+        return;
+      }
+
+      const payload = await response.json().catch(() => null);
+      const devices = Array.isArray(payload?.devices) ? payload.devices : [];
+      setRemoteDevices(devices);
+
+      const existingActive = activeRemoteDeviceIdRef.current;
+      const hasExistingActive = existingActive
+        ? devices.some((device: RemoteDesktopDevice) => device.deviceId === existingActive)
+        : false;
+      const nextActiveDeviceId = hasExistingActive
+        ? existingActive
+        : devices.length > 0
+          ? devices[0].deviceId
+          : null;
+
+      if (nextActiveDeviceId && nextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
+        applyRemoteSessionForDevice(nextActiveDeviceId, { reloadWebView: false });
+      }
+
+      // Migrate legacy session token to per-device map when we can identify the device
+      if (
+        nextActiveDeviceId &&
+        !remoteSessionByDeviceRef.current[nextActiveDeviceId] &&
+        remoteSessionTokenRef.current &&
+        remoteSessionIdRef.current
+      ) {
+        const nextMap = {
+          ...remoteSessionByDeviceRef.current,
+          [nextActiveDeviceId]: {
+            sessionId: remoteSessionIdRef.current,
+            sessionToken: remoteSessionTokenRef.current,
+          },
+        };
+        persistRemoteSessionMap(nextMap);
+      }
+    } catch (error) {
+      console.warn('[remote-access] Failed to load devices:', error);
+      setRemoteDevicesError('Failed to load devices');
+    } finally {
+      setRemoteDevicesLoading(false);
+    }
+  }, [applyRemoteSessionForDevice, hasSession, persistRemoteSessionMap]);
 
   const buildAuthHeaders = useCallback(
     (body?: unknown): Record<string, string> => {
@@ -4731,6 +4955,11 @@ true;
         const storedRemoteSessionToken = await SecureStore.getItemAsync(
           REMOTE_SESSION_TOKEN_STORAGE_KEY
         );
+        const storedRemoteSessionId = await SecureStore.getItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
+        const storedSessionMap = await SecureStore.getItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY);
+        const storedActiveDeviceId = await SecureStore.getItemAsync(
+          ACTIVE_REMOTE_DEVICE_STORAGE_KEY
+        );
         const storedClientInstanceId = await SecureStore.getItemAsync(CLIENT_INSTANCE_STORAGE_KEY);
 
         if (storedEmail) {
@@ -4743,11 +4972,37 @@ true;
           csrfTokenRef.current = storedCsrfToken;
           console.log('[auth] Restored CSRF token from storage');
         }
-        if (storedRemoteSessionToken) {
+        if (storedSessionMap) {
+          try {
+            const parsed = JSON.parse(storedSessionMap);
+            if (parsed && typeof parsed === 'object') {
+              remoteSessionByDeviceRef.current = parsed as Record<string, RemoteSessionRecord>;
+              setRemoteSessionByDevice(remoteSessionByDeviceRef.current);
+            }
+          } catch (parseError) {
+            console.warn('[auth] Failed to parse stored remote session map:', parseError);
+          }
+        }
+
+        if (storedActiveDeviceId && storedActiveDeviceId.trim().length > 0) {
+          activeRemoteDeviceIdRef.current = storedActiveDeviceId.trim();
+          setActiveRemoteDeviceId(activeRemoteDeviceIdRef.current);
+        }
+
+        const activeSession =
+          activeRemoteDeviceIdRef.current &&
+          remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
+            ? remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
+            : null;
+
+        if (activeSession?.sessionToken && activeSession.sessionId) {
+          remoteSessionTokenRef.current = activeSession.sessionToken;
+          remoteSessionIdRef.current = activeSession.sessionId;
+          console.log('[auth] Restored remote session token for active device');
+          setWebViewReloadKey(prev => prev + 1);
+        } else if (storedRemoteSessionToken) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
-          console.log('[auth] Restored remote session token from storage');
-          // Force WebView reload to pick up the restored token
-          // This ensures the bridge script has the token when the WebView opens
+          console.log('[auth] Restored remote session token from legacy storage');
           setWebViewReloadKey(prev => prev + 1);
         }
         if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
@@ -4813,11 +5068,9 @@ true;
             console.warn('[auth] Failed to parse stored encryption keys:', parseError);
           }
         }
-        // Load remote session ID
-        const storedRemoteSessionId = await SecureStore.getItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
-        if (storedRemoteSessionId) {
+        if (!remoteSessionIdRef.current && storedRemoteSessionId) {
           remoteSessionIdRef.current = storedRemoteSessionId;
-          console.log('[auth] Restored remote session ID from storage');
+          console.log('[auth] Restored remote session ID from legacy storage');
         }
         if (storedRefreshToken) {
           refreshTokenRef.current = storedRefreshToken;
@@ -4851,7 +5104,7 @@ true;
       const oauthRequest: CreateUserWithOAuthRequest = {
         provider: 'google',
         authorizationCode,
-        ...(Platform.OS === 'android' ? {} : { redirectUri: GOOGLE_OAUTH_REDIRECT_URI }),
+        redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
       };
 
       console.log('[auth] Making OAuth exchange request...');
@@ -6033,6 +6286,23 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
+  const openTwoFactorDialogForDevice = useCallback(
+    (deviceId: string | null) => {
+      if (deviceId) {
+        twoFactorTargetDeviceIdRef.current = deviceId;
+        applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+      } else {
+        twoFactorTargetDeviceIdRef.current = null;
+      }
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+      setShowAnywhereAccessDialog(true);
+      openedAnywhereAccessDialogRef.current = true;
+    },
+    [applyRemoteSessionForDevice]
+  );
+
   // Show Anywhere Access setup dialog when device setup is required, desktop is unreachable, or connection lost
   const needsSetupDialog =
     agentsError === DEVICE_SETUP_REQUIRED ||
@@ -6045,9 +6315,9 @@ true;
   useEffect(() => {
     if (needsSetupDialog && !openedAnywhereAccessDialogRef.current) {
       openedAnywhereAccessDialogRef.current = true;
-      setShowAnywhereAccessDialog(true);
+      openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
     }
-  }, [needsSetupDialog]);
+  }, [needsSetupDialog, openTwoFactorDialogForDevice]);
 
   // Proactively show 2FA dialog if user has session but no signing keys
   useEffect(() => {
@@ -6064,10 +6334,10 @@ true;
       if (remoteSessionTokenRef.current && !signingKeysRef.current) {
         console.log('[2FA] Have session token but no signing keys - showing setup dialog');
         openedAnywhereAccessDialogRef.current = true;
-        setShowAnywhereAccessDialog(true);
+        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
       }
     }
-  }, [hasSession, isRestoringSession]);
+  }, [hasSession, isRestoringSession, openTwoFactorDialogForDevice]);
 
   // Get or create a stable client instance ID for 2FA
   const getClientInstanceId = useCallback(async (): Promise<string> => {
@@ -6117,12 +6387,21 @@ true;
     setTwoFactorChallenge(null);
     setTwoFactorCode('');
     setTwoFactorError(null);
+    twoFactorTargetDeviceIdRef.current = null;
     // Force WebView remount to pick up the new signing/encryption keys
     // The injectedJavaScriptBeforeContentLoaded only runs on initial load
     setWebViewReloadKey(prev => prev + 1);
     void loadAgents();
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
   }, [loadAgents, loadChats]);
+
+  useEffect(() => {
+    if (!hasSession) {
+      setRemoteDevices([]);
+      return;
+    }
+    void loadRemoteDevices();
+  }, [hasSession, accessTokenVersion, loadRemoteDevices]);
 
   // Request 2FA challenge from desktop
   const requestTwoFactorChallenge = useCallback(async () => {
@@ -6131,6 +6410,12 @@ true;
     setTwoFactorChallenge(null);
 
     try {
+      const token = accessTokenRef.current;
+      if (!token) {
+        setTwoFactorError('Sign in to request a verification code.');
+        return;
+      }
+
       const fetchWithTimeout = async (url: string, init: RequestInit) => {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), TWO_FACTOR_REQUEST_TIMEOUT_MS);
@@ -6155,10 +6440,7 @@ true;
       };
 
       // Add OAuth token
-      const token = accessTokenRef.current;
-      if (token) {
-        headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-      }
+      headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
 
       // Add existing session token if available
       const existingToken = remoteSessionTokenRef.current;
@@ -6166,13 +6448,65 @@ true;
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth`;
+      const targetDeviceId =
+        twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const authUrl = targetDeviceId
+        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
+        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
       console.log('[2FA] Requesting challenge from:', authUrl);
+
+      const requestResetChallenge = async (): Promise<boolean> => {
+        const resetHeaders = {
+          ...headers,
+          'X-Aglit-Force-Challenge-Reset': '1',
+        };
+        delete (resetHeaders as any)['X-Aglit-Remote-Session'];
+
+        const resetUrl = new URL(authUrl);
+        resetUrl.searchParams.set('resetChallenge', '1');
+
+        const resetResponse = await fetchWithTimeout(resetUrl.toString(), {
+          method: 'GET',
+          headers: resetHeaders,
+        });
+
+        if (!resetResponse.ok) {
+          const resetErrorPayload = await resetResponse.json().catch(() => null);
+          setTwoFactorError(
+            resetErrorPayload?.message || 'Unable to start verification. Please try again.'
+          );
+          return false;
+        }
+
+        const resetPayload = await resetResponse.json().catch(() => null);
+        if (resetPayload?.challenge) {
+          setTwoFactorChallenge(resetPayload.challenge);
+          if (!twoFactorDeviceLabel) {
+            setTwoFactorDeviceLabel(
+              resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
+            );
+          }
+          return true;
+        }
+
+        setTwoFactorError('Unable to start verification. Please try again.');
+        return false;
+      };
 
       const response = await fetchWithTimeout(authUrl, {
         method: 'GET',
         headers,
       });
+
+      if (!response.ok) {
+        if (response.status === 401) {
+          setTwoFactorError('Session expired. Please sign in again.');
+          return;
+        }
+        const errorPayload = await response.json().catch(() => null);
+        setTwoFactorError(errorPayload?.message || 'Unable to start verification. Please try again.');
+        return;
+      }
 
       const payload = await response.json().catch(() => null);
       console.log('[2FA] Auth response:', payload);
@@ -6181,6 +6515,13 @@ true;
         // Already authenticated - check if we have valid keys
         const serverSessionId = payload.sessionId;
         const localSessionId = remoteSessionIdRef.current;
+
+        if (payload?.requiresTwoFactor === false && !serverSessionId) {
+          console.log('[2FA] 2FA not required for this session; completing setup.');
+          forceNewChallengeRef.current = false;
+          handleAnywhereAccessComplete();
+          return;
+        }
 
         // Skip "already authenticated" shortcut if we detected corrupt keys
         if (forceNewChallengeRef.current) {
@@ -6197,28 +6538,9 @@ true;
 
         // Keys missing, session mismatch, or forced fresh 2FA - request new challenge
         console.log('[2FA] Requesting new challenge (keys missing, mismatched, or corrupt)');
-        const resetHeaders = {
-          ...headers,
-          'X-Aglit-Force-Challenge-Reset': '1',
-        };
-        delete (resetHeaders as any)['X-Aglit-Remote-Session'];
-
-        const resetResponse = await fetchWithTimeout(authUrl, {
-          method: 'GET',
-          headers: resetHeaders,
-        });
-
-        const resetPayload = await resetResponse.json().catch(() => null);
-        if (resetPayload?.challenge) {
-          setTwoFactorChallenge(resetPayload.challenge);
-          if (!twoFactorDeviceLabel) {
-            setTwoFactorDeviceLabel(
-              resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
-            );
-          }
+        if (await requestResetChallenge()) {
           return;
         }
-        setTwoFactorError('Unable to start verification. Please try again.');
         return;
       }
 
@@ -6227,6 +6549,15 @@ true;
         if (!twoFactorDeviceLabel) {
           setTwoFactorDeviceLabel(payload.challenge.deviceLabel || buildDefaultDeviceLabel());
         }
+        return;
+      }
+
+      if (payload?.requiresTwoFactor && !payload?.challenge) {
+        // Server indicated 2FA required but didn't include a challenge. Attempt a reset fallback.
+        if (await requestResetChallenge()) {
+          return;
+        }
+        setTwoFactorError('Unable to start verification. Please request a new code.');
         return;
       }
 
@@ -6251,7 +6582,8 @@ true;
   // Verify 2FA code and register mobile keys
   const verifyTwoFactorCode = useCallback(async () => {
     if (!twoFactorChallenge?.challengeId) {
-      setTwoFactorError('Request a verification code first.');
+      setTwoFactorError('Requesting a new verification code...');
+      await requestTwoFactorChallenge();
       return;
     }
     if (twoFactorCode.trim().length !== 6) {
@@ -6265,6 +6597,8 @@ true;
     try {
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
+      const targetDeviceId =
+        twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
 
       // Generate native signing and ECDH keys
       console.log('[2FA] Generating native crypto keys...');
@@ -6278,7 +6612,9 @@ true;
         encryptionPublicKeyLength: encryptionKeys.publicKeyBase64.length,
       });
 
-      const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth`;
+      const authUrl = targetDeviceId
+        ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
+        : `${REMOTE_ACCESS_API_URL}/chats/auth`;
       const body = {
         challengeId: twoFactorChallenge.challengeId,
         code: twoFactorCode.trim(),
@@ -6327,6 +6663,18 @@ true;
       // Store session info
       remoteSessionIdRef.current = sessionId;
       remoteSessionTokenRef.current = sessionToken;
+
+      if (targetDeviceId) {
+        const nextMap = {
+          ...remoteSessionByDeviceRef.current,
+          [targetDeviceId]: {
+            sessionId,
+            sessionToken,
+          },
+        };
+        persistRemoteSessionMap(nextMap);
+        applyRemoteSessionForDevice(targetDeviceId);
+      }
 
       // Store signing keys (device-based, no sessionId needed)
       signingKeysRef.current = {
@@ -6449,7 +6797,10 @@ true;
     twoFactorDeviceLabel,
     getClientInstanceId,
     buildDefaultDeviceLabel,
+    applyRemoteSessionForDevice,
+    persistRemoteSessionMap,
     handleAnywhereAccessComplete,
+    requestTwoFactorChallenge,
     userEmail,
   ]);
 
@@ -6634,6 +6985,13 @@ true;
     );
   }, [buildShortcuts]);
 
+  const unlinkedRemoteDevices = useMemo(
+    () =>
+      remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
+    [remoteDevices, remoteSessionByDevice]
+  );
+  const canAddAnotherDevice = unlinkedRemoteDevices.length > 0;
+
   const buildCardSize = useMemo(() => {
     const gap = 12;
     const columns = 2;
@@ -6682,6 +7040,18 @@ true;
   const openAgentChat = useCallback(
     (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
+      const { deviceId } = parseCompositeAgentId(agent.id);
+      if (deviceId) {
+        const hasSession = !!remoteSessionByDeviceRef.current[deviceId];
+        if (!hasSession) {
+          console.log('[openAgentChat] Missing session for device, requesting 2FA:', deviceId);
+          openTwoFactorDialogForDevice(deviceId);
+          return;
+        }
+        if (deviceId !== activeRemoteDeviceIdRef.current) {
+          applyRemoteSessionForDevice(deviceId);
+        }
+      }
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
       const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
@@ -6692,7 +7062,7 @@ true;
         scenarioId: scenarioId ?? undefined,
       });
     },
-    [queueActiveChat]
+    [applyRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const openRootAgentChat = useCallback(
@@ -7067,7 +7437,7 @@ true;
                         chatsError === DESKTOP_UNREACHABLE ||
                         chatsError === CONNECTION_LOST
                       ) {
-                        setShowAnywhereAccessDialog(true);
+                        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
                       }
                     }}
                     activeOpacity={0.7}
@@ -7135,6 +7505,86 @@ true;
                     )}
                   </TouchableOpacity>
                 </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+    );
+  };
+
+  const renderDevicePicker = () => {
+    const devices =
+      devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices;
+    return (
+      <Modal
+        visible={showDevicePicker}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDevicePicker(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setShowDevicePicker(false)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.devicePickerContainer}>
+                <View style={styles.devicePickerHeader}>
+                  <Text style={styles.devicePickerTitle}>
+                    {devicePickerMode === 'add' ? 'Add another computer' : 'Switch computer'}
+                  </Text>
+                  <TouchableOpacity
+                    style={styles.menuCloseButton}
+                    onPress={() => setShowDevicePicker(false)}
+                  >
+                    <X size={20} color="#94a3b8" strokeWidth={2.2} />
+                  </TouchableOpacity>
+                </View>
+
+                {remoteDevicesLoading ? (
+                  <View style={styles.devicePickerEmpty}>
+                    <ActivityIndicator size="small" color="#38bdf8" />
+                    <Text style={styles.devicePickerEmptyText}>Loading devices…</Text>
+                  </View>
+                ) : devices.length === 0 ? (
+                  <View style={styles.devicePickerEmpty}>
+                    <Text style={styles.devicePickerEmptyText}>
+                      {devicePickerMode === 'add'
+                        ? 'No additional computers found.'
+                        : 'No computers available.'}
+                    </Text>
+                  </View>
+                ) : (
+                  <ScrollView
+                    style={styles.devicePickerList}
+                    contentContainerStyle={styles.devicePickerListContent}
+                    showsVerticalScrollIndicator={false}
+                  >
+                    {devices.map(device => {
+                      const isLinked = !!remoteSessionByDevice[device.deviceId];
+                      return (
+                        <TouchableOpacity
+                          key={device.deviceId}
+                          style={styles.devicePickerItem}
+                          onPress={() => {
+                            setShowDevicePicker(false);
+                            if (devicePickerMode === 'add') {
+                              openTwoFactorDialogForDevice(device.deviceId);
+                            } else {
+                              applyRemoteSessionForDevice(device.deviceId);
+                            }
+                          }}
+                        >
+                          <View style={styles.devicePickerItemText}>
+                            <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
+                            <Text style={styles.devicePickerItemSubtitle}>
+                              {isLinked ? 'Connected' : 'Not connected yet'}
+                            </Text>
+                          </View>
+                          <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                )}
               </View>
             </TouchableWithoutFeedback>
           </View>
@@ -7545,12 +7995,16 @@ true;
                           styles.twoFactorGradientButton,
                           (isTwoFactorVerifying ||
                             isTwoFactorLoading ||
+                            !twoFactorChallenge ||
                             twoFactorCode.length !== 6) &&
                             styles.twoFactorButtonDisabled,
                         ]}
                         onPress={verifyTwoFactorCode}
                         disabled={
-                          isTwoFactorVerifying || isTwoFactorLoading || twoFactorCode.length !== 6
+                          isTwoFactorVerifying ||
+                          isTwoFactorLoading ||
+                          !twoFactorChallenge ||
+                          twoFactorCode.length !== 6
                         }
                         activeOpacity={0.8}
                       >
@@ -8047,6 +8501,16 @@ true;
                     <Text style={styles.sectionSubtitle}>
                       {HOME_PAGE_COPY.agentsSection.subtitle}
                     </Text>
+                    {canAddAnotherDevice ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          setDevicePickerMode('add');
+                          setShowDevicePicker(true);
+                        }}
+                      >
+                        <Text style={styles.sectionSubtitleLink}>Tap to add another computer</Text>
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 </View>
 
@@ -8069,7 +8533,7 @@ true;
                         agentsError === DESKTOP_UNREACHABLE ||
                         agentsError === CONNECTION_LOST
                       ) {
-                        setShowAnywhereAccessDialog(true);
+                        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
                       }
                     }}
                     activeOpacity={0.7}
@@ -8241,6 +8705,7 @@ true;
       {renderAccountDrawer()}
       {renderInfoModal()}
       {renderStopAllConfirmDialog()}
+      {renderDevicePicker()}
       {renderApprovalDialog()}
       {renderAnywhereAccessDialog()}
       {renderBiometricGate()}
@@ -8920,6 +9385,12 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 11,
     maxWidth: 280,
+  },
+  sectionSubtitleLink: {
+    color: '#7dd3fc',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 4,
   },
   buildButtonsScrollView: {
     marginHorizontal: -4,
@@ -9839,6 +10310,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
+  },
+  devicePickerContainer: {
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    padding: 20,
+    maxWidth: 360,
+    width: '100%',
+    maxHeight: '70%',
+  },
+  devicePickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  devicePickerTitle: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  devicePickerList: {
+    maxHeight: 320,
+  },
+  devicePickerListContent: {
+    gap: 10,
+    paddingBottom: 4,
+  },
+  devicePickerItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.4)',
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+  },
+  devicePickerItemText: {
+    flex: 1,
+    marginRight: 10,
+  },
+  devicePickerItemTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  devicePickerItemSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 2,
+  },
+  devicePickerEmpty: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 20,
+  },
+  devicePickerEmptyText: {
+    color: '#94a3b8',
+    fontSize: 13,
+    textAlign: 'center',
   },
   confirmDialog: {
     backgroundColor: '#0f172a',

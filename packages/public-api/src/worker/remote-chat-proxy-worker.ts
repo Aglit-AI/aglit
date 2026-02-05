@@ -80,6 +80,31 @@ const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => 
 };
 
 /**
+ * Select the primary device for routing (most recently updated, preferring non-legacy).
+ */
+const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
+  if (!devices.length) {
+    return null;
+  }
+  const sorted = [...devices].sort((a, b) => {
+    const aTime = Date.parse(a.lastUpdated || a.registeredAt || '') || 0;
+    const bTime = Date.parse(b.lastUpdated || b.registeredAt || '') || 0;
+    return bTime - aTime;
+  });
+  const nonLegacy = sorted.find(device => device.deviceId !== 'legacy');
+  return nonLegacy ?? sorted[0];
+};
+
+const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
+  const primary = selectPrimaryDevice(devices);
+  if (!primary) {
+    return [];
+  }
+  const rest = devices.filter(device => device.deviceId !== primary.deviceId);
+  return [primary, ...rest];
+};
+
+/**
  * Find a specific device by ID from a TunnelRegistration.
  */
 const findDeviceById = (
@@ -1824,9 +1849,11 @@ const resolveAgentBaseUrl = async (
         nonce
       );
     }
-    // Use first enabled device (for backward compatibility)
-    targetTunnelUrl = enabledDevices[0].tunnelUrl;
-    targetDeviceName = enabledDevices[0].deviceName;
+    // Use primary (most recently updated, prefer non-legacy) device
+    const primaryDevice = selectPrimaryDevice(enabledDevices);
+    const chosenDevice = primaryDevice ?? enabledDevices[0];
+    targetTunnelUrl = chosenDevice.tunnelUrl;
+    targetDeviceName = chosenDevice.deviceName;
   }
 
   const tunnelOrigin = normalizeBaseUrl(targetTunnelUrl);
@@ -2201,6 +2228,8 @@ const serveStaticChatPage = async (
 const handleChatRequest = async (c: HonoRequestContext) => {
   const nonce = generateNonce();
   const url = new URL(c.req.url);
+  const isAuthRequest = url.pathname === '/remote-access/user/api/chats/auth';
+  const isRemoteUserPath = url.pathname.startsWith('/remote-access/user');
   const userChatMatch = url.pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?$/);
   if (userChatMatch) {
     const agentIdFromPath = decodeURIComponent(userChatMatch[1] ?? '').trim();
@@ -2291,6 +2320,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   } else {
     console.log('[RemoteChatProxy] No Authorization header on request', url.pathname);
   }
+  if (isRemoteUserPath) {
+    console.log('[RemoteChatProxy] Debug request (remote-access/user)', {
+      path: url.pathname,
+      method: c.req.raw.method,
+      hasAuthHeader: Boolean(rawAuthHeader),
+      accept: c.req.header('accept') ?? null,
+      origin: c.req.header('origin') ?? null,
+      agentIdParam: url.searchParams.get('agentId'),
+      deviceIdParam: url.searchParams.get('deviceId'),
+    });
+  }
 
   if (!agentId && !isAgentOptional) {
     return respondWithError(
@@ -2376,6 +2416,161 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         nonce
       );
     }
+  }
+
+  const normalizeAuthProxyResponse = async (response: Response): Promise<Response> => {
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = contentType.toLowerCase().includes('application/json');
+    if (isJson) {
+      return response;
+    }
+    const bodyText = await response.text().catch(() => '');
+    console.warn('[RemoteChatProxy] /chats/auth returned non-JSON response', {
+      status: response.status,
+      contentType,
+      bodyPreview: bodyText.slice(0, 200),
+    });
+    const message =
+      bodyText && bodyText.trim().length > 0
+        ? bodyText.slice(0, 300)
+        : 'Unable to start verification. Please try again.';
+    return respondWithError(
+      c,
+      {
+        status: response.status || 502,
+        code: 'verification_failed',
+        title: 'Unable to start verification',
+        message,
+        hint: 'Ensure the desktop app is running and Anywhere Access is enabled, then retry.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
+  };
+
+  if (url.pathname === '/remote-access/user/api/chats/auth' && !agentId) {
+    const authMethod = c.req.raw.method.toUpperCase();
+    const authHasBody = !SAFE_HTTP_METHODS.has(authMethod);
+    let authBodyBuffer: ArrayBuffer | null = null;
+    if (authHasBody) {
+      try {
+        authBodyBuffer = await c.req.raw.arrayBuffer();
+      } catch (error) {
+        console.error('[RemoteChatProxy] Failed to buffer /chats/auth body:', error);
+        return respondWithError(
+          c,
+          {
+            status: 502,
+            code: 'proxy_error',
+            title: 'Request proxy error',
+            message: 'Unable to buffer the request body for verification.',
+          },
+          nonce
+        );
+      }
+    }
+
+    const tunnelInfo = await getTunnelRegistration(c, user.id);
+    if (!tunnelInfo) {
+      return respondWithError(
+        c,
+        {
+          status: 404,
+          code: 'anywhere_access_disabled',
+          title: 'Anywhere Access is disabled',
+          message: 'This agent does not have Anywhere Access enabled on your desktop app.',
+          hint: 'Open the Aglit desktop app, enable Anywhere Access for the agent, then retry.',
+          actions: [{ label: 'Try again', href: c.req.url }],
+        },
+        nonce
+      );
+    }
+
+    const enabledDevices = getEnabledDevices(tunnelInfo);
+    if (enabledDevices.length === 0) {
+      return respondWithError(
+        c,
+        {
+          status: 404,
+          code: 'anywhere_access_disabled',
+          title: 'Anywhere Access is disabled',
+          message: 'No devices have Anywhere Access enabled.',
+          hint: 'Open the Aglit desktop app, enable Anywhere Access, then retry.',
+          actions: [{ label: 'Try again', href: c.req.url }],
+        },
+        nonce
+      );
+    }
+
+    const requestedDeviceId = url.searchParams.get('deviceId')?.trim() || null;
+    const buildAuthTargetUrl = (base: string) => {
+      const target = new URL(base);
+      // Preserve all query params except deviceId (handled by proxy routing).
+      for (const [key, value] of url.searchParams.entries()) {
+        if (key === 'deviceId') {
+          continue;
+        }
+        target.searchParams.append(key, value);
+      }
+      return target.toString();
+    };
+    const orderedDevices = orderDevicesForFallback(enabledDevices);
+    let devicesToTry = orderedDevices;
+    if (requestedDeviceId) {
+      const requestedDevice = findDeviceById(tunnelInfo, requestedDeviceId);
+      if (!requestedDevice) {
+        console.warn('[RemoteChatProxy] Requested device not found; falling back to others.', {
+          requestedDeviceId,
+          availableDevices: enabledDevices.map(d => d.deviceId),
+        });
+      } else {
+        devicesToTry = [
+          requestedDevice,
+          ...orderedDevices.filter(device => device.deviceId !== requestedDevice.deviceId),
+        ];
+      }
+    }
+    const forwardedPath = '/remote-access/user/api/chats/auth';
+
+    for (const device of devicesToTry) {
+      const tunnelOrigin = normalizeBaseUrl(device.tunnelUrl);
+      if (!tunnelOrigin) {
+        continue;
+      }
+      const targetUrl = buildAuthTargetUrl(`${tunnelOrigin}${forwardedPath}`);
+      try {
+        const proxyRequest = createProxiedRequest(
+          c.req.raw,
+          targetUrl,
+          authenticatedUser,
+          agentId,
+          authBodyBuffer
+        );
+        const response = await fetch(proxyRequest);
+        if (response.ok || response.status === 401) {
+          return await normalizeAuthProxyResponse(response);
+        }
+        if (![502, 503, 504, 530].includes(response.status)) {
+          return await normalizeAuthProxyResponse(response);
+        }
+        await response.body?.cancel();
+      } catch {
+        // Try next device on network errors
+      }
+    }
+
+    return respondWithError(
+      c,
+      {
+        status: 502,
+        code: 'tunnel_unreachable',
+        title: 'Connecting to desktop agent…',
+        message: 'We could not connect to any desktop device.',
+        hint: 'Ensure at least one desktop app is running with Anywhere Access enabled, then retry.',
+        actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+      },
+      nonce
+    );
   }
 
   console.log('[RemoteChatProxy] Resolving agent base URL:', {
@@ -3089,6 +3284,22 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       const contentType = mutableHeaders.get('content-type') || '';
       if (contentType.includes('text/html')) {
+        if (isRemoteUserPath) {
+          try {
+            const previewBody = await response.clone().text();
+            console.warn('[RemoteChatProxy] HTML response for remote-access/user', {
+              path: url.pathname,
+              status: response.status,
+              contentType,
+              bodyPreview: previewBody.slice(0, 200),
+            });
+          } catch (error) {
+            console.warn('[RemoteChatProxy] Failed to preview HTML response', error);
+          }
+        }
+        if (isAuthRequest) {
+          return await normalizeAuthProxyResponse(response);
+        }
         const html = await response.text();
         const apiPrefix =
           CHAT_SCOPE_API_PREFIXES[scopeInfo?.scope ?? DEFAULT_CHAT_SCOPE] ??
