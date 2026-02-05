@@ -2270,6 +2270,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                 agentName={agentName}
                 text={effectiveDialogText}
                 italic={isItalicDialogText}
+                resetKey={resolvedSessionId ?? `mount:${mountIdRef.current}`}
                 onOpenReasoning={
                   resolvedSessionId
                     ? () => setShowReasoningDialog(resolvedSessionId, true)

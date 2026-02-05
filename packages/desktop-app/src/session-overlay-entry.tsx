@@ -26,6 +26,9 @@ import { useThemeStore } from './stores/themeStore';
 if (typeof window !== 'undefined') {
   (window as { __AGLIT_WINDOW_ROLE__?: string }).__AGLIT_WINDOW_ROLE__ = 'session-overlay';
 }
+if (typeof document !== 'undefined') {
+  document.documentElement.dataset.windowRole = 'session-overlay';
+}
 
 // Initialize theme from store (triggers applyTheme via subscription)
 useThemeStore.getState();

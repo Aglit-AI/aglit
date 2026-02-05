@@ -6,6 +6,7 @@ type VoiceChatDialogPanelProps = {
   agentName: string;
   text: string;
   italic: boolean;
+  resetKey?: string | null;
   onOpenReasoning?: () => void;
 };
 
@@ -13,6 +14,7 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
   agentName,
   text,
   italic,
+  resetKey,
   onOpenReasoning,
 }: VoiceChatDialogPanelProps) {
   const dialogScrollRef = useRef<HTMLDivElement>(null);
@@ -20,13 +22,25 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
   const [dialogCanScrollUp, setDialogCanScrollUp] = useState(false);
   const [dialogCanScrollDown, setDialogCanScrollDown] = useState(false);
   const dialogIsInteractive = Boolean(onOpenReasoning);
+  const DEFAULT_DIALOG_HEIGHT = 68;
   const MIN_DIALOG_HEIGHT = 56;
   const DEFAULT_MAX_DIALOG_HEIGHT = 420;
   const [viewportMaxHeight, setViewportMaxHeight] = useState(DEFAULT_MAX_DIALOG_HEIGHT);
+  const [dialogHeight, setDialogHeight] = useState(DEFAULT_DIALOG_HEIGHT);
+  const resizeStartRef = useRef<{ y: number; height: number } | null>(null);
+  const suppressClickRef = useRef(false);
   const resolvedMaxHeight = Math.max(
     MIN_DIALOG_HEIGHT,
     Math.min(DEFAULT_MAX_DIALOG_HEIGHT, viewportMaxHeight)
   );
+
+  useEffect(() => {
+    setDialogHeight(prev => Math.min(prev, resolvedMaxHeight));
+  }, [resolvedMaxHeight]);
+
+  useEffect(() => {
+    setDialogHeight(Math.min(DEFAULT_DIALOG_HEIGHT, resolvedMaxHeight));
+  }, [DEFAULT_DIALOG_HEIGHT, resolvedMaxHeight, resetKey]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -61,7 +75,7 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
     checkOverflow();
     const timeout = setTimeout(checkOverflow, 50);
     return () => clearTimeout(timeout);
-  }, [text, resolvedMaxHeight]);
+  }, [text, dialogHeight]);
 
   const handleDialogScroll = useCallback(() => {
     const node = dialogScrollRef.current;
@@ -71,6 +85,38 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
     setDialogHasOverflow(hasOverflow);
     setDialogCanScrollDown(node.scrollTop + node.clientHeight < node.scrollHeight - 2);
   }, []);
+
+  const handleResizePointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.setPointerCapture) {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }
+      suppressClickRef.current = true;
+      resizeStartRef.current = { y: event.clientY, height: dialogHeight };
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        if (!resizeStartRef.current) return;
+        const delta = resizeStartRef.current.y - moveEvent.clientY;
+        const nextHeight = Math.min(
+          resolvedMaxHeight,
+          Math.max(MIN_DIALOG_HEIGHT, resizeStartRef.current.height + delta)
+        );
+        setDialogHeight(nextHeight);
+      };
+      const handlePointerUp = () => {
+        resizeStartRef.current = null;
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+      };
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+    },
+    [dialogHeight, resolvedMaxHeight]
+  );
 
   return (
     <div className="pointer-events-auto">
@@ -84,7 +130,12 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
         }}
         onClick={
           dialogIsInteractive
-            ? () => {
+            ? event => {
+                if (suppressClickRef.current) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  return;
+                }
                 onOpenReasoning?.();
               }
             : undefined
@@ -104,6 +155,15 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
       >
         {/* Inner dialog box */}
         <div className="bg-slate-900/95 backdrop-blur-sm rounded-md px-5 py-3 relative">
+          <div
+            className="absolute left-0 right-0 top-0 h-4 cursor-row-resize"
+            onPointerDown={handleResizePointerDown}
+            onClick={event => {
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+            title="Drag to resize"
+          />
           {/* Speaker name tag */}
           <div className="absolute -top-3 left-4">
             <div
@@ -120,7 +180,7 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
           <div
             ref={dialogScrollRef}
             className="text-white/95 text-sm leading-relaxed overflow-y-auto pr-1"
-            style={{ maxHeight: resolvedMaxHeight }}
+            style={{ height: dialogHeight, maxHeight: resolvedMaxHeight }}
             onScroll={handleDialogScroll}
           >
             <MarkdownRenderer

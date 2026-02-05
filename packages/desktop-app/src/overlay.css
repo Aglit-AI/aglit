@@ -11,6 +11,11 @@ html {
   font-size: clamp(14px, 1vw + 10px, 18px);
 }
 
+/* Keep windowed chat overlay at 1x scale */
+html[data-window-role='session-overlay'] {
+  font-size: 16px;
+}
+
 /* Override background for transparent overlay windows */
 html,
 body,

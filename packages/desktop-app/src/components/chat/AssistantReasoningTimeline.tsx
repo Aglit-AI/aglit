@@ -487,12 +487,12 @@ export const AssistantReasoningTimeline = memo(
                       }`}
                     />
                   </span>
-                  <div className="ml-6 flex flex-col gap-2 text-[11px] sm:text-xs text-slate-100">
+                  <div className="ml-6 flex flex-col gap-2 text-sm text-slate-100">
                     <div className="flex items-start gap-2">
                       <div className="flex-1 min-w-0">
                         <MarkdownRenderer
                           content={row.text}
-                          className="prose prose-invert prose-xs max-w-none"
+                          className="prose prose-invert prose-sm max-w-none"
                           enableBreaks
                         />
                       </div>

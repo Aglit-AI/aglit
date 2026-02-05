@@ -157,6 +157,38 @@ export class WaitForMessageTool extends BaseTool {
           lastAssistantTs = lastAssistantTs === null ? ts : Math.max(lastAssistantTs, ts);
         }
       }
+      const toolExecutions = Array.isArray(conversation.toolExecutions)
+        ? conversation.toolExecutions
+        : [];
+      for (const execution of toolExecutions) {
+        if ((execution as { hiddenFromConversation?: boolean }).hiddenFromConversation === true) {
+          continue;
+        }
+        const toolName = typeof execution.toolName === 'string' ? execution.toolName : '';
+        const args =
+          execution.arguments && typeof execution.arguments === 'object'
+            ? (execution.arguments as Record<string, unknown>)
+            : {};
+        let isAssistantResponse = false;
+        if (toolName === 'p1_avatar') {
+          const action = typeof args.action === 'string' ? args.action : '';
+          isAssistantResponse = action === 'speak';
+        } else if (toolName === 'p1_system') {
+          const action = typeof args.action === 'string' ? args.action : '';
+          isAssistantResponse = action === 'respond_to_user' || action === 'request_clarification';
+        }
+        if (!isAssistantResponse) {
+          continue;
+        }
+        const ts =
+          execution.timestamp instanceof Date
+            ? execution.timestamp.getTime()
+            : new Date(execution.timestamp as unknown as string | number).getTime();
+        if (!Number.isFinite(ts)) {
+          continue;
+        }
+        lastAssistantTs = lastAssistantTs === null ? ts : Math.max(lastAssistantTs, ts);
+      }
       if (!lastUserMessage) {
         return null;
       }
