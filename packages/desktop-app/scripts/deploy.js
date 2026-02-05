@@ -658,7 +658,12 @@ function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir })
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-prev-'));
 
   log(`Extracting previous zip ${zipName} for Sparkle delta generation...`);
-  const extractOk = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
+  let extractOk = tryRun(
+    `ditto -xk ${SPARKLE_DITTO_COPY_FLAGS} ${quote(zipPath)} ${quote(tempDir)}`
+  );
+  if (!extractOk) {
+    extractOk = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
+  }
   if (!extractOk) {
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -691,7 +696,7 @@ function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir })
 
   log(`Creating fallback Sparkle zip: ${sparkleZipName}`);
   const zipOk = tryRun(
-    `ditto -c -k --sequesterRsrc --keepParent ${quote(appPath)} ${quote(sparkleZipPath)}`
+    `ditto -c -k ${SPARKLE_DITTO_ZIP_FLAGS} ${quote(appPath)} ${quote(sparkleZipPath)}`
   );
 
   try {
@@ -733,6 +738,9 @@ function findMacAppBundles(releaseDir) {
   return bundles;
 }
 
+const SPARKLE_DITTO_COPY_FLAGS = '--noextattr --noqtn';
+const SPARKLE_DITTO_ZIP_FLAGS = '--noextattr --noqtn --sequesterRsrc --keepParent';
+
 function createSparkleZips(version, { releaseDir, sparkleDir }) {
   if (process.platform !== 'darwin') {
     return [];
@@ -750,8 +758,13 @@ function createSparkleZips(version, { releaseDir, sparkleDir }) {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-'));
     const stagingAppPath = path.join(tempDir, bundle.appName);
 
-    // Use ditto to preserve code signatures and extended attributes.
-    run(`ditto ${quote(bundle.appPath)} ${quote(stagingAppPath)}`);
+    // Copy without extended attributes to avoid Sparkle delta failures.
+    if (
+      !tryRun(`ditto ${SPARKLE_DITTO_COPY_FLAGS} ${quote(bundle.appPath)} ${quote(stagingAppPath)}`)
+    ) {
+      // Fallback if ditto doesn't recognize the flags.
+      run(`ditto ${quote(bundle.appPath)} ${quote(stagingAppPath)}`);
+    }
 
     log(`Sanitizing extended attributes for ${bundle.appName} (${bundle.arch})...`);
     clearXattrsRecursive(stagingAppPath, { fatal: false });
@@ -760,9 +773,7 @@ function createSparkleZips(version, { releaseDir, sparkleDir }) {
     const sparkleZipPath = path.join(sparkleDir, sparkleZipName);
 
     log(`Creating Sparkle zip: ${sparkleZipName}`);
-    run(
-      `ditto -c -k --sequesterRsrc --keepParent ${quote(stagingAppPath)} ${quote(sparkleZipPath)}`
-    );
+    run(`ditto -c -k ${SPARKLE_DITTO_ZIP_FLAGS} ${quote(stagingAppPath)} ${quote(sparkleZipPath)}`);
 
     sparkleZipPaths.push(sparkleZipPath);
 
