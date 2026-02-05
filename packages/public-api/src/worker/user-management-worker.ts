@@ -875,6 +875,9 @@ const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, s
   }
 };
 
+const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
+const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
+
 const hasSignedRemoteSessionHeaders = (c: WorkerContext): boolean => {
   const nonce =
     c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce') ?? '';
@@ -896,6 +899,15 @@ const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration 
   });
   const nonLegacy = sorted.find(device => device.deviceId !== 'legacy');
   return nonLegacy ?? sorted[0];
+};
+
+const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
+  const primary = selectPrimaryDevice(devices);
+  if (!primary) {
+    return [];
+  }
+  const rest = devices.filter(device => device.deviceId !== primary.deviceId);
+  return [primary, ...rest];
 };
 
 const findDeviceById = (record: UserTunnelRecord, deviceId: string): DeviceRegistration | null => {
@@ -920,6 +932,70 @@ const findDeviceById = (record: UserTunnelRecord, deviceId: string): DeviceRegis
   }
 
   return null;
+};
+
+const proxyDesktopWithDeviceFallback = async (
+  c: WorkerContext,
+  userId: string,
+  tunnelRecord: UserTunnelRecord,
+  devices: DeviceRegistration[],
+  requestFactory: ProxyRequestFactory,
+  logLabel: string
+): Promise<ProxyAttemptRawResult> => {
+  const orderedDevices = orderDevicesForFallback(devices);
+  if (orderedDevices.length === 0) {
+    return {
+      ok: false,
+      reason: 'missing',
+      details: 'No enabled devices available',
+    };
+  }
+
+  let lastError: ProxyAttemptRawResult | null = null;
+
+  for (const device of orderedDevices) {
+    const proxyResult = await proxyDesktopWithRetriesRaw(
+      c,
+      userId,
+      {
+        ...tunnelRecord,
+        tunnelUrl: device.tunnelUrl,
+        enabled: device.enabled,
+      },
+      requestFactory
+    );
+
+    if (!proxyResult.ok) {
+      lastError = proxyResult;
+      if (proxyResult.reason === 'missing' || proxyResult.reason === 'disabled') {
+        return proxyResult;
+      }
+      continue;
+    }
+
+    const response = proxyResult.response;
+    if (response.ok || !isTransientTunnelStatus(response.status)) {
+      return proxyResult;
+    }
+
+    console.warn(
+      `⚠️ [Proxy] ${logLabel} device ${device.deviceId} returned ${response.status}; trying next device`
+    );
+    await response.body?.cancel();
+    lastError = {
+      ok: false,
+      reason: 'network',
+      details: `Transient status ${response.status}`,
+    };
+  }
+
+  return (
+    lastError ?? {
+      ok: false,
+      reason: 'invalid',
+      details: 'Unable to obtain valid response from any device',
+    }
+  );
 };
 
 const parseCookieValue = (cookieHeader: string | null, name: string): string | null => {
@@ -4077,6 +4153,10 @@ app.get('/me/agents', requireAuth, async c => {
     if (shouldAggregate) {
       // Ask the desktop to return plaintext so we can aggregate across devices.
       baseHeaders['x-aglit-response-plaintext'] = '1';
+      // Strip signing/encryption headers to ensure plaintext responses for aggregation.
+      delete baseHeaders['x-aglit-request-nonce'];
+      delete baseHeaders['x-aglit-request-signature'];
+      delete baseHeaders['x-aglit-encrypted'];
     }
 
     const signedRequest = hasSignedRemoteSessionHeaders(c);
@@ -4222,71 +4302,6 @@ app.get('/me/agents', requireAuth, async c => {
         status: proxiedResponse.status,
         headers,
       });
-    }
-
-    if (shouldAggregate && !signedRequest) {
-      // No remote session yet. Probe devices one at a time and stop on the first
-      // device that either succeeds or returns a 401 challenge, to avoid lighting
-      // up multiple desktops at once.
-      const primaryDevice = selectPrimaryDevice(enabledDevices);
-      const orderedDevices = primaryDevice
-        ? [
-            primaryDevice,
-            ...enabledDevices.filter(device => device.deviceId !== primaryDevice.deviceId),
-          ]
-        : enabledDevices;
-
-      for (const device of orderedDevices) {
-        const result = await fetchAgentsFromDevice(device, baseHeaders);
-
-        if (result.kind === 'success') {
-          const { agents } = result;
-          const shortName = shortenDeviceName(device.deviceName);
-          const aggregatedAgents = agents.map(agent => ({
-            ...agent,
-            id: createCompositeAgentId(agent.id, device.deviceId),
-            name: enabledDevices.length > 1 ? `${agent.name} (${shortName})` : agent.name,
-            _originalId: agent.id,
-            _deviceId: device.deviceId,
-            _deviceName: device.deviceName,
-          }));
-
-          return c.json({
-            success: true,
-            agents: aggregatedAgents,
-            totalCount: aggregatedAgents.length,
-            userEmail: oauthEmail,
-            _deviceStatus: {
-              total: enabledDevices.length,
-              online: 1,
-              offline: enabledDevices.length - 1,
-            },
-          });
-        }
-
-        if (result.kind === 'error' && result.status === 401) {
-          const authBody = typeof result.body === 'object' && result.body ? result.body : {};
-          return c.json(
-            {
-              error: 'Unauthorized',
-              message: 'Remote session authentication required.',
-              ...authBody,
-              _challengeDeviceId: result.device.deviceId,
-              _challengeDeviceName: result.device.deviceName,
-            },
-            401
-          );
-        }
-      }
-
-      return c.json(
-        {
-          error: 'Service Unavailable',
-          message:
-            'Desktop device is temporarily unavailable while requesting verification. Please retry shortly.',
-        },
-        502
-      );
     }
 
     // Multi-device mode: fetch from all devices in parallel
@@ -4476,16 +4491,6 @@ app.get('/me/chats', requireAuth, async c => {
       );
     }
 
-    const primaryDevice = selectPrimaryDevice(enabledDevices);
-    const effectiveTunnelRecord =
-      primaryDevice && primaryDevice.tunnelUrl
-        ? {
-            ...tunnelRecord,
-            tunnelUrl: primaryDevice.tunnelUrl,
-            enabled: primaryDevice.enabled,
-          }
-        : tunnelRecord;
-
     // Forward query parameters
     const queryParams = c.req.query();
     const queryEntries = Object.entries(queryParams).filter(([key]) => key !== 'deviceId');
@@ -4504,17 +4509,19 @@ app.get('/me/chats', requireAuth, async c => {
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetriesRaw(
+    const proxyResult = await proxyDesktopWithDeviceFallback(
       c,
       userId,
-      effectiveTunnelRecord,
+      tunnelRecord,
+      enabledDevices,
       tunnelUrl => ({
         url: buildTunnelPath(tunnelUrl, relativePath),
         init: {
           method: 'GET',
           headers: baseHeaders,
         },
-      })
+      }),
+      'chats'
     );
 
     if (!proxyResult.ok) {
