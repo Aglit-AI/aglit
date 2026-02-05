@@ -1623,6 +1623,8 @@ const extractToolOutputText = (result: unknown): string | null => {
 
 type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessionActions'> & {
   onProviderAuthRequired?: (payload: ProviderAuthRequiredPayload) => void;
+  /** Local auto-approve override to suppress notifications during sync races. */
+  autoApproveToolsOverride?: boolean;
 };
 
 export type AttachmentPayload = SessionMessageAttachment & {
@@ -1724,6 +1726,7 @@ export function useChatDialogController({
   examplePhraseTagFilter = null,
   windowed = false,
   onProviderAuthRequired,
+  autoApproveToolsOverride,
 }: ControllerConfig): ChatDialogController {
   // For autoLaunch, don't prefill the input (user doesn't need to see it)
   // For manual launches, prefill by default
@@ -1980,8 +1983,11 @@ export function useChatDialogController({
     }
     // Don't auto-focus if agent mode (autoApproveTools) is enabled - the tool will auto-approve
     // and we don't want to steal focus from whatever the user is working on
-    const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
-    const isManual = pendingToolApproval?.type === 'manual';
+    const isAgentModeEnabled =
+      currentSession?.sessionContext?.autoApproveTools === true ||
+      autoApproveToolsOverride === true;
+    const isManual =
+      pendingToolApproval?.type === 'manual' || pendingToolApproval?.type === 'permission';
     if (isAgentModeEnabled && !isManual) {
       return;
     }
@@ -1992,7 +1998,12 @@ export function useChatDialogController({
           console.warn('[ChatDialogController] Failed to focus app for tool approval:', error)
         );
     }
-  }, [pendingToolApproval?.id, currentSession?.sessionContext?.autoApproveTools]);
+  }, [
+    pendingToolApproval?.id,
+    pendingToolApproval?.type,
+    currentSession?.sessionContext?.autoApproveTools,
+    autoApproveToolsOverride,
+  ]);
   useEffect(() => {
     if (pendingToolApproval || currentSession?.pausedAction?.status === 'pending') {
       return;
@@ -2091,10 +2102,12 @@ export function useChatDialogController({
     if (!pendingToolApproval) {
       return;
     }
-    if (pendingToolApproval.type === 'manual') {
+    if (pendingToolApproval.type === 'manual' || pendingToolApproval.type === 'permission') {
       return;
     }
-    const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
+    const isAgentModeEnabled =
+      currentSession?.sessionContext?.autoApproveTools === true ||
+      autoApproveToolsOverride === true;
     if (!isAgentModeEnabled) {
       return;
     }
@@ -2112,6 +2125,7 @@ export function useChatDialogController({
     pendingToolApproval?.id,
     pendingToolApproval?.type,
     currentSession?.sessionContext?.autoApproveTools,
+    autoApproveToolsOverride,
     approvingToolId,
     biometricToolApprovalEnabled,
   ]);
@@ -5673,7 +5687,9 @@ export function useChatDialogController({
 
         if (requiresApprovalParam) {
           const hasPendingApproval = pendingToolApproval?.status === 'pending';
-          const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
+          const isAgentModeEnabled =
+            currentSession?.sessionContext?.autoApproveTools === true ||
+            autoApproveToolsOverride === true;
           if (!hasPendingApproval && !isAgentModeEnabled) {
             const approvalRequest =
               typeof toolArgs.x_aglit_ai_approval_request === 'string' &&
@@ -5926,8 +5942,14 @@ export function useChatDialogController({
           sessionEndedRef.current = false;
         }
         // Check if agent mode (autoApproveTools) is enabled - auto-approve non-manual tools
-        const isAgentModeEnabled = currentSession?.sessionContext?.autoApproveTools === true;
-        if (isAgentModeEnabled && pausedAction.type !== 'manual') {
+        const isAgentModeEnabled =
+          currentSession?.sessionContext?.autoApproveTools === true ||
+          autoApproveToolsOverride === true;
+        if (
+          isAgentModeEnabled &&
+          pausedAction.type !== 'manual' &&
+          pausedAction.type !== 'permission'
+        ) {
           // Auto-approve the tool since autopilot is enabled
           // This handles race conditions where the backend started a tool before
           // receiving the autopilot update, or when autopilot was enabled while
@@ -6517,6 +6539,7 @@ export function useChatDialogController({
       storeActiveSession?.hasPendingApproval,
       currentSession?.pausedAction?.status,
       currentSession?.sessionContext?.autoApproveTools,
+      autoApproveToolsOverride,
       currentSession?.sessionContext?.providerSettings?.chatProvider,
       currentSession?.id,
       currentSession?.lastActivity,

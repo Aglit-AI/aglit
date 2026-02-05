@@ -469,8 +469,8 @@ const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
 
-// Native module for storing encryption keys in shared keychain (iOS only)
-// This allows the NotificationService extension to access the private key for E2E decryption
+// Native module for storing encryption keys for background notification decryption.
+// iOS uses shared keychain; Android uses encrypted shared preferences.
 interface SharedKeychainModuleInterface {
   storeEncryptionKey(privateKeyBase64: string): Promise<boolean>;
   getEncryptionKey(): Promise<string | null>;
@@ -478,7 +478,9 @@ interface SharedKeychainModuleInterface {
   hasEncryptionKey(): Promise<boolean>;
 }
 const SharedKeychainModule: SharedKeychainModuleInterface | undefined =
-  Platform.OS === 'ios' ? NativeModules.SharedKeychainModule : undefined;
+  Platform.OS === 'ios' || Platform.OS === 'android'
+    ? NativeModules.SharedKeychainModule
+    : undefined;
 
 const FALLBACK_ACCESS_TOKEN_TTL_MS = 55 * 60 * 1000; // 55 minutes
 const REFRESH_MARGIN_MS = 60 * 1000; // refresh one minute before expiry
@@ -4504,7 +4506,7 @@ true;
                   storedParsed.privateKeyBase64,
                   storedParsed.serverPublicKeyBase64
                 );
-                // Sync private key to shared keychain for NotificationService (iOS only)
+                // Sync private key to native storage for background notification decryption
                 if (SharedKeychainModule) {
                   void SharedKeychainModule.storeEncryptionKey(storedParsed.privateKeyBase64).catch(
                     err =>
@@ -4831,7 +4833,7 @@ true;
       await SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY);
       await SecureStore.deleteItemAsync(SIGNING_KEYS_STORAGE_KEY);
       await SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY);
-      // Also delete from shared keychain (iOS NotificationService extension)
+      // Also delete from native storage used by background notification decryption
       if (SharedKeychainModule) {
         void SharedKeychainModule.deleteEncryptionKey().catch(() => {});
       }
@@ -5163,7 +5165,7 @@ true;
               console.log('[auth] Restored device encryption keys from storage');
               // Mark that we had a valid session (for connection lost detection)
               hadValidSessionRef.current = true;
-              // Sync private key to shared keychain for NotificationService extension (iOS only)
+              // Sync private key to native storage for background notification decryption
               if (SharedKeychainModule) {
                 void SharedKeychainModule.storeEncryptionKey(parsed.privateKeyBase64).catch(err =>
                   console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
@@ -6893,7 +6895,7 @@ true;
         ),
       ]).catch(err => console.warn('[2FA] Failed to persist keys:', err));
 
-      // Store private key in shared keychain for NotificationService extension (iOS only)
+      // Store private key in native storage for background notification decryption
       if (SharedKeychainModule) {
         try {
           await SharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);

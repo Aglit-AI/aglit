@@ -94,6 +94,12 @@ interface Env {
   APNS_KEY_ID: string;
   APNS_TEAM_ID: string;
   APNS_USE_SANDBOX?: string;
+  // FCM Push Notification configuration (Android)
+  FCM_SERVICE_ACCOUNT_JSON?: string;
+  FCM_PROJECT_ID?: string;
+  FCM_CLIENT_EMAIL?: string;
+  FCM_PRIVATE_KEY?: string;
+  FCM_TOKEN_URI?: string;
 }
 
 // Create Hono app with type safety
@@ -453,6 +459,235 @@ async function sendAPNsNotification(
       error: error instanceof Error ? error.message : 'Unknown error sending to APNs',
     };
   }
+}
+
+type FcmServiceAccount = {
+  client_email: string;
+  private_key: string;
+  project_id: string;
+  token_uri?: string;
+};
+
+let cachedFcmToken: { token: string; expiresAt: number; projectId: string } | null = null;
+
+const normalizeServiceAccountKey = (privateKey: string): string => privateKey.replace(/\\n/g, '\n');
+
+const resolveFcmServiceAccount = (env: Env): FcmServiceAccount | null => {
+  if (env.FCM_SERVICE_ACCOUNT_JSON) {
+    try {
+      const parsed = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON) as FcmServiceAccount;
+      if (!parsed.client_email || !parsed.private_key || !parsed.project_id) {
+        return null;
+      }
+      return {
+        client_email: parsed.client_email,
+        private_key: normalizeServiceAccountKey(parsed.private_key),
+        project_id: env.FCM_PROJECT_ID || parsed.project_id,
+        token_uri: env.FCM_TOKEN_URI || parsed.token_uri,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  if (env.FCM_CLIENT_EMAIL && env.FCM_PRIVATE_KEY && env.FCM_PROJECT_ID) {
+    return {
+      client_email: env.FCM_CLIENT_EMAIL,
+      private_key: normalizeServiceAccountKey(env.FCM_PRIVATE_KEY),
+      project_id: env.FCM_PROJECT_ID,
+      token_uri: env.FCM_TOKEN_URI,
+    };
+  }
+
+  return null;
+};
+
+async function importServiceAccountKey(privateKeyPem: string): Promise<CryptoKey> {
+  const pemContents = privateKeyPem
+    .replace(/REDACTED PRIVATE KEY/, '')
+    .replace(/\s/g, '');
+
+  const binaryString = atob(pemContents);
+  const bytes = new Uint8Array(binaryString.length);
+  for (let i = 0; i < binaryString.length; i++) {
+    bytes[i] = binaryString.charCodeAt(i);
+  }
+
+  return crypto.subtle.importKey(
+    'pkcs8',
+    bytes.buffer,
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+}
+
+async function generateFcmJwt(
+  serviceAccount: FcmServiceAccount,
+  tokenUri: string
+): Promise<string> {
+  const header = {
+    alg: 'RS256',
+    typ: 'JWT',
+  };
+
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    iss: serviceAccount.client_email,
+    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: tokenUri,
+    iat: now,
+    exp: now + 3600,
+  };
+
+  const encoder = new TextEncoder();
+  const headerB64 = base64urlEncode(JSON.stringify(header));
+  const payloadB64 = base64urlEncode(JSON.stringify(payload));
+  const signatureInput = `${headerB64}.${payloadB64}`;
+
+  const privateKey = await importServiceAccountKey(serviceAccount.private_key);
+  const signature = await crypto.subtle.sign(
+    { name: 'RSASSA-PKCS1-v1_5' },
+    privateKey,
+    encoder.encode(signatureInput)
+  );
+  const signatureB64 = base64urlEncode(new Uint8Array(signature));
+
+  return `${signatureInput}.${signatureB64}`;
+}
+
+async function getFcmAccessToken(env: Env): Promise<{ token: string; projectId: string } | null> {
+  const serviceAccount = resolveFcmServiceAccount(env);
+  if (!serviceAccount || !serviceAccount.project_id) {
+    return null;
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+  if (cachedFcmToken && cachedFcmToken.expiresAt - 60 > now) {
+    return { token: cachedFcmToken.token, projectId: cachedFcmToken.projectId };
+  }
+
+  const tokenUri = serviceAccount.token_uri || 'https://oauth2.googleapis.com/token';
+  const jwt = await generateFcmJwt(serviceAccount, tokenUri);
+
+  const response = await fetch(tokenUri, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: jwt,
+    }).toString(),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const body = (await response.json()) as { access_token?: string; expires_in?: number };
+  if (!body.access_token || !body.expires_in) {
+    return null;
+  }
+
+  cachedFcmToken = {
+    token: body.access_token,
+    expiresAt: now + body.expires_in,
+    projectId: serviceAccount.project_id,
+  };
+
+  return { token: body.access_token, projectId: serviceAccount.project_id };
+}
+
+function buildFcmData(payload: PushNotificationPayload): Record<string, string> {
+  const data: Record<string, string> = {
+    title: payload.title,
+    message: payload.body,
+    type: payload.type,
+  };
+
+  if (payload.actionable !== undefined) {
+    data.actionable = payload.actionable ? 'true' : 'false';
+  }
+  if (payload.category) {
+    data.categoryId = payload.category;
+  }
+  if (payload.imageUrl) {
+    data.imageUrl = payload.imageUrl;
+  }
+
+  const extraData = payload.data ?? {};
+  for (const [key, value] of Object.entries(extraData)) {
+    if (value === undefined || value === null) {
+      continue;
+    }
+    if (key === 'encryptedPayload' && typeof value === 'object') {
+      data.encryptedPayload = JSON.stringify(value);
+      continue;
+    }
+    data[key] = typeof value === 'string' ? value : JSON.stringify(value);
+  }
+
+  const bodyPayload: Record<string, unknown> = {
+    ...extraData,
+    type: payload.type,
+    title: payload.title,
+    body: payload.body,
+    message: payload.body,
+    imageUrl: payload.imageUrl,
+    categoryId: payload.category,
+    actionable: payload.actionable,
+  };
+  data.body = JSON.stringify(bodyPayload);
+
+  return data;
+}
+
+async function sendFcmNotification(
+  env: Env,
+  deviceToken: string,
+  payload: PushNotificationPayload
+): Promise<{ success: boolean; error?: string; statusCode?: number }> {
+  const tokenInfo = await getFcmAccessToken(env);
+  if (!tokenInfo) {
+    return { success: false, error: 'FCM not configured on server' };
+  }
+
+  const url = `https://fcm.googleapis.com/v1/projects/${tokenInfo.projectId}/messages:send`;
+  const data = buildFcmData(payload);
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${tokenInfo.token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      message: {
+        token: deviceToken,
+        data,
+        android: {
+          priority: 'HIGH',
+        },
+      },
+    }),
+  });
+
+  if (response.ok) {
+    return { success: true, statusCode: response.status };
+  }
+
+  let errorMessage = `FCM returned ${response.status}`;
+  try {
+    const errorBody = (await response.json()) as { error?: { message?: string } };
+    if (errorBody.error?.message) {
+      errorMessage = errorBody.error.message;
+    }
+  } catch {
+    // Ignore JSON parse errors
+  }
+
+  return { success: false, error: errorMessage, statusCode: response.status };
 }
 
 /**
@@ -5320,11 +5555,8 @@ app.post('/me/push/send', requireAuth, async c => {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
 
-    // Validate APNs configuration
-    if (!c.env.APNS_KEY || !c.env.APNS_KEY_ID || !c.env.APNS_TEAM_ID) {
-      console.error('❌ [Push] APNs not configured - missing secrets');
-      return c.json({ success: false, error: 'APNs not configured on server' }, 503);
-    }
+    const hasApnsConfig = !!(c.env.APNS_KEY && c.env.APNS_KEY_ID && c.env.APNS_TEAM_ID);
+    const hasFcmConfig = resolveFcmServiceAccount(c.env) !== null;
 
     const body = await c.req.json<{
       payload?: PushNotificationPayload;
@@ -5378,8 +5610,12 @@ app.post('/me/push/send', requireAuth, async c => {
         continue;
       }
 
-      // Only send to APNs for iOS devices
+      // Send to APNs for iOS devices
       if (device.platform === 'ios' && device.service === 'apns') {
+        if (!hasApnsConfig) {
+          results.push({ deviceId, success: false, error: 'APNs not configured on server' });
+          continue;
+        }
         // Clean device token
         const cleanToken = device.pushToken.replace(/[<>\s]/g, '');
 
@@ -5402,6 +5638,33 @@ app.post('/me/push/send', requireAuth, async c => {
           // If token is no longer valid (410 Gone), mark device as expired
           if (result.statusCode === 410) {
             console.log(`🔔 [Push] Device token expired, marking as expired: ${deviceId}`);
+            device.status = 'expired';
+            await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+          }
+        }
+        continue;
+      }
+
+      if (device.platform === 'android' && device.service === 'fcm') {
+        if (!hasFcmConfig) {
+          results.push({ deviceId, success: false, error: 'FCM not configured on server' });
+          continue;
+        }
+
+        console.log(`🔔 [Push] Sending FCM to device ${deviceId.substring(0, 20)}...`);
+        const result = await sendFcmNotification(c.env, device.pushToken, payloadForDevice);
+
+        if (result.success) {
+          successCount++;
+          results.push({ deviceId, success: true });
+
+          device.lastNotificationAt = new Date().toISOString();
+          await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
+        } else {
+          results.push({ deviceId, success: false, error: result.error });
+
+          if (result.statusCode === 404) {
+            console.log(`🔔 [Push] FCM token expired, marking as expired: ${deviceId}`);
             device.status = 'expired';
             await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           }

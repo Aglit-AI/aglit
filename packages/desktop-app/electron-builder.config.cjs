@@ -1,3 +1,4 @@
+const path = require('path');
 const baseConfig = require('./package.json').build || {};
 
 const config = {
@@ -35,6 +36,18 @@ if (config.mac) {
       ...(sparklePublicKey ? { SUPublicEDKey: sparklePublicKey } : {}),
     },
   };
+}
+
+const releaseDirOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();
+if (releaseDirOverride) {
+  const resolved = path.isAbsolute(releaseDirOverride)
+    ? releaseDirOverride
+    : path.resolve(__dirname, '..', '..', '..', releaseDirOverride);
+  config.directories = {
+    ...(config.directories || {}),
+    output: resolved,
+  };
+  console.log(`[electron-builder] Using output dir override: ${resolved}`);
 }
 
 // GCP Cloud KMS signing (takes priority)

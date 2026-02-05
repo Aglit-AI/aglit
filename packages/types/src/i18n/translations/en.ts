@@ -835,7 +835,7 @@ export const en = {
       },
       todoSummary:
         '{{total}} total • {{resolved}} resolved ({{completed}} done, {{cancelled}} cancelled) • {{remaining}} remaining',
-      addTodo: 'Add todo',
+      addTodo: 'Add',
       addTodoPlaceholder: 'Enter a new todo...',
       adding: 'Adding...',
       markTodoDone: 'Mark as done',

@@ -47,6 +47,27 @@ const DEPLOY_LOG_DIR =
     ? path.join(process.env.APPDATA || os.homedir(), 'Aglit AI (Dev)', 'logs')
     : path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
 const DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
+let ACTIVE_RELEASE_DIR = null;
+
+function resolveReleaseDir() {
+  const override = (process.env.AGLIT_RELEASE_DIR || '').trim();
+  if (!override) {
+    return path.join(REPO_ROOT, 'release');
+  }
+  return path.isAbsolute(override) ? override : path.resolve(REPO_ROOT, override);
+}
+
+function getReleaseDir() {
+  if (!ACTIVE_RELEASE_DIR) {
+    ACTIVE_RELEASE_DIR = resolveReleaseDir();
+  }
+  return ACTIVE_RELEASE_DIR;
+}
+
+function setReleaseDir(dir) {
+  ACTIVE_RELEASE_DIR = dir;
+  process.env.AGLIT_RELEASE_DIR = dir;
+}
 
 // Ensure log directory exists
 function ensureLogDir() {
@@ -769,7 +790,7 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
 
   ensureSparkleTools();
 
-  const releaseDir = path.join(REPO_ROOT, 'release');
+  const releaseDir = getReleaseDir();
   if (!fs.existsSync(releaseDir)) {
     error('Release directory missing for Sparkle appcast generation.');
     process.exit(1);
@@ -842,7 +863,7 @@ function packageInstallers({ noSign = false } = {}) {
   log(`⏱️ Packaging start: ${new Date(packageStartMs).toISOString()}`);
 
   // Clean release directory
-  const releaseDir = path.join(__dirname, '../../../release');
+  let releaseDir = getReleaseDir();
   if (process.platform === 'win32' && process.env.AGLIT_DEPLOY_KILL_APP === '1') {
     // Best-effort: stop any running app instances that could lock the release dir.
     try {
@@ -855,9 +876,18 @@ function packageInstallers({ noSign = false } = {}) {
   try {
     removeReleaseDir(releaseDir);
   } catch (err) {
-    error(`Unable to clean release directory: ${releaseDir}`);
-    error('Close any process using files in the release folder and retry.');
-    process.exit(1);
+    if (process.platform !== 'win32') {
+      error(`Unable to clean release directory: ${releaseDir}`);
+      error('Close any process using files in the release folder and retry.');
+      process.exit(1);
+    }
+
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fallbackDir = `${releaseDir}-staging-${timestamp}`;
+    log(`⚠️ Unable to clean release dir; using fallback output: ${fallbackDir}`);
+    setReleaseDir(fallbackDir);
+    releaseDir = fallbackDir;
+    fs.mkdirSync(releaseDir, { recursive: true });
   }
 
   const env = { ...process.env };
@@ -904,18 +934,14 @@ function packageInstallers({ noSign = false } = {}) {
       log('📊 Packaging timing breakdown (from file mtimes):');
       if (appMtime) {
         logLine(
-          `  🧱 App bundle ready: ${toIso(appMtime)} (+${formatDur(
-            appMtime - packageStartMs
-          )})`
+          `  🧱 App bundle ready: ${toIso(appMtime)} (+${formatDur(appMtime - packageStartMs)})`
         );
       } else {
         logLine(`  🧱 App bundle ready: not found at ${appBundlePath}`);
       }
 
       if (appMtime && dmgMtime) {
-        logLine(
-          `  🔏 Signing + notarization window: ${formatDur(dmgMtime - appMtime)}`
-        );
+        logLine(`  🔏 Signing + notarization window: ${formatDur(dmgMtime - appMtime)}`);
       }
 
       if (dmgMtime) {
@@ -1053,7 +1079,7 @@ function generateReleaseNotes(version, { required = false } = {}) {
   notes += `- Source commit: ${commitSha}\n`;
   notes += `- Build date: ${new Date().toISOString()}\n`;
 
-  const releaseDir = path.join(REPO_ROOT, 'release');
+  const releaseDir = getReleaseDir();
   fs.mkdirSync(releaseDir, { recursive: true });
   const notesPath = path.join(releaseDir, 'release-notes.md');
   fs.writeFileSync(notesPath, notes.trim() + '\n', 'utf8');
@@ -1067,7 +1093,7 @@ function createGitHubRelease(version, notesFilePath) {
 
   const tagName = `v${version}`;
   const releaseName = `Desktop App v${version}`;
-  const releaseDir = path.join(__dirname, '../../../release');
+  const releaseDir = getReleaseDir();
 
   let resolvedNotesPath = notesFilePath;
   if (!resolvedNotesPath || !fs.existsSync(resolvedNotesPath)) {
@@ -1081,7 +1107,7 @@ Automated release created from manual deployment.
 - **Windows**: Download and run the .exe installer
 - **Linux**: Download and run the .AppImage file
 `.trim();
-    const fallbackDir = path.join(REPO_ROOT, 'release');
+    const fallbackDir = getReleaseDir();
     fs.mkdirSync(fallbackDir, { recursive: true });
     resolvedNotesPath = path.join(fallbackDir, 'release-notes.md');
     fs.writeFileSync(resolvedNotesPath, fallbackBody + '\n', 'utf8');

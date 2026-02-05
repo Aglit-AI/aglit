@@ -355,7 +355,7 @@
           "provider": "github",
           "owner": "Aglit-AI",
           "repo": "desktop-app-release-mac",
-          "updaterCacheDirName": "@aglit-ai-updater"
+          "updaterCacheDirName": "@aglit-aidesktop-app-updater"
         }
       ],
       "target": [
@@ -427,7 +427,7 @@
           "provider": "github",
           "owner": "Aglit-AI",
           "repo": "desktop-app-release-win",
-          "updaterCacheDirName": "@aglit-ai-updater"
+          "updaterCacheDirName": "@aglit-aidesktop-app-updater"
         }
       ],
       "target": [
@@ -454,7 +454,7 @@
           "provider": "github",
           "owner": "Aglit-AI",
           "repo": "desktop-app-release-linux",
-          "updaterCacheDirName": "@aglit-ai-updater"
+          "updaterCacheDirName": "@aglit-aidesktop-app-updater"
         }
       ],
       "target": "AppImage",

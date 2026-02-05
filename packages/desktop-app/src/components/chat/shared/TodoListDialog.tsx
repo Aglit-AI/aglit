@@ -558,54 +558,58 @@ export const TodoListDialog = memo(function TodoListDialog({
       title={t('chat.sessionTodoList')}
       maxWidth="xl"
       zIndex={100002}
-      contentClassName="px-3 sm:px-4 py-2.5 sm:py-3"
+      contentClassName="px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col min-h-0 overflow-hidden"
     >
-      <p className="text-[11px] text-slate-200/80">{t('chat.todoListDescription')}</p>
-      {hasQueuedMessages ? (
-        <div className="mt-3 overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/60">
-          <div ref={todoListRef} className="max-h-[60vh] overflow-y-auto">
-            {hasMoreToLoad && (
-              <div ref={loadMoreRef} className="flex items-center justify-center py-1.5">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+      <div className="flex flex-col flex-1 min-h-0">
+        <p className="text-[11px] text-slate-200/80">{t('chat.todoListDescription')}</p>
+        <div className="mt-3 flex-1 min-h-0">
+          {hasQueuedMessages ? (
+            <div className="h-full overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/60 flex flex-col">
+              <div ref={todoListRef} className="flex-1 min-h-0 overflow-y-auto">
+                {hasMoreToLoad && (
+                  <div ref={loadMoreRef} className="flex items-center justify-center py-1.5">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+                  </div>
+                )}
+                <div className="space-y-1.5 p-2.5">
+                  {visibleTodos.map(item => (
+                    <TodoItemCard
+                      key={item.id}
+                      item={item}
+                      proofStream={proofStreamsMap.get(item.id) ?? null}
+                      proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
+                      proofExecution={proofExecutionsMap.get(item.id) ?? null}
+                      onViewProof={handleViewProof}
+                      onViewToolExecution={onViewToolExecution}
+                      onCancelTodo={onCancelTodo}
+                      onMarkTodoDone={onMarkTodoDone}
+                      onViewStream={onViewStream}
+                    />
+                  ))}
+                </div>
               </div>
-            )}
-            <div className="space-y-1.5 p-2.5">
-              {visibleTodos.map(item => (
-                <TodoItemCard
-                  key={item.id}
-                  item={item}
-                  proofStream={proofStreamsMap.get(item.id) ?? null}
-                  proofTimestamp={item.proof ? getProofTimestamp(item.proof) : undefined}
-                  proofExecution={proofExecutionsMap.get(item.id) ?? null}
-                  onViewProof={handleViewProof}
-                  onViewToolExecution={onViewToolExecution}
-                  onCancelTodo={onCancelTodo}
-                  onMarkTodoDone={onMarkTodoDone}
-                  onViewStream={onViewStream}
-                />
-              ))}
+              <div className="border-t border-slate-700/50 bg-slate-800/30 px-2.5 py-1.5 text-[10px] text-slate-400">
+                <span>
+                  {t('chat.todoSummary', {
+                    total: todoSummary.total,
+                    resolved: todoSummary.resolved,
+                    completed: todoSummary.completed,
+                    cancelled: todoSummary.cancelled,
+                    remaining: todoSummary.pending + todoSummary.inProgress,
+                  })}
+                </span>
+              </div>
             </div>
-          </div>
-          <div className="border-t border-slate-700/50 bg-slate-800/30 px-2.5 py-1.5 text-[10px] text-slate-400">
-            <span>
-              {t('chat.todoSummary', {
-                total: todoSummary.total,
-                resolved: todoSummary.resolved,
-                completed: todoSummary.completed,
-                cancelled: todoSummary.cancelled,
-                remaining: todoSummary.pending + todoSummary.inProgress,
-              })}
-            </span>
-          </div>
+          ) : (
+            <div className="rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-3 text-center text-[11px] text-slate-300/80">
+              {t('chat.noTasksYet')}
+            </div>
+          )}
         </div>
-      ) : (
-        <div className="mt-4 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-3 text-center text-[11px] text-slate-300/80">
-          {t('chat.noTasksYet')}
-        </div>
-      )}
+      </div>
       {/* Add Todo Input */}
       {onAddTodo && (
-        <div className="mt-3 flex items-center gap-2">
+        <div className="mt-3 flex items-center gap-2 border-t border-slate-800/70 pt-3">
           <input
             ref={addTodoInputRef}
             type="text"

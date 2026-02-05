@@ -49,6 +49,12 @@ APPLE_CLIENT_ID = "ai.aglit.signin"
 APPLE_BUNDLE_ID = "ai.aglit.mobile"
 APPLE_TEAM_ID = "8DVJD3J343"
 APPLE_KEY_ID = "4RHC67W5TM"
+# FCM Push Notification Configuration (Android)
+# Set one of:
+# - FCM_SERVICE_ACCOUNT_JSON (secret) with project_id/client_email/private_key
+# Or:
+# - FCM_PROJECT_ID (var) + FCM_CLIENT_EMAIL (var) + FCM_PRIVATE_KEY (secret)
+# Optional: FCM_TOKEN_URI (defaults to https://oauth2.googleapis.com/token)
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
 STRIPE_PRO_PRICE_ID = "price_1SDqBKEwtBHbiQViocR5Gk2u"
 STRIPE_BUSINESS_PRICE_ID = "price_1SDqBqEwtBHbiQViKLbgxrND"

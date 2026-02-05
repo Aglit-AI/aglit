@@ -520,6 +520,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     [openGlobalSettings, providerAuthDialog?.provider, showInfo]
   );
 
+  const [autoApproveTools, setAutoApproveTools] = useState(false);
+
   const {
     message,
     setMessage,
@@ -571,6 +573,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ...props,
     providerArgs,
     onProviderAuthRequired: handleProviderAuthRequired,
+    autoApproveToolsOverride: autoApproveTools,
   });
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
@@ -598,7 +601,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const voiceModeTransitioningRef = useRef(false);
   // Track mic mute state - when muted, stays in avatar mode but doesn't send audio
   const [isMicMuted, setIsMicMuted] = useState(false);
-  const [autoApproveTools, setAutoApproveTools] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
   const lastAutoApproveAuthAtRef = useRef(0);
   const autoApproveSyncRef = useRef<{ sessionId: string; value: boolean } | null>(null);
