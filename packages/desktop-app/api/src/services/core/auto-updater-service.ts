@@ -449,9 +449,7 @@ export class AutoUpdaterService extends EventEmitter {
       try {
         if (fs.existsSync(installerPath)) {
           fs.rmSync(installerPath, { force: true });
-          console.warn(
-            `🧹 [AutoUpdater] Cleared cached installer (${reason}) at ${installerPath}`
-          );
+          console.warn(`🧹 [AutoUpdater] Cleared cached installer (${reason}) at ${installerPath}`);
         }
         if (fs.existsSync(versionPath)) {
           fs.rmSync(versionPath, { force: true });
@@ -586,7 +584,7 @@ export class AutoUpdaterService extends EventEmitter {
       sha512: best.sha512,
       isAdminRightsRequired: best.isAdminRightsRequired,
       pendingDir: best.pendingDir,
-    }
+    };
   }
 
   private clearPendingWindowsUpdate(reason: string, pendingDir?: string): void {
@@ -594,7 +592,8 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
     const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
-    const cacheDirName = this.resolveUpdaterCacheDirName() || this.getWindowsUpdaterCacheDirNames()[0];
+    const cacheDirName =
+      this.resolveUpdaterCacheDirName() || this.getWindowsUpdaterCacheDirNames()[0];
     if (!cacheDirName && !pendingDir) {
       return;
     }
@@ -1612,7 +1611,9 @@ export class AutoUpdaterService extends EventEmitter {
       args.push('--install');
     }
 
-    args.push('--check-immediately');
+    if (!probe) {
+      args.push('--check-immediately');
+    }
     args.push('--user-agent-name', 'Aglit AI');
 
     if (this.sparkleAllowMajorUpgrades) {
@@ -2267,7 +2268,7 @@ export class AutoUpdaterService extends EventEmitter {
     const args = silent ? ['/S'] : [];
     const quotedInstaller = `"${installerPath.replace(/"/g, '""')}"`;
     const psCommand = [
-      "Start-Sleep -Milliseconds 500;",
+      'Start-Sleep -Milliseconds 500;',
       "Get-Process | Where-Object { $_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*') } | Stop-Process -Force -ErrorAction SilentlyContinue;",
       `Start-Process -FilePath ${quotedInstaller}${args.length > 0 ? ` -ArgumentList '${args.join(' ')}'` : ''} -ErrorAction SilentlyContinue;`,
     ].join(' ');
