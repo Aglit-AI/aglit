@@ -42,7 +42,7 @@ const releaseDirOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();
 if (releaseDirOverride) {
   const resolved = path.isAbsolute(releaseDirOverride)
     ? releaseDirOverride
-    : path.resolve(__dirname, '..', '..', '..', releaseDirOverride);
+    : path.resolve(__dirname, '..', '..', releaseDirOverride);
   config.directories = {
     ...(config.directories || {}),
     output: resolved,

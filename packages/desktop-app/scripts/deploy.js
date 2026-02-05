@@ -900,6 +900,12 @@ function packageInstallers({ noSign = false } = {}) {
 
   run(`pnpm run package -- ${targets.join(' ')}`, { env, stdio: 'inherit' });
 
+  // Ensure Windows differential update artifacts exist (blockmaps).
+  if (platform === 'win32') {
+    ensureWindowsBlockmaps(releaseDir);
+    validateWindowsReleaseArtifacts(releaseDir);
+  }
+
   success('Installers packaged successfully');
   const packageEndMs = Date.now();
   log(
@@ -972,6 +978,75 @@ function packageInstallers({ noSign = false } = {}) {
     files.forEach(file => {
       logLine(`  📦 ${file}`);
     });
+  }
+}
+
+function resolveAppBuilderPath() {
+  const appBuilderPath = path.join(
+    REPO_ROOT,
+    'node_modules',
+    'app-builder-bin',
+    'win',
+    'x64',
+    'app-builder.exe'
+  );
+  return fs.existsSync(appBuilderPath) ? appBuilderPath : null;
+}
+
+function ensureWindowsBlockmaps(releaseDir) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  if (!fs.existsSync(releaseDir)) {
+    error(`Release directory not found: ${releaseDir}`);
+    process.exit(1);
+  }
+
+  const appBuilderPath = resolveAppBuilderPath();
+  if (!appBuilderPath) {
+    error('Missing app-builder binary. Run pnpm install to restore app-builder-bin.');
+    process.exit(1);
+  }
+
+  const exeFiles = fs.readdirSync(releaseDir).filter(file => file.toLowerCase().endsWith('.exe'));
+
+  if (exeFiles.length === 0) {
+    error(`No Windows installer .exe found in ${releaseDir}`);
+    process.exit(1);
+  }
+
+  for (const exeFile of exeFiles) {
+    const exePath = path.join(releaseDir, exeFile);
+    const blockmapPath = `${exePath}.blockmap`;
+    if (fs.existsSync(blockmapPath)) {
+      continue;
+    }
+    log(`Generating blockmap for ${exeFile}...`);
+    run(`"${appBuilderPath}" blockmap --input "${exePath}" --output "${blockmapPath}"`, {
+      stdio: 'inherit',
+    });
+  }
+}
+
+function validateWindowsReleaseArtifacts(releaseDir) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const latestPath = path.join(releaseDir, 'latest.yml');
+  if (!fs.existsSync(latestPath)) {
+    error(`Missing latest.yml in release directory: ${releaseDir}`);
+    process.exit(1);
+  }
+
+  const exeFiles = fs.readdirSync(releaseDir).filter(file => file.toLowerCase().endsWith('.exe'));
+  for (const exeFile of exeFiles) {
+    const blockmapPath = path.join(releaseDir, `${exeFile}.blockmap`);
+    if (!fs.existsSync(blockmapPath)) {
+      error(`Missing blockmap for ${exeFile}. Expected ${blockmapPath}`);
+      process.exit(1);
+    }
   }
 }
 

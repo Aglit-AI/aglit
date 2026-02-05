@@ -27,11 +27,18 @@ const isMac = platform === 'darwin';
 const isWindows = platform === 'win32';
 const isLinux = platform === 'linux';
 
+const releaseRootOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();
+const releaseRoot = releaseRootOverride
+  ? path.isAbsolute(releaseRootOverride)
+    ? releaseRootOverride
+    : path.resolve(REPO_ROOT, releaseRootOverride)
+  : path.join(REPO_ROOT, 'release');
+
 const RELEASE_DIR = isMac
-  ? path.join(REPO_ROOT, 'release', 'mac-arm64')
+  ? path.join(releaseRoot, 'mac-arm64')
   : isWindows
-    ? path.join(REPO_ROOT, 'release', 'win-unpacked')
-    : path.join(REPO_ROOT, 'release', 'linux-unpacked');
+    ? path.join(releaseRoot, 'win-unpacked')
+    : path.join(releaseRoot, 'linux-unpacked');
 
 const APP_PATH = isMac
   ? path.join(RELEASE_DIR, 'Aglit AI.app')
