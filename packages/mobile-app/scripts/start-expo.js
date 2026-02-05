@@ -19,6 +19,8 @@ const crypto = require('node:crypto');
 const { ensureJavaHome } = require('./resolve-java');
 
 const projectRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(projectRoot, '..', '..');
+const localGradleHome = path.join(repoRoot, '.gradle-local');
 const expoDir = path.join(projectRoot, '.expo');
 const devicesJson = path.join(expoDir, 'devices.json');
 const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
@@ -701,7 +703,13 @@ async function buildAndroidDev(reason = 'not found') {
 
   const buildResult = await runCommandStreaming('npx', ['expo', 'run:android', '--no-bundler'], {
     cwd: projectRoot,
-    env: { ...process.env, ANDROID_HOME: resolveAndroidHome() || process.env.ANDROID_HOME },
+    env: {
+      ...process.env,
+      ANDROID_HOME: resolveAndroidHome() || process.env.ANDROID_HOME,
+      GRADLE_USER_HOME: process.env.GRADLE_USER_HOME || localGradleHome,
+      EXPO_PROJECT_ROOT: projectRoot,
+      EXPO_NO_METRO_WORKSPACE_ROOT: '1',
+    },
   });
 
   if (buildResult.code === 0) {

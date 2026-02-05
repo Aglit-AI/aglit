@@ -99,6 +99,28 @@ function validateMainFromAsar(
         lastError = error;
       }
     }
+
+    // Fallback: locate the exact entry path from the asar index (Windows can
+    // store backslash paths that don't match our candidate variants).
+    if (typeof asar.listPackage === 'function') {
+      try {
+        const entries = asar.listPackage(resolvedAsar);
+        const normalizedTarget = asarEntryPath.replace(/\\/g, '/').toLowerCase();
+        const match = entries.find(entry => {
+          const normalizedEntry = entry.replace(/\\/g, '/').toLowerCase();
+          return normalizedEntry.endsWith(normalizedTarget);
+        });
+        if (match) {
+          const source = extractor(resolvedAsar, match);
+          assertNonEmpty(source, `asar entry ${match}`);
+          parseSource(source, `${resolvedAsar}:${match}`);
+          return;
+        }
+      } catch (error) {
+        lastError = error;
+      }
+    }
+
     throw lastError || new Error(`asar entry ${asarEntryPath} not found`);
   }
 
