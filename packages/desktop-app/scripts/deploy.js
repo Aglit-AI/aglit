@@ -843,7 +843,7 @@ function packageInstallers({ noSign = false } = {}) {
 
   // Clean release directory
   const releaseDir = path.join(__dirname, '../../../release');
-  if (process.platform === 'win32') {
+  if (process.platform === 'win32' && process.env.AGLIT_DEPLOY_KILL_APP === '1') {
     // Best-effort: stop any running app instances that could lock the release dir.
     try {
       execSync('taskkill /F /IM "Aglit AI.exe" /T', { stdio: 'ignore' });
