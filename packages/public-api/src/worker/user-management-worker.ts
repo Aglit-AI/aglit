@@ -113,6 +113,19 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
+const ensureMutableResponse = (c: Context) => {
+  try {
+    c.res.headers.set('x-aglit-mutable-test', '1');
+    c.res.headers.delete('x-aglit-mutable-test');
+  } catch {
+    c.res = new Response(c.res.body, {
+      status: c.res.status,
+      statusText: c.res.statusText,
+      headers: new Headers(c.res.headers),
+    });
+  }
+};
+
 const toStatusCode = (status: number): ContentfulStatusCode => {
   const normalized = Math.min(599, Math.max(200, status));
   if (normalized === 204 || normalized === 205 || normalized === 304) {
@@ -949,6 +962,7 @@ app.use('*', async (c, next) => {
 
 app.use('*', async (c, next) => {
   await next();
+  ensureMutableResponse(c);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
     c.res.headers.set(key, value);
   });
@@ -3585,8 +3599,42 @@ const fetchAgentsFromDevice = async (
       } catch {
         body = await response.text().catch(() => null);
       }
+
+      if (response.status === 401) {
+        try {
+          const challengeResponse = await fetch(
+            buildTunnelPath(device.tunnelUrl, '/remote-access/user/api/chats/auth'),
+            {
+              method: 'GET',
+              headers: baseHeaders,
+              signal: controller.signal,
+            }
+          );
+          if (challengeResponse.ok) {
+            const challengePayload = await challengeResponse.json().catch(() => null);
+            if (challengePayload && typeof challengePayload === 'object') {
+              const bodyObject =
+                body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+              body = {
+                ...bodyObject,
+                ...challengePayload,
+              };
+            }
+          }
+        } catch {
+          // Ignore challenge fetch failures - fallback to original body
+        }
+      }
+
+      const preview =
+        typeof body === 'string'
+          ? body.slice(0, 500)
+          : body && typeof body === 'object'
+            ? JSON.stringify(body).slice(0, 500)
+            : body;
       console.warn(
-        `⚠️ [MultiDevice] Device ${device.deviceId} (${device.deviceName}) returned ${response.status}`
+        `⚠️ [MultiDevice] Device ${device.deviceId} (${device.deviceName}) returned ${response.status}`,
+        preview
       );
       return {
         kind: 'error',
@@ -3695,7 +3743,10 @@ app.get('/me/agents', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
@@ -3993,6 +4044,27 @@ app.get('/me/chats', requireAuth, async c => {
       );
     }
 
+    const enabledDevices = getEnabledDevices(tunnelRecord);
+    if (enabledDevices.length === 0) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled or no devices are enabled',
+        },
+        403
+      );
+    }
+
+    const primaryDevice = selectPrimaryDevice(enabledDevices);
+    const effectiveTunnelRecord =
+      primaryDevice && primaryDevice.tunnelUrl
+        ? {
+            ...tunnelRecord,
+            tunnelUrl: primaryDevice.tunnelUrl,
+            enabled: primaryDevice.enabled,
+          }
+        : tunnelRecord;
+
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
@@ -4001,19 +4073,27 @@ app.get('/me/chats', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, relativePath),
-      init: {
-        method: 'GET',
-        headers: baseHeaders,
-      },
-    }));
+    const proxyResult = await proxyDesktopWithRetriesRaw(
+      c,
+      userId,
+      effectiveTunnelRecord,
+      tunnelUrl => ({
+        url: buildTunnelPath(tunnelUrl, relativePath),
+        init: {
+          method: 'GET',
+          headers: baseHeaders,
+        },
+      })
+    );
 
     if (!proxyResult.ok) {
       if (proxyResult.reason === 'missing') {
@@ -4113,6 +4193,27 @@ app.get('/me/chats/search', requireAuth, async c => {
       );
     }
 
+    const enabledDevices = getEnabledDevices(tunnelRecord);
+    if (enabledDevices.length === 0) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled or no devices are enabled',
+        },
+        403
+      );
+    }
+
+    const primaryDevice = selectPrimaryDevice(enabledDevices);
+    const effectiveTunnelRecord =
+      primaryDevice && primaryDevice.tunnelUrl
+        ? {
+            ...tunnelRecord,
+            tunnelUrl: primaryDevice.tunnelUrl,
+            enabled: primaryDevice.enabled,
+          }
+        : tunnelRecord;
+
     // Forward query parameters (q, limit)
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
@@ -4121,19 +4222,27 @@ app.get('/me/chats/search', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, relativePath),
-      init: {
-        method: 'GET',
-        headers: baseHeaders,
-      },
-    }));
+    const proxyResult = await proxyDesktopWithRetriesRaw(
+      c,
+      userId,
+      effectiveTunnelRecord,
+      tunnelUrl => ({
+        url: buildTunnelPath(tunnelUrl, relativePath),
+        init: {
+          method: 'GET',
+          headers: baseHeaders,
+        },
+      })
+    );
 
     if (!proxyResult.ok) {
       if (proxyResult.reason === 'missing') {
@@ -4240,6 +4349,27 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       );
     }
 
+    const enabledDevices = getEnabledDevices(tunnelRecord);
+    if (enabledDevices.length === 0) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Remote access is disabled or no devices are enabled',
+        },
+        403
+      );
+    }
+
+    const primaryDevice = selectPrimaryDevice(enabledDevices);
+    const effectiveTunnelRecord =
+      primaryDevice && primaryDevice.tunnelUrl
+        ? {
+            ...tunnelRecord,
+            tunnelUrl: primaryDevice.tunnelUrl,
+            enabled: primaryDevice.enabled,
+          }
+        : tunnelRecord;
+
     // Forward query parameters
     const queryParams = c.req.query();
     const queryString = new URLSearchParams(queryParams).toString();
@@ -4248,19 +4378,27 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
     forwardRemoteSessionHeaders(c, baseHeaders);
 
-    const proxyResult = await proxyDesktopWithRetriesRaw(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, relativePath),
-      init: {
-        method: 'GET',
-        headers: baseHeaders,
-      },
-    }));
+    const proxyResult = await proxyDesktopWithRetriesRaw(
+      c,
+      userId,
+      effectiveTunnelRecord,
+      tunnelUrl => ({
+        url: buildTunnelPath(tunnelUrl, relativePath),
+        init: {
+          method: 'GET',
+          headers: baseHeaders,
+        },
+      })
+    );
 
     if (!proxyResult.ok) {
       if (proxyResult.reason === 'missing') {
@@ -4373,7 +4511,10 @@ app.get('/me/provider-settings', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
 
@@ -4489,7 +4630,10 @@ app.put('/me/provider-settings', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
 
@@ -4604,7 +4748,10 @@ app.get('/me/provider-models', requireAuth, async c => {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
-      'X-Cloudflare-OAuth-Email': oauthEmail,
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
       'x-aglit-auth-mode': 'oauth',
     };
 

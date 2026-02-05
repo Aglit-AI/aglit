@@ -57,6 +57,19 @@ const SECURITY_HEADERS: Record<string, string> = {
   'Cross-Origin-Resource-Policy': 'same-origin',
 };
 
+const ensureMutableResponse = (c: { res: Response }) => {
+  try {
+    c.res.headers.set('x-aglit-mutable-test', '1');
+    c.res.headers.delete('x-aglit-mutable-test');
+  } catch {
+    c.res = new Response(c.res.body, {
+      status: c.res.status,
+      statusText: c.res.statusText,
+      headers: new Headers(c.res.headers),
+    });
+  }
+};
+
 // CORS configuration
 const CORS_ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const CORS_ALLOW_HEADERS = Array.from(
@@ -113,6 +126,7 @@ app.use('*', async (c, next) => {
 
   // Add CORS headers to response
   if (isAllowed) {
+    ensureMutableResponse(c);
     c.res.headers.set('Access-Control-Allow-Origin', origin);
     c.res.headers.set('Access-Control-Allow-Credentials', 'true');
     c.res.headers.set('Access-Control-Expose-Headers', CORS_EXPOSE_HEADERS);
@@ -130,6 +144,7 @@ app.use(
 
 app.use('*', async (c, next) => {
   await next();
+  ensureMutableResponse(c);
   Object.entries(SECURITY_HEADERS).forEach(([key, value]) => {
     if (!c.res.headers.has(key)) {
       c.res.headers.set(key, value);

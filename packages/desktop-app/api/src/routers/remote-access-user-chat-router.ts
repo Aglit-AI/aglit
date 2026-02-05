@@ -607,75 +607,79 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
       }
 
       // Verify request signature for ALL requests and require signing keys when 2FA is enabled.
-      const isAuthValidationRequest = req.path === AUTH_ROUTE && method === 'GET';
-      if (!isAuthValidationRequest) {
-        const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
-        if (!hasSigningKey) {
-          console.warn(
-            `⚠️ [UserChat] Missing signing key for request (session=${session.sessionId}, method=${method}, path=${req.originalUrl.split('?')[0]})`
-          );
-          return response.status(401).json({
-            authenticated: false,
-            requiresTwoFactor: true,
-            reason: 'signing_key_missing' as RemoteSessionFailureReason,
-            message: 'Request signing key is required for this session.',
-          });
-        }
+      const isAuthValidationRequest =
+        req.path === AUTH_ROUTE && (method === 'GET' || method === 'POST');
+      if (isAuthValidationRequest) {
+        // Bootstrap 2FA should remain plaintext (no signing/encryption required).
+        return next();
+      }
 
-        const sigInfo = getSignatureInfo(remoteReq);
+      const hasSigningKey = await remoteSessionService.sessionHasSigningKey(session.sessionId);
+      if (!hasSigningKey) {
+        console.warn(
+          `⚠️ [UserChat] Missing signing key for request (session=${session.sessionId}, method=${method}, path=${req.originalUrl.split('?')[0]})`
+        );
+        return response.status(401).json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: 'signing_key_missing' as RemoteSessionFailureReason,
+          message: 'Request signing key is required for this session.',
+        });
+      }
 
-        if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
-          return response.status(401).json({
-            authenticated: false,
-            requiresTwoFactor: true,
-            reason: 'signature_required' as RemoteSessionFailureReason,
-          });
-        }
+      const sigInfo = getSignatureInfo(remoteReq);
 
-        let verificationResult;
+      if (!sigInfo.nonce || !sigInfo.signature || !sigInfo.source) {
+        return response.status(401).json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          reason: 'signature_required' as RemoteSessionFailureReason,
+        });
+      }
 
-        if (sigInfo.source === 'header') {
-          // Header-based signature: verify against request body
-          verificationResult = await remoteSessionService.verifyRequestSignature(
-            session.sessionId,
-            req.body,
-            sigInfo.nonce,
-            sigInfo.signature
-          );
-        } else {
-          // Query-based signature: verify against URL path
-          // Used for browser-initiated requests (img, video) that can't add headers
-          // IMPORTANT: Use originalUrl to get the full path the client signed,
-          // not req.path which has the router mount prefix stripped
-          const originalPath = req.originalUrl.split('?')[0];
-          verificationResult = await remoteSessionService.verifyUrlSignature(
-            session.sessionId,
-            originalPath,
-            sigInfo.nonce,
-            sigInfo.timestamp!,
-            sigInfo.signature
-          );
-        }
+      let verificationResult;
 
-        if (!verificationResult.valid) {
-          const logPath = sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path;
-          console.warn(
-            `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${method}, path=${logPath}, source=${sigInfo.source}, reason=${verificationResult.reason})`
-          );
+      if (sigInfo.source === 'header') {
+        // Header-based signature: verify against request body
+        verificationResult = await remoteSessionService.verifyRequestSignature(
+          session.sessionId,
+          req.body,
+          sigInfo.nonce,
+          sigInfo.signature
+        );
+      } else {
+        // Query-based signature: verify against URL path
+        // Used for browser-initiated requests (img, video) that can't add headers
+        // IMPORTANT: Use originalUrl to get the full path the client signed,
+        // not req.path which has the router mount prefix stripped
+        const originalPath = req.originalUrl.split('?')[0];
+        verificationResult = await remoteSessionService.verifyUrlSignature(
+          session.sessionId,
+          originalPath,
+          sigInfo.nonce,
+          sigInfo.timestamp!,
+          sigInfo.signature
+        );
+      }
 
-          // For nonce replay or signature issues, don't require full 2FA - just ask client to retry
-          // Only require 2FA for session-level issues (invalid_session, no_signing_key)
-          const requiresFullReauth =
-            verificationResult.reason === 'invalid_session' ||
-            verificationResult.reason === 'no_signing_key';
+      if (!verificationResult.valid) {
+        const logPath = sigInfo.source === 'query' ? req.originalUrl.split('?')[0] : req.path;
+        console.warn(
+          `⚠️ [UserChat] Invalid signature for request (session=${session.sessionId}, method=${method}, path=${logPath}, source=${sigInfo.source}, reason=${verificationResult.reason})`
+        );
 
-          return response.status(401).json({
-            authenticated: !requiresFullReauth, // Session is still valid if it's just a nonce/signature issue
-            requiresTwoFactor: requiresFullReauth,
-            reason: verificationResult.reason ?? 'invalid_signature',
-            retryable: !requiresFullReauth, // Tell client to retry with fresh nonce
-          });
-        }
+        // For nonce replay or signature issues, don't require full 2FA - just ask client to retry
+        // Only require 2FA for session-level issues (invalid_session, no_signing_key)
+        const requiresFullReauth =
+          verificationResult.reason === 'invalid_session' ||
+          verificationResult.reason === 'no_signing_key';
+
+        return response.status(401).json({
+          authenticated: !requiresFullReauth, // Session is still valid if it's just a nonce/signature issue
+          requiresTwoFactor: requiresFullReauth,
+          reason: verificationResult.reason ?? 'invalid_signature',
+          retryable: !requiresFullReauth, // Tell client to retry with fresh nonce
+        });
       }
 
       try {
