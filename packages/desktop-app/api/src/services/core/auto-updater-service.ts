@@ -286,6 +286,205 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
+  private getPendingWindowsUpdate(): {
+    installerPath: string;
+    fileName: string;
+    version: string | null;
+    sha512?: string;
+    isAdminRightsRequired?: boolean;
+  } | null {
+    if (process.platform !== 'win32') {
+      return null;
+    }
+
+    const cacheDirName = this.resolveUpdaterCacheDirName();
+    if (!cacheDirName) {
+      return null;
+    }
+
+    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
+    const pendingDir = path.join(localAppData, cacheDirName, 'pending');
+    const infoPath = path.join(pendingDir, 'update-info.json');
+    if (!fs.existsSync(infoPath)) {
+      return null;
+    }
+
+    try {
+      const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
+        fileName?: string;
+        sha512?: string;
+        isAdminRightsRequired?: boolean;
+      };
+      const fileName = info?.fileName?.trim();
+      if (!fileName) {
+        return null;
+      }
+      const installerPath = path.join(pendingDir, fileName);
+      if (!fs.existsSync(installerPath)) {
+        return null;
+      }
+      return {
+        installerPath,
+        fileName,
+        version: this.extractVersionFromFileName(fileName),
+        sha512: info?.sha512,
+        isAdminRightsRequired: info?.isAdminRightsRequired,
+      };
+    } catch (error) {
+      console.warn('⚠️ Failed to parse pending update info:', error);
+      return null;
+    }
+  }
+
+  private clearPendingWindowsUpdate(reason: string, pendingDir?: string): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+    const cacheDirName = this.resolveUpdaterCacheDirName();
+    if (!cacheDirName) {
+      return;
+    }
+    const localAppData = process.env.LOCALAPPDATA || app.getPath('appData');
+    const resolvedPendingDir = pendingDir || path.join(localAppData, cacheDirName, 'pending');
+    try {
+      if (fs.existsSync(resolvedPendingDir)) {
+        fs.rmSync(resolvedPendingDir, { recursive: true, force: true });
+        console.log(`🧹 Cleared pending update (${reason}) at ${resolvedPendingDir}`);
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to clear pending update:', error);
+    }
+  }
+
+  private extractVersionFromFileName(fileName: string): string | null {
+    const match = fileName.match(/Aglit\.AI-(\d+\.\d+\.\d+)-/i);
+    return match?.[1] ?? null;
+  }
+
+  private compareVersions(a: string, b: string): number {
+    const aParts = a.split('.').map(part => Number.parseInt(part, 10));
+    const bParts = b.split('.').map(part => Number.parseInt(part, 10));
+    const maxLen = Math.max(aParts.length, bParts.length);
+    for (let i = 0; i < maxLen; i += 1) {
+      const diff = (aParts[i] || 0) - (bParts[i] || 0);
+      if (diff !== 0) {
+        return diff;
+      }
+    }
+    return 0;
+  }
+
+  private getPendingInstallStatePath(): string {
+    return path.join(app.getPath('userData'), 'pending-update-install.json');
+  }
+
+  private readPendingInstallState(): {
+    version?: string;
+    attempts?: number;
+    lastAttemptAt?: string;
+  } {
+    const statePath = this.getPendingInstallStatePath();
+    try {
+      if (!fs.existsSync(statePath)) {
+        return {};
+      }
+      const raw = fs.readFileSync(statePath, 'utf8');
+      return JSON.parse(raw) as { version?: string; attempts?: number; lastAttemptAt?: string };
+    } catch (error) {
+      console.warn('⚠️ Failed to read pending install state:', error);
+      return {};
+    }
+  }
+
+  private writePendingInstallState(state: {
+    version?: string;
+    attempts?: number;
+    lastAttemptAt?: string;
+  }): void {
+    const statePath = this.getPendingInstallStatePath();
+    try {
+      fs.writeFileSync(statePath, JSON.stringify(state), 'utf8');
+    } catch (error) {
+      console.warn('⚠️ Failed to write pending install state:', error);
+    }
+  }
+
+  private async showPendingInstallDialog(
+    versionLabel: string,
+    installerPath: string
+  ): Promise<void> {
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
+      console.warn('⚠️ No main window available for pending update dialog');
+      return;
+    }
+
+    const { response } = await dialog.showMessageBox(this.mainWindow, {
+      type: 'warning',
+      title: 'Update Ready',
+      message: `Aglit AI ${versionLabel} is ready to install.`,
+      detail:
+        'We attempted to install this update recently, but the app stayed open. You can retry now or open the installer folder.',
+      buttons: ['Install Now', 'Open Installer Folder', 'Later'],
+      defaultId: 0,
+      cancelId: 2,
+    });
+
+    if (response === 0) {
+      this.updateDownloaded = true;
+      this.installUpdate();
+      return;
+    }
+
+    if (response === 1) {
+      await shell.openPath(path.dirname(installerPath));
+    }
+  }
+
+  public maybeInstallPendingUpdateOnStartup(): void {
+    if (!this.autoUpdaterEnabled || this.sparkleEnabled || process.platform !== 'win32') {
+      return;
+    }
+
+    if ((process.env.AGLIT_DISABLE_PENDING_UPDATE_INSTALL || '').trim() === '1') {
+      return;
+    }
+
+    const pending = this.getPendingWindowsUpdate();
+    if (!pending) {
+      return;
+    }
+
+    const currentVersion = app.getVersion();
+    if (pending.version && this.compareVersions(pending.version, currentVersion) <= 0) {
+      this.clearPendingWindowsUpdate('stale');
+      return;
+    }
+
+    const state = this.readPendingInstallState();
+    if (pending.version && state.version === pending.version) {
+      const lastAttemptAt = state.lastAttemptAt ? Date.parse(state.lastAttemptAt) : 0;
+      const attempts = state.attempts ?? 0;
+      const withinCooldown = lastAttemptAt && Date.now() - lastAttemptAt < 10 * 60 * 1000;
+      if (attempts >= 1 && withinCooldown) {
+        void this.showPendingInstallDialog(pending.version, pending.installerPath);
+        return;
+      }
+    }
+
+    this.writePendingInstallState({
+      version: pending.version ?? undefined,
+      attempts: (state.attempts ?? 0) + 1,
+      lastAttemptAt: new Date().toISOString(),
+    });
+
+    console.log(
+      `🧩 [AutoUpdater] Pending update found${pending.version ? ` (v${pending.version})` : ''}; installing...`
+    );
+    this.updateDownloaded = true;
+    this.availableVersion = pending.version ?? this.availableVersion;
+    this.installUpdate();
+  }
+
   private registerAutoUpdaterEvents(): void {
     if (this.autoUpdaterEventsRegistered) {
       return;
@@ -1859,6 +2058,9 @@ export class AutoUpdaterService extends EventEmitter {
       console.log('🔧 Auto-updater not enabled; skipping scheduling.');
       return;
     }
+
+    // If a pending update exists (downloaded but not installed), attempt to finish it.
+    this.maybeInstallPendingUpdateOnStartup();
 
     // Check for updates on startup
     this.checkForUpdatesOnStartup();
