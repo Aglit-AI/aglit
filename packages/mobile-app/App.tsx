@@ -2021,8 +2021,9 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     if (showAccountDrawer && hasSession) {
       void loadProviderSettings();
+      void loadRemoteDevices();
     }
-  }, [showAccountDrawer, hasSession, loadProviderSettings]);
+  }, [showAccountDrawer, hasSession, loadProviderSettings, loadRemoteDevices]);
 
   // Load language preference when account drawer opens
   useEffect(() => {
@@ -2640,6 +2641,12 @@ export default function App(): React.JSX.Element {
       windowWidth * (isTabletDevice ? 0.6 : 0.8),
       isTabletDevice ? 400 : 320
     );
+    const activeDeviceId = activeRemoteDeviceIdRef.current ?? activeRemoteDeviceId;
+    const activeDevice = activeDeviceId
+      ? remoteDevices.find(device => device.deviceId === activeDeviceId)
+      : null;
+    const activeDeviceLabel =
+      activeDevice?.deviceName || (activeDeviceId ? 'Unknown computer' : '');
     return (
       <SlideOver
         visible={showAccountDrawer}
@@ -2671,6 +2678,28 @@ export default function App(): React.JSX.Element {
                     </Text>
                   </View>
                 </View>
+              </View>
+
+              <View style={styles.providerSettingsSection}>
+                <View style={styles.providerSettingsHeader}>
+                  <Globe size={16} color="#38bdf8" strokeWidth={2.2} />
+                  <Text style={styles.providerSettingsTitle}>Computers</Text>
+                </View>
+                <Text style={styles.providerSettingsDescription}>
+                  {activeDeviceId
+                    ? `Current computer: ${activeDeviceLabel}`
+                    : 'Select a computer to control from your account.'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.providerDropdownButton}
+                  onPress={() => {
+                    setDevicePickerMode('switch');
+                    setShowDevicePicker(true);
+                  }}
+                >
+                  <Text style={styles.providerDropdownText}>Switch computer</Text>
+                  <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
+                </TouchableOpacity>
               </View>
 
               {/* Provider API Settings */}
@@ -3270,6 +3299,24 @@ export default function App(): React.JSX.Element {
         void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
       }
 
+      const serverPublicKey = session?.serverPublicKey;
+      if (serverPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+        if (encryptionKeysRef.current.serverPublicKeyBase64 !== serverPublicKey) {
+          encryptionKeysRef.current = {
+            ...encryptionKeysRef.current,
+            serverPublicKeyBase64: serverPublicKey,
+          };
+          derivedAesKeyRef.current = deriveAESKey(
+            encryptionKeysRef.current.privateKeyBase64,
+            serverPublicKey
+          );
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(encryptionKeysRef.current)
+          ).catch(() => {});
+        }
+      }
+
       if (options?.reloadWebView !== false) {
         setWebViewReloadKey(prev => prev + 1);
       }
@@ -3292,11 +3339,14 @@ export default function App(): React.JSX.Element {
       if (existing?.sessionId === sessionId && existing?.sessionToken === sessionToken) {
         return true;
       }
+      const serverPublicKey =
+        encryptionKeysRef.current?.serverPublicKeyBase64 ?? existing?.serverPublicKey;
       const nextMap = {
         ...remoteSessionByDeviceRef.current,
         [deviceId]: {
           sessionId,
           sessionToken,
+          serverPublicKey,
         },
       };
       persistRemoteSessionMap(nextMap);
@@ -5143,6 +5193,10 @@ true;
           remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
             ? remoteSessionByDeviceRef.current[activeRemoteDeviceIdRef.current]
             : null;
+        const activeServerPublicKey =
+          activeSession?.serverPublicKey && typeof activeSession.serverPublicKey === 'string'
+            ? activeSession.serverPublicKey
+            : null;
 
         if (activeSession?.sessionToken && activeSession.sessionId) {
           remoteSessionTokenRef.current = activeSession.sessionToken;
@@ -5216,6 +5270,25 @@ true;
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored encryption keys:', parseError);
           }
+        }
+        if (
+          activeServerPublicKey &&
+          encryptionKeysRef.current?.privateKeyBase64 &&
+          encryptionKeysRef.current.serverPublicKeyBase64 !== activeServerPublicKey
+        ) {
+          encryptionKeysRef.current = {
+            ...encryptionKeysRef.current,
+            serverPublicKeyBase64: activeServerPublicKey,
+          };
+          derivedAesKeyRef.current = deriveAESKey(
+            encryptionKeysRef.current.privateKeyBase64,
+            activeServerPublicKey
+          );
+          void SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(encryptionKeysRef.current)
+          ).catch(() => {});
+          setWebViewReloadKey(prev => prev + 1);
         }
         if (!remoteSessionIdRef.current && storedRemoteSessionId) {
           remoteSessionIdRef.current = storedRemoteSessionId;
@@ -5676,8 +5749,9 @@ true;
     setAgentsError(null);
 
     try {
+      const agentsUrl = appendRemoteAccessDeviceId(`${API_BASE_URL}/users/me/agents`);
       const response = await fetchWithRetry(
-        `${API_BASE_URL}/users/me/agents`,
+        agentsUrl,
         () => ({
           method: 'GET',
           headers: {
@@ -5787,6 +5861,7 @@ true;
     hasSession,
     builderAgentIds,
     buildAuthHeaders,
+    appendRemoteAccessDeviceId,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
     applyChallengeTargetFromPayload,
@@ -5828,8 +5903,11 @@ true;
       }
 
       try {
+        const chatsUrl = appendRemoteAccessDeviceId(
+          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`
+        );
         const response = await fetchWithRetry(
-          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
+          chatsUrl,
           () => ({
             method: 'GET',
             headers: {
@@ -5979,6 +6057,7 @@ true;
     },
     [
       buildAuthHeaders,
+      appendRemoteAccessDeviceId,
       chatFetchLimit,
       hasSession,
       refreshAccessTokenSafely,
@@ -6004,8 +6083,11 @@ true;
       setIsSearching(true);
 
       try {
+        const searchUrl = appendRemoteAccessDeviceId(
+          `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`
+        );
         const response = await fetchWithRetry(
-          `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
+          searchUrl,
           () => ({
             method: 'GET',
             headers: {
@@ -6041,7 +6123,7 @@ true;
         setIsSearching(false);
       }
     },
-    [buildAuthHeaders, hasSession, refreshAccessTokenSafely]
+    [buildAuthHeaders, appendRemoteAccessDeviceId, hasSession, refreshAccessTokenSafely]
   );
 
   const handleSearchChange = useCallback(
@@ -6457,15 +6539,26 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
+  useEffect(() => {
+    if (hasSession && activeRemoteDeviceIdRef.current) {
+      void loadAgents();
+      void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+    }
+  }, [activeRemoteDeviceId, hasSession, loadAgents, loadChats]);
+
   const allowAnyDeviceForTwoFactorRef = useRef(false);
+  const twoFactorFlowRef = useRef<'connect' | 'add'>('connect');
 
   const openTwoFactorDialogForDevice = useCallback(
-    (deviceId: string | null, options?: { allowAnyDevice?: boolean }) => {
+    (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
       allowAnyDeviceForTwoFactorRef.current = Boolean(options?.allowAnyDevice);
+      twoFactorFlowRef.current = options?.mode ?? 'connect';
       if (deviceId) {
         twoFactorTargetDeviceIdRef.current = deviceId;
-        pinnedRemoteDeviceIdRef.current = deviceId;
-        applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+        if (twoFactorFlowRef.current !== 'add') {
+          pinnedRemoteDeviceIdRef.current = deviceId;
+          applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+        }
       } else {
         twoFactorTargetDeviceIdRef.current = null;
       }
@@ -6489,8 +6582,10 @@ true;
         console.log(`[2FA] Using challenge device ${target.deviceId} from ${context}`);
       }
       twoFactorTargetDeviceIdRef.current = target.deviceId;
-      pinnedRemoteDeviceIdRef.current = target.deviceId;
-      applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+      if (twoFactorFlowRef.current !== 'add') {
+        pinnedRemoteDeviceIdRef.current = target.deviceId;
+        applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+      }
     },
     [applyRemoteSessionForDevice, extractChallengeTarget]
   );
@@ -6609,6 +6704,7 @@ true;
     setChatsError(null);
     openedAnywhereAccessDialogRef.current = false;
     allowAnyDeviceForTwoFactorRef.current = false;
+    twoFactorFlowRef.current = 'connect';
     forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
     autoTwoFactorRequestedRef.current = false;
     hadValidSessionRef.current = true; // Mark that we now have a valid session
@@ -6663,6 +6759,7 @@ true;
       };
 
       const clientInstanceId = await getClientInstanceId();
+      const isAddFlow = twoFactorFlowRef.current === 'add';
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
 
       const headers: Record<string, string> = {
@@ -6840,12 +6937,25 @@ true;
         ? twoFactorTargetDeviceIdRef.current
         : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
 
-      // Generate native signing and ECDH keys
-      console.log('[2FA] Generating native crypto keys...');
-      const signingKeys = generateEd25519KeyPair();
-      const signingKeyAlgorithm = 'Ed25519';
-      const encryptionKeys = generateECDHKeyPair();
-      console.log('[2FA] Keys generated:', {
+      // Generate or reuse native signing and ECDH keys (device-based).
+      const existingSigningKeys = signingKeysRef.current;
+      const existingEncryptionKeys = encryptionKeysRef.current;
+      const inferredAlgorithm = existingSigningKeys?.publicKeyBase64
+        ? inferSigningAlgorithm(existingSigningKeys.publicKeyBase64)
+        : undefined;
+      const shouldReuseKeys =
+        !!existingSigningKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.privateKeyBase64 &&
+        !!existingEncryptionKeys?.publicKeyBase64 &&
+        !forceNewChallengeRef.current;
+      console.log(`[2FA] ${shouldReuseKeys ? 'Reusing' : 'Generating'} native crypto keys...`);
+      const signingKeys = shouldReuseKeys ? existingSigningKeys! : generateEd25519KeyPair();
+      const signingKeyAlgorithm = shouldReuseKeys
+        ? (existingSigningKeys?.algorithm ?? inferredAlgorithm ?? 'Ed25519')
+        : 'Ed25519';
+      const encryptionKeys = shouldReuseKeys ? existingEncryptionKeys! : generateECDHKeyPair();
+      console.log('[2FA] Keys ready:', {
+        reusedKeys: shouldReuseKeys,
         signingPrivateKeyLength: signingKeys.privateKeyBase64.length,
         signingPublicKeyLength: signingKeys.publicKeyBase64.length,
         encryptionPrivateKeyLength: encryptionKeys.privateKeyBase64.length,
@@ -6900,44 +7010,59 @@ true;
 
       console.log('[2FA] Verification successful, storing keys...');
 
-      // Store session info
-      remoteSessionIdRef.current = sessionId;
-      remoteSessionTokenRef.current = sessionToken;
+      const shouldActivateSession =
+        !isAddFlow ||
+        !activeRemoteDeviceIdRef.current ||
+        !signingKeysRef.current ||
+        !encryptionKeysRef.current;
+
+      // Store session info only if we're activating this device.
+      if (shouldActivateSession) {
+        remoteSessionIdRef.current = sessionId;
+        remoteSessionTokenRef.current = sessionToken;
+      }
 
       if (targetDeviceId) {
-        pinnedRemoteDeviceIdRef.current = targetDeviceId;
         const nextMap = {
           ...remoteSessionByDeviceRef.current,
           [targetDeviceId]: {
             sessionId,
             sessionToken,
+            serverPublicKey,
           },
         };
         persistRemoteSessionMap(nextMap);
-        applyRemoteSessionForDevice(targetDeviceId);
+        if (shouldActivateSession) {
+          pinnedRemoteDeviceIdRef.current = targetDeviceId;
+          applyRemoteSessionForDevice(targetDeviceId);
+        }
       }
 
       // Store signing keys (device-based, no sessionId needed)
-      signingKeysRef.current = {
-        privateKeyBase64: signingKeys.privateKeyBase64,
-        publicKeyBase64: signingKeys.publicKeyBase64,
-        algorithm: signingKeyAlgorithm,
-      };
+      if (!shouldReuseKeys || !existingSigningKeys?.algorithm) {
+        signingKeysRef.current = {
+          privateKeyBase64: signingKeys.privateKeyBase64,
+          publicKeyBase64: signingKeys.publicKeyBase64,
+          algorithm: signingKeyAlgorithm,
+        };
+      }
 
-      // Store encryption keys with server public key (device-based, no sessionId)
-      encryptionKeysRef.current = {
-        privateKeyBase64: encryptionKeys.privateKeyBase64,
-        publicKeyBase64: encryptionKeys.publicKeyBase64,
-        serverPublicKeyBase64: serverPublicKey,
-      };
-
-      // Derive and cache AES key for encryption
-      console.log('[2FA] Deriving AES key:', {
-        privateKeyLength: encryptionKeys.privateKeyBase64.length,
-        serverPublicKeyLength: serverPublicKey.length,
-      });
-      derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
-      console.log('[2FA] AES key derived successfully');
+      // Update encryption keys for the active device only.
+      const shouldUpdateEncryptionContext =
+        shouldActivateSession || !encryptionKeysRef.current || !shouldReuseKeys;
+      if (shouldUpdateEncryptionContext) {
+        encryptionKeysRef.current = {
+          privateKeyBase64: encryptionKeys.privateKeyBase64,
+          publicKeyBase64: encryptionKeys.publicKeyBase64,
+          serverPublicKeyBase64: serverPublicKey,
+        };
+        console.log('[2FA] Deriving AES key:', {
+          privateKeyLength: encryptionKeys.privateKeyBase64.length,
+          serverPublicKeyLength: serverPublicKey.length,
+        });
+        derivedAesKeyRef.current = deriveAESKey(encryptionKeys.privateKeyBase64, serverPublicKey);
+        console.log('[2FA] AES key derived successfully');
+      }
       console.log('[2FA] Stored device keys:', {
         hasSessionToken: !!sessionToken,
         hasSigningKeys: !!signingKeysRef.current,
@@ -6945,18 +7070,32 @@ true;
       });
 
       // Persist to SecureStore
-      await Promise.all([
-        SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId),
-        SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken),
-        SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current)),
-        SecureStore.setItemAsync(
-          ENCRYPTION_KEYS_STORAGE_KEY,
-          JSON.stringify(encryptionKeysRef.current)
-        ),
-      ]).catch(err => console.warn('[2FA] Failed to persist keys:', err));
+      const persistTasks: Array<Promise<void>> = [];
+      if (shouldActivateSession) {
+        persistTasks.push(SecureStore.setItemAsync(REMOTE_SESSION_ID_STORAGE_KEY, sessionId));
+        persistTasks.push(SecureStore.setItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY, sessionToken));
+      }
+      if (signingKeysRef.current) {
+        persistTasks.push(
+          SecureStore.setItemAsync(SIGNING_KEYS_STORAGE_KEY, JSON.stringify(signingKeysRef.current))
+        );
+      }
+      if (shouldUpdateEncryptionContext && encryptionKeysRef.current) {
+        persistTasks.push(
+          SecureStore.setItemAsync(
+            ENCRYPTION_KEYS_STORAGE_KEY,
+            JSON.stringify(encryptionKeysRef.current)
+          )
+        );
+      }
+      if (persistTasks.length > 0) {
+        await Promise.all(persistTasks).catch(err =>
+          console.warn('[2FA] Failed to persist keys:', err)
+        );
+      }
 
       // Store private key in native storage for background notification decryption
-      if (SharedKeychainModule) {
+      if (SharedKeychainModule && shouldUpdateEncryptionContext) {
         try {
           await SharedKeychainModule.storeEncryptionKey(encryptionKeys.privateKeyBase64);
           console.log('[2FA] Stored encryption key in shared keychain for NotificationService');
@@ -6970,7 +7109,13 @@ true;
         const storedToken = await SecureStore.getItemAsync(PUSH_TOKEN_STORAGE_KEY);
         const accessToken = accessTokenRef.current;
         const encryptionPublicKey = encryptionKeysRef.current?.publicKeyBase64 ?? null;
-        if (storedToken && accessToken && userEmail && encryptionPublicKey) {
+        if (
+          storedToken &&
+          accessToken &&
+          userEmail &&
+          encryptionPublicKey &&
+          shouldUpdateEncryptionContext
+        ) {
           let storedRegistration: PushRegistration | null = null;
           try {
             const parsed = JSON.parse(storedToken) as Partial<PushRegistration>;
@@ -7301,11 +7446,13 @@ true;
 
       if (canReuseActiveSession) {
         if (sessionId) {
+          const serverPublicKey = encryptionKeysRef.current?.serverPublicKeyBase64;
           const nextMap = {
             ...remoteSessionByDeviceRef.current,
             [deviceId]: {
               sessionId: sessionId as string,
               sessionToken: sessionToken as string,
+              serverPublicKey,
             },
           };
           persistRemoteSessionMap(nextMap);
@@ -7869,11 +8016,13 @@ true;
                             setShowDevicePicker(false);
                             if (devicePickerMode === 'add') {
                               InteractionManager.runAfterInteractions(() => {
-                                openTwoFactorDialogForDevice(device.deviceId);
+                                openTwoFactorDialogForDevice(device.deviceId, { mode: 'add' });
                               });
                             } else {
                               pinnedRemoteDeviceIdRef.current = device.deviceId;
                               applyRemoteSessionForDevice(device.deviceId);
+                              void loadAgents();
+                              void loadChats(CHAT_FETCH_LIMIT, { reset: true });
                             }
                           }}
                         >
