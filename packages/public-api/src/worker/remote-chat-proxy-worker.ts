@@ -187,6 +187,8 @@ const isFetchNetworkError = (error: unknown): boolean => {
   }
   return false;
 };
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null;
 const SAFE_COOKIE_NAMES = new Set([
   'aglit_session_id',
   'aglit_csrf_token',
@@ -197,6 +199,40 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_remote_session', // 2FA session token for Anywhere Access
   'CF_Authorization',
 ]);
+
+const attachDeviceInfoToAuthPayload = (
+  payload: Record<string, unknown>,
+  device?: DeviceRegistration | null
+): Record<string, unknown> => {
+  if (!device?.deviceId) {
+    return payload;
+  }
+
+  if (payload.deviceId === undefined) {
+    payload.deviceId = device.deviceId;
+  }
+  if (payload._challengeDeviceId === undefined) {
+    payload._challengeDeviceId = device.deviceId;
+  }
+  if (device.deviceName && payload.deviceName === undefined) {
+    payload.deviceName = device.deviceName;
+  }
+
+  const challenge = payload.challenge;
+  if (isRecord(challenge)) {
+    if (challenge.deviceId === undefined) {
+      challenge.deviceId = device.deviceId;
+    }
+    if (challenge._challengeDeviceId === undefined) {
+      challenge._challengeDeviceId = device.deviceId;
+    }
+    if (device.deviceName && challenge.deviceLabel === undefined) {
+      challenge.deviceLabel = device.deviceName;
+    }
+  }
+
+  return payload;
+};
 
 const filterSafeCookies = (cookieHeader: string | null | undefined): string | null => {
   if (!cookieHeader) {
@@ -1752,7 +1788,8 @@ const resolveAgentBaseUrl = async (
   authenticatedUser: AuthenticatedUser,
   user: { id: string },
   agentId: string | null,
-  nonce: string
+  nonce: string,
+  requestedDeviceId: string | null
 ): Promise<string | Response> => {
   // Parse composite agentId to extract deviceId for multi-device routing
   let originalAgentId = agentId;
@@ -1763,12 +1800,16 @@ const resolveAgentBaseUrl = async (
     originalAgentId = parsed.agentId;
     deviceId = parsed.deviceId;
   }
+  if (!deviceId && requestedDeviceId) {
+    deviceId = requestedDeviceId.trim() || undefined;
+  }
 
   console.log('[RemoteChatProxy] resolveAgentBaseUrl called:', {
     userId: user.id,
     agentId,
     originalAgentId,
     deviceId,
+    requestedDeviceId,
     userEmail: authenticatedUser.email,
   });
 
@@ -2270,6 +2311,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
   const compositeAgentId = agentIdFromQuery || agentIdFromCookie;
+  const requestedDeviceId = url.searchParams.get('deviceId')?.trim() || null;
+  if (requestedDeviceId) {
+    url.searchParams.delete('deviceId');
+  }
 
   // Parse composite agent ID to extract original agentId and deviceId for multi-device routing
   // Note: deviceId is parsed here for logging but actual routing is done in resolveAgentBaseUrl
@@ -2328,7 +2373,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       accept: c.req.header('accept') ?? null,
       origin: c.req.header('origin') ?? null,
       agentIdParam: url.searchParams.get('agentId'),
-      deviceIdParam: url.searchParams.get('deviceId'),
+      requestedDeviceId,
     });
   }
 
@@ -2418,13 +2463,48 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  const normalizeAuthProxyResponse = async (response: Response): Promise<Response> => {
+  const normalizeAuthProxyResponse = async (
+    response: Response,
+    device?: DeviceRegistration | null
+  ): Promise<Response> => {
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.toLowerCase().includes('application/json');
-    if (isJson) {
-      return response;
-    }
     const bodyText = await response.text().catch(() => '');
+
+    if (isJson) {
+      let parsed: unknown = null;
+      try {
+        parsed = bodyText && bodyText.trim().length > 0 ? JSON.parse(bodyText) : null;
+      } catch (error) {
+        console.warn('[RemoteChatProxy] /chats/auth JSON parse failed', {
+          status: response.status,
+          contentType,
+          bodyPreview: bodyText.slice(0, 200),
+        });
+        return respondWithError(
+          c,
+          {
+            status: response.status || 502,
+            code: 'verification_failed',
+            title: 'Unable to start verification',
+            message: 'Unable to parse verification response. Please try again.',
+            hint: 'Ensure the desktop app is running and Anywhere Access is enabled, then retry.',
+            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+          },
+          nonce
+        );
+      }
+
+      const enriched = isRecord(parsed) ? attachDeviceInfoToAuthPayload(parsed, device) : parsed;
+      const headers = new Headers(response.headers);
+      headers.set('content-type', 'application/json; charset=UTF-8');
+      headers.delete('content-length');
+      return new Response(JSON.stringify(enriched ?? {}), {
+        status: response.status,
+        headers,
+      });
+    }
+
     console.warn('[RemoteChatProxy] /chats/auth returned non-JSON response', {
       status: response.status,
       contentType,
@@ -2502,7 +2582,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       );
     }
 
-    const requestedDeviceId = url.searchParams.get('deviceId')?.trim() || null;
     const buildAuthTargetUrl = (base: string) => {
       const target = new URL(base);
       // Preserve all query params except deviceId (handled by proxy routing).
@@ -2529,6 +2608,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           ...orderedDevices.filter(device => device.deviceId !== requestedDevice.deviceId),
         ];
       }
+    } else if (enabledDevices.length > 1) {
+      const randomDevice = enabledDevices[Math.floor(Math.random() * enabledDevices.length)];
+      if (randomDevice) {
+        devicesToTry = [
+          randomDevice,
+          ...orderedDevices.filter(device => device.deviceId !== randomDevice.deviceId),
+        ];
+      }
     }
     const forwardedPath = '/remote-access/user/api/chats/auth';
 
@@ -2548,10 +2635,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
         const response = await fetch(proxyRequest);
         if (response.ok || response.status === 401) {
-          return await normalizeAuthProxyResponse(response);
+          return await normalizeAuthProxyResponse(response, device);
         }
         if (![502, 503, 504, 530].includes(response.status)) {
-          return await normalizeAuthProxyResponse(response);
+          return await normalizeAuthProxyResponse(response, device);
         }
         await response.body?.cancel();
       } catch {
@@ -2578,9 +2665,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     authenticatedUserId: authenticatedUser.id,
     lookedUpUserId: user.id,
     agentId,
+    requestedDeviceId,
   });
 
-  const agentBaseOrResponse = await resolveAgentBaseUrl(c, authenticatedUser, user, agentId, nonce);
+  const agentBaseOrResponse = await resolveAgentBaseUrl(
+    c,
+    authenticatedUser,
+    user,
+    agentId,
+    nonce,
+    requestedDeviceId
+  );
   if (typeof agentBaseOrResponse !== 'string') {
     return agentBaseOrResponse;
   }
@@ -3403,7 +3498,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           authenticatedUser,
           user,
           agentId,
-          nonce
+          nonce,
+          requestedDeviceId
         );
         if (typeof refreshedAgentBaseOrResponse !== 'string') {
           return refreshedAgentBaseOrResponse;
@@ -3423,7 +3519,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           authenticatedUser,
           user,
           agentId,
-          nonce
+          nonce,
+          requestedDeviceId
         );
         if (typeof refreshedAgentBaseOrResponse !== 'string') {
           return refreshedAgentBaseOrResponse;

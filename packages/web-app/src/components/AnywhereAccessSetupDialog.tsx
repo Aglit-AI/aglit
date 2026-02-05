@@ -3,8 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_CHAT_BASE_URL } from '../config';
 import { useTypedTranslation } from '../i18n';
 import {
+  getPinnedRemoteDeviceId,
   getRemoteSessionId,
   getRemoteSessionToken,
+  setPinnedRemoteDeviceId,
   setRemoteSessionId,
   setRemoteSessionToken,
 } from '../utils/remoteSessionApi';
@@ -22,6 +24,8 @@ interface TwoFactorChallengePayload {
   userAgentSummary: string | null;
   createdAt: string;
   expiresAt: string;
+  deviceId?: string;
+  _challengeDeviceId?: string;
 }
 
 type DialogStep = 'connecting' | 'unreachable' | 'two-factor';
@@ -36,6 +40,31 @@ interface AnywhereAccessSetupDialogProps {
 
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit.remoteSession.clientId';
 const TWO_FACTOR_CODE_LENGTH = 6;
+
+const normalizeDeviceId = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const extractDeviceIdFromPayload = (payload: unknown): string | null => {
+  if (!payload || typeof payload !== 'object') {
+    return null;
+  }
+  const record = payload as {
+    deviceId?: unknown;
+    _challengeDeviceId?: unknown;
+    challenge?: { deviceId?: unknown; _challengeDeviceId?: unknown } | null;
+  };
+  return (
+    normalizeDeviceId(record.deviceId) ||
+    normalizeDeviceId(record._challengeDeviceId) ||
+    normalizeDeviceId(record.challenge?.deviceId) ||
+    normalizeDeviceId(record.challenge?._challengeDeviceId)
+  );
+};
 
 /** Read the remote session token from the cookie (set by server on 2FA completion) */
 const readRemoteSessionCookie = (): string | null => {
@@ -113,9 +142,13 @@ const getClientInstanceId = (): string => {
   return next;
 };
 
-const buildRemoteChatAuthUrl = (): string => {
+const buildRemoteChatAuthUrl = (deviceId?: string | null): string => {
   const base = APP_CHAT_BASE_URL.replace(/\/$/, '');
-  return `${base}/remote-access/user/api/chats/auth`;
+  const url = new URL(`${base}/remote-access/user/api/chats/auth`);
+  if (deviceId && deviceId.trim().length > 0) {
+    url.searchParams.set('deviceId', deviceId.trim());
+  }
+  return url.toString();
 };
 
 const ANYWHERE_ACCESS_NOT_ENABLED_MESSAGE =
@@ -139,6 +172,7 @@ export function AnywhereAccessSetupDialog({
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRequestingNewCode, setIsRequestingNewCode] = useState(false);
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
+  const pinnedDeviceIdRef = useRef<string | null>(getPinnedRemoteDeviceId());
   const clientInstanceId = useMemo(() => getClientInstanceId(), []);
 
   useEffect(() => {
@@ -191,7 +225,7 @@ export function AnywhereAccessSetupDialog({
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const response = await fetch(buildRemoteChatAuthUrl(), {
+      const response = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
         method: 'GET',
         credentials: 'include',
         headers,
@@ -216,6 +250,11 @@ export function AnywhereAccessSetupDialog({
       console.log('[AnywhereAccess] Initial auth response:', payload);
 
       if (payload?.authenticated) {
+        const payloadDeviceId = extractDeviceIdFromPayload(payload);
+        if (payloadDeviceId) {
+          pinnedDeviceIdRef.current = payloadDeviceId;
+          setPinnedRemoteDeviceId(payloadDeviceId);
+        }
         // Before closing, verify we have both session credentials and signing keys locally
         const serverSessionId = payload.sessionId;
         let localSessionId = getRemoteSessionId();
@@ -271,7 +310,7 @@ export function AnywhereAccessSetupDialog({
             '[AnywhereAccess] Sending reset request with headers:',
             Object.keys(resetHeaders)
           );
-          const resetResponse = await fetch(buildRemoteChatAuthUrl(), {
+          const resetResponse = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
             method: 'GET',
             credentials: 'include',
             headers: resetHeaders,
@@ -279,6 +318,11 @@ export function AnywhereAccessSetupDialog({
           const resetPayload = await resetResponse.json().catch(() => null);
           console.log('[AnywhereAccess] Reset response:', resetPayload);
           if (resetPayload?.challenge) {
+            const payloadDeviceId = extractDeviceIdFromPayload(resetPayload);
+            if (payloadDeviceId) {
+              pinnedDeviceIdRef.current = payloadDeviceId;
+              setPinnedRemoteDeviceId(payloadDeviceId);
+            }
             setChallenge(resetPayload.challenge as TwoFactorChallengePayload);
             setTwoFactorError('Please verify this device to continue.');
             setStep('two-factor');
@@ -305,7 +349,7 @@ export function AnywhereAccessSetupDialog({
             '[AnywhereAccess] Sending reset request with headers:',
             Object.keys(resetHeaders)
           );
-          const resetResponse = await fetch(buildRemoteChatAuthUrl(), {
+          const resetResponse = await fetch(buildRemoteChatAuthUrl(pinnedDeviceIdRef.current), {
             method: 'GET',
             credentials: 'include',
             headers: resetHeaders,
@@ -313,6 +357,11 @@ export function AnywhereAccessSetupDialog({
           const resetPayload = await resetResponse.json().catch(() => null);
           console.log('[AnywhereAccess] Reset response:', resetPayload);
           if (resetPayload?.challenge) {
+            const payloadDeviceId = extractDeviceIdFromPayload(resetPayload);
+            if (payloadDeviceId) {
+              pinnedDeviceIdRef.current = payloadDeviceId;
+              setPinnedRemoteDeviceId(payloadDeviceId);
+            }
             setChallenge(resetPayload.challenge as TwoFactorChallengePayload);
             setTwoFactorError('Your signing keys need to be refreshed. Please verify again.');
             setStep('two-factor');
@@ -331,6 +380,11 @@ export function AnywhereAccessSetupDialog({
       }
 
       if (payload?.requiresTwoFactor && payload?.challenge) {
+        const payloadDeviceId = extractDeviceIdFromPayload(payload);
+        if (payloadDeviceId) {
+          pinnedDeviceIdRef.current = payloadDeviceId;
+          setPinnedRemoteDeviceId(payloadDeviceId);
+        }
         setChallenge(payload.challenge as TwoFactorChallengePayload);
         setStep('two-factor');
         if (payload.challenge?.deviceLabel) {
@@ -422,7 +476,12 @@ export function AnywhereAccessSetupDialog({
       const signingPrivateKey = signingKeys.privateKey;
       const signingKeyAlgorithm = signingKeys.algorithm;
 
-      const response = await fetch(buildRemoteChatAuthUrl(), {
+      const targetDeviceId =
+        extractDeviceIdFromPayload(challenge) ??
+        extractDeviceIdFromPayload({ challenge }) ??
+        pinnedDeviceIdRef.current;
+
+      const response = await fetch(buildRemoteChatAuthUrl(targetDeviceId), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -454,6 +513,12 @@ export function AnywhereAccessSetupDialog({
       const sessionToken = String(payload.sessionToken);
       setRemoteSessionId(sessionId);
       setRemoteSessionToken(sessionToken);
+
+      const payloadDeviceId = extractDeviceIdFromPayload(payload) ?? targetDeviceId;
+      if (payloadDeviceId) {
+        pinnedDeviceIdRef.current = payloadDeviceId;
+        setPinnedRemoteDeviceId(payloadDeviceId);
+      }
 
       await storeKeyPair(userEmail, signingPrivateKey, signingPublicKey, signingKeyAlgorithm);
 

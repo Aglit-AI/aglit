@@ -497,14 +497,20 @@ async function runChecks() {
 
   // Run all checks in parallel for faster execution
   log('Running lint and type checks in parallel...');
+  const desktopAppDir = path.join(__dirname, '..');
   const checks = [
-    runCheckAsync('ESLint (frontend)', 'pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet'),
+    runCheckAsync('ESLint (frontend)', 'pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet', {
+      cwd: desktopAppDir,
+    }),
     runCheckAsync(
       'ESLint (API)',
-      'pnpm exec eslint api/src --ext .ts --quiet --no-config-lookup --config api/eslint.config.mjs'
+      'pnpm exec eslint api/src --ext .ts --quiet --no-config-lookup --config api/eslint.config.mjs',
+      { cwd: desktopAppDir }
     ),
-    runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit'),
-    runCheckAsync('TypeScript (electron/API)', 'pnpm exec tsc -p tsconfig.electron.json --noEmit'),
+    runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit', { cwd: desktopAppDir }),
+    runCheckAsync('TypeScript (electron/API)', 'pnpm exec tsc -p tsconfig.electron.json --noEmit', {
+      cwd: desktopAppDir,
+    }),
   ];
 
   try {

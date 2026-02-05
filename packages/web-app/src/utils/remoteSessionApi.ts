@@ -9,6 +9,7 @@ import {
 
 const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
 const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
+const REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY = 'aglit.remoteSession.pinnedDeviceId';
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
   'signing_key_missing',
@@ -108,11 +109,76 @@ export const clearRemoteSession = (): void => {
   try {
     window.localStorage.removeItem(REMOTE_SESSION_ID_STORAGE_KEY);
     window.localStorage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY);
   } catch (error) {
     console.warn('[RemoteSession] Failed to clear session storage:', error);
   }
   (window as any).__AGLIT_REMOTE_SESSION_ID__ = undefined;
   (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = undefined;
+  (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = undefined;
+};
+
+export const getPinnedRemoteDeviceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const cached = (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ as string | undefined;
+  if (typeof cached === 'string' && cached.trim().length > 0) {
+    return cached.trim();
+  }
+  try {
+    const stored = window.localStorage.getItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY);
+    if (stored && stored.trim()) {
+      const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = trimmed;
+      return trimmed;
+    }
+  } catch (error) {
+    console.warn('[RemoteSession] Failed to read pinned device id:', error);
+  }
+  return null;
+};
+
+export const setPinnedRemoteDeviceId = (value: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY, trimmed);
+    (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = trimmed;
+  } catch (error) {
+    console.warn('[RemoteSession] Failed to store pinned device id:', error);
+  }
+};
+
+export const clearPinnedRemoteDeviceId = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.removeItem(REMOTE_SESSION_PINNED_DEVICE_STORAGE_KEY);
+  } catch (error) {
+    console.warn('[RemoteSession] Failed to clear pinned device id:', error);
+  }
+  (window as any).__AGLIT_REMOTE_PINNED_DEVICE_ID__ = undefined;
+};
+
+const appendDeviceIdToPath = (path: string, deviceId: string | null): string => {
+  if (!deviceId || !path) {
+    return path;
+  }
+  if (!path.startsWith('/remote-access/user/')) {
+    return path;
+  }
+  if (path.includes('deviceId=')) {
+    return path;
+  }
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}deviceId=${encodeURIComponent(deviceId)}`;
 };
 
 const buildRemoteSessionError = (
@@ -204,11 +270,7 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
 
   // Always try to add signing headers (one key per device)
   const signingTarget =
-    payloadToSend !== undefined
-      ? payloadToSend
-      : canonicalBody !== undefined
-        ? canonicalBody
-        : {};
+    payloadToSend !== undefined ? payloadToSend : canonicalBody !== undefined ? canonicalBody : {};
   const signingHeaders = await getSigningHeaders(signingTarget ?? {});
   if (signingHeaders) {
     headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
@@ -223,7 +285,10 @@ export async function fetchRemoteSessionJson<TResponse = unknown, TBody = unknow
     body = JSON.stringify(payloadToSend);
   }
 
-  const response = await fetch(`${APP_CHAT_BASE_URL}${path}`, {
+  const pinnedDeviceId = getPinnedRemoteDeviceId();
+  const resolvedPath = appendDeviceIdToPath(path, pinnedDeviceId);
+
+  const response = await fetch(`${APP_CHAT_BASE_URL}${resolvedPath}`, {
     method,
     headers,
     body,

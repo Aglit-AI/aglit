@@ -16,6 +16,7 @@ import {
   FlatList,
   Image,
   InteractionManager,
+  Keyboard,
   Modal,
   NativeModules,
   PermissionsAndroid,
@@ -532,6 +533,22 @@ const parseCompositeAgentId = (agentId: string): { agentId: string; deviceId: st
   return {
     agentId: agentId.slice(0, atIndex),
     deviceId: agentId.slice(atIndex + 1),
+  };
+};
+
+const resolveAgentTarget = (
+  agentId: string,
+  fallbackDeviceId: string | null
+): { agentId: string; baseAgentId: string; deviceId: string | null } => {
+  const parsed = parseCompositeAgentId(agentId);
+  const resolvedDeviceId = parsed.deviceId ?? fallbackDeviceId;
+  const compositeAgentId = resolvedDeviceId
+    ? `${parsed.agentId}@${resolvedDeviceId}`
+    : parsed.agentId;
+  return {
+    agentId: compositeAgentId,
+    baseAgentId: parsed.agentId,
+    deviceId: resolvedDeviceId ?? null,
   };
 };
 
@@ -1417,6 +1434,7 @@ export default function App(): React.JSX.Element {
   const [remoteDevicesError, setRemoteDevicesError] = useState<string | null>(null);
   const [activeRemoteDeviceId, setActiveRemoteDeviceId] = useState<string | null>(null);
   const activeRemoteDeviceIdRef = useRef<string | null>(null);
+  const pinnedRemoteDeviceIdRef = useRef<string | null>(null);
   const twoFactorTargetDeviceIdRef = useRef<string | null>(null);
   const [showDevicePicker, setShowDevicePicker] = useState(false);
   const [devicePickerMode, setDevicePickerMode] = useState<'add' | 'switch'>('add');
@@ -2362,7 +2380,11 @@ export default function App(): React.JSX.Element {
               }
 
               const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
-              const approvalUrl = `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(agentId)}/tools/approval/${encodeURIComponent(toolExecutionId)}/${action}`;
+              const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
+              const approvalUrl = appendRemoteAccessDeviceId(
+                `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(resolvedAgent.agentId)}/tools/approval/${encodeURIComponent(toolExecutionId)}/${action}`,
+                resolvedAgent.deviceId
+              );
 
               console.log(`[Notifications] Calling approval API: ${approvalUrl}`);
 
@@ -2380,7 +2402,10 @@ export default function App(): React.JSX.Element {
 
                 // For "Autopilot", also enable agent mode (auto-approve) for the session
                 if (actionIdentifier === 'approve_all' && sessionId) {
-                  const agentModeUrl = `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/agent-mode`;
+                  const agentModeUrl = appendRemoteAccessDeviceId(
+                    `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/agent-mode`,
+                    resolvedAgent.deviceId
+                  );
                   console.log(`[Notifications] Enabling autopilot for session: ${agentModeUrl}`);
 
                   const agentModeResponse = await fetch(agentModeUrl, {
@@ -2390,7 +2415,7 @@ export default function App(): React.JSX.Element {
                       Authorization: `Bearer ${token}`,
                     },
                     body: JSON.stringify({
-                      agentId,
+                      agentId: resolvedAgent.baseAgentId,
                       autoApproveTools: true,
                     }),
                   });
@@ -3194,6 +3219,7 @@ export default function App(): React.JSX.Element {
     remoteSessionByDeviceRef.current = {};
     setRemoteSessionByDevice({});
     activeRemoteDeviceIdRef.current = null;
+    pinnedRemoteDeviceIdRef.current = null;
     setActiveRemoteDeviceId(null);
     forceNewChallengeRef.current = true;
     setRemoteSessionCookieResetKey(prev => prev + 1);
@@ -3314,14 +3340,22 @@ export default function App(): React.JSX.Element {
       setRemoteDevices(devices);
 
       const existingActive = activeRemoteDeviceIdRef.current;
+      const pinnedDeviceId = pinnedRemoteDeviceIdRef.current;
       const hasExistingActive = existingActive
         ? devices.some((device: RemoteDesktopDevice) => device.deviceId === existingActive)
         : false;
-      const nextActiveDeviceId = hasExistingActive
-        ? existingActive
-        : devices.length > 0
-          ? devices[0].deviceId
-          : null;
+      const hasPinnedDevice = pinnedDeviceId
+        ? devices.some((device: RemoteDesktopDevice) => device.deviceId === pinnedDeviceId)
+        : false;
+      const nextActiveDeviceId = hasPinnedDevice
+        ? pinnedDeviceId
+        : hasExistingActive
+          ? existingActive
+          : pinnedDeviceId
+            ? null
+            : devices.length > 0
+              ? devices[0].deviceId
+              : null;
 
       if (nextActiveDeviceId && nextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(nextActiveDeviceId, { reloadWebView: false });
@@ -3417,14 +3451,17 @@ export default function App(): React.JSX.Element {
     [resetRemoteAccessCredentials]
   );
 
-  const appendRemoteDeviceId = useCallback((url: string): string => {
-    const deviceId = activeRemoteDeviceIdRef.current;
-    if (!deviceId) {
-      return url;
-    }
-    const separator = url.includes('?') ? '&' : '?';
-    return `${url}${separator}deviceId=${encodeURIComponent(deviceId)}`;
-  }, []);
+  const appendRemoteAccessDeviceId = useCallback(
+    (url: string, overrideDeviceId?: string | null): string => {
+      const deviceId = overrideDeviceId ?? activeRemoteDeviceIdRef.current;
+      if (!deviceId) {
+        return url;
+      }
+      const separator = url.includes('?') ? '&' : '?';
+      return `${url}${separator}deviceId=${encodeURIComponent(deviceId)}`;
+    },
+    []
+  );
 
   /**
    * Get signing headers for a mutating request.
@@ -4744,8 +4781,9 @@ true;
         examplePhraseTagFilter: session.examplePhraseTagFilter,
         definition: session.definition?.id,
       });
+      const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
       const target: ActiveChatTarget = {
-        agentId: ROOT_AGENT_ID,
+        agentId: resolvedAgent.agentId,
         title,
         sessionId: options?.sessionId ?? undefined,
         context: session.sessionContext ?? null,
@@ -5639,7 +5677,7 @@ true;
 
     try {
       const response = await fetchWithRetry(
-        appendRemoteDeviceId(`${API_BASE_URL}/users/me/agents`),
+        `${API_BASE_URL}/users/me/agents`,
         () => ({
           method: 'GET',
           headers: {
@@ -5749,7 +5787,6 @@ true;
     hasSession,
     builderAgentIds,
     buildAuthHeaders,
-    appendRemoteDeviceId,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
     applyChallengeTargetFromPayload,
@@ -5792,7 +5829,7 @@ true;
 
       try {
         const response = await fetchWithRetry(
-          appendRemoteDeviceId(`${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`),
+          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
           () => ({
             method: 'GET',
             headers: {
@@ -5942,7 +5979,6 @@ true;
     },
     [
       buildAuthHeaders,
-      appendRemoteDeviceId,
       chatFetchLimit,
       hasSession,
       refreshAccessTokenSafely,
@@ -5969,9 +6005,7 @@ true;
 
       try {
         const response = await fetchWithRetry(
-          appendRemoteDeviceId(
-            `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`
-          ),
+          `${API_BASE_URL}/users/me/chats/search?q=${encodeURIComponent(query)}&limit=20`,
           () => ({
             method: 'GET',
             headers: {
@@ -6007,7 +6041,7 @@ true;
         setIsSearching(false);
       }
     },
-    [buildAuthHeaders, appendRemoteDeviceId, hasSession, refreshAccessTokenSafely]
+    [buildAuthHeaders, hasSession, refreshAccessTokenSafely]
   );
 
   const handleSearchChange = useCallback(
@@ -6092,7 +6126,10 @@ true;
     try {
       const cancelPromises = Array.from(activeSessions.entries()).map(async ([sessionId]) => {
         // Use the remote-access /chats/:sessionId/stop endpoint to stop the session
-        await fetch(`${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/stop`, {
+        const stopUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/stop`
+        );
+        await fetch(stopUrl, {
           method: 'POST',
           headers: buildAuthHeaders(),
         });
@@ -6107,7 +6144,7 @@ true;
       setIsStoppingAll(false);
       setShowStopAllConfirm(false);
     }
-  }, [activeSessions, buildAuthHeaders, chatFetchLimit, loadChats]);
+  }, [activeSessions, appendRemoteAccessDeviceId, buildAuthHeaders, chatFetchLimit, loadChats]);
 
   // SSE connection for active sessions - provides real-time status for conversations
   const connectToActiveSessionsStream = useCallback(async () => {
@@ -6115,8 +6152,8 @@ true;
       return;
     }
 
-    const agentId = activeChat?.agentId?.trim();
-    if (!agentId) {
+    const rawAgentId = activeChat?.agentId?.trim();
+    if (!rawAgentId) {
       // No agent selected, ensure previous stream is cleaned up and clear stale state
       if (sseAbortControllerRef.current) {
         sseAbortControllerRef.current.abort();
@@ -6143,8 +6180,13 @@ true;
     sseAbortControllerRef.current = controller;
 
     try {
-      const query = `agentId=${encodeURIComponent(agentId)}`;
-      const response = await fetch(`${REMOTE_ACCESS_API_URL}/chats/active?${query}`, {
+      const resolvedAgent = resolveAgentTarget(rawAgentId, activeRemoteDeviceIdRef.current);
+      const query = `agentId=${encodeURIComponent(resolvedAgent.agentId)}`;
+      const streamUrl = appendRemoteAccessDeviceId(
+        `${REMOTE_ACCESS_API_URL}/chats/active?${query}`,
+        resolvedAgent.deviceId
+      );
+      const response = await fetch(streamUrl, {
         signal: controller.signal,
         headers: {
           Accept: 'text/event-stream',
@@ -6258,7 +6300,14 @@ true;
         }, 15000);
       }
     }
-  }, [activeChat?.agentId, buildAuthHeaders, chatFetchLimit, hasSession, loadChats]);
+  }, [
+    activeChat?.agentId,
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    chatFetchLimit,
+    hasSession,
+    loadChats,
+  ]);
 
   // Connect to SSE when nav drawer opens, disconnect when it closes
   useEffect(() => {
@@ -6408,10 +6457,14 @@ true;
     }
   }, [hasSession, loadAgents, loadChats]);
 
+  const allowAnyDeviceForTwoFactorRef = useRef(false);
+
   const openTwoFactorDialogForDevice = useCallback(
-    (deviceId: string | null) => {
+    (deviceId: string | null, options?: { allowAnyDevice?: boolean }) => {
+      allowAnyDeviceForTwoFactorRef.current = Boolean(options?.allowAnyDevice);
       if (deviceId) {
         twoFactorTargetDeviceIdRef.current = deviceId;
+        pinnedRemoteDeviceIdRef.current = deviceId;
         applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
       } else {
         twoFactorTargetDeviceIdRef.current = null;
@@ -6436,6 +6489,7 @@ true;
         console.log(`[2FA] Using challenge device ${target.deviceId} from ${context}`);
       }
       twoFactorTargetDeviceIdRef.current = target.deviceId;
+      pinnedRemoteDeviceIdRef.current = target.deviceId;
       applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
     },
     [applyRemoteSessionForDevice, extractChallengeTarget]
@@ -6453,7 +6507,7 @@ true;
   useEffect(() => {
     if (needsSetupDialog && !openedAnywhereAccessDialogRef.current) {
       openedAnywhereAccessDialogRef.current = true;
-      openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
     }
   }, [needsSetupDialog, openTwoFactorDialogForDevice]);
 
@@ -6472,7 +6526,7 @@ true;
       if (remoteSessionTokenRef.current && !signingKeysRef.current) {
         console.log('[2FA] Have session token but no signing keys - showing setup dialog');
         openedAnywhereAccessDialogRef.current = true;
-        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
       }
     }
   }, [hasSession, isRestoringSession, openTwoFactorDialogForDevice]);
@@ -6554,6 +6608,7 @@ true;
     setAgentsError(null);
     setChatsError(null);
     openedAnywhereAccessDialogRef.current = false;
+    allowAnyDeviceForTwoFactorRef.current = false;
     forceNewChallengeRef.current = false; // Reset force challenge flag on successful completion
     autoTwoFactorRequestedRef.current = false;
     hadValidSessionRef.current = true; // Mark that we now have a valid session
@@ -6626,7 +6681,9 @@ true;
         headers['X-Aglit-Remote-Session'] = existingToken;
       }
 
-      const targetDeviceId = twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const targetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? twoFactorTargetDeviceIdRef.current
+        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
@@ -6779,7 +6836,9 @@ true;
     try {
       const clientInstanceId = await getClientInstanceId();
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
-      const targetDeviceId = twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current;
+      const targetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? twoFactorTargetDeviceIdRef.current
+        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
 
       // Generate native signing and ECDH keys
       console.log('[2FA] Generating native crypto keys...');
@@ -6846,6 +6905,7 @@ true;
       remoteSessionTokenRef.current = sessionToken;
 
       if (targetDeviceId) {
+        pinnedRemoteDeviceIdRef.current = targetDeviceId;
         const nextMap = {
           ...remoteSessionByDeviceRef.current,
           [targetDeviceId]: {
@@ -7264,16 +7324,19 @@ true;
   const openAgentChat = useCallback(
     (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
-      const { agentId: baseAgentId, deviceId } = parseCompositeAgentId(agent.id);
-      if (!ensureRemoteSessionForDevice(deviceId)) {
-        console.log('[openAgentChat] Missing session for device, requesting 2FA:', deviceId);
-        openTwoFactorDialogForDevice(deviceId);
+      const resolvedAgent = resolveAgentTarget(agent.id, activeRemoteDeviceIdRef.current);
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        console.log(
+          '[openAgentChat] Missing session for device, requesting 2FA:',
+          resolvedAgent.deviceId
+        );
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
-      const examplePhraseFilter = baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
+      const examplePhraseFilter = resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
-        agentId: baseAgentId,
+        agentId: resolvedAgent.agentId,
         title: agent.name,
         examplePhraseFilter,
         mode,
@@ -7286,14 +7349,23 @@ true;
   const openRootAgentChat = useCallback(
     (mode: ChatUIMode = 'text') => {
       console.log('[openRootAgentChat] opening root agent with hero filter');
+      const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        console.log(
+          '[openRootAgentChat] Missing session for device, requesting 2FA:',
+          resolvedAgent.deviceId
+        );
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+        return;
+      }
       queueActiveChat({
-        agentId: ROOT_AGENT_ID,
+        agentId: resolvedAgent.agentId,
         title: ROOT_AGENT_NAME,
         examplePhraseFilter: 'hero',
         mode,
       });
     },
-    [queueActiveChat]
+    [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const openConversationChat = useCallback(
@@ -7303,14 +7375,20 @@ true;
         sessionId: conversation.id,
         title: conversation.title || conversation.agentName,
       });
-      const { agentId: baseAgentId, deviceId } = parseCompositeAgentId(conversation.agentId);
-      if (!ensureRemoteSessionForDevice(deviceId)) {
-        console.log('[openConversationChat] Missing session for device, requesting 2FA:', deviceId);
-        openTwoFactorDialogForDevice(deviceId);
+      const resolvedAgent = resolveAgentTarget(
+        conversation.agentId,
+        activeRemoteDeviceIdRef.current
+      );
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        console.log(
+          '[openConversationChat] Missing session for device, requesting 2FA:',
+          resolvedAgent.deviceId
+        );
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
       queueActiveChat({
-        agentId: baseAgentId,
+        agentId: resolvedAgent.agentId,
         sessionId: conversation.id,
         title: conversation.title || conversation.agentName,
       });
@@ -7661,7 +7739,7 @@ true;
                         chatsError === DESKTOP_UNREACHABLE ||
                         chatsError === CONNECTION_LOST
                       ) {
-                        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+                        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
                       }
                     }}
                     activeOpacity={0.7}
@@ -7790,8 +7868,11 @@ true;
                           onPress={() => {
                             setShowDevicePicker(false);
                             if (devicePickerMode === 'add') {
-                              openTwoFactorDialogForDevice(device.deviceId);
+                              InteractionManager.runAfterInteractions(() => {
+                                openTwoFactorDialogForDevice(device.deviceId);
+                              });
                             } else {
+                              pinnedRemoteDeviceIdRef.current = device.deviceId;
                               applyRemoteSessionForDevice(device.deviceId);
                             }
                           }}
@@ -7958,6 +8039,7 @@ true;
     const handleClose = () => {
       setShowAnywhereAccessDialog(false);
       openedAnywhereAccessDialogRef.current = false;
+      allowAnyDeviceForTwoFactorRef.current = false;
       setTwoFactorChallenge(null);
       setTwoFactorCode('');
       setTwoFactorError(null);
@@ -7972,6 +8054,7 @@ true;
       setTwoFactorError(null);
       setShowAnywhereAccessDialog(false);
       openedAnywhereAccessDialogRef.current = false;
+      allowAnyDeviceForTwoFactorRef.current = false;
       // Trigger a reload
       loadAgents();
       loadChats();
@@ -7986,6 +8069,7 @@ true;
       setTwoFactorChallenge(null);
       setTwoFactorCode('');
       setTwoFactorError(null);
+      allowAnyDeviceForTwoFactorRef.current = false;
       forceNewChallengeRef.current = true;
       // Trigger a reload which will start fresh 2FA
       loadAgents();
@@ -8067,6 +8151,7 @@ true;
               style={styles.twoFactorScrollView}
               contentContainerStyle={styles.twoFactorContent}
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
             >
               {isConnectionLost ? (
                 <>
@@ -8222,7 +8307,10 @@ true;
                             twoFactorCode.length !== 6) &&
                             styles.twoFactorButtonDisabled,
                         ]}
-                        onPress={verifyTwoFactorCode}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          void verifyTwoFactorCode();
+                        }}
                         disabled={
                           isTwoFactorVerifying ||
                           isTwoFactorLoading ||
@@ -8756,7 +8844,7 @@ true;
                         agentsError === DESKTOP_UNREACHABLE ||
                         agentsError === CONNECTION_LOST
                       ) {
-                        openTwoFactorDialogForDevice(activeRemoteDeviceIdRef.current ?? null);
+                        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
                       }
                     }}
                     activeOpacity={0.7}
