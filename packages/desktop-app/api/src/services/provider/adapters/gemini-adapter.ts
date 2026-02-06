@@ -31,6 +31,7 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? (...args) => console.log(...args)
   : () => {};
+const MAX_MCP_TIMEOUT_MS = 2147483647; // ~24.8 days, max safe JS setTimeout integer
 
 function ensureFileWithContent(target: string, content: string) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -735,13 +736,9 @@ export class GeminiAdapter implements ProviderAdapter {
     projectPath: string,
     env?: Record<string, string | undefined>
   ): Record<string, string> {
-    // IMPORTANT: DO NOT REMOVE these timeout settings!
-    // Long-running MCP tools (e.g., browser automation, file downloads, AI processing)
-    // will fail without these timeouts. The default MCP timeout is too short.
-    // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
-    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
-    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
-    const mcpTimeoutMs = String(2147483647);
+    // Keep env-based timeout hints for compatibility. Current Gemini CLI uses
+    // mcpServers.<name>.timeout in config, but older flows may still read env values.
+    const mcpTimeoutMs = String(MAX_MCP_TIMEOUT_MS);
 
     const merged: Record<string, string> = {
       AGLIT_SESSION_PATH: projectPath,
@@ -863,9 +860,6 @@ export class GeminiAdapter implements ProviderAdapter {
     // (e.g., "C:\Program Files\nodejs\node.exe" -> "C:\PROGRA~1\nodejs\node.exe")
     const nodeExecutable = PathManager.getNodeExecutablePathShort();
     console.log(`[GeminiAdapter] Using node executable for MCP server: ${nodeExecutable}`);
-    // Note: We intentionally do NOT set timeout in the JSON config.
-    // Very large timeout values can cause validation errors in Gemini CLI.
-    // Timeouts are set via MCP_TIMEOUT/MCP_TOOL_TIMEOUT environment variables instead.
     projectEntry.mcpServers = projectEntry.mcpServers ?? {};
     // Note: Gemini CLI infers stdio transport from command/args fields
     // It does NOT accept a 'type' field like Claude's config does
@@ -880,6 +874,7 @@ export class GeminiAdapter implements ProviderAdapter {
         '--use-desktop-approvals',
       ],
       env,
+      timeout: MAX_MCP_TIMEOUT_MS,
     };
 
     if (params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY) {
@@ -1033,9 +1028,6 @@ export class GeminiAdapter implements ProviderAdapter {
           `serverName=${serverName}, sessionId=${params.sessionId}`
       );
       const env = this.buildServerEnvironment(params.sessionPath, params.env);
-      // Note: We intentionally do NOT set timeout in the JSON config.
-      // Very large timeout values can cause validation errors in Gemini CLI.
-      // Timeouts are set via MCP_TIMEOUT/MCP_TOOL_TIMEOUT environment variables instead.
       // Note: Gemini CLI infers stdio transport from command/args fields
       // It does NOT accept a 'type' field like Claude's config does
       const serverConfig = {
@@ -1049,6 +1041,7 @@ export class GeminiAdapter implements ProviderAdapter {
           '--use-desktop-approvals',
         ],
         env,
+        timeout: MAX_MCP_TIMEOUT_MS,
       };
 
       const existingServers: Record<string, any> =
@@ -1259,10 +1252,9 @@ export class GeminiAdapter implements ProviderAdapter {
     const sessionHomeDir = this.getSessionHomeDir(context.sessionPath);
     const sessionConfigDir = this.getSessionConfigDir(context.sessionPath);
 
-    // Set MCP timeouts to ~24 days (max safe value for 32-bit signed int setTimeout)
-    // JavaScript setTimeout uses 32-bit signed int, max is 2^31-1 = 2147483647ms (~24.8 days)
-    // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
-    const mcpTimeoutMs = String(2147483647);
+    // Keep env-based timeout hints for compatibility. Current Gemini CLI uses
+    // mcpServers.<name>.timeout in config, but older flows may still read env values.
+    const mcpTimeoutMs = String(MAX_MCP_TIMEOUT_MS);
 
     // Get the real user data path BEFORE setting HOME to the fake session home
     // This is critical because the MCP stdio server uses AGLIT_USER_DATA_PATH
