@@ -11,3 +11,30 @@
     Sleep 500
   ${endIf}
 !macroend
+
+!macro SeedWindowsUpdaterCache cacheDirName
+  StrCpy $0 "$LOCALAPPDATA\${cacheDirName}"
+  CreateDirectory "$0"
+  ClearErrors
+  CopyFiles /SILENT "$EXEPATH" "$0\installer.exe"
+  ${if} ${Errors}
+    DetailPrint "Could not seed updater installer cache at $0\installer.exe"
+  ${else}
+    DetailPrint "Seeded updater installer cache at $0\installer.exe"
+  ${endIf}
+
+  ClearErrors
+  FileOpen $1 "$0\installer-version.json" w
+  ${if} ${Errors}
+    DetailPrint "Could not write updater version cache at $0\installer-version.json"
+  ${else}
+    FileWrite $1 "{$\"version$\":$\"${VERSION}$\"}"
+    FileClose $1
+  ${endIf}
+!macroend
+
+!macro customInstall
+  # Seed differential-update baseline on first install from the installer binary itself.
+  !insertmacro SeedWindowsUpdaterCache "@aglit-aidesktop-app-updater"
+  !insertmacro SeedWindowsUpdaterCache "@aglit-ai-updater"
+!macroend
