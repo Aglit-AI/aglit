@@ -652,7 +652,6 @@ export function createSystemRouter(
 
     if (process.env.ANTHROPIC_API_KEY) {
       evidencePaths.push('Environment variable: ANTHROPIC_API_KEY');
-      console.log('✅ [System] Found Anthropic API key in environment');
       return {
         loggedIn: true,
         evidencePaths,
@@ -672,11 +671,6 @@ export function createSystemRouter(
           (config.claudeAiOauth.accessToken || config.claudeAiOauth.refreshToken)
         ) {
           evidencePaths.push(claudeCredentialsPath);
-          console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeCredentialsPath}`);
-        } else {
-          console.log(
-            `ℹ️ [System] No Claude CLI OAuth credentials found in ${claudeCredentialsPath}`
-          );
         }
       } catch (error) {
         console.warn(`⚠️ [System] Failed to parse ${claudeCredentialsPath}:`, error);
@@ -699,9 +693,6 @@ export function createSystemRouter(
             config.claudeAiOauth.refreshToken)
         ) {
           evidencePaths.push(claudeJsonPath);
-          console.log(`✅ [System] Found Claude CLI OAuth credentials in ${claudeJsonPath}`);
-        } else {
-          console.log(`ℹ️ [System] No Claude CLI OAuth credentials found in ${claudeJsonPath}`);
         }
       } catch (error) {
         console.warn(`⚠️ [System] Failed to parse ${claudeJsonPath}:`, error);
@@ -719,11 +710,6 @@ export function createSystemRouter(
 
         if (keychainResult) {
           evidencePaths.push('macOS Keychain: Claude Code-credentials');
-          console.log(
-            '✅ [System] Detected Claude CLI credentials in macOS Keychain (Claude Code-credentials)'
-          );
-        } else {
-          console.log('ℹ️ [System] No Claude CLI credentials returned from macOS Keychain lookup');
         }
       } catch (error) {
         const errorMessage =
@@ -847,7 +833,6 @@ export function createSystemRouter(
     // Check for environment variable
     if (process.env.QWEN_API_KEY) {
       evidencePaths.push('Environment variable: QWEN_API_KEY');
-      console.log('✅ [System] Found Qwen API key in environment');
       return {
         loggedIn: true,
         evidencePaths,
@@ -858,10 +843,7 @@ export function createSystemRouter(
     try {
       execSync('qwen --version', { stdio: 'pipe' });
       evidencePaths.push('CLI executable: qwen');
-      console.log('✅ [System] Qwen CLI is available');
-    } catch (error) {
-      console.log('ℹ️ [System] Qwen CLI not available');
-    }
+    } catch {}
 
     // Check for potential Qwen config files
     const homeDir = os.homedir();
@@ -877,12 +859,9 @@ export function createSystemRouter(
           const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
           if (config && (config.api_key || config.token || config.auth)) {
             evidencePaths.push(configPath);
-            console.log(`✅ [System] Found Qwen config with credentials at ${configPath}`);
           }
         }
-      } catch (error) {
-        console.log(`ℹ️ [System] No valid Qwen config found at ${configPath}`);
-      }
+      } catch {}
     }
 
     return {
@@ -898,28 +877,43 @@ export function createSystemRouter(
     qwen: { loggedIn: boolean; evidencePaths: string[] };
   };
 
-  const CLI_STATUS_CACHE_TTL_MS = 0; // Always compute fresh CLI status to avoid stale auth detection
+  // Keep this short so auth transitions still feel real-time while avoiding repeated
+  // keychain/process checks when multiple components poll simultaneously.
+  const CLI_STATUS_CACHE_TTL_MS = 2000;
   let cliStatusCache: { timestamp: number; snapshot: CliStatusSnapshot } | null = null;
+  let cliStatusRefreshPromise: Promise<CliStatusSnapshot> | null = null;
 
-  const getCachedCliStatuses = (): CliStatusSnapshot => {
+  const getCachedCliStatuses = async (): Promise<CliStatusSnapshot> => {
     const now = Date.now();
     if (cliStatusCache && now - cliStatusCache.timestamp < CLI_STATUS_CACHE_TTL_MS) {
       return cliStatusCache.snapshot;
     }
 
-    const snapshot: CliStatusSnapshot = {
-      codex: determineCodexLoginStatus(),
-      claude: determineClaudeCodeLoginStatus(),
-      gemini: determineGeminiLoginStatus(),
-      qwen: determineQwenLoginStatus(),
-    };
+    if (cliStatusRefreshPromise) {
+      return cliStatusRefreshPromise;
+    }
 
-    cliStatusCache = {
-      timestamp: now,
-      snapshot,
-    };
+    cliStatusRefreshPromise = Promise.resolve()
+      .then(() => {
+        const snapshot: CliStatusSnapshot = {
+          codex: determineCodexLoginStatus(),
+          claude: determineClaudeCodeLoginStatus(),
+          gemini: determineGeminiLoginStatus(),
+          qwen: determineQwenLoginStatus(),
+        };
 
-    return snapshot;
+        cliStatusCache = {
+          timestamp: Date.now(),
+          snapshot,
+        };
+
+        return snapshot;
+      })
+      .finally(() => {
+        cliStatusRefreshPromise = null;
+      });
+
+    return cliStatusRefreshPromise;
   };
 
   // Traffic light hover handler
@@ -998,7 +992,7 @@ export function createSystemRouter(
   const getCliAuthStatusHandler = createTypedHandler<'/system/cli-auth-status', 'get'>(
     async (_req, res) => {
       try {
-        const snapshot = getCachedCliStatuses();
+        const snapshot = await getCachedCliStatuses();
 
         res.json({
           success: true,

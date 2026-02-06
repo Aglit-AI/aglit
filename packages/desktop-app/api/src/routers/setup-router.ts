@@ -203,6 +203,32 @@ const applyProviderAuthEnvironment = (
   }
 };
 
+const clearGeminiReloginArtifacts = () => {
+  const geminiConfigDir = PathManager.getGeminiConfigDir();
+  const authArtifacts = ['oauth_creds.json', 'google_accounts.json'];
+  const removedArtifacts: string[] = [];
+
+  for (const artifact of authArtifacts) {
+    const artifactPath = path.join(geminiConfigDir, artifact);
+    try {
+      if (!fs.existsSync(artifactPath)) {
+        continue;
+      }
+      fs.unlinkSync(artifactPath);
+      removedArtifacts.push(artifactPath);
+    } catch (error) {
+      console.warn(`⚠️ [Setup] Failed to clear Gemini relogin artifact ${artifactPath}:`, error);
+    }
+  }
+
+  if (removedArtifacts.length > 0) {
+    console.info('[Setup] Cleared Gemini auth artifacts for relogin', {
+      geminiConfigDir,
+      removedArtifacts,
+    });
+  }
+};
+
 // System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
   const dir = __dirname;
@@ -1219,6 +1245,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         } else {
           launchCommand = `${command} login`;
         }
+      } else if (
+        (providerId === 'google' || providerId === 'gemini') &&
+        requestedMode === 'relogin'
+      ) {
+        clearGeminiReloginArtifacts();
       }
 
       const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
