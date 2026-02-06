@@ -90,7 +90,8 @@ const runtimeHelperFiles = [
 const directoriesToCopy = [
   {
     source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
-    target: path.join(runtimeScriptsDir, 'node_modules', '@ffmpeg-installer'),
+    // Keep vendor deps outside node_modules to avoid electron-builder stripping nested node_modules.
+    target: path.join(runtimeScriptsDir, 'vendor', '@ffmpeg-installer'),
   },
 ];
 

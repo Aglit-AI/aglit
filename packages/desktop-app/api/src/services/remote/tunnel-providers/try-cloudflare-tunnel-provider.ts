@@ -98,7 +98,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public isSupported(): boolean {
     try {
-      const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: true });
+      const binaryPath = this.resolveBinaryPath({ suppressErrors: true });
       return Boolean(binaryPath);
     } catch {
       return false;
@@ -108,7 +108,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   public async ensureDependencies(): Promise<boolean> {
     try {
       await this.ensureNpmBinaryReady();
-      const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
+      const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
       console.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
       return true;
@@ -121,7 +121,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       }
       try {
         await this.installBinary();
-        const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
+        const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
         this.execVersion(binaryPath);
         return true;
       } catch (installError) {
@@ -136,7 +136,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   }
 
   public spawnTunnel(options: TunnelSpawnOptions): ChildProcess {
-    const binaryPath = this.resolveBinaryPath({ allowFallback: true, suppressErrors: false });
+    const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
     const targetUrl = options.targetHost ?? `http://localhost:${this.resolveTargetPort(options)}`;
     // Use HTTP/2 protocol instead of QUIC - QUIC is often blocked by firewalls/VPNs
     // and causes "control stream encountered a failure while serving" errors
@@ -289,31 +289,19 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       candidates.push(this.npmBinaryPath);
     }
     candidates.push(path.join(PathManager.getUserDataPath(), 'bin', this.binaryName));
-    candidates.push(this.binaryName);
     return candidates;
   }
 
-  private resolveBinaryPath(options: { allowFallback: boolean; suppressErrors: boolean }): string {
+  private resolveBinaryPath(options: { suppressErrors: boolean }): string {
     if (this.resolvedBinaryPath && fs.existsSync(this.resolvedBinaryPath)) {
       return this.resolvedBinaryPath;
     }
 
     for (const candidate of this.binaryPathCandidates) {
-      if (candidate === this.binaryName) {
-        // Assume availability on PATH; skip existence check
-        this.resolvedBinaryPath = candidate;
-        return candidate;
-      }
-
       if (fs.existsSync(candidate)) {
         this.resolvedBinaryPath = candidate;
         return candidate;
       }
-    }
-
-    if (options.allowFallback) {
-      this.resolvedBinaryPath = this.binaryName;
-      return this.binaryName;
     }
 
     if (!options.suppressErrors) {

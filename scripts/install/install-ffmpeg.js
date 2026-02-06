@@ -58,7 +58,33 @@ class FFmpegInstaller {
 
   async installFromBundledBinary() {
     try {
-      const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
+      const candidateModules = [
+        // Packaged runtime scripts (preferred, deterministic)
+        path.join(__dirname, 'vendor', '@ffmpeg-installer', 'ffmpeg'),
+        // Legacy packaged runtime layout (fallback)
+        path.join(__dirname, 'node_modules', '@ffmpeg-installer', 'ffmpeg'),
+        // Workspace/dev install
+        '@ffmpeg-installer/ffmpeg',
+      ];
+
+      let ffmpegInstaller = null;
+      let lastError = null;
+      for (const candidate of candidateModules) {
+        try {
+          // eslint-disable-next-line import/no-dynamic-require, global-require
+          ffmpegInstaller = require(candidate);
+          if (ffmpegInstaller?.path) {
+            break;
+          }
+        } catch (error) {
+          lastError = error;
+        }
+      }
+
+      if (!ffmpegInstaller?.path) {
+        throw lastError || new Error('No bundled ffmpeg installer module found');
+      }
+
       const binaryName = this.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
       const targetPath = path.join(INSTALL_DIR, binaryName);
 

@@ -197,6 +197,34 @@ module.exports = async function beforePack(context) {
   }
   endTimer('copy cloudflared');
 
+  // Ensure critical runtime packages are present in local node_modules.
+  // In pnpm workspaces these can be missing locally after partial installs, which
+  // leads to broken packaged apps (e.g. missing Gemini CLI / FFmpeg installer).
+  startTimer('copy required runtime packages');
+  log('📦 Ensuring required runtime packages are local...');
+  const requiredRuntimePackages = [
+    { name: '@google/gemini-cli', required: true },
+    { name: '@google/gemini-cli-core', required: true },
+    { name: '@ffmpeg-installer', required: true },
+    { name: '@anthropic-ai/claude-code', required: true },
+    { name: '@openai/codex', required: true },
+    { name: '@qwen-code/qwen-code', required: true },
+  ];
+
+  for (const pkg of requiredRuntimePackages) {
+    ensureLocalPackageFromRoot({
+      projectRoot,
+      packageNodeModules,
+      packageName: pkg.name,
+      required: pkg.required,
+    });
+  }
+  endTimer('copy required runtime packages');
+
+  startTimer('validate critical bundled deps');
+  validateCriticalBundledDeps({ packageNodeModules });
+  endTimer('validate critical bundled deps');
+
   // Bundle Python virtual environments for the target platform
   startTimer('bundle python venvs');
   log('📦 Bundling Python virtual environments...');
@@ -308,6 +336,71 @@ function syncTransformersSharpDlls({ packageNodeModules, projectRoot }) {
     }
 
     return;
+  }
+}
+
+function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageName, required }) {
+  const segments = packageName.split('/');
+  const sourcePath = path.join(projectRoot, 'node_modules', ...segments);
+  const targetPath = path.join(packageNodeModules, ...segments);
+
+  if (!fs.existsSync(sourcePath)) {
+    if (required) {
+      throw new Error(
+        `Required package "${packageName}" missing at ${sourcePath}. ` +
+          `Run pnpm install from repo root before packaging.`
+      );
+    }
+    warn(`  ⚠️  Optional package ${packageName} not found at ${sourcePath}`);
+    return;
+  }
+
+  if (fs.existsSync(targetPath)) {
+    const stats = fs.lstatSync(targetPath);
+    if (!stats.isSymbolicLink()) {
+      log(`  ✅ ${packageName} already exists`);
+      return;
+    }
+    fs.rmSync(targetPath, { recursive: true, force: true });
+  }
+
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
+  // Resolve workspace symlinks to real files so packaged app does not depend on
+  // host node_modules locations.
+  fs.cpSync(sourcePath, targetPath, {
+    recursive: true,
+    dereference: true,
+    force: true,
+    errorOnExist: false,
+  });
+  log(`  ✅ Copied ${packageName}`);
+}
+
+function validateCriticalBundledDeps({ packageNodeModules }) {
+  const packageRoot = path.join(__dirname, '..');
+  const requiredPaths = [
+    path.join(packageNodeModules, '@google', 'gemini-cli', 'dist', 'index.js'),
+    path.join(packageNodeModules, '@google', 'gemini-cli-core', 'package.json'),
+    path.join(packageNodeModules, '@ffmpeg-installer', 'ffmpeg', 'package.json'),
+    path.join(packageRoot, 'dist-electron', 'desktop-app', 'scripts', 'install-ffmpeg.js'),
+    path.join(
+      packageRoot,
+      'dist-electron',
+      'desktop-app',
+      'scripts',
+      'vendor',
+      '@ffmpeg-installer',
+      'ffmpeg',
+      'package.json'
+    ),
+  ];
+
+  const missing = requiredPaths.filter(candidate => !fs.existsSync(candidate));
+  if (missing.length > 0) {
+    throw new Error(
+      `Critical bundled dependencies are missing:\n${missing.join('\n')}\n` +
+        'Run pnpm install and pnpm run prepare:runtime before packaging.'
+    );
   }
 }
 

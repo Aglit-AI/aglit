@@ -839,10 +839,9 @@ export function createSystemRouter(
       };
     }
 
-    // Check if qwen CLI is available (availability check)
     try {
-      execSync('qwen --version', { stdio: 'pipe' });
-      evidencePaths.push('CLI executable: qwen');
+      const qwenCliPath = PathManager.getQwenCliPath();
+      evidencePaths.push(`CLI executable: ${qwenCliPath}`);
     } catch {}
 
     // Check for potential Qwen config files
@@ -1262,8 +1261,7 @@ export function createSystemRouter(
 
         const buildCliScript = (
           providerLabel: string,
-          cliPath: string | null,
-          fallbackBinary: string,
+          cliPath: string,
           mcpRemoveCmd: string,
           mcpAddCmd: string
         ) => {
@@ -1277,17 +1275,10 @@ export function createSystemRouter(
             'run_cli',
           ];
 
-          if (cliPath) {
-            lines.push(`CLI_PATH=${quote(cliPath)}`);
-            lines.push('run_cli() {');
-            lines.push('  "$NODE_PATH" "$CLI_PATH" "$@"');
-            lines.push('}');
-          } else {
-            lines.push(`CLI_PATH=${quote(fallbackBinary)}`);
-            lines.push('run_cli() {');
-            lines.push('  "$CLI_PATH" "$@"');
-            lines.push('}');
-          }
+          lines.push(`CLI_PATH=${quote(cliPath)}`);
+          lines.push('run_cli() {');
+          lines.push('  "$NODE_PATH" "$CLI_PATH" "$@"');
+          lines.push('}');
 
           lines.push(...removeLines);
         };
@@ -1303,13 +1294,25 @@ export function createSystemRouter(
           'run_cli mcp add --scope user $SERVER_NAME $NODE_PATH -- $MCP_PATH --agent-id "$AGENT_ID" --bypass-approvals';
 
         if (normalizedProvider === 'claude-code') {
-          buildCliScript('Claude', claudeCliPath, 'claude', standardMcpRemove, standardMcpAdd);
+          if (!claudeCliPath) {
+            return null;
+          }
+          buildCliScript('Claude', claudeCliPath, standardMcpRemove, standardMcpAdd);
         } else if (normalizedProvider === 'codex') {
-          buildCliScript('Codex', codexCliPath, 'codex', codexMcpRemove, codexMcpAdd);
+          if (!codexCliPath) {
+            return null;
+          }
+          buildCliScript('Codex', codexCliPath, codexMcpRemove, codexMcpAdd);
         } else if (normalizedProvider === 'gemini-code') {
-          buildCliScript('Gemini', geminiCliPath, 'gemini', standardMcpRemove, standardMcpAdd);
+          if (!geminiCliPath) {
+            return null;
+          }
+          buildCliScript('Gemini', geminiCliPath, standardMcpRemove, standardMcpAdd);
         } else if (normalizedProvider === 'qwen-code') {
-          buildCliScript('Qwen', qwenCliPath, 'qwen', standardMcpRemove, standardMcpAdd);
+          if (!qwenCliPath) {
+            return null;
+          }
+          buildCliScript('Qwen', qwenCliPath, standardMcpRemove, standardMcpAdd);
         } else {
           return null;
         }
