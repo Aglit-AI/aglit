@@ -12,7 +12,34 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
+function expandHome(inputPath) {
+  if (!inputPath) return inputPath;
+  if (inputPath === '~') return os.homedir();
+  if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) {
+    return path.join(os.homedir(), inputPath.slice(2));
+  }
+  return inputPath;
+}
+
+function resolveUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return expandHome(override);
+  }
+
+  const appName = process.env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
+}
+
+const INSTALL_DIR = path.join(resolveUserDataPath(), 'bin');
+const LEGACY_INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
 
 class FFmpegInstaller {
   constructor(options = {}) {
@@ -31,6 +58,25 @@ class FFmpegInstaller {
 
   warn(message) {
     console.warn(`${this.logPrefix} ${message}`);
+  }
+
+  getBinaryName() {
+    return this.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  }
+
+  getInstalledBinaryCandidates() {
+    const binaryName = this.getBinaryName();
+    return [path.join(INSTALL_DIR, binaryName), path.join(LEGACY_INSTALL_DIR, binaryName)];
+  }
+
+  prependToPathForCurrentProcess(directory) {
+    const currentPath = process.env.PATH || process.env.Path || '';
+    const entries = currentPath.split(path.delimiter).filter(Boolean);
+    if (!entries.includes(directory)) {
+      const nextPath = [directory, ...entries].join(path.delimiter);
+      process.env.PATH = nextPath;
+      process.env.Path = nextPath;
+    }
   }
 
   async addToPath(directory) {
@@ -85,8 +131,7 @@ class FFmpegInstaller {
         throw lastError || new Error('No bundled ffmpeg installer module found');
       }
 
-      const binaryName = this.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
-      const targetPath = path.join(INSTALL_DIR, binaryName);
+      const targetPath = path.join(INSTALL_DIR, this.getBinaryName());
 
       await fs.promises.mkdir(INSTALL_DIR, { recursive: true });
       await fs.promises.copyFile(ffmpegInstaller.path, targetPath);
@@ -94,6 +139,7 @@ class FFmpegInstaller {
         await fs.promises.chmod(targetPath, 0o755);
       }
 
+      this.prependToPathForCurrentProcess(INSTALL_DIR);
       await this.addToPath(INSTALL_DIR);
       this.log(`FFmpeg ${ffmpegInstaller.version} installed to ${targetPath}`);
       return true;
@@ -150,6 +196,20 @@ class FFmpegInstaller {
   }
 
   async isInstalled() {
+    for (const candidatePath of this.getInstalledBinaryCandidates()) {
+      if (!fs.existsSync(candidatePath)) {
+        continue;
+      }
+      const result = await this.runCommand(`"${candidatePath}" -version`, {
+        allowFail: true,
+        quiet: true,
+      });
+      if (result.code === 0) {
+        this.prependToPathForCurrentProcess(path.dirname(candidatePath));
+        return true;
+      }
+    }
+
     const result = await this.runCommand('ffmpeg -version', { allowFail: true, quiet: true });
     return result.code === 0;
   }
@@ -159,7 +219,9 @@ class FFmpegInstaller {
       return true;
     }
 
-    this.warn('Automatic FFmpeg installation failed. Download binaries from https://evermeet.cx/ffmpeg/ and place them in ~/.aglit-ai/bin.');
+    this.warn(
+      `Automatic FFmpeg installation failed. Download binaries from https://evermeet.cx/ffmpeg/ and place them in ${INSTALL_DIR}.`
+    );
     return false;
   }
 
@@ -308,7 +370,11 @@ class FFmpegInstaller {
         return true;
       }
 
-      this.warn('FFmpeg installation finished but ffmpeg was not found in PATH.');
+      this.warn(
+        `FFmpeg installation finished but validation failed. Checked: ${this
+          .getInstalledBinaryCandidates()
+          .join(', ')} and PATH`
+      );
       return false;
     } catch (error) {
       this.log(`❌ Installation failed: ${error.message}`);

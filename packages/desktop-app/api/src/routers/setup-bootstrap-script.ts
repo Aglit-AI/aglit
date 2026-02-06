@@ -42,6 +42,7 @@ const DEFAULT_BIN_CANDIDATES = [
   '/opt/podman/bin',
   '/opt/homebrew/bin',
   path.join(PathManager.getUserDataPath(), 'bin'),
+  path.join(os.homedir(), '.aglit-ai', 'bin'),
   path.join(os.homedir(), '.local', 'bin'),
 ];
 

@@ -30,11 +30,19 @@ const isRemoteChatMode =
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
 const MIN_STARTUP_SCREEN_MS = isRemoteChatMode ? 0 : 3500;
 const splashShownAt = performance.now();
+const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 console.log(
   '[main.tsx] 🕐 React starting to render at',
   splashShownAt.toFixed(0),
   'ms from page load'
 );
+
+const setInitialStartupStatus = (message: string) => {
+  const status = document.getElementById('initial-startup-status');
+  if (status) {
+    status.textContent = message;
+  }
+};
 
 const hideInitialStartupScreen = () => {
   const splash = document.getElementById('initial-startup-screen');
@@ -55,6 +63,25 @@ const scheduleInitialSplashHide = () => {
     return;
   }
   window.setTimeout(hideInitialStartupScreen, remaining);
+};
+
+const scheduleDependencyStatusMessage = () => {
+  if (isRemoteChatMode || MIN_STARTUP_SCREEN_MS <= 0) {
+    return;
+  }
+
+  const dependencyMessageAtMs = MIN_STARTUP_SCREEN_MS * SPLASH_DEPENDENCY_STATUS_RATIO;
+  const elapsed = performance.now() - splashShownAt;
+  const remaining = Math.max(0, dependencyMessageAtMs - elapsed);
+  const showMessage = () => {
+    setInitialStartupStatus('Installing dependencies... Please wait');
+  };
+
+  if (remaining <= 0) {
+    showMessage();
+    return;
+  }
+  window.setTimeout(showMessage, remaining);
 };
 
 // Create a client
@@ -109,6 +136,7 @@ root.render(
 
 // For remote chat mode, hide splash immediately after React mounts
 // For desktop app, App.tsx controls when splash hides (after APIs load)
+scheduleDependencyStatusMessage();
 if (isRemoteChatMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {

@@ -26,9 +26,36 @@ check_dependencies() {
 
       # Check if dependencies in staged package.json actually changed
       for pkg_file in $staged_package_jsons; do
-        # Compare dependencies sections between staged and HEAD
-        staged_deps=$(git show ":$pkg_file" 2>/dev/null | grep -E '"(dependencies|devDependencies|peerDependencies|optionalDependencies)"' -A 1000 | head -200 || true)
-        head_deps=$(git show "HEAD:$pkg_file" 2>/dev/null | grep -E '"(dependencies|devDependencies|peerDependencies|optionalDependencies)"' -A 1000 | head -200 || true)
+        # Compare only dependency maps between staged and HEAD.
+        # This avoids false positives when unrelated package.json fields change.
+        staged_deps=$(
+          git show ":$pkg_file" 2>/dev/null | node -e '
+            const fs = require("fs");
+            const input = fs.readFileSync(0, "utf8");
+            let parsed = {};
+            try { parsed = JSON.parse(input); } catch {}
+            const keys = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+            const out = {};
+            for (const key of keys) {
+              if (parsed[key] && typeof parsed[key] === "object") out[key] = parsed[key];
+            }
+            process.stdout.write(JSON.stringify(out));
+          ' || true
+        )
+        head_deps=$(
+          git show "HEAD:$pkg_file" 2>/dev/null | node -e '
+            const fs = require("fs");
+            const input = fs.readFileSync(0, "utf8");
+            let parsed = {};
+            try { parsed = JSON.parse(input); } catch {}
+            const keys = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
+            const out = {};
+            for (const key of keys) {
+              if (parsed[key] && typeof parsed[key] === "object") out[key] = parsed[key];
+            }
+            process.stdout.write(JSON.stringify(out));
+          ' || true
+        )
 
         if [ "$staged_deps" != "$head_deps" ]; then
           echo "❌ Error: Dependencies in $pkg_file were modified but pnpm-lock.yaml was not updated."

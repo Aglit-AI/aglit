@@ -124,6 +124,34 @@ const CHROME_EXTENSION_RELOAD_STORAGE_KEY = 'AGLIT_CHROME_EXTENSION_RELOAD_HINT_
 const CHROME_EXTENSION_STORE_URL =
   'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
 const CHROME_EXTENSION_STORE_ID = 'bbobmchijgohbkajmidhccpdgmdfinno';
+const DEPENDENCY_INSTALL_POLL_INTERVAL_MS = 1200;
+const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
+
+const DEPENDENCY_SPLASH_LABELS: Record<string, string> = {
+  chrome: 'Chrome',
+  podman: 'containers',
+  cloudflared: 'remote access',
+  ffmpeg: 'media tools',
+  python: 'python',
+  whisper: 'automatic speech recognition',
+  vision: 'vision',
+  'kokoro-tts': 'voice',
+};
+
+const setSplashStatusText = (message: string): void => {
+  const statusEl = document.getElementById('initial-startup-status');
+  if (statusEl) {
+    statusEl.textContent = message;
+  }
+};
+
+const getDependencyLabel = (dependencyId?: string | null): string => {
+  if (!dependencyId) {
+    return 'dependencies';
+  }
+  const normalized = dependencyId.trim().toLowerCase();
+  return DEPENDENCY_SPLASH_LABELS[normalized] ?? normalized.replace(/[-_]+/g, ' ');
+};
 
 const compareVersionStrings = (a?: string | null, b?: string | null): number => {
   if (!a || !b) {
@@ -201,6 +229,7 @@ export default function App() {
   // Guided setup stepper
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
+  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(false);
   const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
   const dependencyInstallTriggeredRef = useRef(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
@@ -253,9 +282,7 @@ export default function App() {
 
   // Authentication state
   const { isAuthenticated, isAuthResolved } = useAuth();
-  // Don't block on auth resolution - show the app immediately after setup check
-  // Auth will resolve in the background and update the UI accordingly
-  const isBootstrapping = !initialSetupChecked;
+  const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
 
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
@@ -1324,35 +1351,139 @@ export default function App() {
     };
   }, [refreshChromeExtensionStatus]);
 
-  // Trigger background dependency installation on app load
+  // Trigger dependency installation on app load and keep splash until it settles.
   useEffect(() => {
     if (dependencyInstallTriggeredRef.current) {
       return;
     }
 
     dependencyInstallTriggeredRef.current = true;
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const triggerBackgroundInstall = async () => {
+    type InstallDependencyState = {
+      id?: string;
+      name?: string;
+      status?: 'pending' | 'installing' | 'installed' | 'failed' | 'skipped';
+      error?: string;
+    };
+
+    type InstallStatusPayload = {
+      installId?: string;
+      status?: 'running' | 'completed' | 'failed';
+      dependencies?: InstallDependencyState[];
+      currentDependency?: string;
+      error?: string;
+      alreadyInstalled?: boolean;
+    };
+
+    const getPayload = (response: any): InstallStatusPayload => {
+      if (
+        response &&
+        typeof response === 'object' &&
+        response.data &&
+        typeof response.data === 'object'
+      ) {
+        return response.data as InstallStatusPayload;
+      }
+      return (response ?? {}) as InstallStatusPayload;
+    };
+
+    const triggerDependencyInstall = async () => {
       try {
+        setSplashStatusText('Checking dependencies...');
         const response = await typedApi.post(
           '/system/setup/dependencies/install-all',
           undefined as never
         );
-        if (response?.success && response.installId) {
-          console.log('ℹ️ [App] Background dependency install started:', response.installId);
+        const startPayload = getPayload(response);
+        const installId =
+          typeof startPayload.installId === 'string' && startPayload.installId.length > 0
+            ? startPayload.installId
+            : null;
+        if (startPayload.alreadyInstalled || !installId) {
+          setSplashStatusText('Dependencies ready');
+          return;
+        }
+
+        console.log('ℹ️ [App] Dependency install started:', installId);
+        const initialDep = Array.isArray(startPayload.dependencies)
+          ? startPayload.dependencies.find(dep => dep?.id)
+          : null;
+        if (initialDep?.id) {
+          setSplashStatusText(`Installing ${getDependencyLabel(initialDep.id)}... Please wait`);
+        } else {
+          setSplashStatusText('Installing dependencies... Please wait');
+        }
+
+        const installDeadline = Date.now() + DEPENDENCY_INSTALL_TIMEOUT_MS;
+        while (!cancelled) {
+          const statusResponse = await typedApi.call({
+            method: 'GET',
+            path: `/system/setup/dependencies/install-status/${encodeURIComponent(installId)}`,
+          });
+          const statusPayload = getPayload(statusResponse);
+
+          const dependencyStates = Array.isArray(statusPayload.dependencies)
+            ? statusPayload.dependencies
+            : [];
+          const activeDependencyId =
+            statusPayload.currentDependency ||
+            dependencyStates.find(dep => dep.status === 'installing')?.id ||
+            dependencyStates.find(dep => dep.status === 'pending')?.id;
+
+          if (activeDependencyId) {
+            setSplashStatusText(
+              `Installing ${getDependencyLabel(activeDependencyId)}... Please wait`
+            );
+          } else {
+            setSplashStatusText('Installing dependencies... Please wait');
+          }
+
+          if (statusPayload.status === 'completed') {
+            setSplashStatusText('Dependencies ready');
+            break;
+          }
+
+          if (statusPayload.status === 'failed') {
+            const failedDep = dependencyStates.find(dep => dep.status === 'failed');
+            if (failedDep?.id) {
+              setSplashStatusText(
+                `Dependency setup incomplete (${getDependencyLabel(failedDep.id)})`
+              );
+            } else {
+              setSplashStatusText('Dependency setup incomplete');
+            }
+            break;
+          }
+
+          if (Date.now() > installDeadline) {
+            console.warn('⚠️ [App] Dependency install timed out while waiting for completion');
+            setSplashStatusText('Dependency install taking longer than expected...');
+            break;
+          }
+
+          await new Promise<void>(resolve => {
+            pollTimer = setTimeout(resolve, DEPENDENCY_INSTALL_POLL_INTERVAL_MS);
+          });
         }
       } catch (error) {
-        console.warn('⚠️ [App] Background dependency install failed to start:', error);
+        console.warn('⚠️ [App] Dependency install failed to start:', error);
+        setSplashStatusText('Starting Aglit AI...');
+      } finally {
+        if (!cancelled) {
+          setDependencyInstallChecked(true);
+        }
       }
     };
 
-    // Delay slightly to not compete with critical startup tasks
-    const installTimer = setTimeout(() => {
-      triggerBackgroundInstall();
-    }, 3000);
+    void triggerDependencyInstall();
 
     return () => {
-      clearTimeout(installTimer);
+      cancelled = true;
+      if (pollTimer) {
+        clearTimeout(pollTimer);
+      }
     };
   }, []);
 

@@ -719,6 +719,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const bootstrapPath = buildPathEnv(
         [
           path.join(PathManager.getUserDataPath(), 'bin'),
+          path.join(os.homedir(), '.aglit-ai', 'bin'),
           path.join(os.homedir(), '.local', 'bin'),
           '/usr/local/bin',
         ],
@@ -841,6 +842,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             await new Promise<void>((resolve, reject) => {
               const installPath = buildPathEnv([
                 path.join(PathManager.getUserDataPath(), 'bin'),
+                path.join(os.homedir(), '.aglit-ai', 'bin'),
                 path.join(os.homedir(), '.local', 'bin'),
                 '/usr/local/bin',
                 '/opt/homebrew/bin',

@@ -1448,12 +1448,14 @@ function commitAndPush(version) {
   // Commit the version bump
   const manifestPaths = collectVenvManifestPaths();
   const packageRoot = path.join(__dirname, '..');
-  const filesToAdd = [
-    path.relative(process.cwd(), path.join(packageRoot, 'package.json')),
-    ...manifestPaths.map(manifestPath => path.relative(process.cwd(), manifestPath)),
-  ];
-  const uniqueFiles = Array.from(new Set(filesToAdd)).filter(Boolean);
-  run(`git add ${uniqueFiles.map(quote).join(' ')}`);
+  const packageJsonRel = path.relative(process.cwd(), path.join(packageRoot, 'package.json'));
+  run(`git add ${quote(packageJsonRel)}`);
+
+  for (const manifestPath of manifestPaths) {
+    const relPath = path.relative(process.cwd(), manifestPath);
+    // Manifest files may live under ignored directories; force-add them when present.
+    tryRun(`git add -f ${quote(relPath)}`, { silent: true });
+  }
   run(`git commit -m "chore: bump version to ${version} [skip ci]"`);
 
   // Create and push tag

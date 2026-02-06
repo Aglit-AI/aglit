@@ -798,6 +798,14 @@ export class PathManager {
     );
 
     for (const candidatePath of bundledCandidates) {
+      // Provider CLIs are executed by an external Node process, which cannot
+      // reliably execute entrypoints inside app.asar paths.
+      if (
+        candidatePath.includes(`${path.sep}app.asar${path.sep}`) &&
+        !candidatePath.includes(`${path.sep}app.asar.unpacked${path.sep}`)
+      ) {
+        continue;
+      }
       if (fs.existsSync(candidatePath)) {
         return path.resolve(candidatePath);
       }
