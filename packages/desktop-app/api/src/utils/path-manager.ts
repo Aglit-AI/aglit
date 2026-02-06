@@ -750,6 +750,10 @@ export class PathManager {
     }
 
     const appPath = path.resolve(this.getAppInstallationPath());
+    const appUnpackedPath = path.join(appPath, 'app.asar.unpacked');
+    if (hasRuntimeMarker(appUnpackedPath)) {
+      return appUnpackedPath;
+    }
     if (hasRuntimeMarker(appPath)) {
       return appPath;
     }

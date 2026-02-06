@@ -156,19 +156,10 @@ function resolveInstallerPath(): string | null {
     return cachedScriptPath;
   }
 
-  const relatives = [
-    ['packages', 'desktop-app', 'scripts', 'setup-vision-assets.js'],
-    ['scripts', 'setup-vision-assets.js'],
-    ['dist-electron', 'desktop-app', 'scripts', 'setup-vision-assets.js'],
-    ['app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', 'setup-vision-assets.js'],
-  ];
-
-  const candidates = PathManager.getBundledResourceCandidates(relatives);
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      cachedScriptPath = candidate;
-      return candidate;
-    }
+  const candidate = PathManager.getRuntimeScriptPath('setup-vision-assets.js');
+  if (candidate) {
+    cachedScriptPath = candidate;
+    return candidate;
   }
 
   return null;

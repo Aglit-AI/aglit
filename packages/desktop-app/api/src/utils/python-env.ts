@@ -62,30 +62,13 @@ export function isVenvReady(venvName: string): boolean {
  * Returns the path if it exists, or undefined if not available.
  */
 function getBundledPython311(): string | undefined {
-  const currentPlatform = process.platform;
-
-  // Check multiple locations for bundled Python
-  const appPath = PathManager.getAppInstallationPath();
-  const workspaceRoot = PathManager.findWorkspaceRoot();
-
-  const possibleRoots = [appPath];
-  if (workspaceRoot) {
-    possibleRoots.push(path.join(workspaceRoot, 'packages', 'desktop-app'));
+  const pythonHome = PathManager.getBundledPythonHomePath();
+  if (!pythonHome) {
+    return undefined;
   }
-
-  for (const root of possibleRoots) {
-    const bundledPythonDir = path.join(root, 'resources', 'python-standalone', 'python');
-    const pythonBinary =
-      currentPlatform === 'win32'
-        ? path.join(bundledPythonDir, 'python.exe')
-        : path.join(bundledPythonDir, 'bin', 'python3.11');
-
-    if (fs.existsSync(pythonBinary)) {
-      return pythonBinary;
-    }
-  }
-
-  return undefined;
+  return process.platform === 'win32'
+    ? path.join(pythonHome, 'python.exe')
+    : path.join(pythonHome, 'bin', 'python3.11');
 }
 
 /**

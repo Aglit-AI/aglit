@@ -142,9 +142,26 @@ function resolvePythonExec(prefix) {
 function getBundledPythonHome() {
   const appRoot = getAppDirectory();
   const candidates = [
+    // Packaged app extraResources root
+    process.resourcesPath ? path.join(process.resourcesPath, 'python-standalone', 'python') : null,
+    // Dev source layout (scripts from packages/desktop-app/scripts)
+    path.join(appRoot, 'resources', 'python-standalone', 'python'),
+    // Dev transpiled layout (scripts from dist-electron/desktop-app/scripts)
+    path.resolve(appRoot, '..', '..', 'resources', 'python-standalone', 'python'),
+    path.resolve(appRoot, '..', '..', '..', 'resources', 'python-standalone', 'python'),
+    // Legacy/direct symlink location kept for compatibility
     path.join(appRoot, 'python-standalone', 'python'),
     path.resolve(appRoot, '..', 'python-standalone', 'python'),
-  ];
+    // Workspace fallback
+    path.resolve(
+      process.cwd(),
+      'packages',
+      'desktop-app',
+      'resources',
+      'python-standalone',
+      'python'
+    ),
+  ].filter(Boolean);
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) {
       return candidate;
@@ -170,10 +187,15 @@ function getPythonEnv(options = {}) {
   const pythonExec = options.pythonExec ? path.resolve(String(options.pythonExec)) : null;
   const bundledPythonExec = getBundledPythonExec();
   if (!bundledPythonHome || !pythonExec || !bundledPythonExec) {
-    return process.env;
+    return { ...process.env };
   }
-  if (pythonExec !== path.resolve(bundledPythonExec)) {
-    return process.env;
+
+  // Accept venv python executables as well as the bundled interpreter itself.
+  const bundledExecResolved = path.resolve(bundledPythonExec);
+  const inVisionVenv = pythonExec.startsWith(path.resolve(venvDir) + path.sep);
+
+  if (pythonExec !== bundledExecResolved && !inVisionVenv) {
+    return { ...process.env };
   }
   return {
     ...process.env,

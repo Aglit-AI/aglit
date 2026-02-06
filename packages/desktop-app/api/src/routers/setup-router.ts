@@ -307,127 +307,24 @@ const clearGeminiReloginArtifacts = () => {
 
 // System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
-  const dir = __dirname;
-
-  // IMPORTANT: Build app.asar.unpacked candidates FIRST to ensure we find executable
-  // scripts outside the asar archive. Electron's patched fs.existsSync() can read
-  // inside app.asar, but bash cannot execute scripts from inside an asar archive.
-  const candidates: string[] = [];
-
-  const appRootCandidates = new Set<string>();
-  try {
-    const installPath = PathManager.getAppInstallationPath();
-    if (installPath) {
-      appRootCandidates.add(installPath);
-    }
-  } catch {
-    // Ignore and fall back to the default candidates below
+  const resolved = PathManager.getRuntimeScriptPath(scriptName);
+  if (resolved) {
+    return resolved;
   }
-  if (process.resourcesPath) {
-    appRootCandidates.add(process.resourcesPath);
-  }
-
-  // Check app.asar.unpacked paths FIRST (highest priority for packaged apps)
-  for (const root of appRootCandidates) {
-    candidates.push(
-      path.join(root, 'app.asar.unpacked', 'dist-electron', 'desktop-app', 'scripts', scriptName)
-    );
-  }
-
-  // Then check development paths (for local dev environment)
-  candidates.push(
-    path.resolve(process.cwd(), 'dist-electron', 'desktop-app', 'scripts', scriptName),
-    path.resolve(process.cwd(), 'scripts', scriptName),
-    path.resolve(process.cwd(), '../../../scripts', scriptName)
-  );
-
-  // Then check relative paths from __dirname (may resolve to app.asar in production)
-  candidates.push(
-    path.resolve(dir, '../../scripts', scriptName),
-    path.resolve(dir, '../../../scripts', scriptName),
-    path.resolve(dir, '../../../../scripts', scriptName),
-    path.resolve(dir, '../scripts', scriptName)
-  );
-
-  // Finally, add remaining app root candidates as fallbacks
-  for (const root of appRootCandidates) {
-    [
-      path.join(root, 'dist-electron', 'desktop-app', 'scripts', scriptName),
-      path.join(root, 'dist-electron', 'scripts', scriptName),
-      path.join(root, 'desktop-app', 'scripts', scriptName),
-      path.join(
-        root,
-        'packages',
-        'desktop-app',
-        'dist-electron',
-        'desktop-app',
-        'scripts',
-        scriptName
-      ),
-      // app.asar paths are lowest priority - they can be read by Electron's fs
-      // but cannot be executed by bash
-      path.join(root, 'app.asar', 'dist-electron', 'desktop-app', 'scripts', scriptName),
-    ].forEach(candidate => candidates.push(candidate));
-  }
-
-  const seen = new Set<string>();
-
-  for (const candidate of candidates) {
-    if (candidate && !seen.has(candidate)) {
-      seen.add(candidate);
-      try {
-        if (fs.existsSync(candidate)) {
-          return candidate;
-        }
-      } catch {
-        // Continue scanning additional candidates
-      }
-    }
-  }
-
-  // Debug logging when script not found
+  const candidates = PathManager.getRuntimeScriptCandidates(scriptName);
   console.warn(
     `⚠️ [Setup] Could not find installer script: ${scriptName}`,
-    `\n   __dirname: ${dir}`,
-    `\n   process.cwd(): ${process.cwd()}`,
-    `\n   process.execPath: ${process.execPath}`,
-    `\n   appRootCandidates: ${JSON.stringify(Array.from(appRootCandidates))}`,
-    `\n   First 5 candidates checked: ${JSON.stringify(candidates.slice(0, 5))}`
+    `\n   runtimeCandidates: ${JSON.stringify(candidates)}`
   );
-
   return null;
 }
 
 function resolveBundledNodeExecutable(): string | null {
-  const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-  const appPath = PathManager.getAppInstallationPath();
-  const unpackedPath = path.join(appPath, 'app.asar.unpacked');
-  const roots = [appPath, unpackedPath, process.cwd(), path.join(process.cwd(), '..')];
-
-  const candidatePaths = Array.from(
-    new Set(
-      roots
-        .filter(Boolean)
-        .flatMap(root => [
-          path.resolve(root, 'dist-electron', 'runtime', executableName),
-          path.resolve(root, 'packages', 'desktop-app', 'dist-electron', 'runtime', executableName),
-          path.resolve(root, 'desktop-app', 'dist-electron', 'runtime', executableName),
-          path.resolve(root, 'runtime', 'dist-electron', 'runtime', executableName),
-        ])
-    )
-  );
-
-  for (const candidate of candidatePaths) {
-    try {
-      if (fs.existsSync(candidate)) {
-        return candidate;
-      }
-    } catch {
-      // ignore fs errors and continue
-    }
+  try {
+    return PathManager.getNodeExecutablePath();
+  } catch {
+    return null;
   }
-
-  return null;
 }
 
 async function checkSystemDependency(

@@ -1,7 +1,6 @@
 import type { ChildProcess } from 'child_process';
 import { execSync, spawn } from 'child_process';
 import fs from 'fs';
-import path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
 import { withWindowsHideSpawn } from '../../../utils/subprocess';
@@ -13,30 +12,7 @@ type LogFn = (...args: any[]) => void;
  * Resolve the path to the cloudflared installer script.
  */
 function resolveCloudflaredInstallerPath(): string | null {
-  const appPath = PathManager.getAppInstallationPath();
-
-  // Production
-  const prodPath = path.join(
-    appPath,
-    'app.asar.unpacked/dist-electron/desktop-app/scripts/install-cloudflared.js'
-  );
-  if (fs.existsSync(prodPath)) {
-    return prodPath;
-  }
-
-  // Dev (dist-electron)
-  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/install-cloudflared.js');
-  if (fs.existsSync(distPath)) {
-    return distPath;
-  }
-
-  // Workspace root scripts folder
-  const rootPath = path.resolve(appPath, '../../scripts/install-cloudflared.js');
-  if (fs.existsSync(rootPath)) {
-    return rootPath;
-  }
-
-  return null;
+  return PathManager.getRuntimeScriptPath('install-cloudflared.js');
 }
 
 export interface TryCloudflareTunnelProviderOptions {
@@ -250,22 +226,7 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   }
 
   private getDefaultBinaryPathCandidates(): string[] {
-    const candidates: string[] = [];
-    if (process.resourcesPath) {
-      candidates.push(path.join(process.resourcesPath, 'bin', this.binaryName));
-      candidates.push(
-        path.join(
-          process.resourcesPath,
-          'app.asar.unpacked',
-          'node_modules',
-          'cloudflared',
-          'bin',
-          this.binaryName
-        )
-      );
-    }
-    candidates.push(path.join(PathManager.getUserDataPath(), 'bin', this.binaryName));
-    return candidates;
+    return PathManager.getCloudflaredBinaryCandidates();
   }
 
   private resolveBinaryPath(options: { suppressErrors: boolean }): string {

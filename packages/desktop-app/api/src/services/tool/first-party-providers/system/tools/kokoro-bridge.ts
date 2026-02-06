@@ -1248,30 +1248,7 @@ interface PythonCommand {
 }
 
 function resolvePythonInstallerPath(): string | null {
-  const appPath = PathManager.getAppInstallationPath();
-
-  // Production
-  const prodPath = path.join(
-    appPath,
-    'app.asar.unpacked/dist-electron/desktop-app/scripts/install-python.js'
-  );
-  if (fs.existsSync(prodPath)) {
-    return prodPath;
-  }
-
-  // Dev (dist-electron)
-  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/install-python.js');
-  if (fs.existsSync(distPath)) {
-    return distPath;
-  }
-
-  // Workspace root scripts folder
-  const rootPath = path.resolve(appPath, '../../scripts/install-python.js');
-  if (fs.existsSync(rootPath)) {
-    return rootPath;
-  }
-
-  return null;
+  return PathManager.getRuntimeScriptPath('install-python.js');
 }
 
 async function ensurePythonAvailable(): Promise<boolean> {
