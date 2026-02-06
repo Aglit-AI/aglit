@@ -708,9 +708,19 @@ export class GeminiAdapter implements ProviderAdapter {
   }
 
   async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
+    const cliPath = this.cliPath;
+    const shouldRunWithNode = /\.(m?js|cjs)$/i.test(cliPath);
+
+    if (!shouldRunWithNode) {
+      return {
+        commandExecutable: cliPath,
+        commandArgs: sanitized.cliArgs,
+      };
+    }
+
     return {
       commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+      commandArgs: [cliPath, ...sanitized.cliArgs],
     };
   }
 
@@ -1269,7 +1279,11 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_CONFIG_DIR: sessionConfigDir,
       GEMINI_SESSION_HOME: sessionHomeDir,
       GEMINI_HOST_CONFIG_DIR: hostConfigDir,
+      // Force Gemini to resolve config from the session overlay.
+      // This prevents fallback to native/local tools when GEMINI_CONFIG_DIR
+      // is ignored by older CLI builds.
       HOME: sessionHomeDir,
+      GEMINI_CLI_HOME: sessionHomeDir,
       // Force Gemini CLI to use encrypted file storage instead of macOS Keychain.
       // This prevents the keychain access popup that appears when Gemini CLI tests
       // keychain availability by creating a "__keychain_test__..." entry.
@@ -1287,15 +1301,13 @@ export class GeminiAdapter implements ProviderAdapter {
       // Without this, OAuth flows may spawn new Electron windows instead of
       // opening in the default system browser.
       ...(process.platform === 'darwin' ? { BROWSER: 'open' } : {}),
-      // On Windows, override USERPROFILE to point to the session home directory
-      // so that Gemini CLI finds its config in the right place. Windows doesn't
-      // respect HOME the same way Unix does - it uses USERPROFILE instead.
+      // On Windows, Gemini CLI still consults USERPROFILE/HOMEDRIVE/HOMEPATH
+      // for parts of its runtime state. Keep the session home override there.
       ...(process.platform === 'win32'
         ? {
             USERPROFILE: sessionHomeDir,
             HOMEDRIVE: sessionHomeDir.substring(0, 2), // e.g., "C:"
             HOMEPATH: sessionHomeDir.substring(2), // e.g., "\Users\..."
-            GEMINI_CLI_HOME: sessionHomeDir,
           }
         : {}),
     };
@@ -1730,11 +1742,26 @@ export class GeminiAdapter implements ProviderAdapter {
       const stderr = runtime.stderrBuffer.trim();
       const stdout = runtime.stdoutBuffer.trim();
       const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
+      const authHint = this.extractAuthRequiredHint(combined);
       const limitHint = this.extractTerminalCapacityHint(combined);
       const shouldSuppressLimitNotice = this.shouldSuppressLimitNotice(combined);
       const detail = combined ? this.truncateForDisplay(combined) : null;
 
-      if (limitHint) {
+      if (authHint) {
+        const guidance =
+          `⚠️ Account verification required for Gemini. ` + `Verify your account and try again.`;
+        assistantResponse = guidance;
+        providerEvent = {
+          type: 'provider_error',
+          message: guidance,
+          details: {
+            ...(detail ? { detail } : {}),
+            status: 403,
+            code: 'PERMISSION_DENIED',
+            reason: 'VALIDATION_REQUIRED',
+          },
+        };
+      } else if (limitHint) {
         const guidance =
           `⚠️ Gemini could not return a response and may have hit usage limits. ` +
           `Try switching to a different Gemini model or another provider.`;
@@ -1790,6 +1817,25 @@ export class GeminiAdapter implements ProviderAdapter {
     }
     const lower = text.toLowerCase();
     const indicators = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
+    return indicators.some(indicator => lower.includes(indicator)) ? text : null;
+  }
+
+  private extractAuthRequiredHint(text: string | null): string | null {
+    if (!text) {
+      return null;
+    }
+    const lower = text.toLowerCase();
+    const indicators = [
+      'verify your account',
+      'account verification',
+      'verification required',
+      'validation_required',
+      'permission_denied',
+      'forbidden',
+      'status 403',
+      'http 403',
+      'error 403',
+    ];
     return indicators.some(indicator => lower.includes(indicator)) ? text : null;
   }
 

@@ -480,45 +480,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     message: string;
   } | null>(null);
 
-  const handleProviderAuthRequired = useCallback(
-    (payload: {
-      provider: Provider | null;
-      providerLabel: string;
-      sessionId: string;
-      message?: string | null;
-      retryMessage?: string | null;
-    }) => {
-      if (!payload.provider) {
-        showInfo(
-          'Authentication required. Open provider settings to reconnect your account.',
-          7000
-        );
-        if (window.electronAPI?.openSettings) {
-          window.electronAPI.openSettings('ai').catch(() => {});
-        } else {
-          if (window.electronAPI?.focusApp) {
-            window.electronAPI.focusApp().catch(() => {});
-          }
-          openGlobalSettings('ai');
-        }
-        return;
-      }
-
-      if (providerAuthDialog?.provider === payload.provider) {
-        return;
-      }
-
-      if (payload.retryMessage) {
-        setPendingProviderRetry({
-          sessionId: payload.sessionId,
-          message: payload.retryMessage,
-        });
-      }
-
-      setProviderAuthDialog({ provider: payload.provider, mode: 'relogin' });
-    },
-    [openGlobalSettings, providerAuthDialog?.provider, showInfo]
-  );
+  const handleProviderAuthRequired = useCallback(() => {
+    // Unified dialog handles auth-required states.
+  }, []);
 
   const [autoApproveTools, setAutoApproveTools] = useState(false);
 
@@ -4258,7 +4222,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const providerQuotaNotice = providerQuotaDialog
     ? {
-        label: 'Quota reached - Switch Account or Swap Providers',
+        label:
+          providerQuotaDialog.kind === 'account'
+            ? 'Account verification required - Open actions'
+            : 'Quota reached - Switch Account or Swap Providers',
         onClick: openProviderQuotaDialog,
       }
     : null;
@@ -5170,6 +5137,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       provider={providerQuotaDialog.provider}
       providerLabel={providerQuotaDialog.providerLabel}
       message={providerQuotaDialog.message}
+      kind={providerQuotaDialog.kind}
       onClose={dismissProviderQuotaDialog}
       onUpgrade={providerUpgradeUrl ? handleProviderUpgrade : undefined}
       onSwapProviderOrAccount={

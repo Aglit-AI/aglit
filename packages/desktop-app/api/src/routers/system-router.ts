@@ -1257,8 +1257,11 @@ export function createSystemRouter(
         lines.push(`AGENT_ID=${quote(agentId)}`);
         if (normalizedProvider === 'gemini-code') {
           const geminiConfigDir = PathManager.getGeminiConfigDir();
+          const geminiHomeDir = path.dirname(geminiConfigDir);
           lines.push(`export GEMINI_CONFIG_DIR=${quote(geminiConfigDir)}`);
           lines.push(`export GEMINI_HOST_CONFIG_DIR=${quote(geminiConfigDir)}`);
+          lines.push(`export HOME=${quote(geminiHomeDir)}`);
+          lines.push(`export GEMINI_CLI_HOME=${quote(geminiHomeDir)}`);
         }
 
         lines.push('');

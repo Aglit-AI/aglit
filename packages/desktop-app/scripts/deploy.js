@@ -383,6 +383,66 @@ function collectVenvManifestPaths() {
     .filter(manifestPath => fs.existsSync(manifestPath));
 }
 
+function collectRuntimeAssetMappings() {
+  const mappings = [];
+  const venvRoot = path.join(__dirname, '..', 'resources', 'python-venvs', process.platform);
+  const manifestPath = path.join(venvRoot, 'manifest.json');
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
+      for (const bundle of bundles) {
+        const sourcePath = path.join(venvRoot, bundle.archive);
+        if (!fs.existsSync(sourcePath)) {
+          continue;
+        }
+        mappings.push({
+          source: sourcePath,
+          name: bundle.asset || bundle.archive,
+        });
+      }
+    } catch (error) {
+      log(`⚠️  Failed to read venv manifest for runtime assets: ${error.message}`);
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    const kokoroDir = path.join(__dirname, '..', 'resources', 'kokoro-mlx', 'models');
+    const kokoroModel = path.join(kokoroDir, 'kokoro-v1_0.safetensors');
+    const kokoroVoices = path.join(kokoroDir, 'voices.npz');
+    if (fs.existsSync(kokoroModel)) {
+      mappings.push({ source: kokoroModel, name: 'tts-model.safetensors' });
+    }
+    if (fs.existsSync(kokoroVoices)) {
+      mappings.push({ source: kokoroVoices, name: 'tts-voices.npz' });
+    }
+  }
+
+  return mappings;
+}
+
+function stageRuntimeAssets(releaseDir, mappings) {
+  if (mappings.length === 0) {
+    return [];
+  }
+  const runtimeDir = path.join(releaseDir, 'runtime-assets');
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const staged = [];
+  for (const mapping of mappings) {
+    const targetPath = path.join(runtimeDir, mapping.name);
+    try {
+      if (fs.existsSync(targetPath)) {
+        fs.unlinkSync(targetPath);
+      }
+      fs.linkSync(mapping.source, targetPath);
+    } catch (error) {
+      fs.copyFileSync(mapping.source, targetPath);
+    }
+    staged.push(targetPath);
+  }
+  return staged;
+}
+
 function ensureTag(tagName) {
   let tagExists = false;
   try {
@@ -599,28 +659,66 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
     { stdio: 'inherit' }
   );
 
-  let sparkleFiles = fs
-    .readdirSync(releaseDir)
-    .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
+  const listSparkleFiles = () =>
+    fs
+      .readdirSync(releaseDir)
+      .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
+  const splitSparkleFilesByValidity = files => {
+    const valid = [];
+    const invalid = [];
+    for (const file of files) {
+      const fullPath = path.join(releaseDir, file);
+      if (verifySparkleZipExtractable(fullPath)) {
+        valid.push(file);
+      } else {
+        invalid.push(file);
+      }
+    }
+    return { valid, invalid };
+  };
+
+  let sparkleFiles = listSparkleFiles();
   if (sparkleFiles.length > 0) {
-    const invalidSparkle = sparkleFiles.filter(
-      file => !verifySparkleZipExtractable(path.join(releaseDir, file))
-    );
-    if (invalidSparkle.length > 0) {
+    let { valid, invalid } = splitSparkleFilesByValidity(sparkleFiles);
+    if (invalid.length > 0) {
+      for (const file of invalid) {
+        try {
+          fs.rmSync(path.join(releaseDir, file), { force: true });
+        } catch {}
+      }
       log(`⚠️ Previous Sparkle zips failed extraction. Re-downloading with --clobber...`);
       tryRun(
         `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${pattern}" --clobber`,
         { stdio: 'inherit' }
       );
-      sparkleFiles = fs
-        .readdirSync(releaseDir)
-        .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
+      sparkleFiles = listSparkleFiles();
+      ({ valid, invalid } = splitSparkleFilesByValidity(sparkleFiles));
     }
-    const repaired = sparkleFiles.filter(file => repairSparkleZip(path.join(releaseDir, file)));
-    if (repaired.length > 0 || sparkleFiles.length > 0) {
+
+    if (invalid.length > 0) {
+      log(`⚠️ Attempting to repair ${invalid.length} invalid Sparkle zip(s)...`);
+      for (const file of invalid) {
+        repairSparkleZip(path.join(releaseDir, file));
+      }
+      sparkleFiles = listSparkleFiles();
+      ({ valid, invalid } = splitSparkleFilesByValidity(sparkleFiles));
+    }
+
+    for (const file of invalid) {
+      try {
+        fs.rmSync(path.join(releaseDir, file), { force: true });
+      } catch {}
+    }
+
+    if (valid.length > 0) {
       cleanupNonSparkleZips();
       return true;
     }
+
+    log(
+      `⚠️ Previous Sparkle assets for ${previousVersion} are invalid after retry/repair. ` +
+        'Falling back to standard zip conversion.'
+    );
   }
 
   const fallbackPattern =
@@ -904,9 +1002,10 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
     process.exit(1);
   }
 
-  const downloadUrlPrefix =
+  const rawDownloadUrlPrefix =
     process.env.AGLIT_SPARKLE_DOWNLOAD_URL_PREFIX ||
     `https://github.com/${RELEASE_REPO}/releases/download/v${version}`;
+  const downloadUrlPrefix = rawDownloadUrlPrefix.replace(/\/?$/, '/');
 
   const keyFileOverride = process.env.AGLIT_SPARKLE_KEY_FILE || process.env.SPARKLE_KEY_FILE || '';
   const privateKey = process.env.AGLIT_SPARKLE_PRIVATE_KEY || process.env.SPARKLE_PRIVATE_KEY || '';
@@ -1325,6 +1424,16 @@ Automated release created from manual deployment.
         stdio: 'inherit',
       });
     }
+  }
+
+  const runtimeMappings = collectRuntimeAssetMappings();
+  const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
+  for (const assetPath of stagedRuntimeAssets) {
+    const name = path.basename(assetPath);
+    log(`Uploading runtime asset ${name}...`);
+    run(`gh release upload ${tagName} "${assetPath}" --repo ${RELEASE_REPO} --clobber`, {
+      stdio: 'inherit',
+    });
   }
 
   // Ensure releases remain drafts unless explicitly published.

@@ -33,6 +33,11 @@ const REQUIRED_VENVS = new Set(['whisper']);
 const ALLOW_STALE_VENV_ARCHIVES = process.env.AGLIT_ALLOW_STALE_VENV_ARCHIVES === '1';
 const SKIP_VENV_IMPORT_CHECK = process.env.AGLIT_SKIP_VENV_IMPORT_CHECK === '1';
 
+const VENV_ASSET_OVERRIDES = {
+  whisper: 'stt.tar.gz',
+  'kokoro-tts': 'tts.tar.gz',
+};
+
 // Venvs to bundle per platform
 // null = all platforms, array = specific platforms only
 const VENV_CONFIGS = {
@@ -119,7 +124,10 @@ function verifyWhisperImports(venvPath, platform) {
   const pythonCandidates = getVenvPythonCandidates(venvPath, platform);
   const pythonBin = pythonCandidates.find(candidate => fs.existsSync(candidate));
   if (!pythonBin) {
-    return { ok: false, reason: `whisper venv missing python binary (${pythonCandidates.join(', ')})` };
+    return {
+      ok: false,
+      reason: `whisper venv missing python binary (${pythonCandidates.join(', ')})`,
+    };
   }
 
   const result = spawnSync(
@@ -244,6 +252,41 @@ function saveCacheHash(venvPath, archivePath, platform) {
   const hashFile = archivePath + '.hash';
   const hash = computeVenvHash(venvPath, platform);
   fs.writeFileSync(hashFile, hash);
+}
+
+function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+
+    stream.on('error', reject);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+async function getArchiveSha256(archivePath) {
+  const checksumPath = `${archivePath}.sha256`;
+  const hasChecksum = fs.existsSync(checksumPath);
+
+  if (hasChecksum) {
+    try {
+      const checksumStat = fs.statSync(checksumPath);
+      const archiveStat = fs.statSync(archivePath);
+      if (checksumStat.mtimeMs >= archiveStat.mtimeMs) {
+        const existing = fs.readFileSync(checksumPath, 'utf8').trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(existing)) {
+          return existing;
+        }
+      }
+    } catch {
+      // Recompute if stale/invalid.
+    }
+  }
+
+  const digest = (await computeFileSha256(archivePath)).toLowerCase();
+  fs.writeFileSync(checksumPath, `${digest}\n`, 'utf8');
+  return digest;
 }
 
 function copyDirectory(src, dest) {
@@ -579,32 +622,58 @@ function shouldBundleVenv(venvName, platform) {
 async function compressVenvAsync(venvName, platform) {
   const bundleDest = getBundleDest(platform);
   const venvPath = path.join(getVenvSource(platform), venvName);
+  const archiveName = `${venvName}.tar.gz`;
+  const archivePath = path.join(bundleDest, archiveName);
+
+  const tryUseExistingArchive = reason => {
+    if (!fs.existsSync(archivePath)) {
+      return null;
+    }
+    const stats = fs.statSync(archivePath);
+    if (stats.size < MIN_ARCHIVE_BYTES) {
+      return null;
+    }
+    log(`⚠️  ${venvName} ${reason}; using existing archive ${archiveName}`);
+    return { name: venvName, path: archivePath, size: stats.size };
+  };
+
   if (!fs.existsSync(venvPath)) {
-    const archiveName = `${venvName}.tar.gz`;
-    const archivePath = path.join(bundleDest, archiveName);
-    if (fs.existsSync(archivePath) && (!REQUIRED_VENVS.has(venvName) || ALLOW_STALE_VENV_ARCHIVES)) {
-      const stats = fs.statSync(archivePath);
-      if (stats.size >= MIN_ARCHIVE_BYTES) {
-        log(
-          `⚠️  ${venvName} source missing (${venvPath}); using existing archive ${archiveName}`
-        );
-        return { name: venvName, path: archivePath, size: stats.size };
+    const existingArchive = tryUseExistingArchive(`source missing (${venvPath})`);
+    if (existingArchive) {
+      if (REQUIRED_VENVS.has(venvName) && !ALLOW_STALE_VENV_ARCHIVES) {
+        log(`⚠️  ${venvName} is required but source venv is missing; reusing cached archive`);
       }
+      return existingArchive;
     }
     if (process.env.AGLIT_ALLOW_MISSING_VENVS === '1') {
       log(`⚠️  Skipping ${venvName} - not found at ${venvPath}`);
+      return null;
+    }
+    if (!REQUIRED_VENVS.has(venvName)) {
+      log(`⚠️  Skipping optional venv "${venvName}" - source missing and no cached archive`);
       return null;
     }
     throw new Error(`Missing required venv "${venvName}" at ${venvPath}`);
   }
   const layoutCheck = validateVenvLayout(venvPath, platform);
   if (!layoutCheck.ok) {
+    const existingArchive = tryUseExistingArchive(`layout invalid (${layoutCheck.reason})`);
+    if (existingArchive) {
+      return existingArchive;
+    }
     recordVenvLayoutError(venvName, layoutCheck.reason);
+    if (REQUIRED_VENVS.has(venvName)) {
+      throw new Error(`Required venv "${venvName}" has invalid layout: ${layoutCheck.reason}`);
+    }
     return null;
   }
   if (venvName === 'whisper') {
     const whisperCheck = verifyWhisperImports(venvPath, platform);
     if (!whisperCheck.ok) {
+      const existingArchive = tryUseExistingArchive(`import check failed (${whisperCheck.reason})`);
+      if (existingArchive) {
+        return existingArchive;
+      }
       throw new Error(
         `Whisper venv failed dependency check: ${whisperCheck.reason}. ` +
           'Run scripts/setup-python-venvs.sh whisper to rebuild.'
@@ -612,11 +681,12 @@ async function compressVenvAsync(venvName, platform) {
     }
   }
 
-  const archiveName = `${venvName}.tar.gz`;
-  const archivePath = path.join(bundleDest, archiveName);
-
+  // Runtime venv archives are downloaded and extracted outside the notarized app bundle.
+  // Re-signing every Mach-O in these archives is expensive and unnecessary by default.
+  // Opt in only when explicitly requested.
   const requiresSigning =
     process.platform === 'darwin' &&
+    process.env.AGLIT_SIGN_RUNTIME_VENV_ARCHIVES === '1' &&
     process.env.SKIP_CODE_SIGNING !== '1' &&
     process.env.CSC_IDENTITY_AUTO_DISCOVERY !== 'false';
 
@@ -646,8 +716,11 @@ async function compressVenvAsync(venvName, platform) {
   // Fix Python symlinks to use bundled Python (in the temp copy)
   fixVenvPythonSymlinks(tempVenvPath, platform);
 
-  // Sign all native binaries BEFORE compressing (required for notarization)
-  signBinariesInVenv(tempVenvPath);
+  // Sign native binaries only when explicitly requested.
+  if (requiresSigning) {
+    // Sign all native binaries BEFORE compressing (required only for signed archive workflows).
+    signBinariesInVenv(tempVenvPath);
+  }
 
   log(`  📦 Compressing ${venvName}...`);
 
@@ -697,16 +770,26 @@ async function compressVenvAsync(venvName, platform) {
   });
 }
 
-function createManifest(bundles, platform) {
+async function createManifest(bundles, platform) {
+  const bundleEntries = [];
+  for (const bundle of bundles) {
+    const archiveName = path.basename(bundle.path);
+    const assetName = VENV_ASSET_OVERRIDES[bundle.name] || archiveName;
+    const sha256 = await getArchiveSha256(bundle.path);
+    bundleEntries.push({
+      name: bundle.name,
+      archive: archiveName,
+      asset: assetName,
+      size: bundle.size,
+      sha256,
+    });
+  }
+
   const manifest = {
     version: 1,
     platform,
     createdAt: new Date().toISOString(),
-    bundles: bundles.map(b => ({
-      name: b.name,
-      archive: path.basename(b.path),
-      size: b.size,
-    })),
+    bundles: bundleEntries,
   };
 
   const manifestPath = path.join(getBundleDest(platform), 'manifest.json');
@@ -757,7 +840,7 @@ async function main() {
   }
 
   // Create manifest
-  createManifest(bundles, platform);
+  await createManifest(bundles, platform);
 
   // Summary
   const totalSize = bundles.reduce((sum, b) => sum + b.size, 0);

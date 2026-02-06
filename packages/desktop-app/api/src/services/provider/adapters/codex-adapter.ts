@@ -173,14 +173,23 @@ export class CodexAdapter implements ProviderAdapter {
   }
 
   async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
+    const cliPath = this.cliPath;
+    const shouldRunWithNode = /\.(m?js|cjs)$/i.test(cliPath);
     console.log(`[CodexAdapter] getCommandSpec called`);
     console.log(`   Node executable: ${nodeExecutable}`);
-    console.log(`   Codex CLI path: ${this.cliPath}`);
+    console.log(`   Codex CLI path: ${cliPath}`);
     // console.log(`   CLI args: ${sanitized.cliArgs.join(' ')}`);
+
+    if (!shouldRunWithNode) {
+      return {
+        commandExecutable: cliPath,
+        commandArgs: sanitized.cliArgs,
+      };
+    }
 
     return {
       commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+      commandArgs: [cliPath, ...sanitized.cliArgs],
     };
   }
 
@@ -289,8 +298,12 @@ trust_level = "trusted"
   }
 
   writeConfigToHost(params: HostConfigParams): void {
-    const codexHome = path.join(params.hostHomeDir, '.codex');
-    const codexConfigDir = path.join(params.hostHomeDir, '.config', 'codex');
+    const codexHome = params.env?.CODEX_HOME_DIR?.trim().length
+      ? params.env.CODEX_HOME_DIR
+      : PathManager.getCodexConfigDir();
+    const codexConfigDir = params.env?.CODEX_XDG_CONFIG_DIR?.trim().length
+      ? params.env.CODEX_XDG_CONFIG_DIR
+      : PathManager.getCodexXdgConfigDir();
 
     const configContent = this.buildConfig({
       agentId: params.agentId,
@@ -315,9 +328,19 @@ trust_level = "trusted"
     // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
     const mcpTimeoutMs = String(2147483647);
 
+    const codexHomeDir = PathManager.getCodexHomeDir();
+    const codexConfigDir = PathManager.getCodexConfigDir();
+    const codexXdgConfigDir = PathManager.getCodexXdgConfigDir();
+    const codexXdgHome = path.dirname(codexXdgConfigDir);
+
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
       CODEX_SESSION_ID: context.sessionId,
+      HOME: codexHomeDir,
+      CODEX_HOME: codexConfigDir,
+      CODEX_HOME_DIR: codexConfigDir,
+      CODEX_XDG_CONFIG_DIR: codexXdgConfigDir,
+      XDG_CONFIG_HOME: codexXdgHome,
       // Enable MCP stdio server file logging to help diagnose process spawning issues
       AGLIT_ENABLE_MCP_FILE_LOG: '1',
       // Also suppress any stdout logging from shared utilities so Codex always
@@ -333,6 +356,14 @@ trust_level = "trusted"
 
     // Always pass the resolved user data path so MCP stdio uses the correct root.
     env.AGLIT_USER_DATA_PATH = PathManager.getUserDataPath();
+
+    if (process.platform === 'win32') {
+      env.USERPROFILE = codexHomeDir;
+      if (codexHomeDir.length >= 2 && codexHomeDir[1] === ':') {
+        env.HOMEDRIVE = codexHomeDir.slice(0, 2);
+        env.HOMEPATH = codexHomeDir.slice(2) || '\\';
+      }
+    }
 
     if (context.terminalProfileSummary) {
       env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;

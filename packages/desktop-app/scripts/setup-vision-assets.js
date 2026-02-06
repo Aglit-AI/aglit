@@ -52,8 +52,6 @@ function resolveVisionPaths() {
       return {
         visionDir: dir,
         requirementsPath: path.join(dir, 'requirements.txt'),
-        modelsDir: path.join(dir, 'models'),
-        defaultModelPath: path.join(dir, 'models', 'yolov8n.pt'),
       };
     }
   }
@@ -61,12 +59,10 @@ function resolveVisionPaths() {
   return {
     visionDir: fallback,
     requirementsPath: path.join(fallback, 'requirements.txt'),
-    modelsDir: path.join(fallback, 'models'),
-    defaultModelPath: path.join(fallback, 'models', 'yolov8n.pt'),
   };
 }
 
-const { visionDir, requirementsPath, modelsDir, defaultModelPath } = resolveVisionPaths();
+const { visionDir, requirementsPath } = resolveVisionPaths();
 const defaultModelName = 'yolov8n.pt';
 const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
@@ -79,10 +75,13 @@ const defaultImageModelUrl =
 const defaultImageLabelsUrl =
   process.env.AGLIT_VISION_IMAGE_LABELS_URL ||
   'https://raw.githubusercontent.com/anishathalye/imagenet-simple-labels/master/imagenet-simple-labels.json';
-const defaultImageModelPath = path.join(modelsDir, defaultImageModelName);
-const defaultImageLabelsPath = path.join(modelsDir, defaultImageLabelsName);
 const venvDir = path.join(getUserDataPath(), 'python-venvs', process.platform, 'vision');
+const venvModelsDir = path.join(venvDir, 'models');
+const defaultModelPath = path.join(venvModelsDir, defaultModelName);
+const defaultImageModelPath = path.join(venvModelsDir, defaultImageModelName);
+const defaultImageLabelsPath = path.join(venvModelsDir, defaultImageLabelsName);
 const MAX_REDIRECTS = 5;
+const bundledPythonHome = getBundledPythonHome();
 
 function log(msg, prefix = '[setup-vision-assets]') {
   console.log(`${prefix} ${msg}`);
@@ -95,6 +94,11 @@ function warn(msg, prefix = '[setup-vision-assets]') {
 function resolvePythonExec(prefix) {
   if (process.env.AGLIT_VISION_PYTHON && process.env.AGLIT_VISION_PYTHON.trim().length > 0) {
     return process.env.AGLIT_VISION_PYTHON.trim();
+  }
+
+  const bundledPython = getBundledPythonExec();
+  if (bundledPython) {
+    return bundledPython;
   }
 
   const candidates = [];
@@ -125,6 +129,48 @@ function resolvePythonExec(prefix) {
   return fallback;
 }
 
+function getBundledPythonHome() {
+  const appRoot = getAppDirectory();
+  const candidates = [
+    path.join(appRoot, 'python-standalone', 'python'),
+    path.resolve(appRoot, '..', 'python-standalone', 'python'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function getBundledPythonExec() {
+  const pythonHome = bundledPythonHome;
+  if (!pythonHome) {
+    return null;
+  }
+  if (process.platform === 'win32') {
+    const winExec = path.join(pythonHome, 'python.exe');
+    return fs.existsSync(winExec) ? winExec : null;
+  }
+  const unixExec = path.join(pythonHome, 'bin', 'python3.11');
+  return fs.existsSync(unixExec) ? unixExec : null;
+}
+
+function getPythonEnv(options = {}) {
+  const pythonExec = options.pythonExec ? path.resolve(String(options.pythonExec)) : null;
+  const bundledPythonExec = getBundledPythonExec();
+  if (!bundledPythonHome || !pythonExec || !bundledPythonExec) {
+    return process.env;
+  }
+  if (pythonExec !== path.resolve(bundledPythonExec)) {
+    return process.env;
+  }
+  return {
+    ...process.env,
+    PYTHONHOME: bundledPythonHome,
+  };
+}
+
 function spawnAsync(command, args, options = {}, prefix) {
   return new Promise(resolve => {
     const child = spawn(command, args, { stdio: 'inherit', ...options });
@@ -148,7 +194,12 @@ async function ensureVenv(prefix) {
   log(`Creating virtual environment at ${venvDir} (python=${pythonExec})`, prefix);
   fs.mkdirSync(path.dirname(venvDir), { recursive: true });
 
-  const created = await spawnAsync(pythonExec, ['-m', 'venv', venvDir], {}, prefix);
+  const created = await spawnAsync(
+    pythonExec,
+    ['-m', 'venv', venvDir],
+    { env: getPythonEnv({ pythonExec }) },
+    prefix
+  );
   if (!created) {
     warn('Failed to create virtual environment', prefix);
     return false;
@@ -168,7 +219,7 @@ async function ensurePip(prefix) {
   const pipBootstrapped = await spawnAsync(
     venvPython,
     ['-m', 'ensurepip', '--upgrade'],
-    {},
+    { env: getPythonEnv({ pythonExec: venvPython }) },
     prefix
   );
   if (!pipBootstrapped) {
@@ -179,7 +230,7 @@ async function ensurePip(prefix) {
   const pipUpgraded = await spawnAsync(
     venvPython,
     ['-m', 'pip', 'install', '--upgrade', 'pip'],
-    {},
+    { env: getPythonEnv({ pythonExec: venvPython }) },
     prefix
   );
   if (!pipUpgraded) {
@@ -219,7 +270,7 @@ async function installPythonDeps(prefix) {
   const depsInstalled = await spawnAsync(
     venvPython,
     ['-m', 'pip', 'install', '-r', requirementsPath],
-    { cwd: ROOT },
+    { cwd: ROOT, env: getPythonEnv({ pythonExec: venvPython }) },
     prefix
   );
   if (!depsInstalled) {
@@ -248,7 +299,12 @@ async function installPythonDeps(prefix) {
       `Installing Torch packages for GPU: ${packages.join(' ')}${torchIndexUrl ? ` (index ${torchIndexUrl})` : ''}`,
       prefix
     );
-    const torchInstalled = await spawnAsync(venvPython, args, { cwd: ROOT }, prefix);
+    const torchInstalled = await spawnAsync(
+      venvPython,
+      args,
+      { cwd: ROOT, env: getPythonEnv({ pythonExec: venvPython }) },
+      prefix
+    );
     if (!torchInstalled) {
       warn('Failed to install GPU torch packages; OCR will fall back to CPU.', prefix);
     }
@@ -329,7 +385,7 @@ async function downloadModelIfNeeded(prefix) {
     return true;
   }
 
-  const targetDir = modelPath === defaultModelPath ? modelsDir : path.dirname(modelPath);
+  const targetDir = modelPath === defaultModelPath ? venvModelsDir : path.dirname(modelPath);
   fs.mkdirSync(targetDir, { recursive: true });
 
   const downloadUrl = process.env.AGLIT_VISION_MODEL_URL || defaultModelUrl;
@@ -350,7 +406,7 @@ async function downloadImageAssetsIfNeeded(prefix) {
   let ok = true;
 
   if (!isUsableModel(modelPath)) {
-    const targetDir = modelPath === defaultImageModelPath ? modelsDir : path.dirname(modelPath);
+    const targetDir = modelPath === defaultImageModelPath ? venvModelsDir : path.dirname(modelPath);
     fs.mkdirSync(targetDir, { recursive: true });
     log(`Downloading image classifier model from ${defaultImageModelUrl}`, prefix);
     const downloaded = await downloadFileWithRedirect(defaultImageModelUrl, modelPath, prefix);
@@ -363,7 +419,8 @@ async function downloadImageAssetsIfNeeded(prefix) {
   }
 
   if (!isUsableAsset(labelsPath)) {
-    const targetDir = labelsPath === defaultImageLabelsPath ? modelsDir : path.dirname(labelsPath);
+    const targetDir =
+      labelsPath === defaultImageLabelsPath ? venvModelsDir : path.dirname(labelsPath);
     fs.mkdirSync(targetDir, { recursive: true });
     log(`Downloading ImageNet labels from ${defaultImageLabelsUrl}`, prefix);
     const downloaded = await downloadFileWithRedirect(defaultImageLabelsUrl, labelsPath, prefix);

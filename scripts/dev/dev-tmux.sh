@@ -133,6 +133,8 @@ kill_listening_port 49221
 
 # Create new tmux session with first pane (Desktop)
 tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_ROOT"
+# Keep session alive when detached so `Ctrl+B d` works as documented.
+tmux set-option -t "$SESSION_NAME" destroy-unattached off
 
 # Rename first window
 tmux rename-window -t "$SESSION_NAME" "dev"

@@ -150,6 +150,8 @@ export class SparkleCli {
     if (code === 0) return 'update-available';
     if (code === 2) return 'major-upgrade';
     if (code === 3) return 'interaction-required';
+    // Sparkle CLI (current bundled build) returns 4 when no updates are available.
+    if (code === 4) return 'no-update';
     if (code === 5) return 'cancelled';
     if (code === 6) return 'permission-required';
     if (code === 8) return 'permission-denied';

@@ -8,7 +8,7 @@ import { execSync, spawn } from 'node:child_process';
 import log from 'electron-log/main';
 import { NodeHttpExecutor } from './node-http-executor';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
-import { SparkleCli } from './sparkle-cli';
+import { SparkleCli, type SparkleCliResult } from './sparkle-cli';
 
 const VERSION_FILE = 'last-version.txt';
 const UPDATE_READY_DELAY_MS = 5000; // 5 seconds delay to allow file system to sync
@@ -1111,6 +1111,9 @@ export class AutoUpdaterService extends EventEmitter {
       customFeedBaseUrl: this.customFeedBaseUrl,
       customFeedChannel: this.customFeedChannel,
       repoSlug: this.activeRepoSlug ?? this.lastSuccessfulRepoSlug,
+      sparkleEnabled: this.sparkleEnabled,
+      sparkleFeedUrl: this.sparkleFeedUrl,
+      sparkleCliPath: this.sparkleCli.resolvePath(),
       disableDifferentialDownload: (autoUpdater as { disableDifferentialDownload?: boolean })
         .disableDifferentialDownload,
     });
@@ -1518,18 +1521,23 @@ export class AutoUpdaterService extends EventEmitter {
         return;
       }
 
-      if (result.status === 'interaction-required' || result.status === 'permission-required') {
-        this.emitUpdateError(
-          new Error(
-            result.stderr ||
-              'Sparkle update requires user interaction or permissions before checking.'
-          )
+      if (this.shouldTreatSparkleCheckAsNonFatal(result.status)) {
+        console.warn(
+          `⚠️ [AutoUpdater] Sparkle check is non-fatal during background probe (status=${result.status}).`
         );
+        this.emitUpdateNotAvailable(parsedInfo ?? { version: app.getVersion() });
         return;
       }
 
       if (result.status === 'error') {
-        this.emitUpdateError(new Error(result.stderr || 'Sparkle update check failed'));
+        if (parsedInfo?.version && this.compareVersions(parsedInfo.version, app.getVersion()) > 0) {
+          console.warn(
+            '⚠️ [AutoUpdater] Sparkle CLI check failed; falling back to parsed appcast update metadata.'
+          );
+          this.emitUpdateAvailable(parsedInfo);
+          return;
+        }
+        this.emitUpdateError(new Error(this.formatSparkleFailureMessage('check', result)));
         return;
       }
 
@@ -1537,6 +1545,41 @@ export class AutoUpdaterService extends EventEmitter {
     } catch (error) {
       this.emitUpdateError(error as Error);
     }
+  }
+
+  private shouldTreatSparkleCheckAsNonFatal(status: SparkleCliResult['status']): boolean {
+    return (
+      status === 'interaction-required' ||
+      status === 'permission-required' ||
+      status === 'permission-denied' ||
+      status === 'cancelled'
+    );
+  }
+
+  private formatSparkleFailureMessage(
+    action: 'check' | 'download' | 'install',
+    result: Pick<SparkleCliResult, 'status' | 'code' | 'stderr' | 'stdout'>
+  ): string {
+    const stderr = (result.stderr || '').trim();
+    const stdout = (result.stdout || '').trim();
+    const compact = (value: string): string =>
+      value.length > 320 ? `${value.slice(0, 320)}...` : value;
+
+    const fragments = [
+      `Sparkle ${action} failed`,
+      `status=${result.status}`,
+      `code=${result.code ?? 'null'}`,
+      `feed=${this.sparkleFeedUrl || 'Info.plist'}`,
+      `cli=${this.sparkleCli.resolvePath() || 'missing'}`,
+    ];
+
+    if (stderr) {
+      fragments.push(`stderr=${compact(stderr.replace(/\s+/g, ' '))}`);
+    } else if (stdout) {
+      fragments.push(`stdout=${compact(stdout.replace(/\s+/g, ' '))}`);
+    }
+
+    return fragments.join(' | ');
   }
 
   private async downloadUpdateWithSparkle(): Promise<void> {

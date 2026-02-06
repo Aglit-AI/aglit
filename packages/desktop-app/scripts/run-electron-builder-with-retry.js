@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+
+/**
+ * Run electron-builder with retry handling for transient macOS DMG failures.
+ *
+ * Some macOS builds fail with:
+ *   hdiutil: resize: failed. Resource temporarily unavailable (35)
+ *
+ * This wrapper retries that specific transient failure automatically.
+ */
+
+const { spawn, spawnSync } = require('child_process');
+
+const maxRetries = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRIES || '3');
+const retryDelayMs = Number(process.env.AGLIT_ELECTRON_BUILDER_RETRY_DELAY_MS || '15000');
+const isWindows = process.platform === 'win32';
+const pnpmCmd = isWindows ? 'pnpm.cmd' : 'pnpm';
+const builderArgs = process.argv.slice(2);
+const captureLimitBytes = Number(
+  process.env.AGLIT_ELECTRON_BUILDER_CAPTURE_BYTES || String(2 * 1024 * 1024)
+);
+
+function appendWithLimit(current, chunk) {
+  const combined = `${current}${chunk}`;
+  if (combined.length <= captureLimitBytes) {
+    return combined;
+  }
+  return combined.slice(combined.length - captureLimitBytes);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function isTransientDmgError(output) {
+  if (!output) {
+    return false;
+  }
+  const normalized = String(output);
+  return (
+    /hdiutil:\s+(resize|create|convert|attach|detach):\s+failed\..*(Resource temporarily unavailable\s+\(35\)|resource busy|device busy|Operation timed out|temporarily unavailable)/i.test(
+      normalized
+    ) || /Resource temporarily unavailable\s+\(35\)/i.test(normalized)
+  );
+}
+
+function cleanupTransientDmgState() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  try {
+    const info = spawnSync('hdiutil', ['info'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    const text = `${info.stdout || ''}\n${info.stderr || ''}`;
+    const lines = text.split('\n');
+    const toDetach = [];
+
+    let currentDevice = null;
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const deviceMatch = line.match(/^\/dev\/disk\S+/);
+      if (deviceMatch) {
+        currentDevice = deviceMatch[0];
+        continue;
+      }
+      if (!currentDevice) continue;
+      const imagePathMatch = line.match(/^image-path:\s+(.+)$/i);
+      if (!imagePathMatch) continue;
+
+      const imagePath = imagePathMatch[1].trim();
+      if (/\/T\/t-[^/]+\/\d+\.dmg$/i.test(imagePath) || /Aglit AI/i.test(imagePath)) {
+        toDetach.push(currentDevice);
+      }
+      currentDevice = null;
+    }
+
+    if (toDetach.length > 0) {
+      for (const device of new Set(toDetach)) {
+        console.warn(`[builder-retry] Detaching stale disk image device: ${device}`);
+        spawnSync('hdiutil', ['detach', '-force', device], {
+          encoding: 'utf8',
+          stdio: 'ignore',
+        });
+      }
+    }
+  } catch (error) {
+    console.warn(
+      `[builder-retry] Failed to clean up stale disk images: ${error instanceof Error ? error.message : error}`
+    );
+  }
+}
+
+function runAttempt() {
+  return new Promise(resolve => {
+    const child = spawn(pnpmCmd, ['exec', 'electron-builder', ...builderArgs], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    });
+
+    let captured = '';
+
+    child.stdout.on('data', chunk => {
+      const text = chunk.toString();
+      process.stdout.write(text);
+      captured = appendWithLimit(captured, text);
+    });
+
+    child.stderr.on('data', chunk => {
+      const text = chunk.toString();
+      process.stderr.write(text);
+      captured = appendWithLimit(captured, text);
+    });
+
+    child.on('error', error => {
+      const message = error instanceof Error ? error.message : String(error);
+      captured = appendWithLimit(captured, `\n${message}\n`);
+      resolve({ code: 1, output: captured });
+    });
+
+    child.on('close', code => {
+      resolve({ code: code ?? 1, output: captured });
+    });
+  });
+}
+
+async function main() {
+  for (let attempt = 1; attempt <= maxRetries; attempt += 1) {
+    const start = Date.now();
+    console.log(
+      `[builder-retry] Attempt ${attempt}/${maxRetries}: pnpm exec electron-builder ${builderArgs.join(' ')}`
+    );
+
+    const result = await runAttempt();
+    const elapsedSeconds = ((Date.now() - start) / 1000).toFixed(1);
+    console.log(
+      `[builder-retry] Attempt ${attempt} finished in ${elapsedSeconds}s (exit=${result.code})`
+    );
+
+    if (result.code === 0) {
+      process.exit(0);
+    }
+
+    const canRetry = attempt < maxRetries && isTransientDmgError(result.output);
+    if (!canRetry) {
+      process.exit(result.code || 1);
+    }
+
+    cleanupTransientDmgState();
+    const delay = retryDelayMs * attempt;
+    console.warn(
+      `[builder-retry] Transient DMG build failure detected. Retrying in ${Math.round(delay / 1000)}s...`
+    );
+    await sleep(delay);
+  }
+
+  process.exit(1);
+}
+
+main().catch(error => {
+  console.error(`[builder-retry] Unhandled error: ${error instanceof Error ? error.stack : error}`);
+  process.exit(1);
+});

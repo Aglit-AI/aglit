@@ -314,16 +314,105 @@ export class PathManager {
 
   /**
    * Get the Gemini CLI config directory used by the app.
-   * We store credentials under userData to avoid sharing ~/.gemini across apps.
+   * On macOS, keep legacy ~/.gemini for compatibility with existing Gemini logins.
+   * On other platforms, use userData to avoid cross-app account leakage.
    */
   static getGeminiConfigDir(): string {
-    const configDir = path.join(this.getUserDataPath(), 'gemini');
+    const configDir =
+      process.platform === 'darwin'
+        ? path.join(os.homedir(), '.gemini')
+        : path.join(this.getUserDataPath(), 'gemini');
     try {
       if (!fs.existsSync(configDir)) {
         fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
       }
     } catch (error) {
       console.warn(`⚠️ [PathManager] Failed to ensure Gemini config dir ${configDir}:`, error);
+    }
+    return configDir;
+  }
+
+  /**
+   * Get the Claude CLI config directory used by the app.
+   * Keeping credentials in userData prevents cross-app account leakage.
+   */
+  static getClaudeConfigDir(): string {
+    const configDir = path.join(this.getUserDataPath(), 'claude');
+    try {
+      if (!fs.existsSync(configDir)) {
+        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Claude config dir ${configDir}:`, error);
+    }
+    return configDir;
+  }
+
+  /**
+   * Get a dedicated HOME directory for Codex CLI under userData.
+   * Codex stores state in ~/.codex and ~/.config/codex relative to HOME.
+   */
+  static getCodexHomeDir(): string {
+    const homeDir = path.join(this.getUserDataPath(), 'codex-home');
+    try {
+      if (!fs.existsSync(homeDir)) {
+        fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Codex home dir ${homeDir}:`, error);
+    }
+    return homeDir;
+  }
+
+  static getCodexConfigDir(): string {
+    const configDir = path.join(this.getCodexHomeDir(), '.codex');
+    try {
+      if (!fs.existsSync(configDir)) {
+        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Codex config dir ${configDir}:`, error);
+    }
+    return configDir;
+  }
+
+  static getCodexXdgConfigDir(): string {
+    const xdgDir = path.join(this.getCodexHomeDir(), '.config');
+    const codexXdgDir = path.join(xdgDir, 'codex');
+    try {
+      if (!fs.existsSync(codexXdgDir)) {
+        fs.mkdirSync(codexXdgDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Codex XDG config dir ${codexXdgDir}:`, error);
+    }
+    return codexXdgDir;
+  }
+
+  /**
+   * Get a dedicated HOME directory for Qwen CLI under userData.
+   * Qwen typically stores auth/settings under ~/.qwen.
+   */
+  static getQwenHomeDir(): string {
+    const homeDir = path.join(this.getUserDataPath(), 'qwen-home');
+    try {
+      if (!fs.existsSync(homeDir)) {
+        fs.mkdirSync(homeDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Qwen home dir ${homeDir}:`, error);
+    }
+    return homeDir;
+  }
+
+  static getQwenConfigDir(): string {
+    const configDir = path.join(this.getQwenHomeDir(), '.qwen');
+    try {
+      if (!fs.existsSync(configDir)) {
+        fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [PathManager] Failed to ensure Qwen config dir ${configDir}:`, error);
     }
     return configDir;
   }
@@ -789,32 +878,10 @@ export class PathManager {
         return resolved;
       }
     }
-    if (config.binaryNames?.length) {
-      for (const binary of config.binaryNames) {
-        const resolved = resolveCommandPath(binary);
-        if (resolved && fs.existsSync(resolved)) {
-          // On Windows, `where` may return a .cmd wrapper, a .ps1 wrapper, or an
-          // extensionless bash shebang script (e.g. node_modules/.bin/gemini).
-          // None of these can be executed via `node <path>`, so skip anything
-          // that isn't a .js/.mjs file and fall through to bundled resolution.
-          if (process.platform === 'win32' && !/\.(m?js)$/i.test(resolved)) {
-            continue;
-          }
-          return resolved;
-        }
-      }
-      for (const binary of config.binaryNames) {
-        const resolved = resolveUserBinaryPath(binary);
-        if (resolved && fs.existsSync(resolved)) {
-          if (process.platform === 'win32' && !/\.(m?js)$/i.test(resolved)) {
-            continue;
-          }
-          return resolved;
-        }
-      }
-    }
-    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
 
+    // Always prefer bundled CLIs first so packaged app behavior is deterministic
+    // and does not depend on user-installed/Homebrew binaries.
+    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
     const bundledCandidates = this.getBundledResourceCandidates(
       packageRelatives.map(relative => ['node_modules', ...config.packageSegments, ...relative])
     );
@@ -822,6 +889,22 @@ export class PathManager {
     for (const candidatePath of bundledCandidates) {
       if (fs.existsSync(candidatePath)) {
         return path.resolve(candidatePath);
+      }
+    }
+
+    // Fallback to PATH/user binaries only when bundled CLI is missing.
+    if (config.binaryNames?.length) {
+      for (const binary of config.binaryNames) {
+        const resolved = resolveCommandPath(binary);
+        if (resolved && fs.existsSync(resolved)) {
+          return resolved;
+        }
+      }
+      for (const binary of config.binaryNames) {
+        const resolved = resolveUserBinaryPath(binary);
+        if (resolved && fs.existsSync(resolved)) {
+          return resolved;
+        }
       }
     }
 

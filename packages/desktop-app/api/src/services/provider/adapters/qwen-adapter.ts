@@ -248,9 +248,19 @@ export class QwenAdapter implements ProviderAdapter {
   }
 
   async getCommandSpec(nodeExecutable: string, sanitized: SanitizedArgs): Promise<CommandSpec> {
+    const cliPath = this.cliPath;
+    const shouldRunWithNode = /\.(m?js|cjs)$/i.test(cliPath);
+
+    if (!shouldRunWithNode) {
+      return {
+        commandExecutable: cliPath,
+        commandArgs: sanitized.cliArgs,
+      };
+    }
+
     return {
       commandExecutable: nodeExecutable,
-      commandArgs: [this.cliPath, ...sanitized.cliArgs],
+      commandArgs: [cliPath, ...sanitized.cliArgs],
     };
   }
 

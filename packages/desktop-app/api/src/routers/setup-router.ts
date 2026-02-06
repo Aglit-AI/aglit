@@ -117,6 +117,92 @@ const ensureCodexIpv6Proxy = () => {
   scheduleCodexIpv6ProxyCleanup();
 };
 
+const applyProviderAuthEnvironment = (
+  providerId: string,
+  environmentVars: Record<string, string>
+) => {
+  if (providerId === 'google' || providerId === 'gemini') {
+    const geminiConfigDir = PathManager.getGeminiConfigDir();
+    const geminiHomeDir = path.dirname(geminiConfigDir);
+    const legacyGeminiDir = path.join(geminiHomeDir, '.gemini');
+
+    if (path.resolve(legacyGeminiDir) !== path.resolve(geminiConfigDir)) {
+      try {
+        if (!fs.existsSync(legacyGeminiDir)) {
+          fs.symlinkSync(
+            geminiConfigDir,
+            legacyGeminiDir,
+            process.platform === 'win32' ? 'junction' : 'dir'
+          );
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️ [Setup] Failed to create legacy Gemini config alias at ${legacyGeminiDir}:`,
+          error
+        );
+      }
+    }
+
+    environmentVars.GEMINI_CONFIG_DIR = geminiConfigDir;
+    environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
+    environmentVars.HOME = geminiHomeDir;
+    environmentVars.GEMINI_CLI_HOME = geminiHomeDir;
+    if (process.platform === 'win32') {
+      environmentVars.USERPROFILE = geminiHomeDir;
+      if (geminiHomeDir.length >= 2 && geminiHomeDir[1] === ':') {
+        environmentVars.HOMEDRIVE = geminiHomeDir.slice(0, 2);
+        environmentVars.HOMEPATH = geminiHomeDir.slice(2) || '\\';
+      }
+    }
+    return;
+  }
+
+  if (providerId === 'anthropic' || providerId === 'claude') {
+    const claudeConfigDir = PathManager.getClaudeConfigDir();
+    environmentVars.CLAUDE_CONFIG_DIR = claudeConfigDir;
+    return;
+  }
+
+  if (providerId === 'openai' || providerId === 'codex') {
+    const codexHomeDir = PathManager.getCodexHomeDir();
+    const codexConfigDir = PathManager.getCodexConfigDir();
+    const codexXdgConfigDir = PathManager.getCodexXdgConfigDir();
+    const codexXdgHome = path.dirname(codexXdgConfigDir);
+
+    environmentVars.HOME = codexHomeDir;
+    environmentVars.CODEX_HOME = codexConfigDir;
+    environmentVars.CODEX_HOME_DIR = codexConfigDir;
+    environmentVars.XDG_CONFIG_HOME = codexXdgHome;
+
+    if (process.platform === 'win32') {
+      environmentVars.USERPROFILE = codexHomeDir;
+      if (codexHomeDir.length >= 2 && codexHomeDir[1] === ':') {
+        environmentVars.HOMEDRIVE = codexHomeDir.slice(0, 2);
+        environmentVars.HOMEPATH = codexHomeDir.slice(2) || '\\';
+      }
+    }
+    return;
+  }
+
+  if (providerId === 'qwen') {
+    const qwenHomeDir = PathManager.getQwenHomeDir();
+    const qwenConfigDir = PathManager.getQwenConfigDir();
+    const qwenXdgHome = path.join(qwenHomeDir, '.config');
+
+    environmentVars.HOME = qwenHomeDir;
+    environmentVars.QWEN_CONFIG_DIR = qwenConfigDir;
+    environmentVars.XDG_CONFIG_HOME = qwenXdgHome;
+
+    if (process.platform === 'win32') {
+      environmentVars.USERPROFILE = qwenHomeDir;
+      if (qwenHomeDir.length >= 2 && qwenHomeDir[1] === ':') {
+        environmentVars.HOMEDRIVE = qwenHomeDir.slice(0, 2);
+        environmentVars.HOMEPATH = qwenHomeDir.slice(2) || '\\';
+      }
+    }
+  }
+};
+
 // System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
   const dir = __dirname;
@@ -1193,12 +1279,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           environmentVars.HOME = process.env.USERPROFILE;
         }
       }
-
-      if (providerId === 'google' || providerId === 'gemini') {
-        const geminiConfigDir = PathManager.getGeminiConfigDir();
-        environmentVars.GEMINI_CONFIG_DIR = geminiConfigDir;
-        environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
-      }
+      applyProviderAuthEnvironment(providerId, environmentVars);
 
       if (providerId === 'openai' || providerId === 'codex') {
         ensureCodexIpv6Proxy();
@@ -1222,7 +1303,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       // Write the command to the terminal after a brief delay
       setTimeout(() => {
         try {
-          const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
+          const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
           activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
           if (providerId === 'claude') {
             const claudeBreak = '\r';
@@ -1243,6 +1324,24 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             send(claudeBreak, 2200, 'enter-2');
             send(`/login${claudeBreak}`, 5200, '/login');
             send(claudeBreak, 6000, 'enter-3');
+          } else if (providerId === 'google' || providerId === 'gemini' || providerId === 'qwen') {
+            const authBreak = process.platform === 'win32' ? '\r\n' : '\r';
+            const send = (payload: string, delayMs: number, label: string) => {
+              setTimeout(() => {
+                try {
+                  console.log(`[Setup] Sending ${providerId} login input (${label})`);
+                  activeTerminalService.writeToTerminal(windowId, payload);
+                } catch (writeError) {
+                  console.warn(
+                    `[Setup] Failed to send ${providerId} login input to terminal:`,
+                    writeError
+                  );
+                }
+              }, delayMs);
+            };
+            send(authBreak, 1200, 'enter-1');
+            send(`/auth${authBreak}`, 2000, '/auth');
+            send(authBreak, 2800, 'enter-2');
           }
         } catch (writeError) {
           console.warn('[Setup] Failed to send provider login command to terminal:', writeError);

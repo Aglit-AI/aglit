@@ -533,10 +533,16 @@ export class ClaudeAdapter implements ProviderAdapter {
     const endCliPath = timeStart('getCommandSpec: resolve cliPath');
     const cliPath = this.cliPath; // This is lazy-loaded, may trigger PathManager.getClaudeCliPath()
     endCliPath();
-    const result = {
-      commandExecutable: nodeExecutable,
-      commandArgs: [cliPath, ...sanitized.cliArgs],
-    };
+    const shouldRunWithNode = /\.(m?js|cjs)$/i.test(cliPath);
+    const result = shouldRunWithNode
+      ? {
+          commandExecutable: nodeExecutable,
+          commandArgs: [cliPath, ...sanitized.cliArgs],
+        }
+      : {
+          commandExecutable: cliPath,
+          commandArgs: sanitized.cliArgs,
+        };
     endTiming();
     return result;
   }
@@ -545,7 +551,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (explicitDir && explicitDir.trim().length > 0) {
       return explicitDir;
     }
-    return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+    return process.env.CLAUDE_CONFIG_DIR || PathManager.getClaudeConfigDir();
   }
 
   buildConfig(params: ConfigParams): object {
@@ -874,6 +880,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       CLAUDE_SESSION_PATH: context.sessionPath,
       CLAUDE_SESSION_ID: context.sessionId,
       CLAUDE_CODE_DEBUG_LOGS_DIR: debugLogPath,
+      CLAUDE_CONFIG_DIR: PathManager.getClaudeConfigDir(),
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Note: We intentionally do NOT set MCP_TIMEOUT or MCP_TOOL_TIMEOUT here.

@@ -37,6 +37,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'kokoro_server.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'extract-bundled-venvs.js'),
+    target: path.join(runtimeScriptsDir, 'extract-bundled-venvs.js'),
+  },
+  {
     source: path.join(packageDir, 'electron', 'splash.html'),
     target: path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'splash.html'),
   },

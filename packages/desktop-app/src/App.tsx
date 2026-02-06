@@ -1180,84 +1180,94 @@ export default function App() {
     active?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
   }, [enterpriseChromeExtensionSetupStep]);
 
-  const refreshChromeExtensionStatus = useCallback(async () => {
-    if (chromeExtensionStatusInFlightRef.current) {
-      return null;
-    }
-    chromeExtensionStatusInFlightRef.current = true;
-    try {
-      await typedApi.post('/system/chrome-extension-ensure', undefined as never);
-      const response = (await typedApi.get('/system/chrome-extension-status')) as any;
-      if (
-        response?.extensionInstalled &&
-        response?.connected === false &&
-        response?.nativeHostManifestExists === false
-      ) {
-        try {
-          await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
-        } catch (error) {
-          console.warn('⚠️ [App] Failed to install Chrome native host:', error);
-        }
+  const refreshChromeExtensionStatus = useCallback(
+    async (options?: { allowAutoDialogOpen?: boolean }) => {
+      const allowAutoDialogOpen = options?.allowAutoDialogOpen === true;
+      if (chromeExtensionStatusInFlightRef.current) {
+        return null;
       }
-      setChromeExtensionStatus(response);
-      if (response?.extensionInstalled && response?.connected === false) {
-        if (!chromeExtensionDisconnectedAtRef.current) {
-          chromeExtensionDisconnectedAtRef.current = Date.now();
+      chromeExtensionStatusInFlightRef.current = true;
+      try {
+        await typedApi.post('/system/chrome-extension-ensure', undefined as never);
+        const response = (await typedApi.get('/system/chrome-extension-status')) as any;
+        if (
+          response?.extensionInstalled &&
+          response?.connected === false &&
+          response?.nativeHostManifestExists === false
+        ) {
+          try {
+            await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
+          } catch (error) {
+            console.warn('⚠️ [App] Failed to install Chrome native host:', error);
+          }
         }
-      } else {
-        chromeExtensionDisconnectedAtRef.current = null;
-      }
-      chromeExtensionBundleVersionRef.current =
-        typeof response?.bundleVersion === 'string' ? response.bundleVersion : null;
-      if (shouldShowChromeExtensionReload(response)) {
-        if (!showChromeExtensionReloadDialog) {
-          setChromeExtensionReloadStep(0);
+        setChromeExtensionStatus(response);
+        if (response?.extensionInstalled && response?.connected === false) {
+          if (!chromeExtensionDisconnectedAtRef.current) {
+            chromeExtensionDisconnectedAtRef.current = Date.now();
+          }
+        } else {
+          chromeExtensionDisconnectedAtRef.current = null;
         }
-        setShowChromeExtensionReloadDialog(true);
-        setShowChromeExtensionSetupDialog(false);
-        setShowChromeExtensionReconnectDialog(false);
+        chromeExtensionBundleVersionRef.current =
+          typeof response?.bundleVersion === 'string' ? response.bundleVersion : null;
+        if (shouldShowChromeExtensionReload(response)) {
+          if (allowAutoDialogOpen) {
+            if (!showChromeExtensionReloadDialog) {
+              setChromeExtensionReloadStep(0);
+            }
+            setShowChromeExtensionReloadDialog(true);
+            setShowChromeExtensionSetupDialog(false);
+            setShowChromeExtensionReconnectDialog(false);
+          }
+          return response ?? null;
+        }
+        if (!shouldShowChromeExtensionReload(response) && showChromeExtensionReloadDialog) {
+          setShowChromeExtensionReloadDialog(false);
+        }
+
+        if (shouldShowChromeExtensionReconnect(response)) {
+          if (allowAutoDialogOpen) {
+            setShowChromeExtensionReconnectDialog(true);
+            setShowChromeExtensionSetupDialog(false);
+          }
+          return;
+        }
+        if (shouldShowChromeExtensionSetup(response)) {
+          if (allowAutoDialogOpen) {
+            const desiredStep = getChromeExtensionSetupStep(response);
+            if (!showChromeExtensionSetupDialog || desiredStep > chromeExtensionSetupStep) {
+              setChromeExtensionSetupStep(desiredStep);
+            }
+            setShowChromeExtensionSetupDialog(true);
+            setShowChromeExtensionReconnectDialog(false);
+          }
+        } else if (showChromeExtensionSetupDialog) {
+          setShowChromeExtensionSetupDialog(false);
+        }
+
+        if (!shouldShowChromeExtensionReconnect(response) && showChromeExtensionReconnectDialog) {
+          setShowChromeExtensionReconnectDialog(false);
+        }
         return response ?? null;
+      } catch (error) {
+        console.warn('⚠️ [App] Chrome extension status check failed:', error);
+        return null;
+      } finally {
+        chromeExtensionStatusInFlightRef.current = false;
       }
-      if (!shouldShowChromeExtensionReload(response) && showChromeExtensionReloadDialog) {
-        setShowChromeExtensionReloadDialog(false);
-      }
-
-      if (shouldShowChromeExtensionReconnect(response)) {
-        setShowChromeExtensionReconnectDialog(true);
-        setShowChromeExtensionSetupDialog(false);
-        return;
-      }
-      if (shouldShowChromeExtensionSetup(response)) {
-        const desiredStep = getChromeExtensionSetupStep(response);
-        if (!showChromeExtensionSetupDialog || desiredStep > chromeExtensionSetupStep) {
-          setChromeExtensionSetupStep(desiredStep);
-        }
-        setShowChromeExtensionSetupDialog(true);
-        setShowChromeExtensionReconnectDialog(false);
-      } else if (showChromeExtensionSetupDialog) {
-        setShowChromeExtensionSetupDialog(false);
-      }
-
-      if (!shouldShowChromeExtensionReconnect(response) && showChromeExtensionReconnectDialog) {
-        setShowChromeExtensionReconnectDialog(false);
-      }
-      return response ?? null;
-    } catch (error) {
-      console.warn('⚠️ [App] Chrome extension status check failed:', error);
-      return null;
-    } finally {
-      chromeExtensionStatusInFlightRef.current = false;
-    }
-  }, [
-    chromeExtensionSetupStep,
-    getChromeExtensionSetupStep,
-    shouldShowChromeExtensionReload,
-    shouldShowChromeExtensionSetup,
-    shouldShowChromeExtensionReconnect,
-    showChromeExtensionReloadDialog,
-    showChromeExtensionSetupDialog,
-    showChromeExtensionReconnectDialog,
-  ]);
+    },
+    [
+      chromeExtensionSetupStep,
+      getChromeExtensionSetupStep,
+      shouldShowChromeExtensionReload,
+      shouldShowChromeExtensionSetup,
+      shouldShowChromeExtensionReconnect,
+      showChromeExtensionReloadDialog,
+      showChromeExtensionSetupDialog,
+      showChromeExtensionReconnectDialog,
+    ]
+  );
 
   useEffect(() => {
     if (!chromeExtensionStatus?.extensionInstalled || chromeExtensionStatus?.connected) {
@@ -1291,7 +1301,9 @@ export default function App() {
   useEffect(() => {
     if (chromeExtensionCheckDoneRef.current) return;
     chromeExtensionCheckDoneRef.current = true;
-    const timer = setTimeout(refreshChromeExtensionStatus, 2500);
+    const timer = setTimeout(() => {
+      void refreshChromeExtensionStatus({ allowAutoDialogOpen: true });
+    }, 2500);
     return () => clearTimeout(timer);
   }, [refreshChromeExtensionStatus]);
 

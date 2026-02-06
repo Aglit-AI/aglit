@@ -164,6 +164,9 @@ module.exports = async function afterPack(context) {
         fs.cpSync(sparkleFrameworkSrc, sparkleFrameworkDest, {
           recursive: true,
           dereference: false,
+          // Preserve original relative symlink targets inside the framework.
+          // Without this, Node rewrites them to absolute paths and codesign fails.
+          verbatimSymlinks: true,
         });
         log('✅ Sparkle.framework embedded into app bundle');
       } else {

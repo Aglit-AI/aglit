@@ -400,6 +400,162 @@ const findAvailablePort = async (
   return startPort;
 };
 
+const parsePortFromEnv = (name: string, fallback: number): number => {
+  const raw = (process.env[name] || '').trim();
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 65535) {
+    return fallback;
+  }
+  return parsed;
+};
+
+const waitForPortToFree = async (port: number, attempts = 12, delayMs = 250): Promise<boolean> => {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    // eslint-disable-next-line no-await-in-loop
+    const available = await isPortAvailable(port, '127.0.0.1');
+    if (available) {
+      return true;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+  }
+  return false;
+};
+
+const resolveListeningPidsForPort = async (port: number): Promise<number[]> => {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') {
+    return [];
+  }
+
+  try {
+    const { stdout } = await execAsync(`/usr/sbin/lsof -nP -t -iTCP:${port} -sTCP:LISTEN`);
+    return (stdout || '')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => Number.parseInt(line, 10))
+      .filter(pid => Number.isFinite(pid) && pid > 0 && pid !== process.pid);
+  } catch {
+    return [];
+  }
+};
+
+const resolveProcessCommand = async (pid: number): Promise<string> => {
+  try {
+    const { stdout } = await execAsync(`/bin/ps -p ${pid} -o command=`);
+    return (stdout || '').trim();
+  } catch {
+    return '';
+  }
+};
+
+const isAglitProcessCommand = (command: string): boolean => {
+  if (!command) return false;
+  return (
+    command.includes('Aglit AI.app/Contents/') ||
+    command.includes('Aglit AI (Dev).app/Contents/') ||
+    command.includes('/dist-electron/desktop-app/')
+  );
+};
+
+/**
+ * Ensure startup ports are free by terminating stale Aglit processes from a previous run.
+ * This helps recover from crashed/stranded instances that still hold listeners.
+ */
+const cleanupStaleStartupListeners = async (): Promise<void> => {
+  if (process.platform !== 'darwin' && process.platform !== 'linux') {
+    return;
+  }
+  if (process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP === '1') {
+    return;
+  }
+
+  const ports = [
+    parsePortFromEnv('SERVER_PORT', DEFAULT_SERVER_PORT),
+    parsePortFromEnv('REMOTE_ACCESS_SERVER_PORT', 49118),
+    parsePortFromEnv('REMOTE_CHAT_PORT', 49119),
+  ];
+
+  const busyPorts = new Set<number>();
+  for (const port of ports) {
+    // eslint-disable-next-line no-await-in-loop
+    const available = await isPortAvailable(port, '127.0.0.1');
+    if (!available) {
+      busyPorts.add(port);
+    }
+  }
+
+  if (busyPorts.size === 0) {
+    return;
+  }
+
+  const pids = new Set<number>();
+  for (const port of busyPorts) {
+    // eslint-disable-next-line no-await-in-loop
+    const listeners = await resolveListeningPidsForPort(port);
+    listeners.forEach(pid => pids.add(pid));
+  }
+
+  if (pids.size === 0) {
+    console.warn(
+      `⚠️ [Startup] Ports busy (${Array.from(busyPorts).join(', ')}) but owner PID lookup failed`
+    );
+    return;
+  }
+
+  const terminated: number[] = [];
+  for (const pid of pids) {
+    // eslint-disable-next-line no-await-in-loop
+    const command = await resolveProcessCommand(pid);
+    if (!isAglitProcessCommand(command)) {
+      console.warn(
+        `⚠️ [Startup] Port owner PID ${pid} is not recognized as Aglit process. Skipping.`
+      );
+      continue;
+    }
+
+    try {
+      process.kill(pid, 'SIGTERM');
+      terminated.push(pid);
+    } catch {
+      // Process may already have exited.
+    }
+  }
+
+  if (terminated.length === 0) {
+    console.warn('⚠️ [Startup] No stale Aglit listeners were terminated.');
+    return;
+  }
+
+  await new Promise(resolve => setTimeout(resolve, 600));
+  for (const pid of terminated) {
+    try {
+      process.kill(pid, 0);
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already exited after SIGTERM.
+    }
+  }
+
+  const stillBusy: number[] = [];
+  for (const port of busyPorts) {
+    // eslint-disable-next-line no-await-in-loop
+    const freed = await waitForPortToFree(port);
+    if (!freed) {
+      stillBusy.push(port);
+    }
+  }
+
+  if (stillBusy.length > 0) {
+    console.warn(`⚠️ [Startup] Ports still busy after cleanup: ${stillBusy.join(', ')}`);
+  } else {
+    console.log(
+      `✅ [Startup] Cleared stale listeners on ports: ${Array.from(busyPorts).join(', ')} (pids: ${terminated.join(', ')})`
+    );
+  }
+};
+
 // Providers now execute on the host; disable container prewarming by default.
 if (!process.env.AGLIT_CONTAINER_WARM_ENABLED) {
   process.env.AGLIT_CONTAINER_WARM_ENABLED = '0';
@@ -5510,13 +5666,16 @@ if (shouldStartElectronApp) {
       // Extract bundled Python venvs in background (don't block startup)
       const extractVenvsPromise = (async () => {
         try {
-          const extractVenvs = require('../api/scripts/extract-bundled-venvs');
+          const extractVenvs = require('../scripts/extract-bundled-venvs');
           const result = await extractVenvs.main();
           if (result.extracted > 0) {
             console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
           }
         } catch (extractError) {
-          console.log('ℹ️ [Startup] No bundled Python environments to extract');
+          console.log(
+            'ℹ️ [Startup] No bundled Python environments to extract:',
+            extractError instanceof Error ? extractError.message : extractError
+          );
         }
       })();
 
@@ -5566,6 +5725,7 @@ if (shouldStartElectronApp) {
       // Dependencies managed through Settings → Dependencies dialog
       setupExternalUrlHandlers();
       await ensureRuntime('electron');
+      await cleanupStaleStartupListeners();
 
       // Initialize services (this starts Express server)
       await initializeServices();

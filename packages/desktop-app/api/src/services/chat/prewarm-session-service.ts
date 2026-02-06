@@ -358,6 +358,7 @@ const countAwaitingPrewarmSessions = async (
           const rawConfig = await fs.readFile(configPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
             hiddenUntilUserMessage?: boolean;
+            awaitingUserMessage?: boolean;
             prewarmClaimedAt?: string | null;
             providerSettings?: { chatProvider?: string; chatModel?: string | null };
           };
@@ -374,12 +375,13 @@ const countAwaitingPrewarmSessions = async (
             continue;
           }
           const isActiveInvocation = activeSessionIds.has(sessionId);
+          const isReadyForClaim = parsed.awaitingUserMessage === true;
           let hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
           if (!hasWaiter && !isActiveInvocation) {
             pendingUserMessageService.ensureWaiter(sessionId, PREWARM_REHYDRATE_WAIT_TIMEOUT_MS);
             hasWaiter = true;
           }
-          if (isActiveInvocation) {
+          if (isActiveInvocation || isReadyForClaim) {
             knownCount += 1;
           }
         } catch {
@@ -440,7 +442,7 @@ const countAwaitingPrewarmSessions = async (
             pendingUserMessageService.ensureWaiter(entry.name, PREWARM_REHYDRATE_WAIT_TIMEOUT_MS);
             hasWaiter = true;
           }
-          if (isActiveInvocation) {
+          if (isActiveInvocation || parsed.awaitingUserMessage === true) {
             registerKnownAwaiting(agentId, entry.name);
             count += 1;
           }
@@ -828,13 +830,16 @@ export async function ensurePrewarmPoolForAgent(options: {
 
     const expectedSettings = await resolveExpectedProviderSettings(agentId);
     const expectedProvider = options.providerOverride ?? expectedSettings.provider ?? null;
-    if (expectedProvider && isProviderBusy(expectedProvider, agentId)) {
+    if (expectedProvider && isProviderBusy(expectedProvider)) {
       logPrewarmDebug(
-        `ensurePrewarmPoolForAgent provider busy for ${agentId}: ${expectedProvider}`
+        `ensurePrewarmPoolForAgent provider busy globally for ${agentId}: ${expectedProvider}`
       );
       console.warn(
-        `?? [Prewarm] Provider busy for ${agentId} (${expectedProvider}) - continuing because pool=${awaitingCount}/${minCount}`
+        `⚠️ [Prewarm] Provider busy for ${agentId} (${expectedProvider}) - deferring refill (pool=${awaitingCount}/${minCount})`
       );
+      // Avoid competing with active user traffic on the same provider across all agents.
+      // We'll refill on the next trigger when the provider is less saturated.
+      return;
     }
     let attempts = 0;
 

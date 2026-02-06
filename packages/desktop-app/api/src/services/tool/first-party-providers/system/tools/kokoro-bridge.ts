@@ -10,6 +10,7 @@ import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
 import {
+  ensureKokoroMLXModels,
   getMLXAvailabilityDetails,
   isMLXAvailable,
   synthesizeMLX,
@@ -2680,6 +2681,7 @@ export function warmupKokoroEnvironment(): void {
 
       // Try Swift MLX first (5x faster on Apple Silicon)
       // isMLXAvailable() returns false on non-macOS, so this only runs on macOS
+      await ensureKokoroMLXModels();
       if (isMLXAvailable()) {
         console.log('🔊 [KokoroBridge] Starting Swift MLX TTS server (GPU-accelerated)...');
         const mlxReady = await warmupMLX(rootAgentVoice);

@@ -355,9 +355,7 @@ function validateWhisperArchive(archivePath) {
 
   const entries = (result.stdout || '').split('\n');
   const hasPython = entries.some(entry => entry.startsWith('whisper/bin/python'));
-  const hasMlx = entries.some(entry =>
-    entry.includes('/site-packages/mlx_whisper')
-  );
+  const hasMlx = entries.some(entry => entry.includes('/site-packages/mlx_whisper'));
 
   if (!hasPython) {
     throw new Error(`Whisper archive missing python binary: ${archivePath}`);
@@ -380,6 +378,15 @@ function copyRecursiveWithSymlinks(src, dest) {
 
   const entries = fs.readdirSync(src, { withFileTypes: true });
   for (const entry of entries) {
+    // Drop Python bytecode caches from packaged standalone runtime.
+    // They are not required for execution and dramatically increase signing work.
+    if (entry.name === '__pycache__') {
+      continue;
+    }
+    if (!entry.isDirectory() && (entry.name.endsWith('.pyc') || entry.name.endsWith('.pyo'))) {
+      continue;
+    }
+
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
 

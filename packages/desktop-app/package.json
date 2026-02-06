@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "2.0.29",
+  "version": "2.0.33",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -56,10 +56,10 @@
     "rebuild": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
     "rebuild:dev": "pnpm run install:sharp && electron-rebuild -f -t direct -w better-sqlite3,node-pty,sharp && node scripts/fix-node-pty-debug.js",
     "postinstall": "node scripts/run-electron-builder-install-app-deps.js && node scripts/setup-vision-assets.js && node scripts/fix-node-pty-debug.js && pnpm run patch:gradient-string",
-    "package": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && electron-builder --config electron-builder.config.cjs\"",
-    "package:all": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && electron-builder --config electron-builder.config.cjs --mac --win --linux\"",
+    "package": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs\"",
+    "package:all": "node scripts/load-env.js \"NODE_ENV=production pnpm run build && node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac --win --linux\"",
     "package:fast": "pnpm run quick-bundle",
-    "package:dev": "pnpm run clean:dist && pnpm run build:ui && APPLE_SKIP_NOTARIZE=1 electron-builder --config electron-builder.config.cjs --mac dmg",
+    "package:dev": "pnpm run clean:dist && pnpm run build:ui && APPLE_SKIP_NOTARIZE=1 node scripts/run-electron-builder-with-retry.js --config electron-builder.config.cjs --mac dmg",
     "test:packaged": "open \"../../release/mac-arm64/Aglit AI.app\"",
     "test:packaging:clean": "pkill -9 -f 'Aglit AI' 2>/dev/null || true; rm -rf ../../release/mac-arm64 \"$HOME/Library/Application Support/@aglit-ai/desktop-app/Cache\" \"$HOME/Library/Application Support/@aglit-ai/desktop-app/Code Cache\" 2>/dev/null || true",
     "test:packaging": "pnpm run test:packaging:clean && NODE_ENV=production pnpm run build && pnpm run validate:di && pnpm run validate:dist && AGLIT_RUN_AFTER_PACK_INSTALL=1 electron-builder --config electron-builder.config.cjs --mac --dir && pnpm run test:packaged",
@@ -261,7 +261,11 @@
       "dist-electron/desktop-app/standalone/**",
       "dist-electron/desktop-app/electron/bin/**",
       "dist-electron/desktop-app/scripts/**",
-      "node_modules/**"
+      "node_modules/@anthropic-ai/claude-code/vendor/**",
+      "node_modules/@openai/codex/vendor/**",
+      "node_modules/@qwen-code/qwen-code/vendor/**",
+      "node_modules/@google/gemini-cli/vendor/**",
+      "node_modules/cloudflared/**"
     ],
     "extraResources": [
       {
@@ -282,7 +286,8 @@
         "from": "resources/vision",
         "to": "vision",
         "filter": [
-          "**/*"
+          "**/*",
+          "!models/**"
         ]
       },
       {
@@ -297,12 +302,11 @@
         "from": "resources/python-venvs",
         "to": "python-venvs",
         "filter": [
-          "**/*.tar.gz",
           "**/manifest.json"
         ]
       },
       {
-        "from": "resources/python-standalone",
+        "from": "resources/python-standalone-packaged",
         "to": "python-standalone",
         "filter": [
           "**/*"

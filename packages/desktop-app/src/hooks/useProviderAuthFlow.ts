@@ -37,7 +37,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     terminalSessionId: null,
   });
   const isWindows = typeof navigator !== 'undefined' && /Windows/i.test(navigator.userAgent);
-  const lineBreak = isWindows ? '\r\n' : '\n';
+  const lineBreak = isWindows ? '\r\n' : '\r';
   const claudeLineBreak = '\r';
   const timeoutsRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const authSequenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -280,9 +280,13 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     async (provider: Provider, mode: ProviderAuthMode) => {
       clearTimeouts();
       console.info('[ProviderAuth] Launch requested', { provider, mode });
+      if (window.electronAPI?.focusApp) {
+        void window.electronAPI.focusApp().catch(() => {});
+      }
       authSequenceSentRef.current = false;
       authCallbackFiredRef.current = false;
-      reloginAwaitingLogoutRef.current = mode === 'relogin';
+      // Only Codex has an explicit logout+login sequence; other providers re-auth in-place.
+      reloginAwaitingLogoutRef.current = mode === 'relogin' && provider === 'codex';
       authStartedAtRef.current = Date.now();
       sawOauthPromptRef.current = false;
       authDialogConfirmedRef.current = false;
@@ -355,6 +359,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           status: 'waiting',
           terminalSessionId: data.windowId ?? data.sessionId ?? '',
         }));
+        if (window.electronAPI?.focusApp) {
+          void window.electronAPI.focusApp().catch(() => {});
+        }
         providerAuthDebugLog('[ProviderAuth] Login terminal launched', {
           provider,
           mode,
@@ -575,11 +582,14 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           cliStatus: status.cliStatus,
         });
         if (authState.mode === 'relogin') {
+          const reloginElapsed = reloginStart ? Date.now() - reloginStart : 0;
+          const providerNeedsPromptConfirmation =
+            provider === 'gemini' || provider === 'qwen' || provider === 'claude';
+
           if (!authenticated) {
             reloginAwaitingLogoutRef.current = false;
             return;
           }
-          const reloginElapsed = reloginStart ? Date.now() - reloginStart : 0;
           const allowOauthFallback =
             reloginAwaitingLogoutRef.current && sawOauthPromptRef.current && reloginElapsed > 12000;
           if (allowOauthFallback) {
@@ -590,6 +600,20 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
             });
           } else if (reloginAwaitingLogoutRef.current) {
             return;
+          }
+
+          // For providers that re-authenticate in-place (no explicit logout),
+          // wait for an auth prompt signal or a bounded timeout to avoid infinite "waiting".
+          if (providerNeedsPromptConfirmation && !sawOauthPromptRef.current) {
+            const reloginTimeoutMs = 20000;
+            if (reloginElapsed < reloginTimeoutMs) {
+              return;
+            }
+            providerAuthDebugLog('[ProviderAuth] Relogin prompt timeout fallback enabled', {
+              provider,
+              reloginElapsed,
+              reloginTimeoutMs,
+            });
           }
         }
         if (!authenticated || cancelled) {

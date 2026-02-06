@@ -12,7 +12,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
+const https = require('https');
+const http = require('http');
+const crypto = require('crypto');
+const { fileURLToPath } = require('url');
 const { spawn, spawnSync } = require('child_process');
+
+const MAX_REDIRECTS = 5;
 
 /**
  * Get the app installation path (where bundled resources live)
@@ -56,6 +63,14 @@ function getUserDataPath() {
  * In development, this is the desktop-app package root.
  */
 function getVenvDestPath() {
+  const override = process.env.AGLIT_VENV_DEST_PATH;
+  if (override && String(override).trim()) {
+    const resolved = override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+    return path.resolve(resolved);
+  }
+
   const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
   const platformSegment = process.platform;
   if (isPackaged) {
@@ -68,6 +83,270 @@ function getVenvDestPath() {
 
 function log(msg) {
   console.log(`[extract-venvs] ${msg}`);
+}
+
+function warn(msg) {
+  console.warn(`[extract-venvs] ${msg}`);
+}
+
+function getAppVersion() {
+  const envVersion =
+    process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+    process.env.AGLIT_APP_VERSION ||
+    process.env.npm_package_version;
+  if (envVersion && String(envVersion).trim()) {
+    return String(envVersion).trim();
+  }
+
+  const appPath = getAppInstallationPath();
+  const candidates = [
+    path.join(appPath, 'app.asar', 'package.json'),
+    path.join(appPath, 'package.json'),
+    path.join(appPath, '..', 'package.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      const raw = fs.readFileSync(candidate, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.version) {
+        return String(parsed.version);
+      }
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+function resolveReleaseRepo() {
+  const override =
+    (process.platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
+    (process.platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
+    (process.platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX) ||
+    process.env.AGLIT_RELEASE_REPO;
+  if (override && String(override).trim()) {
+    return String(override).trim();
+  }
+  if (process.platform === 'darwin') {
+    return 'Aglit-AI/desktop-app-release-mac';
+  }
+  if (process.platform === 'win32') {
+    return 'Aglit-AI/desktop-app-release-win';
+  }
+  return 'Aglit-AI/desktop-app-release-linux';
+}
+
+function resolveRuntimeAssetBaseUrl() {
+  const override =
+    process.env.AGLIT_RUNTIME_ASSET_BASE_URL ||
+    process.env.AGLIT_VENV_ASSET_BASE_URL ||
+    process.env.AGLIT_RUNTIME_ASSETS_URL;
+  if (override && String(override).trim()) {
+    return String(override).trim().replace(/\/+$/, '');
+  }
+  const version = getAppVersion();
+  if (!version) {
+    return null;
+  }
+  const repo = resolveReleaseRepo();
+  return `https://github.com/${repo}/releases/download/v${version}`;
+}
+
+function downloadFile(url, destination, depth = 0) {
+  return new Promise(resolve => {
+    if (url.startsWith('file://')) {
+      try {
+        const filePath = fileURLToPath(url);
+        fs.copyFileSync(filePath, destination);
+        return resolve(true);
+      } catch (error) {
+        warn(`Failed to copy local file ${url}: ${error.message}`);
+        return resolve(false);
+      }
+    }
+
+    if (depth > MAX_REDIRECTS) {
+      warn(`Download exceeded redirect limit (${MAX_REDIRECTS}) for ${url}`);
+      return resolve(false);
+    }
+
+    const client = url.startsWith('https:') ? https : http;
+    const request = client.get(url, response => {
+      const status = response.statusCode || 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        const redirectUrl = new URL(response.headers.location, url).toString();
+        return resolve(downloadFile(redirectUrl, destination, depth + 1));
+      }
+
+      if (status >= 400) {
+        warn(`Download failed (${status}) for ${url}`);
+        response.resume();
+        return resolve(false);
+      }
+
+      const tempPath = `${destination}.download`;
+      const file = fs.createWriteStream(tempPath);
+      response.pipe(file);
+      file.on('finish', () => {
+        file.close(() => {
+          fs.rename(tempPath, destination, err => {
+            if (err) {
+              warn(`Failed to finalize download for ${url}: ${err.message}`);
+              return resolve(false);
+            }
+            resolve(true);
+          });
+        });
+      });
+      response.on('error', err => {
+        warn(`Download stream error for ${url}: ${err.message}`);
+        file.close(() => fs.unlink(tempPath, () => resolve(false)));
+      });
+    });
+
+    request.on('error', err => {
+      warn(`Download request error for ${url}: ${err.message}`);
+      resolve(false);
+    });
+  });
+}
+
+async function ensureArchiveAvailable(bundle, bundlePath, cacheDir, baseUrl) {
+  const archivePath = path.join(bundlePath, bundle.archive);
+  const forceDownload = process.env.AGLIT_FORCE_VENV_DOWNLOAD === '1';
+  if (!forceDownload && fs.existsSync(archivePath)) {
+    const localValid = await verifyArchiveChecksum(archivePath, bundle, {
+      sidecarPath: null,
+      label: `bundled archive ${bundle.archive}`,
+    });
+    if (localValid) {
+      return archivePath;
+    }
+    warn(
+      `Bundled archive checksum mismatch for ${bundle.archive}; falling back to runtime download.`
+    );
+  }
+
+  const assetName = bundle.asset || bundle.archive;
+  if (!baseUrl) {
+    warn(`No runtime asset base URL configured; cannot download ${assetName}`);
+    return null;
+  }
+
+  fs.mkdirSync(cacheDir, { recursive: true });
+  const cachedPath = path.join(cacheDir, assetName);
+  const sidecarPath = `${cachedPath}.sha256`;
+  if (fs.existsSync(cachedPath)) {
+    const cachedValid = await verifyArchiveChecksum(cachedPath, bundle, {
+      sidecarPath,
+      label: `cached archive ${assetName}`,
+    });
+    if (!cachedValid) {
+      try {
+        fs.rmSync(cachedPath, { force: true });
+      } catch {}
+      try {
+        fs.rmSync(sidecarPath, { force: true });
+      } catch {}
+    }
+  }
+
+  if (!fs.existsSync(cachedPath)) {
+    const downloadUrl = `${baseUrl}/${assetName}`;
+    log(`📥 Downloading ${assetName} from ${downloadUrl}`);
+    const downloaded = await downloadFile(downloadUrl, cachedPath);
+    if (!downloaded) {
+      return null;
+    }
+
+    const downloadedValid = await verifyArchiveChecksum(cachedPath, bundle, {
+      sidecarPath,
+      label: `downloaded archive ${assetName}`,
+    });
+    if (!downloadedValid) {
+      try {
+        fs.rmSync(cachedPath, { force: true });
+      } catch {}
+      try {
+        fs.rmSync(sidecarPath, { force: true });
+      } catch {}
+      return null;
+    }
+  }
+  return cachedPath;
+}
+
+function computeFileSha256(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', reject);
+    stream.on('data', chunk => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+  });
+}
+
+async function getFileSha256(filePath, sidecarPath = null) {
+  if (sidecarPath && fs.existsSync(sidecarPath)) {
+    try {
+      const sidecarStat = fs.statSync(sidecarPath);
+      const fileStat = fs.statSync(filePath);
+      if (sidecarStat.mtimeMs >= fileStat.mtimeMs) {
+        const cached = fs.readFileSync(sidecarPath, 'utf8').trim().toLowerCase();
+        if (/^[a-f0-9]{64}$/.test(cached)) {
+          return cached;
+        }
+      }
+    } catch {
+      // Recompute on any sidecar issues.
+    }
+  }
+
+  const digest = await computeFileSha256(filePath);
+  if (sidecarPath) {
+    try {
+      fs.writeFileSync(sidecarPath, `${digest}\n`, 'utf8');
+    } catch {
+      // Ignore cache write failures (e.g. read-only locations).
+    }
+  }
+  return digest;
+}
+
+async function verifyArchiveChecksum(
+  archivePath,
+  bundle,
+  { sidecarPath = null, label = 'archive' } = {}
+) {
+  const expected = String(bundle.sha256 || '')
+    .trim()
+    .toLowerCase();
+  if (!expected) {
+    return true;
+  }
+  if (!/^[a-f0-9]{64}$/.test(expected)) {
+    warn(`Invalid checksum format for ${bundle.name} (${expected}); skipping integrity check.`);
+    return true;
+  }
+
+  try {
+    const actual = await getFileSha256(archivePath, sidecarPath);
+    if (actual === expected) {
+      log(`✅ Checksum verified for ${label}`);
+      return true;
+    }
+    warn(
+      `Checksum mismatch for ${label}: expected ${expected.slice(0, 12)}..., got ${actual.slice(0, 12)}...`
+    );
+    return false;
+  } catch (error) {
+    warn(`Failed checksum verification for ${label}: ${error.message}`);
+    return false;
+  }
 }
 
 /**
@@ -158,14 +437,16 @@ function isUsingBundledPython(pythonPath, destDir) {
  * Extract a venv archive asynchronously to avoid blocking the event loop.
  * This allows other startup tasks to run in parallel.
  */
-async function extractVenvAsync(archivePath, destDir, venvName) {
+async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
   const venvPath = path.join(destDir, venvName);
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   const pythonBinary = process.platform === 'win32' ? 'python.exe' : 'python3';
   const pythonPath = path.join(venvPath, binDir, pythonBinary);
+  const force = Boolean(options.force);
+  const forceFixSymlinks = process.env.AGLIT_FORCE_FIX_SYMLINKS === '1';
 
   // Skip if already extracted and valid with bundled Python
-  if (fs.existsSync(pythonPath)) {
+  if (!force && fs.existsSync(pythonPath)) {
     const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
 
     // Check if symlink points to bundled Python
@@ -199,6 +480,10 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
     }
   }
 
+  if (force && fs.existsSync(venvPath)) {
+    fs.rmSync(venvPath, { recursive: true, force: true });
+  }
+
   log(`📦 Extracting ${venvName}...`);
   const startTime = Date.now();
 
@@ -221,22 +506,21 @@ async function extractVenvAsync(archivePath, destDir, venvName) {
       }
 
       // Verify extraction
+      const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+      if (!fs.existsSync(pythonPath)) {
+        if (isPackaged || forceFixSymlinks) {
+          if (fixPythonSymlinks(venvPath)) {
+            log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
+          } else {
+            log(`⚠️  ${venvName} symlink fix failed - STT/TTS may not work`);
+          }
+        }
+      }
+
       if (!fs.existsSync(pythonPath)) {
         log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
         resolve({ extracted: false, skipped: false, failed: true });
         return;
-      }
-
-      // Fix Python symlinks to point to bundled Python in app bundle
-      // This is necessary because venvs are extracted to user data but
-      // python-standalone remains in the app bundle
-      const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
-      if (isPackaged) {
-        if (fixPythonSymlinks(venvPath)) {
-          log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
-        } else {
-          log(`⚠️  ${venvName} symlink fix failed - STT/TTS may not work`);
-        }
       }
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -261,6 +545,8 @@ async function main() {
     : path.join(appPath, 'resources', 'python-venvs');
   const bundlePath = path.join(bundleBasePath, process.platform);
   const manifestPath = path.join(bundlePath, 'manifest.json');
+  const baseUrl = resolveRuntimeAssetBaseUrl();
+  const assetVersion = getAppVersion() || 'unknown';
 
   // Check if bundles exist
   if (!fs.existsSync(manifestPath)) {
@@ -270,8 +556,9 @@ async function main() {
 
   // Read manifest
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
   if (manifest.platform && manifest.platform !== process.platform) {
-    const bundleCount = Array.isArray(manifest.bundles) ? manifest.bundles.length : 0;
+    const bundleCount = bundles.length;
     log(
       `⚠️  Bundled venvs are for ${manifest.platform}, but current platform is ${process.platform}. ` +
         'Skipping extraction.'
@@ -279,26 +566,64 @@ async function main() {
     return { extracted: 0, skipped: 0, failed: bundleCount };
   }
 
-  log(`Found ${manifest.bundles.length} bundled venv(s) for ${manifest.platform}`);
+  log(`Found ${bundles.length} bundled venv(s) for ${manifest.platform}`);
 
   // Ensure destination exists
   const destPath = getVenvDestPath();
   fs.mkdirSync(destPath, { recursive: true });
+  const cacheDir = path.join(
+    getUserDataPath(),
+    'python-venvs-cache',
+    process.platform,
+    assetVersion
+  );
+
+  const manifestFingerprint = JSON.stringify({
+    version: manifest.version,
+    platform: manifest.platform,
+    bundles: bundles.map(bundle => ({
+      name: bundle.name,
+      archive: bundle.archive,
+      asset: bundle.asset || bundle.archive,
+      size: bundle.size,
+      sha256: bundle.sha256 || null,
+    })),
+  });
+  const statePath = path.join(destPath, '.bundle-manifest.json');
+  let forceReextract = process.env.AGLIT_FORCE_VENV_REEXTRACT === '1';
+  if (fs.existsSync(statePath)) {
+    try {
+      const previous = fs.readFileSync(statePath, 'utf8');
+      if (previous !== manifestFingerprint) {
+        forceReextract = true;
+      }
+    } catch {
+      forceReextract = true;
+    }
+  } else {
+    forceReextract = true;
+  }
+  if (forceReextract) {
+    log('🔄 Bundle manifest changed; forcing venv re-extraction.');
+  } else {
+    log('✅ Bundle manifest unchanged; validating and reusing existing extracted venvs.');
+  }
 
   // Extract each bundle - run ALL extractions in parallel to not block event loop
   // This allows initializeServices to run concurrently
   const extractionPromises = [];
 
-  for (const bundle of manifest.bundles) {
-    const archivePath = path.join(bundlePath, bundle.archive);
-    if (!fs.existsSync(archivePath)) {
-      log(`⚠️  Archive not found: ${bundle.archive}`);
-      extractionPromises.push(Promise.resolve({ extracted: false, skipped: false, failed: true }));
-      continue;
-    }
-
-    // Start extraction asynchronously (don't await here - run in parallel)
-    extractionPromises.push(extractVenvAsync(archivePath, destPath, bundle.name));
+  for (const bundle of bundles) {
+    extractionPromises.push(
+      (async () => {
+        const archivePath = await ensureArchiveAvailable(bundle, bundlePath, cacheDir, baseUrl);
+        if (!archivePath) {
+          log(`⚠️  Archive not available: ${bundle.archive}`);
+          return { extracted: false, skipped: false, failed: true };
+        }
+        return extractVenvAsync(archivePath, destPath, bundle.name, { force: forceReextract });
+      })()
+    );
   }
 
   // Wait for all extractions to complete
@@ -315,8 +640,14 @@ async function main() {
     else if (result.failed) failed++;
   }
 
-  if (extracted > 0 || failed > 0) {
-    log(`\nSummary: ${extracted} extracted, ${skipped} already present, ${failed} failed`);
+  log(`\nSummary: ${extracted} extracted, ${skipped} already present, ${failed} failed`);
+
+  if (failed === 0) {
+    try {
+      fs.writeFileSync(statePath, manifestFingerprint);
+    } catch (error) {
+      warn(`Failed to write venv manifest state: ${error.message}`);
+    }
   }
   return { extracted, skipped, failed };
 }

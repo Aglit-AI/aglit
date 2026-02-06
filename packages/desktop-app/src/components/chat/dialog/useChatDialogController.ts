@@ -96,10 +96,22 @@ const AUTH_ERROR_TOKENS = [
   'invalid token',
   'token expired',
   'expired token',
+  'verify your account',
+  'account verification',
+  'verification required',
+  'verify your identity',
+  'permission denied',
+  'permission_denied',
+  'forbidden',
+  'validation_required',
   'http 401',
   'status 401',
   'error 401',
   '401',
+  'http 403',
+  'status 403',
+  'error 403',
+  '403',
 ];
 const TERMINAL_CAPACITY_TOKENS = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
 const QUOTA_ERROR_PHRASE = "you've used up your limits";
@@ -139,10 +151,10 @@ const hasAuthStatus = (value: unknown): boolean => {
     return false;
   }
   if (typeof value === 'number') {
-    return value === 401;
+    return value === 401 || value === 403;
   }
   if (typeof value === 'string') {
-    return /\b401\b/.test(value);
+    return /\b(401|403)\b/.test(value);
   }
   if (typeof value === 'object') {
     const record = value as Record<string, unknown>;
@@ -347,6 +359,9 @@ const debugLogToMain = (
   data?: unknown,
   level: 'info' | 'warn' | 'error' = 'info'
 ): void => {
+  if (!ENABLE_SESSION_DEBUG_LOGS) {
+    return;
+  }
   try {
     void fetch('/debug/log', {
       method: 'POST',
@@ -381,6 +396,7 @@ type ProviderQuotaDialogState = {
   providerLabel: string;
   message: string;
   sessionId: string;
+  kind: 'quota' | 'account';
 };
 
 type ProviderAuthRequiredPayload = {
@@ -2924,7 +2940,8 @@ export function useChatDialogController({
       typeof metadata?.providerEventType === 'string' ? metadata.providerEventType : null;
     const messageText = latestAssistant.content as string;
     const isQuotaEvent = providerEventType === 'provider_quota_exceeded';
-    if (!isQuotaEvent) {
+    const isAuthEvent = providerEventType === 'provider_error' && isAuthErrorMessage(messageText);
+    if (!isQuotaEvent && !isAuthEvent) {
       return;
     }
     const timestampValue = ensureDate(latestAssistant.timestamp ?? Date.now()).getTime();
@@ -2953,6 +2970,7 @@ export function useChatDialogController({
       providerLabel,
       message: messageText,
       sessionId: session.id,
+      kind: isAuthEvent ? 'account' : 'quota',
     });
     setProviderQuotaDialogOpen(true);
   }, [currentSession, resolvedAgent?.providerSettings?.chatProvider]);
@@ -4896,8 +4914,13 @@ export function useChatDialogController({
         ].join('|');
         const lastErrorSignature = lastProviderErrorSignatureRef.current[trackedSessionId];
         if (lastErrorSignature === errorSignature) {
-          if (isQuotaExceeded && providerQuotaDialog?.sessionId === trackedSessionId) {
-            setProviderQuotaDialogOpen(true);
+          if (providerQuotaDialog?.sessionId === trackedSessionId) {
+            if (isQuotaExceeded && providerQuotaDialog.kind === 'quota') {
+              setProviderQuotaDialogOpen(true);
+            }
+            if (isAuthRequired && providerQuotaDialog.kind === 'account') {
+              setProviderQuotaDialogOpen(true);
+            }
           }
           setLoading(false);
           sessionEndedRef.current = true;
@@ -4916,14 +4939,12 @@ export function useChatDialogController({
         const quotaMessage = `You've used up your limits for ${providerLabel}${
           modelLabel ? ` for model ${modelLabel}` : ''
         }. Upgrade your plan or swap accounts to continue.`;
-        const authMessage = `Authentication required for ${providerLabel}. Please reauthenticate to continue.`;
+        const authMessage = `Account verification required for ${providerLabel}. Verify or swap accounts to continue.`;
         const shouldOverrideMessage = Boolean(
           isQuotaExceeded && rawMessage && rawMessage !== quotaMessage
         );
         const fallbackMessage = isAuthRequired
-          ? rawMessage && isAuthErrorMessage(rawMessage)
-            ? rawMessage
-            : authMessage
+          ? authMessage
           : rawMessage && !isQuotaExceeded
             ? rawMessage
             : isQuotaExceeded
@@ -5073,12 +5094,14 @@ export function useChatDialogController({
           });
         useVoiceSessionStore.getState().setVoiceError(trackedSessionId, fallbackMessage);
 
-        if (isQuotaExceeded) {
+        const dialogKind = isAuthRequired ? 'account' : isQuotaExceeded ? 'quota' : null;
+        if (dialogKind) {
           setProviderQuotaDialog({
             provider: normalizedProvider,
             providerLabel,
             message: fallbackMessage,
             sessionId: trackedSessionId,
+            kind: dialogKind,
           });
           setProviderQuotaDialogOpen(true);
         }
