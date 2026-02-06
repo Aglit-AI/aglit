@@ -106,6 +106,20 @@ function shouldSyncShared() {
   return !SKIP_SHARED_SYNC;
 }
 
+function envObjectsEqual(a, b) {
+  const aKeys = Object.keys(a).sort();
+  const bKeys = Object.keys(b).sort();
+
+  if (aKeys.length !== bKeys.length) return false;
+  for (let i = 0; i < aKeys.length; i += 1) {
+    const key = aKeys[i];
+    if (key !== bKeys[i]) return false;
+    if (a[key] !== b[key]) return false;
+  }
+
+  return true;
+}
+
 function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) {
   const secrets = parseEnvFile(envFile);
   if (Object.keys(secrets).length === 0) {
@@ -151,6 +165,12 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
     );
 
     const secrets = JSON.parse(secretData);
+    const currentSecrets = parseEnvFile(envFile);
+    if (envObjectsEqual(currentSecrets, secrets)) {
+      console.log(`✅ ${path.basename(envFile)} is already up to date; skipping rewrite`);
+      return;
+    }
+
     const header = `# ==============================================================================
 # ${label} Environment Variables
 # ------------------------------------------------------------------------------
