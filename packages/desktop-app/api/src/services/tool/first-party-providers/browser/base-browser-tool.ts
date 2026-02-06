@@ -134,6 +134,13 @@ export abstract class BaseBrowserTool extends BaseTool {
       if (session) {
         return session;
       }
+      const sessionWithoutWindowConstraint = this.browserService.getSessionForAgent(
+        agentId,
+        preferredSessionId
+      );
+      if (sessionWithoutWindowConstraint) {
+        return sessionWithoutWindowConstraint;
+      }
       console.warn(
         `⚠️ [BaseBrowserTool] Preferred session "${preferredSessionId}" not found for agent ${agentId} (${windowId}); falling back to latest active session.`
       );

@@ -290,6 +290,21 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Determine stream type for tool mapping
   const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
+  const browserInteractionWindowId = useMemo(() => {
+    if (streamType !== 'browser') {
+      return windowId;
+    }
+    if (isExtensionBrowserStream && typeof streamId === 'string' && streamId.trim().length > 0) {
+      return streamId;
+    }
+    if (typeof windowId === 'string' && windowId.trim().length > 0) {
+      return windowId;
+    }
+    if (browserTabId != null) {
+      return String(browserTabId);
+    }
+    return windowId;
+  }, [browserTabId, isExtensionBrowserStream, streamId, streamType, windowId]);
 
   const desktopDisplayId = useMemo(() => {
     if (streamType !== 'desktop' || !windowId) {
@@ -304,7 +319,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // even if the session has stopped. The backend will return an error if the resource is gone.
   const hasInteractionContext = useMemo(() => {
     if (!sessionId || !agentId) return false;
-    const hasWindowId = typeof windowId === 'string' && windowId.trim().length > 0;
+    const hasWindowId =
+      typeof browserInteractionWindowId === 'string' &&
+      browserInteractionWindowId.trim().length > 0;
     switch (streamType) {
       case 'desktop':
         return true; // displayId is optional
@@ -316,7 +333,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       default:
         return false;
     }
-  }, [sessionId, agentId, streamType, windowId, appId, browserTabId]);
+  }, [sessionId, agentId, streamType, browserInteractionWindowId, appId, browserTabId]);
 
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
@@ -332,7 +349,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     sessionId: sessionId ?? '',
     agentId: agentId ?? '',
     streamType,
-    windowId,
+    windowId: browserInteractionWindowId,
     appId: streamType === 'app' ? appId : undefined,
     displayId: desktopDisplayId,
     tabId: browserTabId ?? undefined,
@@ -1202,7 +1219,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           {
             action: 'switch_tab',
             tabId: browserTabId,
-            windowId: windowId ?? streamId,
+            ...(browserInteractionWindowId ? { windowId: browserInteractionWindowId } : {}),
           },
           'UI: Focus browser tab from live stream',
           {
@@ -1251,12 +1268,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     appId,
     appName,
     windowName,
-    windowId,
     streamId,
     agentId,
     sessionId,
     isExtensionBrowserStream,
     browserTabId,
+    browserInteractionWindowId,
+    windowId,
   ]);
 
   // Determine if focus button should be shown

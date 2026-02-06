@@ -22,6 +22,7 @@ import { SwitchTabTool } from './switch-tab';
 import { BrowserTypeTextTool } from './type-text';
 import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
+import { QueryDomTool } from './query-dom';
 
 type BrowserSessionOperation =
   | 'list'
@@ -29,6 +30,7 @@ type BrowserSessionOperation =
   | 'navigate_with_debugger'
   | 'navigate_with_network_logs'
   | 'execute_javascript'
+  | 'query_dom'
   | 'add_script'
   | 'update_script'
   | 'list_tabs'
@@ -55,6 +57,7 @@ export class BrowserSessionTool extends BaseTool {
   private readonly navigateWithDebuggerTool: NavigateWithDebuggerTool;
   private readonly navigateWithNetworkLogsTool: NavigateWithNetworkLogsTool;
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
+  private readonly queryDomTool: QueryDomTool;
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
@@ -77,6 +80,7 @@ export class BrowserSessionTool extends BaseTool {
     this.navigateWithDebuggerTool = container.resolve(NavigateWithDebuggerTool);
     this.navigateWithNetworkLogsTool = container.resolve(NavigateWithNetworkLogsTool);
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
+    this.queryDomTool = container.resolve(QueryDomTool);
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
@@ -136,6 +140,8 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.navigateWithNetworkLogsTool, args, context);
       case 'execute_javascript':
         return await this.runTool(this.executeJavaScriptTool, args, context);
+      case 'query_dom':
+        return await this.runTool(this.queryDomTool, args, context);
       case 'add_script':
         return await this.runTool(this.addScriptTool, args, context);
       case 'update_script':

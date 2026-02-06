@@ -18,9 +18,11 @@ import { SwitchTabTool } from './switch-tab';
 import { BrowserTypeTextTool } from './type-text';
 import { BrowserViewTool } from './view';
 import { ViewBrowserLogsTool } from './view-logs';
+import { QueryDomTool } from './query-dom';
 
 type BrowserActionOperation =
   | 'execute_javascript'
+  | 'query_dom'
   | 'add_script'
   | 'update_script'
   | 'list_tabs'
@@ -43,6 +45,7 @@ function assertNever(x: never): never {
 @singleton()
 export class BrowserActionTool extends BaseTool {
   private readonly executeJavaScriptTool: ExecuteJavaScriptTool;
+  private readonly queryDomTool: QueryDomTool;
   private readonly addScriptTool: AddScriptTool;
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
@@ -61,6 +64,7 @@ export class BrowserActionTool extends BaseTool {
   constructor() {
     super();
     this.executeJavaScriptTool = container.resolve(ExecuteJavaScriptTool);
+    this.queryDomTool = container.resolve(QueryDomTool);
     this.addScriptTool = container.resolve(AddScriptTool);
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
@@ -112,6 +116,8 @@ export class BrowserActionTool extends BaseTool {
     switch (action) {
       case 'execute_javascript':
         return await this.runTool(this.executeJavaScriptTool, args, context);
+      case 'query_dom':
+        return await this.runTool(this.queryDomTool, args, context);
       case 'add_script':
         return await this.runTool(this.addScriptTool, args, context);
       case 'update_script':

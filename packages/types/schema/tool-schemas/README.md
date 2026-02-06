@@ -57,7 +57,7 @@ p1_file:
 | `p1_system` | p1_system_speak, p1_system_wait | speak, wait, respond_to_user |
 | `p1_tool` | p1_system_execute_tool, p1_system_list_tools, etc. | execute, list, list_names, approval |
 | `p1_agent` | p1_system_create_agent, p1_system_list_agents, etc. | create, list, get, update, delete, preview |
-| `p1_browser` | browser tools | navigate, execute_javascript, list_tabs, open_tab, etc. |
+| `p1_browser` | browser tools | navigate, execute_javascript, query_dom, list_tabs, open_tab, etc. |
 
 ### Removed Tools
 

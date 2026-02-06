@@ -192,6 +192,7 @@ export interface BrowserSecurityOptions {
   initialCookies?: BrowserCookieDefinition[];
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge'; // Browser type for desktop automation (OSA)
   tabId?: number; // Optional tab ID for extension sessions
+  openInNewTab?: boolean; // For extension navigation: open a new tab instead of reusing active
 }
 
 export interface ElectronLogEntry {

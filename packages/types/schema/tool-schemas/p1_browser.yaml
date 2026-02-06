@@ -15,6 +15,7 @@ p1_browser:
     - list_tabs
     - view
     - view_logs
+    - query_dom
     - check_download_progress
   inputSchema:
     type: object
@@ -27,6 +28,7 @@ p1_browser:
             list,
             view,
             execute_javascript,
+            query_dom,
             add_script,
             update_script,
             list_tabs,
@@ -93,6 +95,32 @@ p1_browser:
       download_file_name:
         type: string
         description: "Preferred filename for auto-saved data: URL downloads."
+      # Read-only DOM query params
+      selector:
+        type: string
+        description: "CSS selector used by query_dom (and select_file for file inputs)."
+      limit:
+        type: integer
+        minimum: 1
+        maximum: 200
+        description: "Maximum number of matching elements to return for query_dom."
+      attributes:
+        type: array
+        items:
+          type: string
+        description: "Element attributes to include for query_dom (allowlisted)."
+      includeText:
+        type: boolean
+        description: "Include normalized textContent in query_dom results. Defaults to true."
+      includeHtml:
+        type: boolean
+        description: "Include innerHTML in query_dom results."
+      includeOuterHtml:
+        type: boolean
+        description: "Include outerHTML in query_dom results."
+      visibleOnly:
+        type: boolean
+        description: "Return only visible elements for query_dom."
       # User script params
       scriptId:
         type: string
@@ -188,9 +216,6 @@ p1_browser:
       filePath:
         type: string
         description: "Absolute file path to upload."
-      selector:
-        type: string
-        description: "CSS selector for file input."
       # Download params
       file_name:
         type: string
@@ -277,6 +302,36 @@ p1_browser:
         items:
           type: string
         description: "Console output."
+      queryDom:
+        type: object
+        description: "Structured result payload for query_dom."
+      matches:
+        type: array
+        items:
+          type: object
+          properties:
+            index:
+              type: integer
+              description: "Zero-based result index."
+            tagName:
+              type: string
+              description: "Lowercase tag name."
+            text:
+              type: string
+              description: "Normalized text content."
+            html:
+              type: string
+              description: "Inner HTML content (possibly truncated)."
+            outerHtml:
+              type: string
+              description: "Outer HTML content (possibly truncated)."
+            attributes:
+              type: object
+              additionalProperties:
+                type: string
+              description: "Attribute map."
+          additionalProperties: false
+        description: "query_dom element matches."
       error:
         type: string
         description: "Error message."
@@ -345,6 +400,15 @@ p1_browser:
       totalCount:
         type: integer
         description: "Total log count."
+      totalMatched:
+        type: integer
+        description: "Total number of nodes matched by query_dom before limit."
+      returnedCount:
+        type: integer
+        description: "Number of nodes returned by query_dom."
+      truncated:
+        type: boolean
+        description: "Whether query_dom results were truncated by limit."
       # File selection output
       fileName:
         type: string

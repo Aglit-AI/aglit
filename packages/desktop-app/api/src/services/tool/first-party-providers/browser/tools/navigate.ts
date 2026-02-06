@@ -110,6 +110,10 @@ export class NavigateTool extends BaseBrowserTool {
       browserType: args.browserType, // Pass through for desktop automation
       forcePlaywright: Boolean(args.forcePlaywright),
       tabId,
+      openInNewTab:
+        args.__aglitOpenInNewTab === true &&
+        args.__aglitBrowserTargetProvided === false &&
+        tabId === undefined,
     };
 
     try {

@@ -891,29 +891,67 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const isFileUrl = url.startsWith('file://');
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
+    const shouldOpenInNewTab =
+      options.openInNewTab === true && (options.tabId === undefined || options.tabId === null);
 
-    const navigation = await this.chromeExtensionService.navigateTab(
-      url,
-      this.withExtensionAvailability({
-        tabId: options.tabId,
-        timeoutMs,
-      })
-    );
-    if (!navigation.success) {
-      console.warn(
-        '⚠️ [BrowserAutomationService] Chrome extension navigation failed:',
-        navigation.error || 'unknown error'
-      );
-      return {
-        success: false,
-        sessionId,
-        error: navigation.error || 'Chrome extension navigation failed',
+    if (shouldOpenInNewTab) {
+      const opened = await this.chromeExtensionService.openTab(
         url,
-        title: '',
-      };
+        this.withExtensionAvailability()
+      );
+      if (!opened.success) {
+        console.warn(
+          '⚠️ [BrowserAutomationService] Chrome extension openTab failed:',
+          opened.error || 'unknown error'
+        );
+        return {
+          success: false,
+          sessionId,
+          error: opened.error || 'Chrome extension failed to open tab',
+          url,
+          title: '',
+        };
+      }
+      tabId = opened.tabId;
+      payload = { url, title: '' };
+      if (typeof tabId === 'number') {
+        try {
+          const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+          const openedTab = tabs.find(tab => tab.id === tabId);
+          if (openedTab) {
+            payload = {
+              url: openedTab.url || url,
+              title: openedTab.title || '',
+            };
+          }
+        } catch {
+          // Best-effort metadata enrichment only.
+        }
+      }
+    } else {
+      const navigation = await this.chromeExtensionService.navigateTab(
+        url,
+        this.withExtensionAvailability({
+          tabId: options.tabId,
+          timeoutMs,
+        })
+      );
+      if (!navigation.success) {
+        console.warn(
+          '⚠️ [BrowserAutomationService] Chrome extension navigation failed:',
+          navigation.error || 'unknown error'
+        );
+        return {
+          success: false,
+          sessionId,
+          error: navigation.error || 'Chrome extension navigation failed',
+          url,
+          title: '',
+        };
+      }
+      payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
+      tabId = navigation.tabId ?? options.tabId;
     }
-    payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
-    tabId = navigation.tabId ?? options.tabId;
 
     if (isFileUrl && typeof payload.url === 'string' && !payload.url.startsWith('file://')) {
       return {
