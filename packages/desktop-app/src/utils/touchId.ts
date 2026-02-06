@@ -7,6 +7,23 @@ type TouchIdResult = {
 const TOUCH_ID_CHANNEL = 'app:require-touch-id';
 const WEBAUTHN_CREDENTIAL_ID_KEY = 'aglit.webauthn.platformCredentialId';
 
+const isMobileEmbedClient = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const win = window as any;
+  if (win.__AGLIT_MOBILE_CLIENT__ === true) {
+    return true;
+  }
+  if (typeof win.ReactNativeWebView?.postMessage === 'function') {
+    return true;
+  }
+  if (typeof win.__AGLIT_MOBILE_SIGN_REQUEST__ === 'function') {
+    return true;
+  }
+  return false;
+};
+
 const isMacPlatform = (): boolean => {
   if (typeof navigator === 'undefined') {
     return false;
@@ -33,6 +50,9 @@ const supportsWebAuthn = (): boolean => {
 };
 
 export const shouldRequireTouchId = (): boolean => {
+  if (isMobileEmbedClient()) {
+    return false;
+  }
   if (isMacPlatform()) {
     return true;
   }

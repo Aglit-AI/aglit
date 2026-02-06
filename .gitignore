@@ -122,6 +122,8 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+packages/desktop-app/python-venvs/
+packages/desktop-app/resources/python-venvs/
 
 # Mobile app secrets
 *.keystore

@@ -175,6 +175,20 @@ export interface ChatSearchParams {
   offset?: number;
 }
 
+const REMOTE_SESSION_SETUP_REASONS = new Set([
+  'challenge_required',
+  'signing_key_missing',
+  'signature_required',
+  'invalid_signature',
+  'invalid_session',
+  'missing_session',
+  'no_encryption_key',
+  'encryption_required',
+  'client_key_mismatch',
+  'e2e_decrypt_failed',
+  'no_signing_key',
+]);
+
 // ============================================================================
 // Context Detection
 // ============================================================================
@@ -524,6 +538,10 @@ const makeRequest = async <T>(
       parsedBody?.message ||
       (typeof parsedBody === 'string' ? parsedBody : null) ||
       `HTTP ${response.status} ${response.statusText}`;
+    const reason =
+      (typeof parsedBody?.reason === 'string' ? parsedBody.reason : null) ||
+      (typeof parsedBody?.code === 'string' ? parsedBody.code : null) ||
+      (typeof parsedBody?.error?.code === 'string' ? parsedBody.error.code : null);
 
     // Check if the error message contains an encrypted payload (key mismatch)
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
@@ -541,6 +559,20 @@ const makeRequest = async <T>(
         );
       }
       errorMessage = 'Encryption keys out of sync - please re-authenticate';
+    }
+
+    if (
+      context === 'user-remote' &&
+      response.status === 401 &&
+      reason &&
+      REMOTE_SESSION_SETUP_REASONS.has(reason) &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('remoteSessionAuthRequired', {
+          detail: { source: 'chat-api', reason },
+        })
+      );
     }
 
     const error = new Error(errorMessage);

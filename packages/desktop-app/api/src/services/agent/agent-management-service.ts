@@ -5019,6 +5019,15 @@ export class AgentManagementService {
     followUpSuggestions?: string[],
     imageUrl?: string
   ): Promise<void> {
+    // Only send push notifications when user approval is required.
+    // Session-completed pushes are disabled by default; enable explicitly if needed.
+    if ((process.env.AGLIT_PUSH_SESSION_COMPLETED || '').trim() !== '1') {
+      console.log(
+        `🔕 [AgentManagementService] Skipping session completed push (approval-only mode): ${sessionId}`
+      );
+      return;
+    }
+
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );

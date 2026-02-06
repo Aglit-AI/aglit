@@ -2405,23 +2405,122 @@ export default function App(): React.JSX.Element {
                 console.warn('[Notifications] No access token for notification action');
                 return;
               }
+              if (!remoteSessionTokenRef.current) {
+                const storedRemoteSessionToken = await SecureStore.getItemAsync(
+                  REMOTE_SESSION_TOKEN_STORAGE_KEY
+                );
+                if (storedRemoteSessionToken) {
+                  remoteSessionTokenRef.current = storedRemoteSessionToken;
+                }
+              }
+              if (!signingKeysRef.current?.privateKeyBase64) {
+                const storedSigningKeys = await SecureStore.getItemAsync(SIGNING_KEYS_STORAGE_KEY);
+                if (storedSigningKeys) {
+                  try {
+                    const parsed = JSON.parse(storedSigningKeys) as {
+                      privateKeyBase64?: string;
+                      publicKeyBase64?: string;
+                      algorithm?: string;
+                    };
+                    if (parsed.privateKeyBase64 && parsed.publicKeyBase64) {
+                      const algorithm =
+                        parsed.algorithm === 'RSA-SHA256'
+                          ? 'RSA-SHA256'
+                          : parsed.algorithm === 'Ed25519'
+                            ? 'Ed25519'
+                            : inferSigningAlgorithm(parsed.publicKeyBase64);
+                      signingKeysRef.current = {
+                        privateKeyBase64: parsed.privateKeyBase64,
+                        publicKeyBase64: parsed.publicKeyBase64,
+                        algorithm,
+                      };
+                    }
+                  } catch (parseError) {
+                    console.warn(
+                      '[Notifications] Failed to parse stored signing keys for action:',
+                      parseError
+                    );
+                  }
+                }
+              }
+              if (
+                !encryptionKeysRef.current?.privateKeyBase64 ||
+                !encryptionKeysRef.current?.serverPublicKeyBase64 ||
+                !derivedAesKeyRef.current
+              ) {
+                const storedEncryptionKeys = await SecureStore.getItemAsync(
+                  ENCRYPTION_KEYS_STORAGE_KEY
+                );
+                if (storedEncryptionKeys) {
+                  try {
+                    const parsed = JSON.parse(storedEncryptionKeys) as {
+                      privateKeyBase64?: string;
+                      publicKeyBase64?: string;
+                      serverPublicKeyBase64?: string;
+                    };
+                    if (
+                      parsed.privateKeyBase64 &&
+                      parsed.publicKeyBase64 &&
+                      parsed.serverPublicKeyBase64
+                    ) {
+                      encryptionKeysRef.current = {
+                        privateKeyBase64: parsed.privateKeyBase64,
+                        publicKeyBase64: parsed.publicKeyBase64,
+                        serverPublicKeyBase64: parsed.serverPublicKeyBase64,
+                      };
+                      derivedAesKeyRef.current = deriveAESKey(
+                        parsed.privateKeyBase64,
+                        parsed.serverPublicKeyBase64
+                      );
+                    }
+                  } catch (parseError) {
+                    console.warn(
+                      '[Notifications] Failed to parse stored encryption keys for action:',
+                      parseError
+                    );
+                  }
+                }
+              }
 
               const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
               const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
+              const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+              const withFallbackAuthHeaders = (headers: Record<string, string>) => {
+                if (!headers.Authorization) {
+                  headers.Authorization = bearerToken;
+                }
+                if (!headers['X-Aglit-Authorization']) {
+                  headers['X-Aglit-Authorization'] = bearerToken;
+                }
+                return headers;
+              };
               const approvalUrl = appendRemoteAccessDeviceId(
-                `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(resolvedAgent.agentId)}/tools/approval/${encodeURIComponent(toolExecutionId)}/${action}`,
+                `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(resolvedAgent.agentId)}/tools/execute`,
                 resolvedAgent.deviceId
               );
+              const approvalPayload = {
+                params: {
+                  name: 'p1_system',
+                  arguments: {
+                    action,
+                    toolExecutionId,
+                    ...(sessionId ? { targetSessionId: sessionId } : {}),
+                    x_aglit_ai_tool_reason: `UI: ${
+                      action === 'approve' ? 'Approve' : 'Reject'
+                    } pending tool from mobile notification`,
+                  },
+                },
+              };
+              const signedApprovalRequest = buildSignedRequest('POST', approvalPayload, {
+                encrypt: true,
+              });
 
               console.log(`[Notifications] Calling approval API: ${approvalUrl}`);
 
               const apiResponse = await fetch(approvalUrl, {
                 method: 'POST',
-                headers: {
-                  'Content-Type': 'application/json',
-                  Authorization: `Bearer ${token}`,
-                },
-                body: JSON.stringify({}),
+                headers: withFallbackAuthHeaders({ ...signedApprovalRequest.headers }),
+                body: signedApprovalRequest.body,
               });
 
               if (apiResponse.ok) {
@@ -2433,18 +2532,19 @@ export default function App(): React.JSX.Element {
                     `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/agent-mode`,
                     resolvedAgent.deviceId
                   );
+                  const agentModePayload = {
+                    agentId: resolvedAgent.baseAgentId,
+                    autoApproveTools: true,
+                  };
+                  const signedAgentModeRequest = buildSignedRequest('PATCH', agentModePayload, {
+                    encrypt: true,
+                  });
                   console.log(`[Notifications] Enabling autopilot for session: ${agentModeUrl}`);
 
                   const agentModeResponse = await fetch(agentModeUrl, {
                     method: 'PATCH',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      Authorization: `Bearer ${token}`,
-                    },
-                    body: JSON.stringify({
-                      agentId: resolvedAgent.baseAgentId,
-                      autoApproveTools: true,
-                    }),
+                    headers: withFallbackAuthHeaders({ ...signedAgentModeRequest.headers }),
+                    body: signedAgentModeRequest.body,
                   });
 
                   if (agentModeResponse.ok) {
