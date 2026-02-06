@@ -1,17 +1,16 @@
 !macro customCheckAppRunning
   # Best-effort close running app without blocking installation.
-  !insertmacro FIND_PROCESS "${APP_EXECUTABLE_FILENAME}" $R0
-  ${if} $R0 == 0
-    DetailPrint `Closing running "${PRODUCT_NAME}"...`
-    !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::ExecToLog `taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}"`
-      nsExec::ExecToLog `taskkill /f /t /im "chrome-native-host.exe"`
-    !else
-      nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
-      nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "chrome-native-host.exe" /fi "USERNAME eq %USERNAME%"`
-    !endif
-    Sleep 2000
-  ${endIf}
+  # Avoid FIND_PROCESS macro here because it relies on System.dll calls that
+  # can crash on some Windows hosts before installer UI appears.
+  DetailPrint `Closing running "${PRODUCT_NAME}" if present...`
+  !ifdef INSTALL_MODE_PER_ALL_USERS
+    nsExec::ExecToLog `taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}"`
+    nsExec::ExecToLog `taskkill /f /t /im "chrome-native-host.exe"`
+  !else
+    nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
+    nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "chrome-native-host.exe" /fi "USERNAME eq %USERNAME%"`
+  !endif
+  Sleep 2000
 !macroend
 
 !macro SeedWindowsUpdaterCache cacheDirName

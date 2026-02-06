@@ -11,6 +11,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { validateDistAssets } = require('./validate-dist-assets');
 const { validateMainFile } = require('./validate-electron-main-bundle');
+const { collectProviderRuntimeDependencyClosure } = require('./utils/provider-runtime-deps');
 
 const timerStarts = new Map();
 const ts = () => new Date().toISOString();
@@ -217,6 +218,27 @@ module.exports = async function beforePack(context) {
       packageNodeModules,
       packageName: pkg.name,
       required: pkg.required,
+    });
+  }
+
+  const rootNodeModules = path.join(projectRoot, 'node_modules');
+  const providerClosure = collectProviderRuntimeDependencyClosure({
+    nodeModulesRoot: rootNodeModules,
+  });
+  if (providerClosure.missing.length > 0) {
+    throw new Error(
+      `Provider runtime dependency closure incomplete. Missing packages in root node_modules:\n` +
+        `${providerClosure.missing.join('\n')}\n` +
+        `Run pnpm install at repo root before packaging.`
+    );
+  }
+  log(`  Resolving provider runtime closure (${providerClosure.packages.length} packages)...`);
+  for (const packageName of providerClosure.packages) {
+    ensureLocalPackageFromRoot({
+      projectRoot,
+      packageNodeModules,
+      packageName,
+      required: true,
     });
   }
   endTimer('copy required runtime packages');

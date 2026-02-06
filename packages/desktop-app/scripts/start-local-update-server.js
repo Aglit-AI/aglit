@@ -32,6 +32,7 @@ try {
 }
 
 const app = express();
+const resolvedFeedDir = path.resolve(feedDir);
 
 let currentFeedStatus = validateFeed(feedDir);
 logFeedStatus(currentFeedStatus, true);
@@ -70,6 +71,88 @@ app.use((req, res, next) => {
     return;
   }
   next();
+});
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    next();
+    return;
+  }
+
+  const rangeHeader = req.headers.range;
+  if (!rangeHeader || !rangeHeader.toLowerCase().startsWith('bytes=')) {
+    next();
+    return;
+  }
+
+  const decodedPath = decodeURIComponent(req.path || '/').replace(/^\/+/, '');
+  const filePath = path.resolve(resolvedFeedDir, decodedPath);
+  if (!filePath.startsWith(resolvedFeedDir + path.sep) && filePath !== resolvedFeedDir) {
+    res.status(403).end();
+    return;
+  }
+
+  let stat = null;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    next();
+    return;
+  }
+
+  if (!stat.isFile()) {
+    next();
+    return;
+  }
+
+  const fileSize = stat.size;
+  const ranges = parseByteRanges(rangeHeader, fileSize);
+  if (!ranges.length) {
+    res.status(416);
+    res.setHeader('Content-Range', `bytes */${fileSize}`);
+    res.end();
+    return;
+  }
+
+  if (ranges.length === 1) {
+    const [range] = ranges;
+    res.status(206);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Range', `bytes ${range.start}-${range.end}/${fileSize}`);
+    res.setHeader('Content-Length', String(range.end - range.start + 1));
+    res.setHeader('Content-Type', contentTypeForPath(filePath));
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    fs.createReadStream(filePath, { start: range.start, end: range.end }).pipe(res);
+    return;
+  }
+
+  const boundary = `aglit-range-${Date.now().toString(16)}`;
+  res.status(206);
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Content-Type', `multipart/byteranges; boundary=${boundary}`);
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+
+  streamMultiRangeResponse({
+    res,
+    filePath,
+    fileSize,
+    boundary,
+    ranges,
+    contentType: contentTypeForPath(filePath),
+  }).catch(error => {
+    console.warn('⚠️ Failed to stream multi-range response:', error);
+    if (!res.headersSent) {
+      res.status(500).end();
+      return;
+    }
+    res.end();
+  });
 });
 
 app.get('/health', (_req, res) => {
@@ -134,4 +217,75 @@ function logFeedStatus(status, initialLog) {
     }
     console.warn('   Run `pnpm run deploy:local` to seed fake updates.');
   }
+}
+
+function parseByteRanges(rangeHeader, fileSize) {
+  const raw = rangeHeader.trim().slice('bytes='.length);
+  if (!raw) return [];
+  const ranges = [];
+  for (const token of raw.split(',')) {
+    const part = token.trim();
+    if (!part) continue;
+    const [startRaw, endRaw] = part.split('-', 2);
+    let start = null;
+    let end = null;
+    if (startRaw === '') {
+      const suffixLen = Number.parseInt(endRaw || '', 10);
+      if (!Number.isFinite(suffixLen) || suffixLen <= 0) {
+        continue;
+      }
+      start = Math.max(0, fileSize - suffixLen);
+      end = fileSize - 1;
+    } else {
+      start = Number.parseInt(startRaw, 10);
+      if (!Number.isFinite(start) || start < 0 || start >= fileSize) {
+        continue;
+      }
+      if (endRaw === '') {
+        end = fileSize - 1;
+      } else {
+        end = Number.parseInt(endRaw, 10);
+        if (!Number.isFinite(end)) {
+          continue;
+        }
+        end = Math.min(end, fileSize - 1);
+      }
+      if (end < start) {
+        continue;
+      }
+    }
+    ranges.push({ start, end });
+  }
+  return ranges;
+}
+
+function contentTypeForPath(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.yml' || ext === '.yaml') return 'text/yaml; charset=utf-8';
+  if (ext === '.blockmap') return 'application/octet-stream';
+  if (ext === '.exe') return 'application/x-msdos-program';
+  return 'application/octet-stream';
+}
+
+async function streamMultiRangeResponse({
+  res,
+  filePath,
+  fileSize,
+  boundary,
+  ranges,
+  contentType,
+}) {
+  for (const range of ranges) {
+    res.write(`--${boundary}\r\n`);
+    res.write(`Content-Type: ${contentType}\r\n`);
+    res.write(`Content-Range: bytes ${range.start}-${range.end}/${fileSize}\r\n\r\n`);
+    await new Promise((resolve, reject) => {
+      const stream = fs.createReadStream(filePath, { start: range.start, end: range.end });
+      stream.on('error', reject);
+      stream.on('end', resolve);
+      stream.pipe(res, { end: false });
+    });
+    res.write('\r\n');
+  }
+  res.end(`--${boundary}--\r\n`);
 }

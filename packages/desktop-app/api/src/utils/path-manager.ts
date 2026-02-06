@@ -741,6 +741,17 @@ export class PathManager {
         fs.existsSync(path.join(root, 'node_modules'))
       );
     };
+    const runtimeRootOverride = (process.env.AGLIT_RUNTIME_ROOT || '').trim();
+    if (runtimeRootOverride) {
+      const resolvedOverride = path.resolve(runtimeRootOverride);
+      if (hasRuntimeMarker(resolvedOverride)) {
+        return resolvedOverride;
+      }
+
+      throw new Error(
+        `Configured runtime root does not contain required runtime markers: ${resolvedOverride}`
+      );
+    }
 
     if (this.shouldUseResourcesPath(process.resourcesPath)) {
       const unpackedRoot = path.join(path.resolve(process.resourcesPath!), 'app.asar.unpacked');

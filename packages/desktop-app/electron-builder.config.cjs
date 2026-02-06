@@ -1,5 +1,6 @@
 const path = require('path');
 const baseConfig = require('./package.json').build || {};
+const { collectProviderRuntimeDependencyClosure } = require('./scripts/utils/provider-runtime-deps');
 
 const config = {
   ...baseConfig,
@@ -7,6 +8,40 @@ const config = {
     ...(baseConfig.win || {}),
   },
 };
+
+const rootNodeModulesPath = path.resolve(__dirname, '..', '..', 'node_modules');
+try {
+  const providerClosure = collectProviderRuntimeDependencyClosure({
+    nodeModulesRoot: rootNodeModulesPath,
+  });
+  if (providerClosure.missing.length > 0) {
+    console.warn(
+      `[electron-builder] Provider dependency closure has missing packages: ${providerClosure.missing.join(', ')}`
+    );
+  }
+
+  const providerUnpackPatterns = providerClosure.packages.map(
+    packageName => `node_modules/${packageName}/**`
+  );
+
+  if (!Array.isArray(config.asarUnpack)) {
+    config.asarUnpack = [];
+  }
+
+  for (const pattern of providerUnpackPatterns) {
+    if (!config.asarUnpack.includes(pattern)) {
+      config.asarUnpack.push(pattern);
+    }
+  }
+
+  console.log(
+    `[electron-builder] Added ${providerUnpackPatterns.length} provider runtime packages to asarUnpack`
+  );
+} catch (error) {
+  console.warn(
+    `[electron-builder] Failed to calculate provider runtime dependency closure: ${error.message}`
+  );
+}
 
 const sparkleFeedUrl =
   process.env.AGLIT_SPARKLE_FEED_URL ||

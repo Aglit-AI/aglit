@@ -890,7 +890,12 @@ export class AutoUpdaterService extends EventEmitter {
     console.log(
       `🧩 [AutoUpdater] Pending update found${pending.version ? ` (v${pending.version})` : ''}; installing...`
     );
-    if (!this.runPendingWindowsInstaller(pending.installerPath, { silent: true })) {
+    if (
+      !this.runPendingWindowsInstaller(pending.installerPath, {
+        silent: true,
+        relaunchExePath: process.execPath,
+      })
+    ) {
       this.updateDownloaded = true;
       this.availableVersion = pending.version ?? this.availableVersion;
       this.installUpdate();
@@ -899,7 +904,7 @@ export class AutoUpdaterService extends EventEmitter {
 
   private runPendingWindowsInstaller(
     installerPath: string,
-    { silent }: { silent: boolean }
+    { silent, relaunchExePath }: { silent: boolean; relaunchExePath?: string | null }
   ): boolean {
     if (process.platform !== 'win32') {
       return false;
@@ -915,7 +920,7 @@ export class AutoUpdaterService extends EventEmitter {
       console.log(
         `🚀 [AutoUpdater] Launching pending installer (${silent ? 'silent' : 'interactive'}).`
       );
-      this.launchWindowsInstallerWithPreKill(installerPath, { silent });
+      this.launchWindowsInstallerWithPreKill(installerPath, { silent, relaunchExePath });
       return true;
     } catch (error) {
       this.windowsInstallerLaunchInProgress = false;
@@ -2363,7 +2368,11 @@ export class AutoUpdaterService extends EventEmitter {
         this.windowsInstallerLaunchInProgress = true;
         windowsInstallerLaunchGlobalInProgress = true;
         console.log('🪟 [AutoUpdater] Launching Windows installer via helper...');
-        this.launchWindowsInstallerWithPreKill(pending.installerPath, { silent: false });
+        this.launchWindowsInstallerWithPreKill(pending.installerPath, {
+          // Use silent mode in helper path so install is deterministic when app exits first.
+          silent: true,
+          relaunchExePath: process.execPath,
+        });
         return;
       }
     }
@@ -2473,7 +2482,7 @@ export class AutoUpdaterService extends EventEmitter {
 
   private launchWindowsInstallerWithPreKill(
     installerPath: string,
-    { silent }: { silent: boolean }
+    { silent, relaunchExePath }: { silent: boolean; relaunchExePath?: string | null }
   ): void {
     if (process.platform !== 'win32') {
       return;
@@ -2489,6 +2498,9 @@ export class AutoUpdaterService extends EventEmitter {
     const argumentListLiteral = args.map(arg => `'${arg.replace(/'/g, "''")}'`).join(', ');
     const currentPid = process.pid;
     const quotedInstaller = `"${installerPath.replace(/"/g, '""')}"`;
+    const normalizedRelaunchPath =
+      relaunchExePath && relaunchExePath.trim().length > 0 ? relaunchExePath : '';
+    const quotedRelaunchPath = `"${normalizedRelaunchPath.replace(/"/g, '""')}"`;
     autoUpdater.autoInstallOnAppQuit = false;
     this.updateDownloaded = false;
     const psCommand = [
@@ -2501,7 +2513,14 @@ export class AutoUpdaterService extends EventEmitter {
       "Start-Process -FilePath 'taskkill.exe' -ArgumentList '/F','/T','/IM','Aglit AI.exe' -WindowStyle Hidden -ErrorAction SilentlyContinue;",
       "Get-Process | Where-Object { ($_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*')) -or ($_.CommandLine -and $_.CommandLine -like '*Aglit AI*') } | Stop-Process -Force -ErrorAction SilentlyContinue;",
       "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like '*\\\\Aglit AI\\\\chrome-native-host\\\\*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} };",
-      `Start-Process -FilePath ${quotedInstaller} -ArgumentList ${argumentListLiteral} -ErrorAction SilentlyContinue;`,
+      `$installerProc = Start-Process -FilePath ${quotedInstaller} -ArgumentList ${argumentListLiteral} -PassThru -Wait -ErrorAction SilentlyContinue;`,
+      'if ($installerProc -and $installerProc.ExitCode -eq 0) {',
+      `  $relaunchPath = ${quotedRelaunchPath};`,
+      '  if ($relaunchPath -and (Test-Path $relaunchPath)) {',
+      '    Start-Sleep -Milliseconds 1200;',
+      '    Start-Process -FilePath $relaunchPath -ErrorAction SilentlyContinue;',
+      '  }',
+      '}',
     ].join(' ');
 
     try {

@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
+const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
 
 const args = process.argv.slice(2);
 const envFile = path.resolve(__dirname, '..', '..', '..', '.env.development');
@@ -46,6 +47,19 @@ const env = {
   AGLIT_DESKTOP_DIST_DIR: 'packages/desktop-app/dist-dev',
   AGLIT_DISABLE_DIST_CACHE: '1',
 };
+
+try {
+  const result = prepareDevRuntimeEmulationRoot({
+    force: (process.env.AGLIT_FORCE_REFRESH_RUNTIME_EMULATION || '').trim() === '1',
+  });
+  env.AGLIT_RUNTIME_ROOT = result.runtimeRoot;
+  console.log(
+    `${result.reused ? 'Reusing' : 'Prepared'} runtime emulation root: ${result.runtimeRoot}`
+  );
+} catch (error) {
+  console.error('Failed to prepare runtime emulation root:', error);
+  process.exit(1);
+}
 
 if (process.platform === 'darwin') {
   const appName =
