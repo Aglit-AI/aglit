@@ -5,7 +5,7 @@
  * Builds installers and creates draft GitHub releases
  */
 
-const { execSync } = require('child_process');
+const { execSync, spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -290,6 +290,95 @@ function run(command, options = {}) {
     error(err.message);
     process.exit(1);
   }
+}
+
+function runAsync(command, options = {}) {
+  log(`Running: ${command}`);
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, {
+      shell: true,
+      cwd: options.cwd || process.cwd(),
+      env: options.env || process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+
+    let stdout = '';
+    let stderr = '';
+
+    child.stdout.on('data', chunk => {
+      const text = chunk.toString();
+      stdout += text;
+      if (!options.silent) {
+        process.stdout.write(text);
+      }
+      logRawToFile(text);
+    });
+
+    child.stderr.on('data', chunk => {
+      const text = chunk.toString();
+      stderr += text;
+      if (!options.silent) {
+        process.stderr.write(text);
+      }
+      logRawToFile(text);
+    });
+
+    child.on('error', err => {
+      error(`Command failed to start: ${command}`);
+      error(err.message);
+      reject(err);
+    });
+
+    child.on('close', code => {
+      if (code === 0) {
+        resolve(stdout);
+        return;
+      }
+      error(`Command failed: ${command}`);
+      if (stderr) {
+        error(stderr.trim());
+      }
+      reject(new Error(`Command failed with exit code ${code}: ${command}`));
+    });
+  });
+}
+
+function parseUploadConcurrency() {
+  const raw = Number.parseInt((process.env.AGLIT_RELEASE_UPLOAD_CONCURRENCY || '2').trim(), 10);
+  if (!Number.isFinite(raw) || raw < 1) {
+    return 2;
+  }
+  // Keep this bounded to avoid API throttling.
+  return Math.min(raw, 4);
+}
+
+async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label } = {}) {
+  if (!Array.isArray(assetPaths) || assetPaths.length === 0) {
+    return;
+  }
+
+  const workerCount = Math.max(1, Math.min(concurrency || 2, assetPaths.length));
+  let cursor = 0;
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < assetPaths.length) {
+      const index = cursor;
+      cursor += 1;
+      const assetPath = assetPaths[index];
+      const name = path.basename(assetPath);
+      if (label) {
+        log(`Uploading ${label} ${name}...`);
+      } else {
+        log(`Uploading ${name}...`);
+      }
+      await runAsync(
+        `gh release upload ${tagName} "${assetPath}" --repo ${RELEASE_REPO} --clobber`,
+        {
+          stdio: 'inherit',
+        }
+      );
+    }
+  });
+  await Promise.all(workers);
 }
 
 function removeReleaseDir(releaseDir) {
@@ -977,6 +1066,27 @@ function copySparkleArtifacts({ sparkleDir, releaseDir, version }) {
   }
 }
 
+function hasSparkleArtifacts(version, { previousVersion, releaseDir }) {
+  if (!fs.existsSync(releaseDir)) {
+    return false;
+  }
+
+  const files = fs.readdirSync(releaseDir);
+  const hasAppcast = files.some(file => file.toLowerCase().endsWith('appcast.xml'));
+  const hasSparkleZip = files.some(
+    file => file.includes(`-${version}-`) && file.endsWith(SPARKLE_ZIP_SUFFIX)
+  );
+  const hasDelta = files.some(file => {
+    const lower = file.toLowerCase();
+    return (
+      file.includes(`${version}-`) && (lower.endsWith('.delta') || lower.endsWith('.delta.zip'))
+    );
+  });
+  const needsDelta = Boolean(previousVersion && previousVersion !== version);
+
+  return hasAppcast && hasSparkleZip && (!needsDelta || hasDelta);
+}
+
 function generateSparkleAppcast(version, { previousVersion } = {}) {
   if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
     return;
@@ -988,6 +1098,11 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   if (!fs.existsSync(releaseDir)) {
     error('Release directory missing for Sparkle appcast generation.');
     process.exit(1);
+  }
+
+  if (hasSparkleArtifacts(version, { previousVersion, releaseDir })) {
+    log('Sparkle artifacts already exist; skipping regeneration.');
+    return;
   }
 
   const sparkleDir = path.join(releaseDir, 'sparkle');
@@ -1047,7 +1162,7 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   }
 }
 
-function packageInstallers({ noSign = false } = {}) {
+function packageInstallers({ noSign = false, version = '', previousVersion = '' } = {}) {
   // Determine target based on platform
   const platform = process.platform;
   const targets =
@@ -1089,6 +1204,13 @@ function packageInstallers({ noSign = false } = {}) {
   }
 
   const env = { ...process.env };
+  if (platform === 'darwin' && version) {
+    env.AGLIT_PARALLEL_SPARKLE = '1';
+    env.AGLIT_DEPLOY_VERSION = version;
+    if (previousVersion) {
+      env.AGLIT_SPARKLE_PREVIOUS_VERSION = previousVersion;
+    }
+  }
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
     env.SKIP_CODE_SIGNING = '1';
@@ -1361,7 +1483,7 @@ function generateReleaseNotes(version, { required = false } = {}) {
   return { notesPath, previousTag, compareLink };
 }
 
-function createGitHubRelease(version, notesFilePath) {
+async function createGitHubRelease(version, notesFilePath) {
   log('Creating GitHub release...');
 
   const tagName = `v${version}`;
@@ -1403,6 +1525,15 @@ Automated release created from manual deployment.
     const files = fs.readdirSync(releaseDir);
     const installerFiles = files.filter(file => {
       const lower = file.toLowerCase();
+      if (process.platform === 'darwin') {
+        return (
+          lower.endsWith('.dmg') ||
+          file.endsWith(SPARKLE_ZIP_SUFFIX) ||
+          lower.endsWith('.delta') ||
+          lower.endsWith('.delta.zip') ||
+          lower.endsWith('appcast.xml')
+        );
+      }
       return (
         lower.endsWith('.dmg') ||
         lower.endsWith('.zip') ||
@@ -1417,23 +1548,29 @@ Automated release created from manual deployment.
       );
     });
 
-    for (const file of installerFiles) {
-      const filePath = path.join(releaseDir, file);
-      log(`Uploading ${file}...`);
-      run(`gh release upload ${tagName} "${filePath}" --repo ${RELEASE_REPO} --clobber`, {
-        stdio: 'inherit',
-      });
-    }
-  }
+    const uploadConcurrency = parseUploadConcurrency();
+    const installerPaths = installerFiles.map(file => path.join(releaseDir, file));
+    const appcastPaths = installerPaths.filter(filePath =>
+      filePath.toLowerCase().endsWith('appcast.xml')
+    );
+    const nonAppcastPaths = installerPaths.filter(
+      filePath => !filePath.toLowerCase().endsWith('appcast.xml')
+    );
 
-  const runtimeMappings = collectRuntimeAssetMappings();
-  const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
-  for (const assetPath of stagedRuntimeAssets) {
-    const name = path.basename(assetPath);
-    log(`Uploading runtime asset ${name}...`);
-    run(`gh release upload ${tagName} "${assetPath}" --repo ${RELEASE_REPO} --clobber`, {
-      stdio: 'inherit',
+    await uploadAssetsInParallel(tagName, nonAppcastPaths, {
+      concurrency: uploadConcurrency,
+      label: 'installer',
     });
+
+    const runtimeMappings = collectRuntimeAssetMappings();
+    const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
+    await uploadAssetsInParallel(tagName, stagedRuntimeAssets, {
+      concurrency: uploadConcurrency,
+      label: 'runtime asset',
+    });
+
+    // Always upload appcast last so clients never fetch a feed before assets exist.
+    await uploadAssetsInParallel(tagName, appcastPaths, { concurrency: 1, label: 'appcast' });
   }
 
   // Ensure releases remain drafts unless explicitly published.
@@ -1643,7 +1780,7 @@ async function main() {
     }
 
     // 3. Package installers (this also builds the app via pnpm run package)
-    packageInstallers({ noSign });
+    packageInstallers({ noSign, version: newVersion, previousVersion });
 
     // 3b. Generate Sparkle appcast + deltas (macOS only)
     generateSparkleAppcast(newVersion, { previousVersion });
@@ -1651,7 +1788,7 @@ async function main() {
     const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
 
     // 4. Create GitHub release
-    createGitHubRelease(newVersion, notesPath);
+    await createGitHubRelease(newVersion, notesPath);
 
     // 5. Commit and push
     if (noBump) {

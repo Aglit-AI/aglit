@@ -442,6 +442,15 @@ const parsedGlobalTimeout = parseDefaultToolTimeout(
 const GLOBAL_TOOL_TIMEOUT_SECONDS =
   parsedGlobalTimeout === undefined ? DEFAULT_TOOL_TIMEOUT_SECONDS : parsedGlobalTimeout;
 
+const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 10;
+const parsedSoftToolResponseTimeout = parseDefaultToolTimeout(
+  process.env.AGLIT_DEFAULT_TOOL_RESPONSE_TIMEOUT_SECONDS ?? null
+);
+const GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS =
+  parsedSoftToolResponseTimeout === undefined
+    ? DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS
+    : parsedSoftToolResponseTimeout;
+
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
     super(message);
@@ -674,6 +683,71 @@ export class AgentManagementService {
     }
 
     return GLOBAL_TOOL_TIMEOUT_SECONDS * 1000;
+  }
+
+  private shouldBypassToolResponseSoftTimeout(
+    toolId?: string,
+    toolArgs?: Record<string, any> | null
+  ): boolean {
+    if (toolId !== 'p1_system') {
+      return false;
+    }
+
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
+    return (
+      action === 'wait' ||
+      action === WAIT_FOR_MESSAGE_ACTION ||
+      action === 'request_clarification' ||
+      action === 'respond_to_user' ||
+      action === 'request_user_input'
+    );
+  }
+
+  private resolveToolResponseSoftTimeoutMillis(
+    toolId?: string,
+    toolArgs?: Record<string, any> | null
+  ): number | null {
+    if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
+      return null;
+    }
+
+    if (GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS === null) {
+      return null;
+    }
+
+    return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;
+  }
+
+  private buildToolUseSessionAssetPath(
+    agentId: string,
+    sessionId: string | undefined,
+    sessionPath: string | undefined,
+    absoluteToolFilePath: string | null
+  ): string | null {
+    if (!sessionId || !sessionPath || !absoluteToolFilePath) {
+      return null;
+    }
+
+    if (!absoluteToolFilePath.startsWith(sessionPath)) {
+      return null;
+    }
+
+    const relativePath = path.relative(sessionPath, absoluteToolFilePath);
+    if (!relativePath || relativePath.startsWith('..')) {
+      return null;
+    }
+
+    const encodedRelativePath = relativePath
+      .split(path.sep)
+      .filter(Boolean)
+      .map(segment => encodeURIComponent(segment))
+      .join('/');
+
+    if (!encodedRelativePath) {
+      return null;
+    }
+
+    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedRelativePath}`;
   }
 
   private normalizeAgentAssets(assets?: AgentAsset[] | null): AgentAsset[] {
@@ -3411,6 +3485,203 @@ export class AgentManagementService {
         });
       }
 
+      const runDeferredSuccessHandling = async (deferredResult: CallToolResult): Promise<void> => {
+        verboseLog(`✅ [AgentManagementService] Deferred tool execution completed: ${toolName}`);
+
+        if (requestedChatTitle && sessionPath && requestSessionId) {
+          void updateSessionTitle(sessionPath, requestedChatTitle).then(appliedTitle => {
+            if (appliedTitle) {
+              setSessionTitle(requestSessionId!, appliedTitle);
+              emitEventToSession(requestSessionId!, {
+                type: 'session_title_updated',
+                title: appliedTitle,
+                timestamp: new Date().toISOString(),
+              });
+            }
+          });
+        }
+
+        const isRespondToUser =
+          toolName === 'p1_system' &&
+          args &&
+          typeof (args as Record<string, unknown>).action === 'string' &&
+          (args as Record<string, unknown>).action === 'respond_to_user';
+        const isFinalizationSuccess =
+          isRespondToUser &&
+          !(
+            deferredResult &&
+            typeof deferredResult === 'object' &&
+            (deferredResult as CallToolResult).isError === true
+          );
+        if (requestSessionId && isFinalizationTool(toolName) && isFinalizationSuccess) {
+          markSessionFinalized(requestSessionId);
+          verboseLog(
+            `🏁 [AgentManagementService] Session ${requestSessionId} marked as finalized via ${toolName}`
+          );
+        }
+
+        const resultMeta =
+          deferredResult && typeof deferredResult === 'object' && (deferredResult as any)._meta;
+        const resolvedDisplayName =
+          resultMeta && typeof resultMeta.displayName === 'string' && resultMeta.displayName.trim()
+            ? resultMeta.displayName.trim()
+            : toolDisplayName;
+
+        const toolDurationMs = Date.now() - toolStartTimeMs;
+        console.log(
+          `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
+        );
+        emitToolEvent('tool_complete', {
+          id: toolExecutionId,
+          toolName,
+          displayName: resolvedDisplayName,
+          arguments: args,
+          result: deferredResult,
+          isError: false,
+          timestamp: new Date().toISOString(),
+          metadata: {
+            ...baseMetadata,
+            displayName: resolvedDisplayName,
+            isExecuting: false,
+            durationMs: toolDurationMs,
+          },
+        });
+
+        verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
+        const snapshotSyncStart = Date.now();
+        void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, deferredResult)
+          .then(() => {
+            const syncMs = Date.now() - snapshotSyncStart;
+            if (syncMs > 250) {
+              console.log(
+                `[ToolLatency] remote_snapshot_sync session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${syncMs}`
+              );
+            }
+            verboseLog(`✅ [AgentManagementService] Remote snapshots synced for: ${toolName}`);
+          })
+          .catch(() => {
+            // syncRemoteSnapshotsAfterTool already logs failures
+          });
+
+        if (deferredResult?.isError && this.agentLearningService) {
+          const deferredErrorMessage = (() => {
+            const contentArray = Array.isArray(deferredResult.content)
+              ? deferredResult.content
+              : [];
+            const textBlock = contentArray.find(
+              item => item && typeof item === 'object' && (item as any).type === 'text'
+            ) as { text?: string } | undefined;
+            return textBlock?.text?.trim() || 'Tool execution failed';
+          })();
+          void this.agentLearningService.handleToolFailure({
+            agentId,
+            sessionId: requestSessionId,
+            toolId: tool?.id || toolName,
+            toolName,
+            toolDisplayName: tool?.displayName,
+            toolDescription: tool?.description,
+            toolArgs: args,
+            errorMessage: deferredErrorMessage,
+            toolReason: normalizedToolReason,
+          });
+        }
+
+        if (sessionPath) {
+          const logStart = Date.now();
+          void this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
+            toolExecutionId,
+            hiddenFromConversation: hideToolExecutionFromConversation,
+            displayName: tool?.displayName,
+          })
+            .then(() => {
+              const logMs = Date.now() - logStart;
+              if (logMs > 250) {
+                console.log(
+                  `[ToolLatency] tool_log session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${logMs}`
+                );
+              }
+            })
+            .catch(error => {
+              console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
+            });
+        }
+      };
+
+      const runDeferredErrorHandling = async (deferredError: unknown): Promise<void> => {
+        console.error('Execute tool error (deferred):', deferredError);
+        const deferredErrorMessage =
+          deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
+
+        if (this.agentLearningService && tool) {
+          void this.agentLearningService.handleToolFailure({
+            agentId,
+            sessionId: requestSessionId,
+            toolId: tool.id || toolName,
+            toolName,
+            toolDisplayName: tool.displayName,
+            toolDescription: tool.description,
+            toolArgs: args,
+            errorMessage: deferredErrorMessage,
+            toolReason: normalizedToolReason,
+          });
+        }
+
+        if (requestSessionId) {
+          const errorMetadata: Record<string, unknown> = {
+            provider: 'mcp',
+            agentId,
+            sessionId: requestSessionId,
+            toolExecutionId,
+            isExecuting: false,
+          };
+
+          const errorPayload = {
+            id: toolExecutionId,
+            toolName,
+            displayName: tool?.displayName ?? toolName,
+            arguments: args,
+            result: null,
+            isError: true,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              ...errorMetadata,
+              durationMs: toolStartTimeMs > 0 ? Date.now() - toolStartTimeMs : undefined,
+              ...(baseMetadataForNonStreaming ?? {}),
+              isExecuting: false,
+            },
+          };
+
+          emitToolEvent('tool_complete', errorPayload);
+          emitToolEvent('tool_error', {
+            ...errorPayload,
+            error: deferredErrorMessage,
+          });
+        }
+
+        if (sessionPath) {
+          const errorResult = {
+            isError: true,
+            content: [
+              {
+                type: 'text',
+                text: deferredErrorMessage,
+              },
+            ],
+          };
+          await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
+            toolExecutionId,
+            message: deferredErrorMessage,
+            hiddenFromConversation: hideToolExecutionFromConversation,
+            displayName: tool?.displayName,
+          }).catch(logError => {
+            console.warn(
+              '⚠️ [AgentManagementService] Failed to log errored tool execution:',
+              logError
+            );
+          });
+        }
+      };
+
       let timeoutHandle: NodeJS.Timeout | null = null;
       let timeoutPromise: Promise<CallToolResult> | null = null;
       if (toolTimeoutMs !== null) {
@@ -3446,8 +3717,7 @@ export class AgentManagementService {
             })
           : null;
 
-      let result: CallToolResult;
-      try {
+      const executeToolPromise = (async (): Promise<CallToolResult> => {
         // Use cached session config (already read at start of this request)
         const sessionConfig = cachedSessionConfig;
         let systemVisionProvider: string | undefined;
@@ -3523,7 +3793,7 @@ export class AgentManagementService {
         if (cancellationPromise) {
           racePromises.push(cancellationPromise);
         }
-        result =
+        const executionResult =
           racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
         const execMs = Date.now() - toolStartTimeMs;
         // Log tool execution time to file (async to not block)
@@ -3533,7 +3803,8 @@ export class AgentManagementService {
             `[${new Date().toISOString()}] ${toolName}: exec=${execMs}ms, total=${Date.now() - executeStart}ms\n`
           )
           .catch(() => {});
-      } finally {
+        return executionResult;
+      })().finally(() => {
         if (timeoutHandle) {
           clearTimeout(timeoutHandle);
           timeoutHandle = null;
@@ -3542,7 +3813,91 @@ export class AgentManagementService {
           abortSignal.removeEventListener('abort', abortListener);
         }
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
+      });
+
+      const responseSoftTimeoutMs = this.resolveToolResponseSoftTimeoutMillis(toolName, args);
+      let responseSoftTimeoutHandle: NodeJS.Timeout | null = null;
+      if (responseSoftTimeoutMs !== null) {
+        const responseSoftTimeoutPromise = new Promise<'soft_timeout'>(resolve => {
+          responseSoftTimeoutHandle = setTimeout(
+            () => resolve('soft_timeout'),
+            responseSoftTimeoutMs
+          );
+        });
+
+        const softTimeoutOutcome = await Promise.race([
+          executeToolPromise.then(
+            () => 'completed' as const,
+            () => 'completed' as const
+          ),
+          responseSoftTimeoutPromise,
+        ]);
+
+        if (softTimeoutOutcome === 'soft_timeout') {
+          const softTimeoutSeconds = Math.max(1, Math.round(responseSoftTimeoutMs / 1000));
+          const pendingToolUseFilePath = this.toolExecutionFileMap.get(toolExecutionId) ?? null;
+          const pendingSessionAssetPath = this.buildToolUseSessionAssetPath(
+            agentId,
+            requestSessionId,
+            sessionPath,
+            pendingToolUseFilePath
+          );
+
+          console.warn(
+            `⏳ [AgentManagementService] Tool response soft-timeout: ${toolName} (${softTimeoutSeconds}s), execution continues in background`
+          );
+
+          void executeToolPromise
+            .then(async deferredResult => {
+              await runDeferredSuccessHandling(deferredResult);
+            })
+            .catch(async deferredError => {
+              await runDeferredErrorHandling(deferredError);
+            });
+
+          const timeoutMessageLines = [
+            `Tool ${toolDisplayName} did not finish within ${softTimeoutSeconds}s and is still running in the background.`,
+            `Tool execution ID: ${toolExecutionId}.`,
+          ];
+          if (pendingToolUseFilePath) {
+            timeoutMessageLines.push(`Result file: ${pendingToolUseFilePath}`);
+          }
+          if (pendingSessionAssetPath) {
+            timeoutMessageLines.push(`Session asset path: ${pendingSessionAssetPath}`);
+          }
+
+          const timeoutResult: CallToolResult = {
+            content: [{ type: 'text', text: timeoutMessageLines.join('\n') }],
+            isError: true,
+            _meta: {
+              executionId: toolExecutionId,
+              deferred: true,
+              timedOut: true,
+              timeoutMs: responseSoftTimeoutMs,
+              isExecuting: true,
+              ...(pendingToolUseFilePath ? { toolUseFilePath: pendingToolUseFilePath } : {}),
+              ...(pendingSessionAssetPath
+                ? { toolUseSessionAssetPath: pendingSessionAssetPath }
+                : {}),
+            },
+          };
+
+          const timeoutResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: timeoutResult,
+          };
+          res.status(200).json(timeoutResponse);
+          return;
+        }
       }
+
+      if (responseSoftTimeoutHandle) {
+        clearTimeout(responseSoftTimeoutHandle);
+        responseSoftTimeoutHandle = null;
+      }
+
+      const result = await executeToolPromise;
       verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
       // Apply chat title if requested via x_aglit_ai_set_chat_title

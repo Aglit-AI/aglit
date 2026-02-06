@@ -1015,9 +1015,9 @@ export default function App() {
           ? startPayload.dependencies.find(dep => dep?.id)
           : null;
         if (initialDep?.id) {
-          setSplashStatusText(`Installing ${getDependencyLabel(initialDep.id)}... Please wait`);
+          setSplashStatusText(`Installing ${getDependencyLabel(initialDep.id)}...`);
         } else {
-          setSplashStatusText('Installing dependencies... Please wait');
+          setSplashStatusText('Installing dependencies...');
         }
 
         const installDeadline = Date.now() + DEPENDENCY_INSTALL_TIMEOUT_MS;
@@ -1037,11 +1037,9 @@ export default function App() {
             dependencyStates.find(dep => dep.status === 'pending')?.id;
 
           if (activeDependencyId) {
-            setSplashStatusText(
-              `Installing ${getDependencyLabel(activeDependencyId)}... Please wait`
-            );
+            setSplashStatusText(`Installing ${getDependencyLabel(activeDependencyId)}...`);
           } else {
-            setSplashStatusText('Installing dependencies... Please wait');
+            setSplashStatusText('Installing dependencies...');
           }
 
           if (statusPayload.status === 'completed') {

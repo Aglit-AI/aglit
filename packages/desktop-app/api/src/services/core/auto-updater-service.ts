@@ -1682,7 +1682,17 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       if (result.status === 'cancelled') {
-        console.warn('⚠️ [AutoUpdater] Sparkle update cancelled by user');
+        const reason = result.stderr?.trim() || 'Sparkle update download was cancelled.';
+        this.emitUpdateError(new Error(reason));
+        return;
+      }
+
+      if (result.status === 'no-update') {
+        this.emitUpdateError(
+          new Error(
+            'Sparkle reported no downloadable update. Please check for updates again and retry.'
+          )
+        );
         return;
       }
 
@@ -1690,6 +1700,8 @@ export class AutoUpdaterService extends EventEmitter {
         this.emitUpdateError(new Error(result.stderr || 'Sparkle update download failed'));
         return;
       }
+
+      this.emitUpdateError(new Error(this.formatSparkleFailureMessage('download', result)));
     } catch (error) {
       this.emitUpdateError(error as Error);
     }
@@ -1697,7 +1709,9 @@ export class AutoUpdaterService extends EventEmitter {
 
   private installUpdateWithSparkle(): void {
     if (!this.updateDownloaded) {
-      console.warn('⚠️ No update downloaded to install');
+      this.emitUpdateError(
+        new Error('No downloaded update is ready to install. Please download the update first.')
+      );
       return;
     }
 
@@ -2333,7 +2347,9 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     if (!this.updateDownloaded) {
-      console.warn('⚠️ No update downloaded to install');
+      this.emitUpdateError(
+        new Error('No downloaded update is ready to install. Please download the update first.')
+      );
       return;
     }
 

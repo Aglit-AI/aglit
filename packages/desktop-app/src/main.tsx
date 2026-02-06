@@ -83,7 +83,7 @@ const scheduleDependencyStatusMessage = () => {
   const elapsed = performance.now() - splashShownAt;
   const remaining = Math.max(0, dependencyMessageAtMs - elapsed);
   const showMessage = () => {
-    setInitialStartupStatus('Installing dependencies... Please wait');
+    setInitialStartupStatus('Installing dependencies...');
   };
 
   if (remaining <= 0) {

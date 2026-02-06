@@ -56,6 +56,19 @@ export const UpdateDialog = memo(function UpdateDialog({
     }
   }, [error, isDownloading, isDownloaded]);
 
+  // Guard against backend no-op responses that never emit a state event.
+  useEffect(() => {
+    if (!isProcessing) return;
+
+    const timeoutId = window.setTimeout(() => {
+      if (!isDownloading && !isDownloaded && !error) {
+        setIsProcessing(false);
+      }
+    }, 5000);
+
+    return () => window.clearTimeout(timeoutId);
+  }, [isProcessing, isDownloading, isDownloaded, error]);
+
   const handleDownload = async () => {
     setIsProcessing(true);
     const result = await onDownload();
