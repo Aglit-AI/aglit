@@ -21,7 +21,9 @@
     "web": "expo start --web",
     "deploy": "node scripts/deploy.js",
     "deploy:ios": "node scripts/deploy-ios.js",
-    "deploy:android": "node scripts/deploy-android.js --android-only"
+    "deploy:android": "node scripts/deploy-android.js --android-only",
+    "status:play": "node scripts/play-status.js",
+    "status:asc": "node scripts/asc-status.js"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*",

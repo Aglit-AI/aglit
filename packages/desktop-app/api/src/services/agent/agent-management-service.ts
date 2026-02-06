@@ -3181,7 +3181,8 @@ export class AgentManagementService {
           // Check in-memory cache first (faster), then fall back to disk
           // Use cached session config for auto-approve check
           // Note: cachedSessionConfig was read earlier in this request
-          const skipPushNotification = cachedSessionConfig?.autoApproveTools === true;
+          const skipPushNotification =
+            sessionAutoApprove || cachedSessionConfig?.autoApproveTools === true;
 
           if (skipPushNotification) {
             console.log(
@@ -4314,6 +4315,15 @@ export class AgentManagementService {
     if (!args) {
       return undefined;
     }
+    const rawAction = typeof args.action === 'string' ? args.action.trim() : undefined;
+    if (rawAction === 'chat_history' && typeof args.chat_action === 'string') {
+      const normalized = args.chat_action.trim();
+      return normalized.length > 0 ? normalized : undefined;
+    }
+    if (rawAction === 'desktop_session' && typeof args.desktop_action === 'string') {
+      const normalized = args.desktop_action.trim();
+      return normalized.length > 0 ? normalized : undefined;
+    }
     const rawOperation = args.operation ?? args.action;
     if (typeof rawOperation !== 'string') {
       return undefined;
@@ -5019,15 +5029,6 @@ export class AgentManagementService {
     followUpSuggestions?: string[],
     imageUrl?: string
   ): Promise<void> {
-    // Only send push notifications when user approval is required.
-    // Session-completed pushes are disabled by default; enable explicitly if needed.
-    if ((process.env.AGLIT_PUSH_SESSION_COMPLETED || '').trim() !== '1') {
-      console.log(
-        `🔕 [AgentManagementService] Skipping session completed push (approval-only mode): ${sessionId}`
-      );
-      return;
-    }
-
     console.log(
       `🔔 [AgentManagementService] sendSessionCompletedPushNotification called: agent=${agentId}, session=${sessionId}, hasFinalMessage=${!!finalMessage}, hasImageUrl=${!!imageUrl}`
     );

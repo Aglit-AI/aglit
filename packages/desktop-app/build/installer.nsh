@@ -13,6 +13,8 @@
 !macroend
 
 !macro SeedWindowsUpdaterCache cacheDirName
+  Push $0
+  Push $1
   StrCpy $0 "$LOCALAPPDATA\${cacheDirName}"
   CreateDirectory "$0"
   ClearErrors
@@ -31,6 +33,8 @@
     FileWrite $1 "{$\"version$\":$\"${VERSION}$\"}"
     FileClose $1
   ${endIf}
+  Pop $1
+  Pop $0
 !macroend
 
 !macro customInstall

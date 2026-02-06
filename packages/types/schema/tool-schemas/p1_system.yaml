@@ -21,6 +21,13 @@ p1_system:
     - view_app_logs
     - emulate_voice_input
     - update
+    - list
+    - get
+    - search
+    - refresh
+    - errors
+    - running_applications
+    - windows
   inputSchema:
     type: object
     oneOf:
