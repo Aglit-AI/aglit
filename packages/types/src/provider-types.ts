@@ -24,8 +24,8 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   codex: [
     {
-      id: 'gpt-5.2-codex',
-      name: 'gpt-5.2-codex',
+      id: 'gpt-5.3-codex',
+      name: 'gpt-5.3-codex',
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,

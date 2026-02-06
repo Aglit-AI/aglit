@@ -101,7 +101,7 @@
     "@ffmpeg-installer/ffmpeg": "^1.1.0",
     "@google/gemini-cli": "^0.26.0",
     "@google/gemini-cli-core": "^0.26.0",
-    "@openai/codex": "^0.92.0",
+    "@openai/codex": "^0.98.0",
     "@qwen-code/qwen-code": "^0.8.2",
     "http-proxy-middleware": "^3.0.5",
     "pino": "^9.11.0",

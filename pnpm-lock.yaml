@@ -40,8 +40,8 @@ importers:
         specifier: ^0.26.0
         version: 0.26.0(@opentelemetry/core@2.5.0)(@opentelemetry/resources@2.5.0)(@opentelemetry/sdk-metrics@2.5.0)(@opentelemetry/sdk-trace-base@2.5.0)(express@5.2.1)(hono@4.11.7)
       '@openai/codex':
-        specifier: ^0.92.0
-        version: 0.92.0
+        specifier: ^0.98.0
+        version: 0.98.0
       '@qwen-code/qwen-code':
         specifier: ^0.8.2
         version: 0.8.2
@@ -189,8 +189,8 @@ importers:
         specifier: ^1.22.0
         version: 1.25.3(hono@4.11.7)(zod@4.3.6)
       '@openai/codex':
-        specifier: ^0.92.0
-        version: 0.92.0
+        specifier: ^0.98.0
+        version: 0.98.0
       '@pixiv/three-vrm':
         specifier: 3.4.4
         version: 3.4.4(three@0.182.0)
@@ -5807,8 +5807,8 @@ packages:
       - encoding
     dev: true
 
-  /@openai/codex@0.92.0:
-    resolution: {integrity: sha512-DR9A2QlJDtEpMwqUGMIztTCzzCYTVrM7rqG3XuMVURnQ4b7XrScmY5RnSUuUZ/ga7wDTqw0BTmVzPurm4NX3Tw==}
+  /@openai/codex@0.98.0:
+    resolution: {integrity: sha512-CKjrhAmzTvWn7Vbsi27iZRKBAJw9a7ZTTkWQDbLgQZP1weGbDIBk1r6wiLEp1ZmDO7w0fHPLYgnVspiOrYgcxg==}
     engines: {node: '>=16'}
     hasBin: true
     dev: false
