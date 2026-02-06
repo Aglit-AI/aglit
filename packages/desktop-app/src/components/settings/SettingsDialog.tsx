@@ -119,7 +119,27 @@ export const SettingsDialog = memo(function SettingsDialog({
       ? defaultTab
       : 'account'
   );
+  const [developerUnlockKeypressCount, setDeveloperUnlockKeypressCount] = useState(0);
   const [voiceSettingsMode, setVoiceSettingsMode] = useState<'tts' | 'stt' | 'avatar' | null>(null);
+  const developerTabUnlocked = developerUnlockKeypressCount >= 7;
+  const settingsTabs = useMemo(() => {
+    const tabs: Array<{
+      id: 'account' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer';
+      label: string;
+    }> = [
+      { id: 'account', label: 'Account' },
+      { id: 'ai', label: 'AI Providers' },
+      { id: 'preferences', label: 'Preferences' },
+      { id: 'accessibility', label: 'Accessibility' },
+      { id: 'system', label: 'System' },
+    ];
+
+    if (developerTabUnlocked) {
+      tabs.push({ id: 'developer', label: 'Developer' });
+    }
+
+    return tabs;
+  }, [developerTabUnlocked]);
 
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
@@ -155,15 +175,52 @@ export const SettingsDialog = memo(function SettingsDialog({
         defaultTab === 'preferences' ||
         defaultTab === 'accessibility' ||
         defaultTab === 'ai' ||
-        defaultTab === 'system' ||
-        defaultTab === 'developer'
+        defaultTab === 'system'
       ) {
         setSettingsTab(defaultTab);
+      } else if (defaultTab === 'developer' && developerTabUnlocked) {
+        setSettingsTab('developer');
       } else {
         setSettingsTab('account');
       }
     }
-  }, [isOpen, defaultTab]);
+  }, [isOpen, defaultTab, developerTabUnlocked]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDeveloperUnlockKeypressCount(0);
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.repeat
+      ) {
+        return;
+      }
+
+      if (event.key.toLowerCase() !== 'd') {
+        return;
+      }
+
+      setDeveloperUnlockKeypressCount(previous => Math.min(previous + 1, 7));
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!developerTabUnlocked && settingsTab === 'developer') {
+      setSettingsTab('account');
+    }
+  }, [developerTabUnlocked, settingsTab]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -525,6 +582,12 @@ export const SettingsDialog = memo(function SettingsDialog({
     [refreshSetupStatus]
   );
 
+  const openUnifiedSetup = useCallback(() => {
+    if (typeof window !== 'undefined' && (window as any).openSetupWizard) {
+      (window as any).openSetupWizard();
+    }
+  }, []);
+
   const requireSettingsAuth = useCallback(async (reason: string) => {
     if (!shouldRequireTouchId()) {
       return true;
@@ -710,14 +773,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
           {/* Settings Tabs */}
           <div className="flex border-b border-slate-600/50">
-            {[
-              { id: 'account' as const, label: 'Account' },
-              { id: 'ai' as const, label: 'AI Providers' },
-              { id: 'preferences' as const, label: 'Preferences' },
-              { id: 'accessibility' as const, label: 'Accessibility' },
-              { id: 'system' as const, label: 'System' },
-              { id: 'developer' as const, label: 'Developer' },
-            ].map(tab => (
+            {settingsTabs.map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setSettingsTab(tab.id)}
@@ -1333,6 +1389,28 @@ export const SettingsDialog = memo(function SettingsDialog({
                   )}
                 </div>
 
+                {/* Guided Setup */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
+                      <BrainCircuit size={16} className="text-cyan-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Guided Setup</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Gemini, Chrome automation, and Smart Summons.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={openUnifiedSetup}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 rounded-lg transition-colors"
+                  >
+                    System setup
+                  </button>
+                </div>
+
                 {/* Clear Session Data */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
@@ -1457,7 +1535,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             )}
 
             {/* Developer Tab */}
-            {settingsTab === 'developer' && (
+            {developerTabUnlocked && settingsTab === 'developer' && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">

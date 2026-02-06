@@ -188,6 +188,15 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                   className="text-blue-400 hover:text-blue-300 underline"
                 >
                   {t('home.anywhereAccess.downloadApp')}
+                </a>
+                <span className="mx-1">·</span>
+                <a
+                  href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-400 hover:text-blue-300 underline"
+                >
+                  Android
                 </a>{' '}
                 {t('home.anywhereAccess.bestExperience')}
               </p>

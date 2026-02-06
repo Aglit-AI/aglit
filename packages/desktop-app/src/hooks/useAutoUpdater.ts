@@ -167,7 +167,21 @@ export const useAutoUpdater = () => {
 
     // Update not available
     updater.onUpdateNotAvailable(() => {
-      setUpdateStatus(prev => ({ ...prev, isChecking: false, version: undefined }));
+      setUpdateStatus(prev => ({
+        ...prev,
+        isChecking: false,
+        isDownloading: false,
+        updateDownloaded: false,
+        version: undefined,
+      }));
+      setNotifications(prev =>
+        prev.filter(
+          notification =>
+            notification.type !== 'available' &&
+            notification.type !== 'downloading' &&
+            notification.type !== 'downloaded'
+        )
+      );
       // Don't show notification for "no update available" to avoid spam
     });
 
@@ -216,7 +230,12 @@ export const useAutoUpdater = () => {
         type: 'error',
         error: error.message,
       });
-      setUpdateStatus(prev => ({ ...prev, isChecking: false, isDownloading: false }));
+      setUpdateStatus(prev => ({
+        ...prev,
+        isChecking: false,
+        isDownloading: false,
+        updateDownloaded: false,
+      }));
     });
 
     // Cleanup listeners on unmount

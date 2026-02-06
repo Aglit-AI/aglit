@@ -1653,6 +1653,13 @@ export class AutoUpdaterService extends EventEmitter {
         return;
       }
 
+      if (result.status === 'no-update') {
+        this.emitUpdateError(
+          new Error('Update is no longer available. Please check for updates again.')
+        );
+        return;
+      }
+
       if (result.status === 'error') {
         this.emitUpdateError(new Error(result.stderr || 'Sparkle update download failed'));
         return;

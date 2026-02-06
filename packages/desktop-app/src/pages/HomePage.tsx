@@ -817,6 +817,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   onClick={e => e.stopPropagation()}
                 >
                   {t('home.anywhereAccess.downloadApp')}
+                </a>
+                <span>·</span>
+                <a
+                  href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                  onClick={e => e.stopPropagation()}
+                >
+                  Android
                 </a>{' '}
                 {t('home.anywhereAccess.bestExperience')}
               </p>

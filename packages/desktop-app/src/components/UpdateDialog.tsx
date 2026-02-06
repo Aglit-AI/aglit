@@ -2,7 +2,15 @@ import { useTypedTranslation } from '@/i18n';
 
 import React, { memo, useEffect, useState } from 'react';
 
-import { AlertCircle, AlertTriangle, CheckCircle, Clock, Download, RotateCw, Sparkles } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle,
+  Clock,
+  Download,
+  RotateCw,
+  Sparkles,
+} from 'lucide-react';
 
 import { Dialog } from './Dialog';
 import { UpdateInfo, UpdateProgress } from './UpdateNotification';
@@ -42,10 +50,16 @@ export const UpdateDialog = memo(function UpdateDialog({
     if (!isOpen) setIsProcessing(false);
   }, [isOpen]);
 
+  useEffect(() => {
+    if (error || isDownloading || isDownloaded) {
+      setIsProcessing(false);
+    }
+  }, [error, isDownloading, isDownloaded]);
+
   const handleDownload = async () => {
     setIsProcessing(true);
     const result = await onDownload();
-    if (result && !result.success) {
+    if (!result || !result.success) {
       setIsProcessing(false);
     }
     // If success, isDownloading will become true and UI updates
@@ -58,7 +72,7 @@ export const UpdateDialog = memo(function UpdateDialog({
       console.log('[UpdateDialog] Calling onInstall()...');
       const result = await onInstall();
       console.log('[UpdateDialog] onInstall result:', result);
-      if (result && !result.success) {
+      if (!result || !result.success) {
         setIsProcessing(false);
       }
     } catch (error) {

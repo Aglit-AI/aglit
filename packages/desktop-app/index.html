@@ -122,6 +122,19 @@
         letter-spacing: 0.01em;
         color: #c7d2fe;
       }
+      .startup-screen #initial-startup-status {
+        margin-top: 0.2rem;
+        font-size: 0.74rem;
+        font-style: italic;
+        font-weight: 400;
+        font-family: 'Manrope', 'Inter Tight', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        color: rgba(199, 210, 254, 0.9);
+        transition: opacity 180ms ease, transform 180ms ease;
+      }
+      .startup-screen #initial-startup-status.is-updating {
+        opacity: 0.55;
+        transform: translateY(1px);
+      }
       .startup-screen .startup-progress {
         width: 200px;
         height: 4px;
@@ -220,10 +233,10 @@
         <div class="startup-logo">
           <img src="/logo-icon.png" alt="Aglit AI logo" />
         </div>
-        <p id="initial-startup-status">Starting Aglit AI...</p>
         <div class="startup-progress">
           <div class="bar"></div>
         </div>
+        <p id="initial-startup-status">Starting Aglit AI...</p>
       </div>
     </div>
     <div id="root"></div>

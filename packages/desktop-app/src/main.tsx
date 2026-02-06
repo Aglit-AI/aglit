@@ -40,7 +40,16 @@ console.log(
 const setInitialStartupStatus = (message: string) => {
   const status = document.getElementById('initial-startup-status');
   if (status) {
-    status.textContent = message;
+    const trimmed = message.trim();
+    const nextText = trimmed.endsWith('...') ? trimmed : `${trimmed}...`;
+    if (status.textContent === nextText) {
+      return;
+    }
+    status.classList.add('is-updating');
+    window.setTimeout(() => {
+      status.textContent = nextText;
+      status.classList.remove('is-updating');
+    }, 90);
   }
 };
 

@@ -2059,6 +2059,15 @@ export function AppPortalHomePage() {
                     <Download className="h-4 w-4" />
                     iOS Download
                   </a>
+                  <a
+                    href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                  >
+                    <Download className="h-4 w-4" />
+                    Android Download
+                  </a>
                 </div>
               </div>
             </div>

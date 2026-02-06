@@ -9,6 +9,7 @@ import { TerminalService } from '../services/core/terminal/terminal-automation-s
 import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-mcp-tools-provider-service';
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
+import { stripAnsi } from '../services/provider/support/ansi-service';
 import { PathManager } from '../utils/path-manager';
 import { buildPathEnv, withWindowsHideSpawn } from '../utils/subprocess';
 import { RouteRegistry } from '../utils/route-registry';
@@ -27,6 +28,7 @@ const CODEX_OAUTH_PORT = 1455;
 const CODEX_IPV6_HOST = '::1';
 const CODEX_IPV4_HOST = '127.0.0.1';
 const CODEX_PROXY_TTL_MS = 10 * 60 * 1000;
+const SETUP_AUTH_DEBUG_TTL_MS = 5 * 60 * 1000;
 
 let codexIpv6Proxy: http.Server | null = null;
 let codexIpv6ProxyTimer: NodeJS.Timeout | null = null;
@@ -115,6 +117,80 @@ const ensureCodexIpv6Proxy = () => {
 
   codexIpv6Proxy = server;
   scheduleCodexIpv6ProxyCleanup();
+};
+
+const escapeTerminalChunkForLog = (value: string): string =>
+  value
+    .replace(/\\/g, '\\\\')
+    .replace(/\u001b/g, '\\u001b')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\t/g, '\\t');
+
+const attachSetupAuthDebugLogger = ({
+  terminalService,
+  windowId,
+  streamId,
+  providerId,
+  mode,
+}: {
+  terminalService: TerminalService;
+  windowId: string;
+  streamId: string;
+  providerId: string;
+  mode: string | null;
+}): (() => void) => {
+  let chunkCount = 0;
+
+  const unsubscribe = terminalService.addRawStreamSubscriber(
+    windowId,
+    chunk => {
+      if (!chunk) {
+        return;
+      }
+
+      chunkCount += 1;
+      const plainText = stripAnsi(chunk);
+      const payload = {
+        providerId,
+        mode: mode ?? 'login',
+        windowId,
+        streamId,
+        chunkIndex: chunkCount,
+        byteLength: Buffer.byteLength(chunk, 'utf8'),
+        plainChunk: escapeTerminalChunkForLog(plainText),
+        rawChunk: escapeTerminalChunkForLog(chunk),
+      };
+      console.info('[Setup][AuthDebug] Raw terminal chunk', payload);
+    },
+    { replayBacklog: true }
+  );
+
+  const timeout = setTimeout(() => {
+    unsubscribe();
+    console.info('[Setup][AuthDebug] Detached raw terminal logger after timeout', {
+      providerId,
+      mode: mode ?? 'login',
+      windowId,
+      streamId,
+      capturedChunks: chunkCount,
+      timeoutMs: SETUP_AUTH_DEBUG_TTL_MS,
+    });
+  }, SETUP_AUTH_DEBUG_TTL_MS);
+  timeout.unref?.();
+
+  console.info('[Setup][AuthDebug] Attached raw terminal logger', {
+    providerId,
+    mode: mode ?? 'login',
+    windowId,
+    streamId,
+    timeoutMs: SETUP_AUTH_DEBUG_TTL_MS,
+  });
+
+  return () => {
+    clearTimeout(timeout);
+    unsubscribe();
+  };
 };
 
 const applyProviderAuthEnvironment = (
@@ -1324,6 +1400,13 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,
+      });
+      attachSetupAuthDebugLogger({
+        terminalService: activeTerminalService,
+        windowId,
+        streamId,
+        providerId,
+        mode: requestedMode,
       });
       console.info('[Setup] Provider login terminal started', {
         providerId,
