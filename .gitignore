@@ -68,6 +68,7 @@ certs/
 latest
 tmp-*
 temp-*
+.tmp-*
 
 # macOS system files
 .DS_Store
@@ -225,8 +226,17 @@ packages/desktop-app/native/windows-camera-capture-helper/obj/
 # Temporary and generated output files
 packages/desktop-app/.tmp-*
 .tmp/
+release-test-fast/
+release-test-full/
+release-test-win/
 kokoro-server.pid
 *.pid
 *.xlsx
 plotly-*.html
 *_chart.html
+
+# Mobile local artifacts
+packages/mobile-app/android/app/release.keystore.bak
+
+# Local build cache
+.gradle-local/
