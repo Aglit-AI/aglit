@@ -994,11 +994,20 @@ const fetchWithRetry = async (
 
       response = await fetch(input as any, requestInit);
 
-      // Check if account was deleted (403 Forbidden indicates auth failure/account deleted)
+      // Check if account was explicitly deleted (specific error code, not any 403).
+      // A 403 can also mean Anywhere Access is disabled, CSRF failure, tunnel auth, etc.
       if (response.status === 403 && typeof options.onAccountDeleted === 'function') {
-        console.warn('[fetchWithRetry] Account no longer exists (403), triggering logout...');
-        await options.onAccountDeleted();
-        return response;
+        try {
+          const cloned = response.clone();
+          const body = await cloned.json().catch(() => null);
+          if (body?.error === 'account_deleted' || body?.code === 'account_deleted') {
+            console.warn('[fetchWithRetry] Account deleted, triggering logout...');
+            await options.onAccountDeleted();
+            return response;
+          }
+        } catch {
+          // Not JSON or parse failure - not an account deletion
+        }
       }
 
       const shouldRetryStatus =
@@ -5731,26 +5740,57 @@ true;
     setAgentsError(null);
 
     try {
-      const agentsUrl = appendRemoteAccessDeviceId(`${API_BASE_URL}/users/me/agents`);
-      const response = await fetchWithRetry(
-        agentsUrl,
-        () => ({
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(),
-          },
-          credentials: 'include',
-        }),
-        {
-          onRetry: async (_, res) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
+      const fetchAgentsWithDevice = async (deviceIdOverride?: string | null) => {
+        const agentsUrl = appendRemoteAccessDeviceId(
+          `${API_BASE_URL}/users/me/agents`,
+          deviceIdOverride ?? null
+        );
+        return await fetchWithRetry(
+          agentsUrl,
+          () => ({
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+            credentials: 'include',
+          }),
+          {
+            onRetry: async (_, res) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+            onAccountDeleted: handleAccountDeleted,
+          }
+        );
+      };
+
+      const initialDeviceId = activeRemoteDeviceIdRef.current;
+      let response = await fetchAgentsWithDevice(initialDeviceId);
+      let errorBody: any = null;
+
+      if (!response.ok) {
+        errorBody = await response.json().catch(() => null);
+        if (response.status === 400 || response.status >= 500) {
+          const fallbackDeviceId = selectFallbackRemoteDeviceId(
+            initialDeviceId,
+            errorBody?.availableDevices
+          );
+          if (fallbackDeviceId && fallbackDeviceId !== initialDeviceId) {
+            console.warn('[loadAgents] Switching active device after failure', {
+              status: response.status,
+              from: initialDeviceId,
+              to: fallbackDeviceId,
+            });
+            applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
+            response = await fetchAgentsWithDevice(fallbackDeviceId);
+            if (!response.ok) {
+              errorBody = await response.json().catch(() => null);
             }
-          },
-          onAccountDeleted: handleAccountDeleted,
+          }
         }
-      );
+      }
 
       if (!response.ok) {
         if (response.status === 404) {
@@ -5763,11 +5803,12 @@ true;
           return;
         }
         // Parse error body to detect 2FA/signing requirements
-        let errorBody: any = null;
-        try {
-          errorBody = await response.json();
-        } catch {
-          // Ignore JSON parse errors
+        if (!errorBody) {
+          try {
+            errorBody = await response.json();
+          } catch {
+            // Ignore JSON parse errors
+          }
         }
         const error = new Error(
           errorBody?.message ||
@@ -5846,6 +5887,8 @@ true;
     appendRemoteAccessDeviceId,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
+    applyRemoteSessionForDevice,
+    selectFallbackRemoteDeviceId,
     applyChallengeTargetFromPayload,
   ]);
 
@@ -5885,28 +5928,56 @@ true;
       }
 
       try {
-        const chatsUrl = appendRemoteAccessDeviceId(
-          `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`
-        );
-        const response = await fetchWithRetry(
-          chatsUrl,
-          () => ({
-            method: 'GET',
-            headers: {
-              'Content-Type': 'application/json',
-              ...buildAuthHeaders(),
-            },
-            credentials: 'include',
-          }),
-          {
-            onRetry: async (_, res) => {
-              if (res?.status === 401) {
-                await refreshAccessTokenSafely();
+        const fetchChatsWithDevice = async (deviceIdOverride?: string | null) => {
+          const chatsUrl = appendRemoteAccessDeviceId(
+            `${API_BASE_URL}/users/me/chats?limit=${effectiveLimit}`,
+            deviceIdOverride ?? null
+          );
+          return await fetchWithRetry(
+            chatsUrl,
+            () => ({
+              method: 'GET',
+              headers: {
+                'Content-Type': 'application/json',
+                ...buildAuthHeaders(),
+              },
+              credentials: 'include',
+            }),
+            {
+              onRetry: async (_, res) => {
+                if (res?.status === 401) {
+                  await refreshAccessTokenSafely();
+                }
+              },
+              onAccountDeleted: handleAccountDeleted,
+            }
+          );
+        };
+
+        const initialDeviceId = activeRemoteDeviceIdRef.current;
+        let response = await fetchChatsWithDevice(initialDeviceId);
+        let errorBody: any = null;
+        if (!response.ok) {
+          errorBody = await response.json().catch(() => null);
+          if (response.status === 400 || response.status >= 500) {
+            const fallbackDeviceId = selectFallbackRemoteDeviceId(
+              initialDeviceId,
+              errorBody?.availableDevices
+            );
+            if (fallbackDeviceId && fallbackDeviceId !== initialDeviceId) {
+              console.warn('[loadChats] Switching active device after failure', {
+                status: response.status,
+                from: initialDeviceId,
+                to: fallbackDeviceId,
+              });
+              applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
+              response = await fetchChatsWithDevice(fallbackDeviceId);
+              if (!response.ok) {
+                errorBody = await response.json().catch(() => null);
               }
-            },
-            onAccountDeleted: handleAccountDeleted,
+            }
           }
-        );
+        }
 
         if (!response.ok) {
           if (response.status === 404) {
@@ -5925,11 +5996,12 @@ true;
             return;
           }
           // Parse error body to detect 2FA/signing requirements
-          let errorBody: any = null;
-          try {
-            errorBody = await response.json();
-          } catch {
-            // Ignore JSON parse errors
+          if (!errorBody) {
+            try {
+              errorBody = await response.json();
+            } catch {
+              // Ignore JSON parse errors
+            }
           }
           const error = new Error(
             errorBody?.message ||
@@ -6044,6 +6116,8 @@ true;
       hasSession,
       refreshAccessTokenSafely,
       resetRemoteAccessCredentials,
+      applyRemoteSessionForDevice,
+      selectFallbackRemoteDeviceId,
       applyChallengeTargetFromPayload,
     ]
   );
@@ -6601,6 +6675,33 @@ true;
 
   const allowAnyDeviceForTwoFactorRef = useRef(false);
   const twoFactorFlowRef = useRef<'connect' | 'add'>('connect');
+  const pickPreferredRemoteDeviceId = useCallback((excludeId?: string | null): string | null => {
+    const candidates = remoteDevicesRef.current.filter(
+      device => device.deviceId && device.deviceId !== excludeId
+    );
+    if (candidates.length === 0) {
+      return null;
+    }
+    candidates.sort((a, b) => {
+      const aTime = new Date(a.lastSeen || a.lastUpdated || a.registeredAt || 0).getTime();
+      const bTime = new Date(b.lastSeen || b.lastUpdated || b.registeredAt || 0).getTime();
+      return bTime - aTime;
+    });
+    return candidates[0]?.deviceId ?? null;
+  }, []);
+  const selectFallbackRemoteDeviceId = useCallback(
+    (excludeId?: string | null, availableDevices?: Array<{ deviceId: string }>): string | null => {
+      const preferred = pickPreferredRemoteDeviceId(excludeId ?? null);
+      if (preferred) {
+        return preferred;
+      }
+      if (Array.isArray(availableDevices) && availableDevices.length > 0) {
+        return availableDevices[0]?.deviceId ?? null;
+      }
+      return null;
+    },
+    [pickPreferredRemoteDeviceId]
+  );
 
   const openTwoFactorDialogForDevice = useCallback(
     (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
@@ -6614,6 +6715,13 @@ true;
         }
       } else {
         twoFactorTargetDeviceIdRef.current = null;
+        if (allowAnyDeviceForTwoFactorRef.current) {
+          const fallbackDeviceId =
+            activeRemoteDeviceIdRef.current || pickPreferredRemoteDeviceId(null);
+          if (fallbackDeviceId) {
+            twoFactorTargetDeviceIdRef.current = fallbackDeviceId;
+          }
+        }
       }
       setTwoFactorChallenge(null);
       setTwoFactorCode('');
@@ -6622,7 +6730,7 @@ true;
       setShowAnywhereAccessDialog(true);
       openedAnywhereAccessDialogRef.current = true;
     },
-    [applyRemoteSessionForDevice]
+    [applyRemoteSessionForDevice, pickPreferredRemoteDeviceId]
   );
 
   const applyChallengeTargetFromPayload = useCallback(
@@ -6840,11 +6948,15 @@ true;
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
-      const targetDeviceId =
-        challengeDeviceId ||
-        (allowAnyDeviceForTwoFactorRef.current
-          ? twoFactorTargetDeviceIdRef.current
-          : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current));
+      const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? (twoFactorTargetDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current ??
+          pickPreferredRemoteDeviceId(null))
+        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
+      if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
+        twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
+      }
+      const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
@@ -6977,6 +7089,7 @@ true;
     buildDefaultDeviceLabel,
     twoFactorDeviceLabel,
     handleAnywhereAccessComplete,
+    pickPreferredRemoteDeviceId,
   ]);
 
   // Verify 2FA code and register mobile keys
@@ -7006,11 +7119,15 @@ true;
                 (twoFactorChallenge as { _challengeDeviceId?: unknown })._challengeDeviceId
               ).trim()
             : '';
-      const targetDeviceId =
-        challengeDeviceId ||
-        (allowAnyDeviceForTwoFactorRef.current
-          ? twoFactorTargetDeviceIdRef.current
-          : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current));
+      const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
+        ? (twoFactorTargetDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current ??
+          pickPreferredRemoteDeviceId(null))
+        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
+      if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
+        twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
+      }
+      const targetDeviceId = challengeDeviceId || fallbackTargetDeviceId;
 
       // Generate or reuse native signing and ECDH keys (device-based).
       const existingSigningKeys = signingKeysRef.current;
@@ -7114,6 +7231,7 @@ true;
       const serverPublicKey = String(payload.serverEncryptionPublicKey);
 
       console.log('[2FA] Verification successful, storing keys...');
+      const isAddFlow = twoFactorFlowRef.current === 'add';
 
       const shouldActivateSession =
         !isAddFlow ||
@@ -7292,6 +7410,7 @@ true;
     applyRemoteSessionForDevice,
     persistRemoteSessionMap,
     handleAnywhereAccessComplete,
+    pickPreferredRemoteDeviceId,
     requestTwoFactorChallenge,
     userEmail,
   ]);
@@ -8155,10 +8274,16 @@ true;
       onDelete?.();
     };
 
+    const actionOpacity = translateX.interpolate({
+      inputRange: [-DEVICE_SWIPE_ACTION_WIDTH, -8, 0],
+      outputRange: [1, 0.2, 0],
+      extrapolate: 'clamp',
+    });
+
     return (
       <View style={styles.deviceSwipeRow}>
         {isSwipeEnabled ? (
-          <View style={styles.deviceSwipeAction}>
+          <Animated.View style={[styles.deviceSwipeAction, { opacity: actionOpacity }]}>
             <TouchableOpacity
               style={styles.deviceSwipeDeleteButton}
               onPress={handleDelete}
@@ -8170,7 +8295,7 @@ true;
                 <Text style={styles.deviceSwipeDeleteText}>Delete</Text>
               )}
             </TouchableOpacity>
-          </View>
+          </Animated.View>
         ) : null}
         <Animated.View
           style={[styles.deviceSwipeContent, { transform: [{ translateX }] }]}

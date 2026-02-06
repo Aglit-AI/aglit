@@ -156,45 +156,20 @@ type DeviceRegistration = {
 
 /**
  * User's remote access configuration stored in USER_TUNNELS KV.
- * Supports both legacy single-device and new multi-device formats.
+ * Multi-device format only (legacy fields removed).
  */
 type UserTunnelRecord = {
   userId: string;
-  // Legacy single-device fields (for backward compatibility)
-  tunnelUrl?: string;
-  publicAgentsUrl?: string;
-  publicChatsUrl?: string;
-  enabled?: boolean;
-  registeredAt?: string;
-  lastUpdated?: string;
-  // Multi-device support
   devices?: DeviceRegistration[];
 };
 
 /**
  * Get all enabled devices from a UserTunnelRecord.
- * Handles both legacy single-device and new multi-device formats.
  */
 const getEnabledDevices = (record: UserTunnelRecord): DeviceRegistration[] => {
-  // If multi-device format exists, use it
   if (record.devices && record.devices.length > 0) {
     return record.devices.filter(d => d.enabled);
   }
-
-  // Legacy single-device format: convert to device format
-  if (record.tunnelUrl && record.enabled !== false) {
-    return [
-      {
-        deviceId: 'legacy',
-        deviceName: 'Default',
-        tunnelUrl: record.tunnelUrl,
-        enabled: true,
-        registeredAt: record.registeredAt || new Date().toISOString(),
-        lastUpdated: record.lastUpdated || new Date().toISOString(),
-      },
-    ];
-  }
-
   return [];
 };
 
@@ -867,6 +842,33 @@ const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, s
   }
 };
 
+const logProxyAuthFailure = async (
+  label: string,
+  response: Response,
+  userId: string
+): Promise<void> => {
+  try {
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = contentType.toLowerCase().includes('application/json');
+    const cloned = response.clone();
+    if (isJson) {
+      const payload = await cloned.json().catch(() => null);
+      if (payload) {
+        console.warn(`⚠️ [Proxy] ${label} auth failed for user ${userId}`, payload);
+        return;
+      }
+    }
+    const rawText = await cloned.text().catch(() => '');
+    console.warn(`⚠️ [Proxy] ${label} auth failed for user ${userId}`, {
+      status: response.status,
+      contentType,
+      bodyPreview: rawText.slice(0, 300),
+    });
+  } catch (error) {
+    console.warn(`⚠️ [Proxy] ${label} auth failure logging errored for user ${userId}`, error);
+  }
+};
+
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
 
@@ -879,8 +881,7 @@ const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration 
     const bTime = Date.parse(b.lastUpdated || b.registeredAt || '') || 0;
     return bTime - aTime;
   });
-  const nonLegacy = sorted.find(device => device.deviceId !== 'legacy');
-  return nonLegacy ?? sorted[0];
+  return sorted[0];
 };
 
 const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
@@ -900,17 +901,6 @@ const findDeviceById = (record: UserTunnelRecord, deviceId: string): DeviceRegis
 
   if (record.devices && record.devices.length > 0) {
     return record.devices.find(device => device.deviceId === trimmed && device.enabled) ?? null;
-  }
-
-  if (trimmed === 'legacy' && record.tunnelUrl && record.enabled !== false) {
-    return {
-      deviceId: 'legacy',
-      deviceName: 'Default',
-      tunnelUrl: record.tunnelUrl,
-      enabled: true,
-      registeredAt: record.registeredAt || new Date().toISOString(),
-      lastUpdated: record.lastUpdated || new Date().toISOString(),
-    };
   }
 
   return null;
@@ -940,9 +930,8 @@ const proxyDesktopWithDeviceFallback = async (
       c,
       userId,
       {
-        ...tunnelRecord,
-        tunnelUrl: device.tunnelUrl,
-        enabled: device.enabled,
+        userId: tunnelRecord.userId,
+        devices: [device],
       },
       requestFactory
     );
@@ -1035,6 +1024,8 @@ const proxyDesktopWithRetries = async (
   requestFactory: ProxyRequestFactory
 ): Promise<ProxyAttemptResult> => {
   let tunnelData: UserTunnelRecord | null = initialTunnelData;
+  const pinnedDeviceId =
+    tunnelData?.devices && tunnelData.devices.length === 1 ? tunnelData.devices[0].deviceId : null;
 
   for (let attempt = 1; attempt <= MAX_TUNNEL_PROXY_ATTEMPTS; attempt++) {
     if (!tunnelData) {
@@ -1045,8 +1036,9 @@ const proxyDesktopWithRetries = async (
       };
     }
 
-    // Get tunnel URL - prefer legacy tunnelUrl, fall back to first enabled device
-    const effectiveTunnelUrl = tunnelData.tunnelUrl || getEnabledDevices(tunnelData)[0]?.tunnelUrl;
+    // Get tunnel URL from first enabled device
+    const effectiveDevice = getEnabledDevices(tunnelData)[0];
+    const effectiveTunnelUrl = effectiveDevice?.tunnelUrl;
     if (!effectiveTunnelUrl) {
       return {
         ok: false,
@@ -1124,24 +1116,40 @@ const proxyDesktopWithRetries = async (
       };
     }
 
-    if (!latestTunnelData.enabled) {
-      return {
-        ok: false,
-        reason: 'disabled',
-        details: 'Tunnel disabled during retry',
-      };
-    }
-
-    if (
-      latestTunnelData.tunnelUrl !== tunnelData.tunnelUrl ||
-      latestTunnelData.lastUpdated !== tunnelData.lastUpdated
-    ) {
-      console.log(
-        `🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestTunnelData.tunnelUrl}`
+    if (pinnedDeviceId) {
+      const pinnedDevice = latestTunnelData.devices?.find(
+        device => device.deviceId === pinnedDeviceId && device.enabled
       );
+      if (!pinnedDevice) {
+        return {
+          ok: false,
+          reason: 'disabled',
+          details: 'Target device is no longer enabled',
+        };
+      }
+      const latestUrl = pinnedDevice.tunnelUrl;
+      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
+        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+      }
+      tunnelData = {
+        userId: latestTunnelData.userId,
+        devices: [pinnedDevice],
+      };
+    } else {
+      const enabledDevices = getEnabledDevices(latestTunnelData);
+      if (enabledDevices.length === 0) {
+        return {
+          ok: false,
+          reason: 'disabled',
+          details: 'No enabled devices during retry',
+        };
+      }
+      const latestUrl = enabledDevices[0]?.tunnelUrl;
+      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
+        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+      }
+      tunnelData = latestTunnelData;
     }
-
-    tunnelData = latestTunnelData;
   }
 
   return {
@@ -1158,6 +1166,8 @@ const proxyDesktopWithRetriesRaw = async (
   requestFactory: ProxyRequestFactory
 ): Promise<ProxyAttemptRawResult> => {
   let tunnelData: UserTunnelRecord | null = initialTunnelData;
+  const pinnedDeviceId =
+    tunnelData?.devices && tunnelData.devices.length === 1 ? tunnelData.devices[0].deviceId : null;
 
   for (let attempt = 1; attempt <= MAX_TUNNEL_PROXY_ATTEMPTS; attempt++) {
     if (!tunnelData) {
@@ -1168,8 +1178,9 @@ const proxyDesktopWithRetriesRaw = async (
       };
     }
 
-    // Get tunnel URL - prefer legacy tunnelUrl, fall back to first enabled device
-    const effectiveTunnelUrl = tunnelData.tunnelUrl || getEnabledDevices(tunnelData)[0]?.tunnelUrl;
+    // Get tunnel URL from first enabled device
+    const effectiveDevice = getEnabledDevices(tunnelData)[0];
+    const effectiveTunnelUrl = effectiveDevice?.tunnelUrl;
     if (!effectiveTunnelUrl) {
       return {
         ok: false,
@@ -1219,24 +1230,40 @@ const proxyDesktopWithRetriesRaw = async (
       };
     }
 
-    if (!latestTunnelData.enabled) {
-      return {
-        ok: false,
-        reason: 'disabled',
-        details: 'Tunnel disabled during retry',
-      };
-    }
-
-    if (
-      latestTunnelData.tunnelUrl !== tunnelData.tunnelUrl ||
-      latestTunnelData.lastUpdated !== tunnelData.lastUpdated
-    ) {
-      console.log(
-        `🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestTunnelData.tunnelUrl}`
+    if (pinnedDeviceId) {
+      const pinnedDevice = latestTunnelData.devices?.find(
+        device => device.deviceId === pinnedDeviceId && device.enabled
       );
+      if (!pinnedDevice) {
+        return {
+          ok: false,
+          reason: 'disabled',
+          details: 'Target device is no longer enabled',
+        };
+      }
+      const latestUrl = pinnedDevice.tunnelUrl;
+      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
+        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+      }
+      tunnelData = {
+        userId: latestTunnelData.userId,
+        devices: [pinnedDevice],
+      };
+    } else {
+      const enabledDevices = getEnabledDevices(latestTunnelData);
+      if (enabledDevices.length === 0) {
+        return {
+          ok: false,
+          reason: 'disabled',
+          details: 'No enabled devices during retry',
+        };
+      }
+      const latestUrl = enabledDevices[0]?.tunnelUrl;
+      if (latestUrl && latestUrl !== effectiveTunnelUrl) {
+        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+      }
+      tunnelData = latestTunnelData;
     }
-
-    tunnelData = latestTunnelData;
   }
 
   return {
@@ -3374,30 +3401,53 @@ const registerRemoteAccess = async (c: any) => {
     );
   }
 
-  const publicAgentsUrl = `${tunnelUrl}/remote-access/user/api/agents`;
-  const publicChatsUrl = `${tunnelUrl}/remote-access/user/api/chats`;
+  const legacyDeviceId = `legacy-${await hashToken(tunnelUrl)}`;
+  const deviceName = 'Desktop';
+  const now = new Date().toISOString();
 
-  const tunnelData = {
-    userId: authenticatedUser.id,
+  const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
+    type: 'text',
+    cacheTtlBypass: true,
+  } as any);
+
+  const record: UserTunnelRecord = existingStr
+    ? JSON.parse(existingStr)
+    : { userId: authenticatedUser.id, devices: [] };
+
+  if (!record.devices) {
+    record.devices = [];
+  }
+
+  const existingIndex = record.devices.findIndex(d => d.deviceId === legacyDeviceId);
+  const newDevice: DeviceRegistration = {
+    deviceId: legacyDeviceId,
+    deviceName,
     tunnelUrl,
-    publicAgentsUrl,
-    publicChatsUrl,
-    enabled,
-    registeredAt: new Date().toISOString(),
-    lastUpdated: new Date().toISOString(),
+    enabled: enabled ?? true,
+    registeredAt: existingIndex >= 0 ? record.devices[existingIndex].registeredAt : now,
+    lastUpdated: now,
+    lastSeen: now,
   };
 
-  await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(tunnelData));
+  if (existingIndex >= 0) {
+    record.devices[existingIndex] = newDevice;
+    console.log(
+      `📱 [UserManagement] Updated legacy device ${legacyDeviceId} for user ${authenticatedUser.id}`
+    );
+  } else {
+    record.devices.push(newDevice);
+    console.log(
+      `📱 [UserManagement] Registered legacy device ${legacyDeviceId} for user ${authenticatedUser.id}`
+    );
+  }
 
-  console.log(
-    `✅ [UserManagement] Registered tunnel for user ${authenticatedUser.id}: ${tunnelUrl}`
-  );
+  await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
 
   return c.json({
     success: true,
     message: 'Tunnel URL registered successfully',
     userId: authenticatedUser.id,
-    tunnelUrl,
+    deviceId: legacyDeviceId,
   });
 };
 
@@ -3589,18 +3639,6 @@ app.post('/me/devices', requireAuth, async c => {
     // Ensure devices array exists
     if (!record.devices) {
       record.devices = [];
-
-      // Migrate legacy single-device format to devices array
-      if (record.tunnelUrl) {
-        record.devices.push({
-          deviceId: 'legacy',
-          deviceName: 'Legacy Device',
-          tunnelUrl: record.tunnelUrl,
-          enabled: record.enabled ?? true,
-          registeredAt: record.registeredAt || new Date().toISOString(),
-          lastUpdated: record.lastUpdated || new Date().toISOString(),
-        });
-      }
     }
 
     // Find existing device or create new one
@@ -3628,9 +3666,6 @@ app.post('/me/devices', requireAuth, async c => {
         `📱 [UserManagement] Registered new device ${deviceId} for user ${authenticatedUser.id}: ${deviceName}`
       );
     }
-
-    // Update the record's lastUpdated
-    record.lastUpdated = now;
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
 
@@ -3725,8 +3760,6 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
       );
     }
 
-    record.lastUpdated = new Date().toISOString();
-
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
 
     console.log(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
@@ -3794,7 +3827,7 @@ app.get('/me/devices', requireAuth, async c => {
         lastSeen: d.lastSeen,
         // Don't expose tunnelUrl for security
       })),
-      totalDevices: record.devices?.length ?? (record.tunnelUrl ? 1 : 0),
+      totalDevices: record.devices?.length ?? 0,
     });
   } catch (error) {
     console.error('List devices error:', error);
@@ -3990,9 +4023,8 @@ app.get('/me/agents', requireAuth, async c => {
       c,
       userId,
       {
-        ...tunnelRecord,
-        tunnelUrl: device.tunnelUrl,
-        enabled: device.enabled,
+        userId: tunnelRecord.userId,
+        devices: [device],
       },
       tunnelUrl => ({
         url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents'),
@@ -4041,6 +4073,9 @@ app.get('/me/agents', requireAuth, async c => {
     }
 
     const proxiedResponse = proxyResult.response;
+    if (proxiedResponse.status === 401) {
+      await logProxyAuthFailure('Agents', proxiedResponse, userId);
+    }
     const headers = new Headers(proxiedResponse.headers);
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
@@ -4098,16 +4133,6 @@ app.get('/me/chats', requireAuth, async c => {
             'No remote access tunnel registered. Please enable remote access in desktop app.',
         },
         404
-      );
-    }
-
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
       );
     }
 
@@ -4270,16 +4295,6 @@ app.get('/me/chats/search', requireAuth, async c => {
             'No remote access tunnel registered. Please enable remote access in desktop app.',
         },
         404
-      );
-    }
-
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
       );
     }
 
@@ -4449,16 +4464,6 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
             'No remote access tunnel registered. Please enable remote access in desktop app.',
         },
         404
-      );
-    }
-
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
       );
     }
 
@@ -4633,16 +4638,6 @@ app.get('/me/provider-settings', requireAuth, async c => {
       );
     }
 
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
-      );
-    }
-
     const baseHeaders = {
       Authorization: c.req.header('Authorization') || '',
       'Content-Type': 'application/json',
@@ -4747,16 +4742,6 @@ app.put('/me/provider-settings', requireAuth, async c => {
             'No remote access tunnel registered. Please enable remote access in desktop app.',
         },
         404
-      );
-    }
-
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
       );
     }
 
@@ -4867,16 +4852,6 @@ app.get('/me/provider-models', requireAuth, async c => {
             'No remote access tunnel registered. Please enable remote access in desktop app.',
         },
         404
-      );
-    }
-
-    if (!tunnelRecord.enabled) {
-      return c.json(
-        {
-          error: 'Forbidden',
-          message: 'Remote access is disabled',
-        },
-        403
       );
     }
 

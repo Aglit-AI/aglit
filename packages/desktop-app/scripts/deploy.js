@@ -603,8 +603,8 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
     .readdirSync(releaseDir)
     .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
   if (sparkleFiles.length > 0) {
-    const invalidSparkle = sparkleFiles.filter(file =>
-      !verifySparkleZipExtractable(path.join(releaseDir, file))
+    const invalidSparkle = sparkleFiles.filter(
+      file => !verifySparkleZipExtractable(path.join(releaseDir, file))
     );
     if (invalidSparkle.length > 0) {
       log(`⚠️ Previous Sparkle zips failed extraction. Re-downloading with --clobber...`);
@@ -616,9 +616,7 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
         .readdirSync(releaseDir)
         .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
     }
-    const repaired = sparkleFiles.filter(file =>
-      repairSparkleZip(path.join(releaseDir, file))
-    );
+    const repaired = sparkleFiles.filter(file => repairSparkleZip(path.join(releaseDir, file)));
     if (repaired.length > 0 || sparkleFiles.length > 0) {
       cleanupNonSparkleZips();
       return true;
@@ -676,15 +674,10 @@ function verifySparkleZipExtractable(zipPath) {
   if (!fs.existsSync(zipPath)) {
     return false;
   }
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-verify-'));
-  let ok = tryRun(`ditto -xk ${SPARKLE_DITTO_COPY_FLAGS} ${quote(zipPath)} ${quote(tempDir)}`);
-  if (!ok) {
-    ok = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
+  if (tryRun(`unzip -t ${quote(zipPath)}`, { silent: true })) {
+    return true;
   }
-  try {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  } catch {}
-  return ok;
+  return false;
 }
 
 function repairSparkleZip(zipPath) {

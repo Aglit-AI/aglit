@@ -12,6 +12,7 @@ export interface ProviderQuotaDialogProps {
   provider: Provider | null;
   providerLabel: string;
   message: string;
+  kind?: 'quota' | 'account';
   onClose: () => void;
   onUpgrade?: () => void;
   onSwapProviderOrAccount?: () => void;
@@ -22,6 +23,7 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
   provider,
   providerLabel,
   message,
+  kind = 'quota',
   onClose,
   onUpgrade,
   onSwapProviderOrAccount,
@@ -33,7 +35,18 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
     }
     return getAssetPath(getProviderLogoFile(provider));
   }, [provider]);
-  const title = `${resolvedProviderLabel} quota reached`;
+  const title =
+    kind === 'account'
+      ? `${resolvedProviderLabel} account needs attention`
+      : `${resolvedProviderLabel} quota reached`;
+  const headline =
+    kind === 'account'
+      ? `${resolvedProviderLabel} account verification required`
+      : `${resolvedProviderLabel} quota used up`;
+  const subheading =
+    kind === 'account'
+      ? 'Verify, upgrade, or swap accounts to keep chatting.'
+      : 'Upgrade or swap accounts to keep chatting.';
 
   return (
     <Dialog isOpen={isOpen} onClose={onClose} title={title} maxWidth="sm" showHeaderIcon={false}>
@@ -47,10 +60,8 @@ export const ProviderQuotaDialog = memo(function ProviderQuotaDialog({
             )}
           </div>
           <div className="space-y-1">
-            <p className="text-sm font-semibold text-slate-100">
-              {resolvedProviderLabel} quota used up
-            </p>
-            <p className="text-xs text-slate-400">Upgrade or swap accounts to keep chatting.</p>
+            <p className="text-sm font-semibold text-slate-100">{headline}</p>
+            <p className="text-xs text-slate-400">{subheading}</p>
           </div>
         </div>
 

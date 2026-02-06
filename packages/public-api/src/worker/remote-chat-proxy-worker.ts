@@ -58,29 +58,16 @@ const parseCompositeAgentId = (
 
 /**
  * Get all enabled devices from a TunnelRegistration.
- * Handles both legacy single-device and new multi-device formats.
  */
 const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => {
   if (record.devices && record.devices.length > 0) {
     return record.devices.filter(d => d.enabled);
   }
-  if (record.tunnelUrl && record.enabled !== false) {
-    return [
-      {
-        deviceId: 'legacy',
-        deviceName: 'Default',
-        tunnelUrl: record.tunnelUrl,
-        enabled: true,
-        registeredAt: new Date().toISOString(),
-        lastUpdated: new Date().toISOString(),
-      },
-    ];
-  }
   return [];
 };
 
 /**
- * Select the primary device for routing (most recently updated, preferring non-legacy).
+ * Select the primary device for routing (most recently updated).
  */
 const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
   if (!devices.length) {
@@ -91,8 +78,7 @@ const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration 
     const bTime = Date.parse(b.lastUpdated || b.registeredAt || '') || 0;
     return bTime - aTime;
   });
-  const nonLegacy = sorted.find(device => device.deviceId !== 'legacy');
-  return nonLegacy ?? sorted[0];
+  return sorted[0];
 };
 
 const orderDevicesForFallback = (devices: DeviceRegistration[]): DeviceRegistration[] => {
@@ -113,17 +99,6 @@ const findDeviceById = (
 ): DeviceRegistration | undefined => {
   if (record.devices) {
     return record.devices.find(d => d.deviceId === deviceId && d.enabled);
-  }
-  // Legacy format: only one device exists, so accept any requested ID.
-  if (record.tunnelUrl && record.enabled !== false) {
-    return {
-      deviceId: 'legacy',
-      deviceName: 'Default',
-      tunnelUrl: record.tunnelUrl,
-      enabled: true,
-      registeredAt: new Date().toISOString(),
-      lastUpdated: new Date().toISOString(),
-    };
   }
   return undefined;
 };
@@ -199,6 +174,55 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_remote_session', // 2FA session token for Anywhere Access
   'CF_Authorization',
 ]);
+const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
+const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
+
+const buildChallengeDeviceKey = (userId: string, challengeId: string): string =>
+  `${CHALLENGE_DEVICE_PREFIX}${userId}:${challengeId}`;
+
+const storeChallengeDeviceMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  challengeId: string,
+  deviceId: string
+): Promise<void> => {
+  if (!env.USER_SESSIONS) {
+    return;
+  }
+  try {
+    await env.USER_SESSIONS.put(
+      buildChallengeDeviceKey(userId, challengeId),
+      JSON.stringify({
+        deviceId,
+        storedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: CHALLENGE_DEVICE_TTL_SECONDS }
+    );
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to persist challenge->device mapping', error);
+  }
+};
+
+const loadChallengeDeviceMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  challengeId: string
+): Promise<string | null> => {
+  if (!env.USER_SESSIONS) {
+    return null;
+  }
+  try {
+    const stored = await env.USER_SESSIONS.get(buildChallengeDeviceKey(userId, challengeId), {
+      type: 'json',
+    } as any);
+    if (stored && typeof (stored as any).deviceId === 'string') {
+      return String((stored as any).deviceId);
+    }
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to load challenge->device mapping', error);
+  }
+  return null;
+};
 
 const attachDeviceInfoToAuthPayload = (
   payload: Record<string, unknown>,
@@ -2465,7 +2489,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const normalizeAuthProxyResponse = async (
     response: Response,
-    device?: DeviceRegistration | null
+    device: DeviceRegistration | null,
+    userId: string
   ): Promise<Response> => {
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.toLowerCase().includes('application/json');
@@ -2496,6 +2521,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       }
 
       const enriched = isRecord(parsed) ? attachDeviceInfoToAuthPayload(parsed, device) : parsed;
+      if (device?.deviceId && isRecord(parsed)) {
+        const challengeId =
+          typeof parsed.challengeId === 'string'
+            ? parsed.challengeId.trim()
+            : isRecord(parsed.challenge) && typeof parsed.challenge.challengeId === 'string'
+              ? parsed.challenge.challengeId.trim()
+              : '';
+        if (challengeId) {
+          await storeChallengeDeviceMapping(getRemoteEnv(c), userId, challengeId, device.deviceId);
+        }
+      }
       const headers = new Headers(response.headers);
       headers.set('content-type', 'application/json; charset=UTF-8');
       headers.delete('content-length');
@@ -2596,6 +2632,31 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const orderedDevices = orderDevicesForFallback(enabledDevices);
     const isVerifyRequest = authMethod === 'POST';
     let devicesToTry = orderedDevices;
+    let challengeDeviceId: string | null = null;
+    if (isVerifyRequest && authBodyBuffer) {
+      try {
+        const decoded = new TextDecoder().decode(authBodyBuffer);
+        const parsedBody = decoded ? JSON.parse(decoded) : null;
+        if (parsedBody && typeof parsedBody.challengeId === 'string') {
+          challengeDeviceId = parsedBody.challengeId.trim();
+        }
+      } catch (error) {
+        console.warn('[RemoteChatProxy] Failed to parse auth body for challengeId', error);
+      }
+    }
+    if (!requestedDeviceId && isVerifyRequest && challengeDeviceId) {
+      const mappedDeviceId = await loadChallengeDeviceMapping(
+        getRemoteEnv(c),
+        user.id,
+        challengeDeviceId
+      );
+      if (mappedDeviceId) {
+        const mappedDevice = findDeviceById(tunnelInfo, mappedDeviceId);
+        if (mappedDevice) {
+          devicesToTry = [mappedDevice];
+        }
+      }
+    }
     if (requestedDeviceId) {
       const requestedDevice = findDeviceById(tunnelInfo, requestedDeviceId);
       if (!requestedDevice) {
@@ -2654,10 +2715,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         );
         const response = await fetch(proxyRequest);
         if (response.ok || response.status === 401) {
-          return await normalizeAuthProxyResponse(response, device);
+          return await normalizeAuthProxyResponse(response, device, user.id);
         }
         if (![502, 503, 504, 530].includes(response.status)) {
-          return await normalizeAuthProxyResponse(response, device);
+          return await normalizeAuthProxyResponse(response, device, user.id);
         }
         await response.body?.cancel();
       } catch {
@@ -3412,7 +3473,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           }
         }
         if (isAuthRequest) {
-          return await normalizeAuthProxyResponse(response);
+          return await normalizeAuthProxyResponse(response, null, user.id);
         }
         const html = await response.text();
         const apiPrefix =
