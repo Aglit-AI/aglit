@@ -16,6 +16,12 @@ import java.util.Date
 
 class AglitFirebaseMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
+    if (BuildConfig.DEBUG) {
+      Log.i(
+        "AglitFCM",
+        "onMessageReceived dataKeys=${remoteMessage.data.keys} hasNotification=${remoteMessage.notification != null}"
+      )
+    }
     if (AglitNotificationDecryptor.handleMessage(this, remoteMessage)) {
       return
     }

@@ -125,6 +125,13 @@ if (Platform.OS !== 'web') {
     }),
   });
 
+  if (Platform.OS === 'android') {
+    void Notifications.setNotificationChannelAsync('default', {
+      name: 'Default',
+      importance: Notifications.AndroidImportance.DEFAULT,
+    });
+  }
+
   // Set up notification categories for actionable notifications
   // These enable action buttons on notifications when actionable mode is enabled in desktop settings
   void Notifications.setNotificationCategoryAsync('tool_approval', [

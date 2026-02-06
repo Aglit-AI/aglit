@@ -27,6 +27,23 @@ const virtualEntry = path.join(expoDir, '.virtual-metro-entry');
 const virtualEntryJs = `${virtualEntry}.js`;
 const nativeDepsHashFile = path.join(expoDir, '.native-deps-hash');
 
+if (!process.env.GRADLE_USER_HOME) {
+  process.env.GRADLE_USER_HOME = localGradleHome;
+}
+
+try {
+  fs.mkdirSync(process.env.GRADLE_USER_HOME, { recursive: true });
+} catch {
+  // Ignore failures, Gradle will fall back to default behavior.
+}
+
+if (!process.env.EXPO_PROJECT_ROOT) {
+  process.env.EXPO_PROJECT_ROOT = projectRoot;
+}
+if (!process.env.EXPO_NO_METRO_WORKSPACE_ROOT) {
+  process.env.EXPO_NO_METRO_WORKSPACE_ROOT = '1';
+}
+
 const sleep = ms => {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 };
@@ -623,7 +640,7 @@ function bootAndroidEmulatorIfNeeded() {
   const avdName = avds[0];
   console.log(`[mobile-app] No Android emulator running, booting AVD: ${avdName}`);
 
-  const emulatorArgs = ['-avd', avdName, '-no-snapshot-load', '-no-boot-anim'];
+  const emulatorArgs = ['-avd', avdName, '-no-snapshot-load', '-no-snapshot-save', '-no-boot-anim'];
   if (process.platform === 'win32') {
     emulatorArgs.push('-gpu', 'swiftshader_indirect');
   }
