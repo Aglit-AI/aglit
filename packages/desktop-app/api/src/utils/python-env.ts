@@ -114,6 +114,11 @@ function findPython311(): string | undefined {
     return bundled;
   }
 
+  // Packaged builds must not fall back to system Python.
+  if (!PathManager.isDevMode()) {
+    return undefined;
+  }
+
   // Fall back to system Python 3.11 or 3.12
   const { execSync } = require('child_process');
   const currentPlatform = process.platform;
@@ -229,10 +234,11 @@ export function fixVenvConfig(venvName: string): void {
   // Find Python 3.11 or 3.12 (required for ML package compatibility)
   const pythonPath = findPython311();
   if (!pythonPath) {
-    console.warn(
-      `[python-env] Python 3.11/3.12 not found on system. Cannot fix venv config for ${venvName}. ` +
+    const message = PathManager.isDevMode()
+      ? `[python-env] Python 3.11/3.12 not found on system. Cannot fix venv config for ${venvName}. ` +
         'Please install Python 3.11 or 3.12 for full functionality.'
-    );
+      : `[python-env] Bundled Python runtime not found. Cannot fix venv config for ${venvName}.`;
+    console.warn(message);
     return;
   }
 

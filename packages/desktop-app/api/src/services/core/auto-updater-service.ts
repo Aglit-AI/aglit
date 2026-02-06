@@ -21,6 +21,7 @@ const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
 ];
+let windowsInstallerLaunchGlobalInProgress = false;
 
 export interface UpdateInfo {
   version: string;
@@ -77,6 +78,8 @@ export class AutoUpdaterService extends EventEmitter {
   private isDownloadingUpdate = false;
   private hasRetriedFullDownload = false;
   private hasRetriedNetworkDownload = false;
+  private autoInstallTimer: NodeJS.Timeout | null = null;
+  private windowsInstallerLaunchInProgress = false;
 
   constructor() {
     super();
@@ -90,7 +93,7 @@ export class AutoUpdaterService extends EventEmitter {
   private setupAutoUpdater(): void {
     // Configure auto-updater
     autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
-    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.autoInstallOnAppQuit = process.platform !== 'win32';
     this.defaultHttpExecutor = (autoUpdater as { httpExecutor?: unknown }).httpExecutor ?? null;
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -901,18 +904,20 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     try {
-      const args = silent ? ['/S'] : [];
-      const child = spawn(installerPath, args, { detached: true, stdio: 'ignore' });
-      child.unref();
+      if (this.windowsInstallerLaunchInProgress || windowsInstallerLaunchGlobalInProgress) {
+        console.log('⏸️ [AutoUpdater] Windows installer launch already in progress; skipping.');
+        return true;
+      }
+      this.windowsInstallerLaunchInProgress = true;
+      windowsInstallerLaunchGlobalInProgress = true;
       console.log(
-        `🚀 [AutoUpdater] Launched pending installer (${silent ? 'silent' : 'interactive'}).`
+        `🚀 [AutoUpdater] Launching pending installer (${silent ? 'silent' : 'interactive'}).`
       );
-      setTimeout(() => {
-        console.log('🔁 [AutoUpdater] Exiting app so installer can run...');
-        app.exit(0);
-      }, 1500);
+      this.launchWindowsInstallerWithPreKill(installerPath, { silent });
       return true;
     } catch (error) {
+      this.windowsInstallerLaunchInProgress = false;
+      windowsInstallerLaunchGlobalInProgress = false;
       console.warn('⚠️ Failed to launch pending installer:', error);
       return false;
     }
@@ -1013,10 +1018,23 @@ export class AutoUpdaterService extends EventEmitter {
     autoUpdater.on('update-downloaded', info => {
       console.log('✅ Update downloaded, ready to install:', info.version);
       console.log(`📋 Auto-install setting: ${this.autoInstallAfterDownload}`);
-      this.seedWindowsInstallerCache(
-        (info as { downloadedFile?: string }).downloadedFile,
-        info.version ?? undefined
-      );
+      // Keep installer cache pinned to the currently installed app version.
+      // If install fails and app stays on the old version, seeding cache with the
+      // newly-downloaded version poisons differential baseline and forces full downloads.
+      if (process.platform === 'win32') {
+        const downloadedVersion = info.version ?? null;
+        const currentVersion = app.getVersion();
+        if (!downloadedVersion || this.compareVersions(downloadedVersion, currentVersion) <= 0) {
+          this.seedWindowsInstallerCache(
+            (info as { downloadedFile?: string }).downloadedFile,
+            downloadedVersion ?? undefined
+          );
+        } else {
+          console.log(
+            `⏭️ [AutoUpdater] Skipping cache reseed for downloaded v${downloadedVersion} while running v${currentVersion}.`
+          );
+        }
+      }
       this.isDownloadingUpdate = false;
       this.updateDownloaded = true;
       this.availableVersion = info.version ?? this.availableVersion;
@@ -1030,7 +1048,12 @@ export class AutoUpdaterService extends EventEmitter {
         console.log(
           `⚡ Auto-install enabled; waiting ${UPDATE_READY_DELAY_MS}ms for file system sync...`
         );
-        setTimeout(async () => {
+        if (this.autoInstallTimer) {
+          clearTimeout(this.autoInstallTimer);
+          this.autoInstallTimer = null;
+        }
+        this.autoInstallTimer = setTimeout(async () => {
+          this.autoInstallTimer = null;
           try {
             // Wait for the extracted update to be properly signed before installing
             // This helps mitigate race conditions with Squirrel.Mac's ShipIt
@@ -1653,13 +1676,6 @@ export class AutoUpdaterService extends EventEmitter {
         return;
       }
 
-      if (result.status === 'no-update') {
-        this.emitUpdateError(
-          new Error('Update is no longer available. Please check for updates again.')
-        );
-        return;
-      }
-
       if (result.status === 'error') {
         this.emitUpdateError(new Error(result.stderr || 'Sparkle update download failed'));
         return;
@@ -2276,6 +2292,12 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    // If user manually clicked install, cancel any pending auto-install timer to avoid double launch.
+    if (this.autoInstallTimer) {
+      clearTimeout(this.autoInstallTimer);
+      this.autoInstallTimer = null;
+    }
+
     if (this.sparkleEnabled) {
       this.installUpdateWithSparkle();
       return;
@@ -2289,6 +2311,12 @@ export class AutoUpdaterService extends EventEmitter {
     if (process.platform === 'win32') {
       const pending = this.getPendingWindowsUpdate();
       if (pending?.installerPath) {
+        if (this.windowsInstallerLaunchInProgress || windowsInstallerLaunchGlobalInProgress) {
+          console.log('⏸️ [AutoUpdater] Windows installer launch already in progress; skipping.');
+          return;
+        }
+        this.windowsInstallerLaunchInProgress = true;
+        windowsInstallerLaunchGlobalInProgress = true;
         console.log('🪟 [AutoUpdater] Launching Windows installer via helper...');
         this.launchWindowsInstallerWithPreKill(pending.installerPath, { silent: false });
         return;
@@ -2406,12 +2434,29 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const args = silent ? ['/S'] : [];
+    if (!fs.existsSync(installerPath)) {
+      this.windowsInstallerLaunchInProgress = false;
+      console.warn(`⚠️ [AutoUpdater] Installer not found at ${installerPath}`);
+      return;
+    }
+
+    const args = silent ? ['--updated', '/S'] : ['--updated'];
+    const argumentListLiteral = args.map(arg => `'${arg.replace(/'/g, "''")}'`).join(', ');
+    const currentPid = process.pid;
     const quotedInstaller = `"${installerPath.replace(/"/g, '""')}"`;
+    autoUpdater.autoInstallOnAppQuit = false;
+    this.updateDownloaded = false;
     const psCommand = [
-      'Start-Sleep -Milliseconds 500;',
-      "Get-Process | Where-Object { $_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*') } | Stop-Process -Force -ErrorAction SilentlyContinue;",
-      `Start-Process -FilePath ${quotedInstaller}${args.length > 0 ? ` -ArgumentList '${args.join(' ')}'` : ''} -ErrorAction SilentlyContinue;`,
+      `$targetPid = ${currentPid};`,
+      '$deadline = (Get-Date).AddSeconds(30);',
+      'while (Get-Process -Id $targetPid -ErrorAction SilentlyContinue) {',
+      '  if ((Get-Date) -ge $deadline) { break }',
+      '  Start-Sleep -Milliseconds 250',
+      '}',
+      "Start-Process -FilePath 'taskkill.exe' -ArgumentList '/F','/T','/IM','Aglit AI.exe' -WindowStyle Hidden -ErrorAction SilentlyContinue;",
+      "Get-Process | Where-Object { ($_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*')) -or ($_.CommandLine -and $_.CommandLine -like '*Aglit AI*') } | Stop-Process -Force -ErrorAction SilentlyContinue;",
+      "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like '*\\\\Aglit AI\\\\chrome-native-host\\\\*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} };",
+      `Start-Process -FilePath ${quotedInstaller} -ArgumentList ${argumentListLiteral} -ErrorAction SilentlyContinue;`,
     ].join(' ');
 
     try {
@@ -2422,13 +2467,15 @@ export class AutoUpdaterService extends EventEmitter {
       );
       child.unref();
     } catch (error) {
+      this.windowsInstallerLaunchInProgress = false;
+      windowsInstallerLaunchGlobalInProgress = false;
       console.warn('⚠️ [AutoUpdater] Failed to launch installer helper:', error);
     }
 
     setTimeout(() => {
       console.log('🔄 Exiting app for Windows installer...');
       app.exit(0);
-    }, 250);
+    }, 500);
   }
 
   /**

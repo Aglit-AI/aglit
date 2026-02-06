@@ -1530,6 +1530,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
     environmentVerified = true;
     return;
   }
+  const packagedRuntime = !PathManager.isDevMode();
 
   // Fix pyvenv.cfg if it was created on a different platform (e.g., synced from macOS to Windows)
   fixVenvConfig('kokoro-tts');
@@ -1549,6 +1550,31 @@ async function ensureKokoroEnvironment(): Promise<void> {
   if (initialCheck.ready) {
     environmentVerified = true; // Cache success to avoid repeat checks
     return;
+  }
+
+  if (packagedRuntime) {
+    setupPromise = (async () => {
+      const startWait = Date.now();
+      while (Date.now() - startWait < 120000) {
+        const check = await checkKokoroEnvironment();
+        if (check.ready) {
+          environmentVerified = true;
+          return;
+        }
+        await delay(2000);
+      }
+      throw new Error(
+        `Kokoro Python environment at ${getVenvDir()} is not ready. ` +
+          'This packaged build requires bundled runtime assets (tts.tar.gz) extracted at startup.'
+      );
+    })();
+
+    try {
+      await setupPromise;
+      return;
+    } finally {
+      setupPromise = null;
+    }
   }
 
   // Create the setup promise

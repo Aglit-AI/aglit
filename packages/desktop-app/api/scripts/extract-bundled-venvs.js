@@ -409,7 +409,34 @@ function fixPythonSymlinks(venvPath) {
 function isUsingBundledPython(pythonPath, destDir) {
   try {
     if (process.platform === 'win32') {
-      return fs.existsSync(pythonPath);
+      if (!fs.existsSync(pythonPath)) {
+        return false;
+      }
+      const venvPath = path.dirname(path.dirname(pythonPath));
+      const cfgPath = path.join(venvPath, 'pyvenv.cfg');
+      if (!fs.existsSync(cfgPath)) {
+        return false;
+      }
+
+      const cfg = fs.readFileSync(cfgPath, 'utf8');
+      const bundledPython = path.resolve(getBundledPythonPath()).toLowerCase();
+      const normalized = cfg.replace(/\r/g, '');
+      const homeLine = normalized
+        .split('\n')
+        .find(line => line.trim().toLowerCase().startsWith('home ='));
+      const executableLine = normalized
+        .split('\n')
+        .find(line => line.trim().toLowerCase().startsWith('executable ='));
+      const homeValue = homeLine ? homeLine.split('=').slice(1).join('=').trim() : '';
+      const executableValue = executableLine
+        ? executableLine.split('=').slice(1).join('=').trim()
+        : '';
+
+      const homeLooksBundled = homeValue.toLowerCase().includes('python-standalone\\python');
+      const executableMatchesBundled = executableValue
+        ? path.resolve(executableValue).toLowerCase() === bundledPython
+        : true;
+      return homeLooksBundled && executableMatchesBundled;
     }
     const stats = fs.lstatSync(pythonPath);
     if (!stats.isSymbolicLink()) {

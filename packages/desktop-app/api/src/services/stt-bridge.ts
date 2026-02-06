@@ -1006,6 +1006,7 @@ async function createWhisperVenv(): Promise<void> {
  * On Windows/Linux: auto-creates venv with openai-whisper if missing.
  */
 async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
+  const packagedRuntime = !PathManager.isDevMode();
   // Fix pyvenv.cfg if it was created on a different platform (e.g., synced from macOS to Windows)
   fixVenvConfig('whisper');
   fixVenvConfig('whisper-diarize-local');
@@ -1017,8 +1018,9 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   const venvPath = getVenvDir();
   const pythonPath = getVenvPython();
 
-  // On non-macOS platforms, auto-create the venv if it doesn't exist
-  if (process.platform !== 'darwin' && !fs.existsSync(pythonPath)) {
+  // In development on non-macOS, auto-create the venv if it doesn't exist.
+  // Packaged builds must use the bundled runtime assets instead of system Python.
+  if (process.platform !== 'darwin' && PathManager.isDevMode() && !fs.existsSync(pythonPath)) {
     await createWhisperVenv();
     if (await isPythonEnvReady()) {
       return;
@@ -1062,7 +1064,7 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
 
     throw new Error(
       `Whisper Python environment not found at ${venvPath}. ` +
-        `The venv should be pre-built and bundled with the app. ` +
+        `The venv should be provided by runtime assets (stt.tar.gz) and extracted on startup. ` +
         `Run 'node scripts/bundle-python-venvs.js' to create the bundle.`
     );
   }
@@ -1095,7 +1097,9 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
     `Whisper Python environment at ${venvPath} is incomplete (${backendName} not found). ` +
       (process.platform === 'darwin'
         ? `The venv should be pre-built with mlx_whisper installed.`
-        : `Try deleting ${venvPath} and restarting the app to re-create it.`)
+        : packagedRuntime
+          ? `This build expects the bundled runtime assets (stt.tar.gz). Restart the app to re-run extraction or reinstall if extraction keeps failing.`
+          : `Try deleting ${venvPath} and restarting the app to re-create it.`)
   );
 }
 

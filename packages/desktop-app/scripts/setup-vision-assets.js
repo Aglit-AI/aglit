@@ -82,6 +82,8 @@ const defaultImageModelPath = path.join(venvModelsDir, defaultImageModelName);
 const defaultImageLabelsPath = path.join(venvModelsDir, defaultImageLabelsName);
 const MAX_REDIRECTS = 5;
 const bundledPythonHome = getBundledPythonHome();
+const isPackagedRuntime =
+  Boolean(process.resourcesPath) && !String(process.resourcesPath).includes('node_modules');
 
 function log(msg, prefix = '[setup-vision-assets]') {
   console.log(`${prefix} ${msg}`);
@@ -99,6 +101,14 @@ function resolvePythonExec(prefix) {
   const bundledPython = getBundledPythonExec();
   if (bundledPython) {
     return bundledPython;
+  }
+
+  if (isPackagedRuntime) {
+    warn(
+      'Bundled Python runtime was not found. Packaged builds do not fall back to system Python.',
+      prefix
+    );
+    return null;
   }
 
   const candidates = [];
@@ -191,6 +201,10 @@ async function ensureVenv(prefix) {
   }
 
   const pythonExec = resolvePythonExec(prefix);
+  if (!pythonExec) {
+    warn('Cannot create vision virtual environment without bundled Python.', prefix);
+    return false;
+  }
   log(`Creating virtual environment at ${venvDir} (python=${pythonExec})`, prefix);
   fs.mkdirSync(path.dirname(venvDir), { recursive: true });
 

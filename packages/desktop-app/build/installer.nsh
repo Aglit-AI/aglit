@@ -4,11 +4,13 @@
   ${if} $R0 == 0
     DetailPrint `Closing running "${PRODUCT_NAME}"...`
     !ifdef INSTALL_MODE_PER_ALL_USERS
-      nsExec::Exec `taskkill /im "${APP_EXECUTABLE_FILENAME}"`
+      nsExec::ExecToLog `taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}"`
+      nsExec::ExecToLog `taskkill /f /t /im "chrome-native-host.exe"`
     !else
-      nsExec::Exec `%SYSTEMROOT%\System32\cmd.exe /c taskkill /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
+      nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
+      nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "chrome-native-host.exe" /fi "USERNAME eq %USERNAME%"`
     !endif
-    Sleep 500
+    Sleep 2000
   ${endIf}
 !macroend
 
