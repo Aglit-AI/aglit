@@ -25,11 +25,45 @@ const MAX_REDIRECTS = 5;
  * Get the app installation path (where bundled resources live)
  */
 function getAppInstallationPath() {
-  // In packaged app: process.resourcesPath points to Resources folder
-  if (process.resourcesPath && !process.resourcesPath.includes('node_modules')) {
+  // In packaged app: process.resourcesPath points to Resources folder.
+  // In dev, Electron still has process.resourcesPath (dev-electron-dist cache),
+  // so we must explicitly detect dev runtime and avoid treating that as packaged.
+  const packagedRuntime =
+    process.resourcesPath &&
+    !process.resourcesPath.includes('node_modules') &&
+    !process.resourcesPath.includes('dev-electron-dist') &&
+    (fs.existsSync(path.join(process.resourcesPath, 'app.asar')) ||
+      fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked')));
+
+  if (packagedRuntime) {
     return process.resourcesPath;
   }
-  // In development: use the desktop-app package root
+
+  // In development, resolve the desktop-app package root by locating bundled venv
+  // manifests (resources/python-venvs/<platform>/manifest.json).
+  const devCandidates = [
+    process.cwd(),
+    path.resolve(__dirname, '..', '..'),
+    path.resolve(__dirname, '..', '..', '..'),
+    path.resolve(__dirname, '..', '..', '..', '..'),
+    path.resolve(__dirname, '..', '..', '..', '..', '..'),
+    path.resolve(__dirname, '..', '..', '..', '..', '..', '..'),
+  ];
+
+  for (const candidate of devCandidates) {
+    const manifest = path.join(
+      candidate,
+      'resources',
+      'python-venvs',
+      process.platform,
+      'manifest.json'
+    );
+    if (fs.existsSync(manifest)) {
+      return candidate;
+    }
+  }
+
+  // Final fallback for local execution from desktop-app package
   return path.resolve(__dirname, '..', '..');
 }
 
@@ -59,8 +93,7 @@ function getUserDataPath() {
 
 /**
  * Get the path where venvs should be extracted to.
- * In production, this is the user data directory (writable, persists across updates).
- * In development, this is the desktop-app package root.
+ * Always extract to userData (writable, persists across updates, per-OS isolation).
  */
 function getVenvDestPath() {
   const override = process.env.AGLIT_VENV_DEST_PATH;
@@ -71,14 +104,7 @@ function getVenvDestPath() {
     return path.resolve(resolved);
   }
 
-  const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
-  const platformSegment = process.platform;
-  if (isPackaged) {
-    // Production: extract to user data directory (writable)
-    return path.join(getUserDataPath(), 'python-venvs', platformSegment);
-  }
-  // Development: use package root
-  return path.join(getAppInstallationPath(), 'python-venvs', platformSegment);
+  return path.join(getUserDataPath(), 'python-venvs', process.platform);
 }
 
 function log(msg) {
@@ -566,7 +592,12 @@ async function main() {
   const appPath = getAppInstallationPath();
   // In production, venvs are at Resources/python-venvs/<platform>/ (electron-builder copies resources/ contents up)
   // In dev, venvs are at desktop-app/resources/python-venvs/<platform>/
-  const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
+  const isPackaged =
+    process.resourcesPath &&
+    !process.resourcesPath.includes('node_modules') &&
+    !process.resourcesPath.includes('dev-electron-dist') &&
+    (fs.existsSync(path.join(process.resourcesPath, 'app.asar')) ||
+      fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked')));
   const bundleBasePath = isPackaged
     ? path.join(appPath, 'python-venvs')
     : path.join(appPath, 'resources', 'python-venvs');

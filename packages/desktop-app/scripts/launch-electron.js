@@ -10,6 +10,13 @@ if (args.length === 0) {
 
 const env = { ...process.env };
 let electronBin = null;
+const isDevMode = env.NODE_ENV !== 'production';
+const autoRelaunchEnabled = (() => {
+  const raw = (env.AGLIT_DEV_AUTO_RELAUNCH_ON_CLEAN_EXIT || '').trim().toLowerCase();
+  if (raw === '0' || raw === 'false' || raw === 'no') return false;
+  if (raw === '1' || raw === 'true' || raw === 'yes') return true;
+  return isDevMode;
+})();
 
 if (process.platform === 'darwin') {
   const appName =
@@ -55,11 +62,54 @@ if (!electronBin) {
   }
 }
 
-const child = spawn(electronBin, args, { stdio: 'inherit', env });
+let currentChild = null;
+let isShuttingDown = false;
+let relaunchCount = 0;
+let relaunchWindowStartMs = 0;
 
-child.on('exit', code => {
-  process.exit(code ?? 0);
-});
+function resetRelaunchWindowIfNeeded(nowMs) {
+  const WINDOW_MS = 30_000;
+  if (nowMs - relaunchWindowStartMs > WINDOW_MS) {
+    relaunchWindowStartMs = nowMs;
+    relaunchCount = 0;
+  }
+}
 
-process.on('SIGINT', () => child.kill('SIGINT'));
-process.on('SIGTERM', () => child.kill('SIGTERM'));
+function shouldRelaunchNow() {
+  if (!autoRelaunchEnabled || isShuttingDown) {
+    return false;
+  }
+  const nowMs = Date.now();
+  resetRelaunchWindowIfNeeded(nowMs);
+  relaunchCount += 1;
+  // Prevent infinite respawn loops if Electron immediately exits repeatedly.
+  return relaunchCount <= 5;
+}
+
+function spawnElectron() {
+  currentChild = spawn(electronBin, args, { stdio: 'inherit', env });
+  currentChild.on('exit', (code, signal) => {
+    const exitedCleanly = code === 0 && !signal;
+    if (exitedCleanly && shouldRelaunchNow()) {
+      console.log('🔄 Electron exited cleanly in dev; relaunching for updater/dev continuity...');
+      setTimeout(spawnElectron, 500);
+      return;
+    }
+    process.exit(code ?? 0);
+  });
+}
+
+function shutdown(signal) {
+  isShuttingDown = true;
+  if (currentChild) {
+    currentChild.kill(signal);
+  } else {
+    process.exit(0);
+  }
+}
+
+spawnElectron();
+
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGUSR2', () => shutdown('SIGTERM'));

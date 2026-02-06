@@ -75,6 +75,8 @@ export class AutoUpdaterService extends EventEmitter {
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
   private defaultHttpExecutor: unknown | null = null;
+  private currentCheckPromise: Promise<void> | null = null;
+  private lastUpdaterError: Error | null = null;
   private isDownloadingUpdate = false;
   private hasRetriedFullDownload = false;
   private hasRetriedNetworkDownload = false;
@@ -1080,11 +1082,7 @@ export class AutoUpdaterService extends EventEmitter {
   private emitCheckingForUpdate(): void {
     console.log('🔍 Checking for updates...');
     this.isChecking = true;
-    // Clear stale state so callers don't see old availability results during a fresh check
-    this.availableVersion = null;
-    this.updateDownloaded = false;
-    this.availableUpdateInfo = null;
-    this.availableUpdateSizeBytes = null;
+    this.lastUpdaterError = null;
     this.emit('checking-for-update');
     this.sendToRenderer('update-checking');
   }
@@ -1096,6 +1094,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.updateDownloaded = false;
     this.availableUpdateInfo = info;
     this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(info);
+    this.lastUpdaterError = null;
     const isRequired = this.isRequiredUpdate(info.releaseNotes);
     if (isRequired) {
       console.log('🔴 This is a REQUIRED update');
@@ -1121,6 +1120,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.updateDownloaded = false;
     this.availableUpdateInfo = null;
     this.availableUpdateSizeBytes = null;
+    this.lastUpdaterError = null;
     this.emit('update-not-available', info ?? { version });
     this.sendToRenderer('update-not-available');
   }
@@ -1144,6 +1144,7 @@ export class AutoUpdaterService extends EventEmitter {
     this.isDownloadingUpdate = false;
     this.availableUpdateInfo = null;
     this.availableUpdateSizeBytes = null;
+    this.lastUpdaterError = error;
     if (this.listenerCount('error') > 0) {
       this.emit('error', error);
     }
@@ -1309,6 +1310,15 @@ export class AutoUpdaterService extends EventEmitter {
       (autoUpdater as { httpExecutor?: unknown }).httpExecutor =
         previousExecutor ?? this.defaultHttpExecutor ?? null;
     }
+  }
+
+  private applyBlockmapBaseUrlOverride(): void {
+    const updater = autoUpdater as { previousBlockmapBaseUrlOverride?: string | null };
+    if (this.customFeedActive && this.customFeedBaseUrl) {
+      updater.previousBlockmapBaseUrlOverride = this.customFeedBaseUrl;
+      return;
+    }
+    updater.previousBlockmapBaseUrlOverride = null;
   }
 
   private extractUpdateSizeBytes(info?: UpdateInfo | null): number | null {
@@ -2153,6 +2163,20 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public async checkForUpdates(): Promise<void> {
+    if (this.currentCheckPromise) {
+      await this.currentCheckPromise;
+      return;
+    }
+
+    this.currentCheckPromise = this.performUpdateCheck();
+    try {
+      await this.currentCheckPromise;
+    } finally {
+      this.currentCheckPromise = null;
+    }
+  }
+
+  private async performUpdateCheck(): Promise<void> {
     if (!this.autoUpdaterEnabled) {
       console.log('🔧 Auto-updater not enabled; skipping check.');
       return;
@@ -2257,6 +2281,10 @@ export class AutoUpdaterService extends EventEmitter {
     if (!this.availableUpdateInfo) {
       await this.checkForUpdates();
       if (!this.availableUpdateInfo) {
+        if (this.lastUpdaterError) {
+          // checkForUpdates already emitted a specific failure; avoid masking it with generic copy
+          return;
+        }
         const error = new Error('No update available. Please check for updates first.');
         this.emitUpdateError(error);
         return;
@@ -2271,6 +2299,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     try {
+      this.applyBlockmapBaseUrlOverride();
       const useNodeExecutor = this.shouldUseNodeHttpExecutor();
       if (useNodeExecutor) {
         console.log('🌐 [AutoUpdater] Using Node HTTP executor for update download.');

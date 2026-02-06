@@ -113,7 +113,7 @@ const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
 const DEPENDENCY_SPLASH_LABELS: Record<string, string> = {
   chrome: 'Chrome',
   podman: 'containers',
-  cloudflared: 'remote access',
+  cloudflared: 'anywhere access',
   ffmpeg: 'media tools',
   python: 'python',
   whisper: 'automatic speech recognition',

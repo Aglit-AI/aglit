@@ -7,6 +7,7 @@ import { execFile, spawn } from 'child_process';
 import * as path from 'path';
 import * as os from 'os';
 import { promisify } from 'util';
+import { PathManager } from '../../../../../utils/path-manager';
 
 /**
  * Start Recording tool - starts screen recording
@@ -212,7 +213,14 @@ export class StartRecordingTool extends BaseDesktopTool {
 
         if (captureMicrophoneAudio) {
           if (micDevice) {
-            audioInputs.push('-thread_queue_size', '512', '-f', 'dshow', '-i', `audio=${micDevice}`);
+            audioInputs.push(
+              '-thread_queue_size',
+              '512',
+              '-f',
+              'dshow',
+              '-i',
+              `audio=${micDevice}`
+            );
             audioInputCount += 1;
           } else if (wantsAudio) {
             audioFallbackReasons.push(
@@ -225,8 +233,7 @@ export class StartRecordingTool extends BaseDesktopTool {
           audioInputCount > 1
             ? `[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=2[a]`
             : null;
-        const audioMap =
-          audioInputCount > 1 ? '[a]' : audioInputCount === 1 ? '1:a' : null;
+        const audioMap = audioInputCount > 1 ? '[a]' : audioInputCount === 1 ? '1:a' : null;
 
         const ffmpegArgs = [
           '-y',
@@ -262,9 +269,10 @@ export class StartRecordingTool extends BaseDesktopTool {
           outputPath,
         ];
 
-        console.log(`🔍 [StartRecording] Command: ffmpeg ${ffmpegArgs.join(' ')}`);
+        const ffmpegBinary = PathManager.getFfmpegBinaryPath();
+        console.log(`🔍 [StartRecording] Command: ${ffmpegBinary} ${ffmpegArgs.join(' ')}`);
 
-        const windowsRecordingProcess = spawn('ffmpeg', ffmpegArgs, {
+        const windowsRecordingProcess = spawn(ffmpegBinary, ffmpegArgs, {
           detached: false,
           stdio: ['pipe', 'ignore', 'pipe'],
           windowsHide: true,
@@ -434,4 +442,3 @@ export class StartRecordingTool extends BaseDesktopTool {
     return devices.find(name => systemPatterns.some(pattern => pattern.test(name))) ?? null;
   }
 }
-

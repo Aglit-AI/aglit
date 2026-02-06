@@ -39,7 +39,6 @@ function resolveUserDataPath() {
 }
 
 const INSTALL_DIR = path.join(resolveUserDataPath(), 'bin');
-const LEGACY_INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
 
 class FFmpegInstaller {
   constructor(options = {}) {
@@ -66,7 +65,7 @@ class FFmpegInstaller {
 
   getInstalledBinaryCandidates() {
     const binaryName = this.getBinaryName();
-    return [path.join(INSTALL_DIR, binaryName), path.join(LEGACY_INSTALL_DIR, binaryName)];
+    return [path.join(INSTALL_DIR, binaryName)];
   }
 
   prependToPathForCurrentProcess(directory) {
@@ -76,29 +75,6 @@ class FFmpegInstaller {
       const nextPath = [directory, ...entries].join(path.delimiter);
       process.env.PATH = nextPath;
       process.env.Path = nextPath;
-    }
-  }
-
-  async addToPath(directory) {
-    if (this.platform === 'win32') {
-      return;
-    }
-
-    const shell = process.env.SHELL || '/bin/bash';
-    const isZsh = shell.includes('zsh');
-    const configFile = isZsh ? '.zshrc' : '.bashrc';
-    const configPath = path.join(os.homedir(), configFile);
-    const entry = `export PATH="${directory}:$PATH" # Added by Aglit AI Desktop`;
-
-    try {
-      const current = await fs.promises.readFile(configPath, 'utf-8').catch(() => '');
-      if (current.includes(directory)) {
-        return;
-      }
-      await fs.promises.appendFile(configPath, `\n${entry}\n`);
-      this.log(`Added ${directory} to PATH via ~/${configFile}`);
-    } catch (error) {
-      this.warn(`Unable to update PATH automatically: ${error.message}`);
     }
   }
 
@@ -140,7 +116,6 @@ class FFmpegInstaller {
       }
 
       this.prependToPathForCurrentProcess(INSTALL_DIR);
-      await this.addToPath(INSTALL_DIR);
       this.log(`FFmpeg ${ffmpegInstaller.version} installed to ${targetPath}`);
       return true;
     } catch (error) {
@@ -210,8 +185,7 @@ class FFmpegInstaller {
       }
     }
 
-    const result = await this.runCommand('ffmpeg -version', { allowFail: true, quiet: true });
-    return result.code === 0;
+    return false;
   }
 
   async installOnMac() {
@@ -230,35 +204,7 @@ class FFmpegInstaller {
       return true;
     }
 
-    // Try winget
-    if (await this.commandExists('winget')) {
-      const result = await this.runCommand('winget install --id Gyan.FFmpeg -e --source winget', { allowFail: true });
-      if (result.code === 0) {
-        return true;
-      }
-
-      const combined = `${result.stdout}\n${result.stderr}`;
-      if (/already installed/i.test(combined)) {
-        this.log('FFmpeg already installed via winget.');
-        return true;
-      }
-    }
-
-    // Fallback to Chocolatey
-    if (await this.commandExists('choco')) {
-      const result = await this.runCommand('choco install -y ffmpeg', { allowFail: true });
-      if (result.code === 0) {
-        return true;
-      }
-
-      const combined = `${result.stdout}\n${result.stderr}`;
-      if (/already installed/i.test(combined)) {
-        this.log('FFmpeg already installed via Chocolatey.');
-        return true;
-      }
-    }
-
-    this.warn('Automatic FFmpeg installation on Windows failed.');
+    this.warn('Automatic FFmpeg installation on Windows failed (bundled installer unavailable).');
     this.warn('Please install FFmpeg manually from https://ffmpeg.org/download.html');
     return false;
   }
@@ -268,42 +214,8 @@ class FFmpegInstaller {
       return true;
     }
 
-    const distroCommands = {
-      debian: 'apt-get update && apt-get install -y ffmpeg',
-      ubuntu: 'apt-get update && apt-get install -y ffmpeg',
-      fedora: 'dnf install -y ffmpeg',
-      centos: 'dnf install -y ffmpeg',
-      rhel: 'dnf install -y ffmpeg',
-      arch: 'pacman -S --noconfirm ffmpeg'
-    };
-
-    const distro = this.detectLinuxDistro();
-    const command = distro ? distroCommands[distro] : null;
-
-    if (!command) {
-      this.warn('Automatic FFmpeg installation not supported on this Linux distribution.');
-      this.warn('Please install ffmpeg manually using your system package manager.');
-      return false;
-    }
-
-    // Try with pkexec first
-    if (await this.commandExists('pkexec')) {
-      const pkexecCommand = `pkexec bash -lc ${JSON.stringify(command)}`;
-      const result = await this.runCommand(pkexecCommand, { allowFail: true });
-      if (result.code === 0) {
-        return true;
-      }
-      this.warn('pkexec installation attempt failed; falling back to sudo.');
-    }
-
-    // Try with sudo
-    const sudoCommand = `sudo bash -lc ${JSON.stringify(command)}`;
-    const sudoResult = await this.runCommand(sudoCommand, { allowFail: true });
-    if (sudoResult.code === 0) {
-      return true;
-    }
-
-    this.warn(`Automatic FFmpeg installation failed. Run manually: ${command}`);
+    this.warn('Automatic FFmpeg installation on Linux failed (bundled installer unavailable).');
+    this.warn('Please install ffmpeg manually using your system package manager.');
     return false;
   }
 
@@ -373,7 +285,7 @@ class FFmpegInstaller {
       this.warn(
         `FFmpeg installation finished but validation failed. Checked: ${this
           .getInstalledBinaryCandidates()
-          .join(', ')} and PATH`
+          .join(', ')}`
       );
       return false;
     } catch (error) {

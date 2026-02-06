@@ -56,13 +56,19 @@ export class OpenTabTool extends BaseBrowserTool {
         );
       }
 
-      const result = await this.browserService.createNewPage(sessionId, args.url);
+      const openInBackground = args.background === true || args.active === false;
+      const result = await this.browserService.createNewPage(sessionId, args.url, {
+        active: !openInBackground,
+      });
 
       // Get updated tab list
       const tabs = await this.browserService.getAllPages(sessionId);
 
-      const urlText = args.url ? ` and navigated to ${args.url}` : '';
       const tabIdLine = typeof result.tabId === 'number' ? `**Tab ID**: ${result.tabId}\n` : '';
+
+      const activationNote = openInBackground
+        ? 'New tab created in the background; current tab remains active.'
+        : 'New tab created and is now the active tab.';
 
       const response: CallToolResult = {
         content: [
@@ -76,7 +82,7 @@ ${tabIdLine}**Title**: ${result.title}
 **Browser ID**: ${windowId}
 **Total Tabs**: ${tabs.length}
 
-New tab created${urlText} and is now the active tab. Use other browser tools to interact with the page.`,
+${activationNote} Use other browser tools to interact with the page.`,
           },
         ],
         isError: false,
@@ -84,6 +90,8 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
           sessionId,
           windowId,
           action: 'new',
+          active: !openInBackground,
+          background: openInBackground,
           tabId: result.tabId,
           result,
           tabs,
@@ -92,7 +100,7 @@ New tab created${urlText} and is now the active tab. Use other browser tools to 
       return {
         result: response,
         sessionId,
-        captureUrl: result.url,
+        captureUrl: openInBackground ? undefined : result.url,
       };
     } catch (error) {
       const result: CallToolResult = {

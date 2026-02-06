@@ -691,9 +691,10 @@ export class AudioRecordingService {
       state.outputPath,
     ];
 
-    console.log(`[AudioRecording] Command: ffmpeg ${ffmpegArgs.join(' ')}`);
+    const ffmpegBinary = PathManager.getFfmpegBinaryPath();
+    console.log(`[AudioRecording] Command: ${ffmpegBinary} ${ffmpegArgs.join(' ')}`);
 
-    const recordingProcess = spawn('ffmpeg', ffmpegArgs, {
+    const recordingProcess = spawn(ffmpegBinary, ffmpegArgs, {
       detached: false,
       stdio: ['pipe', 'ignore', 'pipe'],
       windowsHide: true,

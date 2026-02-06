@@ -564,8 +564,8 @@ export class PathManager {
       candidates.add(path.resolve(workspaceRoot));
     }
     candidates.add(path.resolve(process.cwd()));
-    if (process.resourcesPath) {
-      candidates.add(path.resolve(process.resourcesPath));
+    if (this.shouldUseResourcesPath(process.resourcesPath)) {
+      candidates.add(path.resolve(process.resourcesPath!));
     }
 
     const expanded = new Set<string>();
@@ -593,6 +593,32 @@ export class PathManager {
     );
   }
 
+  private static shouldUseResourcesPath(resourcesPath?: string | null): boolean {
+    if (!resourcesPath) {
+      return false;
+    }
+
+    const resolved = path.resolve(resourcesPath);
+
+    // Running inside Electron always expects resourcesPath to be meaningful.
+    if ((process.versions as any)?.electron) {
+      return true;
+    }
+
+    // Some plain Node runtimes (e.g. Homebrew) expose resourcesPath pointing
+    // to global install directories. Ignore those unless they clearly contain
+    // Aglit app artifacts.
+    const aglitMarkers = [
+      path.join(resolved, 'app.asar'),
+      path.join(resolved, 'app.asar.unpacked'),
+      path.join(resolved, 'dist-electron'),
+      path.join(resolved, 'desktop-app'),
+      path.join(resolved, 'runtime'),
+    ];
+
+    return aglitMarkers.some(marker => fs.existsSync(marker));
+  }
+
   static getBundledResourceCandidates(relatives: Array<string | string[]> | string): string[] {
     const roots = this.getInstallationSearchRoots();
     const relativeList = Array.isArray(relatives) ? relatives : [relatives];
@@ -615,15 +641,162 @@ export class PathManager {
   }
 
   static getDesktopResourcesPath(...segments: string[]): string {
-    const candidates = this.getBundledResourceCandidates([['resources', ...segments]]);
+    const resourceRoot = this.getCanonicalDesktopResourceRoot();
+    if (resourceRoot) {
+      return path.resolve(path.join(resourceRoot, ...segments));
+    }
 
-    for (const candidatePath of candidates) {
-      if (fs.existsSync(candidatePath)) {
-        return path.resolve(candidatePath);
+    // Fallback diagnostics for unexpected environments.
+    const candidates = this.getBundledResourceCandidates([['resources', ...segments]]);
+    throw new Error(`Desktop resources not found.\n` + `Paths checked:\n${candidates.join('\n')}`);
+  }
+
+  /**
+   * Resolve the canonical resource root that contains desktop extraResources.
+   *
+   * Canonical relative layout under this root:
+   * - python-standalone/python
+   * - python-venvs/<platform>
+   * - sparkle-cli
+   * - assets
+   *
+   * Runtime roots:
+   * - Packaged/quick-package: process.resourcesPath
+   * - Local dev: packages/desktop-app/resources
+   */
+  static getCanonicalDesktopResourceRoot(): string | undefined {
+    const hasMarker = (root: string): boolean => {
+      return (
+        fs.existsSync(path.join(root, 'python-standalone')) ||
+        fs.existsSync(path.join(root, 'python-venvs')) ||
+        fs.existsSync(path.join(root, 'sparkle-cli')) ||
+        fs.existsSync(path.join(root, 'assets'))
+      );
+    };
+
+    // Packaged app (and quick packaged app runs) should resolve from Resources.
+    if (this.shouldUseResourcesPath(process.resourcesPath)) {
+      const candidate = path.resolve(process.resourcesPath!);
+      if (hasMarker(candidate)) {
+        return candidate;
       }
     }
 
-    throw new Error(`Desktop resources not found.\n` + `Paths checked:\n${candidates.join('\n')}`);
+    // Dev app root (packages/desktop-app) sometimes already acts as resource root.
+    const appPath = path.resolve(this.getAppInstallationPath());
+    if (hasMarker(appPath)) {
+      return appPath;
+    }
+
+    // Typical dev layout: packages/desktop-app/resources
+    const appResources = path.join(appPath, 'resources');
+    if (hasMarker(appResources)) {
+      return appResources;
+    }
+
+    // Fallback when called from tooling outside package cwd.
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      const workspaceResources = path.join(workspaceRoot, 'packages', 'desktop-app', 'resources');
+      if (hasMarker(workspaceResources)) {
+        return workspaceResources;
+      }
+    }
+
+    return undefined;
+  }
+
+  /**
+   * Candidate PYTHONHOME roots for bundled python-build-standalone.
+   * We intentionally search both direct and nested resource layouts so the
+   * same resolution works for dev, packaged app, and staged runtime folders.
+   */
+  static getBundledPythonHomeCandidates(): string[] {
+    const resourceRoot = this.getCanonicalDesktopResourceRoot();
+    if (!resourceRoot) {
+      return [];
+    }
+
+    // Canonical location under resolved resource root.
+    return [path.resolve(path.join(resourceRoot, 'python-standalone', 'python'))];
+  }
+
+  /**
+   * Resolve the canonical runtime root containing unpacked app code.
+   *
+   * Canonical relative layout under this root:
+   * - dist-electron/runtime/<node>
+   * - dist-electron/desktop-app/scripts/*
+   * - dist-electron/desktop-app/bin/*
+   * - node_modules/<provider-cli>/*
+   *
+   * Runtime roots:
+   * - Packaged/quick-package: <Resources>/app.asar.unpacked
+   * - Local dev: packages/desktop-app
+   */
+  static getCanonicalRuntimeRoot(): string | undefined {
+    const hasRuntimeMarker = (root: string): boolean => {
+      return (
+        fs.existsSync(path.join(root, 'dist-electron')) ||
+        fs.existsSync(path.join(root, 'node_modules'))
+      );
+    };
+
+    if (this.shouldUseResourcesPath(process.resourcesPath)) {
+      const unpackedRoot = path.join(path.resolve(process.resourcesPath!), 'app.asar.unpacked');
+      if (hasRuntimeMarker(unpackedRoot)) {
+        return unpackedRoot;
+      }
+    }
+
+    const appPath = path.resolve(this.getAppInstallationPath());
+    if (hasRuntimeMarker(appPath)) {
+      return appPath;
+    }
+
+    const workspaceRoot = this.findWorkspaceRoot();
+    if (workspaceRoot) {
+      const desktopAppRoot = path.join(workspaceRoot, 'packages', 'desktop-app');
+      if (hasRuntimeMarker(desktopAppRoot)) {
+        return desktopAppRoot;
+      }
+    }
+
+    return undefined;
+  }
+
+  static getRuntimeScriptCandidates(scriptName: string): string[] {
+    const runtimeRoot = this.getCanonicalRuntimeRoot();
+    if (!runtimeRoot) {
+      return [];
+    }
+    return [
+      path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'scripts', scriptName)),
+    ];
+  }
+
+  static getRuntimeScriptPath(scriptName: string): string | null {
+    const candidates = this.getRuntimeScriptCandidates(scriptName);
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Resolve bundled PYTHONHOME if available.
+   * Returns undefined when no bundled standalone Python is present.
+   */
+  static getBundledPythonHomePath(): string | undefined {
+    const checkBin = process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3.11');
+    for (const candidate of this.getBundledPythonHomeCandidates()) {
+      if (fs.existsSync(path.join(candidate, checkBin))) {
+        return candidate;
+      }
+    }
+    return undefined;
   }
 
   // ───────────────────────────────────────────────────────────────
@@ -687,14 +860,12 @@ export class PathManager {
   static getNodeExecutablePath(): string {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const candidates: string[] = [];
-
-    // Bundled Node under resources (dist-electron/runtime or runtime)
-    candidates.push(
-      ...this.getBundledResourceCandidates([
-        ['dist-electron', 'runtime', executableName],
-        ['runtime', executableName],
-      ])
-    );
+    const runtimeRoot = this.getCanonicalRuntimeRoot();
+    if (runtimeRoot) {
+      candidates.push(
+        path.resolve(path.join(runtimeRoot, 'dist-electron', 'runtime', executableName))
+      );
+    }
 
     // User-installed Node runtime at user data path/runtime/node
     // This handles macOS app translocation and cases where the bundled runtime
@@ -710,6 +881,54 @@ export class PathManager {
     }
 
     throw new Error(`Bundled Node runtime not found. Paths checked:\n${candidates.join('\n')}`);
+  }
+
+  static getFfmpegBinaryCandidates(): string[] {
+    const binaryName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+    const candidates = new Set<string>();
+    const resourceRoot = this.getCanonicalDesktopResourceRoot();
+    if (resourceRoot) {
+      candidates.add(path.resolve(path.join(resourceRoot, 'bin', binaryName)));
+    }
+    const runtimeRoot = this.getCanonicalRuntimeRoot();
+    if (runtimeRoot) {
+      candidates.add(
+        path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'bin', binaryName))
+      );
+    }
+    candidates.add(path.resolve(path.join(this.getUserDataPath(), 'bin', binaryName)));
+    return Array.from(candidates);
+  }
+
+  static getCloudflaredBinaryCandidates(): string[] {
+    const names =
+      process.platform === 'win32' ? ['cloudflared.exe', 'cloudflared'] : ['cloudflared'];
+    const candidates = new Set<string>();
+    const resourceRoot = this.getCanonicalDesktopResourceRoot();
+    const runtimeRoot = this.getCanonicalRuntimeRoot();
+
+    for (const name of names) {
+      if (resourceRoot) {
+        candidates.add(path.resolve(path.join(resourceRoot, 'bin', name)));
+      }
+      if (runtimeRoot) {
+        candidates.add(
+          path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'bin', name))
+        );
+      }
+      candidates.add(path.resolve(path.join(this.getUserDataPath(), 'bin', name)));
+    }
+    return Array.from(candidates);
+  }
+
+  static getFfmpegBinaryPath(): string {
+    const candidates = this.getFfmpegBinaryCandidates();
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    throw new Error(`FFmpeg binary not found. Paths checked:\n${candidates.join('\n')}`);
   }
 
   // ───────────────────────────────────────────────────────────────
@@ -790,11 +1009,18 @@ export class PathManager {
   }
 
   private static resolveProviderCliPath(config: ProviderCliConfig): string {
+    const runtimeRoot = this.getCanonicalRuntimeRoot();
+    if (!runtimeRoot) {
+      throw new Error(
+        `${config.providerName} CLI executable not found.\nRuntime root could not be resolved.`
+      );
+    }
+
     // Always prefer bundled CLIs first so packaged app behavior is deterministic
     // and does not depend on user-installed/Homebrew binaries.
     const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
-    const bundledCandidates = this.getBundledResourceCandidates(
-      packageRelatives.map(relative => ['node_modules', ...config.packageSegments, ...relative])
+    const bundledCandidates = packageRelatives.map(relative =>
+      path.resolve(path.join(runtimeRoot, 'node_modules', ...config.packageSegments, ...relative))
     );
 
     for (const candidatePath of bundledCandidates) {

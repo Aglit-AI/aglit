@@ -15,7 +15,34 @@ const http = require('http');
 const https = require('https');
 
 const CLOUDFLARED_VERSION = 'latest';
-const INSTALL_DIR = path.join(os.homedir(), '.aglit-ai', 'bin');
+
+function expandHome(inputPath) {
+  if (!inputPath) return inputPath;
+  if (inputPath === '~') return os.homedir();
+  if (inputPath.startsWith('~/') || inputPath.startsWith('~\\')) {
+    return path.join(os.homedir(), inputPath.slice(2));
+  }
+  return inputPath;
+}
+
+function resolveUserDataPath() {
+  const override = process.env.AGLIT_USER_DATA_PATH;
+  if (override) {
+    return expandHome(override);
+  }
+
+  const appName = process.env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)';
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
+}
+
+const INSTALL_DIR = path.join(resolveUserDataPath(), 'bin');
 
 class CloudflaredInstaller {
   constructor() {
@@ -35,17 +62,20 @@ class CloudflaredInstaller {
   }
 
   async checkIfInstalled() {
-    return new Promise((resolve) => {
-      exec('cloudflared --version', (error, stdout) => {
-        if (error) {
-          this.debug('cloudflared not found in PATH');
-          resolve(false);
-        } else {
-          this.log(`✅ cloudflared already installed: ${stdout.trim()}`);
-          resolve(true);
-        }
-      });
-    });
+    const binaryName = this.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+    const localPath = path.join(INSTALL_DIR, binaryName);
+    if (!fs.existsSync(localPath)) {
+      this.debug(`cloudflared not found at ${localPath}`);
+      return false;
+    }
+
+    try {
+      const output = await this.execCommand(`"${localPath}" --version`);
+      this.log(`✅ cloudflared already installed: ${output.trim()}`);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async createInstallDirectory() {
@@ -175,30 +205,9 @@ class CloudflaredInstaller {
   }
 
   async addToPath() {
-    const shell = process.env.SHELL || '/bin/bash';
-    const isZsh = shell.includes('zsh');
-    const configFile = isZsh ? '.zshrc' : '.bashrc';
-    const configPath = path.join(os.homedir(), configFile);
-
-    const pathEntry = `export PATH="${INSTALL_DIR}:$PATH" # Added by Aglit AI Desktop`;
-
-    try {
-      // Check if already in PATH config
-      const currentConfig = await fs.promises.readFile(configPath, 'utf-8').catch(() => '');
-      if (currentConfig.includes(INSTALL_DIR)) {
-        this.log(`✅ PATH already configured in ${configFile}`);
-        return;
-      }
-
-      // Add to PATH
-      await fs.promises.appendFile(configPath, `\n${pathEntry}\n`);
-      this.log(`✅ Added to PATH in ${configFile}`);
-      this.log(`⚠️  Please restart your terminal or run: source ~/${configFile}`);
-    } catch (error) {
-      this.log(`⚠️  Could not automatically add to PATH: ${error.message}`);
-      this.log(`📝 Manually add this to your ${configFile}:`);
-      this.log(`   ${pathEntry}`);
-    }
+    // Intentionally no-op.
+    // The desktop app resolves cloudflared via explicit local paths and should not
+    // rely on globally configured PATH entries.
   }
 
   async testInstallation() {

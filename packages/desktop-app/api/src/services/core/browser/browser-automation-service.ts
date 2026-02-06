@@ -144,6 +144,21 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return `chrome-extension:${sessionId}`;
   }
 
+  private isExtensionRestrictedUrl(url: string | undefined): boolean {
+    if (!url || typeof url !== 'string') {
+      return true;
+    }
+
+    const normalized = url.trim().toLowerCase();
+    return (
+      normalized.length === 0 ||
+      normalized.startsWith('chrome://') ||
+      normalized.startsWith('edge://') ||
+      normalized.startsWith('chrome-extension://') ||
+      normalized === 'about:blank'
+    );
+  }
+
   getExtensionStreamId(windowId: string): string {
     return `${BrowserAutomationService.EXTENSION_STREAM_PREFIX}${windowId}`;
   }
@@ -338,16 +353,62 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const extensionSession = this.getExtensionSessionByWindowId(windowId);
+    const normalizedWindowId = this.normalizeExtensionWindowId(windowId);
+    const windowIdTabId =
+      normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
+        ? Number.parseInt(normalizedWindowId, 10)
+        : undefined;
+    const targetTabId =
+      typeof tabId === 'number'
+        ? tabId
+        : typeof extensionSession?.tabId === 'number'
+          ? extensionSession.tabId
+          : windowIdTabId;
+
+    let resolvedTabId = targetTabId;
+    if (typeof resolvedTabId !== 'number') {
+      let activeTabId: number | undefined;
+      try {
+        const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+        activeTabId = tabs.find(tab => tab.active && typeof tab.id === 'number')?.id;
+        const preferredTab = tabs.find(
+          tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
+        );
+        if (preferredTab?.id) {
+          resolvedTabId = preferredTab.id;
+        } else {
+          // No scriptable tab exists; create a blank scriptable tab without relying on extension fallback.
+          const opened = await this.chromeExtensionService.openTab(
+            'data:text/html;charset=utf-8,<title>Aglit Blank Tab</title>',
+            this.withExtensionAvailability()
+          );
+          if (opened.success && typeof opened.tabId === 'number') {
+            resolvedTabId = opened.tabId;
+            if (typeof activeTabId === 'number' && activeTabId !== opened.tabId) {
+              await this.chromeExtensionService.activateTab(
+                activeTabId,
+                this.withExtensionAvailability()
+              );
+            }
+          }
+        }
+      } catch {
+        // Best-effort fallback only.
+      }
+    }
+
     const extensionResult = await this.chromeExtensionService.executeJavaScript(
       executableCode,
-      this.withExtensionAvailability({ tabId })
+      this.withExtensionAvailability({
+        tabId: resolvedTabId,
+      })
     );
     if (extensionResult.success) {
       if (extensionSession) {
-        const resolvedTabId =
-          typeof extensionResult.tabId === 'number' ? extensionResult.tabId : tabId;
-        if (typeof resolvedTabId === 'number') {
-          this.updateExtensionSessionTab(extensionSession.sessionId, resolvedTabId);
+        const updatedTabId =
+          typeof extensionResult.tabId === 'number' ? extensionResult.tabId : resolvedTabId;
+        if (typeof updatedTabId === 'number') {
+          this.updateExtensionSessionTab(extensionSession.sessionId, updatedTabId);
         }
       }
       return {
@@ -1028,7 +1089,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async createNewPage(
     sessionId: string,
-    url?: string
+    url?: string,
+    options?: { active?: boolean }
   ): Promise<{ success: boolean; pageIndex: number; url: string; title: string; tabId?: number }> {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
@@ -1042,7 +1104,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       }
       case 'extension': {
+        const shouldActivate = options?.active !== false;
         const targetUrl = url ?? 'about:blank';
+        let previouslyActiveTabId: number | undefined;
+        if (!shouldActivate) {
+          try {
+            const beforeTabs = await this.chromeExtensionService.listTabs(
+              this.withExtensionAvailability()
+            );
+            previouslyActiveTabId = beforeTabs.find(tab => tab.active)?.id;
+          } catch {
+            // Best-effort only; opening the tab should still proceed.
+          }
+        }
         const openResult = await this.chromeExtensionService.openTab(
           targetUrl,
           this.withExtensionAvailability()
@@ -1057,7 +1131,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         }
         const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
         const created = tabs.find(tab => tab.id === openResult.tabId);
-        this.updateExtensionSessionTab(sessionId, openResult.tabId);
+        if (!shouldActivate && typeof previouslyActiveTabId === 'number') {
+          await this.chromeExtensionService.activateTab(
+            previouslyActiveTabId,
+            this.withExtensionAvailability()
+          );
+        }
+
+        if (shouldActivate || typeof previouslyActiveTabId !== 'number') {
+          this.updateExtensionSessionTab(sessionId, openResult.tabId);
+        } else {
+          this.updateExtensionSessionTab(sessionId, previouslyActiveTabId);
+        }
+
         return {
           success: true,
           pageIndex: created?.index ?? 0,
