@@ -435,6 +435,31 @@ async function checkSystemDependency(
   checkCommand: string,
   fallbackPaths?: string[] | null
 ): Promise<boolean> {
+  const strictLocalDependencyIds = new Set(['cloudflared', 'ffmpeg']);
+
+  if (
+    strictLocalDependencyIds.has(id) &&
+    Array.isArray(fallbackPaths) &&
+    fallbackPaths.length > 0
+  ) {
+    for (const candidate of fallbackPaths) {
+      if (!candidate) {
+        continue;
+      }
+      try {
+        const stats = fs.statSync(candidate);
+        if (!stats.isFile() && !stats.isSymbolicLink()) {
+          continue;
+        }
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return true;
+      } catch {
+        // Ignore missing candidate path and continue checking
+      }
+    }
+    return false;
+  }
+
   const additionalPaths = new Set<string>();
   const appendPath = (candidate?: string | null) => {
     if (candidate && candidate.trim()) {
@@ -454,7 +479,10 @@ async function checkSystemDependency(
     );
   }
 
-  const mergedPath = buildPathEnv(Array.from(additionalPaths));
+  const mergedPath = buildPathEnv(
+    Array.from(additionalPaths),
+    process.env.PATH ?? process.env.Path
+  );
 
   const commandSucceeded = await new Promise<boolean>(resolve => {
     const child = spawn(
@@ -481,7 +509,7 @@ async function checkSystemDependency(
     return true;
   }
 
-  if (Array.isArray(fallbackPaths)) {
+  if (Array.isArray(fallbackPaths) && fallbackPaths.length > 0) {
     for (const candidate of fallbackPaths) {
       if (!candidate) {
         continue;
@@ -554,7 +582,6 @@ function ensureBootstrapScript(): string {
     nodeExecutable = PathManager.getNodeExecutablePath();
   } catch (error) {
     console.warn('⚠️ [Setup] Failed to resolve bundled node executable:', error);
-    nodeExecutable = process.execPath ?? null;
   }
 
   const scriptContent = buildDependencyBootstrapScript({
@@ -757,8 +784,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       }
 
       // Run installer in background
+      const nodeExecutable = PathManager.getNodeExecutablePath();
       const child = spawn(
-        'node',
+        nodeExecutable,
         [installerPath],
         withWindowsHideSpawn({ stdio: 'pipe', detached: false })
       );
@@ -795,9 +823,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const bootstrapPath = buildPathEnv(
         [
           path.join(PathManager.getUserDataPath(), 'bin'),
-          path.join(os.homedir(), '.aglit-ai', 'bin'),
-          path.join(os.homedir(), '.local', 'bin'),
-          '/usr/local/bin',
+          path.dirname(PathManager.getNodeExecutablePath()),
         ],
         process.env.PATH ?? process.env.Path
       );
@@ -893,12 +919,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       // Run installations in background (sequentially to avoid password prompt conflicts)
       (async () => {
-        let nodeExecutable: string | null = null;
-        try {
-          nodeExecutable = PathManager.getNodeExecutablePath();
-        } catch {
-          nodeExecutable = process.execPath;
-        }
+        const nodeExecutable = PathManager.getNodeExecutablePath();
 
         for (const dep of missingDeps) {
           const depState = state.dependencies.find(d => d.id === dep.id);
@@ -918,13 +939,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             await new Promise<void>((resolve, reject) => {
               const installPath = buildPathEnv([
                 path.join(PathManager.getUserDataPath(), 'bin'),
-                path.join(os.homedir(), '.aglit-ai', 'bin'),
-                path.join(os.homedir(), '.local', 'bin'),
-                '/usr/local/bin',
-                '/opt/homebrew/bin',
+                path.dirname(nodeExecutable),
               ]);
               const child = spawn(
-                nodeExecutable!,
+                nodeExecutable,
                 [installerPath],
                 withWindowsHideSpawn({
                   stdio: 'pipe',
@@ -1333,9 +1351,6 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const pathEntries = [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')];
       if (extraPathDir) {
         pathEntries.unshift(extraPathDir);
-      }
-      if (process.platform !== 'win32') {
-        pathEntries.push(path.join(os.homedir(), '.local', 'bin'), '/usr/local/bin');
       }
       const envPath = buildPathEnv(pathEntries, process.env.PATH ?? process.env.Path);
 

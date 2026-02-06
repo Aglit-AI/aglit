@@ -56,13 +56,29 @@ if (forceBuild) {
 function reuseExistingArtifacts() {
   ensureDir(feedDir);
 
-  const manifestPath = process.env.AGLIT_LOCAL_SOURCE_MANIFEST
-    ? path.resolve(process.env.AGLIT_LOCAL_SOURCE_MANIFEST)
-    : path.join(releaseRoot, 'latest-mac.yml');
+  const customSourceDir = process.env.AGLIT_LOCAL_SOURCE_DIR
+    ? path.resolve(process.env.AGLIT_LOCAL_SOURCE_DIR)
+    : null;
 
-  if (!fs.existsSync(manifestPath)) {
+  const explicitManifestPath = process.env.AGLIT_LOCAL_SOURCE_MANIFEST
+    ? path.resolve(process.env.AGLIT_LOCAL_SOURCE_MANIFEST)
+    : null;
+
+  const sourceVersionOverride = process.env.AGLIT_LOCAL_SOURCE_VERSION || null;
+  const inferredManifestCandidates = [
+    explicitManifestPath,
+    customSourceDir ? path.join(customSourceDir, 'latest-mac.yml') : null,
+    sourceVersionOverride
+      ? path.join(artifactsRoot, sourceVersionOverride, 'latest-mac.yml')
+      : null,
+    path.join(releaseRoot, 'latest-mac.yml'),
+  ].filter(Boolean);
+
+  const manifestPath = inferredManifestCandidates.find(candidate => fs.existsSync(candidate));
+
+  if (!manifestPath || !fs.existsSync(manifestPath)) {
     console.error(
-      `❌ Cannot find ${manifestPath}. Build once with electron-builder to seed release artifacts.`
+      `❌ Cannot find a source manifest (tried: ${inferredManifestCandidates.join(', ')}). Build once with electron-builder to seed release artifacts.`
     );
     process.exit(1);
   }
@@ -81,10 +97,6 @@ function reuseExistingArtifacts() {
   const computedTargetVersion = ensureTargetVersionFromSource(sourceVersion);
   const targetBase = `Aglit.AI-${computedTargetVersion}-mac-arm64`;
   const releaseDate = new Date().toISOString();
-
-  const customSourceDir = process.env.AGLIT_LOCAL_SOURCE_DIR
-    ? path.resolve(process.env.AGLIT_LOCAL_SOURCE_DIR)
-    : null;
 
   fs.rmSync(feedDir, { recursive: true, force: true });
   ensureDir(feedDir);
@@ -147,10 +159,7 @@ function reuseExistingArtifacts() {
     updatedManifest = `${versionLine}\n${updatedManifest}`;
   }
 
-  const escapedSourceBase = escapeRegExp(sourceBase);
-  if (updatedManifest.includes(sourceBase)) {
-    updatedManifest = updatedManifest.replace(new RegExp(escapedSourceBase, 'g'), targetBase);
-  }
+  updatedManifest = rewriteManifestArtifactNames(updatedManifest, targetBase);
 
   const releaseDateLine = `releaseDate: '${releaseDate}'`;
   if (updatedManifest.match(/^releaseDate:/m)) {
@@ -294,6 +303,23 @@ function stripManifestEntry(manifest, fileName) {
     'm'
   );
   return manifest.replace(pattern, '\n');
+}
+
+function rewriteManifestArtifactNames(manifest, targetBase) {
+  let next = manifest;
+  next = next.replace(
+    /^(\s*- url:\s*['"]?)Aglit\.AI-[^'"\s]+-mac-arm64\.zip(['"]?)\s*$/gm,
+    `$1${targetBase}.zip$2`
+  );
+  next = next.replace(
+    /^(\s*- url:\s*['"]?)Aglit\.AI-[^'"\s]+-mac-arm64\.dmg(['"]?)\s*$/gm,
+    `$1${targetBase}.dmg$2`
+  );
+  next = next.replace(
+    /^(path:\s*['"]?)Aglit\.AI-[^'"\s]+-mac-arm64\.zip(['"]?)\s*$/m,
+    `$1${targetBase}.zip$2`
+  );
+  return next;
 }
 
 function ensureTargetVersionFromSource(sourceVersion) {

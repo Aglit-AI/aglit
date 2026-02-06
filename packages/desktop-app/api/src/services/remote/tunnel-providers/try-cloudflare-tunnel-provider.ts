@@ -1,7 +1,6 @@
 import type { ChildProcess } from 'child_process';
 import { execSync, spawn } from 'child_process';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
@@ -9,23 +8,6 @@ import { withWindowsHideSpawn } from '../../../utils/subprocess';
 import { TunnelProvider, TunnelSpawnOptions } from './tunnel-provider';
 
 type LogFn = (...args: any[]) => void;
-
-function normalizeAsarPath(candidatePath: string): string {
-  if (!candidatePath.includes(`app.asar${path.sep}`)) {
-    return candidatePath;
-  }
-
-  const unpackedPath = candidatePath.replace(
-    `${path.sep}app.asar${path.sep}`,
-    `${path.sep}app.asar.unpacked${path.sep}`
-  );
-
-  if (fs.existsSync(unpackedPath)) {
-    return unpackedPath;
-  }
-
-  return candidatePath;
-}
 
 /**
  * Resolve the path to the cloudflared installer script.
@@ -81,11 +63,9 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   private readonly autoInstall: boolean;
   private readonly binaryName: string;
   private readonly binaryPathCandidates: string[];
-  private readonly npmBinaryPath: string | null;
 
   constructor(options: TryCloudflareTunnelProviderOptions = {}) {
     this.binaryName = options.binaryName || 'cloudflared';
-    this.npmBinaryPath = this.detectNpmBinaryPath();
     this.binaryPathCandidates =
       options.binaryPathCandidates && options.binaryPathCandidates.length > 0
         ? options.binaryPathCandidates
@@ -107,7 +87,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
 
   public async ensureDependencies(): Promise<boolean> {
     try {
-      await this.ensureNpmBinaryReady();
       const binaryPath = this.resolveBinaryPath({ suppressErrors: false });
       console.debug?.(`TryCloudflare binary resolved to: ${binaryPath}`);
       this.execVersion(binaryPath);
@@ -285,9 +264,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
         )
       );
     }
-    if (this.npmBinaryPath) {
-      candidates.push(this.npmBinaryPath);
-    }
     candidates.push(path.join(PathManager.getUserDataPath(), 'bin', this.binaryName));
     return candidates;
   }
@@ -324,11 +300,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
   }
 
   private async installBinary(): Promise<void> {
-    const npmInstalled = await this.ensureNpmBinaryReady();
-    if (npmInstalled) {
-      this.resolvedBinaryPath = undefined;
-      return;
-    }
     try {
       const installerPath = resolveCloudflaredInstallerPath();
       if (!installerPath) {
@@ -350,52 +321,6 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
       throw new Error(
         `Automatic cloudflared installation failed: ${error instanceof Error ? error.message : error}`
       );
-    }
-  }
-
-  private detectNpmBinaryPath(): string | null {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { DEFAULT_CLOUDFLARED_BIN } = require('cloudflared/lib/constants.js');
-      return normalizeAsarPath(DEFAULT_CLOUDFLARED_BIN);
-    } catch {
-      return null;
-    }
-  }
-
-  private async ensureNpmBinaryReady(): Promise<boolean> {
-    if (!this.npmBinaryPath) {
-      return false;
-    }
-
-    if (fs.existsSync(this.npmBinaryPath)) {
-      return true;
-    }
-
-    if (!this.autoInstall) {
-      return false;
-    }
-
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const { install } = require('cloudflared/lib/install.js');
-      if (typeof install !== 'function') {
-        console.warn('TryCloudflare npm installer missing install export');
-        return false;
-      }
-      await install(this.npmBinaryPath);
-      const installed = fs.existsSync(this.npmBinaryPath);
-      if (installed) {
-        console.log(`[TryCloudflare] Installed npm-managed binary to ${this.npmBinaryPath}`);
-      }
-      return installed;
-    } catch (error) {
-      console.warn(
-        `[TryCloudflare] Failed to install npm-managed cloudflared binary: ${
-          error instanceof Error ? error.message : error
-        }`
-      );
-      return false;
     }
   }
 }

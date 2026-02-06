@@ -62,10 +62,10 @@ const filesToCopy = [
     source: path.join(packageDir, 'scripts', 'setup-vision-assets.js'),
     target: path.join(runtimeScriptsDir, 'setup-vision-assets.js'),
   },
-  // {
-  //   source: path.join(projectRoot, 'scripts', 'install', 'install-node-runtime.js'),
-  //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
-  // },
+  {
+    source: path.join(projectRoot, 'scripts', 'install', 'install-node-runtime.js'),
+    target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
+  },
   {
     source: path.join(projectRoot, 'scripts', 'install', 'install-whisper.js'),
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),

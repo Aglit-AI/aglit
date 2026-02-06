@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { typedApi } from '@/api/desktop-api';
 import { useStandaloneTerminalStream } from '@/components/terminal/useStandaloneTerminalStream';
 import { copyToClipboard } from '@/utils/urlUtils';

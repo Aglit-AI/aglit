@@ -1450,7 +1450,7 @@ async function handleExecuteScript(message) {
     url === '' ||
     url === 'about:blank';
   if (isRestricted) {
-    const created = await chrome.tabs.create({ url: 'https://example.com/', active: true });
+    const created = await chrome.tabs.create({ url: 'about:blank', active: true });
     if (created?.id) {
       tab = created;
     } else {
@@ -2122,7 +2122,7 @@ async function handleNativeMessage(message) {
         url === '' ||
         url === 'about:blank';
       if (isRestricted) {
-        const created = await chrome.tabs.create({ url: 'https://example.com/', active: true });
+        const created = await chrome.tabs.create({ url: 'about:blank', active: true });
         if (created?.id) {
           tab = created;
         } else {

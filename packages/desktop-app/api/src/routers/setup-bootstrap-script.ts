@@ -3,7 +3,6 @@
  * Extracted from setup-router.ts to reduce file size.
  */
 
-import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../utils/path-manager';
 
@@ -19,32 +18,17 @@ interface SystemDependencyDefinition {
 
 /**
  * Get shell-compatible user data path.
- * Returns the path for use in shell scripts (uses $HOME for portability).
+ * Returns an absolute path for use in shell scripts.
  */
 function getShellUserDataPath(): string {
-  const override = process.env.AGLIT_USER_DATA_PATH;
-  if (override) {
-    // If override starts with ~/, convert to $HOME for shell compatibility
-    if (override.startsWith('~/')) {
-      return '$HOME/' + override.slice(2);
-    }
-    return override;
-  }
-  return '$HOME/.aglit-ai';
+  return PathManager.getUserDataPath().replace(/\\/g, '/');
 }
 
 function getShellPythonVenvsPath(): string {
   return `${getShellUserDataPath()}/python-venvs/${process.platform}`;
 }
 
-const DEFAULT_BIN_CANDIDATES = [
-  '/usr/local/bin',
-  '/opt/podman/bin',
-  '/opt/homebrew/bin',
-  path.join(PathManager.getUserDataPath(), 'bin'),
-  path.join(os.homedir(), '.aglit-ai', 'bin'),
-  path.join(os.homedir(), '.local', 'bin'),
-];
+const DEFAULT_BIN_CANDIDATES = ['/opt/podman/bin', path.join(PathManager.getUserDataPath(), 'bin')];
 
 const buildExecutableCandidates = (binaryName: string, extras: string[] = []): string[] => {
   const candidates = new Set<string>();
@@ -325,13 +309,6 @@ function select_node() {
 
   if [[ -n "$BUNDLED_NODE_BIN" && -x "$BUNDLED_NODE_BIN" ]]; then
     NODE_BIN="$BUNDLED_NODE_BIN"
-    return
-  fi
-
-  local system_node
-  system_node="$(command -v node || true)"
-  if [[ -n "$system_node" ]]; then
-    NODE_BIN="$system_node"
     return
   fi
 

@@ -12,6 +12,7 @@ import {
   UnifiedOAuthStorage,
   UserOAuthSession,
 } from '../services/core/oauth-storage-schema';
+import { getManagementApiBaseUrl } from '../config/remote-config';
 
 /**
  * Extended request interface with authenticated user session
@@ -41,6 +42,11 @@ export interface OAuthAuthConfig {
    */
   autoRefresh?: boolean;
 }
+
+type RefreshTokenResult =
+  | { kind: 'success'; session: UserOAuthSession }
+  | { kind: 'invalid'; status: number; message: string }
+  | { kind: 'transient'; status?: number; message: string };
 
 /**
  * Create OAuth authentication middleware
@@ -134,19 +140,34 @@ export function createOAuthAuthMiddleware(config: OAuthAuthConfig) {
           console.log('🔄 [OAuthAuth] Token expired, attempting refresh...');
 
           try {
-            const refreshedSession = await refreshTokenViaCloudflare(
+            const refreshResult = await refreshTokenViaCloudflare(
               matchingSession,
               storageManager,
               unifiedStorage
             );
 
-            if (refreshedSession) {
-              matchingSession = refreshedSession;
+            if (refreshResult.kind === 'success') {
+              matchingSession = refreshResult.session;
               console.log('✅ [OAuthAuth] Token refreshed successfully');
-            } else {
+            } else if (refreshResult.kind === 'invalid') {
+              console.warn('⚠️ [OAuthAuth] Refresh token is invalid, re-authentication required', {
+                status: refreshResult.status,
+                message: refreshResult.message,
+              });
               return res.status(401).json({
                 error: 'Unauthorized',
                 message: 'Token expired and refresh failed. Please re-authenticate.',
+              });
+            } else {
+              console.warn('⚠️ [OAuthAuth] Transient token refresh failure', {
+                status: refreshResult.status ?? null,
+                message: refreshResult.message,
+              });
+              res.setHeader('Retry-After', '10');
+              return res.status(503).json({
+                error: 'AuthRefreshUnavailable',
+                message: 'Token refresh temporarily unavailable. Please retry.',
+                retryable: true,
               });
             }
           } catch (refreshError) {
@@ -189,9 +210,9 @@ async function refreshTokenViaCloudflare(
   session: UserOAuthSession,
   storageManager: FileStorageManager,
   storage: UnifiedOAuthStorage
-): Promise<UserOAuthSession | null> {
+): Promise<RefreshTokenResult> {
   try {
-    const refreshResponse = await fetch('https://app.aglit.ai/api/users/refresh-token', {
+    const refreshResponse = await fetch(`${getManagementApiBaseUrl()}/users/refresh-token`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -201,18 +222,30 @@ async function refreshTokenViaCloudflare(
         userEmail: session.user.email,
         provider: session.user.provider || 'google', // Default to google for backwards compatibility
       }),
+      signal: AbortSignal.timeout(10000),
     });
 
     if (!refreshResponse.ok) {
-      console.error('❌ [OAuthAuth] Token refresh failed:', refreshResponse.status);
-      return null;
+      const responseBody = await refreshResponse.text();
+      const message =
+        responseBody.trim() || `Token refresh failed with status ${refreshResponse.status}`;
+      console.error('❌ [OAuthAuth] Token refresh failed:', refreshResponse.status, message);
+
+      if (refreshResponse.status === 400 || refreshResponse.status === 401) {
+        return { kind: 'invalid', status: refreshResponse.status, message };
+      }
+
+      return { kind: 'transient', status: refreshResponse.status, message };
     }
 
     const tokenData = await refreshResponse.json();
 
     if (!tokenData.accessToken) {
       console.error('❌ [OAuthAuth] No access token in refresh response');
-      return null;
+      return {
+        kind: 'transient',
+        message: 'Refresh response was missing access token',
+      };
     }
 
     // Update session with new tokens
@@ -234,10 +267,13 @@ async function refreshTokenViaCloudflare(
     const updatedStorage = OAuthStorageHelper.addSession(storage, updatedSession);
     await storageManager.put(OAuthStorageHelper.STORAGE_KEY, 'sessions', updatedStorage);
 
-    return updatedSession;
+    return { kind: 'success', session: updatedSession };
   } catch (error) {
     console.error('❌ [OAuthAuth] Error refreshing token:', error);
-    return null;
+    return {
+      kind: 'transient',
+      message: error instanceof Error ? error.message : 'Token refresh request failed',
+    };
   }
 }
 

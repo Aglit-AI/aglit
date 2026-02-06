@@ -1,4 +1,4 @@
-import path from 'path';
+import { PathManager } from '../utils/path-manager';
 
 export type RemoteInfraProviderId = 'cloudflare' | 'aws' | 'gcp' | 'custom';
 
@@ -71,39 +71,7 @@ const CLOUDFLARED_BINARY_NAMES =
   process.platform === 'win32' ? ['cloudflared.exe', 'cloudflared'] : ['cloudflared'];
 
 function resolveTunnelBinaryCandidates(): string[] {
-  const candidates = new Set<string>();
-
-  const pushCandidate = (basePath: string | undefined | null) => {
-    if (!basePath) {
-      return;
-    }
-    for (const binary of CLOUDFLARED_BINARY_NAMES) {
-      candidates.add(path.join(basePath, binary));
-    }
-  };
-
-  if (process.resourcesPath) {
-    pushCandidate(path.join(process.resourcesPath, 'bin'));
-  }
-
-  const home = process.env.HOME || process.env.USERPROFILE;
-  if (home) {
-    pushCandidate(path.join(home, '.aglit-ai', 'bin'));
-  }
-
-  if (process.platform === 'win32') {
-    pushCandidate(process.env.PROGRAMFILES && path.join(process.env.PROGRAMFILES, 'Cloudflared'));
-    pushCandidate(
-      process.env['PROGRAMFILES(X86)'] &&
-        path.join(process.env['PROGRAMFILES(X86)'] as string, 'Cloudflared')
-    );
-  }
-
-  for (const binary of CLOUDFLARED_BINARY_NAMES) {
-    candidates.add(binary);
-  }
-
-  return Array.from(candidates);
+  return PathManager.getCloudflaredBinaryCandidates();
 }
 
 /**

@@ -143,37 +143,10 @@ function getVenvPython(): string {
 /**
  * Get the bundled Python home directory for PYTHONHOME environment variable.
  * Required for python-build-standalone distributions to find their stdlib.
- * Returns undefined if using system Python (dev mode).
+ * Returns undefined only when bundled standalone Python is unavailable.
  */
 function getBundledPythonHome(): string | undefined {
-  if (PathManager.isDevMode()) {
-    return undefined;
-  }
-  const checkBin = process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3.11');
-
-  const checkExists = (basePath: string): string | undefined => {
-    const pythonHome = path.join(basePath, 'python-standalone', 'python');
-    if (fs.existsSync(path.join(pythonHome, checkBin))) {
-      return pythonHome;
-    }
-    return undefined;
-  };
-
-  // Primary: check app installation path
-  const appPath = PathManager.getAppInstallationPath();
-  const primary = checkExists(appPath);
-  if (primary) return primary;
-
-  // Fallback: check workspace root's packages/desktop-app
-  // (handles case where getAppInstallationPath() returns wrong path in dev,
-  // e.g. when NODE_ENV is not set on macOS and the Electron.app path is detected)
-  const workspaceRoot = PathManager.findWorkspaceRoot();
-  if (workspaceRoot) {
-    const devPath = checkExists(path.join(workspaceRoot, 'packages', 'desktop-app'));
-    if (devPath) return devPath;
-  }
-
-  return undefined;
+  return PathManager.getBundledPythonHomePath();
 }
 
 /**
