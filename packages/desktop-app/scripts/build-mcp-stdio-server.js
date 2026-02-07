@@ -9,6 +9,8 @@ const apiDir = path.join(packageDir, 'api');
 const srcFile = path.join(apiDir, 'src', 'standalone', 'mcp-stdio-server.ts');
 const outDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'standalone');
 const outFile = path.join(outDir, 'mcp-stdio-server.js');
+const schemaSrcDir = path.resolve(packageDir, '..', 'types', 'schema');
+const schemaOutDir = path.join(packageDir, 'dist-electron', 'types', 'schema');
 const sdkSrcEntry = path.resolve(packageDir, '..', 'sdk', 'src', 'index.ts');
 
 if (!fs.existsSync(srcFile)) {
@@ -53,7 +55,17 @@ async function build() {
     // Make the output file executable (shebang is preserved by esbuild)
     fs.chmodSync(outFile, 0o755);
 
+    if (!fs.existsSync(schemaSrcDir)) {
+      throw new Error(`Schema source directory not found: ${schemaSrcDir}`);
+    }
+    fs.mkdirSync(path.dirname(schemaOutDir), { recursive: true });
+    fs.rmSync(schemaOutDir, { recursive: true, force: true });
+    fs.cpSync(schemaSrcDir, schemaOutDir, { recursive: true, force: true });
+
     console.log(`[build-mcp-stdio-server] Successfully bundled MCP stdio server to ${outFile}`);
+    console.log(
+      `[build-mcp-stdio-server] Copied OpenAPI schemas to ${schemaOutDir} for packaged MCP runtime`
+    );
   } catch (error) {
     console.error('[build-mcp-stdio-server] esbuild failed');
     console.error(error);
