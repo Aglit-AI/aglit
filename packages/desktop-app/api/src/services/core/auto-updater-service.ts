@@ -17,6 +17,8 @@ const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
 const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB safety guard
 const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB safety guard for full mac downloads
 const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
+const DEFAULT_DEV_SPARKLE_FEED_URL =
+  'https://github.com/Aglit-AI/desktop-app-release-mac/releases/latest/download/appcast.xml';
 const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
@@ -780,6 +782,19 @@ export class AutoUpdaterService extends EventEmitter {
     return 0;
   }
 
+  private normalizeVersionForCompare(version: string): string {
+    return version.trim().replace(/^v/i, '');
+  }
+
+  private isNewerThanCurrentVersion(version: string | null | undefined): boolean {
+    if (!version) {
+      return false;
+    }
+    const normalizedCandidate = this.normalizeVersionForCompare(version);
+    const normalizedCurrent = this.normalizeVersionForCompare(app.getVersion());
+    return this.compareVersions(normalizedCandidate, normalizedCurrent) > 0;
+  }
+
   private getPendingInstallStatePath(): string {
     return path.join(app.getPath('userData'), 'pending-update-install.json');
   }
@@ -1181,11 +1196,8 @@ export class AutoUpdaterService extends EventEmitter {
       return false;
     }
 
-    if (process.env.AGLIT_DISABLE_SPARKLE === '1') {
-      return false;
-    }
-
-    if (runningInDev && process.env.AGLIT_SPARKLE_ALLOW_DEV !== '1') {
+    // In local dev, always exercise the Sparkle path to mirror production behavior.
+    if (!runningInDev && process.env.AGLIT_DISABLE_SPARKLE === '1') {
       return false;
     }
 
@@ -1207,12 +1219,13 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   private resolveSparkleFeedUrl(): string | null {
+    const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
     const raw = (
       process.env.AGLIT_SPARKLE_FEED_URL ||
       process.env.AGLIT_SPARKLE_UPDATE_URL ||
       ''
     ).trim();
-    if (raw) {
+    if (!runningInDev && raw) {
       try {
         return new URL(raw).toString();
       } catch (error) {
@@ -1222,13 +1235,17 @@ export class AutoUpdaterService extends EventEmitter {
 
     const appBundlePath = this.resolveSparkleAppBundlePath();
     if (!appBundlePath) {
-      return null;
+      return runningInDev ? DEFAULT_DEV_SPARKLE_FEED_URL : null;
     }
     const infoPlistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
     if (!fs.existsSync(infoPlistPath)) {
-      return null;
+      return runningInDev ? DEFAULT_DEV_SPARKLE_FEED_URL : null;
     }
-    return this.readInfoPlistValue(infoPlistPath, 'SUFeedURL');
+    const infoPlistFeedUrl = this.readInfoPlistValue(infoPlistPath, 'SUFeedURL');
+    if (infoPlistFeedUrl) {
+      return infoPlistFeedUrl;
+    }
+    return runningInDev ? DEFAULT_DEV_SPARKLE_FEED_URL : null;
   }
 
   private resolveSparkleAppBundlePath(): string | null {
@@ -1545,13 +1562,44 @@ export class AutoUpdaterService extends EventEmitter {
       const result = await this.sparkleCli.run(args);
 
       if (result.status === 'update-available') {
-        this.emitUpdateAvailable(parsedInfo ?? { version: app.getVersion() });
+        if (parsedInfo?.version && this.isNewerThanCurrentVersion(parsedInfo.version)) {
+          this.emitUpdateAvailable(parsedInfo);
+          return;
+        }
+
+        if (parsedInfo?.version) {
+          console.log(
+            `⏭️ [AutoUpdater] Ignoring Sparkle update marker because appcast version (${parsedInfo.version}) is not newer than current (${app.getVersion()}).`
+          );
+          this.emitUpdateNotAvailable({ version: app.getVersion() });
+          return;
+        }
+
+        this.emitUpdateError(
+          new Error(
+            'Sparkle reported an available update, but appcast metadata did not include a valid newer version.'
+          )
+        );
         return;
       }
 
       if (result.status === 'major-upgrade') {
         if (this.sparkleAllowMajorUpgrades) {
-          this.emitUpdateAvailable(parsedInfo ?? { version: app.getVersion() });
+          if (parsedInfo?.version && this.isNewerThanCurrentVersion(parsedInfo.version)) {
+            this.emitUpdateAvailable(parsedInfo);
+            return;
+          }
+
+          if (parsedInfo?.version) {
+            this.emitUpdateNotAvailable({ version: app.getVersion() });
+            return;
+          }
+
+          this.emitUpdateError(
+            new Error(
+              'Sparkle reported a major upgrade, but appcast metadata did not include a valid newer version.'
+            )
+          );
           return;
         }
         console.log('⚠️ [AutoUpdater] Major upgrade available but not allowed');
@@ -1568,7 +1616,7 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       if (result.status === 'error') {
-        if (parsedInfo?.version && this.compareVersions(parsedInfo.version, app.getVersion()) > 0) {
+        if (parsedInfo?.version && this.isNewerThanCurrentVersion(parsedInfo.version)) {
           console.warn(
             '⚠️ [AutoUpdater] Sparkle CLI check failed; falling back to parsed appcast update metadata.'
           );
@@ -1642,13 +1690,23 @@ export class AutoUpdaterService extends EventEmitter {
       if (result.status === 'update-available' || result.status === 'interaction-required') {
         const appcastXml = await this.fetchSparkleAppcast();
         const parsedInfo = appcastXml ? this.parseSparkleAppcast(appcastXml) : null;
-        this.availableUpdateInfo = parsedInfo ?? this.availableUpdateInfo;
+        const candidateInfo = parsedInfo ?? this.availableUpdateInfo;
+        if (!candidateInfo?.version || !this.isNewerThanCurrentVersion(candidateInfo.version)) {
+          this.emitUpdateError(
+            new Error(
+              'Sparkle did not provide a newer downloadable update. Please check for updates again.'
+            )
+          );
+          return;
+        }
+
+        this.availableUpdateInfo = candidateInfo;
         this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(this.availableUpdateInfo);
         this.updateDownloaded = true;
         this.sparkleDeferredInstallPending = true;
-        this.emit('update-downloaded', this.availableUpdateInfo ?? { version: app.getVersion() });
+        this.emit('update-downloaded', this.availableUpdateInfo);
         this.sendToRenderer('update-downloaded', {
-          version: this.availableUpdateInfo?.version ?? app.getVersion(),
+          version: this.availableUpdateInfo.version,
           releaseNotes: this.availableUpdateInfo?.releaseNotes,
         });
 
@@ -1712,18 +1770,18 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
-  private installUpdateWithSparkle(): void {
+  private installUpdateWithSparkle(): boolean {
     if (!this.updateDownloaded) {
       this.emitUpdateError(
         new Error('No downloaded update is ready to install. Please download the update first.')
       );
-      return;
+      return false;
     }
 
     const appBundlePath = this.resolveSparkleAppBundlePath();
     if (!appBundlePath) {
       this.emitUpdateError(new Error('Sparkle app bundle path not found'));
-      return;
+      return false;
     }
 
     console.log('🚀 [AutoUpdater] Installing update via Sparkle...');
@@ -1772,6 +1830,7 @@ export class AutoUpdaterService extends EventEmitter {
         app.quit();
       }, 250);
     });
+    return true;
   }
 
   private buildSparkleArgs({
@@ -2334,10 +2393,10 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
-  public installUpdate(): void {
+  public installUpdate(): boolean {
     if (!this.autoUpdaterEnabled) {
       console.log('🔧 Auto-updater not enabled; skipping install.');
-      return;
+      return false;
     }
 
     // If user manually clicked install, cancel any pending auto-install timer to avoid double launch.
@@ -2347,15 +2406,14 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     if (this.sparkleEnabled) {
-      this.installUpdateWithSparkle();
-      return;
+      return this.installUpdateWithSparkle();
     }
 
     if (!this.updateDownloaded) {
       this.emitUpdateError(
         new Error('No downloaded update is ready to install. Please download the update first.')
       );
-      return;
+      return false;
     }
 
     if (process.platform === 'win32') {
@@ -2363,7 +2421,7 @@ export class AutoUpdaterService extends EventEmitter {
       if (pending?.installerPath) {
         if (this.windowsInstallerLaunchInProgress || windowsInstallerLaunchGlobalInProgress) {
           console.log('⏸️ [AutoUpdater] Windows installer launch already in progress; skipping.');
-          return;
+          return false;
         }
         this.windowsInstallerLaunchInProgress = true;
         windowsInstallerLaunchGlobalInProgress = true;
@@ -2373,7 +2431,7 @@ export class AutoUpdaterService extends EventEmitter {
           silent: true,
           relaunchExePath: process.execPath,
         });
-        return;
+        return true;
       }
     }
 
@@ -2456,6 +2514,7 @@ export class AutoUpdaterService extends EventEmitter {
     // On macOS, Squirrel.Mac needs time to extract and install the update.
     // A forced quit would interrupt this process and leave the app un-updated.
     // If quitAndInstall truly fails, the user can manually quit and reopen.
+    return true;
   }
 
   private forceTerminateWindowsAppProcesses(): void {
@@ -2738,11 +2797,13 @@ export class AutoUpdaterService extends EventEmitter {
   public getUpdateStatus(): {
     isChecking: boolean;
     updateDownloaded: boolean;
+    isDownloading: boolean;
     version?: string;
   } {
     return {
       isChecking: this.isChecking,
       updateDownloaded: this.updateDownloaded,
+      isDownloading: this.isDownloadingUpdate,
       version: this.availableVersion ?? undefined,
     };
   }

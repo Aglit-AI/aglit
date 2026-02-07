@@ -19,6 +19,7 @@ import { ErrorToastContainer } from './components/ErrorToast';
 import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
+import { UpgradePlanDialog } from './components/UpgradePlanDialog';
 import { preloadVRM } from './components/chat/voice';
 import {
   ProviderSetupDialog,
@@ -33,7 +34,7 @@ import { useConsoleErrorToast } from './hooks/useConsoleErrorToast';
 import { createConversationPipeline } from './hooks/useConversationPipeline';
 import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
-import { useSubscriptionSync } from './hooks/useUser';
+import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { AppsPage } from './pages/apps/AppsPage';
@@ -109,6 +110,7 @@ const PROACTIVE_CAPTURE_COOLDOWN_MS = 600;
 const PROACTIVE_AGENT_PROMPT_STORAGE_KEY = 'AGLIT_PROACTIVE_AGENT_PROMPT_DISMISSED';
 const DEPENDENCY_INSTALL_POLL_INTERVAL_MS = 1200;
 const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
+const TRIAL_UPGRADE_NAG_INTERVAL_MS = 15 * 60 * 1000;
 
 const DEPENDENCY_SPLASH_LABELS: Record<string, string> = {
   chrome: 'Chrome',
@@ -204,6 +206,7 @@ export default function App() {
   // Guided setup dialogs
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
+  const [showTrialUpgradeDialog, setShowTrialUpgradeDialog] = useState(false);
   const [initialSetupChecked, setInitialSetupChecked] = useState(false);
   const [dependencyInstallChecked, setDependencyInstallChecked] = useState(false);
   const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
@@ -285,6 +288,7 @@ export default function App() {
 
   // Subscription sync
   const { syncNow } = useSubscriptionSync();
+  const subscription = useUserContext(state => state.subscription);
 
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
 
@@ -1196,6 +1200,58 @@ export default function App() {
     };
   }, [syncNow, isAuthenticated]); // Only run once on auth state change
 
+  useEffect(() => {
+    if (isOverlayWindow) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const evaluateTrialState = () => {
+      const current = useUserContext.getState().subscription;
+      const isPaidPlan =
+        current.plan === 'Pro' || current.plan === 'Business' || current.plan === 'Enterprise';
+      const isExpiredByDate =
+        typeof current.planExpirationDate === 'number' && current.planExpirationDate <= Date.now();
+      const trialExpired = current.isExpired === true || isExpiredByDate;
+      const shouldShow = !isPaidPlan && trialExpired;
+
+      if (cancelled) {
+        return;
+      }
+
+      setShowTrialUpgradeDialog(previous => (previous === shouldShow ? previous : shouldShow));
+    };
+
+    const pollTrialStatus = async () => {
+      if (isAuthenticated) {
+        try {
+          await syncNow();
+        } catch (error) {
+          console.warn('⚠️ [App] Trial nag sync failed:', error);
+        }
+      }
+      evaluateTrialState();
+    };
+
+    void pollTrialStatus();
+    const intervalId = window.setInterval(() => {
+      void pollTrialStatus();
+    }, TRIAL_UPGRADE_NAG_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [
+    isAuthenticated,
+    isOverlayWindow,
+    subscription.isExpired,
+    subscription.plan,
+    subscription.planExpirationDate,
+    syncNow,
+  ]);
+
   // Global keyboard shortcuts for editable fields
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -1841,6 +1897,14 @@ export default function App() {
             </div>
           </div>
         </Dialog>
+
+        <UpgradePlanDialog
+          currentTier="free"
+          currentPlan={subscription.plan}
+          open={showTrialUpgradeDialog}
+          onOpenChange={setShowTrialUpgradeDialog}
+          hideTrigger
+        />
       </div>
     </>
   );

@@ -169,6 +169,15 @@ export class PathManager {
       }
     }
 
+    const runningInElectron = Boolean((process.versions as any)?.electron);
+    const resourcesPath = process.resourcesPath ? path.resolve(process.resourcesPath) : null;
+    if (runningInElectron && resourcesPath) {
+      const packagedLikeDevRoot = path.join(resourcesPath, 'app.asar.unpacked', 'dist-electron');
+      if (fs.existsSync(packagedLikeDevRoot)) {
+        return resourcesPath;
+      }
+    }
+
     if (process.env.NODE_ENV === 'development') {
       const workspaceRoot = this.findWorkspaceRoot();
       if (workspaceRoot) {
@@ -190,8 +199,8 @@ export class PathManager {
     }
 
     // Packaged Windows/Linux builds expose resourcesPath; prefer it when available.
-    if (process.resourcesPath && fs.existsSync(process.resourcesPath)) {
-      return process.resourcesPath;
+    if (resourcesPath && fs.existsSync(resourcesPath)) {
+      return resourcesPath;
     }
 
     // Fall back to the executable directory if we can resolve it.

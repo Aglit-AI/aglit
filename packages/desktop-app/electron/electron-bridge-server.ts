@@ -52,6 +52,9 @@ export async function startElectronBridgeServer(
 
   let mainWindow = options.mainWindow || null;
   let autoUpdaterService = options.autoUpdaterService || null;
+  const executeJsBridgeEnabled =
+    !app.isPackaged || (process.env.AGLIT_ENABLE_EXECUTE_JS_BRIDGE || '').trim() === '1';
+  const executeJsBridgeToken = (process.env.AGLIT_ELECTRON_BRIDGE_TOKEN || '').trim();
 
   const bridgeApp = express();
   bridgeApp.use(express.json());
@@ -253,9 +256,13 @@ export async function startElectronBridgeServer(
         });
       }
 
+      const typedUpdater = autoUpdaterService as {
+        getUpdateStatus?: () => unknown;
+        getStatus?: () => unknown;
+      };
       res.json({
         success: true,
-        status: autoUpdaterService.getStatus?.() || 'unknown',
+        status: typedUpdater.getUpdateStatus?.() ?? typedUpdater.getStatus?.() ?? 'unknown',
       });
     } catch (error: any) {
       res.status(500).json({
@@ -312,7 +319,14 @@ export async function startElectronBridgeServer(
         });
       }
 
-      await autoUpdaterService.quitAndInstall();
+      const started = Boolean(autoUpdaterService.installUpdate?.());
+      if (!started) {
+        return res.status(409).json({
+          success: false,
+          error: 'No downloaded update is ready to install',
+        });
+      }
+
       res.json({ success: true });
     } catch (error: any) {
       res.status(500).json({
@@ -325,6 +339,23 @@ export async function startElectronBridgeServer(
   // Execute JavaScript in renderer
   // Optional: pass `targetWindow: "main" | "session-overlay" | "all"` to control which window(s) to execute in
   bridgeApp.post('/bridge/execute-js', async (req: Request, res: Response) => {
+    if (!executeJsBridgeEnabled) {
+      return res.status(403).json({
+        success: false,
+        error: 'execute-js bridge is disabled in packaged builds',
+      });
+    }
+
+    if (executeJsBridgeToken) {
+      const requestToken = String(req.headers['x-aglit-bridge-token'] || '').trim();
+      if (!requestToken || requestToken !== executeJsBridgeToken) {
+        return res.status(401).json({
+          success: false,
+          error: 'Invalid bridge token',
+        });
+      }
+    }
+
     try {
       const { code, timeout = 30000, targetWindow: targetWindowType = 'main' } = req.body;
 

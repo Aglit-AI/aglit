@@ -587,6 +587,16 @@ export function WakeWordSummonListener() {
     if (!error || (!wakeWordSummonEnabled && !interactiveLearningEnabled)) {
       return;
     }
+    const normalized = error.trim().toLowerCase();
+    if (
+      normalized === 'connection failed' ||
+      normalized === 'connection timeout' ||
+      normalized === 'websocket error'
+    ) {
+      // Transient reconnect errors are auto-retried in the voice service store.
+      // Avoid noisy toasts while retries are in flight.
+      return;
+    }
     if (lastErrorRef.current === error) {
       return;
     }

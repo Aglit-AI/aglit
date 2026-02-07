@@ -15,6 +15,49 @@ const DEFAULT_ICON_SOURCE = path.resolve(PACKAGE_DIR, '..', '..', 'assets', 'ico
 
 const getAppBundleName = appName => `${appName}.app`;
 const getAppBundlePath = appName => path.join(DEV_ELECTRON_DIST_DIR, getAppBundleName(appName));
+const getResourcesPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Resources');
+
+function ensureDirectory(dirPath) {
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function replaceWithSymlink(targetPath, linkPath) {
+  fs.rmSync(linkPath, { recursive: true, force: true });
+  const linkType = fs.statSync(targetPath).isDirectory() ? 'dir' : 'file';
+  fs.symlinkSync(targetPath, linkPath, linkType);
+}
+
+function ensureDevRuntimeLayout(appName) {
+  const resourcesPath = getResourcesPath(appName);
+  ensureDirectory(resourcesPath);
+
+  const unpackedRoot = path.join(resourcesPath, 'app.asar.unpacked');
+  ensureDirectory(unpackedRoot);
+
+  // Keep dev runtime paths in a packaged-like location so local dev mirrors prod lookups.
+  const runtimeLinks = [
+    [path.join(PACKAGE_DIR, 'dist-electron'), path.join(unpackedRoot, 'dist-electron')],
+    [path.join(PACKAGE_DIR, 'node_modules'), path.join(unpackedRoot, 'node_modules')],
+  ];
+
+  const resourceLinks = [
+    [
+      path.join(PACKAGE_DIR, 'resources', 'python-standalone'),
+      path.join(resourcesPath, 'python-standalone'),
+    ],
+    [path.join(PACKAGE_DIR, 'resources', 'python-venvs'), path.join(resourcesPath, 'python-venvs')],
+    [path.join(PACKAGE_DIR, 'resources', 'sparkle-cli'), path.join(resourcesPath, 'sparkle-cli')],
+    [path.join(PACKAGE_DIR, 'resources', 'assets'), path.join(resourcesPath, 'assets')],
+    [path.join(PACKAGE_DIR, 'resources', 'vision'), path.join(resourcesPath, 'vision')],
+  ];
+
+  for (const [targetPath, linkPath] of [...runtimeLinks, ...resourceLinks]) {
+    if (!fs.existsSync(targetPath)) {
+      continue;
+    }
+    replaceWithSymlink(targetPath, linkPath);
+  }
+}
 
 const readElectronVersion = () => {
   const pkgPath = resolveElectronPackagePath();
@@ -76,6 +119,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
 
   const electronVersion = readElectronVersion();
   if (shouldReuseDist(electronVersion, appName, bundleId)) {
+    ensureDevRuntimeLayout(appName);
     return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
   }
 
@@ -110,6 +154,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   if (fs.existsSync(DEFAULT_ICON_SOURCE)) {
     fs.copyFileSync(DEFAULT_ICON_SOURCE, iconTargetPath);
   }
+  ensureDevRuntimeLayout(appName);
   fs.writeFileSync(VERSION_MARKER, `${electronVersion}\n`, 'utf8');
 
   return { distPath: DEV_ELECTRON_DIST_DIR, updated: true };

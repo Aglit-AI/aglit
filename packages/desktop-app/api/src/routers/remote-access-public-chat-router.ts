@@ -629,10 +629,14 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
       }
 
       console.log(`🛑 [PublicChat] Stopping chat session: ${sessionId}`);
-      const { killProcessBySessionId } =
-        await import('../services/provider/provider-process-manager-service.js');
-      const killed = killProcessBySessionId(sessionId, 'SIGTERM');
-      res.json({ success: killed });
+      const agentId =
+        typeof req.agentId === 'string' && req.agentId.trim().length > 0
+          ? req.agentId.trim()
+          : null;
+      const stopPath = agentId
+        ? `/chats/${encodeURIComponent(sessionId)}/stop?agentId=${encodeURIComponent(agentId)}`
+        : `/chats/${encodeURIComponent(sessionId)}/stop`;
+      await proxyDesktopSessionRequest(req, res, stopPath);
     }
   );
 

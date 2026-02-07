@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useState } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 
 import {
   Building,
@@ -18,6 +18,7 @@ import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
 import { Dialog } from './Dialog';
 import { GradientButton } from './GradientButton';
+import { AuthProviderButtons } from './shared/AuthProviderButtons';
 
 // Plan type as string literals
 type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
@@ -29,6 +30,9 @@ interface UpgradePlanDialogProps {
   size?: 'sm' | 'md' | 'lg';
   variant?: 'primary' | 'primary-light' | 'secondary';
   children?: React.ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }
 
 interface PlanOption {
@@ -103,14 +107,28 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   size = 'md',
   variant = 'primary',
   children,
+  open,
+  onOpenChange,
+  hideTrigger = false,
 }: UpgradePlanDialogProps) {
-  const [isOpen, setIsOpen] = useState(false);
+  const [internalIsOpen, setInternalIsOpen] = useState(false);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
   const [seatQuantityInput, setSeatQuantityInput] = useState('1');
-  const { user, isAuthenticated, signIn, isSigningIn } = useAuth();
+  const { user, isAuthenticated, signIn, signInWithApple, isSigningIn } = useAuth();
   const { syncNow, isLoading: isSyncing } = useSubscriptionSync();
+  const isControlled = typeof open === 'boolean';
+  const isOpen = isControlled ? Boolean(open) : internalIsOpen;
   const isEnterpriseUser = currentPlan === 'Enterprise';
+  const setDialogOpen = useCallback(
+    (nextOpen: boolean) => {
+      if (!isControlled) {
+        setInternalIsOpen(nextOpen);
+      }
+      onOpenChange?.(nextOpen);
+    },
+    [isControlled, onOpenChange]
+  );
   const openExternalUrl = useCallback((url: string) => {
     if (window.electronAPI?.openExternal) {
       void window.electronAPI.openExternal(url);
@@ -119,22 +137,25 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     window.open(url, '_blank', 'noopener,noreferrer');
   }, []);
 
-  const openDialog = async () => {
-    setIsOpen(true);
+  const openDialog = () => {
+    setDialogOpen(true);
     setIsProcessingCheckout(false);
     setCheckoutPlan(null);
     setSeatQuantityInput('1');
-    // Sync subscription status when dialog opens to ensure we have latest data
-    if (isAuthenticated) {
-      try {
-        await syncNow();
-      } catch {
-        // Ignore sync errors - subscription status will use cached data
-      }
-    }
   };
+
+  useEffect(() => {
+    if (!isOpen || !isAuthenticated) {
+      return;
+    }
+
+    void syncNow().catch(() => {
+      // Ignore sync errors - subscription status will use cached data
+    });
+  }, [isOpen, isAuthenticated, syncNow]);
+
   const closeDialog = () => {
-    setIsOpen(false);
+    setDialogOpen(false);
     setIsProcessingCheckout(false);
     setCheckoutPlan(null);
     setSeatQuantityInput('1');
@@ -150,6 +171,10 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   }
 
   if (!isOpen) {
+    if (hideTrigger) {
+      return null;
+    }
+
     const buttonLabel =
       children ??
       (isEnterpriseUser ? 'Add More Seats' : hasActiveSubscription ? 'Update Plan' : 'Update Plan');
@@ -285,16 +310,20 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
           <p className="text-blue-100/70 mb-8 max-w-md mx-auto">
             To upgrade your plan and access premium features, please sign in to your account first.
           </p>
-          <GradientButton
-            variant="primary"
-            size="lg"
-            onClick={signIn}
-            disabled={isSigningIn}
-            className="min-w-32"
-          >
-            <LogIn className="h-4 w-4" />
-            {isSigningIn ? 'Signing In...' : 'Sign In with Google'}
-          </GradientButton>
+          <AuthProviderButtons
+            isSigningIn={isSigningIn}
+            onGoogleSignIn={() => {
+              void signIn().catch(() => {
+                // Surface errors through existing auth flow and logs.
+              });
+            }}
+            onAppleSignIn={() => {
+              void signInWithApple().catch(() => {
+                // Surface errors through existing auth flow and logs.
+              });
+            }}
+            className="justify-center"
+          />
         </div>
       ) : isEnterpriseUser ? (
         <div className="space-y-8">

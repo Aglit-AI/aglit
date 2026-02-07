@@ -11,12 +11,9 @@ if (args.length === 0) {
 const env = { ...process.env };
 let electronBin = null;
 const isDevMode = env.NODE_ENV !== 'production';
-const autoRelaunchEnabled = (() => {
-  const raw = (env.AGLIT_DEV_AUTO_RELAUNCH_ON_CLEAN_EXIT || '').trim().toLowerCase();
-  if (raw === '0' || raw === 'false' || raw === 'no') return false;
-  if (raw === '1' || raw === 'true' || raw === 'yes') return true;
-  return isDevMode;
-})();
+// Keep relaunch disabled in local dev to avoid restart loops when the frontend
+// server is unavailable or exits unexpectedly.
+const autoRelaunchEnabled = false;
 
 if (process.platform === 'darwin') {
   const appName =
@@ -40,6 +37,9 @@ if (process.platform === 'darwin') {
 
     const { distPath, updated } = prepareDevElectronDist({ appName, bundleId });
     if (distPath) {
+      const resourcesPath = path.join(distPath, `${appName}.app`, 'Contents', 'Resources');
+      env.AGLIT_AI_PATH = resourcesPath;
+      env.AGLIT_RUNTIME_ROOT = path.join(resourcesPath, 'app.asar.unpacked');
       electronBin = path.join(distPath, `${appName}.app`, 'Contents', 'MacOS', 'Electron');
       if (updated) {
         console.log(`✅ Prepared Electron dev bundle name: ${appName}`);

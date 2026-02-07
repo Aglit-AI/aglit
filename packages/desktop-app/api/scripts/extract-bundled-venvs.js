@@ -25,6 +25,17 @@ const MAX_REDIRECTS = 5;
  * Get the app installation path (where bundled resources live)
  */
 function getAppInstallationPath() {
+  const override = (process.env.AGLIT_AI_PATH || '').trim();
+  if (override) {
+    const resolved = override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+    const absolute = path.resolve(resolved);
+    if (fs.existsSync(absolute)) {
+      return absolute;
+    }
+  }
+
   // In packaged app: process.resourcesPath points to Resources folder.
   // In dev, Electron still has process.resourcesPath (dev-electron-dist cache),
   // so we must explicitly detect dev runtime and avoid treating that as packaged.
@@ -590,15 +601,11 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
 
 async function main() {
   const appPath = getAppInstallationPath();
-  // In production, venvs are at Resources/python-venvs/<platform>/ (electron-builder copies resources/ contents up)
-  // In dev, venvs are at desktop-app/resources/python-venvs/<platform>/
-  const isPackaged =
-    process.resourcesPath &&
-    !process.resourcesPath.includes('node_modules') &&
-    !process.resourcesPath.includes('dev-electron-dist') &&
-    (fs.existsSync(path.join(process.resourcesPath, 'app.asar')) ||
-      fs.existsSync(path.join(process.resourcesPath, 'app.asar.unpacked')));
-  const bundleBasePath = isPackaged
+  // Prefer canonical Resources-style layout first, then dev repo layout.
+  const hasCanonicalBundleLayout = fs.existsSync(
+    path.join(appPath, 'python-venvs', process.platform, 'manifest.json')
+  );
+  const bundleBasePath = hasCanonicalBundleLayout
     ? path.join(appPath, 'python-venvs')
     : path.join(appPath, 'resources', 'python-venvs');
   const bundlePath = path.join(bundleBasePath, process.platform);

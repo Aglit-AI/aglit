@@ -331,6 +331,17 @@ const POST_TTS_SILENCE_MIN_ENERGY = 0.008;
 const POST_TTS_SILENCE_MS = 400;
 const MAX_PENDING_TEXT_MESSAGES = 25;
 const MAX_PENDING_TEXT_AGE_MS = 8000;
+const TRANSIENT_CONNECTION_ERRORS = new Set([
+  'connection failed',
+  'connection timeout',
+  'websocket error',
+]);
+
+function isTransientConnectionError(errorMessage?: string | null): boolean {
+  const normalized = (errorMessage || '').trim().toLowerCase();
+  if (!normalized) return false;
+  return TRANSIENT_CONNECTION_ERRORS.has(normalized);
+}
 
 function flushPendingTextMessages(
   ws: WebSocket,
@@ -1081,8 +1092,37 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
         console.log('🎤 [VoiceService] Connected');
       } catch (err: any) {
+        const message = err?.message || 'Connection failed';
         console.error('❌ [VoiceService] Connection failed:', err);
-        set({ error: err.message, connectionState: 'error', _connectionInProgress: false });
+        const state = get();
+        const shouldRetryTransient =
+          isTransientConnectionError(message) &&
+          state.connectionReasons.size > 0 &&
+          state._reconnectAttempts < MAX_RECONNECT_ATTEMPTS;
+
+        if (shouldRetryTransient) {
+          const nextAttempt = state._reconnectAttempts + 1;
+          console.warn(
+            `⚠️ [VoiceService] Transient connect failure (${message}); retrying (${nextAttempt}/${MAX_RECONNECT_ATTEMPTS})`
+          );
+          const timeout = setTimeout(() => {
+            const latest = get();
+            if (latest.connectionReasons.size > 0 && latest.connectionState !== 'connected') {
+              get().connect();
+            }
+          }, RECONNECT_DELAY_MS);
+          set({
+            error: null,
+            connectionState: 'disconnected',
+            _connectionInProgress: false,
+            _shouldReconnect: true,
+            _reconnectAttempts: nextAttempt,
+            _reconnectTimeout: timeout,
+          });
+          return;
+        }
+
+        set({ error: message, connectionState: 'error', _connectionInProgress: false });
       }
     },
 
@@ -1865,7 +1905,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       );
 
       // Auto-connect if this is the first reason and not already connected
-      if (wasEmpty && state.connectionState === 'disconnected') {
+      if (
+        wasEmpty &&
+        state.connectionState !== 'connected' &&
+        state.connectionState !== 'connecting'
+      ) {
         console.log('🎤 [VoiceService] Auto-connecting (first reason registered)');
         get()
           .connect()

@@ -9,6 +9,7 @@ const MAX_TIMEOUT_MS = 60000;
 const DEFAULT_BRIDGE_PORT = 49120;
 const BRIDGE_PORT = Number(process.env.ELECTRON_BRIDGE_PORT || DEFAULT_BRIDGE_PORT);
 const BRIDGE_HOST = '127.0.0.1';
+const BRIDGE_TOKEN = (process.env.AGLIT_ELECTRON_BRIDGE_TOKEN || '').trim();
 
 /**
  * Execute JavaScript in the Aglit AI desktop app's renderer process.
@@ -78,6 +79,7 @@ Returns the result of the expression.`;
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...(BRIDGE_TOKEN ? { 'x-aglit-bridge-token': BRIDGE_TOKEN } : {}),
         },
         body: JSON.stringify({
           code,

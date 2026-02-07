@@ -5220,7 +5220,56 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     mainWindow.setTitle(applyDevTitle(mainWindow.getTitle()));
   }
 
+  const disableDevtoolsInProduction = !isDev;
+  if (disableDevtoolsInProduction) {
+    // Prevent opening DevTools/inspect shortcuts in production builds.
+    mainWindow.webContents.on('before-input-event', (event: Event, input: any) => {
+      const key = String(input?.key ?? '').toLowerCase();
+      const modifier = Boolean(input?.meta) || Boolean(input?.control);
+      const opensDevTools =
+        key === 'f12' ||
+        (modifier && Boolean(input?.alt) && (key === 'i' || key === 'j')) ||
+        (modifier && Boolean(input?.shift) && (key === 'i' || key === 'j' || key === 'c'));
+      if (opensDevTools) {
+        event.preventDefault();
+      }
+    });
+
+    // Block default webContents context menus to avoid inspect-element entries.
+    mainWindow.webContents.on('context-menu', (event: Event) => {
+      event.preventDefault();
+    });
+
+    mainWindow.webContents.on('devtools-opened', () => {
+      if (!mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) {
+        return;
+      }
+      mainWindow.webContents.closeDevTools();
+    });
+  }
+
   // Create application menu
+  const viewSubmenu: any[] = [{ role: 'reload' }, { role: 'forceReload' }];
+  if (!disableDevtoolsInProduction) {
+    viewSubmenu.push({
+      label: 'Toggle Developer Tools',
+      accelerator: process.platform === 'darwin' ? 'Cmd+D' : 'Ctrl+D',
+      click: () => {
+        if (mainWindow) {
+          mainWindow.webContents.toggleDevTools();
+        }
+      },
+    });
+  }
+  viewSubmenu.push(
+    { type: 'separator' },
+    { role: 'resetZoom' },
+    { role: 'zoomIn' },
+    { role: 'zoomOut' },
+    { type: 'separator' },
+    { role: 'togglefullscreen' }
+  );
+
   const template: any = [
     {
       label: 'File',
@@ -5242,25 +5291,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     },
     {
       label: 'View',
-      submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        {
-          label: 'Toggle Developer Tools',
-          accelerator: process.platform === 'darwin' ? 'Cmd+D' : 'Ctrl+D',
-          click: () => {
-            if (mainWindow) {
-              mainWindow.webContents.toggleDevTools();
-            }
-          },
-        },
-        { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        { role: 'zoomOut' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-      ],
+      submenu: viewSubmenu,
     },
     {
       label: 'Window',
@@ -5401,6 +5432,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     const devURL =
       process.env.VITE_DEV_SERVER_URL ||
       `http://localhost:${process.env.VITE_DESKTOP_APP_PORT || '5174'}`;
+    const devFallbackUrl = `http://localhost:${process.env.SERVER_PORT || '49117'}`;
 
     // Wait for frontend server to be available
     const waitForFrontend = async (url: string, maxRetries = 30, retryDelay = 1000) => {
@@ -5421,7 +5453,16 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     };
 
-    await waitForFrontend(devURL);
+    try {
+      await waitForFrontend(devURL, 5, 500);
+    } catch (error) {
+      console.warn(
+        `⚠️ Dev frontend unavailable at ${devURL}. Falling back to local Express UI at ${devFallbackUrl}.`,
+        error
+      );
+      await mainWindow.loadURL(devFallbackUrl);
+      console.log('✅ Loaded fallback Express UI in dev mode');
+    }
     if (process.env.AGLIT_OPEN_DEVTOOLS === '1') {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
     }
@@ -6148,7 +6189,15 @@ function setupAutoUpdaterHandlers() {
         return { success: false, error: 'Auto-updater service not available' };
       }
       console.log('📥 [IPC] Calling autoUpdaterService.installUpdate()...');
-      autoUpdaterService.installUpdate();
+      const started = autoUpdaterService.installUpdate();
+      if (!started) {
+        const status = autoUpdaterService.getUpdateStatus();
+        const message =
+          !status.updateDownloaded && !status.isChecking
+            ? 'No downloaded update is ready to install. Download the update first.'
+            : 'Failed to start update installation.';
+        return { success: false, error: message };
+      }
       return { success: true };
     } catch (error) {
       console.error('❌ Failed to install update:', error);
