@@ -744,17 +744,14 @@ export class PathManager {
    * - Local dev: packages/desktop-app
    */
   static getCanonicalRuntimeRoot(): string | undefined {
-    const hasRuntimeMarker = (root: string): boolean => {
-      return (
-        fs.existsSync(path.join(root, 'dist-electron')) ||
-        fs.existsSync(path.join(root, 'node_modules'))
-      );
-    };
+    const resolveRuntimeRootCandidate = (candidate: string): string | undefined =>
+      this.resolveRuntimeRootCandidate(candidate);
     const runtimeRootOverride = (process.env.AGLIT_RUNTIME_ROOT || '').trim();
     if (runtimeRootOverride) {
       const resolvedOverride = path.resolve(runtimeRootOverride);
-      if (hasRuntimeMarker(resolvedOverride)) {
-        return resolvedOverride;
+      const resolvedRuntimeRoot = resolveRuntimeRootCandidate(resolvedOverride);
+      if (resolvedRuntimeRoot) {
+        return resolvedRuntimeRoot;
       }
 
       throw new Error(
@@ -763,40 +760,75 @@ export class PathManager {
     }
 
     if (this.shouldUseResourcesPath(process.resourcesPath)) {
-      const unpackedRoot = path.join(path.resolve(process.resourcesPath!), 'app.asar.unpacked');
-      if (hasRuntimeMarker(unpackedRoot)) {
-        return unpackedRoot;
+      const resourcesRuntimeRoot = resolveRuntimeRootCandidate(
+        path.resolve(process.resourcesPath!)
+      );
+      if (resourcesRuntimeRoot) {
+        process.env.AGLIT_RUNTIME_ROOT = resourcesRuntimeRoot;
+        return resourcesRuntimeRoot;
       }
     }
 
     const appPath = path.resolve(this.getAppInstallationPath());
-    const appUnpackedPath = path.join(appPath, 'app.asar.unpacked');
-    if (hasRuntimeMarker(appUnpackedPath)) {
-      return appUnpackedPath;
-    }
-    if (hasRuntimeMarker(appPath)) {
-      return appPath;
+    const resolvedFromAppPath = resolveRuntimeRootCandidate(appPath);
+    if (resolvedFromAppPath) {
+      process.env.AGLIT_RUNTIME_ROOT = resolvedFromAppPath;
+      return resolvedFromAppPath;
     }
 
     const workspaceRoot = this.findWorkspaceRoot();
     if (workspaceRoot) {
       const desktopAppRoot = path.join(workspaceRoot, 'packages', 'desktop-app');
-      if (hasRuntimeMarker(desktopAppRoot)) {
-        return desktopAppRoot;
+      const resolvedWorkspaceRoot = resolveRuntimeRootCandidate(desktopAppRoot);
+      if (resolvedWorkspaceRoot) {
+        process.env.AGLIT_RUNTIME_ROOT = resolvedWorkspaceRoot;
+        return resolvedWorkspaceRoot;
       }
     }
 
     return undefined;
   }
 
-  static getRuntimeScriptCandidates(scriptName: string): string[] {
+  private static resolveRuntimeRootCandidate(candidate: string): string | undefined {
+    let resolved = path.resolve(candidate);
+    const baseName = path.basename(resolved).toLowerCase();
+
+    if (baseName === 'resources') {
+      resolved = path.join(resolved, 'app.asar.unpacked');
+    } else if (baseName === 'app.asar') {
+      resolved = path.join(path.dirname(resolved), 'app.asar.unpacked');
+    }
+
+    const hasDist = fs.existsSync(path.join(resolved, 'dist-electron'));
+    const hasNodeModules = fs.existsSync(path.join(resolved, 'node_modules'));
+    if (!hasDist || !hasNodeModules) {
+      return undefined;
+    }
+
+    return resolved;
+  }
+
+  static getCanonicalRuntimeRootOrThrow(): string {
     const runtimeRoot = this.getCanonicalRuntimeRoot();
     if (!runtimeRoot) {
+      throw new Error(
+        'Runtime root could not be resolved. Set AGLIT_RUNTIME_ROOT or reinstall the desktop app.'
+      );
+    }
+    return runtimeRoot;
+  }
+
+  static getRuntimePath(...segments: string[]): string {
+    const runtimeRoot = this.getCanonicalRuntimeRootOrThrow();
+    return path.resolve(path.join(runtimeRoot, ...segments));
+  }
+
+  static getRuntimeScriptCandidates(scriptName: string): string[] {
+    try {
+      return [this.getRuntimePath('dist-electron', 'desktop-app', 'scripts', scriptName)];
+    } catch {
       return [];
     }
-    return [
-      path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'scripts', scriptName)),
-    ];
   }
 
   static getRuntimeScriptPath(scriptName: string): string | null {
@@ -833,40 +865,17 @@ export class PathManager {
    * - Prod: dist-electron/... or app.asar.unpacked/dist-electron/... under resources.
    */
   static getMCPStandalonePath(): string {
-    // Dev: look relative to workspace root
-    if (!process.resourcesPath && this.isDevMode()) {
-      const workspaceRoot = this.findWorkspaceRoot() ?? process.cwd();
-      const devCandidate = path.join(
-        workspaceRoot,
-        'dist-electron',
-        'desktop-app',
-        'standalone',
-        'mcp-stdio-server.js'
-      );
-      if (fs.existsSync(devCandidate)) {
-        return path.resolve(devCandidate);
-      }
+    const candidate = this.getRuntimePath(
+      'dist-electron',
+      'desktop-app',
+      'standalone',
+      'mcp-stdio-server.js'
+    );
+    if (fs.existsSync(candidate)) {
+      return candidate;
     }
 
-    const roots = this.getInstallationSearchRoots();
-    const relatives = [
-      ['dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
-      ['app.asar.unpacked', 'dist-electron', 'desktop-app', 'standalone', 'mcp-stdio-server.js'],
-    ];
-
-    const tried: string[] = [];
-
-    for (const root of roots) {
-      for (const rel of relatives) {
-        const candidate = path.join(root, ...rel);
-        tried.push(candidate);
-        if (fs.existsSync(candidate)) {
-          return path.resolve(candidate);
-        }
-      }
-    }
-
-    throw new Error(`MCP standalone server not found.\nPaths checked:\n${tried.join('\n')}`);
+    throw new Error(`MCP standalone server not found.\nPath checked:\n${candidate}`);
   }
 
   /**
@@ -884,11 +893,10 @@ export class PathManager {
   static getNodeExecutablePath(): string {
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
     const candidates: string[] = [];
-    const runtimeRoot = this.getCanonicalRuntimeRoot();
-    if (runtimeRoot) {
-      candidates.push(
-        path.resolve(path.join(runtimeRoot, 'dist-electron', 'runtime', executableName))
-      );
+    try {
+      candidates.push(this.getRuntimePath('dist-electron', 'runtime', executableName));
+    } catch {
+      // Runtime root may be unavailable before full app initialization.
     }
 
     // User-installed Node runtime at user data path/runtime/node
@@ -1033,19 +1041,19 @@ export class PathManager {
   }
 
   private static resolveProviderCliPath(config: ProviderCliConfig): string {
-    const runtimeRoot = this.getCanonicalRuntimeRoot();
-    if (!runtimeRoot) {
+    // Always prefer bundled CLIs first so packaged app behavior is deterministic
+    // and does not depend on user-installed/Homebrew binaries.
+    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
+    let bundledCandidates: string[] = [];
+    try {
+      bundledCandidates = packageRelatives.map(relative =>
+        this.getRuntimePath('node_modules', ...config.packageSegments, ...relative)
+      );
+    } catch {
       throw new Error(
         `${config.providerName} CLI executable not found.\nRuntime root could not be resolved.`
       );
     }
-
-    // Always prefer bundled CLIs first so packaged app behavior is deterministic
-    // and does not depend on user-installed/Homebrew binaries.
-    const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
-    const bundledCandidates = packageRelatives.map(relative =>
-      path.resolve(path.join(runtimeRoot, 'node_modules', ...config.packageSegments, ...relative))
-    );
 
     for (const candidatePath of bundledCandidates) {
       // Provider CLIs are executed by an external Node process, which cannot
@@ -1084,6 +1092,10 @@ export class PathManager {
     const env: Record<string, string> = {
       AGLIT_AI_PATH: appPath,
     };
+    const runtimeRoot = this.getCanonicalRuntimeRoot();
+    if (runtimeRoot) {
+      env.AGLIT_RUNTIME_ROOT = runtimeRoot;
+    }
     const logDir = this.getDesktopLogDirectory();
     if (logDir) {
       env.AGLIT_DESKTOP_LOG_DIR = logDir;
@@ -1131,18 +1143,7 @@ export class PathManager {
       return debugPath;
     }
 
-    // Prod: use bundled helper from app resources
-    if (!process.resourcesPath) {
-      throw new Error('process.resourcesPath not available for prod screen-capture-helper');
-    }
-    return path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'screen-capture-helper'
-    );
+    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'screen-capture-helper');
   }
 
   static getScreenCaptureHelperCandidates(): string[] {
@@ -1246,28 +1247,15 @@ export class PathManager {
       );
     }
 
-    // Prod: use bundled helper from app resources
-    if (!process.resourcesPath) {
-      throw new Error('process.resourcesPath not available for prod camera-capture-helper');
-    }
     if (platform === 'win32') {
-      return path.join(
-        process.resourcesPath,
-        'app.asar.unpacked',
+      return this.getRuntimePath(
         'dist-electron',
         'desktop-app',
         'bin',
         'WindowsCameraCaptureHelper.exe'
       );
     }
-    return path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'camera-capture-helper'
-    );
+    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'camera-capture-helper');
   }
 
   static getCameraCaptureHelperCandidates(): string[] {
@@ -1347,12 +1335,7 @@ export class PathManager {
       );
     }
 
-    if (!process.resourcesPath) {
-      throw new Error('process.resourcesPath not available for prod home-assistant-helper');
-    }
-    const appPath = path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
+    const appPath = this.getRuntimePath(
       'dist-electron',
       'desktop-app',
       'bin',
@@ -1364,14 +1347,7 @@ export class PathManager {
     if (fs.existsSync(appPath)) {
       return appPath;
     }
-    return path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'aglit-ai-home-assistant'
-    );
+    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'aglit-ai-home-assistant');
   }
 
   static getHomeAssistantHelperCandidates(): string[] {
@@ -1403,17 +1379,7 @@ export class PathManager {
       return debugPath;
     }
 
-    if (!process.resourcesPath) {
-      throw new Error('process.resourcesPath not available for prod sdk-xpc-client');
-    }
-    return path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'sdk-xpc-client'
-    );
+    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'sdk-xpc-client');
   }
 
   static getSdkIpcHelperCandidates(): string[] {
@@ -1445,17 +1411,7 @@ export class PathManager {
       return debugPath;
     }
 
-    if (!process.resourcesPath) {
-      throw new Error('process.resourcesPath not available for prod aglit-sdk-extension');
-    }
-    return path.join(
-      process.resourcesPath,
-      'app.asar.unpacked',
-      'dist-electron',
-      'desktop-app',
-      'bin',
-      'aglit-sdk-extension'
-    );
+    return this.getRuntimePath('dist-electron', 'desktop-app', 'bin', 'aglit-sdk-extension');
   }
 
   static getSdkXpcBrokerCandidates(): string[] {

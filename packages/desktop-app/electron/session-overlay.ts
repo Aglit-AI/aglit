@@ -1780,6 +1780,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
   const handlersToRemove = [
     'avatar-mode:enable',
     'avatar-mode:update-session',
+    'avatar-mode:update-mode',
     'avatar-mode:send-agent-info',
     'avatar-mode:disable',
     'avatar-mode:get-state',
@@ -1799,6 +1800,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'stream-dock:close',
     'stream-dock:set-ignore-mouse',
     'session-overlay:set-ignore-mouse',
+    'dialog-panel:set-ignore-mouse',
     'session-overlay:is-focused',
     'session-overlay:toggle-fullscreen',
   ];
@@ -1806,14 +1808,13 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
 
   // Remove existing listeners
   const listenersToRemove = [
-    'session-overlay:resize',
     'session-overlay:exit',
     'session-overlay:minimize',
     'session-overlay:start-voice',
     'session-overlay:stop-voice',
-    'session-overlay:session-created',
-    'session-overlay:agent-speech',
-    'session-overlay:forward-to-main',
+    'session-overlay:approve-tool',
+    'session-overlay:reject-tool',
+    'avatar-mode:forward-event',
   ];
   listenersToRemove.forEach(channel => ipcMain.removeAllListeners(channel));
 

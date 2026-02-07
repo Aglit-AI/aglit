@@ -1252,27 +1252,11 @@ export class PlaywrightBrowserProvider {
       candidates.push(process.env.AGLIT_PLAYWRIGHT_PATH);
     }
 
-    const appPath = PathManager.getAppInstallationPath();
-    const workspaceRoot = PathManager.findWorkspaceRoot?.() ?? null;
-
-    const candidatePaths = [
-      path.join(appPath, 'packages/desktop-app/node_modules/playwright'),
-      path.join(appPath, 'desktop-app/node_modules/playwright'),
-      path.join(appPath, 'node_modules/playwright'),
-      path.join(appPath, 'resources/app/node_modules/playwright'),
-      path.join(appPath, 'app/node_modules/playwright'),
-      path.join(appPath, 'app.asar.unpacked/node_modules/playwright'),
-      path.join(appPath, 'app.asar/node_modules/playwright'),
-      path.join(appPath, '..', 'node_modules/playwright'),
-    ];
+    const runtimeRoot = PathManager.getCanonicalRuntimeRoot();
+    const candidatePaths = [runtimeRoot ? path.join(runtimeRoot, 'node_modules/playwright') : ''];
 
     for (const candidate of candidatePaths) {
       candidates.push(candidate);
-    }
-
-    if (workspaceRoot) {
-      candidates.push(path.join(workspaceRoot, 'packages/desktop-app/node_modules/playwright'));
-      candidates.push(path.join(workspaceRoot, 'node_modules/playwright'));
     }
 
     for (const candidate of candidates) {
@@ -1302,16 +1286,9 @@ export class PlaywrightBrowserProvider {
       }
     }
 
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const module = require('playwright');
-      console.log('🔍 [BrowserService] Falling back to default Playwright module resolution');
-      return module;
-    } catch (error) {
-      throw new Error(
-        `Unable to locate a Playwright installation for browser automation: ${error instanceof Error ? error.message : error}`
-      );
-    }
+    throw new Error(
+      `Unable to locate bundled Playwright installation for browser automation.\nPaths checked:\n${candidates.join('\n')}`
+    );
   }
 
   /**

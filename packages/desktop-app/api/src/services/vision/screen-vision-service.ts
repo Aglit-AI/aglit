@@ -10,6 +10,7 @@ import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
 import { perfLog } from '../../utils/perf-log';
+import { getPythonEnv } from '../../utils/python-env';
 import { withWindowsHideExecFile, withWindowsHideSpawn } from '../../utils/subprocess';
 import { ensureVisionRuntimeInstall } from './vision-runtime-manager';
 
@@ -413,7 +414,14 @@ export class ScreenVisionService {
     const timeoutMs = Number(process.env.AGLIT_VISION_TIMEOUT_MS ?? 120_000);
 
     try {
-      await execFileAsync(pythonExec, args, withWindowsHideExecFile({ timeout: timeoutMs }));
+      await execFileAsync(
+        pythonExec,
+        args,
+        withWindowsHideExecFile({
+          timeout: timeoutMs,
+          env: getPythonEnv(),
+        })
+      );
       const indexPath = path.join(params.outputDir, 'index.json');
       const raw = await fs.promises.readFile(indexPath, 'utf8');
       const payload = JSON.parse(raw) as ScreenVisionPayload;
@@ -496,6 +504,7 @@ export class ScreenVisionService {
         pythonExec,
         workerArgs,
         withWindowsHideSpawn({
+          env: getPythonEnv(),
           stdio: ['pipe', 'pipe', 'pipe'],
         })
       );

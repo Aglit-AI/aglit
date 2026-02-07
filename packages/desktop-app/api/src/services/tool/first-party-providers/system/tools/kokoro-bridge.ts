@@ -191,80 +191,18 @@ async function cleanupOtherKokoroServers(): Promise<void> {
 }
 
 function resolveKokoroServerPath(): string {
-  const dir = __dirname;
-  const candidates: string[] = [];
-
-  // Development paths - check first for dev mode
-  const cwd = process.cwd();
-  // Normalize path separators for cross-platform comparison
-  const normalizedCwd = cwd.replace(/\\/g, '/');
-  if (normalizedCwd.endsWith('packages/desktop-app')) {
-    // Running from packages/desktop-app (electron dev mode)
-    candidates.push(path.resolve(cwd, 'api/scripts/kokoro_server.py'));
-  } else {
-    // Running from workspace root
-    candidates.push(path.resolve(cwd, 'packages/desktop-app/api/scripts/kokoro_server.py'));
+  const runtimePath = PathManager.getRuntimeScriptPath('kokoro_server.py');
+  if (runtimePath) {
+    return runtimePath;
   }
-
-  // Packaged resources paths
-  if (process.resourcesPath) {
-    candidates.push(
-      path.join(
-        process.resourcesPath,
-        'app.asar.unpacked',
-        'dist-electron',
-        'desktop-app',
-        'scripts',
-        'kokoro_server.py'
-      )
-    );
-    candidates.push(
-      path.join(
-        process.resourcesPath,
-        'dist-electron',
-        'desktop-app',
-        'scripts',
-        'kokoro_server.py'
-      )
-    );
-    candidates.push(
-      path.join(
-        process.resourcesPath,
-        'app.asar.unpacked',
-        'desktop-app',
-        'scripts',
-        'kokoro_server.py'
-      )
-    );
-  }
-
-  // Try PathManager.getAppInstallationPath() for packaged app
-  try {
-    const appPath = PathManager.getAppInstallationPath();
-    candidates.push(
-      path.join(appPath, 'app.asar.unpacked/dist-electron/desktop-app/scripts/kokoro_server.py')
-    );
-    candidates.push(path.join(appPath, 'api/scripts/kokoro_server.py'));
-    candidates.push(path.join(appPath, 'scripts/kokoro_server.py'));
-  } catch {
-    // PathManager may not be available yet
-  }
-
-  // Runtime/dist paths (from __dirname)
-  candidates.push(
-    path.resolve(dir, '../../../../../../scripts/kokoro_server.py'),
-    path.resolve(dir, '../../../../../../../scripts/kokoro_server.py'),
-    path.resolve(dir, '../../../../../../../../scripts/kokoro_server.py')
+  const canonicalPath = PathManager.getRuntimePath(
+    'dist-electron',
+    'desktop-app',
+    'scripts',
+    'kokoro_server.py'
   );
-
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
-      return candidate;
-    }
-  }
-
-  console.warn('[KokoroServer] Script not found. Tried:', candidates);
-  return candidates[0];
+  console.warn('[KokoroServer] Script not found at canonical runtime path:', canonicalPath);
+  return canonicalPath;
 }
 
 // ============================================================================

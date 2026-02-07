@@ -218,30 +218,11 @@ function resolveModelForBackend(
 }
 
 function resolveWhisperServerPath(): string {
-  const appPath = PathManager.getAppInstallationPath();
-
-  // Production (app.asar.unpacked exists in packaged app)
-  const prodPath = path.join(
-    appPath,
-    'app.asar.unpacked/dist-electron/desktop-app/scripts/whisper_server.py'
-  );
-  if (fs.existsSync(prodPath)) {
-    return prodPath;
+  const runtimePath = PathManager.getRuntimeScriptPath('whisper_server.py');
+  if (runtimePath) {
+    return runtimePath;
   }
-
-  // Dev (scripts in dist-electron after build, or source location)
-  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/whisper_server.py');
-  if (fs.existsSync(distPath)) {
-    return distPath;
-  }
-
-  // Source location fallback
-  const srcPath = path.join(appPath, 'api/scripts/whisper_server.py');
-  if (fs.existsSync(srcPath)) {
-    return srcPath;
-  }
-
-  return prodPath; // Return prod path for error message
+  return PathManager.getRuntimePath('dist-electron', 'desktop-app', 'scripts', 'whisper_server.py');
 }
 
 function resolveServerPath(): string {
@@ -811,30 +792,16 @@ function getAudioPathInfo(audioPath: string): { sizeBytes: number } | null {
 }
 
 function resolveWhisperScriptPath(): string {
-  const appPath = PathManager.getAppInstallationPath();
-
-  // Production (app.asar.unpacked exists in packaged app)
-  const prodPath = path.join(
-    appPath,
-    'app.asar.unpacked/dist-electron/desktop-app/scripts/whisper_transcribe.py'
+  const runtimePath = PathManager.getRuntimeScriptPath('whisper_transcribe.py');
+  if (runtimePath) {
+    return runtimePath;
+  }
+  return PathManager.getRuntimePath(
+    'dist-electron',
+    'desktop-app',
+    'scripts',
+    'whisper_transcribe.py'
   );
-  if (fs.existsSync(prodPath)) {
-    return prodPath;
-  }
-
-  // Dev (scripts in dist-electron after build, or source location)
-  const distPath = path.join(appPath, 'dist-electron/desktop-app/scripts/whisper_transcribe.py');
-  if (fs.existsSync(distPath)) {
-    return distPath;
-  }
-
-  // Source location fallback
-  const srcPath = path.join(appPath, 'api/scripts/whisper_transcribe.py');
-  if (fs.existsSync(srcPath)) {
-    return srcPath;
-  }
-
-  return prodPath;
 }
 
 /**

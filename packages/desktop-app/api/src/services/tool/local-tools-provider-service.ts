@@ -1268,25 +1268,17 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private buildNodePathEnv(): string | undefined {
     const candidates: string[] = [];
 
-    const existing = process.env.NODE_PATH;
-    if (existing) {
-      candidates.push(...existing.split(path.delimiter).filter(Boolean));
+    try {
+      const runtimeRoot = PathManager.getCanonicalRuntimeRoot();
+      if (runtimeRoot) {
+        const runtimeNodeModules = path.join(runtimeRoot, 'node_modules');
+        if (fs.existsSync(runtimeNodeModules)) {
+          candidates.push(runtimeNodeModules);
+        }
+      }
+    } catch {
+      // Ignore runtime root lookup failures and continue with fallback roots.
     }
-
-    const appPath = PathManager.getAppInstallationPath();
-    const workspaceRoot = PathManager.findWorkspaceRoot();
-    const possibleRoots = [appPath, workspaceRoot].filter(Boolean) as string[];
-
-    possibleRoots.forEach(root => {
-      const nodeModules = path.join(root, 'node_modules');
-      if (fs.existsSync(nodeModules)) {
-        candidates.push(nodeModules);
-      }
-      const asarNodeModules = path.join(root, 'app.asar', 'node_modules');
-      if (fs.existsSync(asarNodeModules)) {
-        candidates.push(asarNodeModules);
-      }
-    });
 
     const deduped = Array.from(new Set(candidates.filter(Boolean)));
     if (deduped.length === 0) {
