@@ -8,9 +8,9 @@ import { container, inject, singleton } from 'tsyringe';
 import * as logger from '../../../../utils/mcp-logger';
 import { LocalToolsProviderService } from '../../local-tools-provider-service';
 import {
-    ProviderTool,
-    ToolExecutionContext,
-    deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
 } from '../../tool-provider-types';
 import type { ToolsProviderService } from '../../tools-provider-service';
 import { BaseAgentBuilderTool } from './base-agent-builder-tool';
@@ -54,21 +54,25 @@ export class AgentBuilderProvider {
   constructor(
     @inject('AgentManagementService') agentManagementService?: any,
     @inject(LocalToolsProviderService) userToolsService?: LocalToolsProviderService,
-    @inject('EvaluationStorageService') evaluationService?: any,
     @inject(ChatHistoryService) sessionsService?: ChatHistoryService
   ) {
     this.agentManagementService = agentManagementService;
     this.userToolsService = userToolsService;
-    this.evaluationService = evaluationService;
     this.sessionsService = sessionsService;
+    // Optional in lightweight/dev API boot paths where the token is not registered.
+    try {
+      this.evaluationService = container.resolve<any>('EvaluationStorageService');
+    } catch {
+      this.evaluationService = undefined;
+    }
 
     // Register BUILDER tools only (CRUD operations for agents, tools, profiles, etc.)
     // System runtime tools (list_tools, execute_tool, execute_tools) are in SystemToolsProvider
     // NOTE: Evaluation actions merged into AgentTool (get_evaluation, clear_evaluation)
     this.registerTools([
-      AgentTool,          // Unified: create, update, delete, clone, import, get, list, test, get_evaluation, clear_evaluation
-      McpTool,            // Unified: search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect
-      ToolTool,           // Unified: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics, open_directory
+      AgentTool, // Unified: create, update, delete, clone, import, get, list, test, get_evaluation, clear_evaluation
+      McpTool, // Unified: search, integrate, list, get, create, delete, status, status_summary, oauth, reconnect
+      ToolTool, // Unified: create, update, delete, clone, test, list, get, list_versions, get_metadata, rollback, metrics, open_directory
     ]);
 
     logger.log(`🔧 [AgentBuilderProvider] Initialized with ${this.tools.size} agent builder tools`);

@@ -29,6 +29,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'whisper_transcribe.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_runner.py'),
+    target: path.join(runtimeScriptsDir, 'p1_music_ace_runner.py'),
+  },
+  {
     source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
     target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
   },
@@ -37,37 +41,33 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'kokoro_server.py'),
   },
   {
-    source: path.join(packageDir, 'api', 'scripts', 'extract-bundled-venvs.js'),
-    target: path.join(runtimeScriptsDir, 'extract-bundled-venvs.js'),
-  },
-  {
     source: path.join(packageDir, 'electron', 'splash.html'),
     target: path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'splash.html'),
   },
   // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time
   {
-    source: path.join(projectRoot, 'scripts', 'install', 'install-python.js'),
+    source: path.join(projectRoot, 'scripts', 'install-python.js'),
     target: path.join(runtimeScriptsDir, 'install-python.js'),
   },
   {
-    source: path.join(projectRoot, 'scripts', 'install', 'install-cloudflared.js'),
+    source: path.join(projectRoot, 'scripts', 'install-cloudflared.js'),
     target: path.join(runtimeScriptsDir, 'install-cloudflared.js'),
   },
   {
-    source: path.join(projectRoot, 'scripts', 'install', 'install-ffmpeg.js'),
+    source: path.join(projectRoot, 'scripts', 'install-ffmpeg.js'),
     target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
   },
   {
     source: path.join(packageDir, 'scripts', 'setup-vision-assets.js'),
     target: path.join(runtimeScriptsDir, 'setup-vision-assets.js'),
   },
+  // {
+  //   source: path.join(projectRoot, 'scripts', 'install-node-runtime.js'),
+  //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
+  // },
   {
-    source: path.join(projectRoot, 'scripts', 'install', 'install-node-runtime.js'),
-    target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
-  },
-  {
-    source: path.join(projectRoot, 'scripts', 'install', 'install-whisper.js'),
+    source: path.join(projectRoot, 'scripts', 'install-whisper.js'),
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),
   },
   {
@@ -90,8 +90,7 @@ const runtimeHelperFiles = [
 const directoriesToCopy = [
   {
     source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
-    // Keep vendor deps outside node_modules to avoid electron-builder stripping nested node_modules.
-    target: path.join(runtimeScriptsDir, 'vendor', '@ffmpeg-installer'),
+    target: path.join(runtimeScriptsDir, 'node_modules', '@ffmpeg-installer'),
   },
 ];
 

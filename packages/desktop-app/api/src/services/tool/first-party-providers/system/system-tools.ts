@@ -101,6 +101,7 @@ import { PreviewAgentTool } from './tools/preview-agent-tool';
 import { PublicChatTool } from './tools/public-chat-tool';
 // SpeakTool removed - all speak actions now route through AvatarTool with action: 'speak'
 import { ApprovalsTool } from './tools/approvals-tool';
+import { MusicTool } from './tools/music-tool';
 import { AvatarTool } from './tools/avatar-tool';
 import { DeviceTool } from './tools/device-tool';
 import { EmitLiveStreamTool } from './tools/emit-live-stream-tool';
@@ -246,6 +247,7 @@ export class SystemToolsProvider {
   private executeToolsTool: ExecuteToolsTool;
   // speakTool removed - speak is now handled by avatarTool with action: 'speak'
   private avatarTool: AvatarTool;
+  private musicTool: MusicTool;
   private waitTool: WaitTool;
   private waitForMessageTool: WaitForMessageTool;
   private updateSystemTool: UpdateSystemTool;
@@ -316,6 +318,7 @@ export class SystemToolsProvider {
     this.executeToolsTool = new ExecuteToolsTool();
     // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
+    this.musicTool = new MusicTool();
     this.waitTool = new WaitTool();
     this.waitForMessageTool = new WaitForMessageTool(
       this.sessionManager,
@@ -378,6 +381,7 @@ export class SystemToolsProvider {
     const systemRuntimeTools = [
       this.cameraTool,
       this.avatarTool,
+      this.musicTool,
       this.officeTool,
       this.deviceTool,
     ].map(tool => this.toProviderTool(tool));
@@ -453,6 +457,8 @@ export class SystemToolsProvider {
 
       case 'p1_avatar':
         return this.avatarTool.execute(args, context);
+      case 'p1_music':
+        return this.musicTool.execute(args, context);
       case 'p1_office':
         return this.officeTool.execute(args, context);
       case 'p1_device':

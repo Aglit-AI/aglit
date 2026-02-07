@@ -16,15 +16,19 @@ const EXPECTED_TOOL_IDS = [
   // Desktop tools (1)
   'p1_desktop', // consolidated desktop automation
 
+  // Draw tools (1)
+  'p1_draw', // draw and whiteboard operations
+
   // File tools (1)
   'p1_file', // consolidated file operations
 
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (16)
+  // System tools (17)
   'p1_approvals', // approval requests
   'p1_agent', // agent management
+  'p1_music', // music model install + create/edit jobs
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
@@ -55,13 +59,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 21 first-party tools', () => {
+  it('verifies the schema has exactly 23 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(21);
+    expect(firstPartyIds.length).toBe(23);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -116,7 +120,6 @@ describe('First-party tool schema coverage', () => {
       'p1_browser_open_tab',
       'p1_browser_select_file',
       'p1_browser_switch_tab',
-      'p1_browser_view',
       'p1_browser',
 
       // Legacy individual desktop tools - replaced by p1_desktop_app/p1_desktop_input/p1_desktop_window
@@ -163,6 +166,9 @@ describe('First-party tool schema coverage', () => {
       'p1_system_wait',
       'p1_system_view_live_streams',
       'p1_system_emit_live_stream',
+      'p1_system_chat_history',
+      'p1_system_create_api_key',
+      'p1_system_preview_agent',
 
       // Remote MCP only tools (not exposed to agents)
       'p1_system_start_session',
@@ -183,6 +189,12 @@ describe('First-party tool schema coverage', () => {
 
       // Legacy individual browser tools - not yet consolidated to schema
       'p1_browser_action',
+      'p1_browser_click',
+      'p1_browser_query_dom',
+      'p1_browser_scroll',
+      'p1_browser_type_text',
+      'p1_browser_update_script',
+      'p1_browser_view',
       'p1_browser_view_logs',
 
       // Legacy individual desktop tools - not yet consolidated to schema
@@ -195,13 +207,20 @@ describe('First-party tool schema coverage', () => {
 
       // Legacy file tools - not yet consolidated to schema
       'p1_file_image_analyze',
+      'p1_file_image_to_text',
+      'p1_file_session_write',
 
       // Legacy model management tools - not yet consolidated to schema
       'p1_model_management_model',
       'p1_model_management_test_registration',
 
       // Legacy system tools - not yet consolidated to schema
+      'p1_system_desktop_session',
+      'p1_system_get_chat_config',
+      'p1_system_task_webhook',
+      'p1_system_update_chat_config',
       'p1_system_update_system',
+      'p1_system_wait_for_message',
 
       // Legacy debug tools - replaced by p1_system actions
       'p1_system_execute_app_js',

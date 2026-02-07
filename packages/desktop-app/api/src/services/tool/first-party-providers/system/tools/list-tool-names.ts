@@ -17,6 +17,11 @@ const PROVIDER_DEFINITIONS = {
     prefix: 'p1_desktop_',
     description: 'Desktop automation: click, type, scroll, screenshot, window management',
   },
+  p1_music: {
+    prefix: 'p1_music',
+    description:
+      'Music generation/editing: install model runtime, create tracks, edit source audio',
+  },
   p1_file: {
     prefix: 'p1_file_',
     description: 'File operations: view, write, update, delete files',
