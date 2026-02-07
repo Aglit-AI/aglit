@@ -41,6 +41,7 @@ const SPARKLE_GENERATE_APPCAST = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'genera
 const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip';
 const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION || '').trim();
 const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
+const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
 // Deploy log file path
 const DEPLOY_LOG_DIR =
@@ -357,13 +358,40 @@ async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label 
     return;
   }
 
-  const workerCount = Math.max(1, Math.min(concurrency || 2, assetPaths.length));
+  const uploadablePaths = assetPaths.filter(assetPath => {
+    try {
+      if (!fs.existsSync(assetPath)) {
+        log(`Skipping missing asset: ${assetPath}`);
+        return false;
+      }
+
+      const { size } = fs.statSync(assetPath);
+      if (size >= GITHUB_RELEASE_ASSET_MAX_BYTES) {
+        const sizeMb = (size / (1024 * 1024)).toFixed(1);
+        const limitMb = (GITHUB_RELEASE_ASSET_MAX_BYTES / (1024 * 1024)).toFixed(1);
+        log(
+          `Skipping oversized asset ${path.basename(assetPath)} (${sizeMb} MB >= ${limitMb} MB GitHub limit)`
+        );
+        return false;
+      }
+      return true;
+    } catch (err) {
+      log(`Skipping unreadable asset ${assetPath}: ${err.message}`);
+      return false;
+    }
+  });
+
+  if (uploadablePaths.length === 0) {
+    return;
+  }
+
+  const workerCount = Math.max(1, Math.min(concurrency || 2, uploadablePaths.length));
   let cursor = 0;
   const workers = Array.from({ length: workerCount }, async () => {
-    while (cursor < assetPaths.length) {
+    while (cursor < uploadablePaths.length) {
       const index = cursor;
       cursor += 1;
-      const assetPath = assetPaths[index];
+      const assetPath = uploadablePaths[index];
       const name = path.basename(assetPath);
       if (label) {
         log(`Uploading ${label} ${name}...`);
