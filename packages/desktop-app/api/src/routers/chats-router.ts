@@ -18,6 +18,7 @@ import {
   killProcessBySessionId,
   removePersistedInvocationsForSession,
   removeSubscriber,
+  resumePausedSession,
   setActiveSessionsChangeCallback,
   subscribeToGlobalSessionEvents,
   unsubscribeFromGlobalSessionEvents,
@@ -829,7 +830,13 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
     try {
       pendingUserMessageService.queue(sessionId, message.trim());
-      res.json({ success: true, sessionId, queued: true });
+      const resumeResult = resumePausedSession(sessionId);
+      res.json({
+        success: true,
+        sessionId,
+        queued: true,
+        resumed: resumeResult.resumed,
+      });
     } catch (error: any) {
       console.error('❌ [ChatsRouter] Failed to queue pending user message:', error);
       res.status(500).json({ error: error.message || 'Failed to queue message' });

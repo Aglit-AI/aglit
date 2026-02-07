@@ -6,6 +6,8 @@ import { defineConfig, loadEnv } from 'vite';
 
 const reactPath = path.resolve(__dirname, '../../node_modules/react');
 const reactDomPath = path.resolve(__dirname, '../../node_modules/react-dom');
+const monorepoNodeModulesPath = path.resolve(__dirname, '../../node_modules');
+const highlightJsPath = path.resolve(monorepoNodeModulesPath, 'highlight.js');
 
 const loadMonorepoEnv = (mode: string): Record<string, string> => {
   const envFileName = mode === 'production' ? '.env.production' : '.env.development';
@@ -222,6 +224,8 @@ export default defineConfig(async ({ mode }) => {
       alias: {
         react: reactPath,
         'react-dom': reactDomPath,
+        // Workspace uses hoisted node_modules; pin these to root to avoid false missing-path errors.
+        'highlight.js': highlightJsPath,
         // Workspace packages - resolve to source for HMR
         '@aglit-ai/shared-ui': path.resolve(__dirname, '../shared-ui/src/index.ts'),
         // Types package: resolve subpaths before main entry for generated modules

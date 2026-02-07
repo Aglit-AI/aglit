@@ -52,6 +52,12 @@ import { streamProviderInvocation } from '../../../hooks/useProviderInvocationSt
 import { useToast } from '../../../hooks/useToast';
 import { fetchSuggestedPhrases, type SuggestedPhrasesResponse } from '../../../hooks/useAgents';
 import type { Agent } from '../../../stores/agentStore';
+import {
+  SKETCH_APP_ICON,
+  SKETCH_APP_ID,
+  SKETCH_APP_NAME,
+  SKETCH_WINDOW_NAME,
+} from '../sketch/sketchConstants';
 import { useAgentStore } from '../../../stores/agentStore';
 import {
   getLatestTerminalText,
@@ -1650,6 +1656,25 @@ export type AttachmentPayload = SessionMessageAttachment & {
   localUri?: string | null;
 };
 
+const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
+
+const normalizeNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const isSketchAttachment = (attachment: SessionMessageAttachment | AttachmentPayload): boolean => {
+  const appId = normalizeNonEmptyString(attachment.appId)?.toLowerCase();
+  if (appId === SKETCH_APP_ID) {
+    return true;
+  }
+  const mimeType = normalizeNonEmptyString(attachment.mimeType)?.toLowerCase();
+  return mimeType === EXCALIDRAW_ATTACHMENT_MIME;
+};
+
 type ChatDialogController = {
   message: string;
   setMessage: Dispatch<SetStateAction<string>>;
@@ -2357,6 +2382,75 @@ export function useChatDialogController({
   const { info, error: showError } = useToast();
   const updateLiveStream = useLiveStreamStore(state => state.updateStream);
   const clearLiveStream = useLiveStreamStore(state => state.clearStream);
+  const promoteSketchAttachmentStreams = useCallback(
+    (params: {
+      attachments?: AttachmentPayload[] | null;
+      targetSessionId: string;
+      targetAgentId: string;
+      sourceSessionId?: string | null;
+    }) => {
+      const { attachments, targetSessionId, targetAgentId, sourceSessionId } = params;
+      if (!Array.isArray(attachments) || attachments.length === 0) {
+        return;
+      }
+
+      const targetSession = normalizeNonEmptyString(targetSessionId);
+      const targetAgent = normalizeNonEmptyString(targetAgentId);
+      if (!targetSession || !targetAgent) {
+        return;
+      }
+
+      const sourceSession = normalizeNonEmptyString(sourceSessionId);
+      const storeState = useLiveStreamStore.getState();
+
+      attachments.forEach(attachment => {
+        if (!isSketchAttachment(attachment)) {
+          return;
+        }
+
+        const suggestedStreamId = normalizeNonEmptyString(attachment.windowId);
+        const sourceStream =
+          sourceSession && suggestedStreamId
+            ? storeState.getStream(sourceSession, suggestedStreamId)
+            : null;
+        const streamId = suggestedStreamId ?? sourceStream?.streamId ?? `sketch-${targetSession}`;
+        const targetStream = storeState.getStream(targetSession, streamId);
+        const baseStream = targetStream ?? sourceStream;
+        const now = Date.now();
+
+        updateLiveStream(
+          targetSession,
+          {
+            streamId,
+            appId: SKETCH_APP_ID,
+            appName:
+              normalizeNonEmptyString(attachment.appName) ?? baseStream?.appName ?? SKETCH_APP_NAME,
+            appIcon:
+              normalizeNonEmptyString(attachment.appIcon) ?? baseStream?.appIcon ?? SKETCH_APP_ICON,
+            windowId: streamId,
+            windowName:
+              normalizeNonEmptyString(attachment.windowName) ??
+              baseStream?.windowName ??
+              SKETCH_WINDOW_NAME,
+            sessionId: targetSession,
+            agentId: targetAgent,
+            timestamp: now,
+            createdAt: baseStream?.createdAt ?? now,
+            updatedAt: now,
+            status: 'running',
+            frames: baseStream?.frames ?? [],
+            annotations: baseStream?.annotations ?? [],
+          },
+          targetAgent
+        );
+
+        if (sourceSession && sourceSession !== targetSession) {
+          clearLiveStream(sourceSession, streamId);
+        }
+      });
+    },
+    [clearLiveStream, updateLiveStream]
+  );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
   const endedSessionsMap = useSessionStreamingStore(state => state.endedSessions);
   const markSessionEnded = useSessionStreamingStore(state => state.markSessionEnded);
@@ -7140,6 +7234,13 @@ export function useChatDialogController({
         return;
       }
 
+      promoteSketchAttachmentStreams({
+        attachments,
+        targetSessionId: resolvedSessionId,
+        targetAgentId: agentId,
+        sourceSessionId: existingSessionId,
+      });
+
       // Mark session active immediately so "thinking" banner shows in text mode
       // (voice mode does this in ChatDialog's onFinalTranscription callback)
       clearLocalStoppedSession(resolvedSessionId);
@@ -7517,6 +7618,7 @@ export function useChatDialogController({
       updateAwaitingUserMessageState,
       providerQuotaDialog,
       providerQuotaDialogOpen,
+      promoteSketchAttachmentStreams,
     ]
   );
 

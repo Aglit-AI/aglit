@@ -12,6 +12,7 @@ const resolveElectronPackagePath = () => {
 const DEV_ELECTRON_DIST_DIR = path.join(PACKAGE_DIR, '.cache', 'dev-electron-dist');
 const VERSION_MARKER = path.join(DEV_ELECTRON_DIST_DIR, '.electron-version');
 const DEFAULT_ICON_SOURCE = path.resolve(PACKAGE_DIR, '..', '..', 'assets', 'icons', 'icon.icns');
+const ROOT_NODE_MODULES = path.resolve(PACKAGE_DIR, '..', '..', 'node_modules');
 
 const getAppBundleName = appName => `${appName}.app`;
 const getAppBundlePath = appName => path.join(DEV_ELECTRON_DIST_DIR, getAppBundleName(appName));
@@ -35,9 +36,13 @@ function ensureDevRuntimeLayout(appName) {
   ensureDirectory(unpackedRoot);
 
   // Keep dev runtime paths in a packaged-like location so local dev mirrors prod lookups.
+  const runtimeNodeModulesPath = fs.existsSync(ROOT_NODE_MODULES)
+    ? ROOT_NODE_MODULES
+    : path.join(PACKAGE_DIR, 'node_modules');
+
   const runtimeLinks = [
     [path.join(PACKAGE_DIR, 'dist-electron'), path.join(unpackedRoot, 'dist-electron')],
-    [path.join(PACKAGE_DIR, 'node_modules'), path.join(unpackedRoot, 'node_modules')],
+    [runtimeNodeModulesPath, path.join(unpackedRoot, 'node_modules')],
   ];
 
   const resourceLinks = [

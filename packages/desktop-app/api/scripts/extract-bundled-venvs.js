@@ -397,6 +397,23 @@ function getBundledPythonPath() {
     : path.join(appPath, 'python-standalone', 'python', 'bin', 'python3.11');
 }
 
+function getBundledPythonHome() {
+  const bundledPython = getBundledPythonPath();
+  return process.platform === 'win32'
+    ? path.dirname(bundledPython)
+    : path.resolve(path.dirname(bundledPython), '..');
+}
+
+function getBundledPythonEnv() {
+  const env = { ...process.env };
+  const bundledPythonHome = getBundledPythonHome();
+  if (bundledPythonHome && fs.existsSync(bundledPythonHome)) {
+    env.PYTHONHOME = bundledPythonHome;
+    delete env.PYTHONPATH;
+  }
+  return env;
+}
+
 /**
  * Fix Python symlinks in a venv to point to the bundled Python in the app bundle.
  * After extraction to user data, the relative symlinks won't work, so we need
@@ -523,7 +540,7 @@ function verifyVenvDependencies(venvName, venvPath) {
       '-c',
       `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`,
     ],
-    { encoding: 'utf8', timeout: 15000, windowsHide: true }
+    { encoding: 'utf8', timeout: 15000, windowsHide: true, env: getBundledPythonEnv() }
   );
 
   if (result.status === 0) {

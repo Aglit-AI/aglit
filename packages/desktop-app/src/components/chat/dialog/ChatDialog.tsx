@@ -2662,7 +2662,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     null
   );
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
-  const attachmentSessionId = sessionIdForStreams ?? agentId ?? 'pending-session';
+  const attachmentSessionId =
+    sessionIdForStreams ?? sessionForTimeline.id ?? agentId ?? 'pending-session';
   const getPendingAttachment = useAttachmentStore(state => state.getPendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const readAttachmentAsBase64 = useAttachmentStore(state => state.readAttachmentAsBase64);
@@ -5237,7 +5238,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   ]);
   const expandedStreamDialog = activeStream ? (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="relative w-full max-w-4xl max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">
+      <div className="relative w-full max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">
         <LiveStreamWindow
           event={activeStream}
           variant="full"

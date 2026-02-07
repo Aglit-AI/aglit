@@ -1,6 +1,6 @@
 export const SKETCH_APP_ID = 'draw';
 export const SKETCH_APP_NAME = 'Sketch';
-export const SKETCH_WINDOW_NAME = 'Excalidraw Canvas';
+export const SKETCH_WINDOW_NAME = 'Sketch Canvas';
 
 const SKETCH_ICON_SVG = `
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">

@@ -157,7 +157,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
 
   const containerClasses = [
     'overflow-hidden rounded-xl border border-slate-700/60 bg-slate-900/95 shadow-[0_0_24px_rgba(15,23,42,0.55)]',
-    isPreview ? 'w-full' : 'w-full h-full flex flex-col',
+    isPreview ? 'w-full' : 'w-full h-full min-h-[420px] flex flex-col',
     className || '',
   ]
     .filter(Boolean)
@@ -224,20 +224,22 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
           }
         />
       ) : null}
-      <div className="min-h-0 flex-1 bg-white">
-        <Excalidraw
-          excalidrawAPI={handleExcalidrawReady}
-          initialData={{
-            elements: scene.elements as any,
-            appState: {
-              ...DEFAULT_EXCALIDRAW_APP_STATE,
-              ...(scene.appState as any),
-              activeTool: { type: 'freedraw' },
-            },
-            files: scene.files as any,
-          }}
-          onChange={handleChange as any}
-        />
+      <div className="min-h-0 flex-1 bg-white p-2">
+        <div className="h-full w-full overflow-hidden rounded-lg border border-slate-200">
+          <Excalidraw
+            excalidrawAPI={handleExcalidrawReady}
+            initialData={{
+              elements: scene.elements as any,
+              appState: {
+                ...DEFAULT_EXCALIDRAW_APP_STATE,
+                ...(scene.appState as any),
+                activeTool: { type: 'freedraw' },
+              },
+              files: scene.files as any,
+            }}
+            onChange={handleChange as any}
+          />
+        </div>
       </div>
     </div>
   );

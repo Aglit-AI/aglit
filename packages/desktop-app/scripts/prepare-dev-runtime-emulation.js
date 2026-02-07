@@ -8,6 +8,7 @@ const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = path.join(PACKAGE_DIR, 'dist-electron');
 const RUNTIME_LAYOUT_VERSION = 2;
+const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
 
 function getDefaultBaseDirectory() {
   if (process.platform === 'win32') {
@@ -48,6 +49,49 @@ function getPackageVersion(nodeModulesRoot, packageName) {
   }
 }
 
+function getPackageVersionAtPath(packageDir) {
+  const packageJsonPath = path.join(packageDir, 'package.json');
+  if (!fs.existsSync(packageJsonPath)) {
+    return null;
+  }
+  try {
+    const json = readJson(packageJsonPath);
+    return typeof json.version === 'string' ? json.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveWorkspacePackageDir(packageName) {
+  const packageSegments = packageName.split('/');
+  const candidates = [path.join(PACKAGE_DIR, 'node_modules', ...packageSegments)];
+
+  if (packageName.startsWith('@aglit-ai/')) {
+    const packageLeaf = packageSegments[1];
+    if (packageLeaf) {
+      candidates.push(path.join(REPO_ROOT, 'packages', packageLeaf));
+    }
+  }
+
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) {
+      continue;
+    }
+    try {
+      const resolvedCandidate = fs.realpathSync.native(candidate);
+      if (fs.existsSync(path.join(resolvedCandidate, 'package.json'))) {
+        return resolvedCandidate;
+      }
+    } catch {
+      if (fs.existsSync(path.join(candidate, 'package.json'))) {
+        return candidate;
+      }
+    }
+  }
+
+  return null;
+}
+
 function buildFingerprint({ providerPackages, distMainPath }) {
   const distStat = fs.existsSync(distMainPath) ? fs.statSync(distMainPath) : null;
   const venvManifestPath = path.join(
@@ -62,6 +106,13 @@ function buildFingerprint({ providerPackages, distMainPath }) {
     packageName,
     version: getPackageVersion(ROOT_NODE_MODULES, packageName),
   }));
+  const workspacePackageVersions = WORKSPACE_RUNTIME_PACKAGES.map(packageName => {
+    const packageDir = resolveWorkspacePackageDir(packageName);
+    return {
+      packageName,
+      version: packageDir ? getPackageVersionAtPath(packageDir) : null,
+    };
+  });
 
   return JSON.stringify(
     {
@@ -71,6 +122,7 @@ function buildFingerprint({ providerPackages, distMainPath }) {
       distMainMtimeMs: distStat ? Math.floor(distStat.mtimeMs) : 0,
       venvManifestMtimeMs: venvManifestStat ? Math.floor(venvManifestStat.mtimeMs) : 0,
       providerVersions,
+      workspacePackageVersions,
     },
     null,
     2
@@ -90,6 +142,21 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
   const destinationPath = path.join(runtimeNodeModulesRoot, ...packageName.split('/'));
   if (!fs.existsSync(sourcePath)) {
     throw new Error(`Missing package in root node_modules: ${packageName} (${sourcePath})`);
+  }
+  fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  fs.cpSync(sourcePath, destinationPath, {
+    recursive: true,
+    dereference: true,
+    force: true,
+    errorOnExist: false,
+  });
+}
+
+function copyWorkspacePackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
+  const sourcePath = resolveWorkspacePackageDir(packageName);
+  const destinationPath = path.join(runtimeNodeModulesRoot, ...packageName.split('/'));
+  if (!sourcePath) {
+    throw new Error(`Missing workspace package for runtime emulation: ${packageName}`);
   }
   fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
   fs.cpSync(sourcePath, destinationPath, {
@@ -236,6 +303,13 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     });
   }
 
+  for (const packageName of WORKSPACE_RUNTIME_PACKAGES) {
+    copyWorkspacePackageIntoRuntime({
+      packageName,
+      runtimeNodeModulesRoot,
+    });
+  }
+
   preparePackagedLikeResources(runtimeContainerDir);
 
   fs.mkdirSync(baseDir, { recursive: true });
@@ -246,7 +320,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     runtimeRoot,
     resourcesRoot: runtimeResourcesRoot,
     reused: false,
-    packageCount: providerClosure.packages.length,
+    packageCount: providerClosure.packages.length + WORKSPACE_RUNTIME_PACKAGES.length,
   };
 }
 
