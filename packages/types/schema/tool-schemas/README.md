@@ -15,6 +15,7 @@ Each YAML file defines exactly one first-party tool schema (1:1 with tool IDs):
 | `p1_system.yaml` | p1_system | Core system actions |
 | `p1_office.yaml` | p1_office | Office content + macOS app actions + transcription |
 | `p1_music.yaml` | p1_music | Music create/edit jobs with background auto-install |
+| `p1_video.yaml` | p1_video | Local video generation with optional start image |
 
 ## Action-Based Tool Convention
 

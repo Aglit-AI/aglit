@@ -21,6 +21,7 @@ const EXPECTED_TOOL_IDS = [
 
   // File tools (1)
   'p1_file', // consolidated file operations
+  'p1_image', // local ComfyUI image generation/inpaint/upscale workflows
 
   // Model management (1)
   'p1_model', // consolidated model + provider management
@@ -43,6 +44,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
+  'p1_video', // local video generation with optional start image
 
   // Terminal tools (1)
   'p1_terminal', // terminal operations
@@ -59,13 +61,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 23 first-party tools', () => {
+  it('verifies the schema has exactly 25 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(23);
+    expect(firstPartyIds.length).toBe(25);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 

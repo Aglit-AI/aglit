@@ -1,0 +1,189 @@
+p1_image:
+  displayName: Image
+  description: >
+    Local ComfyUI image workflows. Install/start ComfyUI, open the headed UI,
+    generate images with FLUX2, inpaint with FLUX Fill, and run simple upscale.
+  categories: [App, Image]
+
+  inputSchema:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: install
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: status
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            enum: [start, open_ui]
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          startupTimeoutMs:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: stop
+          port:
+            type: integer
+          pid:
+            type: integer
+      - type: object
+        additionalProperties: false
+        required: [action, prompt]
+        properties:
+          action:
+            type: string
+            const: generate
+          prompt:
+            type: string
+          imagePath:
+            type: string
+            description: Optional reference image for context-preserving edits.
+          outputPath:
+            type: string
+          filenamePrefix:
+            type: string
+          width:
+            type: integer
+          height:
+            type: integer
+          steps:
+            type: integer
+          guidance:
+            type: number
+          seed:
+            type: integer
+          timeoutMs:
+            type: integer
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+      - type: object
+        additionalProperties: false
+        required: [action, prompt, imagePath, maskPath]
+        properties:
+          action:
+            type: string
+            const: inpaint
+          prompt:
+            type: string
+          imagePath:
+            type: string
+          maskPath:
+            type: string
+          outputPath:
+            type: string
+          filenamePrefix:
+            type: string
+          steps:
+            type: integer
+          guidance:
+            type: number
+          seed:
+            type: integer
+          timeoutMs:
+            type: integer
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+      - type: object
+        additionalProperties: false
+        required: [action, imagePath, width, height]
+        properties:
+          action:
+            type: string
+            const: upscale
+          imagePath:
+            type: string
+          width:
+            type: integer
+          height:
+            type: integer
+          outputPath:
+            type: string
+          filenamePrefix:
+            type: string
+          timeoutMs:
+            type: integer
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+    discriminator:
+      propertyName: action
+
+  outputSchema:
+    oneOf:
+      - type: object
+        additionalProperties: true
+        required: [success, action]
+        properties:
+          success:
+            type: boolean
+          action:
+            type: string
+            enum: [install, status, start, open_ui, stop, generate, inpaint, upscale]
+          message:
+            type: string
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          running:
+            type: boolean
+          healthy:
+            type: boolean
+          outputPath:
+            type: string
+          promptId:
+            type: string
+          elapsedSec:
+            type: number
+          error:
+            type: string
