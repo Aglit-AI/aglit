@@ -3,6 +3,8 @@
   # Avoid FIND_PROCESS macro here because it relies on System.dll calls that
   # can crash on some Windows hosts before installer UI appears.
   DetailPrint `Closing running "${PRODUCT_NAME}" if present...`
+  nsExec::ExecToLog `%SYSTEMROOT%\System32\wbem\wmic.exe process where "ExecutablePath like '%\\Aglit AI\\%'" call terminate`
+  nsExec::ExecToLog `%SYSTEMROOT%\System32\wbem\wmic.exe process where "ExecutablePath like '%\\Aglit.AI\\%'" call terminate`
   !ifdef INSTALL_MODE_PER_ALL_USERS
     nsExec::ExecToLog `taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}"`
     nsExec::ExecToLog `taskkill /f /t /im "chrome-native-host.exe"`
@@ -10,7 +12,7 @@
     nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
     nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "chrome-native-host.exe" /fi "USERNAME eq %USERNAME%"`
   !endif
-  Sleep 2000
+  Sleep 3000
 !macroend
 
 !macro SeedWindowsUpdaterCache cacheDirName
@@ -42,4 +44,16 @@
   # Seed differential-update baseline on first install from the installer binary itself.
   !insertmacro SeedWindowsUpdaterCache "@aglit-aidesktop-app-updater"
   !insertmacro SeedWindowsUpdaterCache "@aglit-ai-updater"
+
+  # Repair common shortcut targets after update/reinstall.
+  !ifdef INSTALL_MODE_PER_ALL_USERS
+    SetShellVarContext all
+  !else
+    SetShellVarContext current
+  !endif
+  Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+  CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
+  CreateShortCut "$DESKTOP\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
 !macroend

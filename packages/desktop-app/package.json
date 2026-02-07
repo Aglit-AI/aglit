@@ -300,7 +300,9 @@
         "from": "resources/audio-runtime",
         "to": "audio-runtime",
         "filter": [
-          "**/*"
+          "**/*",
+          "!ACE-Step-1.5.7z",
+          "!*.part*"
         ]
       },
       {

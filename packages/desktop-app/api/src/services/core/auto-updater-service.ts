@@ -2579,6 +2579,12 @@ export class AutoUpdaterService extends EventEmitter {
       '    Start-Sleep -Milliseconds 1200;',
       '    Start-Process -FilePath $relaunchPath -ErrorAction SilentlyContinue;',
       '  }',
+      '} else {',
+      `  $relaunchPath = ${quotedRelaunchPath};`,
+      '  if ($relaunchPath -and (Test-Path $relaunchPath)) {',
+      '    Start-Sleep -Milliseconds 800;',
+      '    Start-Process -FilePath $relaunchPath -ErrorAction SilentlyContinue;',
+      '  }',
       '}',
     ].join(' ');
 
