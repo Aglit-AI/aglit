@@ -93,7 +93,12 @@ function cleanupTransientDmgState() {
 
 function runAttempt() {
   return new Promise(resolve => {
-    const child = spawn(pnpmCmd, ['exec', 'electron-builder', ...builderArgs], {
+    const windowsCommand = `pnpm exec electron-builder ${builderArgs.map(quoteForCmd).join(' ')}`;
+    const spawnCommand = isWindows ? 'cmd.exe' : pnpmCmd;
+    const spawnArgs = isWindows
+      ? ['/d', '/s', '/c', windowsCommand]
+      : ['exec', 'electron-builder', ...builderArgs];
+    const child = spawn(spawnCommand, spawnArgs, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
     });
@@ -122,6 +127,14 @@ function runAttempt() {
       resolve({ code: code ?? 1, output: captured });
     });
   });
+}
+
+function quoteForCmd(arg) {
+  const value = String(arg);
+  if (!/[\s"]/g.test(value)) {
+    return value;
+  }
+  return `"${value.replace(/"/g, '\\"')}"`;
 }
 
 async function main() {
