@@ -20,6 +20,7 @@ p1_system:
     - execute_app_js
     - view_app_logs
     - emulate_voice_input
+    - list_speech_clips
     - update
     - list
     - get
@@ -486,6 +487,61 @@ p1_system:
             minimum: 5
             maximum: 600
             description: "Fallback window in seconds when startTime."
+      # List saved speech clips with transcript + audio metadata
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: list_speech_clips
+            description: Action to perform.
+          startTime:
+            type: string
+            format: date-time
+            description: "ISO timestamp to start from."
+          endTime:
+            type: string
+            format: date-time
+            description: "ISO timestamp to end at."
+          windowSeconds:
+            type: integer
+            minimum: 5
+            maximum: 604800
+            default: 3600
+            description: "Fallback window in seconds when startTime."
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 50
+            description: "Maximum clips to return."
+          offset:
+            type: integer
+            minimum: 0
+            default: 0
+            description: "Pagination offset."
+          sessionId:
+            type: string
+            description: "Optional session filter."
+          source:
+            type: string
+            enum: [ any, voice, wake_word ]
+            default: any
+            description: "Clip source filter."
+          includeEmptyTranscripts:
+            type: boolean
+            default: false
+            description: "Include clips where transcript text is empty."
+          copy_to_session:
+            type: boolean
+            default: false
+            description: "Copy returned audio files into current session artifacts."
+          sort:
+            type: string
+            enum: [ newest, oldest ]
+            default: newest
+            description: "Sort order for clips."
       # Update action (merged from p1_system_update_system)
       - type: object
         additionalProperties: false
@@ -1229,6 +1285,95 @@ p1_system:
             type: string
             description: "Status message."
         required: [ action, success ]
+        additionalProperties: false
+      # List speech clips action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: list_speech_clips
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          windowStart:
+            type: string
+            format: date-time
+            description: "Resolved window start."
+          windowEnd:
+            type: string
+            format: date-time
+            description: "Resolved window end."
+          limit:
+            type: integer
+            description: "Requested page size."
+          offset:
+            type: integer
+            description: "Requested page offset."
+          total:
+            type: integer
+            description: "Total matching clips."
+          returned:
+            type: integer
+            description: "Number of clips returned in this page."
+          hasMore:
+            type: boolean
+            description: "Whether more clips are available."
+          clips:
+            type: array
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                id:
+                  type: string
+                  description: "Stable clip identifier."
+                timestamp:
+                  type: string
+                  format: date-time
+                  description: "Clip timestamp."
+                sessionId:
+                  type: string
+                  description: "Originating session ID."
+                source:
+                  type: string
+                  enum: [ voice, wake_word, unknown ]
+                  description: "Capture source."
+                transcript:
+                  type: string
+                  description: "Associated transcript text."
+                audioPath:
+                  type: string
+                  description: "Absolute path to the audio clip."
+                audioExists:
+                  type: boolean
+                  description: "Whether the audio file currently exists."
+                sessionAssetUri:
+                  type: string
+                  description: "Session asset URI when copy_to_session is enabled."
+                audioDurationMs:
+                  type: number
+                  description: "Clip duration in milliseconds when available."
+                staleAgeMs:
+                  type: number
+                  description: "Processing staleness metric when available."
+                speakers:
+                  type: array
+                  description: "Optional diarization speakers."
+                  items:
+                    type: object
+                    additionalProperties: true
+                    properties:
+                      speaker:
+                        type: string
+                      text:
+                        type: string
+                      start:
+                        type: number
+                      end:
+                        type: number
+              required: [ id, timestamp, sessionId, source, transcript, audioPath, audioExists ]
+        required: [ action, success, windowStart, windowEnd, limit, offset, total, returned, hasMore, clips ]
         additionalProperties: false
       # Play video action output
       - type: object

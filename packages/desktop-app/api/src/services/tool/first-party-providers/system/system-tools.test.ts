@@ -98,4 +98,65 @@ describe('SystemToolsProvider voice helpers', () => {
     expect(result._meta?.result?.cutoffSuspected).toBe(true);
     expect(result._meta?.result?.cutoffSnippets?.length).toBeGreaterThan(0);
   });
+
+  it('lists paginated speech clips with transcript and audio path', async () => {
+    const provider = createProviderWithStubs();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `voice-clips-${Date.now()}-`));
+    const framesPath = path.join(tmpDir, 'frames.jsonl');
+    const audioVoice = path.join(tmpDir, 'voice-a.wav');
+    const audioWake = path.join(tmpDir, 'wake-a.wav');
+
+    try {
+      fs.writeFileSync(audioVoice, Buffer.from([0x00, 0x01]), 'binary');
+      fs.writeFileSync(audioWake, Buffer.from([0x01, 0x02]), 'binary');
+
+      const now = Date.now();
+      const frames = [
+        {
+          timestamp: now - 3000,
+          sessionId: 'session-a',
+          transcript: 'hello from voice',
+          audioPath: audioVoice,
+          source: 'voice',
+          audioDurationMs: 1200,
+        },
+        {
+          timestamp: now - 1000,
+          sessionId: 'session-a',
+          transcript: 'wake up command',
+          audioPath: audioWake,
+          source: 'wake_word',
+          audioDurationMs: 900,
+        },
+      ];
+      fs.writeFileSync(framesPath, frames.map(frame => JSON.stringify(frame)).join('\n'), 'utf-8');
+
+      (provider as any).getVoiceLearningFramesPath = () => framesPath;
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'list_speech_clips',
+          windowSeconds: 60,
+          source: 'wake_word',
+          limit: 1,
+          offset: 0,
+        },
+        { id: 'exec-1', sessionId: 'current-session', agentId: 'root-agent' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.action).toBe('list_speech_clips');
+      expect(payload.success).toBe(true);
+      expect(payload.total).toBe(1);
+      expect(payload.returned).toBe(1);
+      expect(payload.clips).toHaveLength(1);
+      expect(payload.clips[0].source).toBe('wake_word');
+      expect(payload.clips[0].transcript).toContain('wake up command');
+      expect(payload.clips[0].audioPath).toBe(audioWake);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

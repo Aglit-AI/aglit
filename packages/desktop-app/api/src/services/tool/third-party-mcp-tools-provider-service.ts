@@ -669,12 +669,33 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
       const providerDescriptorId = `mcp-3p:${normalizedBase}`;
 
       for (const tool of provider.tools) {
-        const displayName = String(tool.name ?? tool.id ?? '');
-        const normalizedName = normalizeToolName(displayName);
-        const canonicalName = `${providerDescriptorId}:${normalizedName}`;
+        const fallbackName = String(tool.name ?? tool.id ?? '').trim();
+        const displayName = String(tool.displayName ?? fallbackName).trim();
+        if (!displayName) {
+          continue;
+        }
 
-        const toolId = buildToolId(providerDescriptorId, normalizedName);
+        const normalizedName =
+          typeof tool.normalizedName === 'string' && tool.normalizedName.trim().length > 0
+            ? tool.normalizedName.trim()
+            : normalizeToolName(displayName);
+
+        // Tools loaded from storage may already be normalized by convertMCPToolsToFormat().
+        // Reusing existing canonical/id values avoids "double-prefix" MCP IDs.
+        const canonicalName =
+          typeof tool.name === 'string' && tool.name.trim().length > 0
+            ? tool.name.trim()
+            : `${providerDescriptorId}:${normalizedName}`;
+        const toolId =
+          typeof tool.id === 'string' && tool.id.startsWith('mcp_')
+            ? tool.id
+            : buildToolId(providerDescriptorId, normalizedName);
         const providerMeta = deriveProviderMetadata(toolId);
+
+        const providerToolName =
+          typeof tool.displayName === 'string' && tool.displayName.trim().length > 0
+            ? tool.displayName.trim()
+            : displayName;
 
         result.push({
           id: toolId,
@@ -694,10 +715,12 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
           defaultTimeout: (tool as any).defaultTimeout,
         });
 
-        this.toolExecutionMap.set(canonicalName, {
+        const executionEntry = {
           providerId: provider.id,
-          providerToolName: String(tool.name ?? tool.id ?? ''),
-        });
+          providerToolName,
+        };
+        this.toolExecutionMap.set(canonicalName, executionEntry);
+        this.toolExecutionMap.set(toolId, executionEntry);
       }
     }
 
@@ -708,7 +731,10 @@ export class ThirdPartyMcpToolsProviderService implements ToolProviderAdapter {
     return this.listTools();
   }
 
-  async getToolPreview(_toolName: string, _args: Record<string, any>): Promise<Record<string, any> | null> {
+  async getToolPreview(
+    _toolName: string,
+    _args: Record<string, any>
+  ): Promise<Record<string, any> | null> {
     // Third-party MCP tools don't support preview metadata
     return null;
   }

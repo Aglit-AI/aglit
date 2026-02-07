@@ -78,6 +78,7 @@ import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
+import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import {
   type AssistantChainMessage,
   TextChatTimeline,
@@ -155,6 +156,7 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 };
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
+const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
 
@@ -171,6 +173,42 @@ const toTimestamp = (value: unknown): number | null => {
     return Number.isNaN(parsed) ? null : parsed;
   }
   return null;
+};
+
+const normalizeNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const isSketchAttachmentPayload = (
+  attachment: Pick<AttachmentPayload, 'appId' | 'mimeType'>
+): boolean => {
+  const appId = normalizeNonEmptyString(attachment.appId)?.toLowerCase();
+  if (appId === SKETCH_APP_ID) {
+    return true;
+  }
+  const mimeType = normalizeNonEmptyString(attachment.mimeType)?.toLowerCase();
+  return mimeType === EXCALIDRAW_ATTACHMENT_MIME;
+};
+
+const resolveSketchCanvasId = (
+  attachment: Pick<AttachmentPayload, 'windowId' | 'name'>
+): string => {
+  const windowId = normalizeNonEmptyString(attachment.windowId);
+  if (windowId) {
+    return windowId;
+  }
+  const name = normalizeNonEmptyString(attachment.name);
+  if (name) {
+    const withoutExtension = name.replace(/\.[a-z0-9]+$/i, '').trim();
+    if (withoutExtension.length > 0) {
+      return withoutExtension;
+    }
+  }
+  return `sketch-${Date.now().toString(36)}`;
 };
 
 const resolveStreamEntryRecency = (entry: LiveStream): number => {
@@ -3657,12 +3695,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
-    let attachmentPayload: AttachmentPayload | null = null;
+    let attachmentPayloads: AttachmentPayload[] = [];
 
     if (pendingAttachment) {
       try {
         const base64 = await readAttachmentAsBase64(pendingAttachment.file);
-        attachmentPayload = {
+        const primaryAttachmentPayload: AttachmentPayload = {
           ...pendingAttachment,
           name: pendingAttachment.name || pendingAttachment.file.name || 'attachment',
           mimeType:
@@ -3671,6 +3709,69 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           base64,
           localUri: pendingAttachment.previewUrl ?? undefined,
         };
+        attachmentPayloads = [primaryAttachmentPayload];
+
+        if (isSketchAttachmentPayload(primaryAttachmentPayload)) {
+          try {
+            const canvasId = resolveSketchCanvasId(primaryAttachmentPayload);
+            const sketchText = await pendingAttachment.file.text();
+            const parsedSketch = JSON.parse(sketchText) as Record<string, unknown>;
+            const rawElements = Array.isArray(parsedSketch.elements) ? parsedSketch.elements : [];
+
+            if (rawElements.length > 0) {
+              const { exportToBlob, getNonDeletedElements } =
+                await import('@excalidraw/excalidraw');
+              const nonDeletedElements = getNonDeletedElements(rawElements as any);
+
+              if (Array.isArray(nonDeletedElements) && nonDeletedElements.length > 0) {
+                const parsedAppState =
+                  parsedSketch.appState && typeof parsedSketch.appState === 'object'
+                    ? (parsedSketch.appState as Record<string, unknown>)
+                    : {};
+                const parsedFiles =
+                  parsedSketch.files && typeof parsedSketch.files === 'object'
+                    ? (parsedSketch.files as Record<string, unknown>)
+                    : {};
+                const viewBackgroundColor =
+                  typeof parsedAppState.viewBackgroundColor === 'string'
+                    ? parsedAppState.viewBackgroundColor
+                    : '#ffffff';
+
+                const pngBlob = await exportToBlob({
+                  elements: nonDeletedElements as any,
+                  appState: {
+                    ...parsedAppState,
+                    exportBackground: true,
+                    exportPadding: 12,
+                    viewBackgroundColor,
+                  } as any,
+                  files: parsedFiles as any,
+                  mimeType: 'image/png',
+                  quality: 1,
+                });
+
+                if (pngBlob instanceof Blob && pngBlob.size > 0) {
+                  const pngName = `${canvasId}.png`;
+                  const pngFile = new File([pngBlob], pngName, { type: 'image/png' });
+                  const pngBase64 = await readAttachmentAsBase64(pngFile);
+
+                  attachmentPayloads.push({
+                    ...primaryAttachmentPayload,
+                    name: pngName,
+                    mimeType: 'image/png',
+                    size: pngFile.size,
+                    base64: pngBase64,
+                  });
+                }
+              }
+            }
+          } catch (sketchPreviewError) {
+            console.warn(
+              '⚠️ [ChatDialog] Could not generate sketch PNG attachment, sending .excalidraw only:',
+              sketchPreviewError
+            );
+          }
+        }
       } catch (error) {
         console.error('❌ [ChatDialog] Failed to read attachment:', error);
         showError('Failed to prepare attachment. Please try attaching the file again.');
@@ -3710,7 +3811,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
 
     // In voice mode, route through appropriate path for TTS
-    if (isVoiceMode && trimmedMessage && !attachmentPayload) {
+    if (isVoiceMode && trimmedMessage && attachmentPayloads.length === 0) {
       setMessage('');
       if (voiceServerLoopEnabled) {
         // Voice server loop handles TTS via websocket - send text message through WS
@@ -3741,7 +3842,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         await sendVoiceMessage(trimmedMessage);
       }
     } else {
-      await handleSendMessage(attachmentPayload ? { attachment: attachmentPayload } : undefined);
+      await handleSendMessage(
+        attachmentPayloads.length > 0 ? { attachments: attachmentPayloads } : undefined
+      );
     }
   }, [
     canSend,

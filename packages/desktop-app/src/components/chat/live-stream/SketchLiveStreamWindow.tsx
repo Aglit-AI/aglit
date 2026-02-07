@@ -73,6 +73,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
   const scene = useMemo(() => getSceneFromStream(event, getScene), [event, getScene]);
   const excalidrawApiRef = useRef<ExcalidrawApiLike | null>(null);
   const [isAttaching, setIsAttaching] = useState(false);
+  const [previewApiVersion, setPreviewApiVersion] = useState(0);
 
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -88,6 +89,8 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
       excalidrawApiRef.current = typedApi;
       if (!isPreview) {
         typedApi.setActiveTool?.({ type: 'freedraw' });
+      } else {
+        setPreviewApiVersion(prev => prev + 1);
       }
     },
     [isPreview]
@@ -133,6 +136,12 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
       const elements = api.getSceneElements?.() ?? scene.elements;
       const appState = api.getAppState?.() ?? scene.appState;
       const files = api.getFiles?.() ?? scene.files;
+      const canvasId =
+        typeof event.windowId === 'string' && event.windowId.trim().length > 0
+          ? event.windowId.trim()
+          : typeof event.streamId === 'string' && event.streamId.trim().length > 0
+            ? event.streamId.trim()
+            : `sketch-${Date.now().toString(36)}`;
       const payload = {
         type: 'excalidraw',
         version: 2,
@@ -141,7 +150,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         appState,
         files,
       };
-      const fileName = `sketch-${Date.now()}.excalidraw`;
+      const fileName = `${canvasId}.excalidraw`;
       const blob = new Blob([JSON.stringify(payload)], {
         type: 'application/vnd.excalidraw+json',
       });
@@ -150,7 +159,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
       });
 
       const result = buildAttachmentFromSketch(file, {
-        streamId: event.streamId,
+        streamId: canvasId,
         windowName: event.windowName || SKETCH_WINDOW_NAME,
       });
       if ('error' in result) {
@@ -171,6 +180,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
     attachmentSessionId,
     event.sessionId,
     event.streamId,
+    event.windowId,
     event.windowName,
     scene.appState,
     scene.elements,
@@ -215,7 +225,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
     });
 
     if (hasPreviewElements) {
-      api.scrollToContent?.(previewNonDeletedElements as any, {
+      api.scrollToContent?.(undefined, {
         fitToViewport: true,
         viewportZoomFactor: 0.9,
         animate: false,
@@ -223,7 +233,14 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
     }
 
     api.refresh?.();
-  }, [hasPreviewElements, isPreview, previewNonDeletedElements, scene.appState, scene.elements]);
+  }, [
+    hasPreviewElements,
+    isPreview,
+    previewApiVersion,
+    previewNonDeletedElements,
+    scene.appState,
+    scene.elements,
+  ]);
 
   if (isPreview) {
     return (
@@ -246,7 +263,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
           style={{ height: previewBodyHeight }}
         >
           {hasPreviewElements ? (
-            <div className="h-full w-full bg-white pointer-events-none">
+            <div className="sketch-preview-thumb h-full w-full bg-white pointer-events-none">
               <Excalidraw
                 excalidrawAPI={handleExcalidrawReady}
                 viewModeEnabled
@@ -258,6 +275,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
                     viewModeEnabled: true,
                   },
                   files: scene.files as any,
+                  scrollToContent: true,
                 }}
                 UIOptions={{
                   canvasActions: {
@@ -271,6 +289,13 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
                   },
                 }}
               />
+              <style>{`
+                .sketch-preview-thumb .App-menu,
+                .sketch-preview-thumb .App-bottom-bar,
+                .sketch-preview-thumb .scroll-back-to-content {
+                  display: none !important;
+                }
+              `}</style>
             </div>
           ) : (
             <div className="flex items-center gap-2 text-sm">

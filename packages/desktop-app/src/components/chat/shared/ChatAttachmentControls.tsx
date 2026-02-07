@@ -10,7 +10,12 @@ import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
-import { SKETCH_APP_ID, SKETCH_APP_NAME, SKETCH_WINDOW_NAME } from '../sketch/sketchConstants';
+import {
+  SKETCH_APP_ID,
+  SKETCH_APP_NAME,
+  SKETCH_WINDOW_NAME,
+  createSketchCanvasId,
+} from '../sketch/sketchConstants';
 import {
   buildAttachmentFromCameraCapture,
   buildAttachmentFromFile,
@@ -215,24 +220,25 @@ export function ChatAttachmentControls({
       return;
     }
 
-    const streamId = `sketch-${normalizedSessionId}`;
+    const canvasId = createSketchCanvasId();
+    const streamId = canvasId;
     const now = Date.now();
-    const existing = useLiveStreamStore.getState().getStream(normalizedSessionId, streamId);
+    const displayCanvasSuffix = canvasId.slice(-8);
 
     useLiveStreamStore.getState().updateStream(normalizedSessionId, {
       streamId,
       appId: SKETCH_APP_ID,
       appName: SKETCH_APP_NAME,
       windowId: streamId,
-      windowName: SKETCH_WINDOW_NAME,
+      windowName: `${SKETCH_WINDOW_NAME} (${displayCanvasSuffix})`,
       sessionId: normalizedSessionId,
-      agentId: existing?.agentId || 'local',
+      agentId: 'local',
       timestamp: now,
-      createdAt: existing?.createdAt ?? now,
+      createdAt: now,
       updatedAt: now,
       status: 'running',
-      frames: existing?.frames ?? [],
-      annotations: existing?.annotations ?? [],
+      frames: [],
+      annotations: [],
     });
 
     window.dispatchEvent(

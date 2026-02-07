@@ -198,8 +198,50 @@ export class ChatTool extends ChatInvocationTool {
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
-      pendingMessageService.queue(sessionId, message);
-      console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
+      let resumedInactiveSession = false;
+
+      if (agentId) {
+        try {
+          const { getActiveProviderInvocations, invokeSession } =
+            await import('../../../../chat/chat-orchestrator-service');
+          const hasRunningInvocation = getActiveProviderInvocations(true).some(
+            entry =>
+              entry.sessionId === sessionId &&
+              (entry.status === 'active' || entry.pausedByUser === true)
+          );
+
+          if (!hasRunningInvocation) {
+            resumedInactiveSession = true;
+            const agentConfig = await this.agentService.getAgent(agentId);
+            const model = agentConfig?.providerSettings?.chatModel ?? null;
+            // Fire-and-forget: if a session is idle, treat queue_message as a follow-up trigger.
+            void invokeSession({
+              agentId,
+              sessionId,
+              query: message,
+              model,
+              suppressUserMessageLog: true,
+              recordUserMessage: false,
+              isSubInvocation: true,
+            }).catch(error => {
+              console.warn(
+                `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
+                error
+              );
+            });
+            console.log(
+              `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
+            );
+          }
+        } catch (resumeError) {
+          console.warn('⚠️ [ChatTool] Failed to inspect active session state:', resumeError);
+        }
+      }
+
+      if (!resumedInactiveSession) {
+        pendingMessageService.queue(sessionId, message);
+        console.log(`⏱️ [ChatTool] Queued user message for ${sessionId} (${message.length} chars)`);
+      }
       if (agentId) {
         try {
           const sessionPath = path.join(
@@ -235,13 +277,16 @@ export class ChatTool extends ChatInvocationTool {
         content: [
           {
             type: 'text',
-            text: `Message queued for session ${sessionId}. It will be injected into the next tool response.`,
+            text: resumedInactiveSession
+              ? `Session ${sessionId} was idle, so your message was sent as a follow-up and execution restarted.`
+              : `Message queued for session ${sessionId}. It will be injected into the next tool response.`,
           },
         ],
         isError: false,
         _meta: {
           sessionId,
           action: 'queue_message',
+          resumedInactiveSession,
         },
       };
     } catch (error) {

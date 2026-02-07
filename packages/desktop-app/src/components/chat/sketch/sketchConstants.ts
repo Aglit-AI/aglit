@@ -1,6 +1,17 @@
 export const SKETCH_APP_ID = 'draw';
 export const SKETCH_APP_NAME = 'Sketch';
 export const SKETCH_WINDOW_NAME = 'Sketch Canvas';
+export const SKETCH_CANVAS_ID_PREFIX = 'sketch-canvas';
+
+const createSketchCanvasIdFallback = (): string =>
+  `${SKETCH_CANVAS_ID_PREFIX}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
+export const createSketchCanvasId = (): string => {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return `${SKETCH_CANVAS_ID_PREFIX}-${globalThis.crypto.randomUUID()}`;
+  }
+  return createSketchCanvasIdFallback();
+};
 
 const SKETCH_ICON_SVG = `
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">

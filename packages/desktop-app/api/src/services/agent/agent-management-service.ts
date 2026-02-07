@@ -6209,7 +6209,11 @@ export class AgentManagementService {
           displayName: entry.displayName,
           resolvedToolId,
           hiddenFromConversation: hideReasonFromConversation,
-          queueRejectionReason: !hideReasonFromConversation && !hasActivePollerBeforeConsume,
+          // Always queue rejection reasons for next-tool injection when visible.
+          // In active-poller flows, relying only on the rejected tool result is brittle:
+          // some runtimes surface the rejection as a generic tool error and drop structured
+          // follow-up metadata. Queueing guarantees _meta.x_aglit_user_msg delivery.
+          queueRejectionReason: !hideReasonFromConversation,
         },
         sessionPath
       );

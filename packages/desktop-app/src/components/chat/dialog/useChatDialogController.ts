@@ -1715,7 +1715,7 @@ type ChatDialogController = {
     pendingApprovalOverride?: SessionPausedAction,
     manualActionIdOverride?: string
   ) => Promise<boolean>;
-  handleSendMessage: (options?: { attachment?: AttachmentPayload | null }) => Promise<void>;
+  handleSendMessage: (options?: { attachments?: AttachmentPayload[] | null }) => Promise<void>;
   sendTextMessage: (text: string) => Promise<void>;
   sendVoiceMessage: (text: string) => Promise<void>;
   restartWithMessage: (text: string) => Promise<void>;
@@ -7623,11 +7623,14 @@ export function useChatDialogController({
   );
 
   const handleSendMessage = useCallback(
-    async (options?: { attachment?: AttachmentPayload | null }) => {
+    async (options?: { attachments?: AttachmentPayload[] | null }) => {
       const trimmed = message.trim();
       if (!trimmed) return;
 
-      const attachments = options?.attachment ? [options.attachment] : undefined;
+      const attachments =
+        Array.isArray(options?.attachments) && options.attachments.length > 0
+          ? options.attachments
+          : undefined;
 
       setMessage('');
       await handleStream({

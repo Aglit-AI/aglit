@@ -21,6 +21,7 @@ import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { PastedContentInput } from '../PastedContentInput';
+import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
@@ -322,6 +323,50 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     clearPendingAttachment(sessionId);
   }, [attachment, clearPendingAttachment, sessionId]);
 
+  const sketchStreamId = useMemo(() => {
+    if (!pendingAttachment) {
+      return null;
+    }
+    const normalizedAppId =
+      typeof pendingAttachment.appId === 'string'
+        ? pendingAttachment.appId.trim().toLowerCase()
+        : '';
+    if (normalizedAppId !== SKETCH_APP_ID) {
+      return null;
+    }
+    const normalizedWindowId =
+      typeof pendingAttachment.windowId === 'string' ? pendingAttachment.windowId.trim() : '';
+    return normalizedWindowId.length > 0 ? normalizedWindowId : null;
+  }, [pendingAttachment]);
+
+  const handleAttachmentChipClick = useCallback(() => {
+    if (!sketchStreamId) {
+      return;
+    }
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent(`aglit-session-event-${normalizedSessionId}`, {
+        detail: { type: 'live_stream_expand', streamId: sketchStreamId },
+      })
+    );
+  }, [sessionId, sketchStreamId]);
+
+  const handleAttachmentChipKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLDivElement>) => {
+      if (!sketchStreamId) {
+        return;
+      }
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        handleAttachmentChipClick();
+      }
+    },
+    [handleAttachmentChipClick, sketchStreamId]
+  );
+
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !suggestions?.onSuggestionClick) return null;
 
@@ -388,12 +433,18 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           <div className="-mx-1 flex overflow-x-auto pb-1">
             <div className="flex flex-nowrap items-center gap-2 px-1">
               <div
-                className="inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] leading-none font-medium text-sky-100"
+                className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] leading-none font-medium text-sky-100 ${
+                  sketchStreamId ? 'cursor-pointer hover:bg-sky-500/20' : ''
+                }`}
                 title={
                   attachedInput.subtitle
                     ? `${attachedInput.name} - ${attachedInput.subtitle}`
                     : attachedInput.name
                 }
+                role={sketchStreamId ? 'button' : undefined}
+                tabIndex={sketchStreamId ? 0 : undefined}
+                onClick={sketchStreamId ? handleAttachmentChipClick : undefined}
+                onKeyDown={sketchStreamId ? handleAttachmentChipKeyDown : undefined}
               >
                 {attachedInput.icon ? (
                   <img
@@ -406,7 +457,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 )}
                 <span className="max-w-[10rem] truncate">{attachedInput.name}</span>
                 <button
-                  onClick={handleAttachmentRemove}
+                  onClick={event => {
+                    event.stopPropagation();
+                    handleAttachmentRemove();
+                  }}
                   type="button"
                   className="rounded-full p-0.5 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
                   aria-label={t('chat.removeAttachment')}

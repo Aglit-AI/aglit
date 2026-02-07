@@ -693,7 +693,13 @@ export const MessageItem = memo(function MessageItem({
                   return (
                     <button
                       key={`${tool.toolUseId || tool.id || normalizedToolId}-${toolIdx}`}
-                      onClick={() => onToolBadgeClick?.(tool)}
+                      onClick={event => {
+                        event.stopPropagation();
+                        onToolBadgeClick?.(tool);
+                      }}
+                      onKeyDown={event => {
+                        event.stopPropagation();
+                      }}
                       className={pillClass}
                     >
                       {toolIcon && (

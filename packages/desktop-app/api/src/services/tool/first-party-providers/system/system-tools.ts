@@ -505,6 +505,8 @@ export class SystemToolsProvider {
             return this.handleReplaySpeech(args, context);
           case 'view_speech':
             return this.viewSpeech(args, context);
+          case 'list_speech_clips':
+            return this.handleListSpeechClips(args, context);
           case 'play_audio':
             return this.handlePlayAudio(args, context);
           case 'play_video':
@@ -2275,6 +2277,129 @@ export class SystemToolsProvider {
     return null;
   }
 
+  private getVoiceLearningFramesPath(): string | null {
+    const framesPath = path.join(
+      PathManager.getUserDataPath(),
+      'logs',
+      'voice-learning',
+      'frames.jsonl'
+    );
+    if (fs.existsSync(framesPath) && fs.lstatSync(framesPath).isFile()) {
+      return framesPath;
+    }
+    return null;
+  }
+
+  private parseVoiceTimestamp(value: unknown): number | null {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value;
+    }
+    if (typeof value === 'string' && value.trim().length > 0) {
+      const asNumber = Number(value);
+      if (Number.isFinite(asNumber)) {
+        return asNumber;
+      }
+      const parsed = Date.parse(value);
+      if (!Number.isNaN(parsed)) {
+        return parsed;
+      }
+    }
+    return null;
+  }
+
+  private readVoiceLearningFrames(
+    startMs: number,
+    endMs: number
+  ): Array<{
+    timestampMs: number;
+    sessionId: string;
+    source: 'voice' | 'wake_word' | 'unknown';
+    transcript: string;
+    audioPath: string;
+    staleAgeMs?: number;
+    audioDurationMs?: number;
+    speakers?: Array<{ speaker?: string; text?: string; start?: number; end?: number }>;
+  }> {
+    const framesPath = this.getVoiceLearningFramesPath();
+    if (!framesPath) {
+      return [];
+    }
+
+    let data = '';
+    try {
+      data = fs.readFileSync(framesPath, 'utf-8');
+    } catch (err) {
+      console.warn('⚠️ [SystemTools] Failed to read voice-learning frames:', err);
+      return [];
+    }
+
+    const clips: Array<{
+      timestampMs: number;
+      sessionId: string;
+      source: 'voice' | 'wake_word' | 'unknown';
+      transcript: string;
+      audioPath: string;
+      staleAgeMs?: number;
+      audioDurationMs?: number;
+      speakers?: Array<{ speaker?: string; text?: string; start?: number; end?: number }>;
+    }> = [];
+
+    for (const rawLine of data.split('\n')) {
+      const line = rawLine.trim();
+      if (!line) {
+        continue;
+      }
+
+      try {
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        const timestampMs = this.parseVoiceTimestamp(parsed.timestamp);
+        if (timestampMs === null || timestampMs < startMs || timestampMs > endMs) {
+          continue;
+        }
+
+        const audioPath = typeof parsed.audioPath === 'string' ? parsed.audioPath : '';
+        if (!audioPath) {
+          continue;
+        }
+
+        const sourceRaw = typeof parsed.source === 'string' ? parsed.source : '';
+        const source: 'voice' | 'wake_word' | 'unknown' =
+          sourceRaw === 'voice' || sourceRaw === 'wake_word' ? sourceRaw : 'unknown';
+
+        const transcript = typeof parsed.transcript === 'string' ? parsed.transcript : '';
+        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId : 'unknown';
+        const staleAgeMs =
+          typeof parsed.staleAgeMs === 'number' && Number.isFinite(parsed.staleAgeMs)
+            ? parsed.staleAgeMs
+            : undefined;
+        const audioDurationMs =
+          typeof parsed.audioDurationMs === 'number' && Number.isFinite(parsed.audioDurationMs)
+            ? parsed.audioDurationMs
+            : undefined;
+        const speakers = Array.isArray(parsed.speakers)
+          ? (parsed.speakers.filter((speaker: unknown) => {
+              return !!speaker && typeof speaker === 'object';
+            }) as Array<{ speaker?: string; text?: string; start?: number; end?: number }>)
+          : undefined;
+
+        clips.push({
+          timestampMs,
+          sessionId,
+          source,
+          transcript,
+          audioPath,
+          staleAgeMs,
+          audioDurationMs,
+          speakers,
+        });
+      } catch {
+        // Ignore malformed log lines.
+      }
+    }
+
+    return clips;
+  }
+
   private findRecentVoiceDebugAudio(windowSeconds: number): Array<{ path: string; mtime: number }> {
     const dir = this.getVoiceDebugDir();
     if (!dir) return [];
@@ -2377,6 +2502,137 @@ export class SystemToolsProvider {
           endTime: new Date(endMs).toISOString(),
           entries,
         },
+      },
+    };
+  }
+
+  private async handleListSpeechClips(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const endMs =
+      typeof args?.endTime === 'string' && args.endTime ? Date.parse(args.endTime) : Date.now();
+    if (Number.isNaN(endMs)) {
+      return {
+        content: [{ type: 'text', text: 'Invalid endTime. Use an ISO date string.' }],
+        isError: true,
+      };
+    }
+
+    const windowSeconds =
+      typeof args?.windowSeconds === 'number' && Number.isFinite(args.windowSeconds)
+        ? Math.min(Math.max(Math.trunc(args.windowSeconds), 5), 604800)
+        : 3600;
+    const startMs =
+      typeof args?.startTime === 'string' && args.startTime
+        ? Date.parse(args.startTime)
+        : endMs - windowSeconds * 1000;
+    if (Number.isNaN(startMs)) {
+      return {
+        content: [{ type: 'text', text: 'Invalid startTime. Use an ISO date string.' }],
+        isError: true,
+      };
+    }
+
+    const limitRaw =
+      typeof args?.limit === 'number' && Number.isFinite(args.limit) ? args.limit : 50;
+    const offsetRaw =
+      typeof args?.offset === 'number' && Number.isFinite(args.offset) ? args.offset : 0;
+    const limit = Math.min(Math.max(Math.trunc(limitRaw), 1), 500);
+    const offset = Math.max(Math.trunc(offsetRaw), 0);
+    const sessionFilter = typeof args?.sessionId === 'string' ? args.sessionId.trim() : '';
+    const sourceFilterRaw =
+      typeof args?.source === 'string' ? args.source.trim().toLowerCase() : 'any';
+    const sourceFilter: 'any' | 'voice' | 'wake_word' =
+      sourceFilterRaw === 'voice' || sourceFilterRaw === 'wake_word' ? sourceFilterRaw : 'any';
+    const includeEmptyTranscripts = args?.includeEmptyTranscripts === true;
+    const copyToSession = args?.copy_to_session === true;
+    const sortRaw = typeof args?.sort === 'string' ? args.sort.trim().toLowerCase() : 'newest';
+    const sort: 'newest' | 'oldest' = sortRaw === 'oldest' ? 'oldest' : 'newest';
+
+    let clips = this.readVoiceLearningFrames(startMs, endMs);
+    if (sessionFilter) {
+      clips = clips.filter(clip => clip.sessionId === sessionFilter);
+    }
+    if (sourceFilter !== 'any') {
+      clips = clips.filter(clip => clip.source === sourceFilter);
+    }
+    if (!includeEmptyTranscripts) {
+      clips = clips.filter(clip => clip.transcript.trim().length > 0);
+    }
+
+    clips.sort((a, b) =>
+      sort === 'oldest' ? a.timestampMs - b.timestampMs : b.timestampMs - a.timestampMs
+    );
+
+    const total = clips.length;
+    const page = clips.slice(offset, offset + limit);
+    const hasMore = offset + page.length < total;
+
+    const requesterSessionId = context?.sessionId;
+    const requesterAgentId = context?.agentId || 'root-agent';
+    const responseClips = page.map(clip => {
+      const audioExists = fs.existsSync(clip.audioPath);
+      let sessionAssetUri: string | undefined;
+
+      if (copyToSession && requesterSessionId && audioExists) {
+        try {
+          const userDataDir = PathManager.getUserDataPath();
+          const artifactsDir = path.join(
+            userDataDir,
+            'agents',
+            requesterAgentId,
+            'sessions',
+            requesterSessionId,
+            'artifacts'
+          );
+          fs.mkdirSync(artifactsDir, { recursive: true });
+          const filename = path.basename(clip.audioPath);
+          fs.copyFileSync(clip.audioPath, path.join(artifactsDir, filename));
+          sessionAssetUri = `aglit-ai-dev://session/agents/${requesterAgentId}/sessions/${requesterSessionId}/artifacts/${filename}`;
+        } catch (err) {
+          console.warn('[SystemToolsProvider] Failed to copy speech clip to session:', err);
+        }
+      }
+
+      return {
+        id: path.basename(clip.audioPath, path.extname(clip.audioPath)) || String(clip.timestampMs),
+        timestamp: new Date(clip.timestampMs).toISOString(),
+        sessionId: clip.sessionId,
+        source: clip.source,
+        transcript: clip.transcript,
+        audioPath: clip.audioPath,
+        audioExists,
+        sessionAssetUri,
+        audioDurationMs: clip.audioDurationMs,
+        staleAgeMs: clip.staleAgeMs,
+        speakers: clip.speakers,
+      };
+    });
+
+    const resultPayload = {
+      action: 'list_speech_clips',
+      success: true,
+      windowStart: new Date(startMs).toISOString(),
+      windowEnd: new Date(endMs).toISOString(),
+      limit,
+      offset,
+      total,
+      returned: responseClips.length,
+      hasMore,
+      clips: responseClips,
+    };
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(resultPayload),
+        },
+      ],
+      isError: false,
+      _meta: {
+        result: resultPayload,
       },
     };
   }
