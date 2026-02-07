@@ -33,6 +33,7 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  */
 export const LiveStreamWindow = memo(function LiveStreamWindow({
   event,
+  attachmentSessionId,
   fitPreviewToContent = false,
   browserProfileId,
   hideUserActionsFromAgent,
@@ -109,6 +110,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <SketchLiveStreamWindow
           event={event}
+          attachmentSessionId={attachmentSessionId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}

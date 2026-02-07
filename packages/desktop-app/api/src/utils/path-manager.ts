@@ -13,6 +13,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 interface PathManagerCache {
   nodeExecutablePath: string | null;
   appInstallationPath: string | null;
+  runtimeRootPath: string | null;
   claudeCliPath: string | null;
   codexCliPath: string | null;
   geminiCliPath: string | null;
@@ -25,6 +26,7 @@ function getPathCache(): PathManagerCache {
     (globalThis as any)[PATH_CACHE_KEY] = {
       nodeExecutablePath: null,
       appInstallationPath: null,
+      runtimeRootPath: null,
       claudeCliPath: null,
       codexCliPath: null,
       geminiCliPath: null,
@@ -44,7 +46,7 @@ function isUsableNodeBinary(candidatePath: string): boolean {
 
     const { status, signal } = spawnSync(candidatePath, ['--version'], {
       encoding: 'utf8',
-      timeout: 3000,
+      timeout: 10000,
       stdio: 'ignore',
     });
 
@@ -751,6 +753,7 @@ export class PathManager {
       const resolvedOverride = path.resolve(runtimeRootOverride);
       const resolvedRuntimeRoot = resolveRuntimeRootCandidate(resolvedOverride);
       if (resolvedRuntimeRoot) {
+        this.invalidateRuntimeExecutableCacheIfRootChanged(resolvedRuntimeRoot);
         return resolvedRuntimeRoot;
       }
 
@@ -764,25 +767,9 @@ export class PathManager {
         path.resolve(process.resourcesPath!)
       );
       if (resourcesRuntimeRoot) {
+        this.invalidateRuntimeExecutableCacheIfRootChanged(resourcesRuntimeRoot);
         process.env.AGLIT_RUNTIME_ROOT = resourcesRuntimeRoot;
         return resourcesRuntimeRoot;
-      }
-    }
-
-    const appPath = path.resolve(this.getAppInstallationPath());
-    const resolvedFromAppPath = resolveRuntimeRootCandidate(appPath);
-    if (resolvedFromAppPath) {
-      process.env.AGLIT_RUNTIME_ROOT = resolvedFromAppPath;
-      return resolvedFromAppPath;
-    }
-
-    const workspaceRoot = this.findWorkspaceRoot();
-    if (workspaceRoot) {
-      const desktopAppRoot = path.join(workspaceRoot, 'packages', 'desktop-app');
-      const resolvedWorkspaceRoot = resolveRuntimeRootCandidate(desktopAppRoot);
-      if (resolvedWorkspaceRoot) {
-        process.env.AGLIT_RUNTIME_ROOT = resolvedWorkspaceRoot;
-        return resolvedWorkspaceRoot;
       }
     }
 
@@ -891,28 +878,21 @@ export class PathManager {
   // ───────────────────────────────────────────────────────────────
 
   static getNodeExecutablePath(): string {
+    const cache = getPathCache();
+    const cachedPath = this.getValidCachedRuntimePath(cache.nodeExecutablePath);
+    if (cachedPath && isUsableNodeBinary(cachedPath)) {
+      return cachedPath;
+    }
+
     const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-    const candidates: string[] = [];
-    try {
-      candidates.push(this.getRuntimePath('dist-electron', 'runtime', executableName));
-    } catch {
-      // Runtime root may be unavailable before full app initialization.
+    const candidate = this.getRuntimePath('dist-electron', 'runtime', executableName);
+    if (isUsableNodeBinary(candidate)) {
+      cache.nodeExecutablePath = path.resolve(candidate);
+      verboseLog(`[PathManager] Using Node runtime from ${candidate}`);
+      return candidate;
     }
 
-    // User-installed Node runtime at user data path/runtime/node
-    // This handles macOS app translocation and cases where the bundled runtime
-    // isn't accessible from the current app location
-    const userRuntimePath = path.join(this.getUserDataPath(), 'runtime', executableName);
-    candidates.push(userRuntimePath);
-
-    for (const candidate of candidates) {
-      if (isUsableNodeBinary(candidate)) {
-        verboseLog(`[PathManager] Using Node runtime from ${candidate}`);
-        return candidate;
-      }
-    }
-
-    throw new Error(`Bundled Node runtime not found. Paths checked:\n${candidates.join('\n')}`);
+    throw new Error(`Bundled Node runtime not found. Path checked:\n${candidate}`);
   }
 
   static getFfmpegBinaryCandidates(): string[] {
@@ -928,7 +908,6 @@ export class PathManager {
         path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'bin', binaryName))
       );
     }
-    candidates.add(path.resolve(path.join(this.getUserDataPath(), 'bin', binaryName)));
     return Array.from(candidates);
   }
 
@@ -948,7 +927,6 @@ export class PathManager {
           path.resolve(path.join(runtimeRoot, 'dist-electron', 'desktop-app', 'bin', name))
         );
       }
-      candidates.add(path.resolve(path.join(this.getUserDataPath(), 'bin', name)));
     }
     return Array.from(candidates);
   }
@@ -969,8 +947,9 @@ export class PathManager {
 
   static getClaudeCliPath(): string {
     const cache = getPathCache();
-    if (cache.claudeCliPath) {
-      return cache.claudeCliPath;
+    const cachedPath = this.getValidCachedRuntimePath(cache.claudeCliPath);
+    if (cachedPath) {
+      return cachedPath;
     }
     const result = this.resolveProviderCliPath({
       providerId: 'claude',
@@ -985,8 +964,9 @@ export class PathManager {
 
   static getCodexCliPath(): string {
     const cache = getPathCache();
-    if (cache.codexCliPath) {
-      return cache.codexCliPath;
+    const cachedPath = this.getValidCachedRuntimePath(cache.codexCliPath);
+    if (cachedPath) {
+      return cachedPath;
     }
     const result = this.resolveProviderCliPath({
       providerId: 'codex',
@@ -1001,8 +981,9 @@ export class PathManager {
 
   static getGeminiCliPath(): string {
     const cache = getPathCache();
-    if (cache.geminiCliPath) {
-      return cache.geminiCliPath;
+    const cachedPath = this.getValidCachedRuntimePath(cache.geminiCliPath);
+    if (cachedPath) {
+      return cachedPath;
     }
     const result = this.resolveProviderCliPath({
       providerId: 'gemini',
@@ -1026,8 +1007,9 @@ export class PathManager {
 
   static getQwenCliPath(): string {
     const cache = getPathCache();
-    if (cache.qwenCliPath) {
-      return cache.qwenCliPath;
+    const cachedPath = this.getValidCachedRuntimePath(cache.qwenCliPath);
+    if (cachedPath) {
+      return cachedPath;
     }
     const result = this.resolveProviderCliPath({
       providerId: 'qwen',
@@ -1041,8 +1023,7 @@ export class PathManager {
   }
 
   private static resolveProviderCliPath(config: ProviderCliConfig): string {
-    // Always prefer bundled CLIs first so packaged app behavior is deterministic
-    // and does not depend on user-installed/Homebrew binaries.
+    // Always resolve provider CLIs from the canonical runtime root.
     const packageRelatives = config.packageRelatives ?? config.legacyRelatives;
     let bundledCandidates: string[] = [];
     try {
@@ -1077,6 +1058,50 @@ export class PathManager {
       `${config.providerName} CLI executable not found.\n` +
         `Paths checked:\n${bundledCandidates.join('\n')}\n${installationHint}`
     );
+  }
+
+  private static invalidateRuntimeExecutableCacheIfRootChanged(runtimeRoot: string): void {
+    const cache = getPathCache();
+    const normalizedRoot = path.resolve(runtimeRoot);
+    if (cache.runtimeRootPath === normalizedRoot) {
+      return;
+    }
+
+    cache.runtimeRootPath = normalizedRoot;
+    cache.nodeExecutablePath = null;
+    cache.claudeCliPath = null;
+    cache.codexCliPath = null;
+    cache.geminiCliPath = null;
+    cache.qwenCliPath = null;
+  }
+
+  private static getValidCachedRuntimePath(cachedPath: string | null): string | null {
+    if (!cachedPath) {
+      return null;
+    }
+
+    if (!fs.existsSync(cachedPath)) {
+      return null;
+    }
+
+    const runtimeRoot = this.getCanonicalRuntimeRootOrThrow();
+    const normalizedRoot = path.resolve(runtimeRoot);
+    const normalizedPath = path.resolve(cachedPath);
+    if (
+      normalizedPath !== normalizedRoot &&
+      !normalizedPath.startsWith(`${normalizedRoot}${path.sep}`)
+    ) {
+      return null;
+    }
+
+    if (
+      normalizedPath.includes(`${path.sep}app.asar${path.sep}`) &&
+      !normalizedPath.includes(`${path.sep}app.asar.unpacked${path.sep}`)
+    ) {
+      return null;
+    }
+
+    return normalizedPath;
   }
 
   // ───────────────────────────────────────────────────────────────

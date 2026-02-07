@@ -5241,6 +5241,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       <div className="relative w-full max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">
         <LiveStreamWindow
           event={activeStream}
+          attachmentSessionId={attachmentSessionId}
           variant="full"
           onClose={handleCloseLiveStream}
           showControls={true}

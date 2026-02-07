@@ -15,6 +15,7 @@ import {
   buildAttachmentFromCameraCapture,
   buildAttachmentFromFile,
   buildAttachmentFromScreenshot,
+  formatFileSize,
 } from './chatInputAttachmentUtils';
 
 /** Attachment related props - callbacks only; summary is read from the store */
@@ -37,6 +38,7 @@ interface ChatAttachmentControlsProps {
   allowAppCapture?: boolean;
   allowCameraCapture?: boolean;
   allowSketchCapture?: boolean;
+  showAttachmentSummary?: boolean;
   renderTrailing?: ReactNode;
 }
 
@@ -49,6 +51,7 @@ export function ChatAttachmentControls({
   allowAppCapture = true,
   allowCameraCapture = true,
   allowSketchCapture = true,
+  showAttachmentSummary = true,
   renderTrailing,
 }: ChatAttachmentControlsProps) {
   const { t } = useTypedTranslation();
@@ -59,15 +62,32 @@ export function ChatAttachmentControls({
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const getAttachmentSummary = useAttachmentStore(state => state.getAttachmentSummary);
+  const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
 
-  const attachedInput = useMemo(
-    () => getAttachmentSummary(sessionId),
-    [getAttachmentSummary, sessionId]
-  );
-  const hasAttachment = Boolean(attachedInput);
+  const attachedInput = useMemo(() => {
+    if (!pendingAttachment) {
+      return null;
+    }
+
+    const rawName =
+      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+        ? pendingAttachment.name.trim()
+        : null;
+    const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
+    const size = pendingAttachment.size;
+    const sizeLabel =
+      typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+
+    return {
+      name,
+      sizeLabel,
+      icon: pendingAttachment.appIcon ?? null,
+      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
+    };
+  }, [pendingAttachment]);
+  const hasAttachment = Boolean(pendingAttachment);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -300,7 +320,7 @@ export function ChatAttachmentControls({
         accept="*/*"
       />
 
-      {hasAttachment && attachedInput ? (
+      {showAttachmentSummary && hasAttachment && attachedInput ? (
         <div
           className={`flex items-center gap-2 rounded-lg border border-sky-400/40 bg-sky-500/10 text-xs text-sky-100 ${isInlineLayout ? 'px-2 py-1' : 'px-3 py-2'}`}
         >

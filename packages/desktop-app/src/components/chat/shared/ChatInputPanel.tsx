@@ -15,14 +15,16 @@ import { useTypedTranslation } from '@/i18n';
 import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
-import { ListChecks, Loader2, Plus, Send } from 'lucide-react';
+import { ListChecks, Loader2, Paperclip, Plus, Send, X } from 'lucide-react';
 
+import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { PastedContentInput } from '../PastedContentInput';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
+import { formatFileSize } from './chatInputAttachmentUtils';
 
 export type { AttachmentProps } from './ChatAttachmentControls';
 
@@ -185,6 +187,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
   // Session streaming state from sessionStreamingStore
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
+  const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
+  const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
 
   const isStreaming = useMemo(() => {
     // Use override if provided (for local loading states like hydration)
@@ -286,6 +290,37 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     : 'h-8 px-3 py-1.5 overflow-hidden';
 
   const isInlineLayout = layout === 'inline';
+  const hasAttachment = Boolean(pendingAttachment);
+
+  const attachedInput = useMemo(() => {
+    if (!pendingAttachment) {
+      return null;
+    }
+
+    const rawName =
+      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+        ? pendingAttachment.name.trim()
+        : null;
+    const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
+    const size = pendingAttachment.size;
+    const sizeLabel =
+      typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+
+    return {
+      name,
+      sizeLabel,
+      icon: pendingAttachment.appIcon ?? null,
+      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
+    };
+  }, [pendingAttachment]);
+
+  const handleAttachmentRemove = useCallback(() => {
+    if (attachment?.onAttachmentRemove) {
+      attachment.onAttachmentRemove();
+      return;
+    }
+    clearPendingAttachment(sessionId);
+  }, [attachment, clearPendingAttachment, sessionId]);
 
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !suggestions?.onSuggestionClick) return null;
@@ -349,6 +384,40 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           </button>
         )}
         {renderSuggestionChips()}
+        {hasAttachment && attachedInput ? (
+          <div className="-mx-1 flex overflow-x-auto pb-1">
+            <div className="flex flex-nowrap items-center gap-2 px-1">
+              <div
+                className="inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] leading-none font-medium text-sky-100"
+                title={
+                  attachedInput.subtitle
+                    ? `${attachedInput.name} - ${attachedInput.subtitle}`
+                    : attachedInput.name
+                }
+              >
+                {attachedInput.icon ? (
+                  <img
+                    src={attachedInput.icon}
+                    alt=""
+                    className="h-3 w-3 flex-shrink-0 rounded object-contain"
+                  />
+                ) : (
+                  <Paperclip size={10} className="flex-shrink-0 text-sky-200" />
+                )}
+                <span className="max-w-[10rem] truncate">{attachedInput.name}</span>
+                <button
+                  onClick={handleAttachmentRemove}
+                  type="button"
+                  className="rounded-full p-0.5 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
+                  aria-label={t('chat.removeAttachment')}
+                  title={t('chat.removeAttachment')}
+                >
+                  <X size={9} />
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
@@ -377,6 +446,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             allowAppCapture={allowAppCapture}
             allowCameraCapture={allowCameraCapture}
             allowSketchCapture={allowSketchCapture}
+            showAttachmentSummary={false}
             renderTrailing={
               <VoiceWaveButton
                 onClick={handleMicrophoneClick}

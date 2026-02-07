@@ -1,7 +1,7 @@
-import { memo, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
-import { Excalidraw } from '@excalidraw/excalidraw';
+import { Excalidraw, getNonDeletedElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { Pencil } from 'lucide-react';
 
@@ -29,6 +29,13 @@ type ExcalidrawApiLike = {
   getSceneElements?: () => readonly unknown[];
   getAppState?: () => Record<string, unknown>;
   getFiles?: () => Record<string, unknown>;
+  updateScene?: (sceneData: {
+    elements?: readonly unknown[];
+    appState?: Record<string, unknown> | null;
+    collaborators?: Map<string, unknown>;
+  }) => void;
+  scrollToContent?: (target?: unknown, options?: Record<string, unknown>) => void;
+  refresh?: () => void;
 };
 
 const getSceneFromStream = (
@@ -51,6 +58,7 @@ export interface SketchLiveStreamWindowProps extends LiveStreamWindowBaseProps {
 
 export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
   event,
+  attachmentSessionId,
   variant = 'full',
   onClose,
   showControls = true,
@@ -74,11 +82,16 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
     ? containerHeight
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
-  const handleExcalidrawReady = useCallback((api: unknown) => {
-    const typedApi = api as ExcalidrawApiLike;
-    excalidrawApiRef.current = typedApi;
-    typedApi.setActiveTool?.({ type: 'freedraw' });
-  }, []);
+  const handleExcalidrawReady = useCallback(
+    (api: unknown) => {
+      const typedApi = api as ExcalidrawApiLike;
+      excalidrawApiRef.current = typedApi;
+      if (!isPreview) {
+        typedApi.setActiveTool?.({ type: 'freedraw' });
+      }
+    },
+    [isPreview]
+  );
 
   const handleChange = useCallback(
     (elements: readonly unknown[], appState: unknown, files: unknown) => {
@@ -95,7 +108,17 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
   );
 
   const handleAttachSketch = useCallback(() => {
-    if (!event.sessionId) {
+    const normalizedAttachmentSessionId =
+      typeof attachmentSessionId === 'string' && attachmentSessionId.trim().length > 0
+        ? attachmentSessionId.trim()
+        : null;
+    const normalizedEventSessionId =
+      typeof event.sessionId === 'string' && event.sessionId.trim().length > 0
+        ? event.sessionId.trim()
+        : null;
+    const targetSessionId = normalizedAttachmentSessionId ?? normalizedEventSessionId;
+
+    if (!targetSessionId) {
       showError('Could not attach sketch because the chat session is missing.');
       return;
     }
@@ -135,8 +158,9 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         return;
       }
 
-      setPendingAttachment(event.sessionId, result.attachment);
+      setPendingAttachment(targetSessionId, result.attachment);
       showInfo('Sketch attached to your next message.');
+      onClose?.();
     } catch (error) {
       console.error('Failed to attach sketch:', error);
       showError('Failed to attach sketch. Please try again.');
@@ -144,6 +168,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
       setIsAttaching(false);
     }
   }, [
+    attachmentSessionId,
     event.sessionId,
     event.streamId,
     event.windowName,
@@ -162,6 +187,43 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
   ]
     .filter(Boolean)
     .join(' ');
+
+  const previewNonDeletedElements = useMemo(
+    () => getNonDeletedElements((scene.elements ?? []) as any),
+    [scene.elements]
+  );
+  const hasPreviewElements = previewNonDeletedElements.length > 0;
+
+  useEffect(() => {
+    if (!isPreview) {
+      return;
+    }
+
+    const api = excalidrawApiRef.current;
+    if (!api) {
+      return;
+    }
+
+    api.updateScene?.({
+      elements: scene.elements as any,
+      appState: {
+        ...DEFAULT_EXCALIDRAW_APP_STATE,
+        ...(scene.appState as Record<string, unknown>),
+        viewModeEnabled: true,
+      },
+      collaborators: new Map(),
+    });
+
+    if (hasPreviewElements) {
+      api.scrollToContent?.(previewNonDeletedElements as any, {
+        fitToViewport: true,
+        viewportZoomFactor: 0.9,
+        animate: false,
+      });
+    }
+
+    api.refresh?.();
+  }, [hasPreviewElements, isPreview, previewNonDeletedElements, scene.appState, scene.elements]);
 
   if (isPreview) {
     return (
@@ -183,10 +245,39 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
           className="flex items-center justify-center bg-slate-900/80 text-slate-300"
           style={{ height: previewBodyHeight }}
         >
-          <div className="flex items-center gap-2 text-sm">
-            <Pencil size={15} className="text-sky-300" />
-            Sketch pad ready
-          </div>
+          {hasPreviewElements ? (
+            <div className="h-full w-full bg-white pointer-events-none">
+              <Excalidraw
+                excalidrawAPI={handleExcalidrawReady}
+                viewModeEnabled
+                initialData={{
+                  elements: scene.elements as any,
+                  appState: {
+                    ...DEFAULT_EXCALIDRAW_APP_STATE,
+                    ...(scene.appState as any),
+                    viewModeEnabled: true,
+                  },
+                  files: scene.files as any,
+                }}
+                UIOptions={{
+                  canvasActions: {
+                    changeViewBackgroundColor: false,
+                    clearCanvas: false,
+                    export: false,
+                    loadScene: false,
+                    saveToActiveFile: false,
+                    toggleTheme: false,
+                    saveAsImage: false,
+                  },
+                }}
+              />
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-sm">
+              <Pencil size={15} className="text-sky-300" />
+              Sketch
+            </div>
+          )}
         </div>
         {!borderless ? (
           <LiveStreamWindowFooter

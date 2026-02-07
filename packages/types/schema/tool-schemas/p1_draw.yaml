@@ -2,7 +2,9 @@ p1_draw:
   displayName: Draw
   description: >
     Wrapper for Excalidraw MCP tools. Use it to create, update, and query
-    drawing elements in an Excalidraw canvas.
+    drawing elements in an Excalidraw canvas. For analysis workflows, you can
+    export Excalidraw content as images (PNG/SVG) for vision analysis, or inspect
+    the raw `.excalidraw` JSON/resources directly.
   inputSchema:
     type: object
     additionalProperties: false

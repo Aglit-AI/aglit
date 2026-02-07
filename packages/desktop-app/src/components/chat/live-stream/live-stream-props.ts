@@ -70,6 +70,8 @@ export type StartFrameSpec = number;
 export interface LiveStreamWindowBaseProps {
   /** The live stream event containing frames, annotations, and metadata */
   event: LiveStream;
+  /** Session ID key to use for pending attachments in chat input */
+  attachmentSessionId?: string;
   /** Shrink preview width to match the rendered content when true */
   fitPreviewToContent?: boolean;
   /** Browser profile ID associated with this stream (if available) */
