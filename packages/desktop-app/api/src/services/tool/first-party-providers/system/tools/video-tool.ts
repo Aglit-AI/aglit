@@ -36,11 +36,14 @@ const DEFAULT_SAMPLER = 'uni_pc';
 const DEFAULT_SCHEDULER = 'simple';
 const DEFAULT_MODEL = 'wan22_5b';
 
-const WAN22_5B_REQUIRED_FILES = [
-  'models/unet/wan2.2_ti2v_5B_fp16.safetensors',
-  'models/vae/wan2.2_vae.safetensors',
-  'models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors',
-];
+const WAN22_5B_REQUIRED_PATHS = {
+  mainModel: [
+    'models/unet/wan2.2_ti2v_5B_fp16.safetensors',
+    'models/diffusion_models/wan2.2_ti2v_5B_fp16.safetensors',
+  ],
+  vae: ['models/vae/wan2.2_vae.safetensors'],
+  textEncoder: ['models/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors'],
+};
 
 const asString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -99,10 +102,20 @@ const normalizeAction = (value: unknown): VideoAction => {
 };
 
 const modelCheck = (comfyRoot: string): { ok: boolean; missing: string[] } => {
-  const missing = WAN22_5B_REQUIRED_FILES.filter(relativePath => {
-    const target = path.join(comfyRoot, relativePath);
-    return !fs.existsSync(target);
-  });
+  const hasAny = (candidates: string[]): boolean =>
+    candidates.some(relativePath => fs.existsSync(path.join(comfyRoot, relativePath)));
+
+  const missing: string[] = [];
+  if (!hasAny(WAN22_5B_REQUIRED_PATHS.mainModel)) {
+    missing.push(WAN22_5B_REQUIRED_PATHS.mainModel[0]);
+  }
+  if (!hasAny(WAN22_5B_REQUIRED_PATHS.vae)) {
+    missing.push(WAN22_5B_REQUIRED_PATHS.vae[0]);
+  }
+  if (!hasAny(WAN22_5B_REQUIRED_PATHS.textEncoder)) {
+    missing.push(WAN22_5B_REQUIRED_PATHS.textEncoder[0]);
+  }
+
   return {
     ok: missing.length === 0,
     missing,

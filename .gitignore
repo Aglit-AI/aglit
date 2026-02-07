@@ -67,6 +67,7 @@ certs/
 
 # Temporary and debug files
 latest
+/tmp/
 tmp-*
 temp-*
 .tmp-*

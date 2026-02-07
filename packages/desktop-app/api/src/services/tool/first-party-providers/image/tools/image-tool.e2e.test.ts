@@ -1,0 +1,294 @@
+/**
+ * E2E test for p1_image + ComfyUI runtime flow.
+ *
+ * Prerequisites:
+ *   - Dev server running locally (pnpm run dev)
+ *   - ComfyUI installed locally if running generate/inpaint/upscale checks
+ *
+ * Run on macOS:
+ *   - Status only (default):
+ *     pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/image/tools/image-tool.e2e.test.ts --runInBand
+ *
+ *   - Include install/start runtime checks:
+ *     P1_IMAGE_E2E_RUN_INSTALL_START=1 pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/image/tools/image-tool.e2e.test.ts --runInBand
+ *
+ *   - Include generation checks:
+ *     P1_IMAGE_E2E_RUN_GENERATE=1 P1_IMAGE_E2E_RUN_INPAINT=1 P1_IMAGE_E2E_RUN_UPSCALE=1 pnpm exec jest --config packages/desktop-app/api/jest.integration.config.js packages/desktop-app/api/src/services/tool/first-party-providers/image/tools/image-tool.e2e.test.ts --runInBand
+ */
+
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { TestHarness, ToolExecutionResult } from '@aglit-ai/testing';
+
+const TEST_TIMEOUT_MS = 60 * 60 * 1000;
+const TEST_AGENT_ID = 'test-p1-image-e2e';
+
+const RUN_INSTALL_START = process.env.P1_IMAGE_E2E_RUN_INSTALL_START === '1';
+const RUN_GENERATE = process.env.P1_IMAGE_E2E_RUN_GENERATE === '1';
+const RUN_INPAINT = process.env.P1_IMAGE_E2E_RUN_INPAINT === '1';
+const RUN_UPSCALE = process.env.P1_IMAGE_E2E_RUN_UPSCALE === '1';
+
+const DEFAULT_COMFY_ROOT = path.join(os.homedir(), 'ComfyUI');
+const DEFAULT_COMFY_PYTHON =
+  process.platform === 'win32'
+    ? path.join(DEFAULT_COMFY_ROOT, '.venv', 'Scripts', 'python.exe')
+    : path.join(DEFAULT_COMFY_ROOT, '.venv', 'bin', 'python');
+
+const DEFAULT_SOURCE_IMAGE = path.join(
+  process.cwd(),
+  'packages',
+  'desktop-app',
+  'public',
+  'models',
+  'aglit-extract',
+  'image_07.png'
+);
+
+function extractToolData(harness: TestHarness, result: ToolExecutionResult): any {
+  return (
+    result.rawResult?._meta?.result ?? harness.parseStructuredResponse(result.response) ?? null
+  );
+}
+
+describe('p1_image E2E', () => {
+  let harness: TestHarness;
+  let serverAvailable = false;
+  let agentId: string | null = null;
+
+  const comfyRoot = process.env.P1_IMAGE_E2E_COMFY_ROOT || DEFAULT_COMFY_ROOT;
+  const pythonPath = process.env.P1_IMAGE_E2E_PYTHON_PATH || DEFAULT_COMFY_PYTHON;
+  const sourceImagePath = process.env.P1_IMAGE_E2E_SOURCE_IMAGE || DEFAULT_SOURCE_IMAGE;
+  const maskPath = process.env.P1_IMAGE_E2E_MASK_IMAGE || sourceImagePath;
+  const port = Number(process.env.P1_IMAGE_E2E_PORT || 8188);
+
+  const baseArgs = () => ({
+    comfyRoot,
+    ...(fs.existsSync(pythonPath) ? { pythonPath } : {}),
+    port,
+  });
+
+  beforeAll(async () => {
+    jest.setTimeout(TEST_TIMEOUT_MS);
+    harness = new TestHarness();
+
+    serverAvailable = await harness.ensureServerAvailable();
+    if (!serverAvailable) {
+      console.log('Server not available - p1_image e2e will be skipped (run pnpm run dev)');
+      return;
+    }
+
+    const agent = await harness.createTestAgent({
+      id: TEST_AGENT_ID,
+      name: 'P1 Image E2E Test Agent',
+      shortDescription: 'Validates p1_image status/generate/inpaint/upscale flow',
+      provider: 'claude',
+      toolIds: ['p1_image'],
+      systemPrompt: 'You are a test agent.',
+    });
+    agentId = agent.id;
+  }, 120_000);
+
+  afterAll(async () => {
+    if (harness) {
+      await harness.cleanup();
+    }
+  });
+
+  it(
+    'returns runtime status',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const result = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'status',
+          ...baseArgs(),
+        },
+        agentId,
+        { sessionId: `p1-image-status-${Date.now().toString(36)}`, timeout: 120_000 }
+      );
+
+      expect(result.success).toBe(true);
+      const data = extractToolData(harness, result);
+      expect(data?.action).toBe('status');
+      expect(typeof data?.installed).toBe('boolean');
+      expect(typeof data?.running).toBe('boolean');
+      expect(typeof data?.healthy).toBe('boolean');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  (RUN_INSTALL_START ? it : it.skip)(
+    'installs dependencies (if needed) and starts ComfyUI runtime',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = `p1-image-install-start-${Date.now().toString(36)}`;
+
+      const installResult = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'install',
+          ...baseArgs(),
+        },
+        agentId,
+        { sessionId, timeout: 600_000 }
+      );
+      expect(installResult.success).toBe(true);
+
+      const startResult = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'start',
+          ...baseArgs(),
+          startupTimeoutMs: 180_000,
+        },
+        agentId,
+        { sessionId, timeout: 300_000 }
+      );
+      expect(startResult.success).toBe(true);
+
+      const statusResult = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'status',
+          ...baseArgs(),
+        },
+        agentId,
+        { sessionId, timeout: 120_000 }
+      );
+      expect(statusResult.success).toBe(true);
+      const statusData = extractToolData(harness, statusResult);
+      expect(statusData?.running).toBe(true);
+      expect(statusData?.healthy).toBe(true);
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  (RUN_GENERATE ? it : it.skip)(
+    'generates an orange-cat variant from reference image',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+      if (!fs.existsSync(sourceImagePath)) {
+        throw new Error(`Source image not found: ${sourceImagePath}`);
+      }
+
+      const outputPath = path.join(
+        os.tmpdir(),
+        `p1_image_e2e_generate_${Date.now().toString(36)}.png`
+      );
+      const result = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'generate',
+          ...baseArgs(),
+          prompt:
+            'same cat on the same white steps, preserve pose and composition, fur color changed to orange tabby, photorealistic',
+          imagePath: sourceImagePath,
+          outputPath,
+          width: 1024,
+          height: 640,
+          steps: 6,
+          guidance: 2.5,
+          timeoutMs: 600_000,
+        },
+        agentId,
+        { sessionId: `p1-image-generate-${Date.now().toString(36)}`, timeout: 620_000 }
+      );
+
+      expect(result.success).toBe(true);
+      const data = extractToolData(harness, result);
+      const generatedPath = data?.outputPath || outputPath;
+      expect(typeof generatedPath).toBe('string');
+      expect(fs.existsSync(generatedPath)).toBe(true);
+      expect(fs.statSync(generatedPath).size).toBeGreaterThan(1024);
+      expect(typeof data?.elapsedSec).toBe('number');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  (RUN_INPAINT ? it : it.skip)(
+    'runs FLUX Fill inpaint with provided mask',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+      if (!fs.existsSync(sourceImagePath)) {
+        throw new Error(`Source image not found: ${sourceImagePath}`);
+      }
+      if (!fs.existsSync(maskPath)) {
+        throw new Error(`Mask image not found: ${maskPath}`);
+      }
+
+      const outputPath = path.join(
+        os.tmpdir(),
+        `p1_image_e2e_inpaint_${Date.now().toString(36)}.png`
+      );
+      const result = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'inpaint',
+          ...baseArgs(),
+          prompt:
+            'preserve scene and pose, make the cat orange tabby while keeping realistic fur detail',
+          imagePath: sourceImagePath,
+          maskPath,
+          outputPath,
+          steps: 10,
+          guidance: 14,
+          timeoutMs: 600_000,
+        },
+        agentId,
+        { sessionId: `p1-image-inpaint-${Date.now().toString(36)}`, timeout: 620_000 }
+      );
+
+      expect(result.success).toBe(true);
+      const data = extractToolData(harness, result);
+      const generatedPath = data?.outputPath || outputPath;
+      expect(typeof generatedPath).toBe('string');
+      expect(fs.existsSync(generatedPath)).toBe(true);
+      expect(fs.statSync(generatedPath).size).toBeGreaterThan(1024);
+      expect(typeof data?.elapsedSec).toBe('number');
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  (RUN_UPSCALE ? it : it.skip)(
+    'upscales source image via Comfy image scale flow',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+      if (!fs.existsSync(sourceImagePath)) {
+        throw new Error(`Source image not found: ${sourceImagePath}`);
+      }
+
+      const outputPath = path.join(
+        os.tmpdir(),
+        `p1_image_e2e_upscale_${Date.now().toString(36)}.png`
+      );
+      const result = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'upscale',
+          ...baseArgs(),
+          imagePath: sourceImagePath,
+          outputPath,
+          width: 1536,
+          height: 1024,
+          timeoutMs: 300_000,
+        },
+        agentId,
+        { sessionId: `p1-image-upscale-${Date.now().toString(36)}`, timeout: 320_000 }
+      );
+
+      expect(result.success).toBe(true);
+      const data = extractToolData(harness, result);
+      const generatedPath = data?.outputPath || outputPath;
+      expect(typeof generatedPath).toBe('string');
+      expect(fs.existsSync(generatedPath)).toBe(true);
+      expect(fs.statSync(generatedPath).size).toBeGreaterThan(1024);
+      expect(typeof data?.elapsedSec).toBe('number');
+    },
+    TEST_TIMEOUT_MS
+  );
+});
