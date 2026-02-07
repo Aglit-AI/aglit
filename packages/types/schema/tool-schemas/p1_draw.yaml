@@ -1,0 +1,60 @@
+p1_draw:
+  displayName: Draw
+  description: >
+    Wrapper for Excalidraw MCP tools. Use it to create, update, and query
+    drawing elements in an Excalidraw canvas.
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [action]
+    properties:
+      action:
+        type: string
+        description: Draw action to execute.
+        enum:
+          - list_actions
+          - create_element
+          - update_element
+          - delete_element
+          - query_elements
+          - get_resource
+          - group_elements
+          - ungroup_elements
+          - align_elements
+          - distribute_elements
+          - lock_elements
+          - unlock_elements
+          - create_from_mermaid
+          - batch_create_elements
+      args:
+        type: object
+        additionalProperties: true
+        description: Arguments forwarded to the underlying Excalidraw MCP tool.
+      providerId:
+        type: string
+        description: >
+          Optional MCP provider ID. If omitted, the first provider matching
+          "excalidraw" is used.
+      autoConnect:
+        type: boolean
+        description: >
+          When true (default), attempts to connect or bootstrap an Excalidraw MCP
+          provider automatically.
+      canvasServerUrl:
+        type: string
+        description: >
+          Optional canvas server URL for Excalidraw MCP bootstrap
+          (for example, http://127.0.0.1:3000).
+  outputSchema:
+    type: object
+    additionalProperties: true
+    properties:
+      success:
+        type: boolean
+      providerId:
+        type: string
+      action:
+        type: string
+      result:
+        type: object
+        additionalProperties: true

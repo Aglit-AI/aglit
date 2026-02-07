@@ -497,6 +497,44 @@ function isUsingBundledPython(pythonPath, destDir) {
   }
 }
 
+function getRequiredModuleForVenv(venvName) {
+  if (venvName === 'whisper') {
+    return process.platform === 'darwin' ? 'mlx_whisper' : 'whisper';
+  }
+  return null;
+}
+
+function verifyVenvDependencies(venvName, venvPath) {
+  const requiredModule = getRequiredModuleForVenv(venvName);
+  if (!requiredModule) {
+    return true;
+  }
+
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBinary = process.platform === 'win32' ? 'python.exe' : 'python3';
+  const pythonPath = path.join(venvPath, binDir, pythonBinary);
+  if (!fs.existsSync(pythonPath)) {
+    return false;
+  }
+
+  const result = spawnSync(
+    pythonPath,
+    [
+      '-c',
+      `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`,
+    ],
+    { encoding: 'utf8', timeout: 15000, windowsHide: true }
+  );
+
+  if (result.status === 0) {
+    return true;
+  }
+
+  const stderr = (result.stderr || '').trim();
+  log(`❌ ${venvName} extracted but ${requiredModule} import failed${stderr ? `: ${stderr}` : ''}`);
+  return false;
+}
+
 /**
  * Extract a venv archive asynchronously to avoid blocking the event loop.
  * This allows other startup tasks to run in parallel.
@@ -535,12 +573,17 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
     } else {
       const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
       if (result.status === 0) {
-        // Already extracted and using bundled Python
-        return { extracted: false, skipped: true };
+        if (verifyVenvDependencies(venvName, venvPath)) {
+          // Already extracted and using bundled Python with required modules
+          return { extracted: false, skipped: true };
+        }
+        log(`⚠️  ${venvName} missing required runtime modules, re-extracting...`);
+        fs.rmSync(venvPath, { recursive: true, force: true });
+      } else {
+        // Invalid venv, remove and re-extract
+        log(`⚠️  ${venvName} invalid, re-extracting...`);
+        fs.rmSync(venvPath, { recursive: true, force: true });
       }
-      // Invalid venv, remove and re-extract
-      log(`⚠️  ${venvName} invalid, re-extracting...`);
-      fs.rmSync(venvPath, { recursive: true, force: true });
     }
   }
 
@@ -583,6 +626,11 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
 
       if (!fs.existsSync(pythonPath)) {
         log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
+        resolve({ extracted: false, skipped: false, failed: true });
+        return;
+      }
+
+      if (!verifyVenvDependencies(venvName, venvPath)) {
         resolve({ extracted: false, skipped: false, failed: true });
         return;
       }

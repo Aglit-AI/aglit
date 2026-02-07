@@ -1855,6 +1855,7 @@ export default function App() {
 
         <UnifiedSetupWizard
           initialSetupChecked={initialSetupChecked}
+          dependencyInstallChecked={dependencyInstallChecked}
           skipSetupFlag={skipSetupFlag}
           isWindows={isWindows}
         />

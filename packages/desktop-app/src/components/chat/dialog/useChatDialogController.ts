@@ -7338,6 +7338,7 @@ export function useChatDialogController({
                     ...(attachment.appName ? { appName: attachment.appName } : {}),
                     ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
                     ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+                    ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
                   })),
                 }
               : {}),

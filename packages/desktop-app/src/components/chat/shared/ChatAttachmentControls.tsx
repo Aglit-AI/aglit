@@ -3,12 +3,19 @@ import { useTypedTranslation } from '@/i18n';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Monitor, Paperclip, Upload, X } from 'lucide-react';
+import { Camera, Monitor, Paperclip, PencilLine, Upload, X } from 'lucide-react';
 
 import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
-import { buildAttachmentFromFile, buildAttachmentFromScreenshot } from './chatInputAttachmentUtils';
+import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
+import { SKETCH_APP_ID, SKETCH_APP_NAME, SKETCH_WINDOW_NAME } from '../sketch/sketchConstants';
+import {
+  buildAttachmentFromCameraCapture,
+  buildAttachmentFromFile,
+  buildAttachmentFromScreenshot,
+} from './chatInputAttachmentUtils';
 
 /** Attachment related props - callbacks only; summary is read from the store */
 export interface AttachmentProps {
@@ -16,6 +23,8 @@ export interface AttachmentProps {
   onFileSelect: (event: ChangeEvent<HTMLInputElement>) => void;
   onAttachmentClick: () => void;
   onSelectAppClick?: () => void;
+  onSelectCameraClick?: () => void;
+  onSelectSketchClick?: () => void;
   onAttachmentRemove?: () => void;
 }
 
@@ -26,6 +35,8 @@ interface ChatAttachmentControlsProps {
   isStreaming: boolean;
   attachmentOverride?: AttachmentProps;
   allowAppCapture?: boolean;
+  allowCameraCapture?: boolean;
+  allowSketchCapture?: boolean;
   renderTrailing?: ReactNode;
 }
 
@@ -36,12 +47,15 @@ export function ChatAttachmentControls({
   isStreaming,
   attachmentOverride,
   allowAppCapture = true,
+  allowCameraCapture = true,
+  allowSketchCapture = true,
   renderTrailing,
 }: ChatAttachmentControlsProps) {
   const { t } = useTypedTranslation();
-  const { error: showError } = useToast();
+  const { error: showError, info: showInfo } = useToast();
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
+  const [cameraCaptureOpen, setCameraCaptureOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -97,22 +111,40 @@ export function ChatAttachmentControls({
     setAppPickerOpen(false);
   };
 
+  const handleCameraCapturedInternal = (photo: CapturedCameraPhoto) => {
+    const result = buildAttachmentFromCameraCapture(photo);
+    if ('error' in result) {
+      showError(result.error ?? 'Attachment error');
+      return;
+    }
+    setPendingAttachment(sessionId, result.attachment);
+    setCameraCaptureOpen(false);
+  };
+
   const defaultAttachment: AttachmentProps = useMemo(
     () => ({
       fileInputRef,
       onFileSelect: handleFileSelectInternal,
       onAttachmentClick: () => fileInputRef.current?.click(),
       onSelectAppClick: () => setAppPickerOpen(true),
+      onSelectCameraClick: () => setCameraCaptureOpen(true),
       onAttachmentRemove: () => clearPendingAttachment(sessionId),
     }),
     [clearPendingAttachment, sessionId]
   );
 
   const resolvedAttachment = attachmentOverride ?? defaultAttachment;
+  const hasAppCaptureOption =
+    allowAppCapture && Boolean(resolvedAttachment?.onSelectAppClick ?? true);
+  const hasCameraCaptureOption =
+    allowCameraCapture && Boolean(resolvedAttachment?.onSelectCameraClick ?? true);
+  const hasSketchCaptureOption =
+    allowSketchCapture && Boolean(resolvedAttachment?.onSelectSketchClick ?? true);
+  const hasAttachmentMenuOptions =
+    hasAppCaptureOption || hasCameraCaptureOption || hasSketchCaptureOption;
 
   const handleAttachmentButtonClick = () => {
-    const hasAppCapture = allowAppCapture && Boolean(resolvedAttachment?.onSelectAppClick ?? true);
-    if (hasAppCapture) {
+    if (hasAttachmentMenuOptions) {
       setAttachmentMenuOpen(prev => !prev);
       return;
     }
@@ -141,6 +173,56 @@ export function ChatAttachmentControls({
     }
   };
 
+  const handleSelectCameraClick = () => {
+    setAttachmentMenuOpen(false);
+    if (resolvedAttachment?.onSelectCameraClick) {
+      resolvedAttachment.onSelectCameraClick();
+    } else {
+      setCameraCaptureOpen(true);
+    }
+  };
+
+  const handleSelectSketchClick = () => {
+    setAttachmentMenuOpen(false);
+    if (resolvedAttachment?.onSelectSketchClick) {
+      resolvedAttachment.onSelectSketchClick();
+      return;
+    }
+
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      showError('A chat session is required to open Sketch.');
+      return;
+    }
+
+    const streamId = `sketch-${normalizedSessionId}`;
+    const now = Date.now();
+    const existing = useLiveStreamStore.getState().getStream(normalizedSessionId, streamId);
+
+    useLiveStreamStore.getState().updateStream(normalizedSessionId, {
+      streamId,
+      appId: SKETCH_APP_ID,
+      appName: SKETCH_APP_NAME,
+      windowId: streamId,
+      windowName: SKETCH_WINDOW_NAME,
+      sessionId: normalizedSessionId,
+      agentId: existing?.agentId || 'local',
+      timestamp: now,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      status: 'running',
+      frames: existing?.frames ?? [],
+      annotations: existing?.annotations ?? [],
+    });
+
+    window.dispatchEvent(
+      new CustomEvent(`aglit-session-event-${normalizedSessionId}`, {
+        detail: { type: 'live_stream_expand', streamId },
+      })
+    );
+    showInfo('Sketch opened. Draw, then click "Attach Sketch" in the stream header.');
+  };
+
   return (
     <>
       <div className="flex items-center gap-1">
@@ -163,7 +245,7 @@ export function ChatAttachmentControls({
             ) : null}
           </button>
 
-          {attachmentMenuOpen && allowAppCapture && resolvedAttachment.onSelectAppClick && (
+          {attachmentMenuOpen && hasAttachmentMenuOptions && (
             <div className="absolute bottom-full left-0 mb-2 w-48 rounded-lg border border-slate-600/60 bg-slate-800/95 shadow-[0_0_20px_rgba(0,0,0,0.4)] backdrop-blur-sm overflow-hidden z-50">
               <button
                 type="button"
@@ -173,14 +255,36 @@ export function ChatAttachmentControls({
                 <Upload size={16} className="text-sky-300" />
                 {t('chat.uploadFile')}
               </button>
-              <button
-                type="button"
-                onClick={handleSelectAppClick}
-                className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
-              >
-                <Monitor size={16} className="text-sky-300" />
-                {t('chat.captureApp')}
-              </button>
+              {hasAppCaptureOption ? (
+                <button
+                  type="button"
+                  onClick={handleSelectAppClick}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                >
+                  <Monitor size={16} className="text-sky-300" />
+                  {t('chat.captureApp')}
+                </button>
+              ) : null}
+              {hasCameraCaptureOption ? (
+                <button
+                  type="button"
+                  onClick={handleSelectCameraClick}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                >
+                  <Camera size={16} className="text-sky-300" />
+                  {t('chat.captureCamera')}
+                </button>
+              ) : null}
+              {hasSketchCaptureOption ? (
+                <button
+                  type="button"
+                  onClick={handleSelectSketchClick}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                >
+                  <PencilLine size={16} className="text-sky-300" />
+                  {t('chat.sketchPad')}
+                </button>
+              ) : null}
             </div>
           )}
         </div>
@@ -238,6 +342,11 @@ export function ChatAttachmentControls({
         isOpen={appPickerOpen}
         onClose={() => setAppPickerOpen(false)}
         onScreenshotCaptured={handleAttachmentCapturedInternal}
+      />
+      <CameraCaptureDialog
+        isOpen={cameraCaptureOpen}
+        onClose={() => setCameraCaptureOpen(false)}
+        onPhotoCaptured={handleCameraCapturedInternal}
       />
     </>
   );

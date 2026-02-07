@@ -2,9 +2,11 @@ import { memo } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
+import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { ChatLiveStreamWindow } from './ChatLiveStreamWindow';
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
+import { SketchLiveStreamWindow } from './SketchLiveStreamWindow';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
 import type { LiveStreamWindowBaseProps, StartFrameSpec } from './live-stream-props';
@@ -88,6 +90,24 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case WELL_KNOWN_APP_IDS.FILE:
       return (
         <FileLiveStreamWindow
+          event={event}
+          fitPreviewToContent={fitPreviewToContent}
+          browserProfileId={browserProfileId}
+          variant={variant}
+          onClose={onClose}
+          showControls={showControls}
+          className={className}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+          startFrame={startFrame}
+          zIndex={zIndex}
+          compact={compact}
+          borderless={borderless}
+        />
+      );
+
+    case SKETCH_APP_ID:
+      return (
+        <SketchLiveStreamWindow
           event={event}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}

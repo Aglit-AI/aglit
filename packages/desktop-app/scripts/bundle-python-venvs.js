@@ -117,9 +117,6 @@ function verifyWhisperImports(venvPath, platform) {
   if (SKIP_VENV_IMPORT_CHECK) {
     return { ok: true };
   }
-  if (platform !== 'darwin') {
-    return { ok: true };
-  }
 
   const pythonCandidates = getVenvPythonCandidates(venvPath, platform);
   const pythonBin = pythonCandidates.find(candidate => fs.existsSync(candidate));
@@ -130,20 +127,21 @@ function verifyWhisperImports(venvPath, platform) {
     };
   }
 
+  const backendModule = platform === 'darwin' ? 'mlx_whisper' : 'whisper';
   const result = spawnSync(
     pythonBin,
     [
       '-c',
-      "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('mlx_whisper') else 1)",
+      `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${backendModule}') else 1)`,
     ],
-    { encoding: 'utf8', timeout: 10000 }
+    { encoding: 'utf8', timeout: 10000, windowsHide: true }
   );
 
   if (result.status !== 0) {
     const stderr = (result.stderr || '').trim();
     return {
       ok: false,
-      reason: stderr || 'mlx_whisper not importable in whisper venv',
+      reason: stderr || `${backendModule} not importable in whisper venv`,
     };
   }
 

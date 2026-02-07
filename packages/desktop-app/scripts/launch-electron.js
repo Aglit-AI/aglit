@@ -1,6 +1,7 @@
 const { spawn } = require('child_process');
 const path = require('path');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
+const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
 
 const args = process.argv.slice(2);
 if (args.length === 0) {
@@ -50,6 +51,22 @@ if (process.platform === 'darwin') {
       '⚠️ Failed to prepare custom Electron dev bundle; continuing with default.',
       error
     );
+  }
+}
+
+if (isDevMode && process.platform !== 'darwin') {
+  try {
+    const result = prepareDevRuntimeEmulationRoot();
+    env.AGLIT_RUNTIME_ROOT = result.runtimeRoot;
+    console.log(
+      `[dev-runtime] ${result.reused ? 'Reusing' : 'Prepared'} packaged-like runtime root: ${result.runtimeRoot}`
+    );
+  } catch (error) {
+    console.error(
+      `❌ Failed to prepare packaged-like runtime emulation root: ${error.message}` +
+        '\nRun `pnpm --filter @aglit-ai/desktop-app run build:electron` and retry.'
+    );
+    process.exit(1);
   }
 }
 

@@ -23,6 +23,7 @@ import type { UnifiedSetupStepDefinition, UnifiedSetupStepKey } from './types';
 
 type UnifiedSetupWizardProps = {
   initialSetupChecked: boolean;
+  dependencyInstallChecked: boolean;
   skipSetupFlag: boolean;
   isWindows: boolean;
 };
@@ -44,6 +45,7 @@ const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai
 
 export function UnifiedSetupWizard({
   initialSetupChecked,
+  dependencyInstallChecked,
   skipSetupFlag,
   isWindows,
 }: UnifiedSetupWizardProps) {
@@ -76,6 +78,7 @@ export function UnifiedSetupWizard({
   const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chromeExtensionStatusInFlightRef = useRef(false);
   const autoOpenCheckedRef = useRef(false);
+  const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
 
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
@@ -379,9 +382,13 @@ export function UnifiedSetupWizard({
 
   const handleOpenSetupWizardGlobal = useCallback(
     (options?: OpenSetupWizardOptions) => {
+      if (!dependencyInstallChecked) {
+        deferredOpenOptionsRef.current = options;
+        return;
+      }
       void openWizard(options);
     },
-    [openWizard]
+    [dependencyInstallChecked, openWizard]
   );
 
   useEffect(() => {
@@ -401,7 +408,22 @@ export function UnifiedSetupWizard({
   }, [skipSetupFlag]);
 
   useEffect(() => {
-    if (skipSetupFlag || !initialSetupChecked || autoOpenCheckedRef.current) {
+    if (!dependencyInstallChecked || !deferredOpenOptionsRef.current) {
+      return;
+    }
+
+    const pendingOptions = deferredOpenOptionsRef.current;
+    deferredOpenOptionsRef.current = undefined;
+    void openWizard(pendingOptions);
+  }, [dependencyInstallChecked, openWizard]);
+
+  useEffect(() => {
+    if (
+      skipSetupFlag ||
+      !initialSetupChecked ||
+      !dependencyInstallChecked ||
+      autoOpenCheckedRef.current
+    ) {
       return;
     }
 
@@ -418,7 +440,13 @@ export function UnifiedSetupWizard({
     }, 1200);
 
     return () => clearTimeout(timer);
-  }, [determineInitialStep, initialSetupChecked, refreshSetupStatuses, skipSetupFlag]);
+  }, [
+    dependencyInstallChecked,
+    determineInitialStep,
+    initialSetupChecked,
+    refreshSetupStatuses,
+    skipSetupFlag,
+  ]);
 
   useEffect(() => {
     if (steps.some(step => step.key === currentStepKey)) {

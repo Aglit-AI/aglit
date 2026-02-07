@@ -104,6 +104,7 @@
     "@google/gemini-cli": "^0.26.0",
     "@google/gemini-cli-core": "^0.26.0",
     "@headlessui/react": "^2.2.9",
+    "@excalidraw/excalidraw": "^0.18.0",
     "@jrichman/ink": "6.4.7",
     "@img/colour": "^1.0.0",
     "@mediapipe/camera_utils": "^0.3.1675466862",

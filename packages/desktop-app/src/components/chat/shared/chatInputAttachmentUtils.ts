@@ -1,4 +1,11 @@
 import type { CapturedScreenshot } from '../AppPickerDialog';
+import type { CapturedCameraPhoto } from '../CameraCaptureDialog';
+import {
+  SKETCH_APP_ICON,
+  SKETCH_APP_ID,
+  SKETCH_APP_NAME,
+  SKETCH_WINDOW_NAME,
+} from '../sketch/sketchConstants';
 
 const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
 
@@ -105,9 +112,92 @@ const buildAttachmentFromScreenshot = (screenshot: CapturedScreenshot) => {
   return { attachment } as const;
 };
 
+const buildAttachmentFromCameraCapture = (photo: CapturedCameraPhoto) => {
+  const byteCharacters = atob(photo.data);
+  const byteNumbers = new Array(byteCharacters.length);
+  for (let i = 0; i < byteCharacters.length; i++) {
+    byteNumbers[i] = byteCharacters.charCodeAt(i);
+  }
+  const byteArray = new Uint8Array(byteNumbers);
+  const blob = new Blob([byteArray], { type: photo.mimeType });
+
+  const timestamp = Date.now();
+  const filename = `camera-capture-${timestamp}.png`;
+  const file = new File([blob], filename, { type: photo.mimeType });
+
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      error: `Camera capture is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+    } as const;
+  }
+
+  const previewUrl = URL.createObjectURL(file);
+  const normalizedDeviceLabel =
+    typeof photo.deviceLabel === 'string' && photo.deviceLabel.trim().length > 0
+      ? photo.deviceLabel.trim()
+      : undefined;
+  const normalizedDeviceId =
+    typeof photo.deviceId === 'string' && photo.deviceId.trim().length > 0
+      ? photo.deviceId.trim()
+      : undefined;
+
+  const attachment = {
+    file,
+    previewUrl,
+    name: filename,
+    mimeType: photo.mimeType,
+    size: file.size,
+    appId: 'camera',
+    appName: 'Camera',
+    ...(normalizedDeviceId ? { windowId: normalizedDeviceId } : {}),
+    ...(normalizedDeviceLabel ? { windowName: normalizedDeviceLabel } : {}),
+  };
+
+  return { attachment } as const;
+};
+
+const buildAttachmentFromSketch = (
+  file: File,
+  options?: {
+    streamId?: string;
+    windowName?: string;
+  }
+) => {
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      error: `Sketch file is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+    } as const;
+  }
+
+  const previewUrl = URL.createObjectURL(file);
+  const attachment = {
+    file,
+    previewUrl,
+    name:
+      typeof file.name === 'string' && file.name.trim().length > 0 ? file.name.trim() : 'sketch',
+    mimeType: file.type || 'application/vnd.excalidraw+json',
+    size: file.size,
+    appId: SKETCH_APP_ID,
+    appName: SKETCH_APP_NAME,
+    windowId:
+      typeof options?.streamId === 'string' && options.streamId.trim().length > 0
+        ? options.streamId.trim()
+        : 'sketch',
+    windowName:
+      typeof options?.windowName === 'string' && options.windowName.trim().length > 0
+        ? options.windowName.trim()
+        : SKETCH_WINDOW_NAME,
+    appIcon: SKETCH_APP_ICON,
+  };
+
+  return { attachment } as const;
+};
+
 export {
   MAX_ATTACHMENT_BYTES,
   formatFileSize,
   buildAttachmentFromFile,
   buildAttachmentFromScreenshot,
+  buildAttachmentFromCameraCapture,
+  buildAttachmentFromSketch,
 };

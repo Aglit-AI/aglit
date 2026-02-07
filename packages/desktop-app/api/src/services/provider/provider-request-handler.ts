@@ -10,6 +10,7 @@ import type {
   CallToolResult,
   Provider,
   ProviderModelSettings,
+  SessionMessageAttachment,
   SessionSecuritySnapshot,
 } from '@aglit-ai/types';
 import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID } from '@aglit-ai/types';
@@ -93,6 +94,163 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   if (normalized === 'qwen' || normalized === 'alibaba') return 'qwen';
   if (normalized === 'mock') return 'mock';
   return undefined; // Unknown provider
+};
+
+type IncomingRequestAttachment = Partial<SessionMessageAttachment> & {
+  base64?: string;
+};
+
+type PersistedRequestAttachments = {
+  attachments: SessionMessageAttachment[];
+  imageAttachment?: { path: string; mimeType: string };
+};
+
+const MAX_REQUEST_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+const ATTACHMENT_MIME_TO_EXTENSION: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'application/pdf': 'pdf',
+  'application/json': 'json',
+  'application/vnd.excalidraw+json': 'excalidraw',
+  'text/plain': 'txt',
+};
+
+const sanitizeAttachmentFileName = (value: string): string => {
+  const fallback = 'attachment';
+  const raw = (value || '').trim();
+  if (!raw) {
+    return fallback;
+  }
+  const basename = path.basename(raw);
+  const sanitized = basename
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/_+/g, '_')
+    .trim();
+  return sanitized.length > 0 ? sanitized : fallback;
+};
+
+const normalizeAttachmentBase64 = (value: string): string => {
+  const marker = 'base64,';
+  const markerIndex = value.indexOf(marker);
+  const sliced = markerIndex >= 0 ? value.slice(markerIndex + marker.length) : value;
+  return sliced.replace(/\s+/g, '');
+};
+
+const extensionFromMimeType = (mimeType: string | undefined): string | null => {
+  if (!mimeType) {
+    return null;
+  }
+  const normalizedMime = mimeType.toLowerCase().trim();
+  if (!normalizedMime) {
+    return null;
+  }
+  if (ATTACHMENT_MIME_TO_EXTENSION[normalizedMime]) {
+    return ATTACHMENT_MIME_TO_EXTENSION[normalizedMime];
+  }
+  if (normalizedMime.includes('/')) {
+    const suffix = normalizedMime.split('/')[1];
+    if (suffix) {
+      return suffix.replace(/[^a-z0-9]+/gi, '');
+    }
+  }
+  return null;
+};
+
+const buildSessionAssetUri = (agentId: string, sessionId: string, relativePath: string): string => {
+  const encodedAgentId = encodeURIComponent(agentId);
+  const encodedSessionId = encodeURIComponent(sessionId);
+  const encodedRelativePath = relativePath
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .map(segment => encodeURIComponent(segment))
+    .join('/');
+  return `/session-assets/${encodedAgentId}/${encodedSessionId}/${encodedRelativePath}`;
+};
+
+const persistRequestAttachments = async (params: {
+  attachments: unknown;
+  agentId: string;
+  sessionId: string;
+  sessionPath: string;
+}): Promise<PersistedRequestAttachments> => {
+  const { attachments, agentId, sessionId, sessionPath } = params;
+  if (!Array.isArray(attachments) || attachments.length === 0) {
+    return { attachments: [] };
+  }
+
+  const outputDir = path.join(sessionPath, 'attachments');
+  await fs.promises.mkdir(outputDir, { recursive: true });
+
+  const persisted: SessionMessageAttachment[] = [];
+  let imageAttachment: { path: string; mimeType: string } | undefined;
+
+  for (let index = 0; index < attachments.length; index += 1) {
+    const raw = attachments[index] as IncomingRequestAttachment | null | undefined;
+    if (!raw || typeof raw !== 'object') {
+      continue;
+    }
+
+    const base64 =
+      typeof raw.base64 === 'string' && raw.base64.trim().length > 0
+        ? normalizeAttachmentBase64(raw.base64)
+        : '';
+    if (!base64) {
+      continue;
+    }
+
+    const buffer = Buffer.from(base64, 'base64');
+    if (buffer.length === 0) {
+      throw new Error(`Attachment ${index + 1} is empty.`);
+    }
+    if (buffer.length > MAX_REQUEST_ATTACHMENT_BYTES) {
+      throw new Error(
+        `Attachment ${index + 1} exceeds the ${MAX_REQUEST_ATTACHMENT_BYTES} byte limit.`
+      );
+    }
+
+    const mimeType =
+      typeof raw.mimeType === 'string' && raw.mimeType.trim().length > 0
+        ? raw.mimeType.trim()
+        : 'application/octet-stream';
+    const initialName =
+      typeof raw.name === 'string' && raw.name.trim().length > 0
+        ? raw.name.trim()
+        : `attachment-${index + 1}`;
+    const sanitizedName = sanitizeAttachmentFileName(initialName);
+    const hasExtension = /\.[a-z0-9]+$/i.test(sanitizedName);
+    const extension = extensionFromMimeType(mimeType);
+    const fileName =
+      `${Date.now()}-${index + 1}-${sanitizedName}` +
+      (!hasExtension && extension ? `.${extension}` : '');
+    const absolutePath = path.join(outputDir, fileName);
+
+    await fs.promises.writeFile(absolutePath, buffer);
+
+    const relativePath = path.relative(sessionPath, absolutePath).split(path.sep).join('/');
+    const sessionAssetUri = buildSessionAssetUri(agentId, sessionId, relativePath);
+    const persistedAttachment: SessionMessageAttachment = {
+      name: sanitizedName,
+      mimeType,
+      size: buffer.length,
+      sessionAssetUri,
+      relativePath,
+      ...(raw.appId ? { appId: raw.appId } : {}),
+      ...(raw.appName ? { appName: raw.appName } : {}),
+      ...(raw.windowId ? { windowId: raw.windowId } : {}),
+      ...(raw.windowName ? { windowName: raw.windowName } : {}),
+      ...(raw.appIcon ? { appIcon: raw.appIcon } : {}),
+    };
+    persisted.push(persistedAttachment);
+
+    if (!imageAttachment && mimeType.toLowerCase().startsWith('image/')) {
+      imageAttachment = { path: absolutePath, mimeType };
+    }
+  }
+
+  return { attachments: persisted, imageAttachment };
 };
 
 export interface ProviderRequestHandlerDependencies {
@@ -882,6 +1040,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         provider: requestBodyProvider, // Provider override from request body (e.g., for priming)
         model: requestBodyModel, // Model override from request body
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
+        attachments: requestAttachments,
       } = req.body ?? {};
       const isPrewarmInvocation = prewarm === true;
 
@@ -1921,7 +2080,42 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
 
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
-      const requestImageAttachment: { path: string; mimeType: string } | undefined = undefined;
+      let persistedRequestAttachments: SessionMessageAttachment[] = [];
+      let requestImageAttachment: { path: string; mimeType: string } | undefined;
+      if (Array.isArray(requestAttachments) && requestAttachments.length > 0) {
+        try {
+          const persistedAttachments = await persistRequestAttachments({
+            attachments: requestAttachments,
+            agentId,
+            sessionId: actualSessionId,
+            sessionPath,
+          });
+          persistedRequestAttachments = persistedAttachments.attachments;
+          requestImageAttachment = persistedAttachments.imageAttachment;
+          verboseLog('📎 [ProviderInvocationRouter] Persisted request attachments', {
+            sessionId: actualSessionId,
+            count: persistedRequestAttachments.length,
+            hasImageAttachment: Boolean(requestImageAttachment),
+          });
+        } catch (attachmentError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to persist request attachments:',
+            attachmentError
+          );
+          safeWrite({
+            type: 'error',
+            data: {
+              message:
+                attachmentError instanceof Error
+                  ? attachmentError.message
+                  : 'Failed to process message attachments.',
+              code: 'ATTACHMENT_PROCESSING_FAILED',
+            },
+          });
+          res.end();
+          return;
+        }
+      }
 
       // Check if conversation history exists
       let hasConversationHistory = false;
@@ -2127,6 +2321,9 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
             provider: effectiveProviderForAgent,
             mode: 'one-shot',
             ...(effectiveModelForAgent ? { model: effectiveModelForAgent } : {}),
+            ...(persistedRequestAttachments.length > 0
+              ? { attachments: persistedRequestAttachments }
+              : {}),
           },
         };
         try {

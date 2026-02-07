@@ -125,6 +125,14 @@ export type ChatDialogProps = {
    */
   allowAppCapture?: boolean;
   /**
+   * When false, hide the "capture camera" option in the attachment menu.
+   */
+  allowCameraCapture?: boolean;
+  /**
+   * When false, hide the "sketch" option in the attachment menu.
+   */
+  allowSketchCapture?: boolean;
+  /**
    * Wake words for voice activation.
    * Passed from overlay init to ensure wake words are available immediately.
    */

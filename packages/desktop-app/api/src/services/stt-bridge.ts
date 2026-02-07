@@ -942,8 +942,7 @@ async function createWhisperVenv(): Promise<void> {
 
 /**
  * Verify that the Python environment is ready.
- * On macOS: waits for pre-bundled venv with mlx-whisper.
- * On Windows/Linux: auto-creates venv with openai-whisper if missing.
+ * Runtime assets are the source of truth in both dev and packaged runs.
  */
 async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   const packagedRuntime = !PathManager.isDevMode();
@@ -958,30 +957,7 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
   const venvPath = getVenvDir();
   const pythonPath = getVenvPython();
 
-  // In development on non-macOS, auto-create the venv if it doesn't exist.
-  // Packaged builds must use the bundled runtime assets instead of system Python.
-  if (process.platform !== 'darwin' && PathManager.isDevMode() && !fs.existsSync(pythonPath)) {
-    await createWhisperVenv();
-    if (await isPythonEnvReady()) {
-      return;
-    }
-    throw new Error(
-      `Whisper venv was created at ${venvPath} but whisper package verification failed.`
-    );
-  }
-
-  // On macOS in dev: auto-create the venv if it doesn't exist.
-  if (process.platform === 'darwin' && PathManager.isDevMode() && !fs.existsSync(pythonPath)) {
-    await createWhisperVenv();
-    if (await isPythonEnvReady()) {
-      return;
-    }
-    throw new Error(
-      `Whisper venv was created at ${venvPath} but mlx_whisper package verification failed.`
-    );
-  }
-
-  // On macOS (prod): wait for bundled venv extraction (runs in background on startup)
+  // Wait for bundled venv extraction (runs in background on startup)
   if (!fs.existsSync(pythonPath)) {
     const startWait = Date.now();
     const checkIntervalMs = 2000;
@@ -1022,24 +998,13 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
     }
   }
 
-  if (process.platform === 'darwin' && PathManager.isDevMode()) {
-    try {
-      installWhisperPackages();
-      if (await isPythonEnvReady()) {
-        return;
-      }
-    } catch (error: any) {
-      console.warn(`⚠️ [STTBridge] Whisper repair failed: ${error.message}`);
-    }
-  }
-
   throw new Error(
     `Whisper Python environment at ${venvPath} is incomplete (${backendName} not found). ` +
       (process.platform === 'darwin'
         ? `The venv should be pre-built with mlx_whisper installed.`
         : packagedRuntime
           ? `This build expects the bundled runtime assets (stt.tar.gz). Restart the app to re-run extraction or reinstall if extraction keeps failing.`
-          : `Try deleting ${venvPath} and restarting the app to re-create it.`)
+          : `This dev run also expects bundled runtime assets (stt.tar.gz). Rebuild runtime assets and restart.`)
   );
 }
 

@@ -124,6 +124,7 @@ describe('ChatFollowUpPanel', () => {
     // The attachment menu should appear when capture options are enabled.
     const onAttachmentClick = jest.fn();
     const onSelectAppClick = jest.fn();
+    const onSelectCameraClick = jest.fn();
     const { host, cleanup } = await renderPanel(
       <ChatFollowUpPanel
         {...baseProps()}
@@ -131,6 +132,7 @@ describe('ChatFollowUpPanel', () => {
           ...baseAttachmentProps(),
           onAttachmentClick,
           onSelectAppClick,
+          onSelectCameraClick,
         }}
       />
     );
@@ -144,6 +146,7 @@ describe('ChatFollowUpPanel', () => {
 
     expect(host.textContent).toContain('Upload File');
     expect(host.textContent).toContain('Capture App');
+    expect(host.textContent).toContain('Capture Camera');
 
     const uploadButton = Array.from(host.querySelectorAll('button')).find(button =>
       button.textContent?.includes('Upload File')
@@ -153,6 +156,19 @@ describe('ChatFollowUpPanel', () => {
     });
 
     expect(onAttachmentClick).toHaveBeenCalled();
+
+    await act(async () => {
+      attachButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    const cameraButton = Array.from(host.querySelectorAll('button')).find(button =>
+      button.textContent?.includes('Capture Camera')
+    );
+    await act(async () => {
+      cameraButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+
+    expect(onSelectCameraClick).toHaveBeenCalled();
 
     await cleanup();
   });

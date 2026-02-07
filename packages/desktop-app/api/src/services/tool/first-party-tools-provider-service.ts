@@ -89,6 +89,11 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
       loader: async () => (await import('./first-party-providers/file/file-provider')).FileProvider,
     },
     {
+      key: 'draw',
+      matchPaths: ['draw'],
+      loader: async () => (await import('./first-party-providers/draw/draw-provider')).DrawProvider,
+    },
+    {
       key: 'terminal',
       matchPaths: ['terminal'],
       loader: async () =>
@@ -161,6 +166,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
     desktopappprofilebuilder: 'System',
     desktop: 'App',
     file: 'System',
+    draw: 'App',
     modelmanagement: 'System',
     terminal: 'Shell',
     mobile: 'App',
