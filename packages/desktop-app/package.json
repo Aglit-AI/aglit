@@ -297,6 +297,13 @@
         ]
       },
       {
+        "from": "resources/audio-runtime",
+        "to": "audio-runtime",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
         "from": "../../.env.production",
         "to": ".env.production"
       },

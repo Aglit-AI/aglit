@@ -107,6 +107,9 @@ type RunnerResult = {
 const DEFAULT_MODEL = 'ace_step_legacy_edit';
 const DEFAULT_RUNTIME_DIR = 'ace-step-main-ref';
 const DEFAULT_BUNDLE_ARCHIVE = 'ace-step-main-ref.tar.gz';
+const ACE_STEP_OG_PORTABLE_URL = 'https://files.acemusic.ai/acemusic/win/ACE-Step-1.5.7z';
+const ACE_STEP_OG_SOURCE_URL =
+  'https://github.com/ace-step/ACE-Step/archive/refs/heads/main.tar.gz';
 const MODEL_STATE_FILE = 'model-state.json';
 const MAX_JOB_LOG_CHARS = 8000;
 const MAX_STATUS_JOBS = 25;
@@ -519,6 +522,47 @@ export class MusicTool extends BaseTool {
     return null;
   }
 
+  private resolveHardcodedFallbackArchive(model: string): {
+    downloadUrl: string;
+    runtimeVersion?: string;
+    assetName?: string;
+  } | null {
+    if (model !== DEFAULT_MODEL) {
+      return null;
+    }
+
+    if (process.platform === 'win32') {
+      return {
+        downloadUrl: ACE_STEP_OG_PORTABLE_URL,
+        runtimeVersion: 'ace-step-og-portable',
+        assetName: path.basename(ACE_STEP_OG_PORTABLE_URL),
+      };
+    }
+
+    return {
+      downloadUrl: ACE_STEP_OG_SOURCE_URL,
+      runtimeVersion: 'ace-step-og-source',
+      assetName: path.basename(ACE_STEP_OG_SOURCE_URL),
+    };
+  }
+
+  private resolveArchiveFileName(downloadUrl: string, assetName?: string): string {
+    const fromAsset = String(assetName || '').trim();
+    if (fromAsset) {
+      return sanitizeSegment(fromAsset);
+    }
+    try {
+      const parsed = new URL(downloadUrl);
+      const fromPath = path.basename(parsed.pathname || '').trim();
+      if (fromPath) {
+        return sanitizeSegment(fromPath);
+      }
+    } catch {
+      // ignore and fall back below
+    }
+    return 'runtime.tar.gz';
+  }
+
   private getLocalRuntimeCandidates(model: string, explicitRuntimePath?: string): string[] {
     const home = os.homedir();
     const normalizedModel = sanitizeSegment(model).replace(/[-_]+/g, '').toLowerCase();
@@ -634,13 +678,59 @@ export class MusicTool extends BaseTool {
 
   private extractArchive(archivePath: string, targetDir: string): void {
     fs.mkdirSync(targetDir, { recursive: true });
-    const result = spawnSync('tar', ['-xzf', archivePath, '-C', targetDir], {
-      encoding: 'utf8',
-      timeout: 30 * 60 * 1000,
-    });
-    if (result.status !== 0) {
-      throw new Error(result.stderr?.trim() || `Failed to extract archive: ${archivePath}`);
+    const lowerName = archivePath.toLowerCase();
+    const commands: Array<{ bin: string; args: string[] }> = [];
+
+    if (lowerName.endsWith('.7z')) {
+      commands.push({ bin: '7z', args: ['x', '-y', `-o${targetDir}`, archivePath] });
+      commands.push({ bin: 'tar', args: ['-xf', archivePath, '-C', targetDir] });
+    } else if (lowerName.endsWith('.tar.gz') || lowerName.endsWith('.tgz')) {
+      commands.push({ bin: 'tar', args: ['-xzf', archivePath, '-C', targetDir] });
+    } else {
+      commands.push({ bin: 'tar', args: ['-xf', archivePath, '-C', targetDir] });
     }
+
+    let lastError = '';
+    for (const cmd of commands) {
+      const result = spawnSync(cmd.bin, cmd.args, {
+        encoding: 'utf8',
+        timeout: 30 * 60 * 1000,
+      });
+      if (result.status === 0) {
+        return;
+      }
+      lastError = (result.stderr || result.stdout || '').trim();
+    }
+
+    throw new Error(lastError || `Failed to extract archive: ${archivePath}`);
+  }
+
+  private extractNestedArchiveIfPresent(extractRoot: string): string {
+    if (!fs.existsSync(extractRoot)) {
+      return extractRoot;
+    }
+    const entries = fs.readdirSync(extractRoot, { withFileTypes: true });
+    const dirs = entries.filter(entry => entry.isDirectory());
+    const files = entries.filter(entry => entry.isFile());
+    if (dirs.length > 0 || files.length !== 1) {
+      return extractRoot;
+    }
+
+    const nestedArchive = files[0].name;
+    const nestedLower = nestedArchive.toLowerCase();
+    const isArchive =
+      nestedLower.endsWith('.7z') ||
+      nestedLower.endsWith('.tar.gz') ||
+      nestedLower.endsWith('.tgz') ||
+      nestedLower.endsWith('.tar');
+    if (!isArchive) {
+      return extractRoot;
+    }
+
+    const nestedPath = path.join(extractRoot, nestedArchive);
+    const nestedRoot = path.join(extractRoot, '__nested');
+    this.extractArchive(nestedPath, nestedRoot);
+    return nestedRoot;
   }
 
   private resolveRuntimeAndCheckpoint(
@@ -649,7 +739,17 @@ export class MusicTool extends BaseTool {
     checkpointDirHint?: string
   ): { runtimePath: string; checkpointPath: string } {
     const directRuntime = runtimeDirHint ? path.join(extractedRoot, runtimeDirHint) : extractedRoot;
-    const runtimePath = fs.existsSync(directRuntime) ? directRuntime : extractedRoot;
+    let runtimePath = fs.existsSync(directRuntime) ? directRuntime : extractedRoot;
+    if (runtimePath === extractedRoot) {
+      const entries = fs.existsSync(extractedRoot)
+        ? fs.readdirSync(extractedRoot, { withFileTypes: true })
+        : [];
+      const subdirs = entries.filter(entry => entry.isDirectory());
+      const files = entries.filter(entry => entry.isFile());
+      if (subdirs.length === 1 && files.length === 0) {
+        runtimePath = path.join(extractedRoot, subdirs[0].name);
+      }
+    }
     const checkpointPath = checkpointDirHint
       ? path.join(runtimePath, checkpointDirHint)
       : path.join(runtimePath, 'checkpoints');
@@ -769,6 +869,7 @@ export class MusicTool extends BaseTool {
       | {
           source: 'url';
           downloadUrl: string;
+          assetName?: string;
           runtimeDir?: string;
           runtimeVersion?: string;
           label: string;
@@ -804,6 +905,7 @@ export class MusicTool extends BaseTool {
       attempts.push({
         source: 'url',
         downloadUrl,
+        assetName: this.resolveArchiveFileName(downloadUrl),
         runtimeDir: DEFAULT_RUNTIME_DIR,
         runtimeVersion: `download:${new URL(downloadUrl).host}`,
         label: `url:${downloadUrl}`,
@@ -828,9 +930,22 @@ export class MusicTool extends BaseTool {
         attempts.push({
           source: 'url',
           downloadUrl: github.downloadUrl,
+          assetName: github.assetName,
           runtimeDir: DEFAULT_RUNTIME_DIR,
           runtimeVersion: github.runtimeVersion,
           label: `github:${github.assetName || github.downloadUrl}`,
+        });
+      }
+
+      const hardcoded = this.resolveHardcodedFallbackArchive(model);
+      if (hardcoded?.downloadUrl) {
+        attempts.push({
+          source: 'url',
+          downloadUrl: hardcoded.downloadUrl,
+          assetName: hardcoded.assetName,
+          runtimeDir: DEFAULT_RUNTIME_DIR,
+          runtimeVersion: hardcoded.runtimeVersion,
+          label: `hardcoded:${hardcoded.assetName || hardcoded.downloadUrl}`,
         });
       }
 
@@ -874,15 +989,27 @@ export class MusicTool extends BaseTool {
           runtimeVersion = attempt.runtimeVersion;
           sourceUsed = 'local_path';
         } else if (attempt.source === 'url') {
-          const archivePath = path.join(modelDir, 'runtime.tar.gz');
+          const archiveName = this.resolveArchiveFileName(attempt.downloadUrl, attempt.assetName);
+          const archivePath = path.join(modelDir, archiveName);
           const extractRoot = path.join(modelDir, 'runtime');
+          for (const oldArchive of fs.readdirSync(modelDir)) {
+            if (
+              oldArchive.toLowerCase().endsWith('.tar.gz') ||
+              oldArchive.toLowerCase().endsWith('.tgz') ||
+              oldArchive.toLowerCase().endsWith('.7z') ||
+              oldArchive.toLowerCase().includes('.7z.')
+            ) {
+              fs.rmSync(path.join(modelDir, oldArchive), { force: true });
+            }
+          }
           if (fs.existsSync(extractRoot)) {
             fs.rmSync(extractRoot, { recursive: true, force: true });
           }
           await downloadFile(attempt.downloadUrl, archivePath);
           this.extractArchive(archivePath, extractRoot);
+          const normalizedExtractRoot = this.extractNestedArchiveIfPresent(extractRoot);
           const resolved = this.resolveRuntimeAndCheckpoint(
-            extractRoot,
+            normalizedExtractRoot,
             attempt.runtimeDir,
             undefined
           );
@@ -897,8 +1024,9 @@ export class MusicTool extends BaseTool {
             fs.rmSync(extractRoot, { recursive: true, force: true });
           }
           this.extractArchive(attempt.archivePath, extractRoot);
+          const normalizedExtractRoot = this.extractNestedArchiveIfPresent(extractRoot);
           const resolved = this.resolveRuntimeAndCheckpoint(
-            extractRoot,
+            normalizedExtractRoot,
             attempt.runtimeDir || DEFAULT_RUNTIME_DIR,
             attempt.checkpointDir
           );
@@ -1414,8 +1542,9 @@ export class MusicTool extends BaseTool {
     }
     const checkpointPath = state.checkpointPath || path.join(state.runtimePath, 'checkpoints');
     if (!fileExists(checkpointPath)) {
-      throw new Error(
-        `Checkpoint path missing: ${checkpointPath}. Install checkpoints then retry with install.checkpoint_path.`
+      fs.mkdirSync(checkpointPath, { recursive: true });
+      job.logs.push(
+        `checkpoint_path_missing_created: ${checkpointPath} (model will auto-download if supported)`
       );
     }
     const pythonPath = this.resolvePythonBinary(state.runtimePath, state.pythonPath);

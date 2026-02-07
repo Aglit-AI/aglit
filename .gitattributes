@@ -5,3 +5,6 @@
 *.safetensors filter=lfs diff=lfs merge=lfs -text
 *.npz filter=lfs diff=lfs merge=lfs -text
 packages/desktop-app/api/assets/kokoro/voices-v1.0.bin filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/resources/audio-runtime/*.7z filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/resources/audio-runtime/*.7z.* filter=lfs diff=lfs merge=lfs -text
+packages/desktop-app/resources/audio-runtime/*.tar.gz filter=lfs diff=lfs merge=lfs -text

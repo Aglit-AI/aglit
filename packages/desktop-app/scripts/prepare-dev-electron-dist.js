@@ -54,6 +54,10 @@ function ensureDevRuntimeLayout(appName) {
     [path.join(PACKAGE_DIR, 'resources', 'sparkle-cli'), path.join(resourcesPath, 'sparkle-cli')],
     [path.join(PACKAGE_DIR, 'resources', 'assets'), path.join(resourcesPath, 'assets')],
     [path.join(PACKAGE_DIR, 'resources', 'vision'), path.join(resourcesPath, 'vision')],
+    [
+      path.join(PACKAGE_DIR, 'resources', 'audio-runtime'),
+      path.join(resourcesPath, 'audio-runtime'),
+    ],
   ];
 
   for (const [targetPath, linkPath] of [...runtimeLinks, ...resourceLinks]) {

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "model": "ace_step_legacy_edit",
+      "runtimeVersion": "ace-step-1.5-og-portable-split",
+      "archive": "ACE-Step-1.5.7z.bundle.7z.001",
+      "checkpointDir": "checkpoints"
+    }
+  ]
+}

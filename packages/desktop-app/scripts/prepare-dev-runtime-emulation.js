@@ -198,6 +198,7 @@ function preparePackagedLikeResources(runtimeContainerDir) {
     ['sparkle-cli', path.join(PACKAGE_DIR, 'resources', 'sparkle-cli')],
     ['assets', path.join(PACKAGE_DIR, 'resources', 'assets')],
     ['vision', path.join(PACKAGE_DIR, 'resources', 'vision')],
+    ['audio-runtime', path.join(PACKAGE_DIR, 'resources', 'audio-runtime')],
   ];
 
   for (const [dirName, sourcePath] of linkedDirs) {
