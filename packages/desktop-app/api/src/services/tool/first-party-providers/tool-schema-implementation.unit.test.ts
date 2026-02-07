@@ -28,7 +28,7 @@ const EXPECTED_TOOL_IDS = [
   // System tools (17)
   'p1_approvals', // approval requests
   'p1_agent', // agent management
-  'p1_music', // music model install + create/edit jobs
+  'p1_music', // music create/edit jobs with background auto-install
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat

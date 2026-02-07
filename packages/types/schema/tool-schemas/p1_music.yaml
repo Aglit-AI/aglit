@@ -4,7 +4,7 @@
 
 p1_music:
   displayName: Music
-  description: "Install and manage local music models, then create or edit tracks with prompt + lyric control."
+  description: 'Manage local music models, then create or edit tracks with prompt + lyric control. Create/edit will auto-install model assets in the background when missing.'
   inputSchema:
     type: object
     oneOf:
@@ -15,53 +15,15 @@ p1_music:
           action:
             type: string
             const: list_models
-            description: "List bundled and installed music models."
+            description: 'List bundled and installed music models.'
           include_bundled:
             type: boolean
             default: true
-            description: "Include models available from bundled runtime assets."
+            description: 'Include models available from bundled runtime assets.'
           include_installed:
             type: boolean
             default: true
-            description: "Include models currently installed in user data."
-
-      - type: object
-        additionalProperties: false
-        required: [action]
-        properties:
-          action:
-            type: string
-            const: install_model
-            description: "Install music runtime + model assets."
-          model:
-            type: string
-            description: "Model identifier."
-            default: ace_step_legacy_edit
-          source:
-            type: string
-            enum: [bundled, local_path, url]
-            default: bundled
-            description: "Install source for runtime/model bundle."
-          runtime_path:
-            type: string
-            description: "For source=local_path, absolute path to runtime root."
-          download_url:
-            type: string
-            description: "For source=url, downloadable archive URL."
-          checkpoint_path:
-            type: string
-            description: "Optional explicit checkpoints directory."
-          python_path:
-            type: string
-            description: "Optional explicit Python executable path."
-          force:
-            type: boolean
-            default: false
-            description: "Reinstall even if already present."
-          install_deps:
-            type: boolean
-            default: true
-            description: "Install Python dependencies from requirements.txt when available."
+            description: 'Include models currently installed in user data.'
 
       - type: object
         additionalProperties: false
@@ -70,15 +32,15 @@ p1_music:
           action:
             type: string
             const: uninstall_model
-            description: "Uninstall a previously installed music model/runtime."
+            description: 'Uninstall a previously installed music model/runtime.'
           model:
             type: string
-            description: "Model identifier."
+            description: 'Model identifier.'
             default: ace_step_legacy_edit
           remove_outputs:
             type: boolean
             default: false
-            description: "Also remove generated outputs for this model."
+            description: 'Also remove generated outputs for this model.'
 
       - type: object
         additionalProperties: false
@@ -87,21 +49,21 @@ p1_music:
           action:
             type: string
             const: check_status
-            description: "Check install and job status."
+            description: 'Check install and job status.'
           model:
             type: string
-            description: "Optional model filter."
+            description: 'Optional model filter.'
           job_id:
             type: string
-            description: "Optional job id to inspect a single job."
+            description: 'Optional job id to inspect a single job.'
           include_jobs:
             type: boolean
             default: true
-            description: "Include queued/running/completed job summaries."
+            description: 'Include queued/running/completed job summaries.'
           include_logs:
             type: boolean
             default: false
-            description: "Include stderr/stdout excerpts for job diagnostics."
+            description: 'Include stderr/stdout excerpts for job diagnostics.'
 
       - type: object
         additionalProperties: false
@@ -110,35 +72,64 @@ p1_music:
           action:
             type: string
             const: create
-            description: "Create a new music track from prompt (+ optional lyrics/assets)."
+            description: 'Create a new music track from prompt (+ optional lyrics/assets).'
           model:
             type: string
             default: ace_step_legacy_edit
-            description: "Model identifier."
+            description: 'Model identifier.'
           prompt:
             type: string
-            description: "Prompt describing target style/content."
+            description: 'Prompt describing target style/content.'
           lyrics:
             type: string
-            description: "Optional lyrics to enforce."
+            description: 'Optional lyrics to enforce.'
           duration_seconds:
             type: number
             minimum: 1
             maximum: 600
             default: 30
-            description: "Target output duration in seconds."
+            description: 'Target output duration in seconds.'
           assets:
             type: object
             additionalProperties: false
-            description: "Optional reference assets."
+            description: 'Optional reference assets.'
             properties:
               reference_audio_path:
                 type: string
-                description: "Optional style/reference audio file path."
+                description: 'Optional style/reference audio file path.'
+          install:
+            type: object
+            additionalProperties: false
+            description: 'Optional install override. If omitted, install tries GitHub release first, then local fallback paths.'
+            properties:
+              source:
+                type: string
+                enum: [bundled, local_path, url]
+                description: 'Force a specific runtime source.'
+              runtime_path:
+                type: string
+                description: 'For source=local_path, absolute path to runtime root.'
+              download_url:
+                type: string
+                description: 'For source=url, downloadable archive URL.'
+              checkpoint_path:
+                type: string
+                description: 'Optional explicit checkpoints directory.'
+              python_path:
+                type: string
+                description: 'Optional explicit Python executable path.'
+              force:
+                type: boolean
+                default: false
+                description: 'Force reinstall before running this job.'
+              install_deps:
+                type: boolean
+                default: true
+                description: 'Install Python dependencies from requirements.txt when available.'
           config:
             type: object
             additionalProperties: true
-            description: "Engine config (guidance, steps, seed, preservation knobs, engine_options)."
+            description: 'Engine config (guidance, steps, seed, preservation knobs, engine_options).'
 
       - type: object
         additionalProperties: false
@@ -147,22 +138,22 @@ p1_music:
           action:
             type: string
             const: edit
-            description: "Edit an existing music file (lyric/content change while preserving style where possible)."
+            description: 'Edit an existing music file (lyric/content change while preserving style where possible).'
           model:
             type: string
             default: ace_step_legacy_edit
-            description: "Model identifier."
+            description: 'Model identifier.'
           prompt:
             type: string
-            description: "Target prompt for the edited result."
+            description: 'Target prompt for the edited result.'
           lyrics:
             type: string
-            description: "Target lyrics to enforce."
+            description: 'Target lyrics to enforce.'
           duration_seconds:
             type: number
             minimum: 1
             maximum: 600
-            description: "Optional target duration override."
+            description: 'Optional target duration override.'
           assets:
             type: object
             additionalProperties: false
@@ -170,26 +161,55 @@ p1_music:
             properties:
               source_audio_path:
                 type: string
-                description: "Input audio path to edit."
+                description: 'Input audio path to edit.'
               reference_audio_path:
                 type: string
-                description: "Optional style reference audio path."
+                description: 'Optional style reference audio path.'
               mask:
                 type: object
                 additionalProperties: false
-                description: "Optional repaint mask window in seconds."
+                description: 'Optional repaint mask window in seconds.'
                 required: [start_sec, end_sec]
                 properties:
                   start_sec:
                     type: number
-                    description: "Mask start time (seconds)."
+                    description: 'Mask start time (seconds).'
                   end_sec:
                     type: number
-                    description: "Mask end time (seconds)."
+                    description: 'Mask end time (seconds).'
+          install:
+            type: object
+            additionalProperties: false
+            description: 'Optional install override. If omitted, install tries GitHub release first, then local fallback paths.'
+            properties:
+              source:
+                type: string
+                enum: [bundled, local_path, url]
+                description: 'Force a specific runtime source.'
+              runtime_path:
+                type: string
+                description: 'For source=local_path, absolute path to runtime root.'
+              download_url:
+                type: string
+                description: 'For source=url, downloadable archive URL.'
+              checkpoint_path:
+                type: string
+                description: 'Optional explicit checkpoints directory.'
+              python_path:
+                type: string
+                description: 'Optional explicit Python executable path.'
+              force:
+                type: boolean
+                default: false
+                description: 'Force reinstall before running this job.'
+              install_deps:
+                type: boolean
+                default: true
+                description: 'Install Python dependencies from requirements.txt when available.'
           config:
             type: object
             additionalProperties: true
-            description: "Engine config (guidance, steps, seed, preserve_melody/timbre/rhythm, engine_options)."
+            description: 'Engine config (guidance, steps, seed, preserve_melody/timbre/rhythm, engine_options).'
   outputSchema:
     type: object
     additionalProperties: false
@@ -197,39 +217,39 @@ p1_music:
     properties:
       success:
         type: boolean
-        description: "Whether the action succeeded."
+        description: 'Whether the action succeeded.'
       action:
         type: string
-        description: "Executed action."
+        description: 'Executed action.'
       model:
         type: string
-        description: "Model identifier."
+        description: 'Model identifier.'
       installed:
         type: boolean
-        description: "Whether model/runtime is installed."
+        description: 'Whether model/runtime is installed.'
       install_path:
         type: string
-        description: "Resolved install path for the model runtime."
+        description: 'Resolved install path for the model runtime.'
       job_id:
         type: string
-        description: "Job id for create/edit actions."
+        description: 'Job id for create/edit actions.'
       status:
         type: string
         enum: [queued, running, completed, failed, not_found]
-        description: "Job status."
+        description: 'Job status.'
       models:
         type: array
-        description: "List of music models from list_models action."
+        description: 'List of music models from list_models action.'
         items:
           type: object
           additionalProperties: true
       output_path:
         type: string
-        description: "Generated/edited output file path."
+        description: 'Generated/edited output file path.'
       error:
         type: string
-        description: "Error text when success=false."
+        description: 'Error text when success=false.'
       details:
         type: object
         additionalProperties: true
-        description: "Additional status/config details."
+        description: 'Additional status/config details.'

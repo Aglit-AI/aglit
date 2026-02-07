@@ -1,5 +1,5 @@
 ﻿/**
- * E2E test for p1_music install + edit flow.
+ * E2E test for p1_music auto-install + edit flow.
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -32,7 +32,7 @@ function extractToolData(harness: TestHarness, result: ToolExecutionResult): any
   );
 }
 
-describe('p1_music E2E (install + edit)', () => {
+describe('p1_music E2E (auto-install + edit)', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -66,7 +66,7 @@ describe('p1_music E2E (install + edit)', () => {
     const agent = await harness.createTestAgent({
       id: TEST_AGENT_ID,
       name: 'P1 Music E2E Test Agent',
-      shortDescription: 'Validates p1_music install and edit flow',
+      shortDescription: 'Validates p1_music auto-install and edit flow',
       provider: 'claude',
       toolIds: ['p1_music'],
       systemPrompt: 'You are a test agent.',
@@ -81,31 +81,11 @@ describe('p1_music E2E (install + edit)', () => {
   });
 
   it(
-    'installs runtime and edits Charlie source into Brian Mouse lyrics',
+    'auto-installs runtime and edits Charlie source into Brian Mouse lyrics',
     async () => {
       if (!serverAvailable || !agentId) return;
 
       const sessionId = `p1-music-${Date.now().toString(36)}`;
-
-      const installResult = await harness.executeCustomTool(
-        'p1_music',
-        {
-          action: 'install_model',
-          model: 'ace_step_legacy_edit',
-          source: 'local_path',
-          runtime_path: runtimePath,
-          checkpoint_path: checkpointPath,
-          ...(fs.existsSync(pythonPath) ? { python_path: pythonPath } : {}),
-          install_deps: false,
-          force: true,
-        },
-        agentId,
-        { sessionId, timeout: 10 * 60 * 1000 }
-      );
-
-      expect(installResult.success).toBe(true);
-      const installData = extractToolData(harness, installResult);
-      expect(installData?.success).toBe(true);
 
       const editResult = await harness.executeCustomTool(
         'p1_music',
@@ -129,6 +109,14 @@ describe('p1_music E2E (install + edit)', () => {
             scheduler_type: 'euler',
             cfg_type: 'apg',
             omega_scale: 10,
+          },
+          install: {
+            source: 'local_path',
+            runtime_path: runtimePath,
+            checkpoint_path: checkpointPath,
+            ...(fs.existsSync(pythonPath) ? { python_path: pythonPath } : {}),
+            install_deps: false,
+            force: true,
           },
         },
         agentId,

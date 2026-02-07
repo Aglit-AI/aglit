@@ -20,7 +20,7 @@ const PROVIDER_DEFINITIONS = {
   p1_music: {
     prefix: 'p1_music',
     description:
-      'Music generation/editing: install model runtime, create tracks, edit source audio',
+      'Music generation/editing: background model setup, create tracks, edit source audio',
   },
   p1_file: {
     prefix: 'p1_file_',

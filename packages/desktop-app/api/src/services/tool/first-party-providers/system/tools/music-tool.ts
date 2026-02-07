@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
+import * as os from 'os';
 import * as path from 'path';
 import { spawn, spawnSync } from 'child_process';
 
@@ -11,15 +12,20 @@ import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type AudioAction =
-  | 'list_models'
-  | 'install_model'
-  | 'uninstall_model'
-  | 'check_status'
-  | 'create'
-  | 'edit';
+type AudioAction = 'list_models' | 'uninstall_model' | 'check_status' | 'create' | 'edit';
 type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
 type AudioJobAction = 'create' | 'edit';
+type AudioInstallStatus = 'queued' | 'running' | 'completed' | 'failed';
+
+type AudioInstallOptions = {
+  source?: AudioModelState['source'];
+  runtime_path?: string;
+  download_url?: string;
+  checkpoint_path?: string;
+  python_path?: string;
+  force?: boolean;
+  install_deps?: boolean;
+};
 
 type AudioMask = {
   start_sec: number;
@@ -58,12 +64,27 @@ type AudioJob = {
   outputPath?: string;
   error?: string;
   logs: string[];
+  install?: AudioInstallOptions;
+};
+
+type AudioInstallJob = {
+  model: string;
+  status: AudioInstallStatus;
+  requestedAt: string;
+  startedAt?: string;
+  completedAt?: string;
+  error?: string;
+  details?: Record<string, unknown>;
+  options?: AudioInstallOptions;
 };
 
 type AudioJobStore = {
   jobs: Map<string, AudioJob>;
   queue: string[];
   running: boolean;
+  installJobs: Map<string, AudioInstallJob>;
+  installQueue: string[];
+  installRunning: boolean;
 };
 
 type BundledAudioManifest = {
@@ -89,6 +110,8 @@ const DEFAULT_BUNDLE_ARCHIVE = 'ace-step-main-ref.tar.gz';
 const MODEL_STATE_FILE = 'model-state.json';
 const MAX_JOB_LOG_CHARS = 8000;
 const MAX_STATUS_JOBS = 25;
+const INSTALL_QUEUE_WAIT_MS = 1500;
+const MAX_GITHUB_REDIRECTS = 5;
 
 const AUDIO_JOB_STORE_KEY = '__p1AudioJobStore';
 
@@ -101,6 +124,9 @@ function getAudioJobStore(): AudioJobStore {
       jobs: new Map<string, AudioJob>(),
       queue: [],
       running: false,
+      installJobs: new Map<string, AudioInstallJob>(),
+      installQueue: [],
+      installRunning: false,
     };
   }
   return globalObj[AUDIO_JOB_STORE_KEY] as AudioJobStore;
@@ -124,6 +150,10 @@ function trimLogs(text: string): string {
 
 function fileExists(filePath: string | undefined): boolean {
   return Boolean(filePath && fs.existsSync(filePath));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 async function downloadFile(url: string, targetPath: string): Promise<void> {
@@ -177,7 +207,7 @@ export class MusicTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'Install music models and run create/edit jobs.';
+    return 'Run music create/edit jobs with automatic background model setup.';
   }
 
   get categories(): string[] {
@@ -197,8 +227,6 @@ export class MusicTool extends BaseTool {
       switch (action) {
         case 'list_models':
           return this.listModels(args);
-        case 'install_model':
-          return await this.installModel(args);
         case 'uninstall_model':
           return await this.uninstallModel(args);
         case 'check_status':
@@ -209,7 +237,7 @@ export class MusicTool extends BaseTool {
           return this.queueJob('edit', args);
         default:
           return this.createErrorResult(
-            `Unsupported action: ${action}. Valid actions: list_models, install_model, uninstall_model, check_status, create, edit`
+            `Unsupported action: ${action}. Valid actions: list_models, uninstall_model, check_status, create, edit`
           );
       }
     } catch (error) {
@@ -312,9 +340,209 @@ export class MusicTool extends BaseTool {
     return null;
   }
 
+  private getAppVersion(): string | null {
+    const envVersion =
+      process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+      process.env.AGLIT_APP_VERSION ||
+      process.env.npm_package_version;
+    if (envVersion && String(envVersion).trim()) {
+      return String(envVersion).trim();
+    }
+
+    const appPath = PathManager.getAppInstallationPath();
+    const candidates = [
+      path.join(appPath, 'app.asar', 'package.json'),
+      path.join(appPath, 'package.json'),
+      path.join(appPath, '..', 'package.json'),
+    ];
+    for (const candidate of candidates) {
+      try {
+        if (!fs.existsSync(candidate)) {
+          continue;
+        }
+        const raw = fs.readFileSync(candidate, 'utf8');
+        const parsed = JSON.parse(raw) as { version?: unknown };
+        if (parsed.version && String(parsed.version).trim()) {
+          return String(parsed.version).trim();
+        }
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  private resolveReleaseRepo(): string {
+    const platformOverride =
+      (process.platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
+      (process.platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
+      (process.platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX);
+    const override = platformOverride || process.env.AGLIT_RELEASE_REPO;
+    if (override && String(override).trim()) {
+      return String(override).trim();
+    }
+    if (process.platform === 'darwin') {
+      return 'Aglit-AI/desktop-app-release-mac';
+    }
+    if (process.platform === 'win32') {
+      return 'Aglit-AI/desktop-app-release-win';
+    }
+    if (process.platform === 'linux') {
+      return 'Aglit-AI/desktop-app-release-linux';
+    }
+    return 'Aglit-AI/desktop-app-release';
+  }
+
+  private async fetchJson(url: string, depth = 0): Promise<Record<string, unknown> | null> {
+    if (depth > MAX_GITHUB_REDIRECTS) {
+      return null;
+    }
+    return await new Promise(resolve => {
+      const parsed = new URL(url);
+      const client = parsed.protocol === 'http:' ? http : https;
+      const req = client.get(
+        url,
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': 'AglitAI-MusicTool',
+            ...(process.env.GITHUB_TOKEN
+              ? { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }
+              : {}),
+          },
+        },
+        res => {
+          const status = res.statusCode ?? 0;
+          if (status >= 300 && status < 400 && res.headers.location) {
+            res.resume();
+            const next = new URL(res.headers.location, url).toString();
+            void this.fetchJson(next, depth + 1).then(resolve);
+            return;
+          }
+          if (status < 200 || status >= 300) {
+            res.resume();
+            resolve(null);
+            return;
+          }
+          const chunks: Buffer[] = [];
+          res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+          res.on('end', () => {
+            try {
+              const parsedJson = JSON.parse(Buffer.concat(chunks).toString('utf8')) as Record<
+                string,
+                unknown
+              >;
+              resolve(parsedJson);
+            } catch {
+              resolve(null);
+            }
+          });
+        }
+      );
+      req.on('error', () => resolve(null));
+    });
+  }
+
+  private resolveReleaseAssetCandidates(model: string): string[] {
+    const explicit = String(process.env.AGLIT_MUSIC_RUNTIME_ASSET || '').trim();
+    const candidates = [
+      explicit,
+      `${model}.tar.gz`,
+      `${model}.tgz`,
+      `${model}-${process.platform}-${process.arch}.tar.gz`,
+      `${DEFAULT_MODEL}-${process.platform}-${process.arch}.tar.gz`,
+      DEFAULT_BUNDLE_ARCHIVE,
+    ].filter(Boolean);
+    return Array.from(new Set(candidates.map(item => item.toLowerCase())));
+  }
+
+  private async resolveGithubReleaseArchive(model: string): Promise<{
+    downloadUrl: string;
+    runtimeVersion?: string;
+    assetName?: string;
+  } | null> {
+    const directUrl = String(process.env.AGLIT_MUSIC_RUNTIME_URL || '').trim();
+    if (directUrl) {
+      return {
+        downloadUrl: directUrl,
+        runtimeVersion: 'env:url',
+        assetName: path.basename(directUrl),
+      };
+    }
+
+    const repo = this.resolveReleaseRepo();
+    const appVersion = this.getAppVersion();
+    const endpoints = [
+      ...(appVersion ? [`https://api.github.com/repos/${repo}/releases/tags/v${appVersion}`] : []),
+      `https://api.github.com/repos/${repo}/releases/latest`,
+    ];
+    const nameCandidates = this.resolveReleaseAssetCandidates(model);
+
+    for (const endpoint of endpoints) {
+      const release = await this.fetchJson(endpoint);
+      if (!release) {
+        continue;
+      }
+      const assets = Array.isArray(release.assets)
+        ? (release.assets as Array<Record<string, unknown>>)
+        : [];
+      if (assets.length === 0) {
+        continue;
+      }
+      let match = assets.find(asset => {
+        const name = String(asset.name || '').toLowerCase();
+        return nameCandidates.includes(name);
+      });
+      if (!match) {
+        match = assets.find(asset => {
+          const name = String(asset.name || '').toLowerCase();
+          return (
+            (name.includes(model.toLowerCase()) || name.includes('ace-step')) &&
+            (name.endsWith('.tar.gz') || name.endsWith('.tgz'))
+          );
+        });
+      }
+      if (!match) {
+        continue;
+      }
+      const downloadUrl = String(match.browser_download_url || '').trim();
+      if (!downloadUrl) {
+        continue;
+      }
+      const tagName = String(release.tag_name || '').trim();
+      return {
+        downloadUrl,
+        runtimeVersion: tagName ? `github:${repo}:${tagName}` : `github:${repo}:latest`,
+        assetName: String(match.name || '').trim(),
+      };
+    }
+    return null;
+  }
+
+  private getLocalRuntimeCandidates(model: string, explicitRuntimePath?: string): string[] {
+    const home = os.homedir();
+    const normalizedModel = sanitizeSegment(model).replace(/[-_]+/g, '').toLowerCase();
+    const explicit = explicitRuntimePath ? explicitRuntimePath.trim() : '';
+    const envRuntime = String(process.env.AGLIT_MUSIC_LOCAL_RUNTIME_PATH || '').trim();
+    const candidates = [
+      explicit,
+      envRuntime,
+      path.join(home, 'Downloads', 'ACE-Step-main-ref'),
+      path.join(home, 'Downloads', 'ACE-Step-1.5'),
+      path.join(home, 'Downloads', 'ACE-Step'),
+      path.join(home, 'Downloads', model),
+      path.join(home, 'Downloads', sanitizeSegment(model)),
+      path.join(home, 'Downloads', normalizedModel),
+    ]
+      .map(item => item.trim())
+      .filter(Boolean);
+    return Array.from(new Set(candidates));
+  }
+
   private listModels(args: Record<string, any>): CallToolResult {
     const includeBundled = args.include_bundled !== false;
     const includeInstalled = args.include_installed !== false;
+    const store = getAudioJobStore();
     const models: Array<Record<string, unknown>> = [];
     const seen = new Set<string>();
 
@@ -328,6 +556,7 @@ export class MusicTool extends BaseTool {
           }
           seen.add(id);
           const installedState = this.readModelState(id);
+          const installState = store.installJobs.get(id);
           models.push({
             model: id,
             bundled: true,
@@ -335,6 +564,9 @@ export class MusicTool extends BaseTool {
             runtime_version: entry.runtimeVersion,
             source: installedState?.source || 'bundled',
             install_path: installedState ? this.getModelDir(id) : undefined,
+            install_status:
+              installState?.status || (installedState ? 'completed' : 'not_installed'),
+            install_error: installState?.error,
           });
         }
       } else {
@@ -342,6 +574,7 @@ export class MusicTool extends BaseTool {
         if (fallback && !seen.has(DEFAULT_MODEL)) {
           seen.add(DEFAULT_MODEL);
           const installedState = this.readModelState(DEFAULT_MODEL);
+          const installState = store.installJobs.get(DEFAULT_MODEL);
           models.push({
             model: DEFAULT_MODEL,
             bundled: true,
@@ -349,6 +582,9 @@ export class MusicTool extends BaseTool {
             runtime_version: fallback.runtimeVersion,
             source: installedState?.source || 'bundled',
             install_path: installedState ? this.getModelDir(DEFAULT_MODEL) : undefined,
+            install_status:
+              installState?.status || (installedState ? 'completed' : 'not_installed'),
+            install_error: installState?.error,
           });
         }
       }
@@ -371,6 +607,7 @@ export class MusicTool extends BaseTool {
               continue;
             }
             seen.add(state.model);
+            const installState = store.installJobs.get(state.model);
             models.push({
               model: state.model,
               bundled: false,
@@ -378,6 +615,8 @@ export class MusicTool extends BaseTool {
               source: state.source,
               runtime_version: state.runtimeVersion,
               install_path: path.join(root, entry.name),
+              install_status: installState?.status || 'completed',
+              install_error: installState?.error,
             });
           } catch {
             continue;
@@ -465,7 +704,7 @@ export class MusicTool extends BaseTool {
     }
 
     throw new Error(
-      'No usable Python found for audio runtime. Provide python_path in install_model.'
+      'No usable Python found for audio runtime. Provide install.python_path in create/edit.'
     );
   }
 
@@ -495,27 +734,16 @@ export class MusicTool extends BaseTool {
     });
   }
 
-  private async installModel(args: Record<string, any>): Promise<CallToolResult> {
-    const model = String(args.model || DEFAULT_MODEL);
-    const source = String(args.source || 'bundled') as AudioModelState['source'];
-    const force = args.force === true;
-    const installDeps = args.install_deps !== false;
+  private async installModelInternal(
+    model: string,
+    options?: AudioInstallOptions
+  ): Promise<AudioModelState> {
+    const source = options?.source;
+    const force = options?.force === true;
+    const installDeps = options?.install_deps !== false;
     const existing = this.readModelState(model);
     if (existing && !force) {
-      return this.createSuccessResult({
-        success: true,
-        action: 'install_model',
-        model,
-        installed: true,
-        install_path: this.getModelDir(model),
-        details: {
-          runtime_path: existing.runtimePath,
-          checkpoint_path: existing.checkpointPath,
-          python_path: existing.pythonPath,
-          runtime_version: existing.runtimeVersion,
-          reused: true,
-        },
-      });
+      return existing;
     }
 
     const modelDir = this.getModelDir(model);
@@ -525,60 +753,183 @@ export class MusicTool extends BaseTool {
     fs.mkdirSync(modelDir, { recursive: true });
 
     let runtimePath = '';
-    let checkpointPath = String(args.checkpoint_path || '').trim();
-    let pythonPath = String(args.python_path || '').trim();
+    let checkpointPath = String(options?.checkpoint_path || '').trim();
+    let pythonPath = String(options?.python_path || '').trim();
     let runtimeVersion: string | undefined;
+    let sourceUsed: AudioModelState['source'] | null = null;
+    const attemptErrors: string[] = [];
+
+    type InstallAttempt =
+      | {
+          source: 'local_path';
+          runtimePath: string;
+          runtimeVersion: string;
+          label: string;
+        }
+      | {
+          source: 'url';
+          downloadUrl: string;
+          runtimeDir?: string;
+          runtimeVersion?: string;
+          label: string;
+        }
+      | {
+          source: 'bundled';
+          archivePath: string;
+          runtimeDir?: string;
+          checkpointDir?: string;
+          pythonPath?: string;
+          runtimeVersion?: string;
+          label: string;
+        };
+
+    const attempts: InstallAttempt[] = [];
 
     if (source === 'local_path') {
-      const runtimePathArg = String(args.runtime_path || '').trim();
+      const runtimePathArg = String(options?.runtime_path || '').trim();
       if (!runtimePathArg || !fs.existsSync(runtimePathArg)) {
-        return this.createErrorResult('runtime_path is required for source=local_path');
+        throw new Error('runtime_path is required for source=local_path');
       }
-      runtimePath = runtimePathArg;
-      runtimeVersion = 'external-local-path';
+      attempts.push({
+        source: 'local_path',
+        runtimePath: runtimePathArg,
+        runtimeVersion: 'external-local-path',
+        label: `local_path:${runtimePathArg}`,
+      });
     } else if (source === 'url') {
-      const downloadUrl = String(args.download_url || '').trim();
+      const downloadUrl = String(options?.download_url || '').trim();
       if (!downloadUrl) {
-        return this.createErrorResult('download_url is required for source=url');
+        throw new Error('download_url is required for source=url');
       }
-      const archivePath = path.join(modelDir, 'runtime.tar.gz');
-      await downloadFile(downloadUrl, archivePath);
-      const extractRoot = path.join(modelDir, 'runtime');
-      this.extractArchive(archivePath, extractRoot);
-      const resolved = this.resolveRuntimeAndCheckpoint(
-        extractRoot,
-        DEFAULT_RUNTIME_DIR,
-        undefined
-      );
-      runtimePath = resolved.runtimePath;
-      checkpointPath = checkpointPath || resolved.checkpointPath;
-      runtimeVersion = `download:${new URL(downloadUrl).host}`;
-    } else {
+      attempts.push({
+        source: 'url',
+        downloadUrl,
+        runtimeDir: DEFAULT_RUNTIME_DIR,
+        runtimeVersion: `download:${new URL(downloadUrl).host}`,
+        label: `url:${downloadUrl}`,
+      });
+    } else if (source === 'bundled') {
       const bundled = this.resolveBundledArchive(model);
       if (!bundled || !fs.existsSync(bundled.archivePath)) {
-        return this.createErrorResult(
-          `No bundled runtime archive found for model "${model}". ` +
-            'Use source=local_path with runtime_path or source=url with download_url.'
-        );
+        throw new Error(`No bundled runtime archive found for model "${model}".`);
       }
-      const extractRoot = path.join(modelDir, 'runtime');
-      this.extractArchive(bundled.archivePath, extractRoot);
-      const resolved = this.resolveRuntimeAndCheckpoint(
-        extractRoot,
-        bundled.runtimeDir || DEFAULT_RUNTIME_DIR,
-        bundled.checkpointDir
-      );
-      runtimePath = resolved.runtimePath;
-      checkpointPath = checkpointPath || resolved.checkpointPath;
-      if (!pythonPath && bundled.pythonPath) {
-        pythonPath = path.join(runtimePath, bundled.pythonPath);
+      attempts.push({
+        source: 'bundled',
+        archivePath: bundled.archivePath,
+        runtimeDir: bundled.runtimeDir || DEFAULT_RUNTIME_DIR,
+        checkpointDir: bundled.checkpointDir,
+        pythonPath: bundled.pythonPath,
+        runtimeVersion: bundled.runtimeVersion,
+        label: `bundled:${path.basename(bundled.archivePath)}`,
+      });
+    } else {
+      const github = await this.resolveGithubReleaseArchive(model);
+      if (github?.downloadUrl) {
+        attempts.push({
+          source: 'url',
+          downloadUrl: github.downloadUrl,
+          runtimeDir: DEFAULT_RUNTIME_DIR,
+          runtimeVersion: github.runtimeVersion,
+          label: `github:${github.assetName || github.downloadUrl}`,
+        });
       }
-      runtimeVersion = bundled.runtimeVersion;
+
+      for (const candidate of this.getLocalRuntimeCandidates(model, options?.runtime_path)) {
+        if (!fs.existsSync(candidate)) {
+          continue;
+        }
+        attempts.push({
+          source: 'local_path',
+          runtimePath: candidate,
+          runtimeVersion: 'external-local-path',
+          label: `local_path:${candidate}`,
+        });
+      }
+
+      const bundled = this.resolveBundledArchive(model);
+      if (bundled && fs.existsSync(bundled.archivePath)) {
+        attempts.push({
+          source: 'bundled',
+          archivePath: bundled.archivePath,
+          runtimeDir: bundled.runtimeDir || DEFAULT_RUNTIME_DIR,
+          checkpointDir: bundled.checkpointDir,
+          pythonPath: bundled.pythonPath,
+          runtimeVersion: bundled.runtimeVersion,
+          label: `bundled:${path.basename(bundled.archivePath)}`,
+        });
+      }
     }
 
-    if (!runtimePath || !fs.existsSync(runtimePath)) {
-      return this.createErrorResult(`Runtime path not found after install: ${runtimePath}`);
+    if (attempts.length === 0) {
+      throw new Error(
+        `No runtime source available for model "${model}". ` +
+          'Set AGLIT_MUSIC_RUNTIME_URL or AGLIT_MUSIC_LOCAL_RUNTIME_PATH.'
+      );
     }
+
+    for (const attempt of attempts) {
+      try {
+        if (attempt.source === 'local_path') {
+          runtimePath = attempt.runtimePath;
+          runtimeVersion = attempt.runtimeVersion;
+          sourceUsed = 'local_path';
+        } else if (attempt.source === 'url') {
+          const archivePath = path.join(modelDir, 'runtime.tar.gz');
+          const extractRoot = path.join(modelDir, 'runtime');
+          if (fs.existsSync(extractRoot)) {
+            fs.rmSync(extractRoot, { recursive: true, force: true });
+          }
+          await downloadFile(attempt.downloadUrl, archivePath);
+          this.extractArchive(archivePath, extractRoot);
+          const resolved = this.resolveRuntimeAndCheckpoint(
+            extractRoot,
+            attempt.runtimeDir,
+            undefined
+          );
+          runtimePath = resolved.runtimePath;
+          checkpointPath = checkpointPath || resolved.checkpointPath;
+          runtimeVersion =
+            attempt.runtimeVersion || `download:${new URL(attempt.downloadUrl).host}`;
+          sourceUsed = 'url';
+        } else {
+          const extractRoot = path.join(modelDir, 'runtime');
+          if (fs.existsSync(extractRoot)) {
+            fs.rmSync(extractRoot, { recursive: true, force: true });
+          }
+          this.extractArchive(attempt.archivePath, extractRoot);
+          const resolved = this.resolveRuntimeAndCheckpoint(
+            extractRoot,
+            attempt.runtimeDir || DEFAULT_RUNTIME_DIR,
+            attempt.checkpointDir
+          );
+          runtimePath = resolved.runtimePath;
+          checkpointPath = checkpointPath || resolved.checkpointPath;
+          if (!pythonPath && attempt.pythonPath) {
+            pythonPath = path.join(runtimePath, attempt.pythonPath);
+          }
+          runtimeVersion = attempt.runtimeVersion;
+          sourceUsed = 'bundled';
+        }
+
+        if (!runtimePath || !fs.existsSync(runtimePath)) {
+          throw new Error(`Runtime path missing: ${runtimePath}`);
+        }
+        break;
+      } catch (error) {
+        attemptErrors.push(
+          `${attempt.label}: ${error instanceof Error ? error.message : String(error)}`
+        );
+        runtimePath = '';
+        sourceUsed = null;
+      }
+    }
+
+    if (!runtimePath || !sourceUsed) {
+      throw new Error(
+        `Model install failed for "${model}". Attempts: ${attemptErrors.join(' | ') || 'none'}`
+      );
+    }
+
     if (!checkpointPath) {
       checkpointPath = path.join(runtimePath, 'checkpoints');
     }
@@ -590,7 +941,7 @@ export class MusicTool extends BaseTool {
 
     const state: AudioModelState = {
       model,
-      source,
+      source: sourceUsed,
       runtimePath,
       checkpointPath,
       pythonPath: resolvedPython,
@@ -598,20 +949,95 @@ export class MusicTool extends BaseTool {
       installedAt: new Date().toISOString(),
     };
     this.writeModelState(model, state);
+    return state;
+  }
 
-    return this.createSuccessResult({
-      success: true,
-      action: 'install_model',
-      model,
-      installed: true,
-      install_path: modelDir,
-      details: {
-        runtime_path: runtimePath,
-        checkpoint_path: checkpointPath,
-        python_path: resolvedPython,
-        runtime_version: runtimeVersion,
-      },
-    });
+  private ensureInstallQueued(model: string, options?: AudioInstallOptions): AudioInstallJob {
+    const normalizedModel = String(model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+    const store = getAudioJobStore();
+    const existingState = this.readModelState(normalizedModel);
+    const force = options?.force === true;
+
+    if (existingState && !force) {
+      const completed: AudioInstallJob = {
+        model: normalizedModel,
+        status: 'completed',
+        requestedAt: new Date().toISOString(),
+        completedAt: new Date().toISOString(),
+        details: {
+          runtime_path: existingState.runtimePath,
+          checkpoint_path: existingState.checkpointPath,
+          python_path: existingState.pythonPath,
+          runtime_version: existingState.runtimeVersion,
+          reused: true,
+        },
+      };
+      store.installJobs.set(normalizedModel, completed);
+      return completed;
+    }
+
+    const current = store.installJobs.get(normalizedModel);
+    if (current?.status === 'running') {
+      return current;
+    }
+    if (current?.status === 'queued') {
+      current.options = { ...(current.options || {}), ...(options || {}) };
+      return current;
+    }
+
+    const queued: AudioInstallJob = {
+      model: normalizedModel,
+      status: 'queued',
+      requestedAt: new Date().toISOString(),
+      options,
+    };
+    store.installJobs.set(normalizedModel, queued);
+    if (!store.installQueue.includes(normalizedModel)) {
+      store.installQueue.push(normalizedModel);
+    }
+    void this.processInstallQueue();
+    return queued;
+  }
+
+  private async processInstallQueue(): Promise<void> {
+    const store = getAudioJobStore();
+    if (store.installRunning) {
+      return;
+    }
+    store.installRunning = true;
+    try {
+      while (store.installQueue.length > 0) {
+        const model = store.installQueue.shift();
+        if (!model) {
+          continue;
+        }
+        const installJob = store.installJobs.get(model);
+        if (!installJob || installJob.status !== 'queued') {
+          continue;
+        }
+        installJob.status = 'running';
+        installJob.startedAt = new Date().toISOString();
+        installJob.error = undefined;
+        try {
+          const state = await this.installModelInternal(model, installJob.options);
+          installJob.status = 'completed';
+          installJob.completedAt = new Date().toISOString();
+          installJob.details = {
+            runtime_path: state.runtimePath,
+            checkpoint_path: state.checkpointPath,
+            python_path: state.pythonPath,
+            runtime_version: state.runtimeVersion,
+            source: state.source,
+          };
+        } catch (error) {
+          installJob.status = 'failed';
+          installJob.completedAt = new Date().toISOString();
+          installJob.error = error instanceof Error ? error.message : String(error);
+        }
+      }
+    } finally {
+      store.installRunning = false;
+    }
   }
 
   private async uninstallModel(args: Record<string, any>): Promise<CallToolResult> {
@@ -677,6 +1103,18 @@ export class MusicTool extends BaseTool {
       }
     }
 
+    const installs = Array.from(store.installJobs.values())
+      .filter(entry => !modelFilter || entry.model === modelFilter)
+      .map(entry => ({
+        model: entry.model,
+        status: entry.status,
+        requested_at: entry.requestedAt,
+        started_at: entry.startedAt,
+        completed_at: entry.completedAt,
+        error: entry.error,
+        details: entry.details,
+      }));
+
     const jobs: Array<Record<string, unknown>> = [];
     if (includeJobs) {
       const allJobs = Array.from(store.jobs.values())
@@ -712,7 +1150,7 @@ export class MusicTool extends BaseTool {
           action: 'check_status',
           status: 'not_found',
           error: `job_id not found: ${jobId}`,
-          details: { models: modelStates, jobs },
+          details: { models: modelStates, installs, jobs },
         });
       }
       return this.createSuccessResult({
@@ -723,7 +1161,7 @@ export class MusicTool extends BaseTool {
         status: found.status,
         output_path: found.outputPath,
         error: found.error,
-        details: { models: modelStates, jobs },
+        details: { models: modelStates, installs, jobs },
       });
     }
 
@@ -732,21 +1170,19 @@ export class MusicTool extends BaseTool {
       action: 'check_status',
       details: {
         installed_models: modelStates,
+        installs,
         jobs,
         queue_depth: store.queue.length,
         is_running: store.running,
+        install_queue_depth: store.installQueue.length,
+        is_install_running: store.installRunning,
       },
     });
   }
 
   private queueJob(action: AudioJobAction, args: Record<string, any>): CallToolResult {
     const model = String(args.model || DEFAULT_MODEL).trim();
-    const state = this.readModelState(model);
-    if (!state) {
-      return this.createErrorResult(
-        `Model "${model}" is not installed. Run p1_music with action=install_model first.`
-      );
-    }
+    const install = this.normalizeInstallOptions(args.install);
 
     const prompt = String(args.prompt || '').trim();
     if (!prompt) {
@@ -784,9 +1220,15 @@ export class MusicTool extends BaseTool {
       status: 'queued',
       createdAt: new Date().toISOString(),
       logs: [],
+      install,
     };
 
     const store = getAudioJobStore();
+    const state = this.readModelState(model);
+    let installState: AudioInstallJob | null = null;
+    if (!state || install?.force === true) {
+      installState = this.ensureInstallQueued(model, install);
+    }
     store.jobs.set(job.id, job);
     store.queue.push(job.id);
     void this.processQueue();
@@ -797,6 +1239,12 @@ export class MusicTool extends BaseTool {
       model,
       job_id: job.id,
       status: 'queued',
+      details: installState
+        ? {
+            model_install_status: installState.status,
+            model_install_error: installState.error,
+          }
+        : undefined,
     });
   }
 
@@ -834,6 +1282,33 @@ export class MusicTool extends BaseTool {
     return value as Record<string, unknown>;
   }
 
+  private normalizeInstallOptions(value: unknown): AudioInstallOptions | undefined {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      return undefined;
+    }
+    const raw = value as Record<string, unknown>;
+    const sourceValue = typeof raw.source === 'string' ? raw.source.trim() : '';
+    const source: AudioModelState['source'] | undefined =
+      sourceValue === 'bundled' || sourceValue === 'local_path' || sourceValue === 'url'
+        ? sourceValue
+        : undefined;
+    const runtimePath = typeof raw.runtime_path === 'string' ? raw.runtime_path.trim() : undefined;
+    const downloadUrl = typeof raw.download_url === 'string' ? raw.download_url.trim() : undefined;
+    const checkpointPath =
+      typeof raw.checkpoint_path === 'string' ? raw.checkpoint_path.trim() : undefined;
+    const pythonPath = typeof raw.python_path === 'string' ? raw.python_path.trim() : undefined;
+    const installOptions: AudioInstallOptions = {
+      ...(source ? { source } : {}),
+      ...(runtimePath ? { runtime_path: runtimePath } : {}),
+      ...(downloadUrl ? { download_url: downloadUrl } : {}),
+      ...(checkpointPath ? { checkpoint_path: checkpointPath } : {}),
+      ...(pythonPath ? { python_path: pythonPath } : {}),
+      ...(typeof raw.force === 'boolean' ? { force: raw.force } : {}),
+      ...(typeof raw.install_deps === 'boolean' ? { install_deps: raw.install_deps } : {}),
+    };
+    return Object.keys(installOptions).length > 0 ? installOptions : undefined;
+  }
+
   private async processQueue(): Promise<void> {
     const store = getAudioJobStore();
     if (store.running) {
@@ -853,6 +1328,26 @@ export class MusicTool extends BaseTool {
         if (job.status !== 'queued') {
           continue;
         }
+
+        const modelState = this.readModelState(job.model);
+        const installState = store.installJobs.get(job.model);
+        const shouldWaitForInstall = !modelState || Boolean(job.install?.force);
+        if (shouldWaitForInstall) {
+          const ensuredInstall = this.ensureInstallQueued(job.model, job.install);
+          if (ensuredInstall.status === 'failed') {
+            job.status = 'failed';
+            job.completedAt = new Date().toISOString();
+            job.error =
+              ensuredInstall.error || `Model install failed for "${job.model}" before job run`;
+            continue;
+          }
+          store.queue.push(job.id);
+          if (installState?.status === 'running' || ensuredInstall.status === 'running') {
+            await sleep(INSTALL_QUEUE_WAIT_MS);
+          }
+          continue;
+        }
+
         job.status = 'running';
         job.startedAt = new Date().toISOString();
         try {
@@ -920,7 +1415,7 @@ export class MusicTool extends BaseTool {
     const checkpointPath = state.checkpointPath || path.join(state.runtimePath, 'checkpoints');
     if (!fileExists(checkpointPath)) {
       throw new Error(
-        `Checkpoint path missing: ${checkpointPath}. Install checkpoints then retry install_model with checkpoint_path.`
+        `Checkpoint path missing: ${checkpointPath}. Install checkpoints then retry with install.checkpoint_path.`
       );
     }
     const pythonPath = this.resolvePythonBinary(state.runtimePath, state.pythonPath);
