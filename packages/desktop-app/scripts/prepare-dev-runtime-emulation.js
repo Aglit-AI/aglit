@@ -7,6 +7,7 @@ const PACKAGE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = path.join(PACKAGE_DIR, 'dist-electron');
+const RUNTIME_LAYOUT_VERSION = 2;
 
 function getDefaultBaseDirectory() {
   if (process.platform === 'win32') {
@@ -49,6 +50,14 @@ function getPackageVersion(nodeModulesRoot, packageName) {
 
 function buildFingerprint({ providerPackages, distMainPath }) {
   const distStat = fs.existsSync(distMainPath) ? fs.statSync(distMainPath) : null;
+  const venvManifestPath = path.join(
+    PACKAGE_DIR,
+    'resources',
+    'python-venvs',
+    process.platform,
+    'manifest.json'
+  );
+  const venvManifestStat = fs.existsSync(venvManifestPath) ? fs.statSync(venvManifestPath) : null;
   const providerVersions = providerPackages.map(packageName => ({
     packageName,
     version: getPackageVersion(ROOT_NODE_MODULES, packageName),
@@ -56,9 +65,11 @@ function buildFingerprint({ providerPackages, distMainPath }) {
 
   return JSON.stringify(
     {
+      runtimeLayoutVersion: RUNTIME_LAYOUT_VERSION,
       platform: process.platform,
       arch: process.arch,
       distMainMtimeMs: distStat ? Math.floor(distStat.mtimeMs) : 0,
+      venvManifestMtimeMs: venvManifestStat ? Math.floor(venvManifestStat.mtimeMs) : 0,
       providerVersions,
     },
     null,
@@ -87,6 +98,68 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
     force: true,
     errorOnExist: false,
   });
+}
+
+function linkOrCopyDirectory(sourcePath, destinationPath) {
+  if (!fs.existsSync(sourcePath)) {
+    return false;
+  }
+  fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  fs.rmSync(destinationPath, { recursive: true, force: true });
+
+  try {
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(sourcePath, destinationPath, linkType);
+    return true;
+  } catch {
+    fs.cpSync(sourcePath, destinationPath, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+    return true;
+  }
+}
+
+function preparePackagedLikeResources(runtimeContainerDir) {
+  const runtimeResourcesRoot = path.join(runtimeContainerDir, 'resources');
+  fs.mkdirSync(runtimeResourcesRoot, { recursive: true });
+
+  const linkedDirs = [
+    ['python-standalone', path.join(PACKAGE_DIR, 'resources', 'python-standalone')],
+    ['sparkle-cli', path.join(PACKAGE_DIR, 'resources', 'sparkle-cli')],
+    ['assets', path.join(PACKAGE_DIR, 'resources', 'assets')],
+    ['vision', path.join(PACKAGE_DIR, 'resources', 'vision')],
+  ];
+
+  for (const [dirName, sourcePath] of linkedDirs) {
+    const destinationPath = path.join(runtimeResourcesRoot, dirName);
+    linkOrCopyDirectory(sourcePath, destinationPath);
+  }
+
+  // Emulate packaged runtime: only manifest is present under resources/python-venvs.
+  const sourceManifestPath = path.join(
+    PACKAGE_DIR,
+    'resources',
+    'python-venvs',
+    process.platform,
+    'manifest.json'
+  );
+  const destinationManifestPath = path.join(
+    runtimeResourcesRoot,
+    'python-venvs',
+    process.platform,
+    'manifest.json'
+  );
+  fs.rmSync(path.join(runtimeResourcesRoot, 'python-venvs'), { recursive: true, force: true });
+  fs.mkdirSync(path.dirname(destinationManifestPath), { recursive: true });
+  if (!fs.existsSync(sourceManifestPath)) {
+    throw new Error(`Missing runtime venv manifest: ${sourceManifestPath}`);
+  }
+  fs.copyFileSync(sourceManifestPath, destinationManifestPath);
+
+  return runtimeResourcesRoot;
 }
 
 function prepareDevRuntimeEmulationRoot(options = {}) {
@@ -119,16 +192,23 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   });
   const runtimeContainerDir = path.join(baseDir, runtimeId);
   const runtimeRoot = path.join(runtimeContainerDir, 'app.asar.unpacked');
+  const runtimeResourcesRoot = path.join(runtimeContainerDir, 'resources');
   const runtimeNodeModulesRoot = path.join(runtimeRoot, 'node_modules');
   const markerPath = path.join(runtimeContainerDir, '.runtime-fingerprint.json');
 
-  if (!force && fs.existsSync(runtimeRoot) && fs.existsSync(markerPath)) {
+  if (
+    !force &&
+    fs.existsSync(runtimeRoot) &&
+    fs.existsSync(runtimeResourcesRoot) &&
+    fs.existsSync(markerPath)
+  ) {
     const existingFingerprint = fs.readFileSync(markerPath, 'utf8');
     if (existingFingerprint === fingerprint) {
       fs.mkdirSync(baseDir, { recursive: true });
       fs.writeFileSync(pointerPath, `${runtimeRoot}\n`, 'utf8');
       return {
         runtimeRoot,
+        resourcesRoot: runtimeResourcesRoot,
         reused: true,
         packageCount: providerClosure.packages.length,
       };
@@ -156,12 +236,15 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     });
   }
 
+  preparePackagedLikeResources(runtimeContainerDir);
+
   fs.mkdirSync(baseDir, { recursive: true });
   fs.writeFileSync(markerPath, fingerprint, 'utf8');
   fs.writeFileSync(pointerPath, `${runtimeRoot}\n`, 'utf8');
 
   return {
     runtimeRoot,
+    resourcesRoot: runtimeResourcesRoot,
     reused: false,
     packageCount: providerClosure.packages.length,
   };

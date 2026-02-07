@@ -16,6 +16,18 @@ const isDevMode = env.NODE_ENV !== 'production';
 // server is unavailable or exits unexpectedly.
 const autoRelaunchEnabled = false;
 
+if (!env.AGLIT_RUNTIME_ASSET_VERSION && !env.AGLIT_APP_VERSION) {
+  try {
+    const desktopPackageJson = require(path.join(__dirname, '..', 'package.json'));
+    if (desktopPackageJson?.version) {
+      env.AGLIT_RUNTIME_ASSET_VERSION = desktopPackageJson.version;
+      env.AGLIT_APP_VERSION = desktopPackageJson.version;
+    }
+  } catch {
+    // Best effort only.
+  }
+}
+
 if (process.platform === 'darwin') {
   const appName =
     env.AGLIT_DEV_ELECTRON_NAME || (env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)');
@@ -58,9 +70,11 @@ if (isDevMode && process.platform !== 'darwin') {
   try {
     const result = prepareDevRuntimeEmulationRoot();
     env.AGLIT_RUNTIME_ROOT = result.runtimeRoot;
+    env.AGLIT_AI_PATH = result.resourcesRoot;
     console.log(
       `[dev-runtime] ${result.reused ? 'Reusing' : 'Prepared'} packaged-like runtime root: ${result.runtimeRoot}`
     );
+    console.log(`[dev-runtime] Using packaged-like resources root: ${result.resourcesRoot}`);
   } catch (error) {
     console.error(
       `❌ Failed to prepare packaged-like runtime emulation root: ${error.message}` +

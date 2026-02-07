@@ -2637,7 +2637,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     setActiveStreamId,
   } = useLiveStreamUI({
     initialActiveStreamId,
-    sessionId,
+    sessionId: sessionIdForStreams ?? sessionForTimeline.id ?? null,
     agentId: layoutAgentId,
     isOpen,
     liveStreams,
@@ -5203,7 +5203,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
 
   // Expanded stream dialog - shows when a collapsed preview is clicked
-  const activeStream = activeStreamId ? liveStreams.find(s => s.streamId === activeStreamId) : null;
+  const activeStream = useMemo(() => {
+    if (!activeStreamId) {
+      return null;
+    }
+
+    const streamFromList = liveStreams.find(stream => stream.streamId === activeStreamId);
+    if (streamFromList) {
+      return streamFromList;
+    }
+
+    const localSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? null;
+    if (!localSessionId) {
+      return null;
+    }
+
+    return getStreamFromStore(localSessionId, activeStreamId);
+  }, [activeStreamId, getStreamFromStore, liveStreams, sessionForTimeline.id, sessionIdForStreams]);
   useEffect(() => {
     if (!activeStreamId) {
       return;
