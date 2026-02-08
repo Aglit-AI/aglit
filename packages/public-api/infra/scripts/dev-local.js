@@ -119,8 +119,21 @@ function ensureChatDist() {
 }
 
 function loadEnvFile(envFileName) {
-  const envPath = path.resolve(__dirname, '..', '..', envFileName);
-  if (!fs.existsSync(envPath)) {
+  // Prefer repo-root env files so we don't accidentally run with stale duplicated
+  // env files under packages/public-api. (There is no HMR for wrangler vars/secrets,
+  // so loading the right file at process start matters.)
+  const packageRoot = path.resolve(__dirname, '..', '..');
+  const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
+
+  const candidates = [
+    // Canonical env files at repo root (preferred)
+    path.resolve(repoRoot, envFileName),
+    // Legacy package-local env files (fallback)
+    path.resolve(packageRoot, envFileName),
+  ];
+
+  const envPath = candidates.find(p => fs.existsSync(p));
+  if (!envPath) {
     return false;
   }
 
