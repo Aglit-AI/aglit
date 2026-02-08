@@ -39,6 +39,17 @@ function loadEnvFile() {
     return;
   }
 
+  // Infer target env from explicit env vars or from the command being run.
+  // This script is often invoked like: `node scripts/load-env.js "NODE_ENV=production ..."`
+  const argv = process.argv.slice(2);
+  const commandString = argv.join(' ');
+  const inferredPreset =
+    (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
+    (/\bNODE_ENV=development\b/i.test(commandString) ? 'development' : '') ||
+    (/\bNODE_ENV=production\b/i.test(commandString) ? 'production' : '') ||
+    // Default to production for packaging/signing workflows.
+    (process.env.NODE_ENV === 'development' ? 'development' : 'production');
+
   const envVars = {};
   const loadedFiles = [];
 
@@ -49,25 +60,22 @@ function loadEnvFile() {
     loadedFiles.push('.env.shared');
   }
 
-  // 2. Load root .env.development or .env.production (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD)
-  let rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
-  let rootEnvName = '.env.development';
-  if (!fs.existsSync(rootEnvPath)) {
-    rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.production');
-    rootEnvName = '.env.production';
-  }
+  // 2. Load root env file (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD).
+  // Do NOT fall back between dev/prod implicitly; production packaging should not read dev creds.
+  const rootEnvName = inferredPreset === 'development' ? '.env.development' : '.env.production';
+  const rootEnvPath = path.join(__dirname, '..', '..', '..', rootEnvName);
   if (fs.existsSync(rootEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootEnvPath));
     loadedFiles.push(`root ${rootEnvName}`);
+  } else if (inferredPreset === 'production') {
+    console.warn(
+      `⚠️  Missing ${rootEnvName} at repo root (${rootEnvPath}). Code signing/notarization may fail.`
+    );
   }
 
-  // 3. Load local .env.development or .env.production (overrides)
-  let localEnvPath = path.join(__dirname, '..', '.env.development');
-  let localEnvName = '.env.development';
-  if (!fs.existsSync(localEnvPath)) {
-    localEnvPath = path.join(__dirname, '..', '.env.production');
-    localEnvName = '.env.production';
-  }
+  // 3. Load local env file (overrides)
+  const localEnvName = inferredPreset === 'development' ? '.env.development' : '.env.production';
+  const localEnvPath = path.join(__dirname, '..', localEnvName);
   if (fs.existsSync(localEnvPath)) {
     Object.assign(envVars, parseEnvFile(localEnvPath));
     loadedFiles.push(`local ${localEnvName}`);
@@ -120,7 +128,7 @@ function loadEnvFile() {
   } else {
     console.log('⚠️  No .env files found - building without code signing');
     console.log(
-      '   To enable code signing, create .env.development (see .env.development.example)'
+      '   To enable code signing, create .env.production or .env.development (see .env.development.example)'
     );
   }
 }

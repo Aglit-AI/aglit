@@ -327,7 +327,27 @@ function cleanBuild() {
   log('Cleaning previous builds...');
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const env = { GRADLE_USER_HOME: process.env.GRADLE_USER_HOME || LOCAL_GRADLE_HOME };
-  run(`${gradlew} clean`, { cwd: ANDROID_PROJECT_PATH, env });
+  const result = run(`${gradlew} clean`, { cwd: ANDROID_PROJECT_PATH, env, allowFail: true });
+  if (result !== null) {
+    return;
+  }
+
+  // Workaround: RN/Expo new-arch native clean can fail if codegen JNI dirs were never generated.
+  // Falling back to deleting build artifacts is safer than blocking releases.
+  log('Gradle clean failed; falling back to deleting build artifacts (.cxx/build)...');
+  const toDelete = [
+    path.join(ANDROID_PROJECT_PATH, 'app', '.cxx'),
+    path.join(ANDROID_PROJECT_PATH, 'app', 'build'),
+    path.join(ANDROID_PROJECT_PATH, 'build'),
+  ];
+  for (const dir of toDelete) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  }
+  success('Build artifacts deleted.');
 }
 
 function buildAAB() {
