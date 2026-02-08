@@ -35,18 +35,53 @@ const GCP_PROJECT_ID = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
 
 // gcloud binary path (check multiple locations)
 function findGcloudBin() {
-  const locations = [
+  const locations = [];
+
+  // Common Windows install location (Cloud SDK).
+  if (process.platform === 'win32') {
+    const localAppData =
+      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    locations.push(
+      path.join(
+        localAppData,
+        'Google',
+        'Cloud SDK',
+        'google-cloud-sdk',
+        'bin',
+        'gcloud.cmd'
+      )
+    );
+  }
+
+  locations.push(
     path.join(os.homedir(), 'google-cloud-sdk/bin/gcloud'),
     '/opt/homebrew/share/google-cloud-sdk/bin/gcloud',
     '/usr/local/google-cloud-sdk/bin/gcloud',
-  ];
+  );
+
   for (const loc of locations) {
     if (fs.existsSync(loc)) return loc;
   }
   return 'gcloud'; // fallback to PATH
 }
-const GCLOUD_BIN = findGcloudBin();
-const GCLOUD_ENV = { ...process.env, CLOUDSDK_PYTHON: '/opt/homebrew/opt/python@3.10/libexec/bin/python3' };
+function quoteShellBin(bin) {
+  if (!bin || typeof bin !== 'string') return bin;
+  const trimmed = bin.trim();
+  if (!trimmed) return trimmed;
+  if (!trimmed.includes(' ')) return trimmed;
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) return trimmed;
+  return `"${trimmed}"`;
+}
+
+const GCLOUD_BIN_RAW = findGcloudBin();
+// This script uses execSync with command strings; Windows paths often contain spaces.
+const GCLOUD_BIN = quoteShellBin(GCLOUD_BIN_RAW);
+// CLOUDSDK_PYTHON is useful on macOS when gcloud is installed via Homebrew, but
+// it breaks the Windows gcloud wrapper (which will try to execute that path).
+const GCLOUD_ENV = { ...process.env };
+if (process.platform === 'darwin') {
+  GCLOUD_ENV.CLOUDSDK_PYTHON = '/opt/homebrew/opt/python@3.10/libexec/bin/python3';
+}
 const SECRET_NAME_DEV = 'aglit-env-development';
 const SECRET_NAME_PROD = 'aglit-env-production';
 const SECRET_NAME_SHARED = process.env.GCP_SHARED_SECRET_NAME || 'aglit-env-shared';
