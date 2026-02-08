@@ -71,11 +71,7 @@ function success(message) {
 
 function run(command, options = {}) {
   if (!options.silent) {
-    const sanitizedCommand = options.sanitize
-      ? command
-          .replace(/--storepass\s+"[^"]+"/g, '--storepass "***"')
-          .replace(/--keypass\s+"[^"]+"/g, '--keypass "***"')
-      : command;
+    const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
     log(`Running: ${sanitizedCommand}`);
   }
   try {
@@ -88,15 +84,26 @@ function run(command, options = {}) {
     return result;
   } catch (err) {
     if (!options.allowFail) {
-      const sanitizedCommand = options.sanitize
-        ? command.replace(/--storepass\s+"[^"]+"/g, '--storepass "***"')
-        : command;
+      const sanitizedCommand = options.sanitize ? sanitizeCommand(command) : command;
       error(`Command failed: ${sanitizedCommand}`);
       error(err.message);
       process.exit(1);
     }
     return null;
   }
+}
+
+function sanitizeCommand(command) {
+  // Avoid leaking secrets in logs (keystore passwords, etc.)
+  return (
+    command
+      // keytool uses single-dash flags (-storepass/-keypass), some CLIs use double-dash.
+      .replace(/(?:--|-)(storepass|keypass)\s+"[^"]+"/g, (_, flag) => `-${flag} "***"`)
+      // Back-compat: handle sanitized printing of the long flags explicitly.
+      .replace(/--(storepass|keypass)\s+"[^"]+"/g, '--$1 "***"')
+      // Some tools accept raw password flags too.
+      .replace(/(?:--|-)(password|pass)\s+"[^"]+"/gi, (_, flag) => `-${flag} "***"`)
+  );
 }
 
 function base64UrlEncode(value) {
