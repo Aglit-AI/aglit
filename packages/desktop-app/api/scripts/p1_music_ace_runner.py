@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import platform
 import sys
 import time
 from pathlib import Path
@@ -60,6 +61,22 @@ def _resolve_result_path(result, explicit_output_path):
     if isinstance(result, str):
         return result
     return explicit_output_path
+
+
+def _maxrss_mb() -> int | None:
+    # Best-effort memory watermark. On macOS, ru_maxrss is in bytes.
+    try:
+        import resource  # pylint: disable=import-outside-toplevel
+
+        rss = int(getattr(resource.getrusage(resource.RUSAGE_SELF), "ru_maxrss", 0) or 0)
+        if rss <= 0:
+            return None
+        # macOS: bytes. Linux: KiB. We'll detect large values as bytes.
+        if rss > 1024 * 1024 * 64:
+            return int(rss / (1024 * 1024))
+        return int(rss / 1024)
+    except Exception:
+        return None
 
 
 def main():
@@ -138,6 +155,7 @@ def main():
 
     device_raw = str(config.get("device", "auto") or "auto").strip().lower()
     strict_device = _bool(config.get("strict_device"), False)
+    overlapped_decode_cfg = config.get("overlapped_decode")
 
     def _resolve_device() -> str:
         if device_raw in ("auto", ""):
@@ -174,14 +192,20 @@ def main():
     if resolved_device == "mps":
         dtype = "float16" if _bool(config.get("fp16"), True) else "float32"
 
+    # Heuristic defaults: overlapped decode reduces peak memory on CPU for longer durations.
+    # Keep user override if provided.
+    if overlapped_decode_cfg is None and resolved_device == "cpu":
+        overlapped_decode_cfg = True
+
     model = ACEStepPipeline(
         checkpoint_dir=checkpoint_path,
         dtype=dtype,
         torch_compile=_bool(config.get("torch_compile"), False),
         cpu_offload=_bool(config.get("cpu_offload"), False),
-        overlapped_decode=_bool(config.get("overlapped_decode"), False),
+        overlapped_decode=_bool(overlapped_decode_cfg, False),
     )
     stage_ms = {}
+    stage_rss_mb = {}
 
     def _wrap_stage(method_name: str):
         try:
@@ -190,9 +214,20 @@ def main():
                 return
 
             def wrapped(*a, **kw):
+                rss_before = _maxrss_mb()
                 t0 = time.time()
+                print(f"[p1_music] stage_start {method_name}", flush=True)
                 out = orig(*a, **kw)
                 stage_ms[method_name] = int((time.time() - t0) * 1000)
+                rss_after = _maxrss_mb()
+                stage_rss_mb[method_name] = {
+                    "before": rss_before,
+                    "after": rss_after,
+                }
+                print(
+                    f"[p1_music] stage_end {method_name} ms={stage_ms[method_name]} rss_mb={rss_after}",
+                    flush=True,
+                )
                 return out
 
             setattr(model, method_name, wrapped)
@@ -283,6 +318,20 @@ def main():
     if not os.path.exists(output_path):
         raise RuntimeError(f"expected output not found: {output_path}")
 
+    # Avoid calling MPS APIs that can segfault on some OS/toolchain combos.
+    mps_os_probe = None
+    try:
+        if hasattr(torch, "_C") and hasattr(torch._C, "_mps_is_on_macos_or_newer"):
+            mps_os_probe = {
+                "ge_13_0": bool(torch._C._mps_is_on_macos_or_newer(13, 0)),
+                "ge_14_0": bool(torch._C._mps_is_on_macos_or_newer(14, 0)),
+                "ge_15_0": bool(torch._C._mps_is_on_macos_or_newer(15, 0)),
+            }
+    except Exception:
+        mps_os_probe = None
+
+    maxrss_mb = _maxrss_mb()
+
     print(
         json.dumps(
             {
@@ -296,7 +345,15 @@ def main():
                     "device": resolved_device,
                     "dtype": dtype,
                     "elapsed_ms": elapsed_ms,
+                    "maxrss_mb": maxrss_mb,
                     "torch_version": getattr(torch, "__version__", None),
+                    "platform": {
+                        "system": platform.system(),
+                        "release": platform.release(),
+                        "machine": platform.machine(),
+                        "mac_ver": platform.mac_ver()[0],
+                    },
+                    "mps_os_probe": mps_os_probe,
                     "mps_available": bool(
                         hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
                     ),
@@ -304,6 +361,7 @@ def main():
                     if hasattr(torch, "mps")
                     else None,
                     "stage_ms": stage_ms,
+                    "stage_rss_mb": stage_rss_mb,
                 },
             }
         )

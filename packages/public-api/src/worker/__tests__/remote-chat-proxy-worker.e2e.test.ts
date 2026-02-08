@@ -62,6 +62,11 @@ const createEnv = () => ({
   DEV_ALLOWED_ORIGINS: 'http://localhost:6173',
 });
 
+const createProdEnv = () => ({
+  ...createEnv(),
+  ENVIRONMENT: 'production',
+});
+
 const createApp = () => {
   const app = new Hono();
   applyRemoteChatRoutes(app, { standalone: true });
@@ -440,6 +445,54 @@ describe('Remote chat proxy session sync security', () => {
     const allCookies = setCookies.join(' ');
     expect(allCookies).toContain('aglit_remote_session=abc123');
     expect(allCookies).not.toContain('Domain=tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+
+  it('rejects tunnelUrl that is not allowed in production (host allowlist)', async () => {
+    const env = createProdEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        tunnelUrl: 'https://tunnel.example.com',
+        enabled: true,
+      })
+    );
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      throw new Error('fetch should not be called when tunnelUrl is rejected');
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/active?agentId=agent-1',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(502);
     fetchSpy.mockRestore();
   });
 

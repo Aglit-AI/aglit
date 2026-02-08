@@ -734,16 +734,65 @@ const setTokenCookies = (
   }
 };
 
-const normalizeBaseUrl = (value: string | null | undefined): string | null => {
+const DEFAULT_ALLOWED_TUNNEL_SUFFIXES = ['.trycloudflare.com', '.cfargotunnel.com'];
+
+const parseAllowedTunnelSuffixes = (env: RemoteChatEnv): string[] => {
+  const raw = (env as any).ALLOWED_TUNNEL_HOST_SUFFIXES;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return DEFAULT_ALLOWED_TUNNEL_SUFFIXES;
+  }
+  return raw
+    .split(',')
+    .map(v => v.trim().toLowerCase())
+    .filter(Boolean);
+};
+
+const isAllowedTunnelHost = (hostname: string, env: RemoteChatEnv): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  if (!normalized) return false;
+
+  // In production, keep a tight allowlist to reduce SSRF risk if tunnelUrl is ever polluted.
+  // In non-production, allow any hostname so local dev and tests can use stubs/domains.
+  const isProduction = env.ENVIRONMENT === 'production';
+  if (!isProduction) return true;
+
+  const allowSuffixes = parseAllowedTunnelSuffixes(env);
+  return allowSuffixes.some(
+    suffix => normalized === suffix.slice(1) || normalized.endsWith(suffix)
+  );
+};
+
+const normalizeTunnelOrigin = (
+  value: string | null | undefined,
+  env: RemoteChatEnv
+): { origin: string | null; reason?: string } => {
   if (!value) {
-    return null;
+    return { origin: null, reason: 'missing' };
   }
   try {
     const candidate = value.startsWith('http') ? value : `https://${value}`;
     const url = new URL(candidate);
-    return url.origin;
+
+    // Reject embedded credentials and any non-origin URL shapes.
+    if (url.username || url.password) {
+      return { origin: null, reason: 'credentials_in_url' };
+    }
+    if (url.pathname !== '/' || url.search || url.hash) {
+      return { origin: null, reason: 'non_origin_url' };
+    }
+
+    // In production, require https to avoid downgrade/mitm.
+    if (env.ENVIRONMENT === 'production' && url.protocol !== 'https:') {
+      return { origin: null, reason: 'https_required' };
+    }
+
+    if (!isAllowedTunnelHost(url.hostname, env)) {
+      return { origin: null, reason: 'host_not_allowed' };
+    }
+
+    return { origin: url.origin };
   } catch {
-    return null;
+    return { origin: null, reason: 'parse_error' };
   }
 };
 
@@ -1812,8 +1861,8 @@ const getTunnelRegistration = async (
     const parsed = JSON.parse(record) as TunnelRegistration;
     console.log('[RemoteChatProxy] getTunnelRegistration: found record:', {
       userId,
-      tunnelUrl: parsed.tunnelUrl,
       enabled: parsed.enabled,
+      hasTunnelUrl: Boolean(parsed.tunnelUrl),
     });
     return parsed;
   } catch (error) {
@@ -1857,7 +1906,6 @@ const resolveAgentBaseUrl = async (
   console.log('[RemoteChatProxy] resolveAgentBaseUrl tunnel check:', {
     userId: user.id,
     hasTunnelInfo: !!tunnelInfo,
-    tunnelUrl: tunnelInfo?.tunnelUrl ?? null,
     enabled: tunnelInfo?.enabled ?? null,
     deviceCount: tunnelInfo?.devices?.length ?? 0,
   });
@@ -1936,12 +1984,13 @@ const resolveAgentBaseUrl = async (
     targetDeviceName = chosenDevice.deviceName;
   }
 
-  const tunnelOrigin = normalizeBaseUrl(targetTunnelUrl);
+  const normalized = normalizeTunnelOrigin(targetTunnelUrl, getRemoteEnv(c));
+  const tunnelOrigin = normalized.origin;
   if (!tunnelOrigin) {
-    console.warn('[RemoteChatProxy] Failed to normalize tunnel URL:', {
+    console.warn('[RemoteChatProxy] Invalid tunnel URL rejected:', {
       userId: user.id,
-      tunnelUrl: targetTunnelUrl,
       deviceName: targetDeviceName,
+      reason: normalized.reason ?? 'invalid',
     });
     return respondWithError(
       c,
@@ -2715,7 +2764,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const forwardedPath = '/remote-access/user/api/chats/auth';
 
     for (const device of devicesToTry) {
-      const tunnelOrigin = normalizeBaseUrl(device.tunnelUrl);
+      const tunnelOrigin = normalizeTunnelOrigin(device.tunnelUrl, env).origin;
       if (!tunnelOrigin) {
         continue;
       }
