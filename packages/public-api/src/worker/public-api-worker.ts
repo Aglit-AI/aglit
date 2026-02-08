@@ -28,7 +28,6 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
   CLOUDFLARE_ACCOUNT_ID: string;
-  CLOUDFLARE_API_TOKEN?: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_PRO_PRICE_ID: string;
   STRIPE_BUSINESS_PRICE_ID: string;

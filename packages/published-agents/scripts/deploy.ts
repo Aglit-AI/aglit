@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
+import crypto from 'node:crypto';
 
 /**
  * Build ZIP archives for all published agents.
@@ -107,41 +108,48 @@ function readAgentStoreNamespaceId(): string {
 }
 
 const uploadKv = async (namespaceId: string, key: string, value: Buffer | string) => {
-  const accountId =
-    process.env.CLOUDFLARE_ACCOUNT_ID ||
-    process.env.AGLIT_CLOUDFLARE_ACCOUNT_ID ||
-    process.env.CF_ACCOUNT_ID;
-  const token =
-    process.env.CLOUDFLARE_API_TOKEN ||
-    process.env.AGLIT_CLOUDFLARE_API_TOKEN ||
-    process.env.CF_API_TOKEN;
+  // Avoid direct Cloudflare API calls in this repo (requires static API tokens).
+  // Use Wrangler instead, relying on `wrangler login` locally or CI-managed auth.
+  const tmpRoot = path.join(distRoot, 'tmp-kv');
+  ensureDir(tmpRoot);
 
-  if (!accountId || !token) {
-    if (IS_DEV) {
-      console.log(`⚠️  Skipping KV upload for ${key} (no Cloudflare creds in dev).`);
-      return;
-    }
-    throw new Error(
-      'Missing Cloudflare credentials (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN required)'
-    );
+  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
+  const tmpPath = path.join(tmpRoot, `kv-${hash}`);
+
+  if (Buffer.isBuffer(value)) {
+    fs.writeFileSync(tmpPath, value);
+  } else {
+    fs.writeFileSync(tmpPath, value, 'utf8');
   }
 
-  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/storage/kv/namespaces/${namespaceId}/values/${encodeURIComponent(
-    key
-  )}`;
-
-  const res = await fetch(url, {
-    method: 'PUT',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': typeof value === 'string' ? 'text/plain' : 'application/octet-stream',
-    },
-    body: value,
-  });
-
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`KV put failed for ${key}: ${res.status} ${text?.slice?.(0, 200)}`);
+  try {
+    await runCommand(
+      'pnpm',
+      [
+        '--dir',
+        path.join('packages', 'public-api'),
+        'exec',
+        'wrangler',
+        'kv',
+        'key',
+        'put',
+        key,
+        '--namespace-id',
+        namespaceId,
+        '--path',
+        tmpPath,
+        '--remote',
+        '--config',
+        'wrangler.toml',
+      ],
+      monorepoRoot
+    );
+  } catch (error) {
+    if (IS_DEV) {
+      console.log(`⚠️  Skipping KV upload for ${key} (wrangler not authenticated in dev).`);
+      return;
+    }
+    throw error;
   }
 };
 

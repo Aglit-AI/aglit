@@ -6,12 +6,13 @@ import { createInMemoryKV } from './helpers/in-memory-kv';
 const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
   ENVIRONMENT: 'test',
-  CLOUDFLARE_API_TOKEN: 'token',
   CLOUDFLARE_ACCOUNT_ID: 'account',
   SUBDOMAIN_ANALYTICS: { writeDataPoint: jest.fn() },
 });
 
-const createRegistration = (overrides: Partial<SubdomainRegistration> = {}): SubdomainRegistration => ({
+const createRegistration = (
+  overrides: Partial<SubdomainRegistration> = {}
+): SubdomainRegistration => ({
   subdomainHash: 'agent123',
   publicKey: '-----BEGIN PUBLIC KEY-----\nKEY\n-----END PUBLIC KEY-----',
   publicKeyFingerprint: 'fingerprint',

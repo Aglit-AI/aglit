@@ -25,6 +25,10 @@ const FORBIDDEN_FILENAMES = new Set([
   '.env.shared',
   '.npmrc',
   '.pypirc',
+  // Common local credential files
+  'google-play-key.json',
+  'credentials.json',
+  'oauth-tokens.json',
 ]);
 
 const FORBIDDEN_BASENAME_PREFIXES = ['.env.'];
@@ -45,7 +49,6 @@ const HIGH_RISK_KEYS = [
   'AGLIT_SPARKLE_PRIVATE_KEY',
   'SPARKLE_PRIVATE_KEY',
   'APPLE_APP_SPECIFIC_PASSWORD',
-  'CLOUDFLARE_API_TOKEN',
   'GOOGLE_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
@@ -81,7 +84,7 @@ const TEXT_EXTENSIONS = new Set([
 const MAX_TEXT_BYTES = 5 * 1024 * 1024; // 5MB per file (avoid huge scans)
 
 function parseArgs(argv) {
-  const args = { dirs: [...DEFAULT_DIRS] };
+  const args = { dirs: [...DEFAULT_DIRS], skipKeyNames: false };
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--dirs') {
@@ -91,6 +94,10 @@ function parseArgs(argv) {
         .split(',')
         .map(s => s.trim())
         .filter(Boolean);
+      continue;
+    }
+    if (a === '--skip-key-names') {
+      args.skipKeyNames = true;
       continue;
     }
     if (a === '--help' || a === '-h') {
@@ -145,9 +152,13 @@ function walk(dir) {
 function scanTextContent(content, { filePath }) {
   const findings = [];
 
-  for (const key of HIGH_RISK_KEYS) {
-    if (content.includes(key)) {
-      findings.push({ type: 'high_risk_key_name', name: key, filePath });
+  // Key-name checks are useful for web bundles where env keys should not be present,
+  // but can be noisy for server bundles that legitimately reference env binding names.
+  if (!scanTextContent.skipKeyNames) {
+    for (const key of HIGH_RISK_KEYS) {
+      if (content.includes(key)) {
+        findings.push({ type: 'high_risk_key_name', name: key, filePath });
+      }
     }
   }
 
@@ -213,9 +224,14 @@ function scanDir(rootDir) {
 function main() {
   const args = parseArgs(process.argv);
   if (args.help) {
-    console.log('Usage: node ../../scripts/deploy/security-scan-web.js [--dirs dist,dist-app,...]');
+    console.log(
+      'Usage: node ../../scripts/deploy/security-scan-web.js [--dirs dist,dist-app,...] [--skip-key-names]'
+    );
     process.exit(0);
   }
+
+  // Pass CLI option into the scanner without changing its signature.
+  scanTextContent.skipKeyNames = !!args.skipKeyNames;
 
   const results = args.dirs.map(scanDir);
   const allFindings = results.flatMap(r => r.findings);
@@ -243,4 +259,3 @@ function main() {
 if (require.main === module) {
   main();
 }
-

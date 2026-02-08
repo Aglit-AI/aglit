@@ -42,8 +42,9 @@ console.log(`  📊 Package.json: ${passed}/${total} checks passed\n`);
 console.log('2️⃣ Checking build configuration files...');
 const buildFiles = [
   'build/entitlements.mac.plist',
-  '.github/workflows/release.yml',
-  'scripts/release.js'
+  // Release/deploy is handled via local scripts (GitHub Actions workflows removed).
+  'packages/desktop-app/scripts/release.js',
+  'packages/desktop-app/scripts/deploy.js'
 ];
 
 let buildFilesFound = 0;
@@ -62,9 +63,9 @@ console.log(`  📊 Build files: ${buildFilesFound}/${buildFiles.length} found\n
 // Test 3: Check source files
 console.log('3️⃣ Checking auto-updater source files...');
 const sourceFiles = [
-  'packages/desktop-app/electron/services/auto-updater-service.ts',
+  'packages/desktop-app/api/src/services/core/auto-updater-service.ts',
   'packages/desktop-app/src/hooks/useAutoUpdater.ts',
-  'packages/desktop-app/src/components/ui/UpdateNotification.tsx',
+  'packages/desktop-app/src/components/UpdateNotification.tsx',
   'packages/desktop-app/electron/preload.ts' // Should contain updater API
 ];
 

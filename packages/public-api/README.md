@@ -33,23 +33,21 @@ Public API Router (aglit.ai/api/*)
 
 ## Deployment
 
-Production infrastructure is managed with **CDK for Terraform (CDKTF)**. The CDK project lives in `infra/` (referenced by `cdktf.json` in the package root) and codifies the Cloudflare Workers, KV namespace bindings, and DNS routes that were previously stored in `wrangler.toml`. The deploy script automatically downloads a pinned Terraform CLI into `infra/.terraform-bin` if it is not already present on your PATH.
+Deployment is managed with the **Wrangler CLI** (Workers + routes via the `wrangler*.toml` configs). CDKTF/Terraform has been sunset (for now).
 
 ### Prerequisites
 
-1. Cloudflare account with API token granting access to Workers, KV namespaces, and DNS for the target zone.
-2. `npm install` completed in the monorepo (CDKTF dependencies are declared in `package.json`).
+1. Cloudflare account with access to Workers, KV namespaces, and routes for the target zone.
+2. `pnpm install` completed in the monorepo.
 3. Latest TypeScript bundles produced with `pnpm run build`.
 
 ### Required environment variables
 
-Set the following variables before running `pnpm run deploy`. The deploy script automatically loads values from `packages/public-api/.env.local` if they are present, so you can keep a local, untracked copy populated with your secrets. (CI environments should export the same variables explicitly.)
+Set the following variables before running `pnpm run deploy` (these are Worker runtime configuration values, not Wrangler auth).
 
 | Variable | Purpose |
 | --- | --- |
-| `CLOUDFLARE_API_TOKEN` | Cloudflare API token used by Terraform |
 | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID |
-| `CLOUDFLARE_ZONE_ID` | Zone ID for the target domain |
 | `DOMAIN` | Base domain (e.g. `aglit.ai`) |
 | `APP_HOST` | App hostname (`app.${DOMAIN}` by default) |
 | `GOOGLE_CLIENT_ID` | OAuth client ID consumed by the Workers |
@@ -58,23 +56,16 @@ Set the following variables before running `pnpm run deploy`. The deploy script 
 | `CF_SUBDOMAIN_REGISTRY_NAMESPACE_ID` | KV namespace ID for subdomain metadata |
 | `CF_SUBSCRIPTION_REGISTRY_NAMESPACE_ID` | KV namespace ID for subscription data |
 
-Additional overrides (worker names, compatibility dates, etc.) are documented in `infra/main.ts` and can be supplied as optional environment variables.
+Additional overrides (worker names, compatibility dates, etc.) are documented in the `wrangler*.toml` configs and can be supplied as optional environment variables.
 
-### Deploying with CDKTF
+### Deploying
 
 ```bash
 cd packages/public-api
 
-# Synthesise and deploy the Cloudflare resources defined in infra/main.ts
 pnpm run deploy
-
-# Useful helpers
-pnpm run infra:synth   # inspect the generated Terraform plan
-pnpm run infra:get     # refresh provider bindings after upgrades
-pnpm run infra:destroy # tear down the deployed stack
 ```
-
-The deploy script runs `pnpm run build` to ensure the worker bundles under `dist/worker/*.js` are up to date, then executes `cdktf deploy --auto-approve`, keeping the Cloudflare configuration in sync with the CDKTF definitions.
+This deploys both workers using Wrangler (and applies route configuration from the `wrangler*.toml` files).
 
 ## API Endpoints
 

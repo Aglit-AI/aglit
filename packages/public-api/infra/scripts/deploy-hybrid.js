@@ -2,14 +2,10 @@
 'use strict';
 
 /**
- * Hybrid deployment script that works around Cloudflare Terraform provider bugs.
+ * Wrangler deployment script for the public-api + subdomain-proxy workers.
  *
- * Strategy:
- * 1. Deploy workers using Wrangler CLI (always works)
- * 2. Deploy routes and other resources using Terraform (only non-worker resources)
- *
- * This avoids the "Provider produced inconsistent result" error with startup_time_ms
- * while still managing routes and other infrastructure with Terraform.
+ * This repo previously experimented with Terraform/CDKTF, but that's been sunset for now.
+ * Routes are managed via the `wrangler*.toml` config files.
  */
 
 const { spawn, execSync } = require('child_process');
@@ -173,11 +169,11 @@ async function main() {
   loadProductionEnv();
 
   console.log('='.repeat(60));
-  console.log('HYBRID DEPLOYMENT: Wrangler + Terraform');
+  console.log('DEPLOYMENT: Wrangler');
   console.log('='.repeat(60));
 
   // Step 1: Deploy workers using Wrangler
-  console.log('\n[1/3] Deploying workers with Wrangler...\n');
+  console.log('\n[1/2] Deploying workers with Wrangler...\n');
 
   try {
     await runCommand('wrangler', ['deploy', '--config', 'wrangler.toml']);
@@ -196,20 +192,13 @@ async function main() {
   }
 
   // Step 2: Upload APNs secrets for push notifications
-  console.log('\n[2/3] Uploading APNs push notification secrets...\n');
+  console.log('\n[2/2] Uploading APNs push notification secrets...\n');
   await uploadAPNsSecrets();
-
-  // Step 3: Note about Terraform state
-  console.log('\n[3/3] Terraform state management\n');
-  console.log('NOTE: Workers are now deployed via Wrangler.');
-  console.log('The Terraform state may be out of sync, but the workers are live.');
-  console.log('Routes are managed separately via Wrangler configuration files.');
 
   console.log('\n' + '='.repeat(60));
   console.log('DEPLOYMENT COMPLETE');
   console.log('='.repeat(60));
   console.log('\nWorkers deployed successfully using Wrangler.');
-  console.log('Both workers are now live on Cloudflare.');
 }
 
 main().catch(error => {

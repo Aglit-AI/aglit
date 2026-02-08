@@ -10,7 +10,6 @@ const createEnv = () => ({
   GOOGLE_CLIENT_ID: 'client',
   GOOGLE_CLIENT_SECRET: 'secret',
   CLOUDFLARE_ACCOUNT_ID: 'account',
-  CLOUDFLARE_API_TOKEN: 'token',
   STRIPE_SECRET_KEY: 'sk_test',
   STRIPE_PRO_PRICE_ID: 'price_pro',
   STRIPE_BUSINESS_PRICE_ID: 'price_business',

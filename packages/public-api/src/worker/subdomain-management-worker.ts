@@ -22,7 +22,6 @@ interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
   USER_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
-  CLOUDFLARE_API_TOKEN: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   DEBUG?: string;
   RATE_LIMIT_WINDOW_MINUTES?: string;
@@ -42,7 +41,8 @@ app.use('*', async (c, next) => {
   const storage = new CloudflareKVStorage({
     namespace: 'SUBDOMAIN_REGISTRY',
     accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-    apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
+    // Workers use KV bindings directly; no Cloudflare API token required.
+    apiToken: '',
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   const managementService = new SubdomainManagementService(storage);
@@ -128,7 +128,8 @@ app.get('*', async c => {
     const storage = new CloudflareKVStorage({
       namespace: 'SUBDOMAIN_REGISTRY',
       accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-      apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
+      // Workers use KV bindings directly; no Cloudflare API token required.
+      apiToken: '',
       kv: c.env.SUBDOMAIN_REGISTRY,
     });
     const registration = await storage.get<SubdomainRegistration>(

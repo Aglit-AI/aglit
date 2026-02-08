@@ -28,23 +28,6 @@ export class StorageFactory {
       return StorageFactory.defaultConfig;
     }
 
-    // Check environment variables for Cloudflare KV configuration
-    const kvNamespace = process.env.CLOUDFLARE_KV_NAMESPACE;
-    const kvAccountId = process.env.CLOUDFLARE_ACCOUNT_ID;
-    const kvApiToken = process.env.CLOUDFLARE_API_TOKEN;
-
-    if (kvNamespace && kvAccountId && kvApiToken) {
-      console.log('🗄️ [StorageFactory] Using Cloudflare KV storage from environment');
-      return {
-        type: 'cloudflare-kv',
-        config: {
-          namespace: kvNamespace,
-          accountId: kvAccountId,
-          apiToken: kvApiToken,
-        },
-      };
-    }
-
     // Default to file storage
     console.log('🗄️ [StorageFactory] Using file storage (default)');
     return {

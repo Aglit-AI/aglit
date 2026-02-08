@@ -15,7 +15,6 @@ import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-ty
 interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
-  CLOUDFLARE_API_TOKEN: string;
   CLOUDFLARE_ACCOUNT_ID: string;
   DEBUG?: string;
   SUBDOMAIN_ANALYTICS?: AnalyticsEngineDataset;
@@ -61,7 +60,8 @@ app.use('*', async (c, next) => {
   const storage = new CloudflareKVStorage({
     namespace: 'SUBDOMAIN_REGISTRY',
     accountId: c.env.CLOUDFLARE_ACCOUNT_ID,
-    apiToken: c.env.CLOUDFLARE_API_TOKEN || '',
+    // Workers use KV bindings directly; no Cloudflare API token required.
+    apiToken: '',
     kv: c.env.SUBDOMAIN_REGISTRY,
   });
   c.set('storage', storage);

@@ -2954,7 +2954,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             return null;
           }
           try {
-            const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+            const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
             if (!text.startsWith('{')) {
               return null;
             }

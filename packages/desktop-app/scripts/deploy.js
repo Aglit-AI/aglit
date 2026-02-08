@@ -1211,7 +1211,6 @@ const HIGH_RISK_ENV_KEYS = new Set([
   'AGLIT_SPARKLE_PRIVATE_KEY',
   'SPARKLE_PRIVATE_KEY',
   'APPLE_APP_SPECIFIC_PASSWORD',
-  'CLOUDFLARE_API_TOKEN',
   'GOOGLE_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
@@ -1460,7 +1459,9 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
         if (finding.highRiskKeys) {
           error(`    - ${finding.entry}: ${finding.highRiskKeys.join(', ')}`);
         } else if (finding.forbiddenFileName) {
-          error(`    - ${finding.entry}: forbidden credential filename (${finding.forbiddenFileName})`);
+          error(
+            `    - ${finding.entry}: forbidden credential filename (${finding.forbiddenFileName})`
+          );
         } else {
           error(`    - ${finding.entry}: forbidden`);
         }
@@ -1513,7 +1514,13 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
   }
 
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-  const resourcesDir = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app', 'Contents', 'Resources');
+  const resourcesDir = path.join(
+    releaseDir,
+    `mac-${arch}`,
+    'Aglit AI.app',
+    'Contents',
+    'Resources'
+  );
   const appAsarPath = path.join(resourcesDir, 'app.asar');
 
   // These should never appear in production artifacts.

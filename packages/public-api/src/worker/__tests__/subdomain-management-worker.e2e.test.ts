@@ -7,17 +7,12 @@ const createEnv = () => ({
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
   USER_REGISTRY: createInMemoryKV(),
   ENVIRONMENT: 'test',
-  CLOUDFLARE_API_TOKEN: 'token',
   CLOUDFLARE_ACCOUNT_ID: 'account',
 });
 
 describe('Subdomain management worker', () => {
   it('rejects requests outside aglit.ai domains', async () => {
-    const response = await app.request(
-      'https://example.com/',
-      { method: 'GET' },
-      createEnv()
-    );
+    const response = await app.request('https://example.com/', { method: 'GET' }, createEnv());
 
     expect(response.status).toBe(400);
     const payload = (await response.json()) as { error?: string };
@@ -47,11 +42,7 @@ describe('Subdomain management worker', () => {
 
     await env.SUBDOMAIN_REGISTRY.put('agent123', JSON.stringify(registration));
 
-    const response = await app.request(
-      'https://agent123.aglit.ai/',
-      { method: 'GET' },
-      env
-    );
+    const response = await app.request('https://agent123.aglit.ai/', { method: 'GET' }, env);
 
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toContain('text/html');
