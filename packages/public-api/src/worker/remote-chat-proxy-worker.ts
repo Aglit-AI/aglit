@@ -1871,6 +1871,38 @@ const getTunnelRegistration = async (
   }
 };
 
+const SENSITIVE_LOG_HEADERS = new Set([
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'x-aglit-remote-session',
+  'x-aglit-request-signature',
+]);
+
+const headersForLog = (headers: Headers): Record<string, unknown> => {
+  const out: Record<string, unknown> = {};
+  for (const [rawKey, rawValue] of headers.entries()) {
+    const key = rawKey.toLowerCase();
+    if (SENSITIVE_LOG_HEADERS.has(key)) {
+      out[key] = rawValue ? true : false;
+      continue;
+    }
+    out[key] = rawValue;
+  }
+  return out;
+};
+
+const urlForLog = (url: string): string => {
+  try {
+    const parsed = new URL(url);
+    // Never log query params (they can contain tokens, signatures, etc.).
+    return `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    // Best-effort: strip query/hash if present.
+    return url.split(/[?#]/)[0] ?? url;
+  }
+};
+
 const resolveAgentBaseUrl = async (
   c: HonoRequestContext,
   authenticatedUser: AuthenticatedUser,
@@ -2923,7 +2955,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     console.log('[RemoteChatProxy] ========== WebSocket Upgrade Debug ==========');
     console.log('[RemoteChatProxy] Incoming WebSocket upgrade request');
-    console.log('[RemoteChatProxy]   Original URL:', url.toString());
+    console.log('[RemoteChatProxy]   Original URL:', urlForLog(url.toString()));
     console.log('[RemoteChatProxy]   forwardedPath:', forwardedPath);
     console.log('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
     console.log('[RemoteChatProxy]   agentId:', agentId);
@@ -2941,7 +2973,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     const targetUrl = target.toString();
 
-    console.log('[RemoteChatProxy]   Target URL for fetch:', targetUrl);
+    console.log('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
 
     // Build headers for WebSocket proxy, adding remote session from query or cookie
     const wsHeaders = new Headers(c.req.raw.headers);
@@ -2967,10 +2999,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       !!remoteSessionToken,
       remoteSessionFromCookie ? '(cookie)' : remoteSessionFromQuery ? '(query)' : '(none)'
     );
-    console.log(
-      '[RemoteChatProxy]   Headers being sent:',
-      Object.fromEntries((wsHeaders as any).entries())
-    );
+    console.log('[RemoteChatProxy]   Headers being sent:', headersForLog(wsHeaders));
     console.log('[RemoteChatProxy] =============================================');
 
     // Check if we're in local development mode (targeting localhost)
@@ -2995,7 +3024,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         wsTarget.searchParams.set('userEmail', authenticatedUser.email);
       }
       const wsTargetUrl = wsTarget.toString();
-      console.log('[RemoteChatProxy] Local dev WebSocket target:', wsTargetUrl);
+      console.log('[RemoteChatProxy] Local dev WebSocket target:', urlForLog(wsTargetUrl));
 
       try {
         // Create a WebSocket pair - one side for client, one for server relay
@@ -3143,7 +3172,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     // Production path: use fetch-based WebSocket proxy through cloudflared tunnels
     try {
-      console.log('[RemoteChatProxy] Attempting WebSocket proxy to:', targetUrl);
+      console.log('[RemoteChatProxy] Attempting WebSocket proxy to:', urlForLog(targetUrl));
 
       // For Cloudflare Workers WebSocket proxying through cloudflared tunnels,
       // we forward the upgrade request and return the response directly.
@@ -3187,7 +3216,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       console.warn('[RemoteChatProxy] ❌ Upstream WebSocket upgrade failed', {
         status: upstreamResponse.status,
         statusText: upstreamResponse.statusText,
-        targetUrl,
+        targetUrl: urlForLog(targetUrl),
         errorBody: errorBody.substring(0, 500),
       });
 
@@ -3206,7 +3235,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       console.error('[RemoteChatProxy] Error details:', {
         message: error instanceof Error ? error.message : String(error),
         name: error instanceof Error ? error.name : 'unknown',
-        targetUrl,
+        targetUrl: urlForLog(targetUrl),
         agentBaseUrl: currentAgentBaseUrl,
       });
       return respondWithError(
@@ -3215,7 +3244,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           status: 502,
           code: 'websocket_proxy_error',
           title: 'WebSocket proxy error',
-          message: `Failed to connect WebSocket to your desktop. Target: ${targetUrl}, Error: ${error instanceof Error ? error.message : String(error)}`,
+          message: `Failed to connect WebSocket to your desktop. Error: ${error instanceof Error ? error.message : String(error)}`,
         },
         nonce
       );
@@ -3253,13 +3282,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     const targetUrl = target.toString();
     console.log('[RemoteChatProxy] Forwarding to agent URL', {
-      targetUrl,
+      targetUrl: urlForLog(targetUrl),
       forwardedPath,
       originalPath: url.pathname,
-      originalSearch: url.search,
+      queryKeys: Array.from(target.searchParams.keys()),
     });
     console.log('[RemoteChatProxy] Proxying request', {
-      targetUrl,
+      targetUrl: urlForLog(targetUrl),
       agentBaseUrl: currentAgentBaseUrl,
       userEmail: authenticatedUser.email,
       authSource: authenticatedUser.source,

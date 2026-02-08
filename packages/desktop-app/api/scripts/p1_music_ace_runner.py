@@ -122,6 +122,15 @@ def main():
                 data = data.detach().cpu().float().numpy()
             else:
                 data = np.asarray(data, dtype=np.float32)
+            # Normalize very quiet outputs so the resulting WAV is audible.
+            # Some runs can produce near-silent waveforms (peak << 0.1).
+            try:
+                peak = float(np.max(np.abs(data))) if data.size else 0.0
+                if peak > 0.0 and peak < 0.1:
+                    gain = 0.9 / peak
+                    data = np.clip(data * gain, -1.0, 1.0)
+            except Exception:
+                pass
             # torchaudio uses (channels, samples); soundfile uses (samples, channels).
             if data.ndim == 2 and data.shape[0] <= 8:
                 data = data.T

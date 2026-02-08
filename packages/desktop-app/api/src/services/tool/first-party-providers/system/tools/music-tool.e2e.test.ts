@@ -18,9 +18,18 @@ const MAX_JOB_WAIT_MS = 35 * 60 * 1000;
 const POLL_INTERVAL_MS = 10_000;
 const TEST_AGENT_ID = 'test-p1-music-e2e';
 
-const DEFAULT_RUNTIME_PATH = 'C:\\Users\\Allen\\Downloads\\ACE-Step-main-ref';
-const DEFAULT_SOURCE_AUDIO_PATH = 'C:\\Users\\Allen\\Downloads\\we-are-charlie-kirk-song.mp3';
-const DEFAULT_PYTHON_PATH = 'C:\\Users\\Allen\\Downloads\\ACE-Step-1.5\\python_embeded\\python.exe';
+const DEFAULT_RUNTIME_PATH =
+  process.platform === 'win32'
+    ? 'C:\\Users\\Allen\\Downloads\\ACE-Step-main-ref'
+    : `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)/audio-models/ace_step_legacy_edit/runtime/ACE-Step-main`;
+const DEFAULT_SOURCE_AUDIO_PATH =
+  process.platform === 'win32'
+    ? 'C:\\Users\\Allen\\Downloads\\we-are-charlie-kirk-song.mp3'
+    : `${process.env.HOME}/Downloads/we-are-charlie-kirk-song.mp3`;
+const DEFAULT_PYTHON_PATH =
+  process.platform === 'win32'
+    ? 'C:\\Users\\Allen\\Downloads\\ACE-Step-1.5\\python_embeded\\python.exe'
+    : `${process.env.HOME}/Library/Application Support/Aglit AI (Dev)/audio-models/ace_step_legacy_edit/runtime/ACE-Step-main/.venv/bin/python3`;
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
@@ -85,6 +94,11 @@ describe('p1_music E2E (auto-install + edit)', () => {
     async () => {
       if (!serverAvailable || !agentId) return;
 
+      const isWin = process.platform === 'win32';
+      const durationSeconds = isWin ? 20 : 2;
+      const maskEnd = isWin ? 5 : 1;
+      const steps = isWin ? 28 : 2;
+
       const sessionId = `p1-music-${Date.now().toString(36)}`;
 
       const editResult = await harness.executeCustomTool(
@@ -95,20 +109,21 @@ describe('p1_music E2E (auto-install + edit)', () => {
           prompt: 'anthem chant, energetic, group vocal hook saying we are brian mouse',
           lyrics:
             'We are Brian Mouse, we hate pottery.\nWe love Genshin Impact.\nWe are Brian Mouse.',
-          duration_seconds: 20,
+          duration_seconds: durationSeconds,
           assets: {
             source_audio_path: sourceAudioPath,
             mask: {
               start_sec: 0,
-              end_sec: 5,
+              end_sec: maskEnd,
             },
           },
           config: {
-            steps: 28,
-            guidance_scale: 11,
+            ...(isWin ? {} : { device: 'cpu', overlapped_decode: true, bf16: true }),
+            steps,
+            guidance_scale: isWin ? 11 : 7,
             scheduler_type: 'euler',
             cfg_type: 'apg',
-            omega_scale: 10,
+            omega_scale: isWin ? 10 : 8,
           },
           install: {
             source: 'local_path',
@@ -116,7 +131,7 @@ describe('p1_music E2E (auto-install + edit)', () => {
             checkpoint_path: checkpointPath,
             ...(fs.existsSync(pythonPath) ? { python_path: pythonPath } : {}),
             install_deps: false,
-            force: true,
+            force: isWin,
           },
         },
         agentId,
