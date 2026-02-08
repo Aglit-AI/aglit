@@ -181,6 +181,13 @@ function parseEnvFile(filePath) {
 
 // Load environment variables from .env.shared, .env.development or .env.production
 function loadEnvFile() {
+  const argv = process.argv.slice(2);
+  const envPreset =
+    (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
+    (argv.includes('--prod') || argv.includes('--production') ? 'production' : '') ||
+    (argv.includes('--dev') || argv.includes('--development') ? 'development' : '') ||
+    (process.env.NODE_ENV === 'production' ? 'production' : 'production');
+
   const envVars = {};
   const loadedFiles = [];
 
@@ -191,24 +198,29 @@ function loadEnvFile() {
     loadedFiles.push('.env.shared');
   }
 
-  // 2. Load root .env.development or .env.production (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD)
-  let rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.development');
-  let rootEnvName = '.env.development';
+  // 2. Load root .env (contains APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD).
+  // Default to production for deploys to avoid accidentally using local/dev credentials.
+  let rootEnvName = envPreset === 'development' ? '.env.development' : '.env.production';
+  let rootEnvPath = path.join(__dirname, '..', '..', '..', rootEnvName);
   if (!fs.existsSync(rootEnvPath)) {
-    rootEnvPath = path.join(__dirname, '..', '..', '..', '.env.production');
-    rootEnvName = '.env.production';
+    // Fallback to whatever exists.
+    const fallbackName = rootEnvName === '.env.production' ? '.env.development' : '.env.production';
+    rootEnvName = fallbackName;
+    rootEnvPath = path.join(__dirname, '..', '..', '..', rootEnvName);
   }
   if (fs.existsSync(rootEnvPath)) {
     Object.assign(envVars, parseEnvFile(rootEnvPath));
     loadedFiles.push(`root ${rootEnvName}`);
   }
 
-  // 3. Load local .env.development or .env.production (overrides)
-  let localEnvPath = path.join(__dirname, '..', '.env.development');
-  let localEnvName = '.env.development';
+  // 3. Load local .env.* (overrides)
+  let localEnvName = envPreset === 'development' ? '.env.development' : '.env.production';
+  let localEnvPath = path.join(__dirname, '..', localEnvName);
   if (!fs.existsSync(localEnvPath)) {
-    localEnvPath = path.join(__dirname, '..', '.env.production');
-    localEnvName = '.env.production';
+    const fallbackName =
+      localEnvName === '.env.production' ? '.env.development' : '.env.production';
+    localEnvName = fallbackName;
+    localEnvPath = path.join(__dirname, '..', localEnvName);
   }
   if (fs.existsSync(localEnvPath)) {
     Object.assign(envVars, parseEnvFile(localEnvPath));
