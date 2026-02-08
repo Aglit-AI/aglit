@@ -16,7 +16,17 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+
+let AdmZip = null;
+try {
+  // Prefer a pure-JS zip reader to avoid depending on `unzip` (not present on Windows by default).
+  // adm-zip is already used in the repo; it's sufficient for listing entries + reading small text files.
+  // Note: This is a best-effort scan for obvious leaks; it intentionally limits text reads to MAX_TEXT_BYTES.
+  // eslint-disable-next-line global-require
+  AdmZip = require('adm-zip');
+} catch {
+  AdmZip = null;
+}
 
 const FORBIDDEN_BASENAMES = new Set([
   '.env',
@@ -91,35 +101,6 @@ function isProbablyText(entryName) {
   return TEXT_EXTENSIONS.has(ext);
 }
 
-function listZipEntries(zipPath) {
-  // unzip -Z1 prints one entry per line.
-  const out = execSync(`unzip -Z1 ${JSON.stringify(zipPath)}`, {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: 50 * 1024 * 1024,
-  });
-  return out
-    .split(/\r?\n/)
-    .map(s => s.trim())
-    .filter(Boolean);
-}
-
-function readZipEntryText(zipPath, entryName) {
-  // Only attempt for likely-text files; limit output size.
-  if (!isProbablyText(entryName)) return null;
-  try {
-    const out = execSync(`unzip -p ${JSON.stringify(zipPath)} ${JSON.stringify(entryName)}`, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-      maxBuffer: MAX_TEXT_BYTES + 1024 * 1024, // small headroom
-    });
-    if (!out) return '';
-    return out.length > MAX_TEXT_BYTES ? out.slice(0, MAX_TEXT_BYTES) : out;
-  } catch {
-    return null;
-  }
-}
-
 function scanText(content, fileLabel) {
   const findings = [];
   for (const pattern of SECRET_VALUE_PATTERNS) {
@@ -132,15 +113,23 @@ function scanText(content, fileLabel) {
 }
 
 function scanZip(zipPath) {
+  if (!AdmZip) {
+    throw new Error(
+      'Zip scanner dependency missing: adm-zip. Install dependencies (pnpm install) before deploying.'
+    );
+  }
+
   const findings = [];
-  const entries = listZipEntries(zipPath);
+  const zip = new AdmZip(zipPath);
+  const entries = zip.getEntries();
 
   for (const entry of entries) {
-    if (entry.endsWith('/')) continue;
-    const base = entry.split('/').pop() || entry;
+    if (entry.isDirectory) continue;
+    const entryName = entry.entryName || '';
+    const base = entryName.split('/').pop() || entryName;
 
     if (shouldFlagFileName(base)) {
-      findings.push({ type: 'forbidden_filename', name: base, file: `${zipPath}:${entry}` });
+      findings.push({ type: 'forbidden_filename', name: base, file: `${zipPath}:${entryName}` });
       continue;
     }
 
@@ -148,14 +137,30 @@ function scanZip(zipPath) {
     if (FORBIDDEN_EXTENSIONS.has(ext)) {
       // Allow the standard embedded provisioning profile inside iOS IPAs.
       if (!(ext === '.mobileprovision' && base === 'embedded.mobileprovision')) {
-        findings.push({ type: 'forbidden_extension', name: ext, file: `${zipPath}:${entry}` });
+        findings.push({ type: 'forbidden_extension', name: ext, file: `${zipPath}:${entryName}` });
         continue;
       }
     }
 
-    const text = readZipEntryText(zipPath, entry);
-    if (text != null) {
-      findings.push(...scanText(text, `${zipPath}:${entry}`));
+    // Only attempt for likely-text files; keep the scan bounded (avoid huge memory usage).
+    if (!isProbablyText(entryName)) continue;
+
+    const declaredSize =
+      entry.header && typeof entry.header.size === 'number' ? entry.header.size : null;
+    if (declaredSize != null && declaredSize > MAX_TEXT_BYTES) {
+      continue;
+    }
+
+    try {
+      const data = entry.getData();
+      if (!data || data.length === 0) continue;
+      const text =
+        data.length > MAX_TEXT_BYTES
+          ? data.slice(0, MAX_TEXT_BYTES).toString('utf8')
+          : data.toString('utf8');
+      findings.push(...scanText(text, `${zipPath}:${entryName}`));
+    } catch {
+      // Ignore unreadable entries; the scan is best-effort.
     }
   }
 
