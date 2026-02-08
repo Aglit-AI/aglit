@@ -34,7 +34,15 @@ function loadEnvFile(envPath, options = {}) {
 // Load env from repo root (shared first, then development, then local override)
 const repoRoot = path.join(__dirname, '..', '..', '..');
 loadEnvFile(path.join(repoRoot, '.env.shared'));
-loadEnvFile(path.join(repoRoot, '.env.development'));
+const rawArgs = process.argv.slice(2);
+const envPreset =
+  (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
+  (rawArgs.includes('--prod') || rawArgs.includes('--production') ? 'production' : '') ||
+  (rawArgs.includes('--dev') || rawArgs.includes('--development') ? 'development' : '') ||
+  // Deploy scripts should default to production creds.
+  (process.env.NODE_ENV === 'development' ? 'development' : 'production');
+const rootEnvFile = envPreset === 'development' ? '.env.development' : '.env.production';
+loadEnvFile(path.join(repoRoot, rootEnvFile));
 loadEnvFile(path.join(repoRoot, '.env.local'), { override: true });
 
 // Configuration

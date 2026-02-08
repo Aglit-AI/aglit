@@ -16,7 +16,8 @@ const { ensureJavaHome } = require('./resolve-java');
 const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
 // Load environment variables from env files
-function loadEnvFile(envPath) {
+function loadEnvFile(envPath, options = {}) {
+  const { override = false } = options;
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
     envContent.split('\n').forEach(line => {
@@ -24,7 +25,7 @@ function loadEnvFile(envPath) {
       if (match) {
         const key = match[1].trim();
         const value = match[2].trim();
-        if (!process.env[key]) {
+        if (override || !process.env[key]) {
           process.env[key] = value;
         }
       }
@@ -32,9 +33,20 @@ function loadEnvFile(envPath) {
   }
 }
 
-// Load env from root .env.development then .env.local
-loadEnvFile(path.join(__dirname, '..', '..', '..', '.env.development'));
-loadEnvFile(path.join(__dirname, '..', '.env.local'));
+// Load env from repo root (shared first, then env-specific, then local override)
+const rawArgs = process.argv.slice(2);
+const envPreset =
+  (process.env.AGLIT_ENV_PRESET || process.env.ENV_PRESET || '').trim().toLowerCase() ||
+  (rawArgs.includes('--prod') || rawArgs.includes('--production') ? 'production' : '') ||
+  (rawArgs.includes('--dev') || rawArgs.includes('--development') ? 'development' : '') ||
+  // Deploy scripts should default to production creds.
+  (process.env.NODE_ENV === 'development' ? 'development' : 'production');
+const repoRoot = path.join(__dirname, '..', '..', '..');
+loadEnvFile(path.join(repoRoot, '.env.shared'));
+loadEnvFile(
+  path.join(repoRoot, envPreset === 'development' ? '.env.development' : '.env.production')
+);
+loadEnvFile(path.join(__dirname, '..', '.env.local'), { override: true });
 
 // Configuration
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
@@ -60,7 +72,9 @@ function success(message) {
 function run(command, options = {}) {
   if (!options.silent) {
     const sanitizedCommand = options.sanitize
-      ? command.replace(/--storepass\s+"[^"]+"/g, '--storepass "***"')
+      ? command
+          .replace(/--storepass\s+"[^"]+"/g, '--storepass "***"')
+          .replace(/--keypass\s+"[^"]+"/g, '--keypass "***"')
       : command;
     log(`Running: ${sanitizedCommand}`);
   }
@@ -280,14 +294,26 @@ function ensureReleaseKeystore() {
   );
 
   success('Release keystore generated at android/app/release.keystore');
-  log('');
-  log('IMPORTANT: Save these credentials in your .env.local:');
-  log(`  ANDROID_KEYSTORE_PASSWORD=${password}`);
-  log(`  ANDROID_KEY_ALIAS=${alias}`);
-  log(`  ANDROID_KEY_PASSWORD=${password}`);
-  log('');
-  log('Back up the release.keystore file securely. You cannot replace it');
-  log('once uploaded to Google Play.');
+
+  // Persist credentials to packages/mobile-app/.env.local (ignored) instead of printing secrets.
+  const envLocalPath = path.join(__dirname, '..', '.env.local');
+  const existing = fs.existsSync(envLocalPath) ? fs.readFileSync(envLocalPath, 'utf8') : '';
+  const lines = existing.split(/\r?\n/);
+  const upsert = (key, value) => {
+    const idx = lines.findIndex(l => l.startsWith(`${key}=`));
+    if (idx >= 0) lines[idx] = `${key}=${value}`;
+    else lines.push(`${key}=${value}`);
+  };
+  upsert('ANDROID_KEYSTORE_PASSWORD', password);
+  upsert('ANDROID_KEY_ALIAS', alias);
+  upsert('ANDROID_KEY_PASSWORD', password);
+  fs.writeFileSync(envLocalPath, `${lines.filter(Boolean).join('\n')}\n`, 'utf8');
+  try {
+    fs.chmodSync(envLocalPath, 0o600);
+  } catch {
+    // ignore
+  }
+  log('Wrote Android keystore credentials to packages/mobile-app/.env.local (values not printed).');
 
   // Set in process env for this run
   process.env.ANDROID_KEYSTORE_PASSWORD = password;
@@ -404,16 +430,52 @@ async function submitToGooglePlay(artifactPath, track) {
     return;
   }
 
-  if (!process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH) {
-    error('GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH not set - skipping Google Play submission');
-    error('Set up Google Play service account and add the key path to .env.local');
-    log('See MOBILE_DEPLOYMENT.md for setup instructions.');
-    return;
-  }
+  const resolveServiceAccountKeyPath = () => {
+    const fromEnvPath = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+    if (fromEnvPath) {
+      const candidate = path.isAbsolute(fromEnvPath)
+        ? fromEnvPath
+        : path.resolve(__dirname, '..', fromEnvPath);
+      if (fs.existsSync(candidate)) return candidate;
+    }
 
-  const keyPath = path.resolve(__dirname, '..', process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH);
-  if (!fs.existsSync(keyPath)) {
-    error(`Google Play service account key not found at: ${keyPath}`);
+    const fromEnvJson = process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON;
+    if (fromEnvJson && fromEnvJson.trim().startsWith('{')) {
+      const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
+      fs.writeFileSync(tmpPath, fromEnvJson, { encoding: 'utf8', mode: 0o600 });
+      return tmpPath;
+    }
+
+    // Fallback: fetch from GCP Secret Manager if gcloud is available.
+    const secretName =
+      process.env.GOOGLE_PLAY_KEY_SECRET_NAME ||
+      (envPreset === 'development'
+        ? 'aglit-google-play-service-account-key-development'
+        : 'aglit-google-play-service-account-key-production');
+    const projectId = process.env.GCP_PROJECT_ID || 'peak-tide-473203-f4';
+    try {
+      const json = execSync(
+        `gcloud secrets versions access latest --secret=${secretName} --project=${projectId}`,
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      );
+      if (json && json.trim().startsWith('{')) {
+        const tmpPath = path.join(os.tmpdir(), `aglit-google-play-key-${Date.now()}.json`);
+        fs.writeFileSync(tmpPath, json, { encoding: 'utf8', mode: 0o600 });
+        return tmpPath;
+      }
+    } catch {
+      // ignore
+    }
+
+    return null;
+  };
+
+  const keyPath = resolveServiceAccountKeyPath();
+  if (!keyPath) {
+    error('Google Play service account key not available - skipping Google Play submission');
+    error(
+      'Set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH in packages/mobile-app/.env.local, or set GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_JSON, or configure gcloud access.'
+    );
     return;
   }
 
