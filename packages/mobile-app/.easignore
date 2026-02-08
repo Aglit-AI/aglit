@@ -1,0 +1,22 @@
+# EAS build upload ignore list (applies even if root .gitignore isn't used as build context)
+#
+# Keep this tight: exclude local secrets and credential files that should never
+# be uploaded to EAS or end up in build artifacts.
+
+.env.local
+.env.*.local
+
+google-play-key.json
+**/google-play-key.json
+
+credentials.json
+oauth-tokens.json
+
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.mobileprovision
+*.pem
+*.key
+

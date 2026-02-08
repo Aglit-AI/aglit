@@ -13,6 +13,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { ensureJavaHome } = require('./resolve-java');
+const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
 // Load environment variables from env files
 function loadEnvFile(envPath) {
@@ -440,6 +441,9 @@ async function submitToGooglePlay(artifactPath, track) {
     return;
   }
 
+  // Last-chance scan for submit-only mode where main() didn't have an artifactPath.
+  securityScanReleaseArtifact(resolvedArtifact);
+
   const serviceAccount = JSON.parse(fs.readFileSync(keyPath, 'utf8'));
   if (!serviceAccount.client_email || !serviceAccount.private_key) {
     error('Service account JSON missing client_email or private_key');
@@ -568,6 +572,28 @@ Requirements:
 - Release keystore at android/app/release.keystore (auto-generated if missing)
 - For Google Play submission: GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH in .env.local
 `);
+}
+
+function securityScanReleaseArtifact(artifactPath) {
+  if (!artifactPath) {
+    // EAS cloud build: no local artifact to scan.
+    log('Skipping release security scan (no local artifact path available)');
+    return;
+  }
+  if (!fs.existsSync(artifactPath)) {
+    error(`Release security scan failed: artifact not found: ${artifactPath}`);
+    process.exit(1);
+  }
+  log(`Running release security scan (${path.basename(artifactPath)})...`);
+  const findings = scanReleaseZip(artifactPath);
+  if (findings.length > 0) {
+    error('Release security scan failed: potential credential leak detected');
+    for (const f of findings) {
+      error(`- ${f.type}:${f.name} in ${f.file}`);
+    }
+    process.exit(1);
+  }
+  success('Release security scan passed');
 }
 
 async function main() {
@@ -737,6 +763,11 @@ async function main() {
         artifactPath = buildAPKFlag ? buildAPK() : buildAAB();
       }
     }
+
+    // 2.5 Security scan the local artifact before submission.
+    // If this is submit-only, artifactPath may come from --artifact or be null; scanReleaseZip will
+    // be invoked on the resolved AAB in submitToGooglePlay as well.
+    securityScanReleaseArtifact(artifactPath);
 
     // 3. Submit to Google Play (unless build-only)
     if (!buildOnly) {

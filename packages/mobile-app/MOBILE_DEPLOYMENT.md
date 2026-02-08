@@ -39,6 +39,8 @@ pnpm run dev:android      # Android emulator
 - Environment variables in `.env.local`:
   ```bash
   APPLE_ID=developers@aglit.ai
+  # Generate in Apple ID -> Sign-In and Security -> App-Specific Passwords
+  # Never commit this value.
   APPLE_APP_SPECIFIC_PASSWORD=xxxx-xxxx-xxxx-xxxx
   ```
 
@@ -122,7 +124,7 @@ EXPO_TOKEN=your-expo-token-here
 **Already configured:**
 - Apple ID: `developers@aglit.ai`
 - Team ID: `8DVJD3J343`
-- App-specific password: `xxxx-xxxx-xxxx-xxxx`
+- App-specific password: set locally in `.env.local` (do not commit)
 
 **Required: Create App in App Store Connect**
 

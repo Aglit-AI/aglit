@@ -6,3 +6,23 @@ web-build/
 
 # Compiled output
 App.js
+
+# Local secrets / credentials (never commit)
+.env.local
+.env.*.local
+
+# Local build/export artifacts (can contain bundled code; keep out of git)
+dist-export-ios/
+dist-export-android/
+
+google-play-key.json
+**/google-play-key.json
+credentials.json
+oauth-tokens.json
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.mobileprovision
+*.pem
+*.key

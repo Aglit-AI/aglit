@@ -51,6 +51,14 @@ const SECRET_NAME_PROD = 'aglit-env-production';
 const SECRET_NAME_SHARED = process.env.GCP_SHARED_SECRET_NAME || 'aglit-env-shared';
 const SKIP_SHARED_SYNC = process.env.AGLIT_ENV_SKIP_SHARED === '1';
 
+// Optional: store Google Play service account JSON as its own Secret Manager secret.
+// This avoids embedding large/binary-ish JSON into the env bundle secret.
+const GOOGLE_PLAY_KEY_SECRET_NAME_DEV =
+  process.env.GOOGLE_PLAY_KEY_SECRET_NAME_DEV || 'aglit-google-play-service-account-key-development';
+const GOOGLE_PLAY_KEY_SECRET_NAME_PROD =
+  process.env.GOOGLE_PLAY_KEY_SECRET_NAME_PROD || 'aglit-google-play-service-account-key-production';
+const SKIP_GOOGLE_PLAY_KEY_UPLOAD = process.env.AGLIT_SKIP_GOOGLE_PLAY_KEY_UPLOAD === '1';
+
 // Stripe webhook forwarding config
 const STRIPE_WEBHOOK_ENDPOINT = 'http://localhost:8787/api/webhooks/stripe';
 
@@ -85,6 +93,62 @@ function parseEnvFile(filePath) {
   }
 
   return env;
+}
+
+function resolvePathCandidates(pathRaw) {
+  if (!pathRaw || typeof pathRaw !== 'string') return [];
+  const trimmed = pathRaw.trim();
+  if (!trimmed) return [];
+
+  // Absolute path: trust it.
+  if (path.isAbsolute(trimmed)) return [trimmed];
+
+  // Relative: prefer mobile-app dir first (docs recommend placing the key there),
+  // then fall back to repo root.
+  const mobileRoot = path.join(ROOT_DIR, 'packages', 'mobile-app');
+  return [path.resolve(mobileRoot, trimmed), path.resolve(ROOT_DIR, trimmed)];
+}
+
+function resolveGooglePlayServiceAccountKeyPath({ envFileEnv }) {
+  // 1) From the env bundle (.env.development/.env.production) if present
+  const fromRootEnv = envFileEnv?.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+  for (const candidate of resolvePathCandidates(fromRootEnv)) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+
+  // 2) From packages/mobile-app/.env.local if present (common local-only setup)
+  const mobileEnvLocal = path.join(ROOT_DIR, 'packages', 'mobile-app', '.env.local');
+  if (fs.existsSync(mobileEnvLocal)) {
+    const mobileLocalEnv = parseEnvFile(mobileEnvLocal);
+    const fromMobileLocal = mobileLocalEnv?.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY_PATH;
+    for (const candidate of resolvePathCandidates(fromMobileLocal)) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+
+  // 3) Conventional default location
+  const conventional = path.join(ROOT_DIR, 'packages', 'mobile-app', 'google-play-key.json');
+  if (fs.existsSync(conventional)) return conventional;
+
+  return null;
+}
+
+function uploadFileToGcpSecret({ filePath, secretName, label }) {
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`File not found: ${filePath}`);
+  }
+
+  console.log(`☁️  Uploading ${label} to Google Cloud Secret Manager...`);
+  console.log(`   Project: ${GCP_PROJECT_ID}`);
+  console.log(`   Secret: ${secretName}`);
+  console.log(`   File: ${filePath}`);
+
+  ensureSecretExists(secretName);
+  execSync(
+    `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file=${filePath}`,
+    { stdio: 'inherit', env: GCLOUD_ENV }
+  );
+  console.log(`✅ Uploaded ${label} to ${secretName}`);
 }
 
 function ensureSecretExists(secretName) {
@@ -307,6 +371,34 @@ function uploadToGcp(environment) {
   }
 
   uploadEnvFileToGcp({ envFile, secretName, label: environment });
+
+  if (SKIP_GOOGLE_PLAY_KEY_UPLOAD) {
+    console.log('ℹ️  Skipping Google Play key upload (AGLIT_SKIP_GOOGLE_PLAY_KEY_UPLOAD=1)');
+    return;
+  }
+
+  // Also upload the Google Play service account JSON if available locally.
+  // Non-fatal: we don’t want commits to fail if the key isn’t present on a dev machine.
+  try {
+    const envFileEnv = parseEnvFile(envFile);
+    const keyPath = resolveGooglePlayServiceAccountKeyPath({ envFileEnv });
+    if (!keyPath) {
+      console.log('⏭️  Skipping Google Play key upload (no key file found locally)');
+      return;
+    }
+
+    const playSecretName =
+      environment === 'prod' ? GOOGLE_PLAY_KEY_SECRET_NAME_PROD : GOOGLE_PLAY_KEY_SECRET_NAME_DEV;
+    uploadFileToGcpSecret({
+      filePath: keyPath,
+      secretName: playSecretName,
+      label: `${environment} Google Play service account key`,
+    });
+  } catch (err) {
+    console.log(
+      `⚠️  Google Play key upload failed (non-blocking): ${err?.message || String(err)}`
+    );
+  }
 }
 
 /**

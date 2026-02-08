@@ -11,6 +11,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { scanZip: scanReleaseZip } = require('./security-scan-release');
 
 // Load environment variables from env files
 function loadEnvFile(envPath, options = {}) {
@@ -441,6 +442,19 @@ function uploadToAppStore(ipaPath) {
   success('Go to https://appstoreconnect.apple.com to submit for review.');
 }
 
+function securityScanReleaseArtifact(ipaPath) {
+  log('Running release security scan (IPA)...');
+  const findings = scanReleaseZip(ipaPath);
+  if (findings.length > 0) {
+    error('Release security scan failed: potential credential leak detected');
+    for (const f of findings) {
+      error(`- ${f.type}:${f.name} in ${f.file}`);
+    }
+    process.exit(1);
+  }
+  success('Release security scan passed');
+}
+
 async function maybeTriggerAgenticAppStoreSubmit(params) {
   const { enabled, ipaPath, version, build } = params;
   if (!enabled) return null;
@@ -823,6 +837,9 @@ async function main() {
 
       log(`Using existing IPA: ${ipaPath}`);
     }
+
+    // 3. Security scan before any upload step.
+    securityScanReleaseArtifact(ipaPath);
 
     // 3. Upload to App Store (unless build-only)
     if (!buildOnly) {
