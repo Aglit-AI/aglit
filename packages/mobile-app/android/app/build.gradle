@@ -92,8 +92,8 @@ android {
         applicationId 'ai.aglit.mobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '8')
-        versionName findProperty('ANDROID_VERSION_NAME') ?: '1.0.48'
+        versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '9')
+        versionName findProperty('ANDROID_VERSION_NAME') ?: '1.0.49'
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
