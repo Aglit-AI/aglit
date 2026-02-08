@@ -22,6 +22,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { createHash } = require('crypto');
 const { execSync, spawn, spawnSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
@@ -184,6 +185,111 @@ function envObjectsEqual(a, b) {
   return true;
 }
 
+function stableStringifyEnv(envObj) {
+  const sorted = {};
+  for (const key of Object.keys(envObj).sort()) {
+    sorted[key] = envObj[key];
+  }
+  return JSON.stringify(sorted);
+}
+
+function hashEnvObject(envObj) {
+  return createHash('sha256').update(stableStringifyEnv(envObj)).digest('hex');
+}
+
+function syncStatePathForEnvFile(envFile) {
+  return path.join(path.dirname(envFile), `${path.basename(envFile)}.sync.json`);
+}
+
+function readSyncState(envFile) {
+  const statePath = syncStatePathForEnvFile(envFile);
+  if (!fs.existsSync(statePath)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(statePath, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeSyncState(envFile, state) {
+  const statePath = syncStatePathForEnvFile(envFile);
+  try {
+    fs.writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
+  } catch {
+    // Non-fatal: sync state is only used for safer downloads.
+  }
+}
+
+function listEnvDiffKeys(localEnv, remoteEnv) {
+  const allKeys = new Set([...Object.keys(remoteEnv), ...Object.keys(localEnv)]);
+  const missingLocal = [];
+  const missingRemote = [];
+  const mismatched = [];
+
+  for (const key of allKeys) {
+    const hasLocal = Object.prototype.hasOwnProperty.call(localEnv, key);
+    const hasRemote = Object.prototype.hasOwnProperty.call(remoteEnv, key);
+    if (hasRemote && !hasLocal) {
+      missingLocal.push(key);
+      continue;
+    }
+    if (hasLocal && !hasRemote) {
+      missingRemote.push(key);
+      continue;
+    }
+    if (hasLocal && hasRemote && localEnv[key] !== remoteEnv[key]) {
+      mismatched.push(key);
+    }
+  }
+
+  missingLocal.sort();
+  missingRemote.sort();
+  mismatched.sort();
+  return { missingLocal, missingRemote, mismatched };
+}
+
+function getLatestSecretCreateTime(secretName) {
+  try {
+    const out = execSync(
+      `${GCLOUD_BIN} secrets versions list ${secretName} --project=${GCP_PROJECT_ID} --limit=1 --sort-by=~createTime --format="value(createTime)"`,
+      { encoding: 'utf8', env: GCLOUD_ENV }
+    ).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+async function promptDownloadConflict({ envFile, label, secretName, diff }) {
+  // Never print secret values. Only show key names that differ.
+  const readline = require('readline');
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+
+  const summarize = (arr) => {
+    if (!arr.length) return '(none)';
+    const max = 20;
+    if (arr.length <= max) return arr.join(', ');
+    return `${arr.slice(0, max).join(', ')} (+${arr.length - max} more)`;
+  };
+
+  console.log(`\n❌ ${label} env conflict detected.`);
+  console.log(`   Local file: ${envFile}`);
+  console.log(`   Remote secret: ${secretName}`);
+  console.log(`   - Missing locally: ${summarize(diff.missingLocal)}`);
+  console.log(`   - Missing in GCP: ${summarize(diff.missingRemote)}`);
+  console.log(`   - Mismatched: ${summarize(diff.mismatched)}`);
+  console.log('\nChoose how to resolve:');
+  console.log('  [R] Replace local file with GCP (download)');
+  console.log('  [K] Keep local file (do nothing)');
+  console.log('  [U] Upload local file to GCP (creates a new secret version)');
+  console.log('  [Q] Quit with error');
+
+  const answer = await new Promise((resolve) => rl.question('Selection (R/K/U/Q): ', resolve));
+  rl.close();
+  const choice = String(answer || '').trim().toUpperCase();
+  return choice;
+}
+
 function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) {
   const secrets = parseEnvFile(envFile);
   if (Object.keys(secrets).length === 0) {
@@ -228,11 +334,99 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
       { encoding: 'utf8', env: GCLOUD_ENV }
     );
 
-    const secrets = JSON.parse(secretData);
-    const currentSecrets = parseEnvFile(envFile);
-    if (envObjectsEqual(currentSecrets, secrets)) {
+    const remoteSecrets = JSON.parse(secretData);
+    const remoteHash = hashEnvObject(remoteSecrets);
+    const localSecrets = parseEnvFile(envFile);
+    const localHash = hashEnvObject(localSecrets);
+
+    if (envObjectsEqual(localSecrets, remoteSecrets)) {
       console.log(`✅ ${path.basename(envFile)} is already up to date; skipping rewrite`);
+      writeSyncState(envFile, {
+        secretName,
+        label,
+        remoteHash,
+        localHash,
+        lastSyncAt: new Date().toISOString(),
+      });
       return;
+    }
+
+    const syncState = readSyncState(envFile);
+    const hasSyncState = Boolean(syncState && syncState.remoteHash && syncState.localHash);
+
+    const localExists = fs.existsSync(envFile);
+    const localMtimeMs = localExists ? fs.statSync(envFile).mtimeMs : null;
+    const remoteCreateTime = getLatestSecretCreateTime(secretName);
+    const remoteCreateMs = remoteCreateTime ? Date.parse(remoteCreateTime) : null;
+
+    const diff = listEnvDiffKeys(localSecrets, remoteSecrets);
+
+    // Safety policy:
+    // - Never overwrite if local file appears to have been edited since last sync (or is newer than remote).
+    // - On conflict, prompt in TTY; otherwise exit with instructions.
+    const isTtyInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+    let canOverwrite = false;
+    if (!localExists || Object.keys(localSecrets).length === 0) {
+      canOverwrite = true;
+    } else if (hasSyncState) {
+      const localChangedSinceSync = syncState.localHash !== localHash;
+      const remoteChangedSinceSync = syncState.remoteHash !== remoteHash;
+
+      if (!localChangedSinceSync && remoteChangedSinceSync) {
+        // Local matches last synced state; remote advanced. Safe to overwrite.
+        canOverwrite = true;
+      } else if (!localChangedSinceSync && !remoteChangedSinceSync) {
+        // State says both unchanged, but content differs => inconsistent state; treat as conflict.
+        canOverwrite = false;
+      } else {
+        // Local changed (with or without remote change) => conflict.
+        canOverwrite = false;
+      }
+    } else if (remoteCreateMs && localMtimeMs) {
+      // Heuristic when no prior sync state exists.
+      // Only overwrite if remote secret version is newer than local file modification time.
+      canOverwrite = remoteCreateMs > localMtimeMs;
+    }
+
+    if (!canOverwrite) {
+      const messageLines = [
+        `❌ Refusing to overwrite ${envFile} because it differs from GCP and appears locally modified.`,
+        `   This avoids losing local changes during dev startup.`,
+        `   - Missing locally: ${diff.missingLocal.join(', ') || '(none)'}`,
+        `   - Missing in GCP: ${diff.missingRemote.join(', ') || '(none)'}`,
+        `   - Mismatched: ${diff.mismatched.join(', ') || '(none)'}`,
+        `   Resolve by choosing one:`,
+        `   1) Keep local: do nothing (recommended if you just rotated locally)`,
+        `   2) Upload local to GCP: node scripts/dev/env-manager.js upload ${label === 'production' ? 'prod' : 'dev'}`,
+        `   3) Force download (overwrite local): AGLIT_ENV_DOWNLOAD_FORCE=1 node scripts/dev/env-manager.js download ${label === 'production' ? 'prod' : 'dev'}`,
+      ];
+
+      if (isTtyInteractive && process.env.AGLIT_ENV_DOWNLOAD_NONINTERACTIVE !== '1') {
+        // eslint-disable-next-line no-loop-func
+        return (async () => {
+          const choice = await promptDownloadConflict({ envFile, label, secretName, diff });
+          if (choice === 'R') {
+            // proceed to overwrite
+          } else if (choice === 'U') {
+            uploadEnvFileToGcp({ envFile, secretName, label });
+            return;
+          } else if (choice === 'K') {
+            console.log('✅ Kept local file; no changes made.');
+            return;
+          }
+          console.error(messageLines.join('\n'));
+          process.exit(1);
+        })();
+      }
+
+      console.error(messageLines.join('\n'));
+      process.exit(1);
+    }
+
+    if (process.env.AGLIT_ENV_DOWNLOAD_FORCE === '1') {
+      // Allow overwrite even if heuristic can't prove remote is newer, but still keep conflict prompt above.
+      // (Force mode is intended for CI/manual recovery only.)
     }
 
     const header = `# ==============================================================================
@@ -242,8 +436,18 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
 # Last updated: ${new Date().toISOString()}
 # ==============================================================================`;
 
-    writeEnvFile(envFile, secrets, header);
-    console.log(`✅ Downloaded ${Object.keys(secrets).length} secrets to ${path.basename(envFile)}`);
+    writeEnvFile(envFile, remoteSecrets, header);
+    writeSyncState(envFile, {
+      secretName,
+      label,
+      remoteHash,
+      localHash: remoteHash,
+      lastSyncAt: new Date().toISOString(),
+      remoteCreateTime: remoteCreateTime || undefined,
+    });
+    console.log(
+      `✅ Downloaded ${Object.keys(remoteSecrets).length} secrets to ${path.basename(envFile)}`
+    );
   } catch (error) {
     if (allowMissing) {
       console.warn(`⚠️  Failed to download ${label} secrets: ${error.message}`);

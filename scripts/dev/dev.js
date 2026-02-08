@@ -25,8 +25,9 @@ if (isWin) {
     });
   }
 
+  // Avoid overwriting local env edits on startup. Check only; resolve manually or via git hook.
   if (shouldPullEnv) {
-    spawnSync('node', ['scripts/dev/env-manager.js', 'download', 'dev'], {
+    spawnSync('node', ['scripts/dev/env-manager.js', 'check', 'dev'], {
       cwd: root,
       stdio: 'inherit',
       shell: isWin,

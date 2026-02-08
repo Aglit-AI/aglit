@@ -16,8 +16,10 @@ export TERM="${TERM:-xterm-256color}"
 if [[ "${AGLIT_SKIP_GCP_SETUP}" != "1" ]]; then
   node "$PROJECT_ROOT/scripts/install/ensure-gcloud.js" || true
 fi
-if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" && "${AGLIT_SKIP_GCP_PULL}" != "1" ]]; then
-  node "$PROJECT_ROOT/scripts/dev/env-manager.js" download dev || true
+# Do not auto-download secrets on every dev boot: it can overwrite local rotations/edits.
+# Instead, check and let the user explicitly resolve (or rely on git hooks on pull).
+if [[ "${AGLIT_SKIP_GCP_CHECK}" != "1" ]]; then
+  node "$PROJECT_ROOT/scripts/dev/env-manager.js" check dev || true
 fi
 
 # Ensure stale dev ports are cleared before boot

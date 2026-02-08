@@ -29,6 +29,7 @@ out
 .env.development
 .env.production
 .env.local
+.env.*.sync.json
 .env*.local
 
 # Package-level env files with secrets
