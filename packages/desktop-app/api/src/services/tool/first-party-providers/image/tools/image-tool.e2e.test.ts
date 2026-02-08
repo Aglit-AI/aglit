@@ -221,6 +221,9 @@ describe('p1_image E2E', () => {
         agentId,
         { sessionId, timeout: 300_000 }
       );
+      if (!startResult.success) {
+        console.log('startResult failed:', startResult);
+      }
       expect(startResult.success).toBe(true);
 
       const statusResult = await harness.executeCustomTool(
@@ -241,7 +244,7 @@ describe('p1_image E2E', () => {
   );
 
   (RUN_GENERATE ? it : it.skip)(
-    'generates an orange-cat variant from reference image',
+    'generates an orange-cat variant from reference image (Flux2, safe defaults)',
     async () => {
       if (!serverAvailable || !agentId) return;
       if (!fs.existsSync(sourceImagePath)) {
@@ -261,16 +264,20 @@ describe('p1_image E2E', () => {
             'same cat on the same white steps, preserve pose and composition, fur color changed to orange tabby, photorealistic',
           imagePath: sourceImagePath,
           outputPath,
-          width: 1024,
-          height: 640,
-          steps: 6,
+          width: 512,
+          height: 320,
+          steps: 4,
           guidance: 2.5,
+          seed: 1337,
           timeoutMs: 600_000,
         },
         agentId,
         { sessionId: `p1-image-generate-${Date.now().toString(36)}`, timeout: 620_000 }
       );
 
+      if (!result.success) {
+        console.log('generate failed:', result);
+      }
       expect(result.success).toBe(true);
       const data = extractToolData(harness, result);
       const generatedPath = data?.outputPath || outputPath;
@@ -278,50 +285,111 @@ describe('p1_image E2E', () => {
       expect(fs.existsSync(generatedPath)).toBe(true);
       expect(fs.statSync(generatedPath).size).toBeGreaterThan(1024);
       expect(typeof data?.elapsedSec).toBe('number');
+      console.log(`generate elapsedSec=${data.elapsedSec} output=${generatedPath}`);
+      maybeOpenFiles([generatedPath]);
     },
     TEST_TIMEOUT_MS
   );
 
   (RUN_INPAINT ? it : it.skip)(
-    'runs FLUX Fill inpaint with provided mask',
+    'runs Flux2 inpaint with a broad (cat-sized) mask and then a full-image mask',
     async () => {
       if (!serverAvailable || !agentId) return;
       if (!fs.existsSync(sourceImagePath)) {
         throw new Error(`Source image not found: ${sourceImagePath}`);
       }
-      if (!fs.existsSync(maskPath)) {
-        throw new Error(`Mask image not found: ${maskPath}`);
-      }
 
-      const outputPath = path.join(
-        os.tmpdir(),
-        `p1_image_e2e_inpaint_${Date.now().toString(36)}.png`
+      const tmp = os.tmpdir();
+      const maskBroad = path.join(tmp, `p1_image_e2e_mask_broad_${Date.now().toString(36)}.png`);
+      const maskFull = path.join(tmp, `p1_image_e2e_mask_full_${Date.now().toString(36)}.png`);
+
+      // Generate masks at the same resolution the tool will use (maxSide=512, rounded to 16).
+      const sharp = require('sharp');
+      const meta = await sharp(sourceImagePath).metadata();
+      const srcW = meta?.width ?? 512;
+      const srcH = meta?.height ?? 512;
+      const maxSide = 512;
+      const scale = Math.min(1, maxSide / Math.max(srcW, srcH));
+      const w = Math.max(256, Math.round((srcW * scale) / 16) * 16);
+      const h = Math.max(256, Math.round((srcH * scale) / 16) * 16);
+
+      await writeMaskPng({ outputPath: maskBroad, width: w, height: h, rectW: 0.9, rectH: 0.9 });
+      await writeMaskPng({ outputPath: maskFull, width: w, height: h, rectW: 1.0, rectH: 1.0 });
+
+      const prompt =
+        'preserve scene, pose, and lighting. Change the cat fur color to black while keeping realistic fur texture. Keep background unchanged.';
+
+      const outputPathBroad = path.join(
+        tmp,
+        `p1_image_e2e_inpaint_broad_${Date.now().toString(36)}.png`
       );
-      const result = await harness.executeCustomTool(
+      const resultBroad = await harness.executeCustomTool(
         'p1_image',
         {
           action: 'inpaint',
           ...baseArgs(),
-          prompt:
-            'preserve scene and pose, make the cat orange tabby while keeping realistic fur detail',
+          prompt,
           imagePath: sourceImagePath,
-          maskPath,
-          outputPath,
-          steps: 10,
-          guidance: 14,
+          maskPath: maskBroad,
+          outputPath: outputPathBroad,
+          steps: 4,
+          guidance: 2.5,
+          maxSide: 512,
+          seed: 1337,
           timeoutMs: 600_000,
         },
         agentId,
-        { sessionId: `p1-image-inpaint-${Date.now().toString(36)}`, timeout: 620_000 }
+        { sessionId: `p1-image-inpaint-broad-${Date.now().toString(36)}`, timeout: 620_000 }
       );
 
-      expect(result.success).toBe(true);
-      const data = extractToolData(harness, result);
-      const generatedPath = data?.outputPath || outputPath;
-      expect(typeof generatedPath).toBe('string');
-      expect(fs.existsSync(generatedPath)).toBe(true);
-      expect(fs.statSync(generatedPath).size).toBeGreaterThan(1024);
-      expect(typeof data?.elapsedSec).toBe('number');
+      if (!resultBroad.success) {
+        console.log('inpaint(broad) failed:', resultBroad);
+      }
+      expect(resultBroad.success).toBe(true);
+      const dataBroad = extractToolData(harness, resultBroad);
+      const broadPath = dataBroad?.outputPath || outputPathBroad;
+      expect(typeof broadPath).toBe('string');
+      expect(fs.existsSync(broadPath)).toBe(true);
+      expect(fs.statSync(broadPath).size).toBeGreaterThan(1024);
+      expect(typeof dataBroad?.elapsedSec).toBe('number');
+      console.log(`inpaint(broad) elapsedSec=${dataBroad.elapsedSec} output=${broadPath}`);
+
+      const outputPathFull = path.join(
+        tmp,
+        `p1_image_e2e_inpaint_full_${Date.now().toString(36)}.png`
+      );
+      const resultFull = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'inpaint',
+          ...baseArgs(),
+          prompt,
+          imagePath: sourceImagePath,
+          maskPath: maskFull,
+          outputPath: outputPathFull,
+          steps: 4,
+          guidance: 2.5,
+          maxSide: 512,
+          seed: 1337,
+          timeoutMs: 600_000,
+        },
+        agentId,
+        { sessionId: `p1-image-inpaint-full-${Date.now().toString(36)}`, timeout: 620_000 }
+      );
+
+      if (!resultFull.success) {
+        console.log('inpaint(full) failed:', resultFull);
+      }
+      expect(resultFull.success).toBe(true);
+      const dataFull = extractToolData(harness, resultFull);
+      const fullPath = dataFull?.outputPath || outputPathFull;
+      expect(typeof fullPath).toBe('string');
+      expect(fs.existsSync(fullPath)).toBe(true);
+      expect(fs.statSync(fullPath).size).toBeGreaterThan(1024);
+      expect(typeof dataFull?.elapsedSec).toBe('number');
+      console.log(`inpaint(full) elapsedSec=${dataFull.elapsedSec} output=${fullPath}`);
+
+      maybeOpenFiles([broadPath, fullPath]);
     },
     TEST_TIMEOUT_MS
   );
