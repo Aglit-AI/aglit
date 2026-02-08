@@ -7,6 +7,13 @@ cd "$repo_root"
 
 # Sync environment secrets to Google Cloud Secret Manager (only if env files changed)
 sync_secrets_to_gcp() {
+  # Security: never upload secrets implicitly on developer machines.
+  # Opt-in with AGLIT_ENABLE_GCP_UPLOAD=1 (AGLIT_SKIP_GCP_UPLOAD=1 still forces skip).
+  if [ "$AGLIT_ENABLE_GCP_UPLOAD" != "1" ]; then
+    echo "ℹ️  Skipping GCP secrets upload (set AGLIT_ENABLE_GCP_UPLOAD=1 to enable)"
+    return 0
+  fi
+
   if [ "$AGLIT_SKIP_GCP_UPLOAD" = "1" ]; then
     echo "ℹ️  Skipping GCP secrets upload (AGLIT_SKIP_GCP_UPLOAD=1)"
     return 0
