@@ -63,6 +63,21 @@ const getEnabledDevices = (record: TunnelRegistration): DeviceRegistration[] => 
   if (record.devices && record.devices.length > 0) {
     return record.devices.filter(d => d.enabled);
   }
+  // Legacy single-device format: { tunnelUrl, enabled }.
+  // Treat it as a single enabled device so routing continues to work for older records.
+  if (record.tunnelUrl && (record.enabled ?? true)) {
+    const now = new Date().toISOString();
+    return [
+      {
+        deviceId: 'legacy',
+        deviceName: 'Desktop',
+        tunnelUrl: record.tunnelUrl,
+        enabled: true,
+        registeredAt: now,
+        lastUpdated: now,
+      },
+    ];
+  }
   return [];
 };
 
@@ -2384,11 +2399,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   });
 
   const rawAuthHeader = c.req.header('Authorization') ?? c.req.header('authorization');
-  if (rawAuthHeader) {
-    console.log('[RemoteChatProxy] Incoming Authorization header', rawAuthHeader.slice(0, 16));
-  } else {
-    console.log('[RemoteChatProxy] No Authorization header on request', url.pathname);
-  }
+  // Never log auth headers (even partially) to avoid credential leakage in worker logs.
+  console.log('[RemoteChatProxy] Auth header present', {
+    hasAuthHeader: Boolean(rawAuthHeader),
+    path: url.pathname,
+  });
   if (isRemoteUserPath) {
     console.log('[RemoteChatProxy] Debug request (remote-access/user)', {
       path: url.pathname,

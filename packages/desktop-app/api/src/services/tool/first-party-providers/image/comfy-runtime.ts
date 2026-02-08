@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import { spawn, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as net from 'net';
 
 import { PathManager } from '../../../../utils/path-manager';
 import { ComfyRunPromptResult, executeComfyPrompt, stageComfyImageInput } from './comfy-prompt';
@@ -56,11 +57,26 @@ const RUNTIME_DIRNAME = 'image-runtime';
 const STATE_FILENAME = 'comfy-runtime.json';
 const LOG_FILENAME = 'comfy-server.log';
 
-const FLUX2_REQUIRED_FILES = [
-  'models/unet/flux-2-klein-4b-fp8.safetensors',
-  'models/text_encoders/qwen_3_4b_fp4_flux2.safetensors',
-  'models/vae/flux2-vae.safetensors',
-];
+// Flux2 weights come in multiple quantization variants. On macOS (MPS) we
+// generally prefer non-FP8/FP4 weights for compatibility.
+const FLUX2_REQUIRED_GROUPS: string[][] =
+  process.platform === 'darwin'
+    ? [
+        ['models/unet/flux-2-klein-4b.safetensors', 'models/unet/flux-2-klein-4b-fp8.safetensors'],
+        [
+          'models/text_encoders/qwen_3_4b.safetensors',
+          'models/text_encoders/qwen_3_4b_fp4_flux2.safetensors',
+        ],
+        ['models/vae/flux2-vae.safetensors'],
+      ]
+    : [
+        ['models/unet/flux-2-klein-4b-fp8.safetensors', 'models/unet/flux-2-klein-4b.safetensors'],
+        [
+          'models/text_encoders/qwen_3_4b_fp4_flux2.safetensors',
+          'models/text_encoders/qwen_3_4b.safetensors',
+        ],
+        ['models/vae/flux2-vae.safetensors'],
+      ];
 
 const FLUX_FILL_REQUIRED_FILES = [
   'models/unet/black-forest-labs_FLUX.1-Fill-dev_flux1-fill-dev_fp8.safetensors',
@@ -245,6 +261,35 @@ const pidAlive = (pid?: number): boolean => {
   }
 };
 
+const isPortInUse = async (port: number): Promise<boolean> => {
+  // Fast, cross-platform check. If something is listening we will get EADDRINUSE.
+  return await new Promise(resolve => {
+    const server = net.createServer();
+    server.once('error', (err: any) => {
+      resolve(Boolean(err && err.code === 'EADDRINUSE'));
+    });
+    server.once('listening', () => {
+      server.close(() => resolve(false));
+    });
+    server.listen(port, '127.0.0.1');
+  });
+};
+
+const pidsListeningOnPort = (port: number): number[] => {
+  // Best-effort. If lsof is unavailable or blocked, return empty list.
+  try {
+    if (process.platform === 'win32') return [];
+    const result = runCommand('lsof', ['-nP', '-t', `-iTCP:${port}`, '-sTCP:LISTEN']);
+    if (!result.ok) return [];
+    return result.stdout
+      .split('\n')
+      .map(line => Number(line.trim()))
+      .filter(n => Number.isFinite(n) && n > 0);
+  } catch {
+    return [];
+  }
+};
+
 const fetchJson = async (
   url: string,
   options?: RequestInit,
@@ -292,16 +337,16 @@ const waitForHealthy = async (port: number, timeoutMs: number): Promise<boolean>
 
 const modelCheck = (
   comfyRoot: string,
-  relativePaths: string[]
+  requiredGroups: string[][]
 ): { ok: boolean; missing: string[] } => {
-  const missing = relativePaths.filter(relativePath => {
-    const target = path.join(comfyRoot, relativePath);
-    return !fs.existsSync(target);
-  });
-  return {
-    ok: missing.length === 0,
-    missing,
-  };
+  const missing: string[] = [];
+  for (const group of requiredGroups) {
+    const exists = group.some(relativePath => fs.existsSync(path.join(comfyRoot, relativePath)));
+    if (!exists) {
+      missing.push(group[0]);
+    }
+  }
+  return { ok: missing.length === 0, missing };
 };
 
 export const getComfyStatus = async (params?: {
@@ -323,8 +368,11 @@ export const getComfyStatus = async (params?: {
     clearState();
   }
 
-  const flux2 = modelCheck(comfyRoot, FLUX2_REQUIRED_FILES);
-  const fluxFill = modelCheck(comfyRoot, FLUX_FILL_REQUIRED_FILES);
+  const flux2 = modelCheck(comfyRoot, FLUX2_REQUIRED_GROUPS);
+  const fluxFill = modelCheck(
+    comfyRoot,
+    FLUX_FILL_REQUIRED_FILES.map(relativePath => [relativePath])
+  );
 
   return {
     installed,
@@ -480,6 +528,25 @@ export const startComfyServer = async (params?: {
     };
   }
 
+  // If something is already bound but unhealthy, try to stop it to avoid
+  // starting multiple ComfyUI instances and OOMing on macOS.
+  if (await isPortInUse(port)) {
+    const state = readState();
+    const statePid = state?.port === port ? state?.pid : undefined;
+    if (statePid && pidAlive(statePid)) {
+      killProcess(statePid);
+    } else {
+      for (const listenerPid of pidsListeningOnPort(port)) {
+        if (pidAlive(listenerPid)) {
+          killProcess(listenerPid);
+        }
+      }
+    }
+    clearState();
+    // Give the OS a moment to release the port.
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+
   const logFile = comfyLogPath();
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
   const fd = fs.openSync(logFile, 'a');
@@ -492,11 +559,22 @@ export const startComfyServer = async (params?: {
     String(port),
     '--disable-auto-launch',
   ];
+
+  // macOS safety defaults: ComfyUI + Flux can easily OOM unified memory if we
+  // don't run in low VRAM mode.
+  if (process.platform === 'darwin') {
+    args.push('--use-split-cross-attention', '--lowvram', '--cache-lru', '1');
+  }
+
   const child = spawn(pythonPath, args, {
     cwd: comfyRoot,
     detached: true,
     windowsHide: true,
     stdio: ['ignore', fd, fd],
+    env:
+      process.platform === 'darwin'
+        ? { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' }
+        : process.env,
     shell: process.platform === 'win32' && /^(py|python|python3)$/i.test(pythonPath),
   });
   child.unref();
@@ -571,6 +649,15 @@ export const stopComfyServer = async (params?: {
 
   if (pid && pidAlive(pid)) {
     killProcess(pid);
+  }
+
+  // If state is stale or missing, also kill any listener on the port.
+  if (!healthyBefore) {
+    for (const listenerPid of pidsListeningOnPort(port)) {
+      if (listenerPid !== pid && pidAlive(listenerPid)) {
+        killProcess(listenerPid);
+      }
+    }
   }
 
   clearState();

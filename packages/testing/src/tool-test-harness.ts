@@ -222,7 +222,10 @@ export class TestHarness {
 
   constructor(options: { port?: number | string } = {}) {
     const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
-    this.serverUrl = `http://localhost:${port}`;
+    // Node's fetch may prefer IPv6 ::1 for localhost; our dev server commonly binds
+    // IPv4-only (0.0.0.0/127.0.0.1). Use an explicit IPv4 loopback to avoid flaky
+    // "server not available" checks on macOS.
+    this.serverUrl = `http://127.0.0.1:${port}`;
 
     TestHarness.activeHarnesses.add(this);
     TestHarness.registerExitHooks();

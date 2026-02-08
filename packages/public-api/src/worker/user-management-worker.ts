@@ -156,10 +156,14 @@ type DeviceRegistration = {
 
 /**
  * User's remote access configuration stored in USER_TUNNELS KV.
- * Multi-device format only (legacy fields removed).
+ * Supports both legacy single-device and new multi-device formats.
  */
 type UserTunnelRecord = {
   userId: string;
+  // Legacy single-device fields (still written for backwards compatibility with older clients/tests).
+  tunnelUrl?: string;
+  enabled?: boolean;
+  registeredAt?: string;
   devices?: DeviceRegistration[];
 };
 
@@ -3401,7 +3405,9 @@ const registerRemoteAccess = async (c: any) => {
     );
   }
 
-  const legacyDeviceId = `legacy-${await hashToken(tunnelUrl)}`;
+  // Stable legacy ID for the single-device record format.
+  // Keep this value stable for migrations and test expectations.
+  const legacyDeviceId = 'legacy';
   const deviceName = 'Desktop';
   const now = new Date().toISOString();
 
@@ -3413,6 +3419,11 @@ const registerRemoteAccess = async (c: any) => {
   const record: UserTunnelRecord = existingStr
     ? JSON.parse(existingStr)
     : { userId: authenticatedUser.id, devices: [] };
+
+  // Preserve legacy single-device fields for backwards compatibility.
+  record.tunnelUrl = tunnelUrl;
+  record.enabled = enabled ?? true;
+  record.registeredAt = record.registeredAt || now;
 
   if (!record.devices) {
     record.devices = [];
@@ -3639,6 +3650,26 @@ app.post('/me/devices', requireAuth, async c => {
     // Ensure devices array exists
     if (!record.devices) {
       record.devices = [];
+    }
+
+    // Migrate legacy single-device record (top-level tunnelUrl/enabled) into multi-device format.
+    // Keep a synthetic "legacy" device so older registrations continue to work alongside new devices.
+    if (
+      record.devices.length === 0 &&
+      typeof record.tunnelUrl === 'string' &&
+      record.tunnelUrl.length > 0 &&
+      (record.enabled ?? true)
+    ) {
+      const now = new Date().toISOString();
+      record.devices.push({
+        deviceId: 'legacy',
+        deviceName: 'Desktop',
+        tunnelUrl: record.tunnelUrl,
+        enabled: true,
+        registeredAt: typeof record.registeredAt === 'string' ? record.registeredAt : now,
+        lastUpdated: now,
+        lastSeen: now,
+      });
     }
 
     // Find existing device or create new one

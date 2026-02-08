@@ -29,6 +29,7 @@ const RUN_INSTALL_START = process.env.P1_IMAGE_E2E_RUN_INSTALL_START === '1';
 const RUN_GENERATE = process.env.P1_IMAGE_E2E_RUN_GENERATE === '1';
 const RUN_INPAINT = process.env.P1_IMAGE_E2E_RUN_INPAINT === '1';
 const RUN_UPSCALE = process.env.P1_IMAGE_E2E_RUN_UPSCALE === '1';
+const OPEN_IMAGES = process.env.P1_IMAGE_E2E_OPEN_IMAGES === '1';
 
 const DEFAULT_COMFY_ROOT = path.join(os.homedir(), 'ComfyUI');
 const DEFAULT_COMFY_PYTHON =
@@ -52,21 +53,90 @@ function extractToolData(harness: TestHarness, result: ToolExecutionResult): any
   );
 }
 
+async function writeMaskPng(params: {
+  outputPath: string;
+  width: number;
+  height: number;
+  // 0..1 (fraction of image width/height)
+  rectW: number;
+  rectH: number;
+}): Promise<void> {
+  // White = edit, black = preserve.
+  const sharp = require('sharp');
+  const { outputPath, width, height, rectW, rectH } = params;
+  const bg = await sharp({
+    create: {
+      width,
+      height,
+      channels: 3,
+      background: { r: 0, g: 0, b: 0 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  const rw = Math.max(1, Math.round(width * rectW));
+  const rh = Math.max(1, Math.round(height * rectH));
+  const left = Math.max(0, Math.round((width - rw) / 2));
+  const top = Math.max(0, Math.round((height - rh) / 2));
+
+  const rect = await sharp({
+    create: {
+      width: rw,
+      height: rh,
+      channels: 3,
+      background: { r: 255, g: 255, b: 255 },
+    },
+  })
+    .png()
+    .toBuffer();
+
+  await sharp(bg)
+    .composite([{ input: rect, left, top }])
+    .png()
+    .toFile(outputPath);
+}
+
+function maybeOpenFiles(filePaths: string[]): void {
+  if (!OPEN_IMAGES) return;
+  try {
+    const { spawn } = require('child_process');
+    if (process.platform === 'darwin') {
+      spawn('open', filePaths, { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch {
+    // best effort
+  }
+}
+
 describe('p1_image E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
+  let resolvedPort: number | null = null;
 
   const comfyRoot = process.env.P1_IMAGE_E2E_COMFY_ROOT || DEFAULT_COMFY_ROOT;
   const pythonPath = process.env.P1_IMAGE_E2E_PYTHON_PATH || DEFAULT_COMFY_PYTHON;
   const sourceImagePath = process.env.P1_IMAGE_E2E_SOURCE_IMAGE || DEFAULT_SOURCE_IMAGE;
-  const maskPath = process.env.P1_IMAGE_E2E_MASK_IMAGE || sourceImagePath;
-  const port = Number(process.env.P1_IMAGE_E2E_PORT || 8188);
+  const configuredPort = process.env.P1_IMAGE_E2E_PORT;
+
+  const pickFreePort = async (): Promise<number> => {
+    // Bind to port 0 to pick an available ephemeral port.
+    const net = require('net');
+    return await new Promise((resolve, reject) => {
+      const server = net.createServer();
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address();
+        server.close(() => resolve(address.port));
+      });
+    });
+  };
 
   const baseArgs = () => ({
     comfyRoot,
     ...(fs.existsSync(pythonPath) ? { pythonPath } : {}),
-    port,
+    port: resolvedPort ?? Number(configuredPort || 8188),
   });
 
   beforeAll(async () => {
@@ -88,6 +158,8 @@ describe('p1_image E2E', () => {
       systemPrompt: 'You are a test agent.',
     });
     agentId = agent.id;
+
+    resolvedPort = configuredPort ? Number(configuredPort) : await pickFreePort();
   }, 120_000);
 
   afterAll(async () => {
