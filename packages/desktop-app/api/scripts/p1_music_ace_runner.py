@@ -363,12 +363,16 @@ def main():
                         "mac_ver": platform.mac_ver()[0],
                     },
                     "mps_os_probe": mps_os_probe,
+                    # NOTE: Do NOT call torch.mps.* here. On some macOS/toolchain
+                    # combos, torch's MPS bindings can segfault even if MPS is
+                    # effectively unavailable (we saw crashes inside
+                    # at::mps::MPSDevice::getName()).
+                    "mps_is_built": bool(
+                        hasattr(torch.backends, "mps") and torch.backends.mps.is_built()
+                    ),
                     "mps_available": bool(
                         hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
                     ),
-                    "mps_device_count": int(torch.mps.device_count())
-                    if hasattr(torch, "mps")
-                    else None,
                     "stage_ms": stage_ms,
                     "stage_rss_mb": stage_rss_mb,
                 },

@@ -1329,7 +1329,18 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   // Prefer session cookie authentication (unless Bearer token is present)
   const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
-  console.log('🍪 [Auth] Full cookie header:', cookieHeader || 'none');
+  // Never log raw Cookie headers (they can contain session IDs, CSRF tokens, etc.).
+  const cookieNames =
+    cookieHeader
+      ?.split(';')
+      .map(part => part.trim())
+      .filter(Boolean)
+      .map(part => part.split('=')[0]?.trim())
+      .filter(Boolean) ?? [];
+  console.log('🍪 [Auth] Cookie header received:', {
+    hasCookieHeader: Boolean(cookieHeader),
+    cookieNames: cookieNames.slice(0, 20),
+  });
   console.log('🍪 [Auth] Looking for cookie name:', authService.getSessionCookieName());
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
   console.log(
