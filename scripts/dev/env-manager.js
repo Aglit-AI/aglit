@@ -260,11 +260,8 @@ function getLatestSecretCreateTime(secretName) {
   }
 }
 
-async function promptDownloadConflict({ envFile, label, secretName, diff }) {
+function promptDownloadConflictSync({ envFile, label, secretName, diff }) {
   // Never print secret values. Only show key names that differ.
-  const readline = require('readline');
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-
   const summarize = (arr) => {
     if (!arr.length) return '(none)';
     const max = 20;
@@ -283,11 +280,16 @@ async function promptDownloadConflict({ envFile, label, secretName, diff }) {
   console.log('  [K] Keep local file (do nothing)');
   console.log('  [U] Upload local file to GCP (creates a new secret version)');
   console.log('  [Q] Quit with error');
-
-  const answer = await new Promise((resolve) => rl.question('Selection (R/K/U/Q): ', resolve));
-  rl.close();
-  const choice = String(answer || '').trim().toUpperCase();
-  return choice;
+  process.stdout.write('Selection (R/K/U/Q): ');
+  const buf = Buffer.alloc(256);
+  let bytes = 0;
+  try {
+    bytes = fs.readSync(0, buf, 0, buf.length, null);
+  } catch {
+    bytes = 0;
+  }
+  const choice = buf.toString('utf8', 0, bytes).trim().toUpperCase();
+  return choice || 'Q';
 }
 
 function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) {
@@ -389,6 +391,10 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
       canOverwrite = remoteCreateMs > localMtimeMs;
     }
 
+    if (process.env.AGLIT_ENV_DOWNLOAD_FORCE === '1') {
+      canOverwrite = true;
+    }
+
     if (!canOverwrite) {
       const messageLines = [
         `❌ Refusing to overwrite ${envFile} because it differs from GCP and appears locally modified.`,
@@ -403,30 +409,25 @@ function downloadEnvFileFromGcp({ envFile, secretName, label, allowMissing = fal
       ];
 
       if (isTtyInteractive && process.env.AGLIT_ENV_DOWNLOAD_NONINTERACTIVE !== '1') {
-        // eslint-disable-next-line no-loop-func
-        return (async () => {
-          const choice = await promptDownloadConflict({ envFile, label, secretName, diff });
-          if (choice === 'R') {
-            // proceed to overwrite
-          } else if (choice === 'U') {
-            uploadEnvFileToGcp({ envFile, secretName, label });
-            return;
-          } else if (choice === 'K') {
-            console.log('✅ Kept local file; no changes made.');
-            return;
-          }
+        const choice = promptDownloadConflictSync({ envFile, label, secretName, diff });
+        if (choice === 'R') {
+          canOverwrite = true;
+        } else if (choice === 'U') {
+          uploadEnvFileToGcp({ envFile, secretName, label });
+          return;
+        } else if (choice === 'K') {
+          console.log('✅ Kept local file; no changes made.');
+          return;
+        } else {
           console.error(messageLines.join('\n'));
           process.exit(1);
-        })();
+        }
       }
 
-      console.error(messageLines.join('\n'));
-      process.exit(1);
-    }
-
-    if (process.env.AGLIT_ENV_DOWNLOAD_FORCE === '1') {
-      // Allow overwrite even if heuristic can't prove remote is newer, but still keep conflict prompt above.
-      // (Force mode is intended for CI/manual recovery only.)
+      if (!canOverwrite) {
+        console.error(messageLines.join('\n'));
+        process.exit(1);
+      }
     }
 
     const header = `# ==============================================================================
