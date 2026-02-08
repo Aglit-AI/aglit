@@ -26,4 +26,5 @@ oauth-tokens.json
 *.pfx
 *.mobileprovision
 *.pem
+*.der
 *.key
