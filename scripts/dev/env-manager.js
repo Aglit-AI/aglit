@@ -396,10 +396,39 @@ function downloadBinaryFileFromGcp({
       throw new Error(`Secret not found: ${secretName}`);
     }
 
-    const remoteBytes = execSync(
-      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
-      { env: GCLOUD_ENV }
+    // IMPORTANT: Do not stream binary secrets over stdout.
+    // On Windows, gcloud/Python can crash on console encoding when emitting arbitrary bytes.
+    // Use --out-file and then read the file as bytes.
+    const tmpOut = path.join(
+      os.tmpdir(),
+      `gcp-secret-${secretName.replace(/[^a-z0-9._-]+/gi, '-')}-${Date.now()}.bin`
     );
+    const result = spawnSync(
+      GCLOUD_BIN_RAW,
+      [
+        'secrets',
+        'versions',
+        'access',
+        'latest',
+        `--secret=${secretName}`,
+        `--project=${GCP_PROJECT_ID}`,
+        `--out-file=${tmpOut}`,
+      ],
+      {
+        env: GCLOUD_ENV,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+    if (result.status !== 0) {
+      const stderr = (result.stderr || Buffer.from('')).toString('utf8');
+      throw new Error(`gcloud failed (exit ${result.status}): ${stderr || '(no stderr)'}`);
+    }
+    const remoteBytes = fs.readFileSync(tmpOut);
+    try {
+      fs.unlinkSync(tmpOut);
+    } catch {
+      // ignore
+    }
     const remoteHash = hashBuffer(remoteBytes);
 
     const localExists = fs.existsSync(filePath);
