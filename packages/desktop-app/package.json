@@ -279,7 +279,13 @@
         "from": "../../packages/chrome-extension",
         "to": "chrome-extension",
         "filter": [
-          "**/*"
+          "**/*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/*.txt",
+          "!**/*.example",
+          "!**/*.test.*",
+          "!**/.DS_Store"
         ]
       },
       {
@@ -335,6 +341,17 @@
       "!node_modules/.ignored/**",
       "!node_modules/.vite/**",
       "!node_modules/.cache/**",
+      "!**/.env",
+      "!**/.env.*",
+      "!**/*.md",
+      "!**/*.markdown",
+      "!**/*.map",
+      "!**/*.test.*",
+      "!**/*.spec.*",
+      "!**/__tests__/**",
+      "!**/test/**",
+      "!**/tests/**",
+      "!**/.DS_Store",
       "!node_modules/**/vendor/*-win32-*/**",
       "!node_modules/**/vendor/*-pc-windows-*/**",
       "!node_modules/**/vendor/*-unknown-linux-*/**",

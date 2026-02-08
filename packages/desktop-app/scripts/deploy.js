@@ -1232,6 +1232,14 @@ const FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS = [
   '.csr',
 ];
 
+// Specific credential file names we never want shipped inside app bundles or release zips.
+// (Extensions alone don't catch JSON credentials like Google service account keys.)
+const FORBIDDEN_BUNDLED_CREDENTIAL_FILENAMES = [
+  'google-play-key.json',
+  'credentials.json',
+  'oauth-tokens.json',
+];
+
 function extractEnvKeysFromText(text) {
   if (!text) {
     return [];
@@ -1318,6 +1326,14 @@ function looksLikeEnvFileName(fileName) {
   return base === '.env' || base.startsWith('.env.');
 }
 
+function looksLikeForbiddenCredentialFileName(fileName) {
+  if (!fileName) {
+    return false;
+  }
+  const base = fileName.split('/').pop() || fileName;
+  return FORBIDDEN_BUNDLED_CREDENTIAL_FILENAMES.includes(base);
+}
+
 function scanZipForLeakedEnvCredentials(zipPath) {
   const entries = listZipEntries(zipPath);
   if (entries.length === 0) {
@@ -1329,9 +1345,12 @@ function scanZipForLeakedEnvCredentials(zipPath) {
     if (entry.endsWith('/')) {
       continue;
     }
-    if (!looksLikeEnvFileName(entry)) {
+    // Flag forbidden credential filenames (even if they're not .env*)
+    if (looksLikeForbiddenCredentialFileName(entry)) {
+      findings.push({ entry, forbiddenFileName: entry.split('/').pop() || entry });
       continue;
     }
+    if (!looksLikeEnvFileName(entry)) continue;
 
     const text = readZipEntryText(zipPath, entry);
     if (text == null) {
@@ -1381,9 +1400,24 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
       .map(entry => entry.name)
       .filter(name => FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS.includes(path.extname(name)));
 
+    const forbiddenNameHits = resourceEntries
+      .filter(entry => entry.isFile())
+      .map(entry => entry.name)
+      .filter(name => FORBIDDEN_BUNDLED_CREDENTIAL_FILENAMES.includes(name));
+
     if (forbiddenExtHits.length > 0) {
       error(
         `Security check failed: bundled app contains forbidden credential files: ${forbiddenExtHits.join(
+          ', '
+        )}`
+      );
+      error(`Bundle path: ${appResourcesDir}`);
+      process.exit(1);
+    }
+
+    if (forbiddenNameHits.length > 0) {
+      error(
+        `Security check failed: bundled app contains forbidden credential filenames: ${forbiddenNameHits.join(
           ', '
         )}`
       );
@@ -1418,12 +1452,18 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
 
   if (zipLeaks.length > 0) {
     error(
-      'Security check failed: one or more mac zip artifacts contain .env files with high-risk keys.'
+      'Security check failed: one or more mac zip artifacts contain forbidden env/credential files.'
     );
     for (const leak of zipLeaks) {
       error(`  ${leak.file}`);
       for (const finding of leak.findings) {
-        error(`    - ${finding.entry}: ${finding.highRiskKeys.join(', ')}`);
+        if (finding.highRiskKeys) {
+          error(`    - ${finding.entry}: ${finding.highRiskKeys.join(', ')}`);
+        } else if (finding.forbiddenFileName) {
+          error(`    - ${finding.entry}: forbidden credential filename (${finding.forbiddenFileName})`);
+        } else {
+          error(`    - ${finding.entry}: forbidden`);
+        }
       }
     }
     process.exit(1);
@@ -1432,7 +1472,79 @@ function assertNoBundledEnvFiles({ releaseDir, version }) {
   success('Verified mac artifacts do not contain bundled env credentials');
 }
 
-function packageInstallers({ noSign = false, version = '', previousVersion = '' } = {}) {
+async function streamFileIncludes(filePath, needle) {
+  return new Promise(resolve => {
+    if (!filePath || !needle) {
+      resolve(false);
+      return;
+    }
+
+    const needleBuf = Buffer.from(String(needle));
+    const stream = fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 });
+    let carry = Buffer.alloc(0);
+
+    const done = found => {
+      try {
+        stream.destroy();
+      } catch {}
+      resolve(found);
+    };
+
+    stream.on('data', chunk => {
+      const buf = carry.length > 0 ? Buffer.concat([carry, chunk]) : chunk;
+      if (buf.includes(needleBuf)) {
+        done(true);
+        return;
+      }
+
+      // Keep only a small tail to cover boundary matches.
+      const keep = Math.max(needleBuf.length - 1, 0);
+      carry = keep > 0 ? buf.subarray(buf.length - Math.min(keep, buf.length)) : Buffer.alloc(0);
+    });
+
+    stream.on('error', () => done(false));
+    stream.on('end', () => done(false));
+  });
+}
+
+async function assertNoPersonalIdentifiers({ releaseDir }) {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const resourcesDir = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app', 'Contents', 'Resources');
+  const appAsarPath = path.join(resourcesDir, 'app.asar');
+
+  // These should never appear in production artifacts.
+  const needles = [
+    '/Users/allen/',
+    'allen@',
+    'Library/Application Support/Aglit AI (Dev)/agents/',
+    'Library/Application Support/Aglit AI/agents/',
+  ];
+
+  if (!fs.existsSync(appAsarPath)) {
+    log(`⚠️ Unable to run personal identifier scan: missing ${appAsarPath}`);
+    return;
+  }
+
+  for (const needle of needles) {
+    // Streaming scan avoids holding ~800MB in memory.
+    // Note: this is a blunt safety net; it only checks app.asar, not unpacked resources.
+    // (We already block bundled .env secrets separately.)
+    // eslint-disable-next-line no-await-in-loop
+    const found = await streamFileIncludes(appAsarPath, needle);
+    if (found) {
+      error(`Security check failed: packaged app.asar contains forbidden identifier: ${needle}`);
+      process.exit(1);
+    }
+  }
+
+  success('Verified app.asar does not contain forbidden personal identifiers');
+}
+
+async function packageInstallers({ noSign = false, version = '', previousVersion = '' } = {}) {
   // Determine target based on platform
   const platform = process.platform;
   const targets =
@@ -1492,6 +1604,7 @@ function packageInstallers({ noSign = false, version = '', previousVersion = '' 
 
   if (platform === 'darwin' && version) {
     assertNoBundledEnvFiles({ releaseDir, version });
+    await assertNoPersonalIdentifiers({ releaseDir });
   }
 
   // Ensure Windows differential update artifacts exist (blockmaps).
@@ -1950,6 +2063,7 @@ async function main() {
     log('Security scan mode enabled (--security-scan).');
     log(`Scanning local artifacts: releaseDir=${releaseDir} version=${version}`);
     assertNoBundledEnvFiles({ releaseDir, version });
+    await assertNoPersonalIdentifiers({ releaseDir });
     success('Security scan passed.');
     return;
   }
@@ -2074,7 +2188,7 @@ async function main() {
     }
 
     // 3. Package installers (this also builds the app via pnpm run package)
-    packageInstallers({ noSign, version: newVersion, previousVersion });
+    await packageInstallers({ noSign, version: newVersion, previousVersion });
 
     // 3b. Generate Sparkle appcast + deltas (macOS only)
     generateSparkleAppcast(newVersion, { previousVersion });
