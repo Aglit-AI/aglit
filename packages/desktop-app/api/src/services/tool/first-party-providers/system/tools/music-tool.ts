@@ -2008,17 +2008,32 @@ export class MusicTool extends BaseTool {
       }
     }
 
+    // Safe defaults: avoid "30s @ 40 steps on CPU" which is effectively unusable and can OOM.
+    // Callers can override by explicitly passing duration_seconds and config.*.
+    const config = { ...this.normalizeConfig(args.config) } as Record<string, unknown>;
+    const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(config, key);
+    if (!has('device')) config.device = 'auto';
+    if (!has('steps')) config.steps = 2;
+    if (!has('guidance_scale')) config.guidance_scale = 7.0;
+    if (!has('omega_scale')) config.omega_scale = 8.0;
+    if (!has('cfg_type')) config.cfg_type = 'apg';
+    if (!has('scheduler_type')) config.scheduler_type = 'euler';
+    if (!has('bf16')) config.bf16 = true;
+    if (!has('overlapped_decode')) config.overlapped_decode = true;
+
+    const durationSeconds = Number.isFinite(Number(args.duration_seconds))
+      ? Number(args.duration_seconds)
+      : 1;
+
     const job: AudioJob = {
       id: randomUUID(),
       action,
       model,
       prompt,
       lyrics: typeof args.lyrics === 'string' ? args.lyrics : undefined,
-      durationSeconds: Number.isFinite(Number(args.duration_seconds))
-        ? Number(args.duration_seconds)
-        : undefined,
+      durationSeconds,
       assets,
-      config: this.normalizeConfig(args.config),
+      config,
       status: 'queued',
       createdAt: new Date().toISOString(),
       logs: [],
