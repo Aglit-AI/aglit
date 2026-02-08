@@ -305,14 +305,6 @@
         ]
       },
       {
-        "from": "../../.env.production",
-        "to": ".env.production"
-      },
-      {
-        "from": "../../.env.development",
-        "to": ".env.development"
-      },
-      {
         "from": "resources/python-venvs",
         "to": "python-venvs",
         "filter": [

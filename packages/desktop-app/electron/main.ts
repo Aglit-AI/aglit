@@ -1365,7 +1365,9 @@ if (projectRoot) {
   path.join(__dirname, '../../../../'),
   path.join(__dirname, '../../../'),
   process.cwd(),
-  process.resourcesPath || '',
+  // Never load .env files from the packaged Resources directory.
+  // If a secret accidentally lands in the build-time env files, bundling them
+  // into the app leaks credentials to every download.
 ].forEach(dir => {
   if (dir && fs.existsSync(dir)) {
     candidateDirs.add(dir);
