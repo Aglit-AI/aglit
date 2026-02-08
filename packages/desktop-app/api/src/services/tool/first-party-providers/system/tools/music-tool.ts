@@ -27,6 +27,8 @@ type AudioInstallOptions = {
   install_deps?: boolean;
 };
 
+type PythonProbeResult = { ok: true } | { ok: false; error: string };
+
 type AudioMask = {
   start_sec: number;
   end_sec: number;
@@ -808,6 +810,90 @@ export class MusicTool extends BaseTool {
     );
   }
 
+  private getRuntimeVenvPython(runtimePath: string): string {
+    const venvDir = path.join(runtimePath, '.venv');
+    return process.platform === 'win32'
+      ? path.join(venvDir, 'Scripts', 'python.exe')
+      : path.join(venvDir, 'bin', 'python3');
+  }
+
+  private probePythonBinaryAuto(pythonPath: string, args: string[]): PythonProbeResult {
+    try {
+      const probe = spawnSync(pythonPath, args, {
+        encoding: 'utf8',
+        timeout: 15000,
+        shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+      });
+      if (probe.status === 0) {
+        return { ok: true };
+      }
+      const errText = (probe.stderr || probe.stdout || '').trim();
+      return { ok: false, error: errText || `python exited with code ${probe.status}` };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private async ensureRuntimeVenvPython(
+    runtimePath: string,
+    explicitPythonPath?: string
+  ): Promise<string> {
+    const venvPython = this.getRuntimeVenvPython(runtimePath);
+
+    // If the venv python exists and can import encodings, it's usable.
+    if (fs.existsSync(venvPython)) {
+      const probe = this.probePythonBinaryAuto(venvPython, ['-c', 'import encodings, sys']);
+      if (probe.ok) {
+        return venvPython;
+      }
+    }
+
+    // (Re)create runtime-local venv. Use explicitPythonPath if provided, otherwise resolve a base python.
+    const basePython = explicitPythonPath
+      ? explicitPythonPath
+      : this.resolvePythonBinary(runtimePath, undefined);
+
+    const venvDir = path.join(runtimePath, '.venv');
+    try {
+      if (fs.existsSync(venvDir)) {
+        fs.rmSync(venvDir, { recursive: true, force: true });
+      }
+    } catch {
+      // Ignore; venv creation will fail loudly if we can't remove it.
+    }
+
+    const create = spawnSync(basePython, ['-m', 'venv', venvDir], {
+      encoding: 'utf8',
+      timeout: 5 * 60 * 1000,
+      cwd: runtimePath,
+      shell: process.platform === 'win32' && (basePython === 'python' || basePython === 'py'),
+    });
+    if (create.status !== 0) {
+      const errText = (create.stderr || create.stdout || '').trim();
+      throw new Error(errText || `Failed to create venv (exit ${create.status})`);
+    }
+
+    if (!fs.existsSync(venvPython)) {
+      throw new Error(`Venv python not found after creation: ${venvPython}`);
+    }
+
+    const probe = this.probePythonBinaryAuto(venvPython, ['-c', 'import encodings, sys']);
+    if (!probe.ok) {
+      throw new Error(`Venv python probe failed: ${probe.error}`);
+    }
+
+    return venvPython;
+  }
+
+  private getPythonEnv(_mode: 'with_home' | 'default' = 'default'): Record<string, string> {
+    // Keep this minimal: runtime-local venv python should not require PYTHONHOME.
+    return {
+      ...process.env,
+      PYTHONUNBUFFERED: '1',
+      PYTHONIOENCODING: 'utf-8',
+    } as Record<string, string>;
+  }
+
   private async installRequirements(runtimePath: string, pythonPath: string): Promise<void> {
     const requirementsPath = path.join(runtimePath, 'requirements.txt');
     if (!fs.existsSync(requirementsPath)) {
@@ -832,6 +918,15 @@ export class MusicTool extends BaseTool {
       });
       child.on('error', err => reject(err));
     });
+  }
+
+  private async installRequirementsIfNeeded(
+    runtimePath: string,
+    pythonPath: string
+  ): Promise<void> {
+    // Current implementation is intentionally conservative: always attempt install if requirements.txt exists.
+    // This avoids subtle runtime failures when dependencies drift, at the cost of extra install time.
+    await this.installRequirements(runtimePath, pythonPath);
   }
 
   private async installModelInternal(
@@ -1062,9 +1157,9 @@ export class MusicTool extends BaseTool {
       checkpointPath = path.join(runtimePath, 'checkpoints');
     }
 
-    const resolvedPython = this.resolvePythonBinary(runtimePath, pythonPath || undefined);
+    const resolvedPython = await this.ensureRuntimeVenvPython(runtimePath, pythonPath || undefined);
     if (installDeps) {
-      await this.installRequirements(runtimePath, resolvedPython);
+      await this.installRequirementsIfNeeded(runtimePath, resolvedPython);
     }
 
     const state: AudioModelState = {
@@ -1547,7 +1642,14 @@ export class MusicTool extends BaseTool {
         `checkpoint_path_missing_created: ${checkpointPath} (model will auto-download if supported)`
       );
     }
-    const pythonPath = this.resolvePythonBinary(state.runtimePath, state.pythonPath);
+    let pythonPath = state.pythonPath || this.getRuntimeVenvPython(state.runtimePath);
+    const pythonProbe = this.probePythonBinaryAuto(pythonPath, ['-c', 'import encodings, sys']);
+    if (!pythonProbe.ok) {
+      job.logs.push(
+        `python_probe_failed: ${pythonPath} (${pythonProbe.error || 'unknown error'}) - recreating venv`
+      );
+      pythonPath = await this.ensureRuntimeVenvPython(state.runtimePath, state.pythonPath);
+    }
     const runnerScript = this.resolveRunnerScript();
     if (!fileExists(runnerScript)) {
       throw new Error(
@@ -1581,6 +1683,7 @@ export class MusicTool extends BaseTool {
     await new Promise<void>((resolve, reject) => {
       const child = spawn(pythonPath, args, {
         cwd: state.runtimePath,
+        env: this.getPythonEnv('with_home'),
         shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
       });
 
