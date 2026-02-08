@@ -87,6 +87,26 @@ const SECRET_NAME_PROD = 'aglit-env-production';
 const SECRET_NAME_SHARED = process.env.GCP_SHARED_SECRET_NAME || 'aglit-env-shared';
 const SKIP_SHARED_SYNC = process.env.AGLIT_ENV_SKIP_SHARED === '1';
 
+// Mobile app local secrets (.env.local) are intentionally not committed.
+// On Windows, we default to downloading them because Android builds commonly run there.
+const MOBILE_ENV_LOCAL = path.join(ROOT_DIR, 'packages', 'mobile-app', '.env.local');
+const MOBILE_ENV_LOCAL_SECRET_NAME_DEV =
+  process.env.MOBILE_ENV_LOCAL_SECRET_NAME_DEV || 'aglit-mobile-env-local-development';
+const MOBILE_ENV_LOCAL_SECRET_NAME_PROD =
+  process.env.MOBILE_ENV_LOCAL_SECRET_NAME_PROD || 'aglit-mobile-env-local-production';
+
+// Android upload keystore (binary). Kept out of rsync and git; fetch from Secret Manager when needed.
+const ANDROID_RELEASE_KEYSTORE_PATH = path.join(
+  ROOT_DIR,
+  'packages',
+  'mobile-app',
+  'android',
+  'app',
+  'release.keystore'
+);
+const ANDROID_KEYSTORE_SECRET_NAME =
+  process.env.ANDROID_KEYSTORE_SECRET_NAME || 'aglit-android-upload-keystore';
+
 // Optional: store Google Play service account JSON as its own Secret Manager secret.
 // This avoids embedding large/binary-ish JSON into the env bundle secret.
 const GOOGLE_PLAY_KEY_SECRET_NAME_DEV =
@@ -94,6 +114,30 @@ const GOOGLE_PLAY_KEY_SECRET_NAME_DEV =
 const GOOGLE_PLAY_KEY_SECRET_NAME_PROD =
   process.env.GOOGLE_PLAY_KEY_SECRET_NAME_PROD || 'aglit-google-play-service-account-key-production';
 const SKIP_GOOGLE_PLAY_KEY_UPLOAD = process.env.AGLIT_SKIP_GOOGLE_PLAY_KEY_UPLOAD === '1';
+
+const shouldDownloadMobileLocal = () => {
+  const raw = process.env.AGLIT_ENV_DOWNLOAD_MOBILE_LOCAL;
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  return process.platform === 'win32';
+};
+
+const shouldDownloadAndroidKeystore = () => {
+  const raw = process.env.AGLIT_ENV_DOWNLOAD_ANDROID_KEYSTORE;
+  if (raw === '1') return true;
+  if (raw === '0') return false;
+  return process.platform === 'win32';
+};
+
+const shouldUploadMobileLocal = () => {
+  const raw = process.env.AGLIT_ENV_UPLOAD_MOBILE_LOCAL;
+  return raw === '1';
+};
+
+const shouldUploadAndroidKeystore = () => {
+  const raw = process.env.AGLIT_ENV_UPLOAD_ANDROID_KEYSTORE;
+  return raw === '1';
+};
 
 // Stripe webhook forwarding config
 const STRIPE_WEBHOOK_ENDPOINT = 'http://localhost:8787/api/webhooks/stripe';
@@ -202,6 +246,18 @@ function ensureSecretExists(secretName) {
   }
 }
 
+function secretExists(secretName) {
+  try {
+    execSync(`${GCLOUD_BIN} secrets describe ${secretName} --project=${GCP_PROJECT_ID}`, {
+      stdio: 'ignore',
+      env: GCLOUD_ENV,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function shouldSyncShared() {
   return !SKIP_SHARED_SYNC;
 }
@@ -292,6 +348,156 @@ function getLatestSecretCreateTime(secretName) {
     return out || null;
   } catch {
     return null;
+  }
+}
+
+function hashBuffer(buffer) {
+  return createHash('sha256').update(buffer).digest('hex');
+}
+
+function promptBinaryConflictSync({ filePath, label, secretName }) {
+  console.log(`\n❌ ${label} conflict detected.`);
+  console.log(`   Local file: ${filePath}`);
+  console.log(`   Remote secret: ${secretName}`);
+  console.log('\nChoose how to resolve:');
+  console.log('  [R] Replace local file with GCP (download)');
+  console.log('  [K] Keep local file (do nothing)');
+  console.log('  [U] Upload local file to GCP (creates a new secret version)');
+  console.log('  [Q] Quit with error');
+  process.stdout.write('Selection (R/K/U/Q): ');
+  const buf = Buffer.alloc(256);
+  let bytes = 0;
+  try {
+    bytes = fs.readSync(0, buf, 0, buf.length, null);
+  } catch {
+    bytes = 0;
+  }
+  const choice = buf.toString('utf8', 0, bytes).trim().toUpperCase();
+  return choice || 'Q';
+}
+
+function downloadBinaryFileFromGcp({
+  filePath,
+  secretName,
+  label,
+  allowMissing = false,
+  mode = 0o600,
+}) {
+  console.log(`☁️  Downloading ${label} from Google Cloud Secret Manager...`);
+  console.log(`   Project: ${GCP_PROJECT_ID}`);
+  console.log(`   Secret: ${secretName}`);
+
+  try {
+    if (!secretExists(secretName)) {
+      if (allowMissing) {
+        console.warn(`⚠️  Secret missing: ${secretName} (skipping)`);
+        return;
+      }
+      throw new Error(`Secret not found: ${secretName}`);
+    }
+
+    const remoteBytes = execSync(
+      `${GCLOUD_BIN} secrets versions access latest --secret=${secretName} --project=${GCP_PROJECT_ID}`,
+      { env: GCLOUD_ENV }
+    );
+    const remoteHash = hashBuffer(remoteBytes);
+
+    const localExists = fs.existsSync(filePath);
+    const localHash = localExists ? hashBuffer(fs.readFileSync(filePath)) : null;
+
+    if (localHash && localHash === remoteHash) {
+      console.log(`✅ ${path.basename(filePath)} is already up to date; skipping rewrite`);
+      writeSyncState(filePath, {
+        secretName,
+        label,
+        remoteHash,
+        localHash,
+        lastSyncAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const syncState = readSyncState(filePath);
+    const hasSyncState = Boolean(syncState && syncState.remoteHash && syncState.localHash);
+
+    const localMtimeMs = localExists ? fs.statSync(filePath).mtimeMs : null;
+    const remoteCreateTime = getLatestSecretCreateTime(secretName);
+    const remoteCreateMs = remoteCreateTime ? Date.parse(remoteCreateTime) : null;
+
+    const isTtyInteractive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+    let canOverwrite = false;
+    if (!localExists) {
+      canOverwrite = true;
+    } else if (hasSyncState) {
+      const localChangedSinceSync = syncState.localHash !== localHash;
+      const remoteChangedSinceSync = syncState.remoteHash !== remoteHash;
+      if (!localChangedSinceSync && remoteChangedSinceSync) {
+        canOverwrite = true;
+      } else {
+        canOverwrite = false;
+      }
+    } else if (remoteCreateMs && localMtimeMs) {
+      canOverwrite = remoteCreateMs > localMtimeMs;
+    }
+
+    if (process.env.AGLIT_ENV_DOWNLOAD_FORCE === '1') {
+      canOverwrite = true;
+    }
+
+    if (!canOverwrite) {
+      const messageLines = [
+        `❌ Refusing to overwrite ${filePath} because it differs from GCP and appears locally modified.`,
+        `   Resolve by choosing one:`,
+        `   1) Keep local: do nothing`,
+        `   2) Upload local to GCP: AGLIT_ENV_UPLOAD_ANDROID_KEYSTORE=1 node scripts/dev/env-manager.js upload ${label === 'production' ? 'prod' : 'dev'}`,
+        `   3) Force download (overwrite local): AGLIT_ENV_DOWNLOAD_FORCE=1 node scripts/dev/env-manager.js download ${label === 'production' ? 'prod' : 'dev'}`,
+      ];
+
+      if (isTtyInteractive && process.env.AGLIT_ENV_DOWNLOAD_NONINTERACTIVE !== '1') {
+        const choice = promptBinaryConflictSync({ filePath, label, secretName });
+        if (choice === 'R') {
+          canOverwrite = true;
+        } else if (choice === 'U') {
+          uploadFileToGcpSecret({ filePath, secretName, label });
+          return;
+        } else if (choice === 'K') {
+          console.log('✅ Kept local file; no changes made.');
+          return;
+        } else {
+          console.error(messageLines.join('\n'));
+          process.exit(1);
+        }
+      }
+
+      if (!canOverwrite) {
+        console.error(messageLines.join('\n'));
+        process.exit(1);
+      }
+    }
+
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.tmp-${Date.now()}`;
+    fs.writeFileSync(tmpPath, remoteBytes, { mode });
+    fs.renameSync(tmpPath, filePath);
+
+    writeSyncState(filePath, {
+      secretName,
+      label,
+      remoteHash,
+      localHash: remoteHash,
+      lastSyncAt: new Date().toISOString(),
+      remoteCreateTime: remoteCreateTime || undefined,
+    });
+
+    console.log(`✅ Downloaded ${label} to ${filePath}`);
+  } catch (error) {
+    if (allowMissing) {
+      console.warn(`⚠️  Failed to download ${label}: ${error.message}`);
+      return;
+    }
+    console.error(`❌ Failed to download ${label}: ${error.message}`);
+    process.exit(1);
   }
 }
 
@@ -600,6 +806,8 @@ function loadEnv(environment) {
 function uploadToGcp(environment) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
+  const mobileLocalSecretName =
+    environment === 'prod' ? MOBILE_ENV_LOCAL_SECRET_NAME_PROD : MOBILE_ENV_LOCAL_SECRET_NAME_DEV;
 
   if (shouldSyncShared()) {
     uploadEnvFileToGcp({
@@ -611,6 +819,46 @@ function uploadToGcp(environment) {
   }
 
   uploadEnvFileToGcp({ envFile, secretName, label: environment });
+
+  // Optionally upload packages/mobile-app/.env.local (contains Android keystore creds, etc.)
+  // Upload is intentionally opt-in to avoid accidentally overwriting mobile secrets.
+  // Exception: if the secret doesn't exist yet and the local file exists, upload once to bootstrap.
+  try {
+    const mobileSecretMissing = !secretExists(mobileLocalSecretName);
+    if (shouldUploadMobileLocal() || mobileSecretMissing) {
+      if (fs.existsSync(MOBILE_ENV_LOCAL)) {
+        uploadEnvFileToGcp({
+          envFile: MOBILE_ENV_LOCAL,
+          secretName: mobileLocalSecretName,
+          label: `${environment} mobile .env.local`,
+          allowEmpty: true,
+        });
+      } else if (mobileSecretMissing) {
+        console.log('⏭️  Skipping mobile .env.local upload (local file not found)');
+      }
+    }
+  } catch (err) {
+    console.log(`⚠️  Mobile .env.local upload failed (non-blocking): ${err?.message || String(err)}`);
+  }
+
+  // Optionally upload Android upload keystore (binary).
+  // Upload is intentionally opt-in, except for first-time bootstrap if the secret doesn't exist.
+  try {
+    const keystoreSecretMissing = !secretExists(ANDROID_KEYSTORE_SECRET_NAME);
+    if (shouldUploadAndroidKeystore() || keystoreSecretMissing) {
+      if (fs.existsSync(ANDROID_RELEASE_KEYSTORE_PATH)) {
+        uploadFileToGcpSecret({
+          filePath: ANDROID_RELEASE_KEYSTORE_PATH,
+          secretName: ANDROID_KEYSTORE_SECRET_NAME,
+          label: 'Android upload keystore',
+        });
+      } else if (keystoreSecretMissing) {
+        console.log('⏭️  Skipping Android keystore upload (local file not found)');
+      }
+    }
+  } catch (err) {
+    console.log(`⚠️  Android keystore upload failed (non-blocking): ${err?.message || String(err)}`);
+  }
 
   if (SKIP_GOOGLE_PLAY_KEY_UPLOAD) {
     console.log('ℹ️  Skipping Google Play key upload (AGLIT_SKIP_GOOGLE_PLAY_KEY_UPLOAD=1)');
@@ -647,6 +895,8 @@ function uploadToGcp(environment) {
 function downloadFromGcp(environment) {
   const secretName = environment === 'prod' ? SECRET_NAME_PROD : SECRET_NAME_DEV;
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
+  const mobileLocalSecretName =
+    environment === 'prod' ? MOBILE_ENV_LOCAL_SECRET_NAME_PROD : MOBILE_ENV_LOCAL_SECRET_NAME_DEV;
 
   if (shouldSyncShared()) {
     downloadEnvFileFromGcp({
@@ -658,6 +908,24 @@ function downloadFromGcp(environment) {
   }
 
   downloadEnvFileFromGcp({ envFile, secretName, label: environment });
+
+  if (shouldDownloadMobileLocal()) {
+    downloadEnvFileFromGcp({
+      envFile: MOBILE_ENV_LOCAL,
+      secretName: mobileLocalSecretName,
+      label: `${environment} mobile .env.local`,
+      allowMissing: true,
+    });
+  }
+
+  if (shouldDownloadAndroidKeystore()) {
+    downloadBinaryFileFromGcp({
+      filePath: ANDROID_RELEASE_KEYSTORE_PATH,
+      secretName: ANDROID_KEYSTORE_SECRET_NAME,
+      label: 'Android upload keystore',
+      allowMissing: true,
+    });
+  }
 }
 
 /**
@@ -845,6 +1113,11 @@ Prerequisites:
 Notes:
   - Set AGLIT_ENV_SKIP_SHARED=1 to skip syncing .env.shared.
   - Override shared secret name with GCP_SHARED_SECRET_NAME.
+  - Windows default: download also syncs packages/mobile-app/.env.local + android/app/release.keystore
+    - Disable: set AGLIT_ENV_DOWNLOAD_MOBILE_LOCAL=0 and/or AGLIT_ENV_DOWNLOAD_ANDROID_KEYSTORE=0
+  - Uploading mobile .env.local and Android keystore is opt-in:
+    - AGLIT_ENV_UPLOAD_MOBILE_LOCAL=1
+    - AGLIT_ENV_UPLOAD_ANDROID_KEYSTORE=1
 `);
 }
 
