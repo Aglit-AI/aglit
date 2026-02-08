@@ -1190,6 +1190,248 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   }
 }
 
+const FORBIDDEN_BUNDLED_ENV_FILES = [
+  '.env',
+  '.env.production',
+  '.env.development',
+  '.env.macos',
+  '.env.production.macos',
+  '.env.development.macos',
+];
+
+const HIGH_RISK_ENV_KEY_REGEXES = [
+  /(?:^|_)(?:SECRET|TOKEN|PASSWORD)(?:$|_)/i,
+  /PRIVATE_KEY/i,
+  /DATABASE_URL/i,
+  /^API_KEY$/i,
+  /^AGLIT_.*API_KEY$/i,
+];
+
+const HIGH_RISK_ENV_KEYS = new Set([
+  'AGLIT_SPARKLE_PRIVATE_KEY',
+  'SPARKLE_PRIVATE_KEY',
+  'APPLE_APP_SPECIFIC_PASSWORD',
+  'CLOUDFLARE_API_TOKEN',
+  'GOOGLE_CLIENT_SECRET',
+  'STRIPE_SECRET_KEY',
+  'STRIPE_WEBHOOK_SECRET',
+  'GCP_KMS_KEY_URI',
+  'GCP_SIGNING_CERT_PATH',
+  'AWS_ACCESS_KEY_ID',
+  'AWS_SECRET_ACCESS_KEY',
+]);
+
+const FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS = [
+  '.pem',
+  '.key',
+  '.p12',
+  '.pfx',
+  '.mobileprovision',
+  '.cer',
+  '.crt',
+  '.csr',
+];
+
+function extractEnvKeysFromText(text) {
+  if (!text) {
+    return [];
+  }
+
+  const keys = new Set();
+  const lines = String(text).split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) {
+      continue;
+    }
+    const match = line.match(/^([A-Za-z_][A-Za-z0-9_]*)\s*=/);
+    if (match) {
+      keys.add(match[1]);
+    }
+  }
+  return [...keys];
+}
+
+function detectHighRiskEnvKeys(keys) {
+  const hits = [];
+  for (const key of keys) {
+    if (HIGH_RISK_ENV_KEYS.has(key)) {
+      hits.push(key);
+      continue;
+    }
+    for (const regex of HIGH_RISK_ENV_KEY_REGEXES) {
+      if (regex.test(key)) {
+        hits.push(key);
+        break;
+      }
+    }
+  }
+  return [...new Set(hits)];
+}
+
+function listZipEntries(zipPath) {
+  if (!fs.existsSync(zipPath)) {
+    return [];
+  }
+
+  try {
+    // unzip -Z1 prints one entry per line and avoids fragile column parsing.
+    const listing = execSync(`unzip -Z1 ${quote(zipPath)}`, {
+      encoding: 'utf8',
+      maxBuffer: 50 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return listing
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+  } catch (err) {
+    log(`⚠️ Unable to list zip entries (${zipPath}): ${err.message}`);
+    return [];
+  }
+}
+
+function readZipEntryText(zipPath, entryName) {
+  if (!fs.existsSync(zipPath) || !entryName) {
+    return null;
+  }
+
+  try {
+    const content = execSync(`unzip -p ${quote(zipPath)} ${quote(entryName)}`, {
+      encoding: 'utf8',
+      maxBuffer: 50 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    return content || '';
+  } catch (err) {
+    // If it's binary or unreadable, ignore; we only care about text env content.
+    return null;
+  }
+}
+
+function looksLikeEnvFileName(fileName) {
+  if (!fileName) {
+    return false;
+  }
+
+  const base = fileName.split('/').pop() || fileName;
+  return base === '.env' || base.startsWith('.env.');
+}
+
+function scanZipForLeakedEnvCredentials(zipPath) {
+  const entries = listZipEntries(zipPath);
+  if (entries.length === 0) {
+    return { leaked: false, findings: [] };
+  }
+
+  const findings = [];
+  for (const entry of entries) {
+    if (entry.endsWith('/')) {
+      continue;
+    }
+    if (!looksLikeEnvFileName(entry)) {
+      continue;
+    }
+
+    const text = readZipEntryText(zipPath, entry);
+    if (text == null) {
+      continue;
+    }
+
+    const keys = extractEnvKeysFromText(text);
+    const highRiskKeys = detectHighRiskEnvKeys(keys);
+    if (highRiskKeys.length > 0) {
+      findings.push({ entry, highRiskKeys });
+    }
+  }
+
+  return { leaked: findings.length > 0, findings };
+}
+
+function assertNoBundledEnvFiles({ releaseDir, version }) {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const appResourcesDir = path.join(
+    releaseDir,
+    `mac-${arch}`,
+    'Aglit AI.app',
+    'Contents',
+    'Resources'
+  );
+  const diskEnvFiles = FORBIDDEN_BUNDLED_ENV_FILES.filter(fileName =>
+    fs.existsSync(path.join(appResourcesDir, fileName))
+  );
+
+  if (diskEnvFiles.length > 0) {
+    error(
+      `Security check failed: bundled app contains forbidden env files: ${diskEnvFiles.join(', ')}`
+    );
+    error(`Bundle path: ${appResourcesDir}`);
+    process.exit(1);
+  }
+
+  // Block obviously credential-like files from being shipped in app resources.
+  try {
+    const resourceEntries = fs.readdirSync(appResourcesDir, { withFileTypes: true });
+    const forbiddenExtHits = resourceEntries
+      .filter(entry => entry.isFile())
+      .map(entry => entry.name)
+      .filter(name => FORBIDDEN_BUNDLED_CREDENTIAL_EXTENSIONS.includes(path.extname(name)));
+
+    if (forbiddenExtHits.length > 0) {
+      error(
+        `Security check failed: bundled app contains forbidden credential files: ${forbiddenExtHits.join(
+          ', '
+        )}`
+      );
+      error(`Bundle path: ${appResourcesDir}`);
+      process.exit(1);
+    }
+  } catch (err) {
+    log(`⚠️ Unable to scan app resources dir (${appResourcesDir}): ${err.message}`);
+  }
+
+  if (!fs.existsSync(releaseDir)) {
+    return;
+  }
+
+  const zipArtifacts = fs
+    .readdirSync(releaseDir)
+    .filter(
+      file =>
+        file.includes(`-${version}-`) &&
+        file.includes(`mac-${arch}`) &&
+        file.toLowerCase().endsWith('.zip')
+    );
+
+  const zipLeaks = [];
+  for (const file of zipArtifacts) {
+    const artifactPath = path.join(releaseDir, file);
+    const scan = scanZipForLeakedEnvCredentials(artifactPath);
+    if (scan.leaked) {
+      zipLeaks.push({ file, findings: scan.findings });
+    }
+  }
+
+  if (zipLeaks.length > 0) {
+    error(
+      'Security check failed: one or more mac zip artifacts contain .env files with high-risk keys.'
+    );
+    for (const leak of zipLeaks) {
+      error(`  ${leak.file}`);
+      for (const finding of leak.findings) {
+        error(`    - ${finding.entry}: ${finding.highRiskKeys.join(', ')}`);
+      }
+    }
+    process.exit(1);
+  }
+
+  success('Verified mac artifacts do not contain bundled env credentials');
+}
+
 function packageInstallers({ noSign = false, version = '', previousVersion = '' } = {}) {
   // Determine target based on platform
   const platform = process.platform;
@@ -1247,6 +1489,10 @@ function packageInstallers({ noSign = false, version = '', previousVersion = '' 
   }
 
   run(`pnpm run package -- ${targets.join(' ')}`, { env, stdio: 'inherit' });
+
+  if (platform === 'darwin' && version) {
+    assertNoBundledEnvFiles({ releaseDir, version });
+  }
 
   // Ensure Windows differential update artifacts exist (blockmaps).
   if (platform === 'win32') {
@@ -1644,21 +1890,23 @@ Version Types:
   minor           - Increment minor version (0.1.0 → 0.2.0)
   major           - Increment major version (0.1.0 → 1.0.0)
 
-Options:
-  --dry-run, -n   - Show what would happen without making changes
-  --no-sign       - Skip codesign + notarization (fast local build)
-  --no-bump       - Keep current package.json version (no version bump commit)
-  --no-pull       - Skip syncing with origin before deploying
-  --required      - Mark this release as a required update (blocks app until installed)
-  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
+	Options:
+	  --dry-run, -n   - Show what would happen without making changes
+	  --no-sign       - Skip codesign + notarization (fast local build)
+	  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
+	  --no-bump       - Keep current package.json version (no version bump commit)
+	  --no-pull       - Skip syncing with origin before deploying
+	  --required      - Mark this release as a required update (blocks app until installed)
+	  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
-Examples:
-  pnpm run deploy                    # Patch version bump
-  pnpm run deploy minor              # Minor version bump
-  pnpm run deploy major              # Major version bump
-  pnpm run deploy --dry-run          # Test without changes
-  pnpm run deploy minor --dry-run    # Test minor bump
-  pnpm run deploy --required         # Required update release
+	Examples:
+	  pnpm run deploy                    # Patch version bump
+	  pnpm run deploy minor              # Minor version bump
+	  pnpm run deploy major              # Major version bump
+	  pnpm run deploy --security-scan    # Validate local release artifacts only
+	  pnpm run deploy --dry-run          # Test without changes
+	  pnpm run deploy minor --dry-run    # Test minor bump
+	  pnpm run deploy --required         # Required update release
 
 This command will:
 1. Run lint and type checks (ESLint + TypeScript for frontend and API)
@@ -1682,11 +1930,29 @@ async function main() {
     return;
   }
 
+  const securityScanOnly = args.includes('--security-scan');
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   let noSign = args.includes('--no-sign');
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
   const noPull = args.includes('--no-pull');
+
+  // Scan-only mode: never builds, bumps, tags, publishes, or touches git state.
+  // Intended to validate existing local artifacts in ./release.
+  if (securityScanOnly) {
+    if (!fs.existsSync(PACKAGE_JSON_PATH)) {
+      error('Run this script from the desktop-app package directory');
+      process.exit(1);
+    }
+
+    const version = getCurrentVersion();
+    const releaseDir = getReleaseDir();
+    log('Security scan mode enabled (--security-scan).');
+    log(`Scanning local artifacts: releaseDir=${releaseDir} version=${version}`);
+    assertNoBundledEnvFiles({ releaseDir, version });
+    success('Security scan passed.');
+    return;
+  }
 
   const forceWindowsSign = (process.env.AGLIT_FORCE_WIN_SIGN || '').trim() === '1';
   if (process.platform === 'win32' && !noSign && !forceWindowsSign) {

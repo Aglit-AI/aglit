@@ -27,7 +27,8 @@
     "release:minor": "node ../../scripts/deploy/web-release.js minor",
     "release:major": "node ../../scripts/deploy/web-release.js major",
     "release:push": "git push origin master && git push origin --tags",
-    "deploy": "pnpm run build && pnpm run build:app && pnpm run build:store && wrangler pages deploy dist --project-name=aglit-home --branch=main --commit-dirty && wrangler pages deploy dist-app --project-name=aglit-app --branch=main --commit-dirty && wrangler pages deploy dist-store --project-name=aglit-store --branch=main --commit-dirty",
+    "deploy": "pnpm run build && pnpm run build:app && pnpm run build:store && pnpm run security-scan && wrangler pages deploy dist --project-name=aglit-home --branch=main --commit-dirty && wrangler pages deploy dist-app --project-name=aglit-app --branch=main --commit-dirty && wrangler pages deploy dist-store --project-name=aglit-store --branch=main --commit-dirty",
+    "security-scan": "node ../../scripts/deploy/security-scan-web.js",
     "deploy:production": "pnpm run release:patch && pnpm run release:push && pnpm run deploy"
   },
   "dependencies": {
