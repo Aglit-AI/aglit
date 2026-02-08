@@ -403,26 +403,47 @@ function downloadBinaryFileFromGcp({
       os.tmpdir(),
       `gcp-secret-${secretName.replace(/[^a-z0-9._-]+/gi, '-')}-${Date.now()}.bin`
     );
-    const result = spawnSync(
-      GCLOUD_BIN_RAW,
-      [
-        'secrets',
-        'versions',
-        'access',
-        'latest',
-        `--secret=${secretName}`,
-        `--project=${GCP_PROJECT_ID}`,
-        `--out-file=${tmpOut}`,
-      ],
-      {
+
+    const gcloudArgs = [
+      'secrets',
+      'versions',
+      'access',
+      'latest',
+      `--secret=${secretName}`,
+      `--project=${GCP_PROJECT_ID}`,
+      `--out-file=${tmpOut}`,
+    ];
+
+    let result;
+    if (process.platform === 'win32') {
+      // Running the Cloud SDK .cmd wrapper via cmd.exe is surprisingly brittle when the SDK
+      // lives under "Cloud SDK" (spaces). PowerShell can execute the SDK's gcloud.ps1
+      // wrapper reliably and we can still capture stdout/stderr.
+      const gcloudPs1 = GCLOUD_BIN_RAW.endsWith('.cmd')
+        ? GCLOUD_BIN_RAW.replace(/\.cmd$/i, '.ps1')
+        : GCLOUD_BIN_RAW;
+      const psArgs = [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        gcloudPs1,
+        ...gcloudArgs,
+      ];
+      result = spawnSync('powershell.exe', psArgs, {
         env: GCLOUD_ENV,
         stdio: ['ignore', 'pipe', 'pipe'],
-        // On Windows, gcloud is commonly a .cmd wrapper and stdout encoding can be brittle.
-        // Running via the shell improves command resolution (PATHEXT) and avoids CreateProcess issues.
-        shell: process.platform === 'win32',
         windowsHide: true,
-      }
-    );
+        shell: false,
+      });
+    } else {
+      result = spawnSync(GCLOUD_BIN_RAW, gcloudArgs, {
+        env: GCLOUD_ENV,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        shell: false,
+      });
+    }
     if (result.error) {
       throw new Error(
         `gcloud spawn failed: ${result.error?.message || String(result.error)}`
