@@ -225,7 +225,7 @@ function uploadFileToGcpSecret({ filePath, secretName, label }) {
 
   ensureSecretExists(secretName);
   execSync(
-    `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file=${filePath}`,
+    `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file="${filePath}"`,
     { stdio: 'inherit', env: GCLOUD_ENV }
   );
   console.log(`✅ Uploaded ${label} to ${secretName}`);
@@ -552,11 +552,16 @@ function uploadEnvFileToGcp({ envFile, secretName, label, allowEmpty = false }) 
   const secretData = JSON.stringify(secrets, null, 2);
   ensureSecretExists(secretName);
 
-  const tempFile = path.join(os.tmpdir(), `secret-${label}-${Date.now()}.json`);
+  const safeLabel = String(label || 'env')
+    .replace(/[^a-z0-9._-]+/gi, '-') // keep filename-friendly chars only
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64);
+  const tempFile = path.join(os.tmpdir(), `secret-${safeLabel}-${Date.now()}.json`);
   fs.writeFileSync(tempFile, secretData);
   try {
     execSync(
-      `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file=${tempFile}`,
+      `${GCLOUD_BIN} secrets versions add ${secretName} --project=${GCP_PROJECT_ID} --data-file="${tempFile}"`,
       { stdio: 'inherit', env: GCLOUD_ENV }
     );
   } finally {
