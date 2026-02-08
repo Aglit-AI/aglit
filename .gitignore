@@ -31,6 +31,8 @@ out
 .env.local
 .env.*.sync.json
 .env*.local
+*.keystore.sync.json
+*.jks.sync.json
 
 # Package-level env files with secrets
 packages/desktop-app/.env.development
