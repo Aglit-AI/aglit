@@ -140,7 +140,10 @@ export class StartRecordingTool extends BaseDesktopTool {
         const spawnRecording = (argsArray: string[]) =>
           spawn('screencapture', argsArray, {
             detached: false,
-            stdio: 'ignore',
+            // Keep stdin as a pipe so stop_recording can terminate the recording reliably by writing a
+            // character. On some macOS versions, screencapture -v does not respond to SIGINT when
+            // started without an interactive terminal.
+            stdio: ['pipe', 'ignore', 'ignore'],
           });
 
         const ensureProcessAlive = async (

@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as https from 'https';
@@ -12,7 +12,14 @@ import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 
-type AudioAction = 'list_models' | 'uninstall_model' | 'check_status' | 'create' | 'edit';
+type AudioAction =
+  | 'list_models'
+  | 'uninstall_model'
+  | 'check_status'
+  | 'create'
+  | 'edit'
+  | 'mlx_benchmark'
+  | 'benchmark_backends';
 type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
 type AudioJobAction = 'create' | 'edit';
 type AudioInstallStatus = 'queued' | 'running' | 'completed' | 'failed';
@@ -65,6 +72,7 @@ type AudioJob = {
   completedAt?: string;
   outputPath?: string;
   error?: string;
+  runnerDetails?: Record<string, unknown>;
   logs: string[];
   install?: AudioInstallOptions;
 };
@@ -117,6 +125,8 @@ const MAX_JOB_LOG_CHARS = 8000;
 const MAX_STATUS_JOBS = 25;
 const INSTALL_QUEUE_WAIT_MS = 1500;
 const MAX_GITHUB_REDIRECTS = 5;
+const REQUIREMENTS_MARKER_FILE = '.aglit_requirements.json';
+const MLX_BENCH_DIR = '__mlx_bench';
 
 const AUDIO_JOB_STORE_KEY = '__p1AudioJobStore';
 
@@ -240,14 +250,335 @@ export class MusicTool extends BaseTool {
           return this.queueJob('create', args);
         case 'edit':
           return this.queueJob('edit', args);
+        case 'mlx_benchmark':
+          return await this.mlxBenchmark(args);
+        case 'benchmark_backends':
+          return await this.benchmarkBackends(args);
         default:
           return this.createErrorResult(
-            `Unsupported action: ${action}. Valid actions: list_models, uninstall_model, check_status, create, edit`
+            `Unsupported action: ${action}. Valid actions: list_models, uninstall_model, check_status, create, edit, mlx_benchmark, benchmark_backends`
           );
       }
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private async mlxBenchmark(args: Record<string, any>): Promise<CallToolResult> {
+    const toFiniteNumber = (value: unknown, fallback: number): number => {
+      const n = Number(value);
+      return Number.isFinite(n) ? n : fallback;
+    };
+    const size = Math.max(256, Math.min(8192, Math.floor(toFiniteNumber(args.size, 2048))));
+    const iterations = Math.max(5, Math.min(500, Math.floor(toFiniteNumber(args.iterations, 50))));
+
+    const benchRoot = path.join(this.getAudioModelsRoot(), MLX_BENCH_DIR);
+    fs.mkdirSync(benchRoot, { recursive: true });
+
+    const pythonPath = await this.ensureRuntimeVenvPython(benchRoot, undefined);
+    await this.ensurePythonImports(pythonPath, [
+      { pip: 'mlx', importStmt: 'import mlx.core as mx' },
+    ]);
+
+    const scriptPath = path.join(benchRoot, 'mlx_benchmark.py');
+    const scriptText =
+      `import argparse, json, time\n\n` +
+      `import mlx.core as mx\n\n` +
+      `parser = argparse.ArgumentParser()\n` +
+      `parser.add_argument('--size', type=int, required=True)\n` +
+      `parser.add_argument('--iterations', type=int, required=True)\n` +
+      `args = parser.parse_args()\n\n` +
+      `# Strict GPU-only: fail if MLX is not using Metal.\n` +
+      `try:\n` +
+      `    mx.set_default_device(mx.gpu)\n` +
+      `except Exception:\n` +
+      `    pass\n` +
+      `dev = str(mx.default_device())\n` +
+      `if 'gpu' not in dev.lower():\n` +
+      `    raise SystemExit('mlx default device is not gpu: ' + dev)\n\n` +
+      `n = int(args.size)\n` +
+      `iters = int(args.iterations)\n` +
+      `mx.random.seed(0)\n` +
+      `a = mx.random.normal((n, n), dtype=mx.float16)\n` +
+      `b = mx.random.normal((n, n), dtype=mx.float16)\n\n` +
+      `# Warmup\n` +
+      `mx.eval(mx.matmul(a, b))\n\n` +
+      `times = []\n` +
+      `for _ in range(iters):\n` +
+      `    t0 = time.perf_counter()\n` +
+      `    c = mx.matmul(a, b)\n` +
+      `    mx.eval(c)\n` +
+      `    times.append((time.perf_counter() - t0) * 1000.0)\n\n` +
+      `avg_ms = sum(times) / len(times)\n` +
+      `print(json.dumps({'device': dev, 'size': n, 'iterations': iters, 'avg_ms': avg_ms}))\n`;
+
+    if (!fs.existsSync(scriptPath) || fs.readFileSync(scriptPath, 'utf8') !== scriptText) {
+      fs.writeFileSync(scriptPath, scriptText, 'utf8');
+    }
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const startedAt = Date.now();
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          pythonPath,
+          [scriptPath, '--size', String(size), '--iterations', String(iterations)],
+          {
+            cwd: benchRoot,
+            env: this.getPythonEnv('with_home'),
+          }
+        );
+        child.stdout?.on('data', chunk => stdout.push(chunk.toString()));
+        child.stderr?.on('data', chunk => stderr.push(chunk.toString()));
+        child.on('error', err => reject(err));
+        child.on('close', code => {
+          if (code === 0) {
+            resolve();
+            return;
+          }
+          reject(
+            new Error(
+              trimLogs(
+                `mlx_benchmark failed (code ${code}).\n${stderr.join('') || stdout.join('') || 'No logs.'}`
+              )
+            )
+          );
+        });
+      });
+    } catch (error) {
+      return this.createErrorResult(error instanceof Error ? error.message : String(error), {
+        stdout: trimLogs(stdout.join('')),
+        stderr: trimLogs(stderr.join('')),
+      });
+    }
+
+    const elapsedMs = Date.now() - startedAt;
+    const stdoutText = stdout.join('');
+    const lines = stdoutText
+      .split(/\r?\n/g)
+      .map(line => line.trim())
+      .filter(Boolean);
+    let parsed: any = null;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        parsed = JSON.parse(lines[i]);
+        break;
+      } catch {
+        continue;
+      }
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      return this.createErrorResult('mlx_benchmark did not produce JSON output', {
+        stdout: trimLogs(stdoutText),
+        stderr: trimLogs(stderr.join('')),
+      });
+    }
+
+    return this.createSuccessResult({
+      success: true,
+      action: 'mlx_benchmark',
+      details: {
+        ...parsed,
+        elapsed_ms: elapsedMs,
+      },
+    });
+  }
+
+  private async benchmarkBackends(args: Record<string, any>): Promise<CallToolResult> {
+    const model = String(args.model || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+    const size = Math.max(256, Math.min(8192, Math.floor(toFiniteNumber(args.size, 1024))));
+    const iterations = Math.max(3, Math.min(200, Math.floor(toFiniteNumber(args.iterations, 20))));
+
+    const state = this.readModelState(model);
+    if (!state) {
+      return this.createErrorResult(
+        `Model "${model}" is not installed yet. Run p1_music create/edit to trigger install, or run list_models/check_status to confirm.`
+      );
+    }
+
+    // Use the model runtime venv so torch is available (pip DNS is unreliable in some environments).
+    let pythonPath = state.pythonPath || this.getRuntimeVenvPython(state.runtimePath);
+    const pythonProbe = this.probePythonBinaryAuto(pythonPath, ['-c', 'import encodings, sys']);
+    if (!pythonProbe.ok) {
+      pythonPath = await this.ensureRuntimeVenvPython(state.runtimePath, state.pythonPath);
+    }
+
+    const torchProbe = this.probePythonBinaryAuto(pythonPath, [
+      '-c',
+      'import torch; print(torch.__version__)',
+    ]);
+    if (!torchProbe.ok) {
+      return this.createErrorResult(
+        `Python environment for "${model}" is missing torch. Try reinstall with install.install_deps: true. Probe error: ${torchProbe.error || 'unknown error'}`
+      );
+    }
+
+    // MLX is optional. We'll attempt an offline wheel install (curl-based) if missing.
+    try {
+      await this.ensurePythonImports(pythonPath, [
+        { pip: 'mlx', importStmt: 'import mlx.core as mx' },
+      ]);
+    } catch (err) {
+      // Keep going; we'll report mlx as unavailable.
+    }
+
+    const benchRoot = path.join(this.getAudioModelsRoot(), '__backend_bench');
+    fs.mkdirSync(benchRoot, { recursive: true });
+
+    const scriptPath = path.join(benchRoot, 'benchmark_backends.py');
+    const scriptText =
+      `import argparse, json, time\n` +
+      `import torch\n` +
+      `\n` +
+      `def bench_torch(device: str, n: int, iters: int):\n` +
+      `    # Avoid tiny sizes where overhead dominates.\n` +
+      `    a = torch.randn((n, n), device=device, dtype=torch.float32)\n` +
+      `    b = torch.randn((n, n), device=device, dtype=torch.float32)\n` +
+      `    # Warmup\n` +
+      `    _ = a @ b\n` +
+      `    if device == 'cuda':\n` +
+      `        torch.cuda.synchronize()\n` +
+      `    if device == 'mps':\n` +
+      `        torch.mps.synchronize()\n` +
+      `    times = []\n` +
+      `    for _i in range(iters):\n` +
+      `        t0 = time.perf_counter()\n` +
+      `        _ = a @ b\n` +
+      `        if device == 'cuda':\n` +
+      `            torch.cuda.synchronize()\n` +
+      `        if device == 'mps':\n` +
+      `            torch.mps.synchronize()\n` +
+      `        times.append((time.perf_counter() - t0) * 1000.0)\n` +
+      `    return sum(times) / len(times)\n` +
+      `\n` +
+      `def bench_mlx(n: int, iters: int):\n` +
+      `    try:\n` +
+      `        import mlx.core as mx\n` +
+      `    except Exception as e:\n` +
+      `        return None, 'import_failed: ' + str(e)\n` +
+      `    try:\n` +
+      `        mx.set_default_device(mx.gpu)\n` +
+      `    except Exception:\n` +
+      `        pass\n` +
+      `    dev = str(mx.default_device())\n` +
+      `    if 'gpu' not in dev.lower():\n` +
+      `        return None, 'not_gpu: ' + dev\n` +
+      `    mx.random.seed(0)\n` +
+      `    a = mx.random.normal((n, n), dtype=mx.float16)\n` +
+      `    b = mx.random.normal((n, n), dtype=mx.float16)\n` +
+      `    mx.eval(mx.matmul(a, b))\n` +
+      `    times = []\n` +
+      `    for _i in range(iters):\n` +
+      `        t0 = time.perf_counter()\n` +
+      `        c = mx.matmul(a, b)\n` +
+      `        mx.eval(c)\n` +
+      `        times.append((time.perf_counter() - t0) * 1000.0)\n` +
+      `    return sum(times) / len(times), None\n` +
+      `\n` +
+      `parser = argparse.ArgumentParser()\n` +
+      `parser.add_argument('--size', type=int, required=True)\n` +
+      `parser.add_argument('--iterations', type=int, required=True)\n` +
+      `args = parser.parse_args()\n` +
+      `n = int(args.size)\n` +
+      `iters = int(args.iterations)\n` +
+      `out = {\n` +
+      `  'torch': {\n` +
+      `    'version': getattr(torch, '__version__', None),\n` +
+      `    'cuda_available': bool(torch.cuda.is_available()),\n` +
+      `    'mps_built': bool(getattr(torch.backends, 'mps', None) and torch.backends.mps.is_built()),\n` +
+      `    'mps_available': bool(getattr(torch.backends, 'mps', None) and torch.backends.mps.is_available()),\n` +
+      `    'mps_device_count': int(torch.mps.device_count()) if hasattr(torch, 'mps') else None,\n` +
+      `  },\n` +
+      `  'bench': {\n` +
+      `    'size': n,\n` +
+      `    'iterations': iters,\n` +
+      `  },\n` +
+      `}\n` +
+      `# Torch CPU\n` +
+      `t0 = time.time()\n` +
+      `out['bench']['torch_cpu_avg_ms'] = bench_torch('cpu', n, iters)\n` +
+      `out['bench']['torch_cpu_elapsed_ms'] = int((time.time() - t0) * 1000)\n` +
+      `# Torch MPS (if available)\n` +
+      `if out['torch']['mps_available']:\n` +
+      `  t1 = time.time()\n` +
+      `  out['bench']['torch_mps_avg_ms'] = bench_torch('mps', n, iters)\n` +
+      `  out['bench']['torch_mps_elapsed_ms'] = int((time.time() - t1) * 1000)\n` +
+      `# MLX (strict gpu)\n` +
+      `t2 = time.time()\n` +
+      `mlx_avg, mlx_err = bench_mlx(n, iters)\n` +
+      `out['bench']['mlx_avg_ms'] = mlx_avg\n` +
+      `out['bench']['mlx_error'] = mlx_err\n` +
+      `out['bench']['mlx_elapsed_ms'] = int((time.time() - t2) * 1000)\n` +
+      `print(json.dumps(out))\n`;
+
+    if (!fs.existsSync(scriptPath) || fs.readFileSync(scriptPath, 'utf8') !== scriptText) {
+      fs.writeFileSync(scriptPath, scriptText, 'utf8');
+    }
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const startedAt = Date.now();
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        pythonPath,
+        [scriptPath, '--size', String(size), '--iterations', String(iterations)],
+        {
+          cwd: benchRoot,
+          env: this.getPythonEnv('with_home'),
+        }
+      );
+      child.stdout?.on('data', chunk => stdout.push(chunk.toString()));
+      child.stderr?.on('data', chunk => stderr.push(chunk.toString()));
+      child.on('error', err => reject(err));
+      child.on('close', code => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        reject(
+          new Error(
+            trimLogs(
+              `benchmark_backends failed (code ${code}).\n${stderr.join('') || stdout.join('') || 'No logs.'}`
+            )
+          )
+        );
+      });
+    });
+    const elapsedMs = Date.now() - startedAt;
+
+    const stdoutText = stdout.join('');
+    const lines = stdoutText
+      .split(/\r?\n/g)
+      .map(line => line.trim())
+      .filter(Boolean);
+    let parsed: any = null;
+    for (let i = lines.length - 1; i >= 0; i -= 1) {
+      try {
+        parsed = JSON.parse(lines[i]);
+        break;
+      } catch {
+        continue;
+      }
+    }
+    if (!parsed || typeof parsed !== 'object') {
+      return this.createErrorResult('benchmark_backends did not produce JSON output', {
+        stdout: trimLogs(stdoutText),
+        stderr: trimLogs(stderr.join('')),
+      });
+    }
+
+    return this.createSuccessResult({
+      success: true,
+      action: 'benchmark_backends',
+      model,
+      details: {
+        ...parsed,
+        elapsed_ms: elapsedMs,
+      },
+    });
   }
 
   private getAudioModelsRoot(): string {
@@ -758,55 +1089,47 @@ export class MusicTool extends BaseTool {
     return { runtimePath, checkpointPath };
   }
 
+  private getBundledPythonExecutable(): string | null {
+    const pythonHome = PathManager.getBundledPythonHomePath();
+    if (!pythonHome) return null;
+    const exe =
+      process.platform === 'win32'
+        ? path.join(pythonHome, 'python.exe')
+        : path.join(pythonHome, 'bin', 'python3.11');
+    return fs.existsSync(exe) ? exe : null;
+  }
+
   private resolvePythonBinary(runtimePath: string, explicitPythonPath?: string): string {
+    // IMPORTANT: do not fall back to unrelated tool venvs (e.g. whisper) or to system python.
+    // p1_music must use a predictable base interpreter to create a runtime-local venv.
     const candidates: string[] = [];
+
     if (explicitPythonPath) {
       candidates.push(explicitPythonPath);
     }
+
+    const bundledPython = this.getBundledPythonExecutable();
+    if (bundledPython) {
+      candidates.push(bundledPython);
+    }
+
     if (process.platform === 'win32') {
       candidates.push(path.join(runtimePath, 'python_embeded', 'python.exe'));
-      candidates.push(path.join(runtimePath, '.venv', 'Scripts', 'python.exe'));
-      candidates.push(path.join(runtimePath, 'venv', 'Scripts', 'python.exe'));
-      candidates.push(
-        path.join(PathManager.getPythonVenvsPath(), 'whisper', 'Scripts', 'python.exe')
-      );
-      candidates.push('python');
-      candidates.push('py');
     } else {
       candidates.push(path.join(runtimePath, 'python_embeded', 'python', 'bin', 'python3.11'));
-      candidates.push(path.join(runtimePath, '.venv', 'bin', 'python3'));
-      candidates.push(path.join(runtimePath, 'venv', 'bin', 'python3'));
-      candidates.push(path.join(PathManager.getPythonVenvsPath(), 'whisper', 'bin', 'python3'));
-      candidates.push('python3');
-      candidates.push('python');
     }
 
     for (const candidate of candidates) {
-      if (candidate === 'python' || candidate === 'python3' || candidate === 'py') {
-        const probe = spawnSync(candidate, ['--version'], {
-          encoding: 'utf8',
-          timeout: 5000,
-          shell: process.platform === 'win32',
-        });
-        if (probe.status === 0) {
-          return candidate;
-        }
-        continue;
-      }
-      if (!fs.existsSync(candidate)) {
-        continue;
-      }
-      const probe = spawnSync(candidate, ['--version'], {
-        encoding: 'utf8',
-        timeout: 5000,
-      });
-      if (probe.status === 0) {
+      if (!candidate) continue;
+      if (!fs.existsSync(candidate)) continue;
+      const probe = this.probePythonBinaryAuto(candidate, ['-c', 'import encodings, sys']);
+      if (probe.ok) {
         return candidate;
       }
     }
 
     throw new Error(
-      'No usable Python found for audio runtime. Provide install.python_path in create/edit.'
+      'No usable base Python found for p1_music. Provide install.python_path, or ensure bundled Python is present.'
     );
   }
 
@@ -817,11 +1140,16 @@ export class MusicTool extends BaseTool {
       : path.join(venvDir, 'bin', 'python3');
   }
 
-  private probePythonBinaryAuto(pythonPath: string, args: string[]): PythonProbeResult {
+  private probePythonBinary(
+    pythonPath: string,
+    args: string[],
+    env: NodeJS.ProcessEnv
+  ): PythonProbeResult {
     try {
       const probe = spawnSync(pythonPath, args, {
         encoding: 'utf8',
         timeout: 15000,
+        env,
         shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
       });
       if (probe.status === 0) {
@@ -832,6 +1160,14 @@ export class MusicTool extends BaseTool {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  }
+
+  private probePythonBinaryAuto(pythonPath: string, args: string[]): PythonProbeResult {
+    const noHome = this.probePythonBinary(pythonPath, args, this.getPythonEnv('no_home'));
+    if (noHome.ok) return noHome;
+    const withHome = this.probePythonBinary(pythonPath, args, this.getPythonEnv('with_home'));
+    if (withHome.ok) return withHome;
+    return { ok: false, error: withHome.error || noHome.error };
   }
 
   private async ensureRuntimeVenvPython(
@@ -866,6 +1202,7 @@ export class MusicTool extends BaseTool {
       encoding: 'utf8',
       timeout: 5 * 60 * 1000,
       cwd: runtimePath,
+      env: this.getPythonEnv('with_home'),
       shell: process.platform === 'win32' && (basePython === 'python' || basePython === 'py'),
     });
     if (create.status !== 0) {
@@ -885,48 +1222,289 @@ export class MusicTool extends BaseTool {
     return venvPython;
   }
 
-  private getPythonEnv(_mode: 'with_home' | 'default' = 'default'): Record<string, string> {
-    // Keep this minimal: runtime-local venv python should not require PYTHONHOME.
-    return {
-      ...process.env,
-      PYTHONUNBUFFERED: '1',
-      PYTHONIOENCODING: 'utf-8',
-    } as Record<string, string>;
+  private getPythonEnv(mode: 'with_home' | 'no_home' = 'no_home'): NodeJS.ProcessEnv {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env.PYTHONPATH;
+
+    env.PYTHONUNBUFFERED = '1';
+    env.PYTHONIOENCODING = 'utf-8';
+    if (process.platform === 'win32') {
+      env.PYTHONUTF8 = '1';
+    }
+
+    if (mode === 'with_home') {
+      const pythonHome = PathManager.getBundledPythonHomePath();
+      if (pythonHome) {
+        env.PYTHONHOME = pythonHome;
+      }
+    } else {
+      delete env.PYTHONHOME;
+    }
+
+    // Make pip a bit more reliable in embedded/bundled environments.
+    env.PIP_DISABLE_PIP_VERSION_CHECK = '1';
+    env.PIP_NO_CACHE_DIR = '1';
+    env.PIP_DEFAULT_TIMEOUT = env.PIP_DEFAULT_TIMEOUT || '120';
+    env.PIP_CACHE_DIR = env.PIP_CACHE_DIR || path.join(os.tmpdir(), 'aglit-pip-cache');
+
+    return env;
   }
 
-  private async installRequirements(runtimePath: string, pythonPath: string): Promise<void> {
-    const requirementsPath = path.join(runtimePath, 'requirements.txt');
-    if (!fs.existsSync(requirementsPath)) {
-      return;
-    }
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(pythonPath, ['-m', 'pip', 'install', '-r', requirementsPath], {
-        cwd: runtimePath,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
-      });
-      let stderr = '';
-      child.stderr?.on('data', chunk => {
-        stderr += chunk.toString();
-      });
-      child.on('close', code => {
-        if (code === 0) {
-          resolve();
-          return;
-        }
-        reject(new Error(stderr.trim() || 'pip install failed'));
-      });
-      child.on('error', err => reject(err));
-    });
+  private sha256String(text: string): string {
+    return createHash('sha256').update(text).digest('hex');
+  }
+
+  private getRequirementsMarkerPath(runtimePath: string): string {
+    return path.join(path.join(runtimePath, '.venv'), REQUIREMENTS_MARKER_FILE);
   }
 
   private async installRequirementsIfNeeded(
     runtimePath: string,
     pythonPath: string
   ): Promise<void> {
-    // Current implementation is intentionally conservative: always attempt install if requirements.txt exists.
-    // This avoids subtle runtime failures when dependencies drift, at the cost of extra install time.
-    await this.installRequirements(runtimePath, pythonPath);
+    const requirementsPath = path.join(runtimePath, 'requirements.txt');
+    if (!fs.existsSync(requirementsPath)) {
+      return;
+    }
+
+    const requirementsText = fs.readFileSync(requirementsPath, 'utf8');
+    const requirementsHash = this.sha256String(requirementsText);
+    const markerPath = this.getRequirementsMarkerPath(runtimePath);
+
+    try {
+      if (fs.existsSync(markerPath)) {
+        const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as {
+          requirementsHash?: string;
+        };
+        if (marker.requirementsHash && marker.requirementsHash === requirementsHash) {
+          return;
+        }
+      }
+    } catch {
+      // Ignore marker parse errors; we will reinstall and rewrite it.
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        pythonPath,
+        ['-m', 'pip', 'install', '--index-url', 'https://pypi.org/simple', '-r', requirementsPath],
+        {
+          cwd: runtimePath,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: this.getPythonEnv('with_home'),
+          shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+        }
+      );
+      let stderr = '';
+      let stdout = '';
+      child.stderr?.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      child.stdout?.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+      child.on('close', code => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        reject(new Error(trimLogs(stderr || stdout || 'pip install failed')));
+      });
+      child.on('error', err => reject(err));
+    });
+
+    fs.writeFileSync(
+      markerPath,
+      JSON.stringify(
+        {
+          requirementsHash,
+          installedAt: new Date().toISOString(),
+          requirementsPath,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  }
+
+  private async ensurePythonImports(
+    pythonPath: string,
+    requirements: Array<{ pip: string; importStmt: string }>
+  ): Promise<void> {
+    for (const req of requirements) {
+      const probe = this.probePythonBinaryAuto(pythonPath, ['-c', req.importStmt]);
+      if (probe.ok) continue;
+
+      if (req.pip === 'mlx' && process.platform === 'darwin') {
+        await this.installMlxOffline(pythonPath);
+        const post = this.probePythonBinaryAuto(pythonPath, ['-c', req.importStmt]);
+        if (post.ok) {
+          continue;
+        }
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(
+          pythonPath,
+          ['-m', 'pip', 'install', '--index-url', 'https://pypi.org/simple', req.pip],
+          {
+            cwd: process.cwd(),
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: this.getPythonEnv('with_home'),
+            shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+          }
+        );
+        let stderr = '';
+        let stdout = '';
+        child.stderr?.on('data', chunk => {
+          stderr += chunk.toString();
+        });
+        child.stdout?.on('data', chunk => {
+          stdout += chunk.toString();
+        });
+        child.on('close', code => {
+          if (code === 0) {
+            resolve();
+            return;
+          }
+          reject(new Error(trimLogs(stderr || stdout || `pip install failed: ${req.pip}`)));
+        });
+        child.on('error', err => reject(err));
+      });
+    }
+  }
+
+  private fetchJsonWithCurl(url: string): any {
+    const result = spawnSync('curl', ['-sL', url], {
+      encoding: 'utf8',
+      timeout: 60_000,
+    });
+    if (result.status !== 0) {
+      throw new Error((result.stderr || result.stdout || '').trim() || `curl failed: ${url}`);
+    }
+    const text = (result.stdout || '').trim();
+    if (!text) {
+      throw new Error(`curl returned empty response: ${url}`);
+    }
+    return JSON.parse(text);
+  }
+
+  private downloadWithCurl(url: string, outPath: string): void {
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    const tmpPath = `${outPath}.download`;
+    const result = spawnSync('curl', ['-fL', url, '-o', tmpPath], {
+      encoding: 'utf8',
+      timeout: 15 * 60_000,
+    });
+    if (result.status !== 0) {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // ignore
+      }
+      throw new Error(
+        (result.stderr || result.stdout || '').trim() || `curl download failed: ${url}`
+      );
+    }
+    fs.renameSync(tmpPath, outPath);
+  }
+
+  private getPythonAbiTag(pythonPath: string): string {
+    const probe = spawnSync(
+      pythonPath,
+      ['-c', 'import sys; print(f"cp{sys.version_info.major}{sys.version_info.minor}")'],
+      { encoding: 'utf8', timeout: 15_000, env: this.getPythonEnv('with_home') }
+    );
+    if (probe.status !== 0) {
+      throw new Error(
+        (probe.stderr || probe.stdout || '').trim() || 'Failed to determine python ABI tag'
+      );
+    }
+    return String(probe.stdout || '').trim();
+  }
+
+  private async installMlxOffline(pythonPath: string): Promise<void> {
+    // Offline-ish MLX install:
+    // - Fetch PyPI JSON with curl (works even when python/node DNS resolution is restricted).
+    // - Download a matching macOS arm64 wheel.
+    // - pip install --no-deps from local wheel (avoid pip network).
+    const already = this.probePythonBinaryAuto(pythonPath, ['-c', 'import mlx.core as mx']);
+    if (already.ok) return;
+
+    const abi = this.getPythonAbiTag(pythonPath); // e.g. cp311
+    const arch = process.arch; // arm64/x64
+    const wantArchToken = arch === 'arm64' ? 'arm64' : 'x86_64';
+
+    const info = this.fetchJsonWithCurl('https://pypi.org/pypi/mlx/json');
+    const version = String(info?.info?.version || '').trim();
+    if (!version) {
+      throw new Error('Unable to resolve mlx version from PyPI JSON');
+    }
+    const releases = info?.releases?.[version];
+    if (!Array.isArray(releases)) {
+      throw new Error(`mlx release list missing for version ${version}`);
+    }
+
+    const candidates = releases
+      .map((r: any) => ({ filename: String(r?.filename || ''), url: String(r?.url || '') }))
+      .filter(r => r.filename.endsWith('.whl') && r.url);
+
+    // Prefer the most compatible wheel tag.
+    const preferred = candidates.find(
+      r =>
+        r.filename.includes(abi) &&
+        r.filename.includes('macosx_14_0') &&
+        r.filename.includes(wantArchToken)
+    );
+    const fallback = candidates.find(
+      r =>
+        r.filename.includes(abi) &&
+        r.filename.includes('macosx') &&
+        r.filename.includes(wantArchToken)
+    );
+    const picked = preferred || fallback;
+    if (!picked) {
+      throw new Error(
+        `No mlx wheel found for ${abi} macos ${wantArchToken}. Available wheels: ${candidates
+          .slice(0, 10)
+          .map(r => r.filename)
+          .join(', ')}`
+      );
+    }
+
+    const wheelDir = path.join(os.tmpdir(), 'aglit-mlx-wheels');
+    const wheelPath = path.join(wheelDir, picked.filename);
+    if (!fs.existsSync(wheelPath)) {
+      this.downloadWithCurl(picked.url, wheelPath);
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(pythonPath, ['-m', 'pip', 'install', '--no-deps', wheelPath], {
+        cwd: wheelDir,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: this.getPythonEnv('with_home'),
+      });
+      let stderr = '';
+      let stdout = '';
+      child.stderr?.on('data', chunk => (stderr += chunk.toString()));
+      child.stdout?.on('data', chunk => (stdout += chunk.toString()));
+      child.on('close', code => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        reject(new Error(trimLogs(stderr || stdout || 'pip install mlx wheel failed')));
+      });
+      child.on('error', err => reject(err));
+    });
+
+    const post = this.probePythonBinaryAuto(pythonPath, ['-c', 'import mlx.core as mx']);
+    if (!post.ok) {
+      throw new Error(
+        `mlx import still failing after wheel install: ${post.error || 'unknown error'}`
+      );
+    }
   }
 
   private async installModelInternal(
@@ -1360,6 +1938,7 @@ export class MusicTool extends BaseTool {
           completed_at: job.completedAt,
           output_path: job.outputPath,
           error: job.error,
+          runner_details: job.runnerDetails,
           ...(includeLogs ? { logs: job.logs } : {}),
         });
       }
@@ -1384,7 +1963,7 @@ export class MusicTool extends BaseTool {
         status: found.status,
         output_path: found.outputPath,
         error: found.error,
-        details: { models: modelStates, installs, jobs },
+        details: { models: modelStates, installs, jobs, runner_details: found.runnerDetails },
       });
     }
 
@@ -1578,6 +2157,7 @@ export class MusicTool extends BaseTool {
           job.status = 'completed';
           job.completedAt = new Date().toISOString();
           job.outputPath = result.output_path;
+          job.runnerDetails = result.details || undefined;
           if (result.details) {
             job.logs.push(`details: ${JSON.stringify(result.details)}`);
           }

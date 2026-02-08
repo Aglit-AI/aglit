@@ -3,7 +3,7 @@ import type { CallToolResult } from '@aglit-ai/types';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
-const MAX_WAIT_SECONDS = 30; // 30 seconds max per invocation
+const MAX_WAIT_SECONDS = 5 * 60; // 5 minutes max per invocation
 const DEFAULT_WAIT_SECONDS = 5;
 
 export class WaitTool extends BaseTool {
@@ -12,7 +12,7 @@ export class WaitTool extends BaseTool {
   }
 
   get description(): string {
-    return `Pause execution for 1-${MAX_WAIT_SECONDS} seconds. Chain multiple calls for longer waits.`;
+    return `Pause execution for 1-${MAX_WAIT_SECONDS} seconds.`;
   }
 
   get shortDescription(): string {

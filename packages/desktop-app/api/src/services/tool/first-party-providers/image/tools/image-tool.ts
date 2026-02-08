@@ -19,6 +19,7 @@ import {
 } from '../comfy-runtime';
 import {
   buildFlux2GenerateWorkflow,
+  buildFlux2InpaintWorkflow,
   buildFluxFillInpaintWorkflow,
   buildImageScaleWorkflow,
 } from './workflows';
@@ -36,10 +37,23 @@ type ImageAction =
 const DEFAULT_PORT = 8188;
 const DEFAULT_GENERATE_WIDTH = 1024;
 const DEFAULT_GENERATE_HEIGHT = 640;
-const DEFAULT_INPAINT_STEPS = 10;
-const DEFAULT_INPAINT_GUIDANCE = 14;
+const DEFAULT_INPAINT_STEPS = 4;
+const DEFAULT_INPAINT_GUIDANCE = 2.5;
+const DEFAULT_INPAINT_MAX_SIDE = 512;
 const DEFAULT_GENERATE_STEPS = 6;
 const DEFAULT_GENERATE_GUIDANCE = 2.5;
+
+// Flux2 doesn't have a separate negative-prompt channel in our current Comfy graph.
+// We still provide a default quality suffix + "avoid" clause to steer outputs.
+const DEFAULT_QUALITY_SUFFIX =
+  'high quality, high detail, sharp focus, well lit, good composition, coherent anatomy';
+const DEFAULT_AVOID_SUFFIX =
+  'avoid: low quality, blurry, noisy, jpeg artifacts, watermark, signature, text, logo, extra limbs, deformed, bad anatomy';
+
+const withDefaultQuality = (prompt: string): string => {
+  const p = prompt.trim();
+  return `${p}, ${DEFAULT_QUALITY_SUFFIX}. ${DEFAULT_AVOID_SUFFIX}`.trim();
+};
 
 const asString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -299,6 +313,7 @@ export class ImageTool extends BaseTool {
     if (!prompt) {
       throw new Error('generate requires prompt.');
     }
+    const effectivePrompt = withDefaultQuality(prompt);
 
     const { comfyRoot, pythonPath, port, status } = await this.ensureInstalledAndStarted(
       args,
@@ -333,7 +348,7 @@ export class ImageTool extends BaseTool {
     }
 
     const workflow = buildFlux2GenerateWorkflow({
-      prompt,
+      prompt: effectivePrompt,
       imageName,
       width,
       height,
@@ -365,7 +380,7 @@ export class ImageTool extends BaseTool {
         guidance,
         width,
         height,
-        prompt,
+        prompt: effectivePrompt,
         referenceImagePath: imagePath,
         promptId: result.promptId,
         elapsedSec: result.elapsedSec,
@@ -381,6 +396,7 @@ export class ImageTool extends BaseTool {
     if (!prompt) {
       throw new Error('inpaint requires prompt.');
     }
+    const effectivePrompt = withDefaultQuality(prompt);
 
     const imagePath = asString(args.imagePath);
     const maskPath = asString(args.maskPath);
@@ -399,10 +415,17 @@ export class ImageTool extends BaseTool {
       false
     );
 
-    if (!status.models.fluxFillDev) {
+    const useFluxFill = args.useFluxFill === true;
+    if (useFluxFill) {
+      if (!status.models.fluxFillDev) {
+        throw new Error(
+          describeMissingModelHint(status) ||
+            'Missing FLUX Fill model files required for inpaint action.'
+        );
+      }
+    } else if (!status.models.flux2Klein4b) {
       throw new Error(
-        describeMissingModelHint(status) ||
-          'Missing FLUX Fill model files required for inpaint action.'
+        describeMissingModelHint(status) || 'Missing FLUX2 model files required for inpaint action.'
       );
     }
 
@@ -420,17 +443,56 @@ export class ImageTool extends BaseTool {
     const steps = Math.max(1, asNumber(args.steps, DEFAULT_INPAINT_STEPS));
     const guidance = asNumber(args.guidance, DEFAULT_INPAINT_GUIDANCE);
     const seed = asNumber(args.seed, randomSeed());
-    const filenamePrefix = asString(args.filenamePrefix) || 'p1_image_flux_fill_inpaint';
+    const filenamePrefix =
+      asString(args.filenamePrefix) ||
+      (useFluxFill ? 'p1_image_flux_fill_inpaint' : 'p1_image_flux2_inpaint');
 
-    const workflow = buildFluxFillInpaintWorkflow({
-      prompt,
-      imageName,
-      maskName,
-      steps,
-      guidance,
-      seed,
-      filenamePrefix,
-    });
+    const workflow = await (async () => {
+      if (useFluxFill) {
+        return buildFluxFillInpaintWorkflow({
+          prompt: effectivePrompt,
+          imageName,
+          maskName,
+          steps,
+          guidance,
+          seed,
+          filenamePrefix,
+        });
+      }
+
+      // Scale to maxSide by default to avoid OOM on 16GB unified memory.
+      const sharp = require('sharp');
+      const meta = await sharp(path.resolve(imagePath)).metadata();
+      const sourceWidth = Number.isFinite(meta?.width) ? meta.width : undefined;
+      const sourceHeight = Number.isFinite(meta?.height) ? meta.height : undefined;
+      const requestedWidth = asOptionalNumber(args.width);
+      const requestedHeight = asOptionalNumber(args.height);
+      const maxSide = Math.max(256, asNumber(args.maxSide, DEFAULT_INPAINT_MAX_SIDE));
+
+      const roundTo16 = (value: number): number => Math.max(256, Math.round(value / 16) * 16);
+      const [targetWidth, targetHeight] = (() => {
+        if (requestedWidth && requestedHeight) {
+          return [roundTo16(requestedWidth), roundTo16(requestedHeight)];
+        }
+        if (sourceWidth && sourceHeight) {
+          const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+          return [roundTo16(sourceWidth * scale), roundTo16(sourceHeight * scale)];
+        }
+        return [512, 512];
+      })();
+
+      return buildFlux2InpaintWorkflow({
+        prompt: effectivePrompt,
+        imageName,
+        maskName,
+        width: targetWidth,
+        height: targetHeight,
+        steps,
+        guidance,
+        seed,
+        filenamePrefix,
+      });
+    })();
 
     const result = await executeComfyPrompt({
       comfyRoot,
@@ -452,7 +514,7 @@ export class ImageTool extends BaseTool {
         seed,
         steps,
         guidance,
-        prompt,
+        prompt: effectivePrompt,
         imagePath,
         maskPath,
         promptId: result.promptId,
@@ -460,7 +522,9 @@ export class ImageTool extends BaseTool {
         outputPath: result.outputPath,
       },
       'system',
-      `Inpainted image with FLUX Fill in ${result.elapsedSec}s: ${result.outputPath}`
+      useFluxFill
+        ? `Inpainted image with FLUX Fill in ${result.elapsedSec}s: ${result.outputPath}`
+        : `Inpainted image with FLUX2 in ${result.elapsedSec}s: ${result.outputPath}`
     );
   }
 

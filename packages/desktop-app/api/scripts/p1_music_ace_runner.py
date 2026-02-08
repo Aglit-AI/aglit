@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -86,6 +87,44 @@ def main():
         raise FileNotFoundError(f"checkpoint_path not found: {checkpoint_path}")
 
     sys.path.insert(0, runtime_path)
+    # NOTE: This runner is PyTorch-based (ACE-Step). MLX is not used for generation here.
+    # We do, however, support forcing device selection and disabling MPS CPU fallback
+    # to prevent silent "GPU -> CPU" slowdowns.
+    import torch  # pylint: disable=import-error
+    # ACE-Step currently saves audio via torchaudio.save(), which on some torchaudio
+    # builds requires the optional "torchcodec" dependency. To keep p1_music usable
+    # out-of-the-box, fall back to a soundfile-based save implementation when needed.
+    try:
+        import torchaudio  # pylint: disable=import-error
+        import soundfile as sf  # pylint: disable=import-error
+        import numpy as np  # pylint: disable=import-error
+
+        def _soundfile_save(filepath, src, sample_rate, **kwargs):  # noqa: ARG001
+            data = src
+            if isinstance(data, torch.Tensor):
+                data = data.detach().cpu().float().numpy()
+            else:
+                data = np.asarray(data, dtype=np.float32)
+            # torchaudio uses (channels, samples); soundfile uses (samples, channels).
+            if data.ndim == 2 and data.shape[0] <= 8:
+                data = data.T
+            sf.write(str(filepath), data, int(sample_rate))
+
+        # Wrap torchaudio.save to avoid torchcodec import errors.
+        _orig_save = torchaudio.save
+
+        def _patched_save(filepath, src, sample_rate, *args, **kwargs):
+            try:
+                return _orig_save(filepath, src, sample_rate, *args, **kwargs)
+            except ImportError as err:
+                if "torchcodec" in str(err).lower():
+                    return _soundfile_save(filepath, src, sample_rate, **kwargs)
+                raise
+
+        torchaudio.save = _patched_save
+    except Exception:
+        pass
+
     from acestep.pipeline_ace_step import ACEStepPipeline  # pylint: disable=import-error
 
     action = str(payload.get("action", "create")).strip().lower()
@@ -97,13 +136,76 @@ def main():
 
     explicit_output_path = _resolve_output_path(payload.get("output_path") or "audio_output.wav")
 
+    device_raw = str(config.get("device", "auto") or "auto").strip().lower()
+    strict_device = _bool(config.get("strict_device"), False)
+
+    def _resolve_device() -> str:
+        if device_raw in ("auto", ""):
+            if torch.cuda.is_available():
+                return "cuda"
+            if hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+                return "mps"
+            return "cpu"
+        if device_raw in ("cuda", "gpu"):
+            if not torch.cuda.is_available():
+                raise RuntimeError("config.device=cuda requested but CUDA is not available")
+            return "cuda"
+        if device_raw == "mps":
+            if not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+                raise RuntimeError("config.device=mps requested but MPS is not available")
+            return "mps"
+        if device_raw == "cpu":
+            return "cpu"
+        raise RuntimeError(f"Unsupported config.device: {device_raw}")
+
+    resolved_device = _resolve_device()
+    if resolved_device == "mps" and strict_device:
+        # Prevent silent MPS->CPU fallback which can make inference *extremely* slow.
+        os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+
+    # Best-effort: set a default device so modules/tensors allocate on the chosen backend.
+    try:
+        torch.set_default_device(resolved_device)
+    except Exception:
+        pass
+
+    # MPS is typically fastest/stablest with float16; bf16 often triggers slow paths/fallbacks.
+    dtype = "bfloat16" if _bool(config.get("bf16"), True) else "float32"
+    if resolved_device == "mps":
+        dtype = "float16" if _bool(config.get("fp16"), True) else "float32"
+
     model = ACEStepPipeline(
         checkpoint_dir=checkpoint_path,
-        dtype="bfloat16" if _bool(config.get("bf16"), True) else "float32",
+        dtype=dtype,
         torch_compile=_bool(config.get("torch_compile"), False),
         cpu_offload=_bool(config.get("cpu_offload"), False),
         overlapped_decode=_bool(config.get("overlapped_decode"), False),
     )
+    stage_ms = {}
+
+    def _wrap_stage(method_name: str):
+        try:
+            orig = getattr(model, method_name, None)
+            if orig is None:
+                return
+
+            def wrapped(*a, **kw):
+                t0 = time.time()
+                out = orig(*a, **kw)
+                stage_ms[method_name] = int((time.time() - t0) * 1000)
+                return out
+
+            setattr(model, method_name, wrapped)
+        except Exception:
+            # Best-effort; don't break generation if wrapping fails.
+            return
+
+    # These cover the majority of runtime inside __call__.
+    _wrap_stage("text2music_diffusion_process")
+    _wrap_stage("edit_diffusion_process")
+    _wrap_stage("repaint_diffusion_process")
+    _wrap_stage("latents2audio")
+    _wrap_stage("save_wav_file")
 
     infer_step = _integer(config.get("steps"), 40)
     guidance_scale = _number(config.get("guidance_scale"), 12.0)
@@ -173,7 +275,9 @@ def main():
                 }
             )
 
+    started = time.time()
     result = model(**call_kwargs)
+    elapsed_ms = int((time.time() - started) * 1000)
     output_path = _resolve_result_path(result, explicit_output_path)
     output_path = str(Path(output_path).expanduser().resolve())
     if not os.path.exists(output_path):
@@ -187,6 +291,19 @@ def main():
                     "task": task,
                     "model": "ace_step_legacy_edit",
                     "runtime_path": runtime_path,
+                    "requested_device": device_raw,
+                    "strict_device": bool(strict_device),
+                    "device": resolved_device,
+                    "dtype": dtype,
+                    "elapsed_ms": elapsed_ms,
+                    "torch_version": getattr(torch, "__version__", None),
+                    "mps_available": bool(
+                        hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+                    ),
+                    "mps_device_count": int(torch.mps.device_count())
+                    if hasattr(torch, "mps")
+                    else None,
+                    "stage_ms": stage_ms,
                 },
             }
         )

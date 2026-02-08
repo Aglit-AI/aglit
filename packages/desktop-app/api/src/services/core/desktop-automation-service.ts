@@ -47,22 +47,25 @@ const stopRecordingProcess = async (recording: RecordingState | number): Promise
   const pid = typeof recording === 'number' ? recording : recording.pid;
   const processHandle = typeof recording === 'number' ? undefined : recording.process;
 
-  if (process.platform === 'win32' && processHandle?.stdin) {
+  // Prefer a stdin-based stop when available (ffmpeg on Windows, screencapture on macOS).
+  // This is more reliable than signals on some platforms/versions.
+  if ((process.platform === 'win32' || process.platform === 'darwin') && processHandle?.stdin) {
     try {
+      // ffmpeg expects 'q'. screencapture stops on any character.
       processHandle.stdin.write('q');
-      verboseLog(`⏹️  [DesktopService] Sent ffmpeg quit signal to PID ${pid}`);
+      verboseLog(`⏹️  [DesktopService] Sent stdin stop to recording process PID ${pid}`);
       const exited = await Promise.race([
         new Promise<boolean>(resolve => {
           processHandle.once('exit', () => resolve(true));
           processHandle.once('close', () => resolve(true));
         }),
-        new Promise<boolean>(resolve => setTimeout(() => resolve(false), 2000)),
+        new Promise<boolean>(resolve => setTimeout(() => resolve(false), 5000)),
       ]);
       if (exited) {
         return;
       }
     } catch (error) {
-      console.warn(`⚠️ [DesktopService] Failed to signal ffmpeg PID ${pid}:`, error);
+      console.warn(`⚠️ [DesktopService] Failed to stop recording via stdin PID ${pid}:`, error);
     }
   }
 
