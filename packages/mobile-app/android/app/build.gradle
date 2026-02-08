@@ -92,8 +92,8 @@ android {
         applicationId 'ai.aglit.mobile'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '7')
-        versionName findProperty('ANDROID_VERSION_NAME') ?: '1.0.44'
+        versionCode Integer.parseInt(findProperty('ANDROID_VERSION_CODE') ?: '8')
+        versionName findProperty('ANDROID_VERSION_NAME') ?: '1.0.48'
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
     }
@@ -108,6 +108,9 @@ android {
             def releaseKeystoreFile = file('release.keystore')
             if (releaseKeystoreFile.exists()) {
                 storeFile releaseKeystoreFile
+                // Our release keystore is generated as PKCS12. Without setting this, Gradle/JKS
+                // defaults can produce misleading "keystore password was incorrect" errors.
+                storeType 'PKCS12'
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: findProperty('ANDROID_KEYSTORE_PASSWORD') ?: 'android'
                 keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: findProperty('ANDROID_KEY_ALIAS') ?: 'aglit-ai'
                 keyPassword System.getenv("ANDROID_KEY_PASSWORD") ?: findProperty('ANDROID_KEY_PASSWORD') ?: 'android'
