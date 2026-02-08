@@ -22,7 +22,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execSync, spawn } = require('child_process');
+const { execSync, spawn, spawnSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
 const ENV_SHARED = path.join(ROOT_DIR, '.env.shared');
@@ -471,7 +471,6 @@ function checkEnvSync(environment) {
  */
 function syncWrangler(environment) {
   const envFile = environment === 'prod' ? ENV_PROD : ENV_DEV;
-  const wranglerEnv = environment === 'prod' ? 'production' : '';
 
   console.log(`☁️  Syncing secrets to Cloudflare Workers...`);
 
@@ -487,17 +486,52 @@ function syncWrangler(environment) {
   ];
 
   const publicApiDir = path.join(ROOT_DIR, 'packages', 'public-api');
+  const wranglerTomlPath = path.join(publicApiDir, 'wrangler.toml');
+
+  // Wrangler only supports `--env <name>` if wrangler.toml contains a matching `[env.<name>]` section.
+  // This repo currently deploys workers without `--env production`, so syncing secrets with
+  // `--env production` would write to an environment that the deployed worker never reads.
+  let envFlagArgs = [];
+  if (environment === 'prod') {
+    const envName = 'production';
+    let hasEnvSection = false;
+    try {
+      if (fs.existsSync(wranglerTomlPath)) {
+        const toml = fs.readFileSync(wranglerTomlPath, 'utf8');
+        hasEnvSection = toml.includes(`[env.${envName}]`);
+      }
+    } catch {
+      // Ignore; default to syncing secrets for the default environment.
+      hasEnvSection = false;
+    }
+
+    if (hasEnvSection) {
+      envFlagArgs = ['--env', envName];
+    } else {
+      console.log(
+        `   ℹ️  No [env.${envName}] in wrangler.toml; syncing secrets for the default worker environment`
+      );
+    }
+  }
 
   for (const secretKey of wranglerSecrets) {
     if (secrets[secretKey]) {
       console.log(`   Setting ${secretKey}...`);
       try {
-        const envFlag = wranglerEnv ? `--env ${wranglerEnv}` : '';
-        // Use echo to pipe the secret value to wrangler
-        execSync(
-          `echo "${secrets[secretKey]}" | npx wrangler secret put ${secretKey} ${envFlag}`.trim(),
-          { cwd: publicApiDir, stdio: 'pipe' }
+        // Avoid shell interpolation by passing the secret via stdin.
+        const result = spawnSync(
+          'npx',
+          ['wrangler', '--config', 'wrangler.toml', 'secret', 'put', secretKey, ...envFlagArgs],
+          {
+            cwd: publicApiDir,
+            input: String(secrets[secretKey]),
+            encoding: 'utf8',
+            stdio: ['pipe', 'pipe', 'pipe'],
+          }
         );
+        if (result.status !== 0) {
+          throw new Error((result.stderr || '').trim() || `wrangler exited with code ${result.status}`);
+        }
         console.log(`   ✅ ${secretKey} set`);
       } catch (error) {
         console.warn(`   ⚠️  Failed to set ${secretKey}: ${error.message}`);
