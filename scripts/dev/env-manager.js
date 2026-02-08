@@ -417,11 +417,23 @@ function downloadBinaryFileFromGcp({
       {
         env: GCLOUD_ENV,
         stdio: ['ignore', 'pipe', 'pipe'],
+        // On Windows, gcloud is commonly a .cmd wrapper and stdout encoding can be brittle.
+        // Running via the shell improves command resolution (PATHEXT) and avoids CreateProcess issues.
+        shell: process.platform === 'win32',
+        windowsHide: true,
       }
     );
+    if (result.error) {
+      throw new Error(
+        `gcloud spawn failed: ${result.error?.message || String(result.error)}`
+      );
+    }
     if (result.status !== 0) {
-      const stderr = (result.stderr || Buffer.from('')).toString('utf8');
-      throw new Error(`gcloud failed (exit ${result.status}): ${stderr || '(no stderr)'}`);
+      const stderr = (result.stderr || Buffer.from('')).toString('utf8').trim();
+      const signal = result.signal ? ` signal=${result.signal}` : '';
+      throw new Error(
+        `gcloud failed (exit ${String(result.status)}${signal}): ${stderr || '(no stderr)'}`
+      );
     }
     const remoteBytes = fs.readFileSync(tmpOut);
     try {
