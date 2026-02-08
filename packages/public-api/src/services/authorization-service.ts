@@ -99,10 +99,7 @@ export class AuthorizationService {
         hasCode: !!authorizationCode,
         codeLength: authorizationCode?.length,
         clientIdLength: clientId?.length,
-        clientIdPrefix: clientId?.substring(0, 20) + '...',
         hasClientSecret: !!clientSecret,
-        clientSecretPrefix: clientSecret?.substring(0, 15) + '...',
-        clientSecretSuffix: '...' + clientSecret?.substring(clientSecret.length - 8),
         redirectUri: redirectUri,
       });
 

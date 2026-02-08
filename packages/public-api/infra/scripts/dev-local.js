@@ -63,6 +63,8 @@ const SECRET_VARS = [
 
 // Non-secret vars to load from .env.development (override wrangler.toml values)
 const ENV_OVERRIDES = [
+  // OAuth client can differ between dev/prod (localhost redirect URIs).
+  'GOOGLE_CLIENT_ID',
   'STRIPE_PRO_PRICE_ID',
   'STRIPE_BUSINESS_PRICE_ID',
   'STRIPE_ENTERPRISE_PRICE_ID',
