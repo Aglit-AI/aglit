@@ -39,7 +39,9 @@ type AudioInstallOptions = {
   install_deps?: boolean;
 };
 
-type PythonProbeResult = { ok: true } | { ok: false; error: string };
+type PythonProbeResult =
+  | { ok: true; mode?: 'with_home' | 'no_home' }
+  | { ok: false; error: string };
 
 type AudioMask = {
   start_sec: number;
