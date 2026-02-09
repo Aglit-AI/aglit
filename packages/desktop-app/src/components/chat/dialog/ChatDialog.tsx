@@ -5343,14 +5343,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
   ]);
   const expandedStreamDialog = activeStream ? (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="relative w-full max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl">
+    <div
+      className={`${
+        windowed ? 'absolute inset-0' : 'fixed inset-0'
+      } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm`}
+    >
+      <div
+        className={`relative w-full overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl ${
+          windowed ? 'h-full max-h-full m-0 rounded-none' : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
+        }`}
+      >
         <LiveStreamWindow
           event={activeStream}
           attachmentSessionId={attachmentSessionId}
           variant="full"
           onClose={handleCloseLiveStream}
           showControls={true}
+          className="w-full h-full"
         />
       </div>
     </div>
@@ -5397,7 +5406,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return (
       <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
         <div
-          className="w-full h-full flex flex-col overflow-hidden"
+          className="relative w-full h-full flex flex-col overflow-hidden"
           style={{
             background:
               'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',

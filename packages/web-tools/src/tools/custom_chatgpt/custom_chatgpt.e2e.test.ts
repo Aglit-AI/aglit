@@ -69,6 +69,15 @@ async function invokeTool(payload: Record<string, unknown>) {
 
 let testAgentId = 'root-agent';
 
+async function waitForFile(path: string, timeoutMs = 10000): Promise<boolean> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  while (Date.now() < deadline) {
+    if (fs.existsSync(path)) return true;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  return fs.existsSync(path);
+}
+
 async function main() {
   console.log('🧪 custom_chatgpt E2E Tests');
   console.log('='.repeat(40));
@@ -115,7 +124,7 @@ async function main() {
     });
     const filePath =
       typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath : '';
-    const ok = !!filePath && fs.existsSync(filePath);
+    const ok = !!filePath && (await waitForFile(filePath, 10000));
     results.push({ name: 'generate_image_download', passed: ok });
     console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
     if (!ok) {
@@ -143,7 +152,7 @@ async function main() {
     });
     const filePath =
       typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath : '';
-    const ok = !!filePath && fs.existsSync(filePath);
+    const ok = !!filePath && (await waitForFile(filePath, 10000));
     results.push({ name: 'edit_image_download', passed: ok });
     console.log(ok ? '✅ edit_image_download' : '❌ edit_image_download');
     if (!ok) {

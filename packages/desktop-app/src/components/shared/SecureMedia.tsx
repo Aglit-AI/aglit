@@ -12,6 +12,7 @@ import {
   ImgHTMLAttributes,
   TrackHTMLAttributes,
   VideoHTMLAttributes,
+  forwardRef,
   memo,
   useEffect,
   useRef,
@@ -938,74 +939,75 @@ export interface SecureAudioProps extends Omit<AudioHTMLAttributes<HTMLAudioElem
  * Use this instead of <audio> for any audio loaded from the API in remote chat mode.
  * In non-remote mode, it behaves exactly like a regular <audio> tag.
  */
-export const SecureAudio = memo(function SecureAudio({
-  src,
-  fallback,
-  onSignedUrlReady,
-  ...props
-}: SecureAudioProps) {
-  const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState(true);
-  const mountedRef = useRef(true);
-  const currentUrlRef = useRef<string | undefined>(undefined);
+export const SecureAudio = memo(
+  forwardRef<HTMLAudioElement, SecureAudioProps>(function SecureAudio(
+    { src, fallback, onSignedUrlReady, ...props },
+    ref
+  ) {
+    const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
+    const [isLoading, setIsLoading] = useState(true);
+    const mountedRef = useRef(true);
+    const currentUrlRef = useRef<string | undefined>(undefined);
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
 
-  useEffect(() => {
-    if (!src) {
-      setDataSrc(undefined);
-      setIsLoading(false);
-      currentUrlRef.current = undefined;
-      return;
-    }
+    useEffect(() => {
+      if (!src) {
+        setDataSrc(undefined);
+        setIsLoading(false);
+        currentUrlRef.current = undefined;
+        return;
+      }
 
-    if (src === currentUrlRef.current && dataSrc) {
-      return;
-    }
+      if (src === currentUrlRef.current && dataSrc) {
+        return;
+      }
 
-    if (!urlNeedsSecureFetch(src)) {
-      setDataSrc(src);
-      setIsLoading(false);
+      if (!urlNeedsSecureFetch(src)) {
+        setDataSrc(src);
+        setIsLoading(false);
+        currentUrlRef.current = src;
+        onSignedUrlReady?.(src);
+        return;
+      }
+
+      setIsLoading(true);
       currentUrlRef.current = src;
-      onSignedUrlReady?.(src);
-      return;
+
+      fetchWithSignedHeaders(src)
+        .then(dataUrl => {
+          if (mountedRef.current && currentUrlRef.current === src) {
+            setDataSrc(dataUrl);
+            setIsLoading(false);
+            onSignedUrlReady?.(dataUrl);
+          }
+        })
+        .catch(error => {
+          console.warn('[SecureAudio] Failed to fetch with signed headers:', error);
+          if (mountedRef.current && currentUrlRef.current === src) {
+            setDataSrc(src);
+            setIsLoading(false);
+          }
+        });
+    }, [src, dataSrc, onSignedUrlReady]);
+
+    if (isLoading) {
+      return fallback ? <>{fallback}</> : null;
     }
 
-    setIsLoading(true);
-    currentUrlRef.current = src;
+    if (!dataSrc) {
+      return null;
+    }
 
-    fetchWithSignedHeaders(src)
-      .then(dataUrl => {
-        if (mountedRef.current && currentUrlRef.current === src) {
-          setDataSrc(dataUrl);
-          setIsLoading(false);
-          onSignedUrlReady?.(dataUrl);
-        }
-      })
-      .catch(error => {
-        console.warn('[SecureAudio] Failed to fetch with signed headers:', error);
-        if (mountedRef.current && currentUrlRef.current === src) {
-          setDataSrc(src);
-          setIsLoading(false);
-        }
-      });
-  }, [src, dataSrc, onSignedUrlReady]);
-
-  if (isLoading) {
-    return fallback ? <>{fallback}</> : null;
-  }
-
-  if (!dataSrc) {
-    return null;
-  }
-
-  return <audio src={dataSrc} {...props} />;
-});
+    return <audio ref={ref} src={dataSrc} {...props} />;
+  })
+);
+SecureAudio.displayName = 'SecureAudio';
 
 // ============================================================================
 // SecureSource (for use inside <video> with multiple sources)
