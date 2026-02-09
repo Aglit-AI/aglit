@@ -1,16 +1,8 @@
 #!/usr/bin/env -S npx ts-node
+import { spawn } from 'child_process';
 import { resolveToolInput } from './shared/args';
-import { runTool, unwrapToolResult } from './shared/runtime';
 
-type ComfyUiAction =
-  | 'install'
-  | 'status'
-  | 'start_server'
-  | 'open_ui'
-  | 'stop_server'
-  | 'generate_image'
-  | 'inpaint_image'
-  | 'upscale_image';
+type ComfyUiAction = 'status' | 'open_ui';
 
 type ComfyUiOutput = {
   success: boolean;
@@ -20,6 +12,8 @@ type ComfyUiOutput = {
   result?: Record<string, unknown>;
 };
 
+const DEFAULT_PORT = 8188;
+
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -28,16 +22,7 @@ const parseString = (value: unknown): string | undefined => {
 
 const normalizeAction = (value: unknown): ComfyUiAction => {
   const action = (parseString(value) || 'status') as ComfyUiAction;
-  const allowed: ComfyUiAction[] = [
-    'install',
-    'status',
-    'start_server',
-    'open_ui',
-    'stop_server',
-    'generate_image',
-    'inpaint_image',
-    'upscale_image',
-  ];
+  const allowed: ComfyUiAction[] = ['status', 'open_ui'];
 
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -46,115 +31,43 @@ const normalizeAction = (value: unknown): ComfyUiAction => {
   return action;
 };
 
-const mapAction = (action: ComfyUiAction): string => {
-  switch (action) {
-    case 'install':
-      return 'install';
-    case 'status':
-      return 'status';
-    case 'start_server':
-      return 'start';
-    case 'open_ui':
-      return 'open_ui';
-    case 'stop_server':
-      return 'stop';
-    case 'generate_image':
-      return 'generate';
-    case 'inpaint_image':
-      return 'inpaint';
-    case 'upscale_image':
-      return 'upscale';
-    default:
-      return 'status';
+const toNumber = (value: unknown, fallback: number): number => {
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : fallback;
+};
+
+const fetchWithTimeout = async (url: string, timeoutMs: number): Promise<Response> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
   }
 };
 
-const pickToolName = (action: ComfyUiAction): 'p1_comfy' | 'p1_image' => {
-  switch (action) {
-    case 'install':
-    case 'status':
-    case 'start_server':
-    case 'open_ui':
-    case 'stop_server':
-      return 'p1_comfy';
-    case 'generate_image':
-    case 'inpaint_image':
-    case 'upscale_image':
-      return 'p1_image';
-    default:
-      return 'p1_comfy';
-  }
-};
-
-const extractResultPayload = (raw: Record<string, any>): Record<string, unknown> => {
-  if (raw && typeof raw.result === 'object' && raw.result !== null) {
-    return raw.result as Record<string, unknown>;
-  }
-  return raw;
-};
-
-const buildImageArgs = (
-  raw: Record<string, unknown>,
-  mappedAction: string,
-  toolName: 'p1_comfy' | 'p1_image',
-  originalAction: ComfyUiAction
-): Record<string, unknown> => {
-  const comfyPassthrough = [
-    'comfyRoot',
-    'pythonPath',
-    'port',
-    'forceInstallRequirements',
-    'startupTimeoutMs',
-  ] as const;
-  const imagePassthrough = [
-    'prompt',
-    'imagePath',
-    'maskPath',
-    'outputPath',
-    'width',
-    'height',
-    'steps',
-    'seed',
-    'timeoutMs',
-    'quantize',
-    'maskFeatherPx',
-    'maskThreshold',
-    'resolution',
-    'softness',
-    'lowRam',
-  ] as const;
-
-  const args: Record<string, unknown> = {
-    action: mappedAction,
-  };
-
-  if (toolName === 'p1_comfy') {
-    for (const key of comfyPassthrough) {
-      if (raw[key] !== undefined) {
-        args[key] = raw[key];
-      }
+const openUrl = (url: string): void => {
+  try {
+    if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+      return;
     }
-    return args;
-  }
-
-  for (const key of imagePassthrough) {
-    if (raw[key] === undefined) continue;
-    // p1_image schema uses referenceImagePath for generate; custom tool uses imagePath.
-    if (originalAction === 'generate_image' && key === 'imagePath') {
-      args.referenceImagePath = raw[key];
-      continue;
+    if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+      return;
     }
-    args[key] = raw[key];
+    spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+  } catch {
+    // ignore
   }
-
-  return args;
 };
 
 const run = async () => {
   const rawInput = resolveToolInput();
   const action = normalizeAction(rawInput.action);
-  const mappedAction = mapAction(action);
-  const toolName = pickToolName(action);
+  const port = toNumber((rawInput as any).port, DEFAULT_PORT);
+  const timeoutMs = Math.max(250, toNumber((rawInput as any).timeoutMs, 2500));
+  const uiUrl = `http://127.0.0.1:${port}`;
 
   const output: ComfyUiOutput = {
     success: true,
@@ -162,26 +75,26 @@ const run = async () => {
   };
 
   try {
-    const args = buildImageArgs(rawInput, mappedAction, toolName, action);
-
-    const response = await runTool({
-      toolName,
-      args,
-      reason: `custom_comfy_ui ${action}`,
-    });
-
-    const rawResult = (unwrapToolResult(response) || {}) as Record<string, any>;
-    const result = extractResultPayload(rawResult);
-
-    output.result = result;
-    output.message =
-      (typeof result.message === 'string' && result.message) ||
-      `Executed ${toolName} action "${mappedAction}".`;
-
-    if (result.success === false) {
-      output.success = false;
-      output.error = (result.error as string) || `${toolName} returned success=false.`;
+    if (action === 'open_ui') {
+      openUrl(uiUrl);
+      output.result = { opened: true, url: uiUrl, port };
+      output.message = `Opened ComfyUI UI: ${uiUrl}`;
+      console.log(JSON.stringify(output, null, 2));
+      return;
     }
+
+    const statsUrl = `${uiUrl}/system_stats`;
+    const response = await fetchWithTimeout(statsUrl, timeoutMs);
+    if (!response.ok) {
+      output.success = false;
+      output.error = `HTTP ${response.status} from ${statsUrl}`;
+      output.result = { healthy: false, url: uiUrl, port };
+      console.log(JSON.stringify(output, null, 2));
+      return;
+    }
+
+    output.result = { healthy: true, url: uiUrl, port };
+    output.message = `ComfyUI appears to be running: ${uiUrl}`;
   } catch (error) {
     output.success = false;
     output.error = error instanceof Error ? error.message : String(error);

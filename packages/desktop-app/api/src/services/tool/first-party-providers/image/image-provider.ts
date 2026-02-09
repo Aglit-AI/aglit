@@ -7,7 +7,6 @@ import {
   ToolExecutionContext,
   deriveProviderMetadata,
 } from '../../tool-provider-types';
-import { ComfyTool } from './tools/comfy-tool';
 import { ImageTool } from './tools/image-tool';
 
 @singleton()
@@ -16,11 +15,9 @@ export class ImageProvider implements FirstPartyToolProvider {
   requiresAuth = false;
 
   private readonly imageTool: ImageTool;
-  private readonly comfyTool: ComfyTool;
 
   constructor() {
     this.imageTool = new ImageTool();
-    this.comfyTool = new ComfyTool();
   }
 
   getTools(): ProviderTool[] {
@@ -59,15 +56,12 @@ export class ImageProvider implements FirstPartyToolProvider {
       } satisfies ProviderTool;
     };
 
-    return [build(this.imageTool), build(this.comfyTool)];
+    return [build(this.imageTool)];
   }
 
   async executeTool(toolName: string, args: Record<string, any>, context?: ToolExecutionContext) {
     if (toolName === this.imageTool.id) {
       return this.imageTool.execute(args, context);
-    }
-    if (toolName === this.comfyTool.id) {
-      return this.comfyTool.execute(args, context);
     }
     {
       return {

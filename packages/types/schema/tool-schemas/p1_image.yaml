@@ -1,14 +1,13 @@
 p1_image:
   displayName: Image
   description: >
-    Local image generation, editing (mask-based), and upscaling with FLUX2.
+    Local FLUX2 image generation, editing (mask-based), and upscaling.
 
-    Backend selection is automatic:
-      - macOS Apple Silicon: mflux (MLX) persistent worker (recommended; lower OOM risk vs ComfyUI).
-      - Other platforms: ComfyUI (Flux2 workflows).
+    This tool is FLUX-only and does not use ComfyUI.
+      - macOS Apple Silicon: uses mflux (MLX) persistent worker.
+      - Other platforms: currently unsupported.
 
-    Tip for macOS (16GB unified memory): prefer smaller images (e.g. 256x384) and fewer steps (2),
-    then upscale if needed.
+    Tip for macOS (16GB unified memory): prefer smaller images (e.g. 256x384) and fewer steps (2), then upscale if needed.
   categories: [App, Image]
 
   inputSchema:
@@ -64,9 +63,6 @@ p1_image:
             const: generate
           prompt:
             type: string
-          referenceImagePath:
-            type: string
-            description: Optional reference image (used by some backends for context-preserving edits).
           outputPath:
             type: string
           width:
@@ -75,15 +71,12 @@ p1_image:
             type: integer
           steps:
             type: integer
-            description: macOS default is 2; other platforms may default higher.
+            description: macOS default is 2.
           seed:
             type: integer
           quantize:
             type: integer
             description: mflux quantization level (e.g. 8).
-          guidance:
-            type: number
-            description: Optional guidance (ignored by mflux; used by some ComfyUI graphs).
           timeoutMs:
             type: integer
       - type: object
@@ -113,18 +106,15 @@ p1_image:
             type: integer
           maxSide:
             type: integer
-            description: ComfyUI only. Resize max side for memory safety (default 512).
+            description: Deprecated (ComfyUI-only). Ignored.
           steps:
             type: integer
-            description: macOS default is 2; other platforms may default higher.
+            description: macOS default is 2.
           seed:
             type: integer
           quantize:
             type: integer
             description: mflux quantization level (e.g. 8).
-          guidance:
-            type: number
-            description: Optional guidance (ignored by mflux; used by some ComfyUI graphs).
           timeoutMs:
             type: integer
       - type: object
@@ -138,7 +128,7 @@ p1_image:
             type: string
           resolution:
             type: string
-            description: Upscale ratio or target size (mflux supports e.g. 2x; ComfyUI uses width/height if provided).
+            description: Upscale ratio or target size (mflux supports e.g. 2x).
           width:
             type: integer
           height:
