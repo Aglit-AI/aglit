@@ -818,6 +818,9 @@ async function runChecks() {
     // Avoid running @aglit-ai/types prebuild branding generation during deploy checks (it can
     // rewrite tracked icon assets). We only need the generated TypeScript interfaces.
     run('pnpm --filter @aglit-ai/types run generate:interfaces', { cwd: REPO_ROOT });
+    // Build dist/ outputs for packages that publish type entrypoints from dist.
+    // Use `pnpm exec` to avoid triggering the types prebuild hook (branding assets).
+    run('pnpm --filter @aglit-ai/types exec tsc', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/published-agents run build', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
