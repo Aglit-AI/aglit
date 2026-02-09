@@ -47,15 +47,15 @@ const filesToCopy = [
   // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time
   {
-    source: path.join(projectRoot, 'scripts', 'install-python.js'),
+    source: path.join(projectRoot, 'scripts', 'install', 'install-python.js'),
     target: path.join(runtimeScriptsDir, 'install-python.js'),
   },
   {
-    source: path.join(projectRoot, 'scripts', 'install-cloudflared.js'),
+    source: path.join(projectRoot, 'scripts', 'install', 'install-cloudflared.js'),
     target: path.join(runtimeScriptsDir, 'install-cloudflared.js'),
   },
   {
-    source: path.join(projectRoot, 'scripts', 'install-ffmpeg.js'),
+    source: path.join(projectRoot, 'scripts', 'install', 'install-ffmpeg.js'),
     target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
   },
   {
@@ -67,7 +67,7 @@ const filesToCopy = [
   //   target: path.join(runtimeScriptsDir, 'install-node-runtime.js'),
   // },
   {
-    source: path.join(projectRoot, 'scripts', 'install-whisper.js'),
+    source: path.join(projectRoot, 'scripts', 'install', 'install-whisper.js'),
     target: path.join(runtimeScriptsDir, 'install-whisper.js'),
   },
   {
@@ -94,7 +94,8 @@ const runtimeHelperFiles = [
 const directoriesToCopy = [
   {
     source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
-    target: path.join(runtimeScriptsDir, 'node_modules', '@ffmpeg-installer'),
+    // Runtime scripts treat vendor/ as an offline/packaged node_modules subset.
+    target: path.join(runtimeScriptsDir, 'vendor', '@ffmpeg-installer'),
   },
 ];
 
