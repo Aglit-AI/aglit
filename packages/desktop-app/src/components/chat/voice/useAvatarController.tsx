@@ -5,6 +5,7 @@ import type {
   AvatarActionEvent,
   AvatarAnimation,
   AvatarEmotion,
+  AvatarMoveTarget,
   BackgroundConfig,
   ComputerToolCategory,
   LightingConfig,
@@ -83,15 +84,19 @@ const ANIMATION_PRIORITY: Record<AvatarAnimation, number> = {
 // Minimum duration before allowing animation change (ms)
 const MIN_ANIMATION_DURATION = 800;
 
+type PendingAnimationRequest = { name: AvatarAnimation; loop: boolean } | null;
+
 export function useAvatarController(sessionId?: string): UseAvatarControllerResult {
   const [currentEmotion, setCurrentEmotion] = useState<AvatarEmotion>('neutral');
   // Start with 'idle' - wave/greeting is triggered by ${action:wave} marker in intro phrase
   const [currentAnimation, setCurrentAnimationInternal] = useState<AvatarAnimation>('idle');
+  const [currentAnimationLoop, setCurrentAnimationLoop] = useState(false);
   const [speakingText, setSpeakingText] = useState<string | null>(null);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [lookTarget, setLookTarget] = useState<{ x: number; y: number; z: number } | null>(null);
   const [customBlendShapes, setCustomBlendShapes] = useState<Record<string, number>>({});
   const [sceneState, setSceneState] = useState<SceneState>(DEFAULT_SCENE_STATE);
+  const [moveTarget, setMoveTarget] = useState<AvatarMoveTarget | null>(null);
 
   // Tool execution animation state
   const [toolExecutionState, setToolExecutionState] = useState<ToolExecutionAnimationState>(
@@ -120,9 +125,10 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
 
   // Animation queue system - prevents rapid animation switching
   const animationStartTimeRef = useRef<number>(Date.now());
-  const pendingAnimationRef = useRef<AvatarAnimation | null>(null);
+  const pendingAnimationRef = useRef<PendingAnimationRequest>(null);
   const animationTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const currentAnimationRef = useRef<AvatarAnimation>(currentAnimation);
+  const currentAnimationLoopRef = useRef<boolean>(currentAnimationLoop);
   const idleStretchTimerRef = useRef<NodeJS.Timeout | null>(null);
   const isSpeakingRef = useRef(isSpeaking);
   const toolExecutionActiveRef = useRef(toolExecutionState.isActive);
@@ -130,6 +136,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
 
   // Keep ref in sync with state
   currentAnimationRef.current = currentAnimation;
+  currentAnimationLoopRef.current = currentAnimationLoop;
   useEffect(() => {
     isSpeakingRef.current = isSpeaking;
     toolExecutionActiveRef.current = toolExecutionState.isActive;
@@ -137,7 +144,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   }, [isSpeaking, toolExecutionState.isActive, isMimicking]);
 
   // Queued animation setter that respects priorities and minimum duration
-  const setCurrentAnimation = useCallback((newAnimation: AvatarAnimation) => {
+  const setCurrentAnimation = useCallback((newAnimation: AvatarAnimation, loop = false) => {
     const now = Date.now();
     const elapsed = now - animationStartTimeRef.current;
     const current = currentAnimationRef.current;
@@ -147,6 +154,8 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     // Same animation - no change needed
     if (newAnimation === current) {
       pendingAnimationRef.current = null;
+      // Still allow loop flag to be updated for the active animation.
+      setCurrentAnimationLoop(loop);
       return;
     }
 
@@ -158,13 +167,14 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
       }
       pendingAnimationRef.current = null;
       animationStartTimeRef.current = now;
+      setCurrentAnimationLoop(loop);
       setCurrentAnimationInternal(newAnimation);
       return;
     }
 
     // If minimum duration hasn't passed, queue the animation
     if (elapsed < MIN_ANIMATION_DURATION) {
-      pendingAnimationRef.current = newAnimation;
+      pendingAnimationRef.current = { name: newAnimation, loop };
 
       // Set timeout to apply pending animation after minimum duration
       if (!animationTimeoutRef.current) {
@@ -172,10 +182,13 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
         animationTimeoutRef.current = setTimeout(() => {
           animationTimeoutRef.current = null;
           const pending = pendingAnimationRef.current;
-          if (pending && pending !== currentAnimationRef.current) {
+          const pendingName = pending?.name;
+          const pendingLoop = pending?.loop ?? false;
+          if (pendingName && pendingName !== currentAnimationRef.current) {
             pendingAnimationRef.current = null;
             animationStartTimeRef.current = Date.now();
-            setCurrentAnimationInternal(pending);
+            setCurrentAnimationLoop(pendingLoop);
+            setCurrentAnimationInternal(pendingName);
           }
         }, remaining);
       }
@@ -189,6 +202,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     }
     pendingAnimationRef.current = null;
     animationStartTimeRef.current = now;
+    setCurrentAnimationLoop(loop);
     setCurrentAnimationInternal(newAnimation);
   }, []); // No dependencies - uses refs for current values
 
@@ -460,6 +474,14 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           }
           break;
 
+        case 'walk_to':
+          if (target) {
+            // Inline move request here to avoid referencing requestMoveTo before it is declared.
+            setMoveTarget(target);
+            setCurrentAnimation('walking', true);
+          }
+          break;
+
         case 'custom':
           if (blend_shapes) {
             setCustomBlendShapes(blend_shapes);
@@ -510,7 +532,24 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   }, []);
 
   const setAnimation = useCallback((animation: AvatarAnimation) => {
-    setCurrentAnimation(animation);
+    setCurrentAnimation(animation, false);
+  }, []);
+
+  const setAnimationWithLoop = useCallback((animation: AvatarAnimation, loop: boolean) => {
+    setCurrentAnimation(animation, loop);
+  }, []);
+
+  const requestMoveTo = useCallback(
+    (target: AvatarMoveTarget) => {
+      setMoveTarget(target);
+      // Walking is a looping locomotion animation; we end it when VRMAvatar reports arrival.
+      setCurrentAnimation('walking', true);
+    },
+    [setCurrentAnimation]
+  );
+
+  const clearMoveTarget = useCallback(() => {
+    setMoveTarget(null);
   }, []);
 
   const speak = useCallback((text: string) => {
@@ -779,11 +818,13 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   return {
     currentEmotion,
     currentAnimation,
+    currentAnimationLoop,
     speakingText,
     isSpeaking,
     lookTarget,
     customBlendShapes,
     sceneState,
+    moveTarget,
     // Tool execution animation state
     toolExecutionState,
     // Current tool reason
@@ -800,6 +841,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     handleAvatarEvent,
     setEmotion,
     setAnimation,
+    setAnimationWithLoop,
     speak,
     stopSpeaking,
     setBackground,
@@ -809,6 +851,8 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     modifyMaterial,
     applySceneState,
     restoreSceneState,
+    requestMoveTo,
+    clearMoveTarget,
     // Mimic controls
     updateMimicFrame,
     stopMimic,

@@ -279,6 +279,7 @@ type AvatarAction =
   | 'emotion'
   | 'animation'
   | 'speak'
+  | 'walk_to'
   | 'look_at'
   | 'custom'
   | 'set_background'
@@ -379,6 +380,12 @@ interface AvatarToolArgs {
   animation?: AvatarAnimation;
   text?: string;
   target?: { x: number; y: number; z: number };
+  /** If true (look_at only), capture a screenshot of the 3D scene and return capturePath. */
+  capture?: boolean;
+  /** Capture camera mode (look_at only). */
+  captureMode?: 'avatar_pov' | 'current_camera';
+  captureWidth?: number;
+  captureHeight?: number;
   blend_shapes?: Record<string, number>;
   duration?: number;
   background?: BackgroundConfig;
@@ -458,6 +465,10 @@ export class AvatarTool extends BaseTool {
         animation,
         text,
         target,
+        capture,
+        captureMode,
+        captureWidth,
+        captureHeight,
         blend_shapes,
         duration,
         background,
@@ -494,6 +505,7 @@ export class AvatarTool extends BaseTool {
         'emotion',
         'animation',
         'speak',
+        'walk_to',
         'look_at',
         'custom',
         'set_background',
@@ -561,6 +573,12 @@ export class AvatarTool extends BaseTool {
 
       if (action === 'look_at' && !target) {
         return this.createErrorResult('target parameter is required for action=look_at', {
+          windowId: 'system',
+        });
+      }
+
+      if (action === 'walk_to' && !target) {
+        return this.createErrorResult('target parameter is required for action=walk_to', {
           windowId: 'system',
         });
       }
@@ -767,6 +785,10 @@ export class AvatarTool extends BaseTool {
         case 'animation':
           message = `Avatar playing animation: ${animation}`;
           resultData.animation = animation;
+          break;
+        case 'walk_to':
+          message = `Avatar walking to: (${target?.x}, ${target?.y}, ${target?.z})`;
+          resultData.target = target;
           break;
         case 'speak': {
           // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
@@ -1107,6 +1129,27 @@ export class AvatarTool extends BaseTool {
         case 'look_at':
           message = `Avatar looking at: (${target?.x}, ${target?.y}, ${target?.z})`;
           resultData.target = target;
+
+          if (
+            capture === true &&
+            context?.agentId &&
+            context?.sessionId &&
+            __remoteAccess !== true // best-effort; remote access clients won't have local electron renderer
+          ) {
+            // Give the renderer a frame to apply look target before capture.
+            await new Promise(resolve => setTimeout(resolve, 80));
+            const capturePath = await this.captureAvatarSceneView({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              mode: captureMode ?? 'avatar_pov',
+              width: captureWidth,
+              height: captureHeight,
+            });
+            if (capturePath) {
+              resultData.capturePath = capturePath;
+              message += ` (captured: ${capturePath})`;
+            }
+          }
           break;
         case 'custom':
           const shapeNames = Object.keys(blend_shapes || {}).join(', ');
@@ -1490,7 +1533,7 @@ export class AvatarTool extends BaseTool {
     }
 
     const extFromPath = path.extname(parsed.pathname || '').toLowerCase();
-    const ext = extFromPath === '.gltf' ? '.gltf' : '.glb';
+    const ext = extFromPath === '.gltf' ? '.gltf' : extFromPath === '.stl' ? '.stl' : '.glb';
 
     const safeId = String(objectId || 'model')
       .replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -1535,6 +1578,112 @@ export class AvatarTool extends BaseTool {
       console.warn('[AvatarTool] Failed to download model asset for spawn_object:', error);
       return null;
     }
+  }
+
+  private async captureAvatarSceneView(params: {
+    agentId: string;
+    sessionId: string;
+    mode: 'avatar_pov' | 'current_camera';
+    width?: number;
+    height?: number;
+  }): Promise<string | null> {
+    const { agentId, sessionId, mode } = params;
+    const width =
+      typeof params.width === 'number' && Number.isFinite(params.width) ? params.width : 800;
+    const height =
+      typeof params.height === 'number' && Number.isFinite(params.height) ? params.height : 450;
+
+    const sessionDirs = resolveSessionDirectories({ agentId, sessionId } as ToolExecutionContext);
+    if (!sessionDirs) {
+      return null;
+    }
+
+    let electron: any = null;
+    try {
+      // Only available when running inside Electron main process.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      electron = require('electron');
+    } catch {
+      return null;
+    }
+
+    const BrowserWindow = electron?.BrowserWindow;
+    if (!BrowserWindow?.getAllWindows) {
+      return null;
+    }
+
+    const allWindows: any[] = BrowserWindow.getAllWindows?.() ?? [];
+    const candidates = allWindows.filter(w => w && !w.isDestroyed?.() && w.webContents);
+    if (candidates.length === 0) {
+      return null;
+    }
+
+    const probeJs =
+      '({ sid: (window.__AGLIT_ACTIVE_SESSION_ID__ ?? null), can: (typeof window.__AGLIT_CAPTURE_AVATAR_VIEW__ === \"function\") })';
+
+    let chosen: any | null = null;
+    let fallback: any | null = null;
+    for (const win of candidates) {
+      try {
+        const probe = await win.webContents.executeJavaScript(probeJs, true);
+        if (probe?.can) {
+          if (!fallback) fallback = win;
+          if (probe?.sid === sessionId) {
+            chosen = win;
+            break;
+          }
+        }
+      } catch {
+        // Ignore and continue.
+      }
+    }
+    const windowToUse = chosen ?? fallback;
+    if (!windowToUse) {
+      return null;
+    }
+
+    const captureOpts = { mode, width, height };
+    const captureJs = `window.__AGLIT_CAPTURE_AVATAR_VIEW__(${JSON.stringify(captureOpts)})`;
+    let captureResult: any = null;
+    try {
+      captureResult = await windowToUse.webContents.executeJavaScript(captureJs, true);
+    } catch (error) {
+      console.warn('[AvatarTool] Failed to execute avatar capture JS:', error);
+      return null;
+    }
+
+    const dataUrl = captureResult?.dataUrl;
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,')) {
+      return null;
+    }
+    const base64 = dataUrl.split(',', 2)[1] ?? '';
+    if (!base64) {
+      return null;
+    }
+
+    const capturesDir = path.join(sessionDirs.sessionPath, 'artifacts', 'captures');
+    try {
+      fs.mkdirSync(capturesDir, { recursive: true });
+    } catch {
+      // ignore
+    }
+
+    const stamp = Date.now();
+    const rand = crypto.randomBytes(4).toString('hex');
+    const fileName = `avatar-${mode}-${stamp}-${rand}.png`;
+    const outPath = path.join(capturesDir, fileName);
+
+    try {
+      const buf = Buffer.from(base64, 'base64');
+      await fs.promises.writeFile(outPath, buf);
+    } catch (error) {
+      console.warn('[AvatarTool] Failed to write captured avatar screenshot:', error);
+      return null;
+    }
+
+    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+      sessionId
+    )}/artifacts/captures/${encodeURIComponent(fileName)}`;
   }
 
   /**

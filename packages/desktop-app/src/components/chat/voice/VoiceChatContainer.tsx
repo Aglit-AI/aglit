@@ -752,20 +752,30 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const {
     currentEmotion,
     currentAnimation,
+    currentAnimationLoop,
     isSpeaking,
     lookTarget,
+    moveTarget,
     sceneState,
     mimicRequest,
     mimicFrameRef,
     updateMimicFrame,
     toolExecutionState,
     setAnimation,
+    setAnimationWithLoop,
     setEmotion,
+    requestMoveTo,
+    clearMoveTarget,
     restoreSceneState,
     onAnimationComplete: baseOnAnimationComplete,
   } = avatarController;
   // Effective speaking state - either from avatar controller or TTS playback
   const effectivelySpeaking = isSpeaking || effectiveIsTTSPlaying;
+
+  const currentAnimationRef = useRef(currentAnimation);
+  useEffect(() => {
+    currentAnimationRef.current = currentAnimation;
+  }, [currentAnimation]);
 
   useEffect(() => {
     setSpokenDialogHold(null);
@@ -773,6 +783,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       clearTimeout(spokenDialogClearTimeoutRef.current);
       spokenDialogClearTimeoutRef.current = null;
     }
+  }, [resolvedSessionId]);
+
+  // Expose the currently-rendered sessionId on window so the main process can route
+  // avatar canvas captures to the correct window via webContents.executeJavaScript().
+  useEffect(() => {
+    (window as any).__AGLIT_ACTIVE_SESSION_ID__ = resolvedSessionId ?? null;
+    return () => {
+      // Only clear if we still own it (avoid clobbering another mounted instance).
+      if ((window as any).__AGLIT_ACTIVE_SESSION_ID__ === (resolvedSessionId ?? null)) {
+        (window as any).__AGLIT_ACTIVE_SESSION_ID__ = null;
+      }
+    };
   }, [resolvedSessionId]);
 
   useEffect(() => {
@@ -851,16 +873,24 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
       const timer = setTimeout(() => {
         console.log(`[AvatarMode] Triggering animation: ${animName}`);
-        setAnimation(animName as AvatarAnimation);
-        // If animation has a specific duration and not looping, return to idle after
-        if (durationMs && !isLoop) {
-          setTimeout(() => setAnimation('idle'), durationMs);
+        const loop = Boolean(isLoop);
+        setAnimationWithLoop(animName as AvatarAnimation, loop);
+
+        // If animation has a duration, return to idle after it. For looped actions this gives
+        // us "loop for the remainder of the phrase" semantics from parseActionMarkers().
+        if (durationMs) {
+          setTimeout(() => {
+            if (currentAnimationRef.current !== (animName as AvatarAnimation)) {
+              return;
+            }
+            setAnimationWithLoop('idle', false);
+          }, durationMs);
         }
       }, delayMs);
 
       return timer;
     },
-    [setAnimation]
+    [setAnimationWithLoop]
   );
 
   // =========== SPEECH QUEUE PROCESSOR ===========
@@ -2117,6 +2147,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     setIsLoaded(true);
   }, []);
 
+  const handleRequestMoveTo = useCallback(
+    (target: { x: number; y: number; z: number }) => {
+      requestMoveTo(target);
+    },
+    [requestMoveTo]
+  );
+  const handleMoveComplete = useCallback(() => {
+    clearMoveTarget();
+    // Only force idle if we were walking for locomotion.
+    if (currentAnimationRef.current === 'walking') {
+      setAnimationWithLoop('idle', false);
+    }
+  }, [clearMoveTarget, setAnimationWithLoop]);
+
   useEffect(() => {
     if (isLoaded) {
       return;
@@ -2145,14 +2189,18 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           modelPath={modelPath}
           emotion={currentEmotion}
           animation={resolvedAnimation}
+          animationLoop={currentAnimationLoop}
           isSpeaking={effectivelySpeaking}
           audioLevel={effectiveAudioLevel}
           sceneState={sceneState}
           sceneId={avatarScene}
           lookTarget={lookTarget}
+          moveTarget={moveTarget}
           mimicFrameRef={mimicFrameRef}
           phonemeSchedule={effectivePhonemeSchedule}
           audioStartTime={effectiveAudioStartTime}
+          onRequestMoveTo={handleRequestMoveTo}
+          onMoveComplete={handleMoveComplete}
           onLoad={handleAvatarLoad}
           onError={handleAvatarError}
           onProgress={setLoadingProgress}

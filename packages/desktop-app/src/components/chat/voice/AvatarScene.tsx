@@ -30,6 +30,8 @@ interface AvatarSceneProps {
   modelPath: string;
   emotion?: AvatarEmotion;
   animation?: AvatarAnimation;
+  /** If true, try to loop the current animation even if it's normally a one-shot. */
+  animationLoop?: boolean;
   isSpeaking?: boolean;
   audioLevel?: number;
   sceneState?: SceneState;
@@ -38,10 +40,16 @@ interface AvatarSceneProps {
   mimicFrameRef?: React.RefObject<MotionFrame | null>;
   /** World-space look target for avatar eye gaze (p1_avatar action=look_at). */
   lookTarget?: { x: number; y: number; z: number } | null;
+  /** Optional click-to-move target (walk avatar around in the scene). */
+  moveTarget?: { x: number; y: number; z: number } | null;
   /** Phoneme schedule for lip sync (from TTS) */
   phonemeSchedule?: PhonemeScheduleEntry[];
   /** Audio start time for phoneme sync (from useVoicePlayback) */
   audioStartTime?: number | null;
+  /** Called when user double-clicks the scene to request a move target. */
+  onRequestMoveTo?: (target: { x: number; y: number; z: number }) => void;
+  /** Called when the avatar reaches the current moveTarget. */
+  onMoveComplete?: () => void;
   onLoad?: () => void;
   onError?: (error: Error) => void;
   onProgress?: (percent: number) => void;
@@ -280,14 +288,18 @@ export const AvatarScene = memo(function AvatarScene({
   modelPath,
   emotion = 'neutral',
   animation = 'idle',
+  animationLoop = false,
   isSpeaking = false,
   audioLevel = 0,
   sceneState,
   sceneId,
   mimicFrameRef,
   lookTarget,
+  moveTarget,
   phonemeSchedule,
   audioStartTime,
+  onRequestMoveTo,
+  onMoveComplete,
   onLoad,
   onError,
   onProgress,
@@ -318,13 +330,17 @@ export const AvatarScene = memo(function AvatarScene({
       modelPath={modelPath}
       emotion={emotion}
       animation={animation}
+      animationLoop={animationLoop}
       isSpeaking={isSpeaking}
       audioLevel={audioLevel}
       sceneState={resolvedSceneState}
       lookTarget={lookTarget}
+      moveTarget={moveTarget}
       mimicFrameRef={mimicFrameRef}
       phonemeSchedule={phonemeSchedule}
       audioStartTime={audioStartTime}
+      onRequestMoveTo={onRequestMoveTo}
+      onMoveComplete={onMoveComplete}
       onLoad={onLoad}
       onError={onError}
       onProgress={onProgress}

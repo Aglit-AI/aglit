@@ -10,6 +10,7 @@ p1_avatar:
     - emotion
     - animation
     - speak
+    - walk_to
     - look_at
     - custom
     - set_background
@@ -32,6 +33,7 @@ p1_avatar:
             emotion,
             animation,
             speak,
+            walk_to,
             look_at,
             custom,
             set_background,
@@ -103,7 +105,7 @@ p1_avatar:
         description: "Follow-up suggestions to show after speaking."
       target:
         type: object
-        description: "Look-at target coordinates."
+        description: "Target coordinates (used by action=look_at and action=walk_to)."
         properties:
           x:
             type: number
@@ -115,6 +117,23 @@ p1_avatar:
             type: number
             description: Z.
         additionalProperties: false
+      capture:
+        type: boolean
+        description: "If true (look_at only), capture a screenshot of the 3D scene and return capturePath."
+      captureMode:
+        type: string
+        enum: [ avatar_pov, current_camera ]
+        description: "Capture camera mode when capture=true (default: avatar_pov)."
+      captureWidth:
+        type: number
+        minimum: 64
+        maximum: 2048
+        description: "Capture width in pixels (default: 800)."
+      captureHeight:
+        type: number
+        minimum: 64
+        maximum: 2048
+        description: "Capture height in pixels (default: 450)."
       blend_shapes:
         type: object
         additionalProperties:
@@ -200,7 +219,7 @@ p1_avatar:
             description: Type.
           modelUrl:
             type: string
-            description: "URL to GLTF/GLB model."
+            description: "URL to a 3D model (GLTF/GLB/STL)."
           position:
             type: object
             properties:
@@ -384,6 +403,9 @@ p1_avatar:
       audioDuration:
         type: number
         description: "Duration of generated audio in seconds."
+      capturePath:
+        type: string
+        description: "Session-assets path to captured 3D screenshot (png)."
       suggestions:
         type: array
         items:

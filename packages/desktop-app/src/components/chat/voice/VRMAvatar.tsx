@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 
 import {
   clearAnimationCache,
@@ -53,17 +54,25 @@ interface VRMAvatarProps {
   modelPath: string;
   emotion?: AvatarEmotion;
   animation?: AvatarAnimation;
+  /** If true, try to loop the current animation even if it's normally a one-shot. */
+  animationLoop?: boolean;
   isSpeaking?: boolean;
   audioLevel?: number;
   sceneState?: SceneState;
   /** World-space look target for avatar eye gaze (p1_avatar action=look_at). */
   lookTarget?: { x: number; y: number; z: number } | null;
+  /** Optional click-to-move target (walk avatar around in the scene). */
+  moveTarget?: { x: number; y: number; z: number } | null;
   /** Ref to current mimic frame data (updated at 30fps without triggering re-render) */
   mimicFrameRef?: React.RefObject<MotionFrame | null>;
   /** Phoneme schedule for accurate lip sync (from TTS) */
   phonemeSchedule?: PhonemeScheduleEntry[];
   /** Timestamp when audio started playing (Date.now() value) */
   audioStartTime?: number | null;
+  /** Called when user double-clicks the scene to request a move target. */
+  onRequestMoveTo?: (target: { x: number; y: number; z: number }) => void;
+  /** Called when the avatar reaches the current moveTarget. */
+  onMoveComplete?: () => void;
   onLoad?: () => void;
   onError?: (error: Error) => void;
   /** Progress callback for loading (0-100) */
@@ -530,13 +539,17 @@ export const VRMAvatar = memo(function VRMAvatar({
   modelPath,
   emotion = 'neutral',
   animation = 'idle',
+  animationLoop = false,
   isSpeaking = false,
   audioLevel = 0,
   sceneState,
   lookTarget,
+  moveTarget,
   mimicFrameRef,
   phonemeSchedule,
   audioStartTime,
+  onRequestMoveTo,
+  onMoveComplete,
   onLoad,
   onError,
   onProgress,
@@ -570,6 +583,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   const backgroundTextureRef = useRef<THREE.Texture | null>(null);
   const textureLoaderRef = useRef<THREE.TextureLoader | null>(null);
   const gltfLoaderRef = useRef<GLTFLoader | null>(null);
+  const stlLoaderRef = useRef<STLLoader | null>(null);
   const lookAtTargetRef = useRef<THREE.Object3D | null>(null);
   const lookAtOffsetRef = useRef<{ x: number; y: number; z: number }>({ x: 0, y: 0, z: 0 });
   const nextLookAtOffsetChangeAtRef = useRef(0);
@@ -578,6 +592,18 @@ export const VRMAvatar = memo(function VRMAvatar({
   const lookAtTmpRightRef = useRef(new THREE.Vector3());
   const lookAtTmpUpRef = useRef(new THREE.Vector3());
   const lookAtWorldUpRef = useRef(new THREE.Vector3(0, 1, 0));
+
+  // Locomotion helpers (avoid per-frame allocations)
+  const moveTmpTargetRef = useRef(new THREE.Vector3());
+  const moveTmpMatrixRef = useRef(new THREE.Matrix4());
+  const moveDesiredQuatRef = useRef(new THREE.Quaternion());
+  const moveBaseQuatRef = useRef(
+    new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), AVATAR_BASE_ROTATION_Y)
+  );
+  const moveFollowTargetRef = useRef(new THREE.Vector3());
+  const moveCameraOffsetRef = useRef(new THREE.Vector3());
+  const moveDesiredCameraPosRef = useRef(new THREE.Vector3());
+  const moveSpeedRef = useRef(0); // smoothed scalar speed for ease-in/out
 
   // Mixamo animation refs
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
@@ -599,6 +625,10 @@ export const VRMAvatar = memo(function VRMAvatar({
     audioStartTime: audioStartTime ?? null,
   });
 
+  const moveTargetRef = useRef<{ x: number; y: number; z: number } | null>(moveTarget ?? null);
+  const onRequestMoveToRef = useRef<typeof onRequestMoveTo>(onRequestMoveTo);
+  const onMoveCompleteRef = useRef<typeof onMoveComplete>(onMoveComplete);
+
   // Smoothed audio level for avatar movement (prevents jerky bouncing)
   const smoothedAudioLevelRef = useRef(0);
 
@@ -617,6 +647,18 @@ export const VRMAvatar = memo(function VRMAvatar({
     animationValuesRef.current.phonemeSchedule = phonemeSchedule ?? null;
     animationValuesRef.current.audioStartTime = audioStartTime ?? null;
   }, [isSpeaking, audioLevel, animation, phonemeSchedule, audioStartTime]);
+
+  useEffect(() => {
+    moveTargetRef.current = moveTarget ?? null;
+  }, [moveTarget]);
+
+  useEffect(() => {
+    onRequestMoveToRef.current = onRequestMoveTo;
+  }, [onRequestMoveTo]);
+
+  useEffect(() => {
+    onMoveCompleteRef.current = onMoveComplete;
+  }, [onMoveComplete]);
 
   // Apply idle pose to bones (gets model out of T-pose when no FBX animation is playing)
   const applyIdlePose = useCallback((vrm: VRM) => {
@@ -651,12 +693,14 @@ export const VRMAvatar = memo(function VRMAvatar({
     renderer.setSize(width, height);
     renderer.setPixelRatio(window.devicePixelRatio);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setClearColor(parseHexColor('#F5F0ED'), 1);
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
     // Scene
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x1e293b); // slate-800 for visibility
+    // Match default scene background (office-anime) so we don't flash a black/slate background on open.
+    scene.background = parseHexColor('#F5F0ED');
     sceneRef.current = scene;
 
     // LookAt target helper object (we move this around for camera eye-contact offsets and look_at actions)
@@ -747,6 +791,108 @@ export const VRMAvatar = memo(function VRMAvatar({
     const loader = new GLTFLoader();
     loader.register(parser => new VRMLoaderPlugin(parser));
     gltfLoaderRef.current = loader;
+    stlLoaderRef.current = new STLLoader();
+
+    const handleDblClick = (ev: MouseEvent) => {
+      const cb = onRequestMoveToRef.current;
+      if (!cb) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      const x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      const y = -(((ev.clientY - rect.top) / rect.height) * 2 - 1);
+
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+
+      // Intersect an infinite ground plane at y=0.
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+      const point = new THREE.Vector3();
+      if (raycaster.ray.intersectPlane(plane, point)) {
+        cb({ x: point.x, y: 0, z: point.z });
+      }
+    };
+    renderer.domElement.addEventListener('dblclick', handleDblClick);
+
+    // Expose a capture helper for tool-driven screenshots (executed from the main process).
+    // This avoids needing preserveDrawingBuffer and lets us capture from an "avatar POV" camera.
+    (window as any).__AGLIT_CAPTURE_AVATAR_VIEW__ = async (
+      opts?: {
+        mode?: 'avatar_pov' | 'current_camera';
+        width?: number;
+        height?: number;
+      } | null
+    ) => {
+      const mode = opts?.mode ?? 'avatar_pov';
+      const widthPx = Math.max(64, Math.min(2048, Math.floor(opts?.width ?? 800)));
+      const heightPx = Math.max(64, Math.min(2048, Math.floor(opts?.height ?? 450)));
+
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const mainCamera = cameraRef.current;
+      if (!renderer || !scene || !mainCamera) {
+        return { ok: false, error: 'scene_not_ready' };
+      }
+
+      // Pick capture camera.
+      let captureCamera: THREE.Camera = mainCamera;
+      let tempCamera: THREE.PerspectiveCamera | null = null;
+      if (mode === 'avatar_pov' && vrmRef.current?.humanoid) {
+        const head = vrmRef.current.humanoid.getNormalizedBoneNode('head' as VRMHumanBoneName);
+        if (head) {
+          const headPos = new THREE.Vector3();
+          const headQuat = new THREE.Quaternion();
+          head.getWorldPosition(headPos);
+          head.getWorldQuaternion(headQuat);
+
+          const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(headQuat).normalize();
+          const up = new THREE.Vector3(0, 1, 0);
+          const camPos = headPos.clone().addScaledVector(forward, 0.06).addScaledVector(up, 0.03);
+          const lookAt = headPos.clone().addScaledVector(forward, 1.2);
+
+          tempCamera = new THREE.PerspectiveCamera(60, widthPx / heightPx, 0.01, 1000);
+          tempCamera.position.copy(camPos);
+          tempCamera.up.copy(up);
+          tempCamera.lookAt(lookAt);
+          tempCamera.updateMatrixWorld(true);
+          captureCamera = tempCamera;
+        }
+      }
+
+      const renderTarget = new THREE.WebGLRenderTarget(widthPx, heightPx, {
+        depthBuffer: true,
+        stencilBuffer: false,
+      });
+
+      const prevTarget = renderer.getRenderTarget();
+      renderer.setRenderTarget(renderTarget);
+      renderer.render(scene, captureCamera);
+
+      const pixels = new Uint8Array(widthPx * heightPx * 4);
+      renderer.readRenderTargetPixels(renderTarget, 0, 0, widthPx, heightPx, pixels);
+      renderer.setRenderTarget(prevTarget);
+      renderTarget.dispose();
+      tempCamera = null;
+
+      // Convert RGBA bytes into a PNG data URL (flip Y).
+      const canvas = document.createElement('canvas');
+      canvas.width = widthPx;
+      canvas.height = heightPx;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        return { ok: false, error: 'no_2d_context' };
+      }
+
+      const img = ctx.createImageData(widthPx, heightPx);
+      const rowBytes = widthPx * 4;
+      for (let y = 0; y < heightPx; y++) {
+        const srcStart = (heightPx - 1 - y) * rowBytes;
+        const dstStart = y * rowBytes;
+        img.data.set(pixels.subarray(srcStart, srcStart + rowBytes), dstStart);
+      }
+      ctx.putImageData(img, 0, 0);
+      const dataUrl = canvas.toDataURL('image/png');
+      return { ok: true, mode, width: widthPx, height: heightPx, dataUrl };
+    };
 
     setIsSceneReady(true);
 
@@ -777,6 +923,11 @@ export const VRMAvatar = memo(function VRMAvatar({
       controls.removeEventListener('start', handleCameraControlStart);
       controls.removeEventListener('end', handleCameraControlEnd);
       controls.removeEventListener('change', handleCameraControlChange);
+      renderer.domElement.removeEventListener('dblclick', handleDblClick);
+
+      if ((window as any).__AGLIT_CAPTURE_AVATAR_VIEW__) {
+        delete (window as any).__AGLIT_CAPTURE_AVATAR_VIEW__;
+      }
     };
   }, []);
 
@@ -1221,6 +1372,58 @@ export const VRMAvatar = memo(function VRMAvatar({
       const talkBob = speaking ? Math.sin(time * 8.0) * 0.002 * speakIntensity : 0;
       vrm.scene.position.y = breathingOffset + talkBob;
 
+      // Click-to-move locomotion (XZ plane). Y is controlled by breathing/talk bob above.
+      const target = moveTargetRef.current;
+      if (target) {
+        const dx = target.x - vrm.scene.position.x;
+        const dz = target.z - vrm.scene.position.z;
+        const dist = Math.hypot(dx, dz);
+        const maxSpeed = 0.75; // units/sec
+        if (dist < 0.03) {
+          moveSpeedRef.current = 0;
+          moveTargetRef.current = null;
+          try {
+            onMoveCompleteRef.current?.();
+          } catch {
+            // ignore
+          }
+        } else if (dist > 0) {
+          // Smooth acceleration/deceleration for less "teleporty" starts/stops.
+          const targetSpeed = dist < 0.25 ? maxSpeed * (dist / 0.25) : maxSpeed;
+          const alpha = 0.12;
+          moveSpeedRef.current += alpha * (targetSpeed - moveSpeedRef.current);
+          const step = Math.min(dist, moveSpeedRef.current * Math.max(0, delta));
+          vrm.scene.position.x += (dx / dist) * step;
+          vrm.scene.position.z += (dz / dist) * step;
+
+          // Turn the body to face movement direction (smoothly).
+          const lookTarget = moveTmpTargetRef.current.set(target.x, vrm.scene.position.y, target.z);
+          const m = moveTmpMatrixRef.current;
+          m.lookAt(vrm.scene.position, lookTarget, lookAtWorldUpRef.current);
+          moveDesiredQuatRef.current.setFromRotationMatrix(m);
+          vrm.scene.quaternion.slerp(moveDesiredQuatRef.current, 0.12);
+
+          // Gently keep orbit target near the avatar while moving unless the user is actively dragging.
+          const controls = controlsRef.current;
+          const camera = cameraRef.current;
+          if (controls && camera && !isUserCameraControlRef.current) {
+            moveFollowTargetRef.current.set(vrm.scene.position.x, 1.0, vrm.scene.position.z);
+            // Preserve the user's current orbit offset by translating the camera with the target.
+            // This avoids the "swinging around" feeling when only the target moves.
+            moveCameraOffsetRef.current.copy(camera.position).sub(controls.target);
+
+            controls.target.lerp(moveFollowTargetRef.current, 0.12);
+            moveDesiredCameraPosRef.current.copy(controls.target).add(moveCameraOffsetRef.current);
+            camera.position.lerp(moveDesiredCameraPosRef.current, 0.12);
+            controls.update();
+          }
+        }
+      } else {
+        // Return to the default "desk-facing" pose when not moving.
+        moveSpeedRef.current = 0;
+        vrm.scene.quaternion.slerp(moveBaseQuatRef.current, 0.04);
+      }
+
       // Apply procedural idle pose when no FBX animation is playing
       // Check both current and fading actions to prevent fighting during transitions
       const currentAction = currentActionRef.current;
@@ -1585,7 +1788,8 @@ export const VRMAvatar = memo(function VRMAvatar({
       }
 
       if (currentActionRef.current) {
-        currentActionRef.current.fadeOut(0.8);
+        const fadeOutSeconds = animation === 'walking' || animation === 'running' ? 0.25 : 0.8;
+        currentActionRef.current.fadeOut(fadeOutSeconds);
       }
 
       const action = mixerRef.current.clipAction(clip);
@@ -1609,21 +1813,27 @@ export const VRMAvatar = memo(function VRMAvatar({
       const holdAnimations = ['thinking', 'listening'];
       const isOneTime = oneTimeAnimations.includes(animation);
       const isHold = holdAnimations.includes(animation);
-      if (isOneTime || isHold) {
+      const shouldLoopOneShot = Boolean(animationLoop) && isOneTime && !isHold;
+      if (isHold) {
         action.setLoop(THREE.LoopOnce, 1);
-        // Clamp to last frame so avatar holds the pose
-        // For one-time: smoothly fade out to idle after
-        // For hold: stay in pose until animation changes
         action.clampWhenFinished = true;
+      } else if (isOneTime && !shouldLoopOneShot) {
+        action.setLoop(THREE.LoopOnce, 1);
+        // Clamp to last frame so avatar holds the pose long enough for a smooth fade.
+        action.clampWhenFinished = true;
+      } else if (shouldLoopOneShot) {
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        action.clampWhenFinished = false;
       }
 
-      action.fadeIn(0.8);
+      const fadeInSeconds = animation === 'walking' || animation === 'running' ? 0.25 : 0.8;
+      action.fadeIn(fadeInSeconds);
       action.play();
       currentActionRef.current = action;
 
       // Listen for animation finish on one-time animations (NOT hold animations)
       // Hold animations stay in their final pose until explicitly changed
-      if (isOneTime && !isHold && mixerRef.current) {
+      if (isOneTime && !isHold && !shouldLoopOneShot && mixerRef.current) {
         const mixer = mixerRef.current;
         const finishedAnimation = animation; // Capture current animation name
         const onFinished = (event: THREE.Event & { action: THREE.AnimationAction }) => {
@@ -1640,7 +1850,7 @@ export const VRMAvatar = memo(function VRMAvatar({
         mixer.addEventListener('finished', onFinished as any);
       }
     }
-  }, [animation, isSceneReady, isVRMLoaded, onAnimationComplete]);
+  }, [animation, animationLoop, isSceneReady, isVRMLoaded, onAnimationComplete]);
 
   // Apply background changes
   useEffect(() => {
@@ -1739,43 +1949,97 @@ export const VRMAvatar = memo(function VRMAvatar({
           geometry = new THREE.PlaneGeometry(1, 1);
           break;
         case 'model':
-          // Load GLTF model
-          if (objConfig.modelUrl && gltfLoaderRef.current) {
-            gltfLoaderRef.current.load(
-              objConfig.modelUrl,
-              gltf => {
-                const model = gltf.scene;
-                model.name = id;
+          if (!objConfig.modelUrl) return;
+          {
+            const url = String(objConfig.modelUrl);
+            const pathPart = url.split('#')[0]!.split('?')[0]!.toLowerCase();
+            const isStl = pathPart.endsWith('.stl');
 
-                if (objConfig.position) {
-                  model.position.set(
-                    objConfig.position.x ?? 0,
-                    objConfig.position.y ?? 0,
-                    objConfig.position.z ?? 0
-                  );
-                }
-                if (objConfig.rotation) {
-                  model.rotation.set(
-                    objConfig.rotation.x ?? 0,
-                    objConfig.rotation.y ?? 0,
-                    objConfig.rotation.z ?? 0
-                  );
-                }
-                if (objConfig.scale) {
-                  model.scale.set(
-                    objConfig.scale.x ?? 1,
-                    objConfig.scale.y ?? 1,
-                    objConfig.scale.z ?? 1
-                  );
-                }
-                scene.add(model);
-                currentObjects.set(id, model);
-              },
-              undefined,
-              undefined
-            );
+            if (isStl && stlLoaderRef.current) {
+              stlLoaderRef.current.load(
+                url,
+                stlGeometry => {
+                  try {
+                    stlGeometry.computeVertexNormals();
+                  } catch {
+                    // Ignore; some STL files may already have normals.
+                  }
+
+                  const material = new THREE.MeshStandardMaterial({
+                    color: objConfig.color ? parseHexColor(objConfig.color) : 0x888888,
+                  });
+                  const stlMesh = new THREE.Mesh(stlGeometry, material);
+                  stlMesh.name = id;
+
+                  if (objConfig.position) {
+                    stlMesh.position.set(
+                      objConfig.position.x ?? 0,
+                      objConfig.position.y ?? 0,
+                      objConfig.position.z ?? 0
+                    );
+                  }
+                  if (objConfig.rotation) {
+                    stlMesh.rotation.set(
+                      objConfig.rotation.x ?? 0,
+                      objConfig.rotation.y ?? 0,
+                      objConfig.rotation.z ?? 0
+                    );
+                  }
+                  if (objConfig.scale) {
+                    stlMesh.scale.set(
+                      objConfig.scale.x ?? 1,
+                      objConfig.scale.y ?? 1,
+                      objConfig.scale.z ?? 1
+                    );
+                  }
+
+                  scene.add(stlMesh);
+                  currentObjects.set(id, stlMesh);
+                },
+                undefined,
+                undefined
+              );
+              return;
+            }
+
+            // Default: GLTF/GLB
+            if (gltfLoaderRef.current) {
+              gltfLoaderRef.current.load(
+                url,
+                gltf => {
+                  const model = gltf.scene;
+                  model.name = id;
+
+                  if (objConfig.position) {
+                    model.position.set(
+                      objConfig.position.x ?? 0,
+                      objConfig.position.y ?? 0,
+                      objConfig.position.z ?? 0
+                    );
+                  }
+                  if (objConfig.rotation) {
+                    model.rotation.set(
+                      objConfig.rotation.x ?? 0,
+                      objConfig.rotation.y ?? 0,
+                      objConfig.rotation.z ?? 0
+                    );
+                  }
+                  if (objConfig.scale) {
+                    model.scale.set(
+                      objConfig.scale.x ?? 1,
+                      objConfig.scale.y ?? 1,
+                      objConfig.scale.z ?? 1
+                    );
+                  }
+                  scene.add(model);
+                  currentObjects.set(id, model);
+                },
+                undefined,
+                undefined
+              );
+            }
+            return; // Model loading is async
           }
-          return; // Model loading is async
       }
 
       if (geometry) {

@@ -586,6 +586,9 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'VOICE AUDIO: While voice chat/wake-word is active, each user utterance is persisted as a short .wav "voice clip" under the current session (artifacts/voice-clips). If the user says "use my humming/recording", prefer the most recent clip in the last 30-120s. Use `p1_system` action=`list_speech_clips` with `windowSeconds` (or `startTime`/`endTime`) to fetch clips by time range; pick the newest clip and use its `audioPath` (or copy it into the current session if needed) as input to tools like Suno/basic-pitch.',
     '',
     'AVATAR MOTION: You can embed animation/emotion markers inside the p1_avatar speak text (e.g., ${action:wave}, ${action:nod}, ${emotion:happy}). Use ONLY actions/emotions that are listed in the system prompt (Emotions: ... | Actions: ...).',
+    'ACTION OPTIONS: ${action:name:loop} loops until the animation is changed; ${action:name:2.5} plays for ~2.5s. Prefer looping for the remainder of an utterance (e.g., ${action:nod:loop}) and let the UI return to idle after the phrase.',
+    'MOVE AVATAR: To walk the avatar somewhere in the scene, call p1_avatar action=walk_to with target {x,y,z}. (In voice UI you can also double-click to walk.)',
+    'LOOK AT + CAPTURE: p1_avatar action=look_at can optionally capture a screenshot of the 3D scene by passing capture=true (and optional captureMode=avatar_pov|current_camera, captureWidth/captureHeight). The result includes capturePath (png) as a /session-assets/... URL.',
     'LONG MOTIONS: For multi-second motion sequences (motion diffusion / mocap), import a recording via p1_avatar action=mimic mimicMode=import_recording with recording.frames, then play it with mimicMode=playback.',
   ].join('\n');
 }

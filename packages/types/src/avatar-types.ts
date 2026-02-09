@@ -5,6 +5,7 @@ export type AvatarAction =
   | 'animation'
   | 'speak'
   | 'speak_text' // Early text update - shows text before TTS completes
+  | 'walk_to'
   | 'look_at'
   | 'custom'
   | 'set_background'
@@ -205,14 +206,24 @@ export interface ToolExecutionAnimationState {
   phase: 'walking' | 'sitting' | 'typing' | 'standing' | null;
 }
 
+export interface AvatarMoveTarget {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface UseAvatarControllerResult {
   currentEmotion: AvatarEmotion;
   currentAnimation: AvatarAnimation;
+  /** If true, the current animation should loop (best-effort; some animations are one-shots). */
+  currentAnimationLoop: boolean;
   speakingText: string | null;
   isSpeaking: boolean;
   lookTarget: { x: number; y: number; z: number } | null;
   customBlendShapes: Record<string, number>;
   sceneState: SceneState;
+  /** Optional click-to-move target for walking around the scene. */
+  moveTarget: AvatarMoveTarget | null;
   toolExecutionState: ToolExecutionAnimationState;
   currentToolReason: string | null;
   /** Whether any tool is currently executing (for thought bubble display) */
@@ -226,6 +237,7 @@ export interface UseAvatarControllerResult {
   handleAvatarEvent: (event: AvatarActionEvent) => void;
   setEmotion: (emotion: AvatarEmotion) => void;
   setAnimation: (animation: AvatarAnimation) => void;
+  setAnimationWithLoop: (animation: AvatarAnimation, loop: boolean) => void;
   speak: (text: string) => void;
   stopSpeaking: () => void;
   setBackground: (config: BackgroundConfig) => void;
@@ -235,6 +247,8 @@ export interface UseAvatarControllerResult {
   modifyMaterial: (mod: MaterialModification) => void;
   applySceneState: (state: SceneState) => void;
   restoreSceneState: (persistedState: SceneState | null | undefined) => void;
+  requestMoveTo: (target: AvatarMoveTarget) => void;
+  clearMoveTarget: () => void;
   updateMimicFrame: (frame: MotionFrame) => void;
   stopMimic: () => void;
   onAnimationComplete: (animation: AvatarAnimation) => void;

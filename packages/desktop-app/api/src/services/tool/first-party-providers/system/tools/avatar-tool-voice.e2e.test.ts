@@ -280,6 +280,80 @@ async function testAvatarAnimations(): Promise<void> {
 }
 
 // ============================================================================
+// Look-At Capture Tests
+// ============================================================================
+
+async function testAvatarLookAtCapture(): Promise<void> {
+  console.log('\n👀 AVATAR LOOK-AT + CAPTURE TESTS\n');
+
+  await test('look_at can capture a screenshot from avatar POV', async () => {
+    const sessionId = `e2e-avatar-lookat-${Date.now()}`;
+    const userDataPath = PathManager.getUserDataPath();
+
+    const result = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'look_at',
+        target: { x: 0, y: 1.0, z: -1.2 },
+        capture: true,
+        captureMode: 'avatar_pov',
+        captureWidth: 640,
+        captureHeight: 360,
+      } as any,
+      CONFIG.agentId,
+      { timeout: 20000, sessionId }
+    );
+
+    assertTruthy(result.success, 'look_at should succeed');
+    const metaResult = result.rawResult?._meta?.result;
+    const capturePath = metaResult?.capturePath as string | undefined;
+    assertTruthy(typeof capturePath === 'string', 'Should return capturePath');
+    assertTruthy(
+      capturePath!.startsWith('/session-assets/'),
+      'capturePath should be /session-assets/... path'
+    );
+
+    // Verify the captured PNG exists on disk.
+    const parts = capturePath!.split('/').filter(Boolean);
+    // /session-assets/{agentId}/{sessionId}/{...}
+    assertTruthy(parts.length >= 5, 'capturePath should have at least 5 segments');
+    const fileName = parts[parts.length - 1]!;
+    const localPath = path.join(
+      userDataPath,
+      'agents',
+      CONFIG.agentId,
+      'sessions',
+      sessionId,
+      'artifacts',
+      'captures',
+      fileName
+    );
+    await waitFor(() => fs.existsSync(localPath), { timeoutMs: 8000, pollMs: 150 });
+  });
+}
+
+// ============================================================================
+// Walk-To Tests
+// ============================================================================
+
+async function testAvatarWalkTo(): Promise<void> {
+  console.log('\n🚶 AVATAR WALK-TO TESTS\n');
+
+  await test('Avatar can accept walk_to target coordinates', async () => {
+    const result = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'walk_to' as any,
+        target: { x: 0.4, y: 0, z: -0.6 },
+      } as any,
+      CONFIG.agentId,
+      { timeout: 10000 }
+    );
+    assertTruthy(result.success, 'walk_to should succeed');
+  });
+}
+
+// ============================================================================
 // Voice Settings Tests
 // ============================================================================
 
@@ -522,6 +596,89 @@ async function testSceneControl(): Promise<void> {
       }
     });
 
+    // Spawn a small GLB model. The avatar tool should download it into session-assets to avoid CORS.
+    const duckUrl =
+      'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Models/master/2.0/Duck/glTF-Binary/Duck.glb';
+    const spawnModelResult = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'spawn_object',
+        object: {
+          id: 'test-duck',
+          type: 'model',
+          modelUrl: duckUrl,
+          position: { x: -0.8, y: 0, z: -0.5 },
+          scale: { x: 0.8, y: 0.8, z: 0.8 },
+        },
+      },
+      CONFIG.agentId,
+      { timeout: 20000, sessionId }
+    );
+    assertTruthy(spawnModelResult.success, 'Spawn GLB model should succeed');
+    const duckMeta = spawnModelResult.rawResult?._meta?.result;
+    const duckModelUrl = duckMeta?.object?.modelUrl as string | undefined;
+    assertTruthy(typeof duckModelUrl === 'string', 'Spawn GLB should return object.modelUrl');
+    assertIncludes(
+      duckModelUrl!,
+      `/session-assets/${encodeURIComponent(CONFIG.agentId)}/${encodeURIComponent(sessionId)}/artifacts/models/`,
+      'Spawned GLB should be rewritten into /session-assets'
+    );
+    assertTruthy(duckModelUrl!.toLowerCase().endsWith('.glb'), 'Spawned GLB should end with .glb');
+    const duckFileName = duckModelUrl!.split('/').pop()!;
+    const duckLocalPath = path.join(
+      userDataPath,
+      'agents',
+      CONFIG.agentId,
+      'sessions',
+      sessionId,
+      'artifacts',
+      'models',
+      duckFileName
+    );
+    await waitFor(() => fs.existsSync(duckLocalPath), { timeoutMs: 8000, pollMs: 150 });
+
+    // Spawn an STL model and verify it is persisted + downloaded to session assets.
+    const stlUrl =
+      'https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/stl/ascii/slotted_disk.stl';
+    const spawnStlResult = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'spawn_object',
+        object: {
+          id: 'test-stl',
+          type: 'model',
+          modelUrl: stlUrl,
+          position: { x: 0.6, y: 0, z: -0.8 },
+          scale: { x: 0.01, y: 0.01, z: 0.01 },
+          color: '#9CA3AF',
+        },
+      },
+      CONFIG.agentId,
+      { timeout: 20000, sessionId }
+    );
+    assertTruthy(spawnStlResult.success, 'Spawn STL model should succeed');
+    const stlMeta = spawnStlResult.rawResult?._meta?.result;
+    const stlModelUrl = stlMeta?.object?.modelUrl as string | undefined;
+    assertTruthy(typeof stlModelUrl === 'string', 'Spawn STL should return object.modelUrl');
+    assertIncludes(
+      stlModelUrl!,
+      `/session-assets/${encodeURIComponent(CONFIG.agentId)}/${encodeURIComponent(sessionId)}/artifacts/models/`,
+      'Spawned STL should be rewritten into /session-assets'
+    );
+    assertTruthy(stlModelUrl!.toLowerCase().endsWith('.stl'), 'Spawned STL should end with .stl');
+    const stlFileName = stlModelUrl!.split('/').pop()!;
+    const stlLocalPath = path.join(
+      userDataPath,
+      'agents',
+      CONFIG.agentId,
+      'sessions',
+      sessionId,
+      'artifacts',
+      'models',
+      stlFileName
+    );
+    await waitFor(() => fs.existsSync(stlLocalPath), { timeoutMs: 8000, pollMs: 150 });
+
     // Remove the box
     const removeResult = await harness.executeTool(
       'p1_avatar',
@@ -546,6 +703,20 @@ async function testSceneControl(): Promise<void> {
         return false;
       }
     });
+
+    // Remove models (best-effort)
+    await harness.executeTool(
+      'p1_avatar',
+      { action: 'remove_object', object: { id: 'test-duck' } },
+      CONFIG.agentId,
+      { timeout: 10000, sessionId }
+    );
+    await harness.executeTool(
+      'p1_avatar',
+      { action: 'remove_object', object: { id: 'test-stl' } },
+      CONFIG.agentId,
+      { timeout: 10000, sessionId }
+    );
   });
 }
 
@@ -570,6 +741,8 @@ async function main(): Promise<void> {
   await testAvatarSpeak();
   await testAvatarEmotions();
   await testAvatarAnimations();
+  await testAvatarLookAtCapture();
+  await testAvatarWalkTo();
   await testVoiceSettings();
   await testAvatarMimic();
   await testSceneControl();
