@@ -644,6 +644,9 @@ function handleMessage(message) {
       sendMessage({
         type: 'openTab',
         url: message.url,
+        active: message.active,
+        windowId: message.windowId,
+        timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('openTab'),
       });

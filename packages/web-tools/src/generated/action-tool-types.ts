@@ -124,6 +124,10 @@ export interface ChatgptToolOutput {
   resultScreenshotPath?: string;
   /** Extracted image URLs from the page (best-effort). */
   imageUrls?: string[];
+  /** If an image was generated/edited, the downloaded file path saved to the session downloads folder (best-effort). */
+  downloadedImagePath?: string;
+  /** How the image was downloaded (best-effort). */
+  downloadedImageSource?: string;
   /** Extracted assistant text from the latest response (best-effort). */
   assistantText?: string;
   view?: {
@@ -709,6 +713,16 @@ export interface GrokToolInput {
   imagineType?: 'image' | 'video';
   /** For action=imagine, how long to wait for the generated media to appear. */
   generationTimeoutMs?: number;
+  /** For action=imagine, download the generated media into the session downloads folder (best-effort). Defaults to true. */
+  downloadResult?: boolean;
+  /** For action=imagine, max time to wait for the generated media download (ms). Defaults to min(generationTimeoutMs, 180000). */
+  downloadResultTimeoutMs?: number;
+  /** For action=imagine + imagineType=video, automatically play the downloaded video in the UI (emits play_media). Defaults to true. */
+  autoPlayResult?: boolean;
+  /** For action=imagine, optional start image URL to upload (image-to-image / image-to-video). */
+  startImageUrl?: string;
+  /** For action=imagine, optional absolute file path to upload as the start image. */
+  startImageFilePath?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
   /** Open the first matching conversation after search. */
@@ -1661,30 +1675,8 @@ export interface BlenderToolOutput {
 }
 
 export interface ComfyUiToolInput {
-  action:
-    | 'install'
-    | 'status'
-    | 'start_server'
-    | 'open_ui'
-    | 'stop_server'
-    | 'generate_image'
-    | 'inpaint_image'
-    | 'upscale_image';
-  comfyRoot?: string;
-  pythonPath?: string;
+  action: 'status' | 'open_ui';
   port?: number;
-  forceInstallRequirements?: boolean;
-  startupTimeoutMs?: number;
-  prompt?: string;
-  imagePath?: string;
-  maskPath?: string;
-  outputPath?: string;
-  filenamePrefix?: string;
-  width?: number;
-  height?: number;
-  steps?: number;
-  guidance?: number;
-  seed?: number;
   timeoutMs?: number;
 }
 

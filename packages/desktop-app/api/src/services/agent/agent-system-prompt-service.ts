@@ -666,7 +666,12 @@ export function buildSystemPromptWithAssets(
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
   const mcpOnlyInstruction =
-    'Use only Aglit MCP tools first; when you need to read a file or image, call p1_file view before any built-in view_image analysis so the UI can reflect it. Use the session read path returned by p1_file view for any built-in view_image calls. When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). The only built-in tool allowed is view_image. Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessaryâ€”prefer targeted, bounded searches.';
+    'Use only Aglit MCP tools first. When you need to read a file or image, call p1_file view so the UI can reflect it. ' +
+    'If your provider supports a built-in image viewer tool (e.g., view_image), use it only AFTER p1_file view and prefer the session read path returned by p1_file view. ' +
+    'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case. ' +
+    'Use p1_file action="image_analyze" ONLY when you are running a text-only model that cannot interpret images. ' +
+    'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). ' +
+    'Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessary; prefer targeted, bounded searches.';
   const toolReasonGuidance =
     'On EVERY tool call include: x_aglit_ai_tool_reason (short phrase), x_aglit_ai_approval_request ("I need to <action/tool> to do this. May I proceed?"). NEVER mention tool IDs like p1_browser or p1_* in either field; use a human action or tool display name instead (e.g., "use the browser", "open Chrome").';
   const chatTitleGuidance =

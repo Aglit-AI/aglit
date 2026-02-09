@@ -216,6 +216,23 @@ def main():
     if resolved_device == "mps" and strict_device:
         # Prevent silent MPS->CPU fallback which can make inference *extremely* slow.
         os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+
+    # Optional: tune MPS allocator watermarks to reduce the chance of OS-level OOM/Jetsam.
+    # These env vars are read by PyTorch's MPS allocator and can help avoid hard-kills on
+    # unified-memory systems at the cost of earlier allocation failures.
+    if resolved_device == "mps":
+        mps_high = config.get("mps_high_watermark_ratio")
+        mps_low = config.get("mps_low_watermark_ratio")
+        if mps_high is not None:
+            try:
+                os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] = str(float(mps_high))
+            except Exception:
+                pass
+        if mps_low is not None:
+            try:
+                os.environ["PYTORCH_MPS_LOW_WATERMARK_RATIO"] = str(float(mps_low))
+            except Exception:
+                pass
     if resolved_device == "mps" and _bool(config.get("fp16"), True):
         # ACE-Step forces float32 on MPS by default; allow overriding via env.
         # This is read inside ACEStepPipeline.__init__.
@@ -291,7 +308,37 @@ def main():
             # Best-effort; don't break generation if wrapping fails.
             return
 
+    def _wrap_checkpoint_stage(method_name: str, label: str):
+        # Wrap checkpoint load methods so we can see time spent before diffusion starts.
+        try:
+            orig = getattr(model, method_name, None)
+            if orig is None:
+                return
+
+            def wrapped(*a, **kw):
+                rss_before = _maxrss_mb()
+                t0 = time.time()
+                print(f"[p1_music] stage_start {label}", flush=True)
+                out = orig(*a, **kw)
+                stage_ms[label] = int((time.time() - t0) * 1000)
+                rss_after = _maxrss_mb()
+                stage_rss_mb[label] = {
+                    "before": rss_before,
+                    "after": rss_after,
+                }
+                print(
+                    f"[p1_music] stage_end {label} ms={stage_ms[label]} rss_mb={rss_after}",
+                    flush=True,
+                )
+                return out
+
+            setattr(model, method_name, wrapped)
+        except Exception:
+            return
+
     # These cover the majority of runtime inside __call__.
+    _wrap_checkpoint_stage("load_checkpoint", "load_checkpoint")
+    _wrap_checkpoint_stage("load_quantized_checkpoint", "load_quantized_checkpoint")
     _wrap_stage("text2music_diffusion_process")
     _wrap_stage("edit_diffusion_process")
     _wrap_stage("repaint_diffusion_process")
@@ -426,6 +473,17 @@ def main():
                         "mac_ver": platform.mac_ver()[0],
                     },
                     "mps_os_probe": mps_os_probe,
+                    "mps_env": {
+                        "PYTORCH_ENABLE_MPS_FALLBACK": os.environ.get(
+                            "PYTORCH_ENABLE_MPS_FALLBACK"
+                        ),
+                        "PYTORCH_MPS_HIGH_WATERMARK_RATIO": os.environ.get(
+                            "PYTORCH_MPS_HIGH_WATERMARK_RATIO"
+                        ),
+                        "PYTORCH_MPS_LOW_WATERMARK_RATIO": os.environ.get(
+                            "PYTORCH_MPS_LOW_WATERMARK_RATIO"
+                        ),
+                    },
                     # NOTE: Do NOT call torch.mps.* here. On some macOS/toolchain
                     # combos, torch's MPS bindings can segfault even if MPS is
                     # effectively unavailable (we saw crashes inside

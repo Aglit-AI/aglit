@@ -2,6 +2,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
+import type { AgentConfig } from '@aglit-ai/types';
 
 import type { ProviderIdentifier } from '../provider-process-manager-service';
 import { stripAnsi } from '../support/ansi-service';
@@ -63,6 +64,20 @@ export class CodexAdapter implements ProviderAdapter {
 
   generateServerName(agentId: string): string {
     return `aglit-${agentId.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+  }
+
+  getProviderToolGuardrail(_params: {
+    agentConfig?: AgentConfig | null;
+    allowedToolIds?: string[];
+    disableTools?: boolean;
+  }): string | null {
+    return [
+      'VISION:',
+      '- Codex supports the built-in `view_image` tool. Prefer it over `p1_file` action="image_analyze".',
+      '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',
+      '- Then call `view_image` with the (session read) path and answer directly from what you see.',
+      '- Use `p1_file` action="image_analyze" only as a fallback when `view_image` is unavailable or fails.',
+    ].join('\n');
   }
 
   sanitizeArgs(
@@ -141,7 +156,9 @@ export class CodexAdapter implements ProviderAdapter {
     }
 
     sanitizedProviderArgs.push('-c', 'features.shell_tool=false');
-    sanitizedProviderArgs.push('-c', 'features.unified_exec=false');
+    // Codex tool calling (including MCP servers + view_image) is gated behind unified_exec.
+    // Keep it enabled, but explicitly disable any shell/exec tools below.
+    sanitizedProviderArgs.push('-c', 'features.unified_exec=true');
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
     sanitizedProviderArgs.push('-c', 'tools.command=false');
@@ -230,7 +247,7 @@ experimental_use_unified_exec_tool = false
 
 [features]
 shell_tool = false
-unified_exec = false
+unified_exec = true
 view_image_tool = true
 
 [mcp_servers."${serverName}"]

@@ -6,9 +6,11 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
+import fs from 'node:fs';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 15000;
+const TOOL_TIMEOUT_MS = 360000;
+const IMAGE_WAIT_MS = 180000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -49,7 +51,7 @@ async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_chatgpt', payload },
-    'root-agent',
+    testAgentId,
     { timeout: TOOL_TIMEOUT_MS }
   );
 
@@ -65,6 +67,8 @@ async function invokeTool(payload: Record<string, unknown>) {
   return parsed?.result ?? parsed;
 }
 
+let testAgentId = 'root-agent';
+
 async function main() {
   console.log('🧪 custom_chatgpt E2E Tests');
   console.log('='.repeat(40));
@@ -75,6 +79,14 @@ async function main() {
     await harness.cleanup();
     process.exit(1);
   }
+
+  // Use a dedicated test agent with auto-approval. Without this, p1_custom can block on approval UI.
+  const agent = await harness.createTestAgent({
+    name: 'custom_chatgpt_e2e',
+    toolIds: ['p1_custom', 'p1_browser', 'p1_desktop', 'p1_file', 'p1_system'],
+    hidden: true,
+  });
+  testAgentId = agent.id;
 
   const results: { name: string; passed: boolean }[] = [];
 
@@ -91,6 +103,57 @@ async function main() {
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
+  }
+
+  let generatedPath: string | undefined;
+  try {
+    const result = await invokeTool({
+      action: 'generate_image',
+      prompt: 'Create an image: a potato jumping on a rainbow',
+      resultWaitMs: IMAGE_WAIT_MS,
+      waitMs: 0,
+    });
+    const filePath =
+      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath : '';
+    const ok = !!filePath && fs.existsSync(filePath);
+    results.push({ name: 'generate_image_download', passed: ok });
+    console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
+    if (!ok) {
+      console.log('❌ generate_image result:', result);
+    } else {
+      generatedPath = filePath;
+      console.log('   downloaded:', filePath);
+    }
+  } catch (error) {
+    console.error('❌ generate_image threw:', error);
+    results.push({ name: 'generate_image_download', passed: false });
+  }
+
+  try {
+    if (!generatedPath) {
+      throw new Error('Missing generatedPath from generate_image.');
+    }
+    const result = await invokeTool({
+      action: 'edit_image',
+      imageFilePath: generatedPath,
+      prompt:
+        'Edit this image: make the potato a sweet potato (keep the rainbow and the overall style)',
+      resultWaitMs: IMAGE_WAIT_MS,
+      waitMs: 0,
+    });
+    const filePath =
+      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath : '';
+    const ok = !!filePath && fs.existsSync(filePath);
+    results.push({ name: 'edit_image_download', passed: ok });
+    console.log(ok ? '✅ edit_image_download' : '❌ edit_image_download');
+    if (!ok) {
+      console.log('❌ edit_image result:', result);
+    } else {
+      console.log('   downloaded:', filePath);
+    }
+  } catch (error) {
+    console.error('❌ edit_image threw:', error);
+    results.push({ name: 'edit_image_download', passed: false });
   }
 
   const passed = results.filter(r => r.passed).length;

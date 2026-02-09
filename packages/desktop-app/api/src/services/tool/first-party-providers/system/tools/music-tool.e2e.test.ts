@@ -97,11 +97,19 @@ describe('p1_music E2E (auto-install + edit)', () => {
       if (!serverAvailable || !agentId) return;
 
       const isWin = process.platform === 'win32';
-      // Use a longer clip so the E2E actually validates "song-like" output on macOS too.
-      // Keep Windows parity (also used to validate CUDA performance).
-      const durationSeconds = 20;
-      const maskEnd = 5;
-      const steps = isWin ? 28 : 28;
+      // Defaults keep the "full-ish" test, but allow local override for faster iteration:
+      //   P1_MUSIC_E2E_DURATION_SECONDS=2 P1_MUSIC_E2E_STEPS=2 pnpm exec jest ...
+      const durationSeconds = Number.isFinite(Number(process.env.P1_MUSIC_E2E_DURATION_SECONDS))
+        ? Number(process.env.P1_MUSIC_E2E_DURATION_SECONDS)
+        : 20;
+      const maskEnd = Number.isFinite(Number(process.env.P1_MUSIC_E2E_MASK_END_SECONDS))
+        ? Number(process.env.P1_MUSIC_E2E_MASK_END_SECONDS)
+        : 5;
+      const steps = Number.isFinite(Number(process.env.P1_MUSIC_E2E_STEPS))
+        ? Number(process.env.P1_MUSIC_E2E_STEPS)
+        : isWin
+          ? 28
+          : 28;
 
       const sessionId = `p1-music-${Date.now().toString(36)}`;
 
@@ -129,7 +137,8 @@ describe('p1_music E2E (auto-install + edit)', () => {
                   strict_device: true,
                   fp16: true,
                   bf16: false,
-                  overlapped_decode: false,
+                  // Reduce peak memory on macOS (unified memory + MPS can OOM and get SIGKILL/Jetsam'ed).
+                  overlapped_decode: true,
                 }),
             steps,
             guidance_scale: isWin ? 11 : 7,

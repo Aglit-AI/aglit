@@ -2,6 +2,13 @@
 import type { ChatgptToolInput, ChatgptToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import { promisify } from 'util';
+import { execFile } from 'child_process';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import * as os from 'os';
+
+const execFileAsync = promisify(execFile);
 
 type ChatgptAction = ChatgptToolInput['action'];
 
@@ -204,10 +211,62 @@ const ensureFileInputVisible = async (windowId: string) => {
   return runBrowserScript(windowId, script, 'Ensure ChatGPT file input visible');
 };
 
+const MAX_SAFE_UPLOAD_BYTES = 350 * 1024;
+
+const maybeDownscaleImageForUpload = async (inputPath: string): Promise<string> => {
+  // Avoid blowing up p1_browser select_file: it base64-embeds file contents into a JS payload.
+  // Chrome extension native messaging has a ~1MB message limit; base64 expands size by ~4/3,
+  // and AppleScript fallbacks can hit OS argument-size limits (E2BIG).
+  try {
+    const stat = await fs.stat(inputPath);
+    if (!stat.isFile()) return inputPath;
+    if (stat.size <= MAX_SAFE_UPLOAD_BYTES) return inputPath;
+
+    if (process.platform !== 'darwin') {
+      return inputPath;
+    }
+
+    const base = path.basename(inputPath).replace(/\.[^.]+$/, '');
+    const outPath = path.join(os.tmpdir(), `${base}-upload-1024-${Date.now()}.jpg`);
+
+    // Downscale + recompress with sips (ships with macOS). Keep it simple and deterministic.
+    // -Z sets the maximum pixel dimension.
+    // formatOptions is JPEG quality 0-100.
+    await execFileAsync('/usr/bin/sips', [
+      '-Z',
+      '1024',
+      '-s',
+      'format',
+      'jpeg',
+      '-s',
+      'formatOptions',
+      '80',
+      inputPath,
+      '--out',
+      outPath,
+    ]);
+
+    const outStat = await fs.stat(outPath);
+    if (outStat.isFile() && outStat.size > 0) {
+      return outPath;
+    }
+  } catch {
+    // Best-effort: fall back to the original file.
+  }
+
+  return inputPath;
+};
+
 const uploadFile = async (windowId: string, filePath: string) => {
+  const resolvedPath = await maybeDownscaleImageForUpload(filePath);
   const response = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'select_file', windowId, selector: 'input[type="file"]', filePath },
+    args: {
+      action: 'select_file',
+      windowId,
+      selector: 'input[type="file"]',
+      filePath: resolvedPath,
+    },
     reason: 'Upload image file to ChatGPT',
   });
   return unwrapToolResult(response) || {};
@@ -216,6 +275,13 @@ const uploadFile = async (windowId: string, filePath: string) => {
 type MediaExtraction = {
   imageUrls: string[];
   assistantText?: string;
+};
+
+type ImageCandidate = {
+  src: string;
+  href?: string;
+  width?: number;
+  height?: number;
 };
 
 const extractMedia = async (windowId: string): Promise<MediaExtraction> => {
@@ -262,15 +328,280 @@ const extractMedia = async (windowId: string): Promise<MediaExtraction> => {
   return { imageUrls: urls, assistantText };
 };
 
-const waitForImages = async (windowId: string, maxWaitMs: number): Promise<MediaExtraction> => {
-  const deadline = Date.now() + Math.max(0, maxWaitMs);
-  let last: MediaExtraction = { imageUrls: [] };
+const ensureImagesMode = async (windowId: string) => {
+  const script = `(() => {
+  try {
+    if (location.pathname.includes('/images')) return { already: true, clicked: false, path: location.pathname };
+  } catch {}
+
+  const scope =
+    document.querySelector('nav') ||
+    document.querySelector('aside') ||
+    document.querySelector('[data-testid*="sidebar" i]') ||
+    document.body;
+
+  const candidates = Array.from(scope.querySelectorAll('a, button, [role="button"], [role="link"]'));
+  const pick = candidates.find(el => {
+    const label = (el.getAttribute('aria-label') || '').trim();
+    const text = (el.textContent || '').trim();
+    return /\\bimages\\b/i.test(label) || /\\bimages\\b/i.test(text);
+  });
+
+  if (!pick) return { already: false, clicked: false, reason: 'not_found' };
+  const href = pick instanceof HTMLAnchorElement ? pick.href : pick.getAttribute('href');
+  pick.click();
+  return { already: false, clicked: true, href: href || null };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Ensure ChatGPT Images mode');
+};
+
+const extractLatestAssistantImageCandidate = async (
+  windowId: string
+): Promise<{ candidate?: ImageCandidate; assistantText?: string }> => {
+  const script = `(() => {
+  const main = document.querySelector('main') || document.body;
+  const turns = Array.from(main.querySelectorAll('[data-message-author-role=\"assistant\"]'));
+  const pickTurn = turns.length ? turns[turns.length - 1] : null;
+  if (!pickTurn) return { ok: false, reason: 'no_assistant_turn' };
+
+  const text = (pickTurn.textContent || '').trim();
+  const assistantText = text ? text.slice(0, 4000) : null;
+
+  const imgs = Array.from(pickTurn.querySelectorAll('img'));
+  if (!imgs.length) return { ok: false, reason: 'no_img_in_last_turn', assistantText };
+
+  const scored = imgs
+    .map(img => {
+      const src = img.currentSrc || img.src || '';
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      const area = (w || 0) * (h || 0);
+      return { img, src, w, h, area };
+    })
+    .filter(entry => {
+      if (!entry.src) return false;
+      if (entry.src.startsWith('data:')) return false;
+      if (entry.w && entry.h && entry.w < 96 && entry.h < 96) return false;
+      if (/favicon|logo|avatar|spinner|loading/i.test(entry.src)) return false;
+      return true;
+    })
+    .sort((a, b) => b.area - a.area);
+
+  const best = scored[0];
+  if (!best) return { ok: false, reason: 'no_candidate', assistantText };
+
+  const a = best.img.closest('a');
+  const href = a && a instanceof HTMLAnchorElement ? a.href : null;
+
+  return {
+    ok: true,
+    assistantText,
+    candidate: {
+      src: best.src,
+      href: href || null,
+      width: best.w || null,
+      height: best.h || null
+    }
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Extract latest assistant image candidate'
+  );
+  if (!result || typeof result !== 'object') return {};
+  const record = result as Record<string, unknown>;
+  const candidateRaw = record.candidate as Record<string, unknown> | undefined;
+  const candidate =
+    candidateRaw && typeof candidateRaw.src === 'string' && candidateRaw.src.trim().length
+      ? {
+          src: candidateRaw.src.trim(),
+          href:
+            typeof candidateRaw.href === 'string'
+              ? candidateRaw.href.trim() || undefined
+              : undefined,
+          width: typeof candidateRaw.width === 'number' ? candidateRaw.width : undefined,
+          height: typeof candidateRaw.height === 'number' ? candidateRaw.height : undefined,
+        }
+      : undefined;
+  const assistantText = typeof record.assistantText === 'string' ? record.assistantText : undefined;
+  return { candidate, assistantText };
+};
+
+const downloadFileToSession = async (params: {
+  windowId: string;
+  url: string;
+  fileName: string;
+  timeoutMs: number;
+}): Promise<string> => {
+  const start = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'download_file',
+      windowId: params.windowId,
+      url: params.url,
+      file_name: params.fileName,
+    },
+    reason: 'Download ChatGPT image',
+    timeoutMs: 60000,
+  });
+  const startMeta = unwrapToolResult(start) || {};
+  const streamId =
+    (typeof (startMeta as any).streamId === 'string' && (startMeta as any).streamId.trim().length
+      ? (startMeta as any).streamId.trim()
+      : typeof (startMeta as any).downloadStreamId === 'string' &&
+          (startMeta as any).downloadStreamId.trim().length
+        ? (startMeta as any).downloadStreamId.trim()
+        : null) ?? null;
+  if (!streamId) {
+    throw new Error('ChatGPT image download did not return a streamId.');
+  }
+
+  const deadline = Date.now() + Math.max(1000, params.timeoutMs);
   while (Date.now() < deadline) {
-    last = await extractMedia(windowId);
-    if (last.imageUrls.length) return last;
+    const progress = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'check_download_progress', streamId },
+      reason: 'Wait for ChatGPT image download',
+      timeoutMs: 60000,
+    });
+    const meta = unwrapToolResult(progress) || {};
+    const status = typeof (meta as any).status === 'string' ? (meta as any).status : null;
+    if (status === 'completed') {
+      const filePath = typeof (meta as any).filePath === 'string' ? (meta as any).filePath : null;
+      if (filePath && filePath.trim().length > 0) {
+        return filePath.trim();
+      }
+      throw new Error('ChatGPT image download completed but filePath missing.');
+    }
+    if (status === 'failed' || status === 'error') {
+      const errorText =
+        typeof (meta as any).error === 'string'
+          ? (meta as any).error
+          : typeof (meta as any).message === 'string'
+            ? (meta as any).message
+            : 'unknown_error';
+      throw new Error(`ChatGPT image download failed (${errorText}).`);
+    }
+    await sleep(1200);
+  }
+
+  throw new Error(`ChatGPT image download timed out after ${params.timeoutMs}ms.`);
+};
+
+const downloadImageViaDataUrl = async (params: {
+  windowId: string;
+  imageUrl: string;
+  fileName: string;
+  timeoutMs: number;
+}): Promise<string> => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      windowId: params.windowId,
+      download_file_name: params.fileName,
+      auto_download_data_url: true,
+      timeout: Math.min(Math.max(params.timeoutMs, 1000), 60000),
+      code: `(() => {
+  const url = ${JSON.stringify(params.imageUrl)};
+  const toDataUrlFromFetch = async (u) => {
+    const res = await fetch(u);
+    if (!res.ok) throw new Error('fetch_failed_' + res.status);
+    const blob = await res.blob();
+    return await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('file_reader_failed'));
+      reader.readAsDataURL(blob);
+    });
+  };
+
+  const toDataUrlFromCanvas = () => {
+    const imgs = Array.from(document.querySelectorAll('img'));
+    const pick = imgs.find(img => {
+      const s = img.currentSrc || img.src || '';
+      return s === url;
+    }) || imgs[0];
+    if (!pick) throw new Error('no_img_element');
+    const w = pick.naturalWidth || pick.width || 0;
+    const h = pick.naturalHeight || pick.height || 0;
+    if (!w || !h) throw new Error('no_dimensions');
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('no_canvas_context');
+    ctx.drawImage(pick, 0, 0, w, h);
+    return canvas.toDataURL('image/png');
+  };
+
+  return (async () => {
+    try {
+      return await toDataUrlFromFetch(url);
+    } catch (e1) {
+      try {
+        return toDataUrlFromCanvas();
+      } catch (e2) {
+        return { ok: false, error: String(e1), error2: String(e2), url };
+      }
+    }
+  })();
+})()`,
+    },
+    reason: 'Convert ChatGPT image to data URL',
+    timeoutMs: 60000,
+  });
+
+  const meta = unwrapToolResult(response) || {};
+  const download = (meta as any)?.structuredResponse?.download as
+    | { filePath?: string; fileName?: string; streamId?: string }
+    | undefined;
+  const filePath = typeof download?.filePath === 'string' ? download.filePath.trim() : '';
+  if (!filePath) {
+    throw new Error('Failed to auto-save ChatGPT image data URL (missing download.filePath).');
+  }
+  return filePath;
+};
+
+const waitForGeneratedImage = async (
+  windowId: string,
+  maxWaitMs: number,
+  baselineUrls?: string[]
+): Promise<{ media: MediaExtraction; candidate?: ImageCandidate; assistantText?: string }> => {
+  const deadline = Date.now() + Math.max(0, maxWaitMs);
+  let lastMedia: MediaExtraction = { imageUrls: [] };
+  let lastAssistantText: string | undefined;
+  let lastCandidate: ImageCandidate | undefined;
+  const baseline = new Set((baselineUrls || []).filter(Boolean));
+
+  while (Date.now() < deadline) {
+    const [media, candidateResult] = await Promise.all([
+      extractMedia(windowId),
+      extractLatestAssistantImageCandidate(windowId),
+    ]);
+    // Filter out any pre-existing images (stale content from an older chat).
+    const freshUrls = media.imageUrls.filter(u => !baseline.has(u));
+    lastMedia = { imageUrls: freshUrls };
+    lastAssistantText = candidateResult.assistantText || media.assistantText || lastAssistantText;
+    const nextCandidate = candidateResult.candidate;
+    if (nextCandidate?.src && !baseline.has(nextCandidate.src)) {
+      lastCandidate = nextCandidate;
+    }
+
+    // Prefer a candidate from the assistant turn. If we at least see images on the page, return too.
+    if (lastCandidate?.src) {
+      return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
+    }
+    if (lastMedia.imageUrls.length) {
+      return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
+    }
     await sleep(2000);
   }
-  return last;
+
+  return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
 };
 
 const searchConversations = async (windowId: string, query: string, openFirst: boolean) => {
@@ -312,7 +643,6 @@ const searchConversations = async (windowId: string, query: string, openFirst: b
 const openNewChat = async (windowId: string) => {
   const script = `(() => {
   const candidates = [
-    'a[href=\"/\"]',
     'a[aria-label*=\"New chat\" i]',
     'button[aria-label*=\"New chat\" i]',
     'button[data-testid*=\"new-chat\" i]'
@@ -324,6 +654,14 @@ const openNewChat = async (windowId: string) => {
       return { clicked: true, selector };
     }
   }
+  // Fallback: search by visible text.
+  const scope = document.querySelector('nav, aside, [data-testid*=\"sidebar\" i]') || document.body;
+  const elements = Array.from(scope.querySelectorAll('a, button, [role=\"button\"], [role=\"link\"]'));
+  const pick = elements.find(el => /\\bnew\\s+chat\\b/i.test((el.textContent || '').trim()));
+  if (pick) {
+    pick.click();
+    return { clicked: true, selector: 'text:new chat' };
+  }
   return { clicked: false };
 })()`;
 
@@ -334,7 +672,12 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : BASE_URL;
+  const targetUrl =
+    input.action === 'open_settings'
+      ? `${BASE_URL}/settings`
+      : input.action === 'generate_image' || input.action === 'edit_image'
+        ? `${BASE_URL}/images`
+        : BASE_URL;
   const nav = await navigateTo(targetUrl, input, 'Open ChatGPT');
 
   if (input.waitMs) {
@@ -345,6 +688,8 @@ const run = async () => {
   let imageUrls: string[] | undefined;
   let assistantText: string | undefined;
   let resultScreenshotPath: string | undefined;
+  let downloadedImagePath: string | undefined;
+  let downloadedImageSource: string | undefined;
 
   if (input.action === 'new_chat') {
     data = await openNewChat(nav.windowId);
@@ -359,6 +704,8 @@ const run = async () => {
     }
 
     // Start clean to make extraction more reliable.
+    await ensureImagesMode(nav.windowId);
+    await sleep(400);
     await openNewChat(nav.windowId);
     await sleep(500);
 
@@ -376,9 +723,42 @@ const run = async () => {
     const sendResult = await sendPrompt(nav.windowId, input.prompt);
     data = { ...(data || {}), sendResult: JSON.stringify(sendResult) };
 
-    const extracted = await waitForImages(nav.windowId, input.resultWaitMs);
-    imageUrls = extracted.imageUrls;
-    assistantText = extracted.assistantText;
+    const baselineMedia = await extractMedia(nav.windowId);
+    const waited = await waitForGeneratedImage(
+      nav.windowId,
+      input.resultWaitMs,
+      baselineMedia.imageUrls
+    );
+    imageUrls = waited.media.imageUrls;
+    assistantText = waited.assistantText || waited.media.assistantText;
+    const candidate =
+      waited.candidate ||
+      (imageUrls?.length ? { src: imageUrls[imageUrls.length - 1] } : undefined);
+    if (candidate?.src) {
+      const fileNameHint =
+        input.action === 'edit_image' ? 'chatgpt-edit.png' : 'chatgpt-generate.png';
+      try {
+        downloadedImagePath = await downloadImageViaDataUrl({
+          windowId: nav.windowId,
+          imageUrl: candidate.src,
+          fileName: fileNameHint,
+          timeoutMs: Math.min(input.resultWaitMs, 60000),
+        });
+        downloadedImageSource = 'data_url';
+      } catch {
+        const urlToDownload = candidate.href || candidate.src;
+        if (urlToDownload && /^https?:\/\//i.test(urlToDownload)) {
+          downloadedImagePath = await downloadFileToSession({
+            windowId: nav.windowId,
+            url: urlToDownload,
+            fileName: fileNameHint,
+            timeoutMs: input.resultWaitMs,
+          });
+          downloadedImageSource = 'download_file';
+        }
+      }
+    }
+
     resultScreenshotPath = await captureScreenshot(
       nav.appId,
       input.action === 'edit_image'
@@ -407,6 +787,8 @@ const run = async () => {
     screenshotPath: nav.screenshotPath,
     resultScreenshotPath,
     imageUrls,
+    downloadedImagePath,
+    downloadedImageSource,
     assistantText,
     view,
     data,

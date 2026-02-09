@@ -513,6 +513,18 @@ function handleMessage(message) {
       });
       break;
 
+    case 'setFileInputFiles':
+      // Prefer CDP-native file input population (no base64 / JS blob injection).
+      sendMessage({
+        type: 'setFileInputFiles',
+        selector: message.selector,
+        files: message.filePaths || message.files,
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('setFileInputFiles'),
+      });
+      break;
+
     case 'evalRuntime':
       sendMessage({
         type: 'evalRuntime',
@@ -644,6 +656,9 @@ function handleMessage(message) {
       sendMessage({
         type: 'openTab',
         url: message.url,
+        active: message.active,
+        windowId: message.windowId,
+        timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('openTab'),
       });

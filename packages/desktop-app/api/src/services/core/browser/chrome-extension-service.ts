@@ -56,6 +56,14 @@ interface ExtensionNavigateResult {
   error?: string;
 }
 
+interface ExtensionSetFileInputFilesResult {
+  success: boolean;
+  tabId?: number;
+  selector?: string;
+  fileCount?: number;
+  error?: string;
+}
+
 interface ExtensionAvailabilityOptions {
   skipAvailabilityCheck?: boolean;
 }
@@ -1044,13 +1052,28 @@ export class ChromeExtensionService {
 
   async openTab(
     url?: string,
-    options?: ExtensionAvailabilityOptions
+    options?:
+      | ({ active?: boolean; windowId?: number; timeoutMs?: number } & ExtensionAvailabilityOptions)
+      | undefined
   ): Promise<{ success: boolean; tabId?: number; error?: string }> {
     const available = await this.ensureAvailable(options);
     if (!available) {
       return { success: false, error: 'Chrome extension not available' };
     }
-    const response = await this.sendNativeMessage({ type: 'openTab', url }, 10000);
+    const timeoutMs =
+      typeof options?.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+        ? Math.max(options.timeoutMs, 0)
+        : 10000;
+    const response = await this.sendNativeMessage(
+      {
+        type: 'openTab',
+        url,
+        active: options?.active,
+        windowId: options?.windowId,
+        timeoutMs: options?.timeoutMs,
+      },
+      Math.max(timeoutMs, 1000)
+    );
     if (response.ok) {
       return { success: true, tabId: response.tabId };
     }
@@ -1108,6 +1131,55 @@ export class ChromeExtensionService {
       return { success: true };
     }
     return { success: false, error: response.error || 'Failed to switch tab' };
+  }
+
+  /**
+   * Set files on an <input type="file"> via Chrome Debugger (CDP) in the extension.
+   * This avoids transferring file bytes over native messaging.
+   */
+  async setFileInputFiles(options: {
+    tabId?: number;
+    selector?: string;
+    filePaths: string[];
+    skipAvailabilityCheck?: boolean;
+  }): Promise<ExtensionSetFileInputFilesResult> {
+    try {
+      const available = await this.ensureAvailable(options);
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const selector =
+        typeof options.selector === 'string' && options.selector.trim()
+          ? options.selector.trim()
+          : 'input[type="file"]';
+      const filePaths = Array.isArray(options.filePaths) ? options.filePaths : [];
+      if (filePaths.length === 0) {
+        return { success: false, error: 'filePaths is required' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'setFileInputFiles',
+          tabId: options.tabId,
+          selector,
+          filePaths,
+        },
+        15000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+          selector: typeof response.selector === 'string' ? response.selector : selector,
+          fileCount: typeof response.fileCount === 'number' ? response.fileCount : filePaths.length,
+        };
+      }
+      return { success: false, error: response.error || 'Failed to set file input files' };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : String(error) };
+    }
   }
 
   /**

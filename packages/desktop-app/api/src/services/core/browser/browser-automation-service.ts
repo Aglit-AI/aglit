@@ -380,7 +380,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           // No scriptable tab exists; create a blank scriptable tab without relying on extension fallback.
           const opened = await this.chromeExtensionService.openTab(
             'data:text/html;charset=utf-8,<title>Aglit Blank Tab</title>',
-            this.withExtensionAvailability()
+            this.withExtensionAvailability({ active: false })
           );
           if (opened.success && typeof opened.tabId === 'number') {
             resolvedTabId = opened.tabId;
@@ -952,13 +952,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const isFileUrl = url.startsWith('file://');
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
+    const openInBackground = options.openInBackground === true;
     const shouldOpenInNewTab =
       options.openInNewTab === true && (options.tabId === undefined || options.tabId === null);
 
     if (shouldOpenInNewTab) {
+      let previouslyActiveTabId: number | undefined;
+      if (openInBackground) {
+        try {
+          const beforeTabs = await this.chromeExtensionService.listTabs(
+            this.withExtensionAvailability()
+          );
+          previouslyActiveTabId = beforeTabs.find(tab => tab.active)?.id;
+        } catch {
+          // Best-effort only.
+        }
+      }
       const opened = await this.chromeExtensionService.openTab(
         url,
-        this.withExtensionAvailability()
+        this.withExtensionAvailability({ active: !openInBackground, timeoutMs })
       );
       if (!opened.success) {
         console.warn(
@@ -975,6 +987,21 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
       tabId = opened.tabId;
       payload = { url, title: '' };
+      if (
+        openInBackground &&
+        typeof previouslyActiveTabId === 'number' &&
+        typeof tabId === 'number' &&
+        previouslyActiveTabId !== tabId
+      ) {
+        try {
+          await this.chromeExtensionService.activateTab(
+            previouslyActiveTabId,
+            this.withExtensionAvailability()
+          );
+        } catch {
+          // Best-effort only.
+        }
+      }
       if (typeof tabId === 'number') {
         try {
           const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
@@ -1119,7 +1146,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         }
         const openResult = await this.chromeExtensionService.openTab(
           targetUrl,
-          this.withExtensionAvailability()
+          this.withExtensionAvailability({ active: shouldActivate })
         );
         if (!openResult.success || !openResult.tabId) {
           return {
@@ -1892,6 +1919,126 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return {
       success: false,
       error: 'No available browser automation backend to execute JavaScript.',
+    };
+  }
+
+  /**
+   * Populate an <input type="file"> with local file paths.
+   *
+   * For the Chrome extension backend, this uses CDP DOM.setFileInputFiles (no base64 transfer).
+   * For Playwright sessions, this uses page.setInputFiles().
+   * For other backends, callers may fall back to JS injection if needed.
+   */
+  async setFileInputFiles(
+    windowId: string,
+    selector: string,
+    filePaths: string[],
+    options?: { tabId?: number }
+  ): Promise<{
+    success: boolean;
+    backend?: BrowserRuntimeVariant;
+    error?: string;
+    tabId?: number;
+  }> {
+    const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
+    const normalizedSelector =
+      typeof selector === 'string' && selector.trim() ? selector.trim() : 'input[type="file"]';
+    const normalizedPaths = Array.isArray(filePaths)
+      ? filePaths.filter(p => typeof p === 'string' && p.trim()).map(p => p.trim())
+      : [];
+
+    if (normalizedPaths.length === 0) {
+      return { success: false, error: 'filePaths is required' };
+    }
+
+    // 1) Try Chrome extension CDP path (best-effort; avoids large JS payloads).
+    try {
+      if (await this.shouldUseChromeExtension(trimmedWindowId)) {
+        const extensionSession = this.getExtensionSessionByWindowId(trimmedWindowId);
+        const normalizedWindowId = this.normalizeExtensionWindowId(trimmedWindowId);
+        const windowIdTabId =
+          normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
+            ? Number.parseInt(normalizedWindowId, 10)
+            : undefined;
+        let resolvedTabId =
+          typeof options?.tabId === 'number'
+            ? options.tabId
+            : typeof extensionSession?.tabId === 'number'
+              ? extensionSession.tabId
+              : windowIdTabId;
+
+        if (typeof resolvedTabId !== 'number') {
+          const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+          resolvedTabId = tabs.find(tab => tab.active && typeof tab.id === 'number')?.id;
+          const preferredTab = tabs.find(
+            tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
+          );
+          if (preferredTab?.id) {
+            resolvedTabId = preferredTab.id;
+          }
+        }
+
+        const result = await this.chromeExtensionService.setFileInputFiles({
+          tabId: resolvedTabId,
+          selector: normalizedSelector,
+          filePaths: normalizedPaths,
+          skipAvailabilityCheck: true,
+        });
+
+        if (result.success) {
+          if (extensionSession) {
+            const updatedTabId = typeof result.tabId === 'number' ? result.tabId : resolvedTabId;
+            if (typeof updatedTabId === 'number') {
+              this.updateExtensionSessionTab(extensionSession.sessionId, updatedTabId);
+            }
+          }
+          return { success: true, backend: 'extension', tabId: result.tabId ?? resolvedTabId };
+        }
+      }
+    } catch (error) {
+      // Best-effort only; fall through.
+      console.warn(
+        '⚠️ [BrowserAutomationService] setFileInputFiles via extension failed; falling back:',
+        error instanceof Error ? error.message : String(error)
+      );
+    }
+
+    // 2) Try Playwright (path-based; no base64).
+    if (trimmedWindowId) {
+      const playwrightSession = this.getSessionByWindowIdentifier(trimmedWindowId);
+      if (playwrightSession) {
+        try {
+          let targetPage = playwrightSession.page;
+          const tabIndex = options?.tabId;
+          if (typeof tabIndex === 'number' && Number.isFinite(tabIndex)) {
+            const pages = playwrightSession.context.pages();
+            const resolvedIndex = Math.trunc(tabIndex);
+            if (resolvedIndex < 0 || resolvedIndex >= pages.length) {
+              return {
+                success: false,
+                backend: 'playwright',
+                error: `Tab index ${resolvedIndex} is out of range. Available tabs: 0-${Math.max(
+                  pages.length - 1,
+                  0
+                )}`,
+              };
+            }
+            targetPage = pages[resolvedIndex];
+          }
+
+          await targetPage.setInputFiles(normalizedSelector, normalizedPaths);
+          playwrightSession.lastActivity = Date.now();
+          return { success: true, backend: 'playwright' };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { success: false, backend: 'playwright', error: message };
+        }
+      }
+    }
+
+    return {
+      success: false,
+      error: 'No available backend to set file inputs for this window/session.',
     };
   }
 

@@ -12,6 +12,7 @@ import {
 import { SessionManager } from '../../../../core/session-manager';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
+import { prepareImageAttachment } from '../../common/capture-analysis-helper';
 
 const SUPPORTED_BROWSER_TYPES: ReadonlySet<SupportedBrowserType> = new Set([
   'chrome',
@@ -34,6 +35,9 @@ const normalizeExtensionWindowId = (windowId?: string): string | undefined => {
   }
   return windowId.replace(/^browser-tab:/i, '').trim();
 };
+
+const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
+const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'gemini', 'qwen']);
 
 @singleton()
 export class BrowserViewTool extends BaseBrowserTool {
@@ -175,12 +179,49 @@ export class BrowserViewTool extends BaseBrowserTool {
       ? this.browserService.getExtensionStreamId(normalizedWindowId)
       : resolvedWindowId;
 
+    const isUserInitiated = args?.__userInitiated === true;
+    const provider = context?.provider ?? null;
+    const providerHasViewImageTool = provider
+      ? PROVIDERS_WITH_VIEW_IMAGE_TOOL.has(provider)
+      : false;
+    const shouldInlineImageForAssistant =
+      !isUserInitiated &&
+      Boolean(provider) &&
+      !providerHasViewImageTool &&
+      PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES.has(provider as any);
+
+    let inlineImageContent: {
+      type: 'image';
+      data: string;
+      mimeType: string;
+      _meta?: Record<string, unknown>;
+    } | null = null;
+
+    if (shouldInlineImageForAssistant) {
+      try {
+        const prepared = await prepareImageAttachment(screenshot.screenshotPath);
+        inlineImageContent = {
+          type: 'image',
+          data: prepared.base64,
+          mimeType: prepared.mimeType,
+          _meta: {
+            audience: ['assistant'],
+            source: 'p1_browser_view',
+            screenshotPath: screenshot.screenshotPath,
+          },
+        };
+      } catch (error) {
+        console.warn('[BrowserViewTool] Failed to inline image content:', error);
+      }
+    }
+
     const result: CallToolResult = {
       content: [
         {
           type: 'text',
           text: `🖼️ Captured browser view.`,
         },
+        ...(inlineImageContent ? [inlineImageContent] : []),
         {
           type: 'resource_link',
           name: 'Browser view',

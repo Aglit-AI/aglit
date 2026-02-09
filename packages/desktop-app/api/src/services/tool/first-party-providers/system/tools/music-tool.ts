@@ -1265,7 +1265,17 @@ export class MusicTool extends BaseTool {
       // Ignore; venv creation will fail loudly if we can't remove it.
     }
 
-    const create = spawnSync(basePython, ['-m', 'venv', venvDir], {
+    // In dev, bundled Python can live under a temp "runtime emulation" directory. If a venv
+    // is created with symlinks to that ephemeral interpreter, the venv will break after restart.
+    // Prefer copying the interpreter when the base Python path looks transient.
+    const shouldCopyInterpreter =
+      process.platform !== 'win32' &&
+      (basePython.startsWith(os.tmpdir()) ||
+        basePython.includes(`${path.sep}var${path.sep}folders${path.sep}`) ||
+        basePython.toLowerCase().includes('runtime-emulation'));
+
+    const venvArgs = ['-m', 'venv', ...(shouldCopyInterpreter ? ['--copies'] : []), venvDir];
+    const create = spawnSync(basePython, venvArgs, {
       encoding: 'utf8',
       timeout: 5 * 60 * 1000,
       cwd: runtimePath,
@@ -2348,6 +2358,8 @@ export class MusicTool extends BaseTool {
     const stderrStream = fs.createWriteStream(stderrPath, { flags: 'w' });
     let stdoutTail = '';
     let stderrTail = '';
+    let exitCode: number | null = null;
+    let exitSignal: NodeJS.Signals | null = null;
     const appendTail = (prev: string, next: string): string => {
       const combined = prev + next;
       if (combined.length <= MAX_JOB_LOG_CHARS) return combined;
@@ -2357,40 +2369,65 @@ export class MusicTool extends BaseTool {
     const lockPath = path.join(this.getAudioModelsRoot(), '__p1_music_job.lock');
     const releaseLock = await acquireFileLock(lockPath);
     try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(pythonPath, args, {
-          cwd: state.runtimePath,
-          env: { ...this.getPythonEnv('with_home'), PYTHONUNBUFFERED: '1' },
-          shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
-        });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const child = spawn(pythonPath, args, {
+            cwd: state.runtimePath,
+            env: { ...this.getPythonEnv('with_home'), PYTHONUNBUFFERED: '1' },
+            shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+          });
 
-        child.stdout?.on('data', chunk => {
-          const text = chunk.toString();
-          stdoutStream.write(text);
-          stdoutTail = appendTail(stdoutTail, text);
-        });
-        child.stderr?.on('data', chunk => {
-          const text = chunk.toString();
-          stderrStream.write(text);
-          stderrTail = appendTail(stderrTail, text);
-        });
-        child.on('error', err => reject(err));
-        child.on('close', code => {
-          stdoutStream.end();
-          stderrStream.end();
-          if (code === 0) {
-            resolve();
-            return;
-          }
-          reject(
-            new Error(
-              trimLogs(
-                `Audio job failed (code ${code}).\n${stderrTail || stdoutTail || 'No logs.'}\nstdout_log=${stdoutPath}\nstderr_log=${stderrPath}`
+          child.stdout?.on('data', chunk => {
+            const text = chunk.toString();
+            stdoutStream.write(text);
+            stdoutTail = appendTail(stdoutTail, text);
+          });
+          child.stderr?.on('data', chunk => {
+            const text = chunk.toString();
+            stderrStream.write(text);
+            stderrTail = appendTail(stderrTail, text);
+          });
+          child.on('error', err => reject(err));
+          child.on('close', (code, signal) => {
+            exitCode = typeof code === 'number' ? code : null;
+            exitSignal = signal || null;
+            stdoutStream.end();
+            stderrStream.end();
+            if (code === 0) {
+              resolve();
+              return;
+            }
+            const exitLabel =
+              signal && signal !== 'SIGTERM'
+                ? `signal ${signal}`
+                : typeof code === 'number'
+                  ? `code ${code}`
+                  : 'unknown exit';
+            const likelyOom =
+              signal === 'SIGKILL' || code === 137 || /killed\s*:\s*9/i.test(stderrTail);
+            const oomHint = likelyOom
+              ? '\nThis looks like the OS killed the Python process (often out-of-memory / Jetsam on macOS). Try fewer steps/duration, enable config.overlapped_decode, or close other memory-heavy apps.'
+              : '';
+            reject(
+              new Error(
+                trimLogs(
+                  `Audio job failed (${exitLabel}).\n${stderrTail || stdoutTail || 'No logs.'}${oomHint}\nstdout_log=${stdoutPath}\nstderr_log=${stderrPath}`
+                )
               )
-            )
-          );
+            );
+          });
         });
-      });
+      } catch (err) {
+        job.logs = [
+          stdoutTail ? trimLogs(stdoutTail) : '',
+          stderrTail ? trimLogs(stderrTail) : '',
+          `stdout_log=${stdoutPath}`,
+          `stderr_log=${stderrPath}`,
+          ...(exitSignal ? [`exit_signal=${exitSignal}`] : []),
+          ...(exitCode !== null ? [`exit_code=${exitCode}`] : []),
+        ].filter(Boolean);
+        throw err;
+      }
     } finally {
       releaseLock();
     }

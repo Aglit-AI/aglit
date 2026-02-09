@@ -47,6 +47,9 @@ type NormalizedInput = GrokToolInput & {
   browserProfileId?: string;
   imagineType?: 'image' | 'video';
   generationTimeoutMs: number;
+  downloadResult: boolean;
+  downloadResultTimeoutMs: number;
+  autoPlayResult: boolean;
   startImageUrl?: string;
   startImageFilePath?: string;
 };
@@ -71,6 +74,13 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     generationTimeoutMsRaw && generationTimeoutMsRaw >= 1000
       ? Math.min(generationTimeoutMsRaw, 300000)
       : 120000;
+  const downloadResult = parseBoolean((raw as any).downloadResult) ?? true;
+  const downloadResultTimeoutMsRaw = parseNumber((raw as any).downloadResultTimeoutMs);
+  const downloadResultTimeoutMs =
+    downloadResultTimeoutMsRaw && downloadResultTimeoutMsRaw >= 1000
+      ? Math.min(downloadResultTimeoutMsRaw, 300000)
+      : Math.min(generationTimeoutMs, 180000);
+  const autoPlayResult = parseBoolean((raw as any).autoPlayResult) ?? true;
   const imagineTypeRaw = parseString(raw.imagineType);
   const imagineType =
     imagineTypeRaw === 'video' ? 'video' : imagineTypeRaw === 'image' ? 'image' : undefined;
@@ -80,6 +90,9 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     prompt: parseString(raw.prompt),
     imagineType,
     generationTimeoutMs,
+    downloadResult,
+    downloadResultTimeoutMs,
+    autoPlayResult,
     startImageUrl: parseString((raw as any).startImageUrl),
     startImageFilePath: parseString((raw as any).startImageFilePath),
     query: parseString(raw.query),
@@ -304,6 +317,25 @@ const downloadFileToSession = async (params: {
   }
 
   throw new Error(`Start image download timed out after ${params.timeoutMs}ms.`);
+};
+
+const guessDownloadFileName = (params: { url: string; imagineType: 'image' | 'video' }): string => {
+  const lower = params.url.toLowerCase();
+  const ext =
+    params.imagineType === 'video'
+      ? lower.includes('.webm')
+        ? 'webm'
+        : lower.includes('.mov')
+          ? 'mov'
+          : 'mp4'
+      : lower.includes('.webp')
+        ? 'webp'
+        : lower.includes('.jpg') || lower.includes('.jpeg')
+          ? 'jpg'
+          : 'png';
+  return params.imagineType === 'video'
+    ? `grok-generated-video.${ext}`
+    : `grok-generated-image.${ext}`;
 };
 
 const downloadImageViaDataUrl = async (params: {
@@ -951,6 +983,43 @@ const run = async () => {
     if (!result || typeof result !== 'object' || !(result as any).found) {
       throw new Error(`Grok imagine timed out after ${input.generationTimeoutMs}ms.`);
     }
+
+    const resultUrl =
+      typeof (result as any).url === 'string' ? ((result as any).url as string) : '';
+    let downloadedResult: { filePath: string; fileName: string } | null = null;
+    let playback: { requested: boolean; success: boolean; error?: string } | null = null;
+    if (input.downloadResult && resultUrl.trim().length > 0) {
+      try {
+        const fileName = guessDownloadFileName({ url: resultUrl, imagineType });
+        const filePath = await downloadFileToSession({
+          windowId: nav.windowId,
+          url: resultUrl,
+          fileName,
+          timeoutMs: input.downloadResultTimeoutMs,
+        });
+        downloadedResult = { filePath, fileName };
+      } catch (error) {
+        // Best-effort only; still return the URL and screenshots so the user can inspect.
+        downloadedResult = null;
+      }
+    }
+
+    if (input.autoPlayResult && imagineType === 'video' && downloadedResult?.filePath) {
+      // Emits play_media event so the UI can render an in-app player (and copy to session for remote playback).
+      playback = { requested: true, success: false };
+      try {
+        await runTool({
+          toolName: 'p1_system',
+          args: { action: 'play_video', path: downloadedResult.filePath },
+          reason: 'Play Grok generated video',
+          timeoutMs: 60000,
+        });
+        playback.success = true;
+      } catch (error) {
+        playback.error = error instanceof Error ? error.message : String(error);
+      }
+    }
+
     const resultView = await captureBrowserView(nav.windowId, 'Grok imagine: result snapshot');
     const resultScreenshotPath =
       resultView.screenshotPath ??
@@ -963,6 +1032,8 @@ const run = async () => {
       startImage,
       started,
       result,
+      downloadedResult,
+      playback,
       resultScreenshotPath,
     } as any;
     // Prefer the start image as the canonical screenshotPath for this tool run.

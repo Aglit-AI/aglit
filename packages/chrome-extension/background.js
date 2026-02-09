@@ -1465,6 +1465,96 @@ async function handleExecuteScript(message) {
   return { ok: false, error: result.error || 'Script execution failed' };
 }
 
+async function handleSetFileInputFiles(message) {
+  let tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+  if (!tab || !tab.id) {
+    return { ok: false, error: 'No active tab found.' };
+  }
+
+  const url = tab.url || '';
+  const isRestricted =
+    url.startsWith('chrome://') ||
+    url.startsWith('edge://') ||
+    url.startsWith('chrome-extension://') ||
+    url === '' ||
+    url === 'about:blank';
+  if (isRestricted) {
+    const created = await chrome.tabs.create({ url: 'about:blank', active: true });
+    if (created?.id) {
+      tab = created;
+    } else {
+      return { ok: false, error: 'Cannot access a chrome:// URL and failed to create new tab.' };
+    }
+  }
+
+  const selector =
+    typeof message?.selector === 'string' && message.selector.trim()
+      ? message.selector.trim()
+      : 'input[type="file"]';
+  const filePaths = Array.isArray(message?.files)
+    ? message.files
+    : Array.isArray(message?.filePaths)
+      ? message.filePaths
+      : [];
+  const normalizedPaths = filePaths
+    .filter(p => typeof p === 'string' && p.trim())
+    .map(p => p.trim());
+  if (normalizedPaths.length === 0) {
+    return { ok: false, error: 'No file paths provided.' };
+  }
+
+  try {
+    await withDebugger(tab.id, async () => {
+      await sendDebuggerCommand(tab.id, 'DOM.enable');
+      await sendDebuggerCommand(tab.id, 'Runtime.enable');
+
+      const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
+      const rootNodeId = doc?.root?.nodeId;
+      if (!rootNodeId) {
+        throw new Error('CDP DOM.getDocument did not return a root nodeId.');
+      }
+
+      const query = await sendDebuggerCommand(tab.id, 'DOM.querySelector', {
+        nodeId: rootNodeId,
+        selector,
+      });
+      const nodeId = query?.nodeId;
+      if (!nodeId) {
+        throw new Error(`No element found for selector: ${selector}`);
+      }
+
+      await sendDebuggerCommand(tab.id, 'DOM.setFileInputFiles', {
+        nodeId,
+        files: normalizedPaths,
+      });
+
+      // Some apps rely on events in addition to the file list being set.
+      // This is small (no base64) and keeps behavior closer to a real picker.
+      await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+        expression: `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return { ok: false, error: 'element-not-found' };
+          try {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          } catch {}
+          return { ok: true };
+        })()`,
+        returnByValue: true,
+      });
+    });
+
+    return {
+      ok: true,
+      tabId: tab.id,
+      selector,
+      fileCount: normalizedPaths.length,
+    };
+  } catch (error) {
+    return { ok: false, error: error?.message || 'Failed to set file input files.' };
+  }
+}
+
 async function handleEvaluateRuntime(message) {
   const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
   if (!tab || !tab.id) {
@@ -1662,10 +1752,28 @@ async function handleListTabs() {
 }
 
 async function handleOpenTab(message) {
+  const url = message?.url || 'about:blank';
+  const active = message?.active !== false;
+  const windowId =
+    typeof message?.windowId === 'number' && Number.isFinite(message.windowId)
+      ? message.windowId
+      : undefined;
+  const timeoutMs =
+    typeof message?.timeoutMs === 'number' && Number.isFinite(message.timeoutMs)
+      ? Math.max(message.timeoutMs, 0)
+      : 0;
+
   const created = await chrome.tabs.create({
-    url: message?.url || 'about:blank',
-    active: true,
+    url,
+    active,
+    ...(typeof windowId === 'number' ? { windowId } : {}),
   });
+
+  if (created?.id && timeoutMs > 0) {
+    // Best-effort: wait for load so callers can immediately run scripts against the tab.
+    await waitForTabLoad(created.id, timeoutMs).catch(() => null);
+  }
+
   return { ok: true, tabId: created?.id };
 }
 
@@ -1753,6 +1861,8 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleDetach(message);
       case 'executeScript':
         return handleExecuteScript(message);
+      case 'setFileInputFiles':
+        return handleSetFileInputFiles(message);
       case 'evalRuntime':
         return handleEvaluateRuntime(message);
       case 'getNetworkLogs':
@@ -2148,6 +2258,11 @@ async function handleNativeMessage(message) {
         return { ok: true, tabId: tab.id, result: result.result };
       }
       return { ok: false, error: result.error || 'Script execution failed' };
+    }
+
+    case 'setFileInputFiles': {
+      const response = await handleSetFileInputFiles(message);
+      return response;
     }
 
     case 'evalRuntime': {

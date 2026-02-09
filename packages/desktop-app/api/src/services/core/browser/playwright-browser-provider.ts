@@ -193,6 +193,7 @@ export interface BrowserSecurityOptions {
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge'; // Browser type for desktop automation (OSA)
   tabId?: number; // Optional tab ID for extension sessions
   openInNewTab?: boolean; // For extension navigation: open a new tab instead of reusing active
+  openInBackground?: boolean; // For extension open_tab/new-tab navigation: do not steal focus
 }
 
 export interface ElectronLogEntry {

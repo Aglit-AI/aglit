@@ -5,6 +5,7 @@ import * as path from 'path';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { DEFAULT_MAX_TOOL_RESPONSE_SIZE } from '../../../tools-provider-service';
+import { prepareImageAttachment } from '../../common/capture-analysis-helper';
 import {
   createTextAssetEventMetadata,
   ensureTerminalSessionForFileOps,
@@ -27,6 +28,13 @@ interface ViewFileArgs {
   line_range_end?: number;
   open_in_ide?: boolean;
 }
+
+const VISION_CAPABLE_PROVIDERS = new Set(['codex', 'claude', 'gemini', 'qwen']);
+// Providers with a known built-in image viewer tool (view_image).
+// For these, prefer view_image over inlining base64 into tool results.
+const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
+// Providers that can consume MCP tool result image content (type: "image").
+const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'gemini', 'qwen']);
 
 export class ViewFileTool {
   get name(): string {
@@ -129,6 +137,78 @@ export class ViewFileTool {
       const isImage = mimeType.startsWith('image/');
       if (isBinaryFilePath(absolutePath)) {
         const fileSize = formatFileSize(stats.size);
+        const isUserInitiated = (args as any)?.__userInitiated === true;
+        const provider = context?.provider ?? null;
+        const providerSupportsVision = provider ? VISION_CAPABLE_PROVIDERS.has(provider) : false;
+        const providerHasViewImageTool = provider
+          ? PROVIDERS_WITH_VIEW_IMAGE_TOOL.has(provider)
+          : false;
+        const shouldInlineImageForAssistant =
+          isImage &&
+          !isUserInitiated &&
+          Boolean(provider) &&
+          !providerHasViewImageTool &&
+          PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES.has(provider as any);
+
+        let inlineImageContent: {
+          type: 'image';
+          data: string;
+          mimeType: string;
+          _meta?: Record<string, unknown>;
+        } | null = null;
+
+        if (shouldInlineImageForAssistant) {
+          try {
+            const prepared = await prepareImageAttachment(absolutePath);
+            inlineImageContent = {
+              type: 'image',
+              data: prepared.base64,
+              mimeType: prepared.mimeType,
+              _meta: {
+                audience: ['assistant'],
+                source: 'p1_file_view',
+                originalPath: absolutePath,
+              },
+            };
+          } catch (error) {
+            console.warn(
+              `⚠️ [ViewFileTool:${executionId}] Failed to inline image content for ${absolutePath}:`,
+              error
+            );
+          }
+        }
+
+        const imageGuidanceText = (() => {
+          if (!isImage) {
+            return `Binary file: ${absolutePath} (${fileSize}).${
+              sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+            }`;
+          }
+
+          // Vision-capable providers should not need the fallback vision sub-invocation tool.
+          if (providerSupportsVision) {
+            if (providerHasViewImageTool) {
+              return `Image file: ${absolutePath} (${fileSize}).${
+                sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+              } Use the built-in view_image tool to inspect this image${
+                sessionReadPath ? ` (use the session read path above)` : ''
+              }, then answer from what you see. Do not call p1_file action="image_analyze".`;
+            }
+            return `Image file: ${absolutePath} (${fileSize}).${
+              sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+            } If your provider supports a built-in view_image tool, use it${
+              sessionReadPath ? ` (use the session read path above)` : ''
+            }. Otherwise, use the attached image content in this tool result to answer directly. Do not call p1_file action="image_analyze".`;
+          }
+
+          // Text-only providers need the dedicated vision fallback.
+          return `Image file: ${absolutePath} (${fileSize}).${
+            sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+          } To inspect this image, prefer the built-in view_image tool if available${
+            sessionReadPath ? ` (use the session read path above)` : ''
+          }. Otherwise, use p1_file with action: "image_analyze" and a query describing what you want to know.`;
+        })();
+
         let assetEvent: ReturnType<typeof createTextAssetEventMetadata> =
           createTextAssetEventMetadata({
             filePath: absolutePath,
@@ -181,16 +261,9 @@ export class ViewFileTool {
           content: [
             {
               type: 'text',
-              text: isImage
-                ? `Image file: ${absolutePath} (${fileSize}).${
-                    sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-                  } To inspect this image, prefer the built-in view_image tool if available${
-                    sessionReadPath ? ` (use the session read path above)` : ''
-                  }. Otherwise, use p1_file with action: "image_analyze" and a query describing what you want to know.`
-                : `Binary file: ${absolutePath} (${fileSize}).${
-                    sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
-                  }`,
+              text: imageGuidanceText,
             },
+            ...(inlineImageContent ? [inlineImageContent] : []),
           ],
           isError: false,
           _meta: {

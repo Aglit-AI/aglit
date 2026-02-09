@@ -77,24 +77,64 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
     const tabId = this.getTabId(args);
     const agentId = this.resolveAgentId(args, context);
 
-    // Read and validate the file
-    let fileBuffer: Buffer;
+    // Validate the file exists (prefer path-based backends; avoid reading file bytes when possible).
     let fileStats: import('fs').Stats;
     try {
       fileStats = await fs.stat(filePath);
       if (!fileStats.isFile()) {
         return this.errorResult('The provided path exists but is not a file.');
       }
-      fileBuffer = await fs.readFile(filePath);
     } catch (error: any) {
       if (error?.code === 'ENOENT') {
         return this.errorResult(`File not found at ${filePath}`);
       }
-      return this.errorResult(`Failed to read file: ${error.message}`);
+      return this.errorResult(`Failed to stat file: ${error.message}`);
     }
 
     const fileName = path.basename(filePath);
     const mimeType = mime.getType(filePath) || 'application/octet-stream';
+
+    // Try CDP/Playwright path-based upload first (no base64 / huge JS payload).
+    const setResult = await this.browserService.setFileInputFiles(windowId, selector, [filePath], {
+      tabId,
+    });
+    if (setResult.success) {
+      const summaryLines = [
+        `📂 File set successfully: ${fileName}`,
+        `Size: ${this.formatFileSize(fileStats.size)}`,
+        `Type: ${mimeType}`,
+        `Selector: ${selector}`,
+        `Window: ${windowId}`,
+        `Backend: ${setResult.backend || 'unknown'}`,
+      ];
+
+      const result: CallToolResult = {
+        content: [{ type: 'text', text: summaryLines.join('\n') }],
+        isError: false,
+        _meta: {
+          action: 'set_file',
+          windowId,
+          tabId,
+          agentId,
+          filePath,
+          fileName,
+          fileSize: fileStats.size,
+          fileType: mimeType,
+          selector,
+          backend: setResult.backend,
+        },
+      };
+
+      return { result, skipAutomaticCapture: true };
+    }
+
+    // Fallback: read and inject bytes via JS (works in more places, but can hit size limits).
+    let fileBuffer: Buffer;
+    try {
+      fileBuffer = await fs.readFile(filePath);
+    } catch (error: any) {
+      return this.errorResult(`Failed to read file: ${error.message}`);
+    }
     const fileBase64 = fileBuffer.toString('base64');
 
     // Build JavaScript code to inject the file using DataTransfer API
@@ -150,6 +190,11 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
         fileStats.size
       )}) into ${selector}`
     );
+    if (setResult.error) {
+      console.warn(
+        `⚠️ [SelectFile] Path-based backend failed; using JS injection: ${setResult.error}`
+      );
+    }
 
     const jsResult = await this.browserService.executeJavaScript(windowId, jsCode, { tabId });
 

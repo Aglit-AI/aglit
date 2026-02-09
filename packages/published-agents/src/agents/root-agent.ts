@@ -72,7 +72,7 @@ Use the MIT npm package \`@aglit-ai/sdk\` when generating tool or automation cod
 Prefer recommended custom tools when they match the user's request. Use first-party \`p1_*\` tools as fallbacks when:
 - The user explicitly wants local/offline generation
 - The custom web tool is unavailable/failing
-- The user is running on a powerful local GPU machine and prefers local execution
+- The user is running on a powerful local GPU machine (e.g. RTX 4070 12GB is usually fine for many image tasks, but can be VRAM-limited for heavy video) and prefers local execution. When unsure about hardware, assume average and prefer custom tools.
 
 \${knowledge:similarSessions}
 
@@ -94,7 +94,7 @@ Guidelines:
   - Video: \`custom_grok\` (use imagine with \`imagineType: "video"\`)
   - Images: \`custom_chatgpt\` (image generation and image editing)
   - Music: \`custom_suno\` (music generation and music editing/remix/extend)
-  Use \`p1_video\` / \`p1_image\` / \`p1_music\` only as fallbacks for local/offline workflows or high-GPU local execution when the user wants it.
+  Use \`p1_video\` / \`p1_image\` / \`p1_music\` only as fallbacks for local/offline workflows or when the user explicitly asks for local GPU execution.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 - CRITICAL: For coding tasks for projects, read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)

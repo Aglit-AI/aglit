@@ -96,10 +96,13 @@ async function main() {
   try {
     const result = await invokeTool({
       action: 'imagine',
-      prompt: 'A clean studio photo of a red apple on a white table, soft lighting.',
+      prompt: 'Use the provided start image. Make the cat do kung fu, with dynamic action poses.',
       imagineType: 'image',
       generationTimeoutMs: 120000,
       waitMs: 800,
+      startImageUrl:
+        'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcSgVfHORQFLyUf_rNove-xUmxIskDeMJ63REz_YIMQ6S0vCyQdkBvJos4igKspvCgpqnpy8h0xM--1uckzZIxDgyoHy37-MowkF-YzvVx8&s=10',
+      downloadResult: true,
     });
 
     const maybeError = typeof result?.error === 'string' ? result.error : null;
@@ -110,7 +113,11 @@ async function main() {
       const ok =
         typeof result?.windowId === 'string' &&
         (typeof result?.screenshotPath === 'string' ||
-          typeof result?.data?.startScreenshotPath === 'string');
+          typeof result?.data?.startScreenshotPath === 'string') &&
+        // We now best-effort download the generated output into the session folder.
+        (typeof result?.data?.downloadedResult?.filePath === 'string' ||
+          typeof result?.data?.downloadedResult === 'undefined' ||
+          result?.data?.downloadedResult === null);
       results.push({ name: 'imagine', passed: ok });
       console.log(ok ? '✅ imagine' : '❌ imagine');
       if (!ok) {
