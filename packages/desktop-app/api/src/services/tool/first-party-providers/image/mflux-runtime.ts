@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 
 import { PathManager } from '../../../../utils/path-manager';
+import { getMfluxWorkerScriptContent } from './mflux-worker-template';
 
 export type MfluxInstallResult = {
   installed: boolean;
@@ -27,6 +28,7 @@ const RUNTIME_DIRNAME = 'image-runtime';
 const MFLUX_DIRNAME = 'mflux-runtime';
 const LOG_FILENAME = 'mflux-runtime.log';
 const OUTPUT_DIRNAME = 'mflux-output';
+const WORKER_FILENAME = 'mflux-worker.py';
 
 const runtimeDir = (): string => {
   const dir = path.join(PathManager.getUserDataPath(), RUNTIME_DIRNAME);
@@ -234,6 +236,260 @@ const baseEnv = (): NodeJS.ProcessEnv => {
   };
 };
 
+type WorkerRequest = { id: string; method: string; params?: any };
+type WorkerResponse = { id?: string; ok?: boolean; result?: any; error?: string };
+
+export type MfluxWorkerStatus = {
+  running: boolean;
+  pid?: number;
+  loaded?: {
+    flux2?: { quantize?: number | null } | null;
+    seedvr2?: { quantize?: number | null } | null;
+  };
+};
+
+const pidAlive = (pid?: number): boolean => {
+  if (!pid || !Number.isFinite(pid)) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const workerScriptPath = (): string => path.join(runtimeDir(), WORKER_FILENAME);
+
+const ensureWorkerScript = (): string => {
+  const scriptPath = workerScriptPath();
+  const content = getMfluxWorkerScriptContent();
+
+  try {
+    const existing = fs.existsSync(scriptPath) ? fs.readFileSync(scriptPath, 'utf8') : '';
+    if (existing !== content) fs.writeFileSync(scriptPath, content, 'utf8');
+  } catch {
+    fs.writeFileSync(scriptPath, content, 'utf8');
+  }
+  return scriptPath;
+};
+
+class MfluxWorkerClient {
+  private child: ReturnType<typeof spawn>;
+  private buffer = '';
+  private pending = new Map<
+    string,
+    { resolve: (value: any) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }
+  >();
+  private lastLoaded: MfluxWorkerStatus['loaded'] | undefined;
+
+  constructor(child: ReturnType<typeof spawn>) {
+    this.child = child;
+    child.stdout?.on('data', chunk => this.onStdout(String(chunk)));
+    child.stderr?.on('data', chunk => appendLog(`[mflux-worker][stderr] ${String(chunk)}`.trim()));
+    child.on('exit', code => {
+      appendLog(`[mflux-worker] exit code=${code ?? 'null'}`);
+      const err = new Error(`mflux worker exited (code ${code ?? 'null'})`);
+      for (const [, entry] of this.pending) {
+        clearTimeout(entry.timer);
+        entry.reject(err);
+      }
+      this.pending.clear();
+    });
+  }
+
+  get pid(): number | undefined {
+    return this.child.pid ?? undefined;
+  }
+
+  get loaded(): MfluxWorkerStatus['loaded'] | undefined {
+    return this.lastLoaded;
+  }
+
+  private onStdout(text: string): void {
+    this.buffer += text;
+    while (true) {
+      const idx = this.buffer.indexOf('\n');
+      if (idx < 0) break;
+      const line = this.buffer.slice(0, idx).trim();
+      this.buffer = this.buffer.slice(idx + 1);
+      if (!line) continue;
+      let msg: WorkerResponse | null = null;
+      try {
+        msg = JSON.parse(line) as WorkerResponse;
+      } catch {
+        appendLog(`[mflux-worker] non-json: ${line}`);
+        continue;
+      }
+      if (!msg?.id) continue;
+      const entry = this.pending.get(msg.id);
+      if (!entry) continue;
+      clearTimeout(entry.timer);
+      this.pending.delete(msg.id);
+      if (msg.ok) {
+        const loaded = msg.result?.loaded;
+        if (loaded && typeof loaded === 'object') this.lastLoaded = loaded;
+        entry.resolve(msg.result);
+      } else {
+        entry.reject(new Error(String(msg.error || 'mflux_worker_error')));
+      }
+    }
+  }
+
+  async request<T = any>(method: string, params: any, timeoutMs: number): Promise<T> {
+    const id = `${Date.now().toString(36)}_${Math.random().toString(16).slice(2)}`;
+    const payload: WorkerRequest = { id, method, params };
+    const line = JSON.stringify(payload) + os.EOL;
+    return await new Promise<T>((resolve, reject) => {
+      if (!this.child.pid || !pidAlive(this.child.pid)) {
+        reject(new Error('mflux worker is not running'));
+        return;
+      }
+      if (!this.child.stdin || this.child.stdin.destroyed) {
+        reject(new Error('mflux worker stdin is not available'));
+        return;
+      }
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`mflux worker timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        this.child.stdin.write(line);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error(`mflux worker write failed: ${String(error)}`));
+      }
+    });
+  }
+
+  kill(): void {
+    try {
+      this.child.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+  }
+}
+
+let workerClient: MfluxWorkerClient | null = null;
+let workerStartPromise: Promise<MfluxWorkerClient> | null = null;
+
+const ensureWorkerRunning = async (mfluxRoot: string): Promise<MfluxWorkerClient> => {
+  if (workerClient?.pid && pidAlive(workerClient.pid)) return workerClient;
+  if (workerStartPromise) return await workerStartPromise;
+  workerStartPromise = (async () => {
+    const scriptPath = ensureWorkerScript();
+    const pythonPath = mfluxVenvPythonPath(mfluxRoot);
+    if (!fs.existsSync(pythonPath)) {
+      throw new Error('MFLUX venv python not found. Run ensureMfluxInstalled first.');
+    }
+    appendLog(`[mflux-worker] start: ${pythonPath} -u ${scriptPath}`);
+    const child = spawn(pythonPath, ['-u', scriptPath], {
+      cwd: mfluxRoot,
+      env: baseEnv(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    workerClient = new MfluxWorkerClient(child);
+    return workerClient;
+  })();
+  try {
+    return await workerStartPromise;
+  } finally {
+    workerStartPromise = null;
+  }
+};
+
+export const getMfluxWorkerStatus = (): MfluxWorkerStatus => {
+  const running = Boolean(workerClient?.pid && pidAlive(workerClient.pid));
+  return {
+    running,
+    pid: running ? workerClient?.pid : undefined,
+    loaded: workerClient?.loaded,
+  };
+};
+
+// Keep the protocol single-flight. Even though we support request ids, the python
+// side executes sequentially and interleaving writes is not worth the complexity.
+let workerTail: Promise<void> = Promise.resolve();
+const withWorkerTail = async <T>(fn: () => Promise<T>): Promise<T> => {
+  const prev = workerTail.catch(() => {});
+  let release!: () => void;
+  const next = new Promise<void>(resolve => (release = resolve));
+  workerTail = prev.then(() => next);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+};
+
+export const loadMfluxWorkerModels = async (params: {
+  mfluxRoot: string;
+  quantize?: number;
+  loadSeedvr2?: boolean;
+  warmup?: boolean;
+  warmupWidth?: number;
+  warmupHeight?: number;
+  warmupSteps?: number;
+}): Promise<{ loaded: any; pid?: number }> => {
+  return await withWorkerTail(async () => {
+    const client = await ensureWorkerRunning(params.mfluxRoot);
+    const result = await client.request<any>(
+      'load',
+      {
+        quantize: typeof params.quantize === 'number' ? params.quantize : null,
+        flux2: true,
+        seedvr2: Boolean(params.loadSeedvr2),
+        warmup: Boolean(params.warmup),
+        warmupWidth: params.warmupWidth,
+        warmupHeight: params.warmupHeight,
+        warmupSteps: params.warmupSteps,
+      },
+      30 * 60 * 1000
+    );
+    return { loaded: result.loaded, pid: client.pid };
+  });
+};
+
+export const unloadMfluxWorker = async (params?: {
+  exit?: boolean;
+}): Promise<{ stopped: boolean }> => {
+  return await withWorkerTail(async () => {
+    const client = workerClient;
+    if (!client?.pid || !pidAlive(client.pid)) {
+      workerClient = null;
+      return { stopped: true };
+    }
+    try {
+      await client.request('unload', { exit: params?.exit !== false }, 60_000);
+    } catch {
+      // ignore and attempt to kill below
+    }
+    try {
+      client.kill();
+    } catch {
+      // ignore
+    }
+    const start = Date.now();
+    while (Date.now() - start < 2500) {
+      if (!pidAlive(client.pid)) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    if (pidAlive(client.pid)) {
+      try {
+        process.kill(client.pid, 'SIGKILL');
+      } catch {
+        // ignore
+      }
+    }
+    workerClient = null;
+    return { stopped: true };
+  });
+};
+
 export const runMfluxGenerateFlux2 = async (params: {
   mfluxRoot: string;
   prompt: string;
@@ -250,6 +506,39 @@ export const runMfluxGenerateFlux2 = async (params: {
     const out =
       params.outputPath?.trim() ||
       path.join(mfluxOutputDir(), `p1_image_mflux_generate_${Date.now()}_${model}.png`);
+
+    // If a persistent worker is loaded, prefer it to keep the model warm in memory.
+    try {
+      const status = getMfluxWorkerStatus();
+      if (status.running) {
+        const start = Date.now();
+        await withWorkerTail(async () => {
+          const client = await ensureWorkerRunning(params.mfluxRoot);
+          await client.request(
+            'generate_flux2',
+            {
+              seed: params.seed,
+              prompt: params.prompt,
+              steps: params.steps,
+              width: params.width,
+              height: params.height,
+              guidance: 1.0,
+              outputPath: out,
+            },
+            20 * 60 * 1000
+          );
+        });
+        return {
+          outputPath: out,
+          elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
+          stdout: '',
+          stderr: '',
+        };
+      }
+    } catch (error) {
+      appendLog(`[mflux-worker] generate fallback to CLI: ${String(error)}`);
+    }
+
     const bin = mfluxBinPath(params.mfluxRoot, 'mflux-generate-flux2');
     const args = [
       '--model',
@@ -304,6 +593,37 @@ export const runMfluxEditFlux2 = async (params: {
     const out =
       params.outputPath?.trim() ||
       path.join(mfluxOutputDir(), `p1_image_mflux_edit_${Date.now()}_${model}.png`);
+
+    try {
+      const status = getMfluxWorkerStatus();
+      if (status.running) {
+        const start = Date.now();
+        await withWorkerTail(async () => {
+          const client = await ensureWorkerRunning(params.mfluxRoot);
+          await client.request(
+            'edit_flux2',
+            {
+              seed: params.seed,
+              prompt: params.prompt,
+              steps: params.steps,
+              guidance: 1.0,
+              imagePaths: params.imagePaths,
+              outputPath: out,
+            },
+            20 * 60 * 1000
+          );
+        });
+        return {
+          outputPath: out,
+          elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
+          stdout: '',
+          stderr: '',
+        };
+      }
+    } catch (error) {
+      appendLog(`[mflux-worker] edit fallback to CLI: ${String(error)}`);
+    }
+
     const bin = mfluxBinPath(params.mfluxRoot, 'mflux-generate-flux2-edit');
     const args = [
       '--model',
@@ -352,6 +672,36 @@ export const runMfluxUpscaleSeedvr2 = async (params: {
     const out =
       params.outputPath?.trim() ||
       path.join(mfluxOutputDir(), `p1_image_mflux_upscale_seedvr2_${Date.now()}.png`);
+
+    try {
+      const status = getMfluxWorkerStatus();
+      if (status.running) {
+        const start = Date.now();
+        await withWorkerTail(async () => {
+          const client = await ensureWorkerRunning(params.mfluxRoot);
+          await client.request(
+            'upscale_seedvr2',
+            {
+              seed: params.seed ?? 0,
+              imagePath: path.resolve(params.imagePath),
+              resolution: params.resolution,
+              softness: params.softness ?? 0,
+              outputPath: out,
+            },
+            20 * 60 * 1000
+          );
+        });
+        return {
+          outputPath: out,
+          elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
+          stdout: '',
+          stderr: '',
+        };
+      }
+    } catch (error) {
+      appendLog(`[mflux-worker] upscale fallback to CLI: ${String(error)}`);
+    }
+
     const bin = mfluxBinPath(params.mfluxRoot, 'mflux-upscale-seedvr2');
     const args = [
       '--image-path',

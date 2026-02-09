@@ -27,6 +27,7 @@ const TEST_AGENT_ID = 'test-p1-image-mflux-e2e';
 const RUN_MFLUX = process.env.P1_IMAGE_MFLUX_E2E_RUN === '1';
 const OPEN_IMAGES = process.env.P1_IMAGE_MFLUX_E2E_OPEN_IMAGES === '1';
 const RUN_UPSCALE = process.env.P1_IMAGE_MFLUX_E2E_RUN_UPSCALE === '1';
+const RUN_WARM_BENCH = process.env.P1_IMAGE_MFLUX_E2E_RUN_WARM_BENCH === '1';
 
 const ENV_WIDTH = Number(process.env.P1_IMAGE_MFLUX_E2E_WIDTH);
 const ENV_HEIGHT = Number(process.env.P1_IMAGE_MFLUX_E2E_HEIGHT);
@@ -104,6 +105,7 @@ describe('p1_image MFLUX E2E', () => {
 
       const stamp = Date.now();
       const orangePath = path.join(outDir, `orange_cat_${stamp}.png`);
+      const orangeWarmPath = path.join(outDir, `orange_cat_warm_${stamp}.png`);
       const maskPath = path.join(outDir, `mask_full_${stamp}.png`);
       const blackPath = path.join(outDir, `black_cat_${stamp}.png`);
       const upscaledPath = path.join(outDir, `black_cat_${stamp}_upscaled.png`);
@@ -117,6 +119,24 @@ describe('p1_image MFLUX E2E', () => {
       const height = Number.isFinite(ENV_HEIGHT) && ENV_HEIGHT > 0 ? ENV_HEIGHT : 320;
       const steps = Number.isFinite(ENV_STEPS) && ENV_STEPS > 0 ? ENV_STEPS : 4;
       const quantize = Number.isFinite(ENV_QUANTIZE) && ENV_QUANTIZE > 0 ? ENV_QUANTIZE : 8;
+
+      // Keep FLUX2 warm in a persistent worker process to reduce subsequent-call latency.
+      const loadResult = await harness.executeCustomTool(
+        'p1_image',
+        {
+          action: 'load',
+          backend: 'mflux',
+          quantize,
+          loadSeedvr2: RUN_UPSCALE,
+          warmup: true,
+          warmupWidth: 256,
+          warmupHeight: 256,
+          warmupSteps: 1,
+        },
+        agentId,
+        { sessionId: `p1-image-mflux-load-${stamp.toString(36)}`, timeout: TEST_TIMEOUT_MS }
+      );
+      expect(loadResult.success).toBe(true);
 
       const genResult = await harness.executeCustomTool(
         'p1_image',
@@ -142,6 +162,33 @@ describe('p1_image MFLUX E2E', () => {
       expect(typeof gen?.elapsedSec).toBe('number');
       expect(gen?.outputPath).toBe(orangePath);
       expect(fs.existsSync(orangePath)).toBe(true);
+
+      let warmGenSec: number | null = null;
+      if (RUN_WARM_BENCH) {
+        const warmResult = await harness.executeCustomTool(
+          'p1_image',
+          {
+            action: 'generate',
+            backend: 'mflux',
+            prompt: orangePrompt,
+            width,
+            height,
+            steps,
+            quantize,
+            seed: 1337,
+            outputPath: orangeWarmPath,
+          },
+          agentId,
+          {
+            sessionId: `p1-image-mflux-generate-warm-${stamp.toString(36)}`,
+            timeout: TEST_TIMEOUT_MS,
+          }
+        );
+        expect(warmResult.success).toBe(true);
+        const warmGen = extractToolData(harness, warmResult);
+        warmGenSec = typeof warmGen?.elapsedSec === 'number' ? warmGen.elapsedSec : null;
+        expect(fs.existsSync(orangeWarmPath)).toBe(true);
+      }
 
       const sharp = require('sharp');
       const meta = await sharp(orangePath).metadata();
@@ -177,11 +224,12 @@ describe('p1_image MFLUX E2E', () => {
       expect(fs.statSync(blackPath).size).toBeGreaterThan(10_000);
 
       console.log(
-        `[mflux-e2e] generate=${gen.elapsedSec?.toFixed?.(2)}s edit=${edit.elapsedSec?.toFixed?.(
-          2
-        )}s`
+        `[mflux-e2e] generate=${gen.elapsedSec?.toFixed?.(2)}s` +
+          (typeof warmGenSec === 'number' ? ` generate_warm=${warmGenSec.toFixed(2)}s` : '') +
+          ` edit=${edit.elapsedSec?.toFixed?.(2)}s`
       );
       console.log(`[mflux-e2e] orange=${orangePath}`);
+      if (RUN_WARM_BENCH) console.log(`[mflux-e2e] orange_warm=${orangeWarmPath}`);
       console.log(`[mflux-e2e] black=${blackPath}`);
 
       if (RUN_UPSCALE) {
@@ -213,6 +261,14 @@ describe('p1_image MFLUX E2E', () => {
       } else {
         maybeOpenFiles([orangePath, blackPath]);
       }
+
+      const unloadResult = await harness.executeCustomTool(
+        'p1_image',
+        { action: 'unload', backend: 'mflux', exit: true },
+        agentId,
+        { sessionId: `p1-image-mflux-unload-${stamp.toString(36)}`, timeout: TEST_TIMEOUT_MS }
+      );
+      expect(unloadResult.success).toBe(true);
     },
     TEST_TIMEOUT_MS
   );

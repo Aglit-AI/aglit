@@ -47,6 +47,8 @@ type NormalizedInput = GrokToolInput & {
   browserProfileId?: string;
   imagineType?: 'image' | 'video';
   generationTimeoutMs: number;
+  startImageUrl?: string;
+  startImageFilePath?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -78,6 +80,8 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     prompt: parseString(raw.prompt),
     imagineType,
     generationTimeoutMs,
+    startImageUrl: parseString((raw as any).startImageUrl),
+    startImageFilePath: parseString((raw as any).startImageFilePath),
     query: parseString(raw.query),
     windowId: parseString(raw.windowId),
     browserProfileId: parseString(raw.browserProfileId),
@@ -619,23 +623,53 @@ const waitForImagineResult = async (params: {
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
 
   let lastUrl: string | null = null;
+  let lastFound: any = null;
+
+  const isDesiredMedia = (result: any): boolean => {
+    const url = typeof result?.url === 'string' ? result.url : null;
+    const tag = typeof result?.tag === 'string' ? result.tag : null;
+    if (!url) return false;
+    const lower = url.toLowerCase();
+
+    if (params.imagineType === 'video') {
+      // Don't treat thumbnails as a completed "video" result.
+      if (lower.includes('_thumbnail')) return false;
+      if (tag === 'video') return true;
+      return lower.includes('.mp4') || lower.includes('.mov') || lower.includes('.webm');
+    }
+
+    // image
+    if (tag === 'img') return true;
+    // Some UIs provide downloadable links instead of <img>.
+    return (
+      lower.includes('.png') ||
+      lower.includes('.jpg') ||
+      lower.includes('.jpeg') ||
+      lower.includes('.webp')
+    );
+  };
+
   while (Date.now() < deadline) {
     const result = await findImagineResult(params.windowId, params.imagineType);
     if (result && typeof result === 'object' && (result as any).found) {
       const url = (result as any).url as string | null;
+      if (url) {
+        lastFound = result;
+      }
       if (url && url !== lastUrl) {
         lastUrl = url;
-        // Return immediately on first non-null candidate.
-        return result;
+        if (isDesiredMedia(result)) {
+          return result;
+        }
       }
-      if (url) {
+      if (url && isDesiredMedia(result)) {
         return result;
       }
     }
     await sleep(pollMs);
   }
 
-  return { found: false, url: null, timeoutMs: params.timeoutMs };
+  return lastFound ?? { found: false, url: null, timeoutMs: params.timeoutMs };
 };
 
 const run = async () => {

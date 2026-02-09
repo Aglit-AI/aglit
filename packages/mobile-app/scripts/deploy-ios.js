@@ -353,9 +353,13 @@ function updateXcodeMarketingVersion(version) {
 
 function cleanBuild() {
   log('Cleaning previous builds...');
-  run(`xcodebuild clean -workspace ${WORKSPACE} -scheme ${SCHEME}`, {
-    cwd: IOS_PROJECT_PATH,
-  });
+  // Force a generic destination to avoid requiring an unlocked physical device during clean.
+  run(
+    `xcodebuild clean -workspace ${WORKSPACE} -scheme ${SCHEME} -configuration Release -destination "generic/platform=iOS"`,
+    {
+      cwd: IOS_PROJECT_PATH,
+    }
+  );
 }
 
 function buildArchive(exportPath, signingConfig) {

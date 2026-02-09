@@ -1171,7 +1171,39 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         executionMode: 'unrestricted' as const,
         enableNetworking: options.enableNetworking ?? true,
         environmentVariables: sanitizedEnv,
-        timeoutMs: 15000,
+        // Custom tools can legitimately take minutes (web automation, image/video generation).
+        // Keep this reasonably bounded so a stuck script doesn't hang forever.
+        timeoutMs: (() => {
+          const DEFAULT_CUSTOM_TOOL_TIMEOUT_MS = 300000; // 5 minutes
+          const MIN_CUSTOM_TOOL_TIMEOUT_MS = 60000; // 1 minute (align with TerminalService default)
+          const MAX_CUSTOM_TOOL_TIMEOUT_MS = 600000; // 10 minutes
+
+          const parseTimeout = (value: unknown): number | null => {
+            if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
+            return Math.floor(value);
+          };
+
+          const args = execution.arguments as Record<string, unknown> | undefined;
+          const payload =
+            args && typeof args.payload === 'object' && args.payload !== null
+              ? (args.payload as Record<string, unknown>)
+              : undefined;
+
+          // Prefer explicit payload timeout if a tool exposes it.
+          const explicit =
+            parseTimeout(payload?.timeoutMs) ??
+            parseTimeout(args?.timeoutMs) ??
+            // Special-case web media generation tools which already have a generation timeout.
+            (parseTimeout(payload?.generationTimeoutMs) !== null
+              ? (parseTimeout(payload?.generationTimeoutMs) as number) + 60000
+              : null);
+
+          const resolved = explicit ?? DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
+          return Math.max(
+            MIN_CUSTOM_TOOL_TIMEOUT_MS,
+            Math.min(resolved, MAX_CUSTOM_TOOL_TIMEOUT_MS)
+          );
+        })(),
       };
 
       const result = await TerminalService.executeCommand(command, executionOptions);

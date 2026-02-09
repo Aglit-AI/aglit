@@ -1,8 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-
 import type { CallToolResult } from '@aglit-ai/types';
-
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import { compositeEditedWithMask } from './mask-composite';
@@ -30,10 +28,14 @@ import {
 } from '../comfy-runtime';
 import {
   ensureMfluxInstalled,
+  getMfluxWorkerStatus,
+  loadMfluxWorkerModels,
   runMfluxEditFlux2,
   runMfluxGenerateFlux2,
   runMfluxUpscaleSeedvr2,
+  unloadMfluxWorker,
 } from '../mflux-runtime';
+import { buildMfluxLoadResponse, buildMfluxUnloadResponse } from './image-tool-mflux-control';
 import {
   buildFlux2GenerateWorkflow,
   buildFlux2InpaintWorkflow,
@@ -47,6 +49,8 @@ type ImageAction =
   | 'start'
   | 'open_ui'
   | 'stop'
+  | 'load'
+  | 'unload'
   | 'generate'
   | 'inpaint'
   | 'upscale';
@@ -72,6 +76,8 @@ const normalizeAction = (value: unknown): ImageAction => {
     'start',
     'open_ui',
     'stop',
+    'load',
+    'unload',
     'generate',
     'inpaint',
     'upscale',
@@ -117,6 +123,10 @@ export class ImageTool extends BaseTool {
           return await this.handleStart(args, true);
         case 'stop':
           return await this.handleStop(args);
+        case 'load':
+          return await this.handleLoad(args);
+        case 'unload':
+          return await this.handleUnload(args);
         case 'generate':
           return await this.handleGenerate(args);
         case 'inpaint':
@@ -221,6 +231,7 @@ export class ImageTool extends BaseTool {
         success: true,
         action: 'status',
         ...status,
+        mfluxWorker: getMfluxWorkerStatus(),
         ...(missingHint ? { message: missingHint } : {}),
       },
       'system',
@@ -288,6 +299,19 @@ export class ImageTool extends BaseTool {
         ? `Stopped ComfyUI on port ${port}.`
         : `No running ComfyUI instance found on port ${port}.`
     );
+  }
+
+  private async handleLoad(args: Record<string, any>): Promise<CallToolResult> {
+    const response = await buildMfluxLoadResponse({
+      args,
+      defaultQuantize: DEFAULT_MFLUX_QUANTIZE,
+    });
+    return this.createSuccessResult(response.data, 'system', response.message);
+  }
+
+  private async handleUnload(args: Record<string, any>): Promise<CallToolResult> {
+    const response = await buildMfluxUnloadResponse({ args });
+    return this.createSuccessResult(response.data, 'system', response.message);
   }
 
   private async handleGenerate(args: Record<string, any>): Promise<CallToolResult> {
