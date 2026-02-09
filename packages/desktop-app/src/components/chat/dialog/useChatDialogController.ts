@@ -121,6 +121,33 @@ const AUTH_ERROR_TOKENS = [
 ];
 const TERMINAL_CAPACITY_TOKENS = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
 const QUOTA_ERROR_PHRASE = "you've used up your limits";
+const HARD_QUOTA_TOKENS = [
+  // "Hard" quota: user action required (upgrade / swap account / wait for reset).
+  "you've used up your limits",
+  'used up your limits',
+  'usage limit reached',
+  'usage limit',
+  'purchase more credits',
+  'buy more credits',
+  'credits remaining',
+  'your limit resets',
+  'limit resets',
+  'limit will reset',
+  'upgrade your plan',
+  'upgrade to',
+  'billing required',
+  'payment required',
+  'plan required',
+  'subscription required',
+];
+
+const isHardQuotaMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return HARD_QUOTA_TOKENS.some(token => normalized.includes(token));
+};
 
 const isQuotaErrorMessage = (value: string): boolean => {
   const normalized = value.trim().toLowerCase();
@@ -5061,7 +5088,20 @@ export function useChatDialogController({
           return;
         }
         lastProviderErrorSignatureRef.current[trackedSessionId] = errorSignature;
-        if (isQuotaExceeded && !isTerminalCapacity) {
+        // Distinguish "hard quota" (upgrade/swap) from transient capacity/rate-limit issues.
+        // Some providers send provider_quota_exceeded for both, so we key off message content.
+        const quotaTextForHeuristics = `${rawMessage ?? ''}\n${detailText ?? ''}`.trim();
+        const shouldTreatQuotaAsCapacity =
+          isTerminalCapacity ||
+          (!isHardQuotaMessage(quotaTextForHeuristics) &&
+            (quotaTextForHeuristics.toLowerCase().includes('rate limit') ||
+              quotaTextForHeuristics.toLowerCase().includes('too many requests') ||
+              quotaTextForHeuristics.toLowerCase().includes('http 429') ||
+              quotaTextForHeuristics.toLowerCase().includes('status 429') ||
+              quotaTextForHeuristics.toLowerCase().includes(' 429') ||
+              quotaTextForHeuristics.toLowerCase().includes('resource exhausted')));
+
+        if (isQuotaExceeded && shouldTreatQuotaAsCapacity) {
           info(
             `${providerLabel} is running into capacity issues right now. ` +
               'Please try again in a bit or switch providers.'

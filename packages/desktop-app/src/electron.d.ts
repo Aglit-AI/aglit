@@ -161,6 +161,11 @@ interface ElectronAPI {
   // Agent import deep link callback (aglit-ai://users/{userId}/agents/{agentId})
   onAgentImport?: (callback: (data: { userId: string; agentId: string }) => void) => () => void;
 
+  // Chat open deep link callback (aglit-ai://chats/{sessionId})
+  onOpenChat?: (
+    callback: (data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }) => void
+  ) => () => void;
+
   // Generic event listener
   on?: (channel: string, callback: (...args: any[]) => void) => void;
   removeListener?: (channel: string, callback: (...args: any[]) => void) => void;

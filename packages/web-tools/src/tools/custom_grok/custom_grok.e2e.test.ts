@@ -6,7 +6,6 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
-
 const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 180_000;
 

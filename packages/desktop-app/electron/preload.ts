@@ -484,6 +484,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('deep-link-agent-import', listener);
     return () => ipcRenderer.removeListener('deep-link-agent-import', listener);
   },
+
+  // Chat open deep link callback (aglit-ai://chats/{sessionId})
+  onOpenChat: (
+    callback: (data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }) => void
+  ): (() => void) => {
+    const listener = (
+      _event: any,
+      data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }
+    ) => callback(data);
+    ipcRenderer.on('deep-link-open-chat', listener);
+    return () => ipcRenderer.removeListener('deep-link-open-chat', listener);
+  },
 });
 
 // Also expose as api for backward compatibility

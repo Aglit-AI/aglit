@@ -67,11 +67,69 @@ const logFile = path.join(logDir, 'chrome-native-host.log');
 const sharedScriptsPath = path.join(resolveUserDataPath(), 'tools', 'user-scripts.json');
 let portFilePath = null;
 
+const MAX_LOG_FILE_BYTES = 50 * 1024 * 1024; // 50MB
+const MAX_LOG_ENTRY_CHARS = 4096;
+
+function truncateForLog(text, maxChars = MAX_LOG_ENTRY_CHARS) {
+  if (typeof text !== 'string') {
+    text = String(text);
+  }
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return `${text.slice(0, maxChars)}...[truncated ${text.length - maxChars} chars]`;
+}
+
+function sanitizeLogValue(value) {
+  if (typeof value === 'string') {
+    // Never log full data URLs (these can be multi-MB and cause OOM when viewing logs).
+    if (value.startsWith('data:image/') || value.startsWith('data:audio/')) {
+      return `[data_url len=${value.length}]`;
+    }
+    return truncateForLog(value);
+  }
+  if (Array.isArray(value)) {
+    const head = value.slice(0, 50).map(sanitizeLogValue);
+    return value.length > 50 ? [...head, `[...${value.length - 50} more]`] : head;
+  }
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = sanitizeLogValue(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function safeJsonForLog(value) {
+  try {
+    return truncateForLog(JSON.stringify(sanitizeLogValue(value)));
+  } catch (err) {
+    return truncateForLog(`[unstringifiable: ${err?.message || String(err)}]`);
+  }
+}
+
 function log(message) {
   try {
     fs.mkdirSync(logDir, { recursive: true });
+    // Best-effort log rotation to avoid multi-GB files.
+    try {
+      if (fs.existsSync(logFile)) {
+        const stat = fs.statSync(logFile);
+        if (stat.size > MAX_LOG_FILE_BYTES) {
+          const rotated = `${logFile}.1`;
+          try {
+            fs.rmSync(rotated, { force: true });
+          } catch {}
+          fs.renameSync(logFile, rotated);
+        }
+      }
+    } catch {
+      // ignore
+    }
     const timestamp = new Date().toISOString();
-    fs.appendFileSync(logFile, `[${timestamp}] ${message}\n`);
+    fs.appendFileSync(logFile, `[${timestamp}] ${truncateForLog(message)}\n`);
   } catch (error) {
     // Ignore logging errors
   }
@@ -137,7 +195,7 @@ function sendMessage(message) {
   process.stdout.write(header);
   process.stdout.write(buffer);
 
-  log(`Sent message: ${JSON.stringify(message)}`);
+  log(`Sent message: ${safeJsonForLog(message)}`);
 }
 
 /**
@@ -183,7 +241,7 @@ function readMessage(callback) {
           process.stdin.removeListener('readable', onReadableBody);
           try {
             const message = JSON.parse(messageBuffer.toString('utf8'));
-            log(`Received message: ${JSON.stringify(message)}`);
+            log(`Received message: ${safeJsonForLog(message)}`);
             callback(message);
           } catch (error) {
             log(`Error parsing message: ${error.message}`);
@@ -199,7 +257,7 @@ function readMessage(callback) {
       } else {
         try {
           const message = JSON.parse(messageBuffer.toString('utf8'));
-          log(`Received message: ${JSON.stringify(message)}`);
+          log(`Received message: ${safeJsonForLog(message)}`);
           callback(message);
         } catch (error) {
           log(`Error parsing message: ${error.message}`);
@@ -470,7 +528,7 @@ function handleExtensionMessage(message) {
   }
 
   // Otherwise, handle as a normal message
-  log(`Received message from extension: ${JSON.stringify(message)}`);
+  log(`Received message from extension: ${safeJsonForLog(message)}`);
 }
 
 /**
@@ -510,6 +568,18 @@ function handleMessage(message) {
         tabId: message.tabId,
         requestId: message.requestId,
         auth: createMessageAuth('executeScript'),
+      });
+      break;
+
+    case 'setFileInputFiles':
+      // Prefer CDP-native file input population (no base64 / JS blob injection).
+      sendMessage({
+        type: 'setFileInputFiles',
+        selector: message.selector,
+        files: message.filePaths || message.files,
+        tabId: message.tabId,
+        requestId: message.requestId,
+        auth: createMessageAuth('setFileInputFiles'),
       });
       break;
 

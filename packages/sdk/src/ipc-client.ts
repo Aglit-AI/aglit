@@ -99,6 +99,7 @@ type IpcClientOptions = {
 // Default timeout ~24 days (max safe 32-bit signed int) to allow tools requiring user approval
 const DEFAULT_TIMEOUT_MS = 2147483647;
 const HANDSHAKE_TYPE = 'handshake';
+const HANDSHAKE_TIMEOUT_MS = 8_000;
 
 const resolveUserDataPath = (): string => {
   // AGLIT_USER_DATA_PATH is set by Electron main process or dev scripts
@@ -204,6 +205,11 @@ const isMacOs = process.platform === 'darwin';
 
 const shouldBypassHelper = (): boolean => {
   const raw = `${process.env.AGLIT_SDK_BYPASS_XPC ?? ''}`.trim().toLowerCase();
+  return raw === '1' || raw === 'true' || raw === 'yes';
+};
+
+const shouldForceHelper = (): boolean => {
+  const raw = `${process.env.AGLIT_SDK_FORCE_HELPER ?? ''}`.trim().toLowerCase();
   return raw === '1' || raw === 'true' || raw === 'yes';
 };
 
@@ -607,6 +613,23 @@ const SOCKET_RETRYABLE_PATTERNS = [/Local SDK IPC connection closed/i, /Local SD
 const shouldRetrySocket = (message: string): boolean =>
   SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
 
+const isSocketPermissionError = (error: unknown): boolean => {
+  const message =
+    error instanceof Error
+      ? error.message
+      : error && typeof error === 'object' && 'message' in error
+        ? String((error as any).message)
+        : String(error ?? '');
+  const code =
+    error && typeof error === 'object' && 'code' in error ? String((error as any).code || '') : '';
+  return (
+    code === 'EPERM' ||
+    code === 'EACCES' ||
+    /operation not permitted/i.test(message) ||
+    /permission denied/i.test(message)
+  );
+};
+
 const isHelperMissingError = (error: unknown): boolean => {
   if (!error || typeof error !== 'object') {
     return false;
@@ -649,6 +672,7 @@ class PersistentIpcConnection {
   private readyPromise: Promise<void> | null = null;
   private readyResolve?: () => void;
   private readyReject?: (error: Error) => void;
+  private handshakeTimer: NodeJS.Timeout | null = null;
   private config: LocalSdkIpcConfig;
 
   constructor(private configPath: string) {
@@ -675,6 +699,10 @@ class PersistentIpcConnection {
     if (this.readyReject) {
       this.readyReject(new Error('Local SDK IPC connection reset'));
     }
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
+    }
     this.readyPromise = null;
     this.readyResolve = undefined;
     this.readyReject = undefined;
@@ -700,6 +728,15 @@ class PersistentIpcConnection {
       this.readyResolve = resolve;
       this.readyReject = reject;
     });
+
+    // If the server never responds to the handshake (e.g., socket accepted but handshake lost),
+    // callers can hang indefinitely. Bound it and force a reconnect.
+    this.handshakeTimer = setTimeout(() => {
+      const err = new Error(`Local SDK IPC handshake timeout after ${HANDSHAKE_TIMEOUT_MS}ms`);
+      // cleanup() will reject pending and reset connection state.
+      this.cleanup(err);
+      this.readyReject?.(err);
+    }, HANDSHAKE_TIMEOUT_MS);
     return this.readyPromise;
   }
 
@@ -728,8 +765,16 @@ class PersistentIpcConnection {
       }
       if (parsed.type === HANDSHAKE_TYPE) {
         if (parsed.ok === true) {
+          if (this.handshakeTimer) {
+            clearTimeout(this.handshakeTimer);
+            this.handshakeTimer = null;
+          }
           this.readyResolve?.();
         } else {
+          if (this.handshakeTimer) {
+            clearTimeout(this.handshakeTimer);
+            this.handshakeTimer = null;
+          }
           this.readyReject?.(new Error(parsed.error || 'Local SDK IPC handshake rejected'));
           this.restart();
         }
@@ -770,6 +815,10 @@ class PersistentIpcConnection {
     if (this.socket) {
       this.socket.destroy();
       this.socket = null;
+    }
+    if (this.handshakeTimer) {
+      clearTimeout(this.handshakeTimer);
+      this.handshakeTimer = null;
     }
     this.readyPromise = null;
     this.readyResolve = undefined;
@@ -835,7 +884,12 @@ export async function callLocalSdkIpc(
   const configPath = resolveConfigPath(options?.configPath);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const config = loadConfig(configPath);
-  const shouldUseHelper = isMacOs && config.transport === 'xpc' && !shouldBypassHelper();
+  const helperPath = resolveHelperPath(config);
+  const helperAvailable = Boolean(helperPath && fs.existsSync(helperPath));
+  const shouldUseHelper =
+    isMacOs &&
+    !shouldBypassHelper() &&
+    (config.transport === 'xpc' || (shouldForceHelper() && helperAvailable));
   if (shouldUseHelper) {
     try {
       return await callViaHelper(request, configPath, timeoutMs);
@@ -858,6 +912,11 @@ export async function callLocalSdkIpc(
     if (shouldRetrySocket(message)) {
       await delay(300);
       return await connection.send(payload, timeoutMs);
+    }
+    // Some sandboxed environments (including automated test runners) cannot connect to the unix socket
+    // directly (EPERM). If an XPC helper is available, fall back to it on macOS.
+    if (isMacOs && helperAvailable && isSocketPermissionError(error) && !shouldBypassHelper()) {
+      return await callViaHelper(request, configPath, timeoutMs);
     }
     throw error;
   }

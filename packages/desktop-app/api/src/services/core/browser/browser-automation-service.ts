@@ -345,7 +345,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const normalized = ensureFinalExpressionReturns(code);
-    const executableCode = `(() => {\n${normalized.code}\n})()`;
+    // Run inside an async IIFE so callers can safely use `await` inside injected scripts.
+    // (The extension side awaits returned Promises.)
+    const executableCode = `(async () => {\n${normalized.code}\n})()`;
     if (normalized.addedImplicitReturn) {
       console.log(
         '[BrowserAutomationService] Auto-added return statement to capture script result.'
@@ -671,14 +673,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
     }
     if (await this.shouldUseExtensionAutomation(options)) {
-      const extensionResult = await this.navigateWithChromeExtension(
-        sessionId,
-        url,
-        options,
-        agentId
-      );
-      if (extensionResult.success) {
-        return extensionResult;
+      try {
+        const extensionResult = await this.navigateWithChromeExtension(
+          sessionId,
+          url,
+          options,
+          agentId
+        );
+        if (extensionResult.success) {
+          return extensionResult;
+        }
+      } catch (error) {
+        // The native host can be down (Chrome not running, dev extension not loaded, etc.).
+        // Treat this as a soft failure and fall back to desktop automation or Playwright.
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(
+          '⚠️ [BrowserAutomationService] Extension navigation threw; falling back:',
+          message
+        );
       }
     }
 

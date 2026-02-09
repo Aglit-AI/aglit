@@ -6,11 +6,14 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawn, spawnSync } from 'child_process';
 
-import type { CallToolResult } from '@aglit-ai/types';
+import type { CallToolResult, LiveStream, VisualFrame } from '@aglit-ai/types';
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
+import { buildSessionAssetUri, isAnySessionAssetUri } from '../../../../../config/app-scheme';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+import type { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 
 type AudioAction =
   | 'list_models'
@@ -19,7 +22,9 @@ type AudioAction =
   | 'create'
   | 'edit'
   | 'mlx_benchmark'
-  | 'benchmark_backends';
+  | 'benchmark_backends'
+  | 'transcribe'
+  | 'publish_preview';
 type JobStatus = 'queued' | 'running' | 'completed' | 'failed';
 type AudioJobAction = 'create' | 'edit';
 type AudioInstallStatus = 'queued' | 'running' | 'completed' | 'failed';
@@ -281,6 +286,10 @@ async function acquireFileLock(
 }
 
 export class MusicTool extends BaseTool {
+  constructor(private readonly liveStreamControllerService: LiveStreamControllerService) {
+    super();
+  }
+
   get id(): string {
     return 'p1_music';
   }
@@ -299,7 +308,7 @@ export class MusicTool extends BaseTool {
 
   async execute(
     args: Record<string, any>,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const action = String(args.action || '').trim() as AudioAction;
     if (!action) {
@@ -322,14 +331,544 @@ export class MusicTool extends BaseTool {
           return await this.mlxBenchmark(args);
         case 'benchmark_backends':
           return await this.benchmarkBackends(args);
+        case 'transcribe':
+          return await this.transcribe(args);
+        case 'publish_preview':
+          return await this.publishPreview(args, context);
         default:
           return this.createErrorResult(
-            `Unsupported action: ${action}. Valid actions: list_models, uninstall_model, check_status, create, edit, mlx_benchmark, benchmark_backends`
+            `Unsupported action: ${action}. Valid actions: list_models, uninstall_model, check_status, create, edit, mlx_benchmark, benchmark_backends, transcribe, publish_preview`
           );
       }
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private getBasicPitchRuntimeRoot(): string {
+    return path.join(this.getAudioModelsRoot(), '__basic_pitch_ts');
+  }
+
+  private getBasicPitchOutputsRoot(): string {
+    return path.join(this.getAudioOutputsRoot(), 'basic-pitch');
+  }
+
+  private async ensureBasicPitchRuntime(): Promise<{ runtimeRoot: string; nodePath: string }> {
+    const runtimeRoot = this.getBasicPitchRuntimeRoot();
+    fs.mkdirSync(runtimeRoot, { recursive: true });
+
+    const pkgJsonPath = path.join(runtimeRoot, 'package.json');
+    const desiredPkg = {
+      name: 'aglit-basic-pitch-runtime',
+      private: true,
+      type: 'module',
+      dependencies: {
+        '@spotify/basic-pitch': '^1.0.0',
+        '@tonejs/midi': '^2.0.28',
+        '@tensorflow/tfjs': '^3.2.0',
+        'ffmpeg-static': '^5.2.0',
+      },
+    };
+    const desiredText = JSON.stringify(desiredPkg, null, 2) + '\n';
+    if (!fs.existsSync(pkgJsonPath) || fs.readFileSync(pkgJsonPath, 'utf8') !== desiredText) {
+      fs.writeFileSync(pkgJsonPath, desiredText, 'utf8');
+    }
+
+    // When this tool runs inside Electron, process.execPath is the Electron binary, not Node.
+    // Running our `.mjs` transcribe script via Electron is extremely slow and can hang.
+    // Prefer a real Node executable.
+    const nodePath = (() => {
+      const execPath = process.execPath || '';
+      const base = path.basename(execPath).toLowerCase();
+      if (base === 'electron' || base === 'electron.exe') {
+        // Fall back to Node in PATH.
+        return process.platform === 'win32' ? 'node.exe' : 'node';
+      }
+      return execPath;
+    })();
+
+    const hasDep = (dep: string): boolean => {
+      try {
+        return fs.existsSync(path.join(runtimeRoot, 'node_modules', dep));
+      } catch {
+        return false;
+      }
+    };
+
+    if (
+      !hasDep('@spotify/basic-pitch') ||
+      !hasDep('@tonejs/midi') ||
+      !hasDep('@tensorflow/tfjs') ||
+      !hasDep('ffmpeg-static')
+    ) {
+      const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(npm, ['install', '--silent', '--no-fund', '--no-audit'], {
+          cwd: runtimeRoot,
+          env: {
+            ...process.env,
+          },
+        });
+        child.stdout?.on('data', chunk => stdout.push(chunk.toString()));
+        child.stderr?.on('data', chunk => stderr.push(chunk.toString()));
+        child.on('error', err => reject(err));
+        child.on('close', code => {
+          if (code === 0) {
+            resolve();
+            return;
+          }
+          reject(
+            new Error(
+              trimLogs(
+                `Failed to install basic-pitch runtime deps (exit ${code}).\n` +
+                  `${stderr.join('') || stdout.join('') || 'No logs.'}`
+              )
+            )
+          );
+        });
+      });
+
+      if (!hasDep('@spotify/basic-pitch')) {
+        throw new Error(
+          'basic-pitch runtime install completed but @spotify/basic-pitch is missing.'
+        );
+      }
+    }
+
+    return { runtimeRoot, nodePath };
+  }
+
+  private writeBasicPitchTranscribeScript(runtimeRoot: string): string {
+    const scriptPath = path.join(runtimeRoot, 'transcribe.mjs');
+    const script = `import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+import ffmpegPath from 'ffmpeg-static';
+import midiPkg from '@tonejs/midi';
+import basicPitchPkg from '@spotify/basic-pitch';
+import tfPkg from '@tensorflow/tfjs';
+
+const { Midi } = midiPkg;
+const { BasicPitch, outputToNotesPoly, noteFramesToTime } = basicPitchPkg;
+const tf = tfPkg?.default ?? tfPkg;
+
+const args = (() => {
+  const out = {};
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i += 1) {
+    const k = argv[i];
+    if (!k?.startsWith('--')) continue;
+    const key = k.slice(2);
+    const val = argv[i + 1];
+    if (val && !val.startsWith('--')) {
+      out[key] = val;
+      i += 1;
+    } else {
+      out[key] = true;
+    }
+  }
+  return out;
+})();
+
+const inputPath = String(args.input || '');
+const outputPath = String(args.output || '');
+const tempoBpm = Number(args.tempo_bpm || 120);
+const minNoteMs = Number(args.minimum_note_length_ms || 50);
+const onsetThreshold = Number(args.onset_threshold || 0.5);
+const frameThreshold = Number(args.frame_threshold || 0.3);
+
+if (!inputPath || !outputPath) {
+  throw new Error('Missing --input or --output');
+}
+if (!fs.existsSync(inputPath)) {
+  throw new Error('Input audio not found: ' + inputPath);
+}
+
+const decodeToF32 = async () => {
+  const ff = ffmpegPath || 'ffmpeg';
+  const chunks = [];
+  await new Promise((resolve, reject) => {
+    const child = spawn(ff, [
+      '-hide_banner',
+      '-loglevel', 'error',
+      '-i', inputPath,
+      '-ac', '1',
+      '-ar', '22050',
+      '-f', 'f32le',
+      'pipe:1',
+    ]);
+    child.stdout.on('data', c => chunks.push(c));
+    let err = '';
+    child.stderr.on('data', c => { err += c.toString('utf8'); });
+    child.on('error', reject);
+    child.on('close', code => {
+      if (code === 0) return resolve();
+      reject(new Error('ffmpeg decode failed (exit ' + code + '): ' + err));
+    });
+  });
+  const buf = Buffer.concat(chunks);
+  const float = new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.byteLength / 4));
+  return new Float32Array(float);
+};
+
+const require = createRequire(import.meta.url);
+const pkgPath = require.resolve('@spotify/basic-pitch/package.json');
+const pkgDir = path.dirname(pkgPath);
+const modelDir = path.join(pkgDir, 'model');
+const modelJsonPath = path.join(modelDir, 'model.json');
+if (!fs.existsSync(modelJsonPath)) {
+  throw new Error('basic-pitch model.json not found at: ' + modelJsonPath);
+}
+
+    const loadGraphModelFromDisk = async () => {
+      const raw = JSON.parse(fs.readFileSync(modelJsonPath, 'utf8'));
+      const weightsManifest = Array.isArray(raw.weightsManifest) ? raw.weightsManifest : [];
+      const weightSpecs = weightsManifest.flatMap(g => Array.isArray(g.weights) ? g.weights : []);
+      const weightPaths = weightsManifest.flatMap(g => Array.isArray(g.paths) ? g.paths : []);
+      if (weightPaths.length === 0) {
+        throw new Error('basic-pitch model.json has no weightsManifest paths');
+      }
+      const shards = weightPaths.map(p => fs.readFileSync(path.join(modelDir, p)));
+      const weightDataBuf = Buffer.concat(shards);
+      const weightData = weightDataBuf.buffer.slice(
+        weightDataBuf.byteOffset,
+        weightDataBuf.byteOffset + weightDataBuf.byteLength
+      );
+
+  const handler = {
+    load: async () => ({
+      modelTopology: raw.modelTopology,
+      weightSpecs,
+      weightData,
+      format: raw.format,
+      generatedBy: raw.generatedBy,
+      convertedBy: raw.convertedBy,
+    }),
+  };
+
+  return tf.loadGraphModel(handler);
+};
+
+const pcm = await decodeToF32();
+const graphModel = await loadGraphModelFromDisk();
+const basicPitch = new BasicPitch(graphModel);
+
+const frames = [];
+const onsets = [];
+const contours = [];
+await basicPitch.evaluateModel(
+  pcm,
+  (f, o, c) => {
+    frames.push(...f);
+    onsets.push(...o);
+    contours.push(...c);
+  },
+  () => {}
+);
+
+const fps = Math.floor(22050 / 256);
+const minNoteFrames = Math.max(1, Math.round((minNoteMs / 1000) * fps));
+const noteFrames = outputToNotesPoly(frames, onsets, onsetThreshold, frameThreshold, minNoteFrames);
+let notes = noteFramesToTime(noteFrames);
+
+const midi = new Midi();
+midi.header.setTempo(Math.max(30, Math.min(300, tempoBpm)));
+const track = midi.addTrack();
+for (const n of notes) {
+  const midiNum = typeof n.pitchMidi === 'number' ? n.pitchMidi : null;
+  if (midiNum === null) continue;
+  const start = Number(n.startTimeSeconds || 0);
+  const dur = Math.max(0, Number(n.durationSeconds || 0));
+  const velocity = typeof n.amplitude === 'number' ? Math.max(0.05, Math.min(1.0, n.amplitude)) : 0.8;
+  track.addNote({ midi: Math.round(midiNum), time: start, duration: dur, velocity });
+}
+
+fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+fs.writeFileSync(outputPath, Buffer.from(midi.toArray()));
+
+console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
+`;
+
+    if (!fs.existsSync(scriptPath) || fs.readFileSync(scriptPath, 'utf8') !== script) {
+      fs.writeFileSync(scriptPath, script, 'utf8');
+    }
+    return scriptPath;
+  }
+
+  private async transcribe(args: Record<string, any>): Promise<CallToolResult> {
+    const audioPath = String(args.audio_path || '').trim();
+    if (!audioPath) {
+      return this.createErrorResult('audio_path is required');
+    }
+    if (!fs.existsSync(audioPath)) {
+      return this.createErrorResult(`audio_path not found: ${audioPath}`);
+    }
+
+    const force = Boolean(args.force);
+    const tempoBpm = Number(args.tempo_bpm ?? 120);
+    const minimumNoteLengthMs = Number(args.minimum_note_length_ms ?? 50);
+    const onsetThreshold = Number(args.onset_threshold ?? 0.5);
+    const frameThreshold = Number(args.frame_threshold ?? 0.3);
+
+    const outRoot = this.getBasicPitchOutputsRoot();
+    fs.mkdirSync(outRoot, { recursive: true });
+    const defaultName =
+      path.basename(audioPath).replace(/\.[^/.]+$/, '') +
+      `-basic-pitch-${new Date().toISOString().replace(/[:.]/g, '-')}.mid`;
+    const outputPath = String(args.output_path || path.join(outRoot, defaultName)).trim();
+    if (!outputPath) {
+      return this.createErrorResult('output_path resolved to empty');
+    }
+    if (fs.existsSync(outputPath) && !force) {
+      return this.createErrorResult(`output_path already exists: ${outputPath} (set force=true)`);
+    }
+
+    const { runtimeRoot, nodePath } = await this.ensureBasicPitchRuntime();
+    const scriptPath = this.writeBasicPitchTranscribeScript(runtimeRoot);
+
+    const stdout: string[] = [];
+    const stderr: string[] = [];
+    const startedAt = Date.now();
+
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn(
+        nodePath,
+        [
+          scriptPath,
+          '--input',
+          audioPath,
+          '--output',
+          outputPath,
+          '--tempo_bpm',
+          String(tempoBpm),
+          '--minimum_note_length_ms',
+          String(minimumNoteLengthMs),
+          '--onset_threshold',
+          String(onsetThreshold),
+          '--frame_threshold',
+          String(frameThreshold),
+        ],
+        {
+          cwd: runtimeRoot,
+          env: {
+            ...process.env,
+            NODE_PATH: path.join(runtimeRoot, 'node_modules'),
+          },
+        }
+      );
+      child.stdout?.on('data', chunk => stdout.push(chunk.toString()));
+      child.stderr?.on('data', chunk => stderr.push(chunk.toString()));
+      child.on('error', err => reject(err));
+      child.on('close', code => {
+        if (code === 0) {
+          resolve();
+          return;
+        }
+        reject(
+          new Error(
+            trimLogs(
+              `basic-pitch transcribe failed (exit ${code}).\n${stderr.join('') || stdout.join('') || 'No logs.'}`
+            )
+          )
+        );
+      });
+    });
+
+    const elapsedMs = Date.now() - startedAt;
+    if (!fs.existsSync(outputPath)) {
+      return this.createErrorResult(`Transcribe succeeded but output_path missing: ${outputPath}`, {
+        stdout: trimLogs(stdout.join('')),
+        stderr: trimLogs(stderr.join('')),
+      });
+    }
+
+    let details: any = { elapsed_ms: elapsedMs };
+    try {
+      const lines = stdout
+        .join('')
+        .split(/\r?\n/g)
+        .map(line => line.trim())
+        .filter(Boolean);
+      for (let i = lines.length - 1; i >= 0; i -= 1) {
+        try {
+          details = { ...details, ...(JSON.parse(lines[i]) as any) };
+          break;
+        } catch {
+          continue;
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    return this.createSuccessResult({
+      success: true,
+      action: 'transcribe',
+      output_path: outputPath,
+      details,
+    });
+  }
+
+  private resolveToSessionAssetUri(params: {
+    input: string;
+    agentId: string;
+    sessionId: string;
+    songId: string;
+    kind: 'pdf' | 'audio' | 'midi';
+  }): string {
+    const { input, agentId, sessionId, songId, kind } = params;
+    const raw = String(input || '').trim();
+    if (!raw) {
+      throw new Error(`${kind}_path is required`);
+    }
+
+    if (isAnySessionAssetUri(raw)) {
+      return raw;
+    }
+
+    if (raw.startsWith('/session-assets/')) {
+      // Normalized asset URL path; the frontend can resolve this directly.
+      return raw;
+    }
+
+    if (!fs.existsSync(raw)) {
+      throw new Error(`${kind}_path not found: ${raw}`);
+    }
+    const st = fs.statSync(raw);
+    if (!st.isFile()) {
+      throw new Error(`${kind}_path is not a file: ${raw}`);
+    }
+
+    const safeSong = sanitizeSegment(songId);
+    const fileName = path.basename(raw);
+    const rel = [
+      'agents',
+      agentId,
+      'sessions',
+      sessionId,
+      'artifacts',
+      'music',
+      safeSong,
+      fileName,
+    ];
+    const dstAbs = path.join(PathManager.getUserDataPath(), ...rel);
+    fs.mkdirSync(path.dirname(dstAbs), { recursive: true });
+    if (path.resolve(raw) !== path.resolve(dstAbs)) {
+      fs.copyFileSync(raw, dstAbs);
+    }
+
+    return buildSessionAssetUri(
+      `agents/${agentId}/sessions/${sessionId}/artifacts/music/${safeSong}/${fileName}`
+    );
+  }
+
+  private async publishPreview(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId = String(context?.agentId || '').trim();
+    const sessionId = String(context?.sessionId || '').trim();
+    if (!agentId || !sessionId) {
+      return this.createErrorResult(
+        'publish_preview requires an agent/session context. Run this from an active chat session.'
+      );
+    }
+
+    const songId = String(args.song_id || '').trim();
+    if (!songId) {
+      return this.createErrorResult('song_id is required');
+    }
+
+    const title = String(args.title || '').trim() || 'Song';
+    const status = (String(args.status || 'ended') as 'running' | 'ended' | 'error') || 'ended';
+
+    const pdfPathRaw = typeof args.pdf_path === 'string' ? args.pdf_path : '';
+    const audioPathRaw = typeof args.audio_path === 'string' ? args.audio_path : '';
+    const midiPathRaw = typeof args.midi_path === 'string' ? args.midi_path : '';
+
+    const pdfAssetUri = pdfPathRaw
+      ? this.resolveToSessionAssetUri({
+          input: pdfPathRaw,
+          agentId,
+          sessionId,
+          songId,
+          kind: 'pdf',
+        })
+      : '';
+    const audioAssetUri = audioPathRaw
+      ? this.resolveToSessionAssetUri({
+          input: audioPathRaw,
+          agentId,
+          sessionId,
+          songId,
+          kind: 'audio',
+        })
+      : '';
+    const midiAssetUri = midiPathRaw
+      ? this.resolveToSessionAssetUri({
+          input: midiPathRaw,
+          agentId,
+          sessionId,
+          songId,
+          kind: 'midi',
+        })
+      : '';
+
+    const timestamp = Date.now();
+    const streamId = `music:${sanitizeSegment(songId)}`;
+    const frames: VisualFrame[] = [];
+    let t = timestamp;
+    if (pdfAssetUri) {
+      frames.push({ type: 'visual', path: pdfAssetUri, timestamp: t++ });
+    }
+    if (audioAssetUri) {
+      frames.push({ type: 'visual', path: audioAssetUri, timestamp: t++ });
+    }
+    if (midiAssetUri) {
+      frames.push({ type: 'visual', path: midiAssetUri, timestamp: t++ });
+    }
+
+    const snapshot: LiveStream = {
+      streamId,
+      sessionId,
+      agentId,
+      appId: WELL_KNOWN_APP_IDS.MUSIC,
+      appName: 'Music',
+      windowId: songId,
+      windowName: title,
+      timestamp,
+      updatedAt: timestamp,
+      status,
+      frames,
+      annotations: [],
+    };
+
+    await this.liveStreamControllerService.publishEvent(agentId, sessionId, snapshot);
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId,
+      sessionId,
+      streamId,
+      streamType: 'file',
+      snapshot,
+    });
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: 'publish_preview',
+        stream_id: streamId,
+        pdf_asset_uri: pdfAssetUri || undefined,
+        audio_asset_uri: audioAssetUri || undefined,
+        midi_asset_uri: midiAssetUri || undefined,
+      },
+      songId,
+      'Published music preview stream.'
+    );
   }
 
   private async mlxBenchmark(args: Record<string, any>): Promise<CallToolResult> {
@@ -498,8 +1037,19 @@ export class MusicTool extends BaseTool {
 
     const scriptPath = path.join(benchRoot, 'benchmark_backends.py');
     const scriptText =
-      `import argparse, json, time\n` +
+      `import argparse, json, time, os, platform, ctypes\n` +
       `import torch\n` +
+      `\n` +
+      `def metal_probe():\n` +
+      `    if platform.system() != 'Darwin':\n` +
+      `        return None\n` +
+      `    try:\n` +
+      `        lib = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/Metal.framework/Metal')\n` +
+      `        lib.MTLCreateSystemDefaultDevice.restype = ctypes.c_void_p\n` +
+      `        ptr = lib.MTLCreateSystemDefaultDevice()\n` +
+      `        return bool(ptr)\n` +
+      `    except Exception as e:\n` +
+      `        return 'error: ' + str(e)\n` +
       `\n` +
       `def bench_torch(device: str, n: int, iters: int):\n` +
       `    # Avoid tiny sizes where overhead dominates.\n` +
@@ -558,6 +1108,8 @@ export class MusicTool extends BaseTool {
       `    'cuda_available': bool(torch.cuda.is_available()),\n` +
       `    'mps_built': bool(getattr(torch.backends, 'mps', None) and torch.backends.mps.is_built()),\n` +
       `    'mps_available': bool(getattr(torch.backends, 'mps', None) and torch.backends.mps.is_available()),\n` +
+      `    'pytorch_enable_mps_fallback': os.environ.get('PYTORCH_ENABLE_MPS_FALLBACK'),\n` +
+      `    'metal_default_device': metal_probe(),\n` +
       `  },\n` +
       `  'bench': {\n` +
       `    'size': n,\n` +
@@ -2010,6 +2562,8 @@ export class MusicTool extends BaseTool {
           action: job.action,
           model: job.model,
           status: job.status,
+          duration_seconds: job.durationSeconds,
+          config: job.config,
           created_at: job.createdAt,
           started_at: job.startedAt,
           completed_at: job.completedAt,
@@ -2093,6 +2647,12 @@ export class MusicTool extends BaseTool {
     // On macOS, CPU fallback can make p1_music unusably slow. Default to strict GPU-only so
     // failures are explicit instead of silently running on CPU for minutes.
     if (!has('strict_device') && process.platform === 'darwin') config.strict_device = true;
+    // ACE-Step's published M2 Max benchmarks assume `torch_compile=true`. Without it, MPS can be
+    // dramatically slower (minutes instead of seconds). Users can still override this to false.
+    if (!has('torch_compile') && process.platform === 'darwin') config.torch_compile = true;
+    // Some Torch builds have a pathological MPS SDPA implementation. Allow an opt-in fast path
+    // (matmul SDPA) and default to it on macOS; override with config.mps_sdpa="sdpa" if needed.
+    if (!has('mps_sdpa') && process.platform === 'darwin') config.mps_sdpa = 'matmul';
     if (!has('steps')) config.steps = 2;
     if (!has('guidance_scale')) config.guidance_scale = 7.0;
     if (!has('omega_scale')) config.omega_scale = 8.0;
@@ -2275,6 +2835,15 @@ export class MusicTool extends BaseTool {
       '$1'
     );
     const candidates = [
+      // Prefer repo-local runner in dev so fixes land immediately without needing
+      // to rebuild any packaged artifacts.
+      // Running from repo root
+      path.resolve(cwd, 'packages', 'desktop-app', 'api', 'scripts', 'p1_music_ace_runner.py'),
+      // Running from packages/desktop-app
+      path.resolve(cwd, 'api', 'scripts', 'p1_music_ace_runner.py'),
+      path.resolve(cwd, '..', 'api', 'scripts', 'p1_music_ace_runner.py'),
+      path.resolve(cwd, '..', '..', 'api', 'scripts', 'p1_music_ace_runner.py'),
+
       path.join(
         appPath,
         'app.asar.unpacked',
@@ -2287,12 +2856,6 @@ export class MusicTool extends BaseTool {
       path.join(appPath, 'api', 'scripts', 'p1_music_ace_runner.py'),
       path.join(normalizedAppPath, 'api', 'scripts', 'p1_music_ace_runner.py'),
       path.resolve(__dirname, '../../../../../../scripts', 'p1_music_ace_runner.py'),
-      // Running from repo root
-      path.resolve(cwd, 'packages', 'desktop-app', 'api', 'scripts', 'p1_music_ace_runner.py'),
-      // Running from packages/desktop-app
-      path.resolve(cwd, 'api', 'scripts', 'p1_music_ace_runner.py'),
-      path.resolve(cwd, '..', 'api', 'scripts', 'p1_music_ace_runner.py'),
-      path.resolve(cwd, '..', '..', 'api', 'scripts', 'p1_music_ace_runner.py'),
     ];
     for (const candidate of candidates) {
       if (fs.existsSync(candidate)) {
@@ -2331,6 +2894,8 @@ export class MusicTool extends BaseTool {
         `Audio runner script not found (cwd=${process.cwd()}, appPath=${PathManager.getAppInstallationPath()})`
       );
     }
+    job.logs.push(`runner_script=${runnerScript}`);
+    job.logs.push(`runner_python=${pythonPath}`);
 
     const outputsDir = path.join(this.getAudioOutputsRoot(), sanitizeSegment(job.model));
     fs.mkdirSync(outputsDir, { recursive: true });
@@ -2347,6 +2912,11 @@ export class MusicTool extends BaseTool {
       duration_seconds: job.durationSeconds,
       assets: job.assets || {},
       config: job.config || {},
+      // Diagnostic only. Runner ignores unknown keys.
+      _aglit_debug: {
+        runner_script: runnerScript,
+        runner_python: pythonPath,
+      },
     };
     const requestPath = path.join(outputsDir, `${job.id}.json`);
     fs.writeFileSync(requestPath, JSON.stringify(requestPayload, null, 2), 'utf8');

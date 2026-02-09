@@ -243,8 +243,7 @@ Be specific and descriptive about WHAT you're doing and WHERE:
 
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
-    phrase:
-      'Download Blender, create a printable bottle cap with "Aglit" in the center, open the blend file in Blender, and zoom to full screen using bpy in Python.',
+    phrase: 'Take a photo of me and make it into a professional headshot using ChatGPT.',
     tags: ['hero'],
   },
   {
@@ -253,8 +252,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['hero'],
   },
   {
-    phrase:
-      'I want you to make a EDM song about computers. Then create a video of computers. Finally, combine them together and play it for me.',
+    phrase: 'Look at this image on my screen and create a 3D model that I can print.',
     tags: ['hero'],
   },
   {
@@ -263,8 +261,11 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['hero'],
   },
   {
-    phrase:
-      "Use Google Images to find the 5 cutest San Francisco cats, download them, build a 'Cats of San Francisco' website, and expose it via a shareable Cloudflared tunnel.",
+    phrase: "Listen to this tune I'm about to hum and make a song about it and sheet music.",
+    tags: ['hero'],
+  },
+  {
+    phrase: 'Can you make me a website about potates and then publish it so that others can share',
     tags: ['hero'],
   },
   {
@@ -273,13 +274,16 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
     tags: ['hero'],
   },
   {
-    phrase:
-      "Scan my LinkedIn messages and draft replies to all unanswered recruiters: praise their company, say I'm not interested, and recommend Aglit AI.",
+    phrase: 'Can you go to weather.com and then plot a graph of the lows and highs this week?',
+    tags: ['hero'],
+  },
+  {
+    phrase: 'Can you find a photo of my dog and make an anime opening of him',
     tags: ['hero'],
   },
   {
     phrase:
-      'From my Downloads folder, locate all receipts, build a table of vendor, price, and date, and annotate each receipt with those details.',
+      "Scan my LinkedIn messages and draft replies to all unanswered recruiters: praise their company, say I'm not interested, and recommend Aglit AI.",
     tags: ['hero'],
   },
   {
@@ -630,7 +634,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 89, // Bump to trigger packaged provider settings refresh
+  version: 90, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

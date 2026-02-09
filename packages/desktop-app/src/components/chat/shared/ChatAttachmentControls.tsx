@@ -3,12 +3,13 @@ import { useTypedTranslation } from '@/i18n';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Camera, Monitor, Paperclip, PencilLine, Upload, X } from 'lucide-react';
+import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, X } from 'lucide-react';
 
 import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
+import { AudioCaptureDialog, type CapturedAudioClip } from '../AudioCaptureDialog';
 import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
 import {
   SKETCH_APP_ID,
@@ -17,6 +18,7 @@ import {
   createSketchCanvasId,
 } from '../sketch/sketchConstants';
 import {
+  buildAttachmentFromAudioCapture,
   buildAttachmentFromCameraCapture,
   buildAttachmentFromFile,
   buildAttachmentFromScreenshot,
@@ -30,6 +32,7 @@ export interface AttachmentProps {
   onAttachmentClick: () => void;
   onSelectAppClick?: () => void;
   onSelectCameraClick?: () => void;
+  onSelectAudioClick?: () => void;
   onSelectSketchClick?: () => void;
   onAttachmentRemove?: () => void;
 }
@@ -42,6 +45,7 @@ interface ChatAttachmentControlsProps {
   attachmentOverride?: AttachmentProps;
   allowAppCapture?: boolean;
   allowCameraCapture?: boolean;
+  allowAudioCapture?: boolean;
   allowSketchCapture?: boolean;
   showAttachmentSummary?: boolean;
   renderTrailing?: ReactNode;
@@ -55,6 +59,7 @@ export function ChatAttachmentControls({
   attachmentOverride,
   allowAppCapture = true,
   allowCameraCapture = true,
+  allowAudioCapture = true,
   allowSketchCapture = true,
   showAttachmentSummary = true,
   renderTrailing,
@@ -64,6 +69,7 @@ export function ChatAttachmentControls({
   const [attachmentMenuOpen, setAttachmentMenuOpen] = useState(false);
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [cameraCaptureOpen, setCameraCaptureOpen] = useState(false);
+  const [audioCaptureOpen, setAudioCaptureOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -146,6 +152,16 @@ export function ChatAttachmentControls({
     setCameraCaptureOpen(false);
   };
 
+  const handleAudioCapturedInternal = (clip: CapturedAudioClip) => {
+    const result = buildAttachmentFromAudioCapture(clip);
+    if ('error' in result) {
+      showError(result.error ?? 'Attachment error');
+      return;
+    }
+    setPendingAttachment(sessionId, result.attachment);
+    setAudioCaptureOpen(false);
+  };
+
   const defaultAttachment: AttachmentProps = useMemo(
     () => ({
       fileInputRef,
@@ -153,6 +169,7 @@ export function ChatAttachmentControls({
       onAttachmentClick: () => fileInputRef.current?.click(),
       onSelectAppClick: () => setAppPickerOpen(true),
       onSelectCameraClick: () => setCameraCaptureOpen(true),
+      onSelectAudioClick: () => setAudioCaptureOpen(true),
       onAttachmentRemove: () => clearPendingAttachment(sessionId),
     }),
     [clearPendingAttachment, sessionId]
@@ -163,10 +180,15 @@ export function ChatAttachmentControls({
     allowAppCapture && Boolean(resolvedAttachment?.onSelectAppClick ?? true);
   const hasCameraCaptureOption =
     allowCameraCapture && Boolean(resolvedAttachment?.onSelectCameraClick ?? true);
+  const hasAudioCaptureOption =
+    allowAudioCapture && Boolean(resolvedAttachment?.onSelectAudioClick ?? true);
   const hasSketchCaptureOption =
     allowSketchCapture && Boolean(resolvedAttachment?.onSelectSketchClick ?? true);
   const hasAttachmentMenuOptions =
-    hasAppCaptureOption || hasCameraCaptureOption || hasSketchCaptureOption;
+    hasAppCaptureOption ||
+    hasCameraCaptureOption ||
+    hasAudioCaptureOption ||
+    hasSketchCaptureOption;
 
   const handleAttachmentButtonClick = () => {
     if (hasAttachmentMenuOptions) {
@@ -204,6 +226,15 @@ export function ChatAttachmentControls({
       resolvedAttachment.onSelectCameraClick();
     } else {
       setCameraCaptureOpen(true);
+    }
+  };
+
+  const handleSelectAudioClick = () => {
+    setAttachmentMenuOpen(false);
+    if (resolvedAttachment?.onSelectAudioClick) {
+      resolvedAttachment.onSelectAudioClick();
+    } else {
+      setAudioCaptureOpen(true);
     }
   };
 
@@ -301,6 +332,16 @@ export function ChatAttachmentControls({
                   {t('chat.captureCamera')}
                 </button>
               ) : null}
+              {hasAudioCaptureOption ? (
+                <button
+                  type="button"
+                  onClick={handleSelectAudioClick}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                >
+                  <Mic size={16} className="text-sky-300" />
+                  {t('chat.captureAudio')}
+                </button>
+              ) : null}
               {hasSketchCaptureOption ? (
                 <button
                   type="button"
@@ -373,6 +414,11 @@ export function ChatAttachmentControls({
         isOpen={cameraCaptureOpen}
         onClose={() => setCameraCaptureOpen(false)}
         onPhotoCaptured={handleCameraCapturedInternal}
+      />
+      <AudioCaptureDialog
+        isOpen={audioCaptureOpen}
+        onClose={() => setAudioCaptureOpen(false)}
+        onAudioCaptured={handleAudioCapturedInternal}
       />
     </>
   );

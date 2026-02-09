@@ -16,6 +16,7 @@ import type {
   ProviderAdapter,
   SanitizeArgsOptions,
   SanitizedArgs,
+  StderrChunkPayload,
   StdoutChunkPayload,
   StreamEventContext,
   StreamEventResult,
@@ -115,6 +116,10 @@ export class ClaudeAdapter implements ProviderAdapter {
       text: string;
       logged: boolean;
     }
+  >();
+  private readonly authErrorHints = new Map<
+    string,
+    { status: 401 | 403; detail: string; capturedAt: string }
   >();
 
   // TTL for keychain cache
@@ -1008,6 +1013,9 @@ export class ClaudeAdapter implements ProviderAdapter {
     if (event.type === 'error' && event.error) {
       const state = ensureState();
       const message = typeof event.error === 'string' ? event.error : JSON.stringify(event.error);
+      // Best-effort: capture auth-required errors so we can surface a dedicated provider_error
+      // event on process exit (this triggers the UI relogin/account dialog).
+      this.captureAuthErrorHint(message, sessionId, 'error_event');
 
       // Check if this is a "Prompt is too long" error
       const isPromptTooLongError =
@@ -1137,10 +1145,19 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   handleInvocationStart(_payload: InvocationStartPayload, context: AdapterInvocationContext): void {
     this.streamSessions.delete(context.sessionId);
+    this.authErrorHints.delete(context.sessionId);
   }
 
   handleStdoutChunk(_payload: StdoutChunkPayload, _context: AdapterInvocationContext): void {
     // Claude currently doesn't emit additional stdout information outside of JSON events.
+  }
+
+  handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
+    // Claude CLI prints some auth errors to stderr; capture them so the UI can trigger relogin.
+    const value = payload?.stripped || payload?.raw;
+    if (typeof value === 'string' && value.trim()) {
+      this.captureAuthErrorHint(value, context.sessionId, 'stderr');
+    }
   }
 
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
@@ -1174,6 +1191,9 @@ export class ClaudeAdapter implements ProviderAdapter {
         }
 
         if (content.type === 'text' && content.text) {
+          // If Claude CLI returns an auth error as an "assistant" text message,
+          // capture it so we can emit a provider_error event with status/details.
+          this.captureAuthErrorHint(content.text, sessionId, 'assistant_text');
           // Skip if we're streaming - the text was already emitted via stream events
           if (isStreaming) {
             verboseLog(
@@ -1237,5 +1257,112 @@ export class ClaudeAdapter implements ProviderAdapter {
       state.logged = true;
     }
     this.streamSessions.delete(context.sessionId);
+
+    // If we detected an auth-required hint during the run, emit a provider_error payload
+    // with a concrete status code so the frontend can pop the account/relogin dialog.
+    // Skip if the process was killed (user stopped the session).
+    const captured = this.authErrorHints.get(context.sessionId);
+    this.authErrorHints.delete(context.sessionId);
+    if (captured && !context.exitSignal) {
+      const status = captured.status;
+      const guidance =
+        status === 401
+          ? '⚠️ Claude authentication expired (token expired). Please log in again to continue.'
+          : '⚠️ Claude account verification required. Please verify or log in again to continue.';
+      const detail =
+        captured.detail && captured.detail.trim().length > 0
+          ? this.truncateForDisplay(captured.detail.trim(), 1800)
+          : undefined;
+      return {
+        providerEvent: {
+          type: 'provider_error',
+          message: guidance,
+          details: {
+            status,
+            ...(detail ? { detail } : {}),
+            capturedAt: captured.capturedAt,
+          },
+        },
+      };
+    }
+  }
+
+  private captureAuthErrorHint(
+    text: string,
+    sessionId: string,
+    source: 'assistant_text' | 'stderr' | 'error_event'
+  ): void {
+    if (!text || typeof text !== 'string') {
+      return;
+    }
+    const normalized = text.trim().toLowerCase();
+    if (!normalized) {
+      return;
+    }
+
+    // Typical Claude CLI error output examples:
+    // - "API Error: 401 {... OAuth token has expired ...} · Please run /login"
+    // - structured JSON containing "authentication_error"
+    const hasStrongAuthKeyword =
+      normalized.includes('authentication_error') ||
+      normalized.includes('oauth token') ||
+      normalized.includes('token has expired') ||
+      normalized.includes('token expired') ||
+      normalized.includes('expired token') ||
+      normalized.includes('invalid_api_key') ||
+      normalized.includes('invalid api key') ||
+      normalized.includes('please run /login') ||
+      normalized.includes('run /login') ||
+      normalized.includes('login required') ||
+      normalized.includes('refresh your existing token');
+    const hasWeakAuthKeyword =
+      normalized.includes('unauthorized') ||
+      normalized.includes('invalid token') ||
+      normalized.includes('forbidden') ||
+      normalized.includes('permission denied');
+    const hasStatusCode = /\b(401|403)\b/.test(normalized);
+    const hasStatusContext =
+      normalized.includes('api error') ||
+      normalized.includes('http ') ||
+      normalized.includes('status ') ||
+      normalized.includes('error ') ||
+      normalized.includes('forbidden');
+
+    // Avoid false positives where the assistant is merely discussing 401/403 in text.
+    // For assistant_text we require clear auth context; for stderr/error events we also allow status codes.
+    const looksAuthy =
+      source === 'assistant_text'
+        ? hasStrongAuthKeyword ||
+          normalized.includes('api error: 401') ||
+          normalized.includes('api error: 403')
+        : hasStrongAuthKeyword || hasWeakAuthKeyword || (hasStatusCode && hasStatusContext);
+
+    if (!looksAuthy) {
+      return;
+    }
+
+    if (this.authErrorHints.has(sessionId)) {
+      return;
+    }
+
+    const statusMatch = normalized.match(/\b(401|403)\b/);
+    const statusValue = statusMatch
+      ? Number(statusMatch[1])
+      : normalized.includes('403')
+        ? 403
+        : 401;
+    const status = statusValue === 403 ? (403 as const) : (401 as const);
+    this.authErrorHints.set(sessionId, {
+      status,
+      detail: text,
+      capturedAt: new Date().toISOString(),
+    });
+  }
+
+  private truncateForDisplay(value: string, maxChars: number): string {
+    if (value.length <= maxChars) {
+      return value;
+    }
+    return `${value.slice(0, maxChars)}…`;
   }
 }

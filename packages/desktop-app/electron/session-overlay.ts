@@ -2339,16 +2339,48 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     if (!sessionIdOrKey) {
       sessionIdOrKey = sender?.windowKey;
     }
+
+    // macOS behavior: when the focused overlay closes, Electron may activate/focus another window
+    // from the same app (typically the main window). For overlay use cases on top of other apps,
+    // that feels like "stealing focus" from the underlying app.
+    //
+    // To keep focus restoration independent, temporarily make the main window unfocusable while
+    // the overlay is closing, so macOS can return focus to the previously active application.
+    const shouldPreventMainFocus =
+      process.platform === 'darwin' &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused();
+
+    if (shouldPreventMainFocus) {
+      try {
+        mainWindow.setFocusable(false);
+      } catch {
+        // Ignore: setFocusable may not be supported on some builds/platforms.
+      }
+    }
+
+    const restoreMainFocusable = () => {
+      if (!shouldPreventMainFocus || mainWindow.isDestroyed()) return;
+      // Delay a tick to let window closing / focus changes settle before re-enabling focus.
+      setTimeout(() => {
+        if (mainWindow.isDestroyed()) return;
+        try {
+          mainWindow.setFocusable(true);
+        } catch {
+          // Ignore.
+        }
+      }, 250);
+    };
+
     if (sessionIdOrKey) {
       // Just close the overlay - do NOT restore dialog in main app
       // Pass skipRestore=true to prevent main window from restoring the dialog
-      void disableSessionOverlay(mainWindow, sessionIdOrKey, { skipRestore: true }).then(() => {
-        if (!mainWindow.isDestroyed()) {
-          mainWindow.setFocusable(true);
-        }
-      });
-    } else if (!mainWindow.isDestroyed()) {
-      mainWindow.setFocusable(true);
+      void disableSessionOverlay(mainWindow, sessionIdOrKey, { skipRestore: true }).finally(
+        restoreMainFocusable
+      );
+    } else {
+      restoreMainFocusable();
     }
   });
 

@@ -500,6 +500,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     voiceInputModeOverride,
     allowAppCapture,
     allowCameraCapture,
+    allowAudioCapture,
     allowSketchCapture,
   } = props;
   const isPublicLayout = layout === 'public';
@@ -507,6 +508,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
   const resolvedAllowAppCapture = allowAppCapture ?? true;
   const resolvedAllowCameraCapture = allowCameraCapture ?? true;
+  const resolvedAllowAudioCapture = allowAudioCapture ?? true;
   const resolvedAllowSketchCapture = allowSketchCapture ?? true;
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -4889,6 +4891,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           voiceInputMode={resolvedVoiceInputMode}
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}
+          allowAudioCapture={resolvedAllowAudioCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{

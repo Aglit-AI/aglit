@@ -107,7 +107,27 @@ async function build() {
 
     // Replace old output atomically
     if (fs.existsSync(outDir)) {
-      fs.rmSync(outDir, { recursive: true, force: true });
+      // On macOS, we sometimes race with file watchers briefly holding onto files
+      // in the output folder, causing rmSync to throw ENOTEMPTY/EBUSY. Retrying
+      // keeps dev-watch stable instead of crashing nodemon.
+      const retryableCodes = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM']);
+      for (let attempt = 0; attempt < 10; attempt++) {
+        try {
+          fs.rmSync(outDir, { recursive: true, force: true });
+          break;
+        } catch (error) {
+          const code = error && typeof error === 'object' ? error.code : null;
+          if (!retryableCodes.has(code)) {
+            throw error;
+          }
+          if (attempt === 9) {
+            throw error;
+          }
+          // Exponential-ish backoff, capped.
+          const delayMs = Math.min(500, 50 * (attempt + 1));
+          await new Promise(resolve => setTimeout(resolve, delayMs));
+        }
+      }
     }
     fs.renameSync(tempOutDir, outDir);
 

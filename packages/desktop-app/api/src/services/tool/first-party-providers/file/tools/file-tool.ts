@@ -1,4 +1,4 @@
-import { CallToolResult, getToolSchema, ExtendedJSONSchema } from '@aglit-ai/types';
+import { CallToolResult, getToolSchema, ExtendedJSONSchema, Provider } from '@aglit-ai/types';
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import type { FileToolInterface } from '../file-provider';
@@ -26,6 +26,8 @@ type FileAction =
   | 'search'
   | 'open'
   | 'session_write';
+
+const VISION_CAPABLE_PROVIDERS = new Set<Provider>(['codex', 'claude', 'gemini', 'qwen']);
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
@@ -82,6 +84,18 @@ export class FileTool implements FileToolInterface {
 
     if (!action) {
       return this.createErrorResult('action is required');
+    }
+
+    const provider = context?.provider;
+    if (action === 'image_analyze' && provider && VISION_CAPABLE_PROVIDERS.has(provider)) {
+      const guidance =
+        `This session is using ${provider}, which supports vision. ` +
+        `Do not call p1_file action="image_analyze". ` +
+        `Instead, view the image with native vision: ` +
+        (provider === 'codex'
+          ? 'use the built-in view_image tool.'
+          : 'use the image attachment provided by the user/tool result (or call p1_file action="view" and answer from the attached image content).');
+      return this.createErrorResult(guidance);
     }
 
     const isCodexProvider = context?.provider === 'codex';

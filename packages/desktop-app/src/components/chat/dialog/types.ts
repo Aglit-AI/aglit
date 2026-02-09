@@ -129,6 +129,10 @@ export type ChatDialogProps = {
    */
   allowCameraCapture?: boolean;
   /**
+   * When false, hide the "capture audio" option in the attachment menu.
+   */
+  allowAudioCapture?: boolean;
+  /**
    * When false, hide the "sketch" option in the attachment menu.
    */
   allowSketchCapture?: boolean;

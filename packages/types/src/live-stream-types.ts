@@ -33,6 +33,7 @@ export const WELL_KNOWN_APP_IDS = {
   CHAT: 'chat',
   FILE: 'file',
   DESKTOP: 'desktop',
+  MUSIC: 'music',
 } as const;
 
 // ============================================================================
@@ -149,6 +150,7 @@ export const getStreamTypeFromAppId = (appId: string): LiveStreamType => {
     case WELL_KNOWN_APP_IDS.CHAT:
       return 'terminal';
     case WELL_KNOWN_APP_IDS.FILE:
+    case WELL_KNOWN_APP_IDS.MUSIC:
       return 'file';
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'desktop';
@@ -201,6 +203,8 @@ export const getDefaultAppName = (appId: string): string => {
       return 'Terminal';
     case WELL_KNOWN_APP_IDS.FILE:
       return 'File';
+    case WELL_KNOWN_APP_IDS.MUSIC:
+      return 'Music';
     case WELL_KNOWN_APP_IDS.DESKTOP:
       return 'Desktop';
     default:
@@ -645,6 +649,23 @@ export interface FileFrame {
  */
 export type LiveStreamFrameEntry = VisualFrame | TerminalFrame | FileFrame;
 
+/**
+ * Subtitle/caption track metadata for video playback in the UI.
+ * These are typically session assets (e.g. /session-assets/... or aglit-ai://session/...).
+ */
+export interface LiveStreamSubtitleTrack {
+  /** Path/URL to the subtitle file (prefer WebVTT; SRT is supported via client-side conversion). */
+  path: string;
+  /** BCP-47 language tag (e.g., "en", "en-US"). */
+  language?: string;
+  /** User-facing label for the track selector (e.g., "English"). */
+  label?: string;
+  /** Track kind (defaults to "subtitles"). */
+  kind?: 'subtitles' | 'captions';
+  /** Whether the track should be enabled by default. */
+  default?: boolean;
+}
+
 // ============================================================================
 // Live Stream Media Types (DEPRECATED - use frames instead)
 // ============================================================================
@@ -944,6 +965,11 @@ export interface LiveStream {
   media?: LiveStreamMedia | null;
   /** Sequence of frame entries for playback (VisualFrame | TerminalFrame | FileFrame) */
   frames?: LiveStreamFrameEntry[];
+  /**
+   * Optional subtitle tracks for video playback.
+   * Used by FileLiveStreamWindow / in-app video player to attach <track> elements.
+   */
+  subtitleTracks?: LiveStreamSubtitleTrack[] | null;
 
   // ---- Status ----
 

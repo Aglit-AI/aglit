@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { DesktopService } from '../../../../core/desktop-automation-service';
+import { ensureFinalExpressionReturns } from '../../../../core/browser/javascript-expression-utils';
 import { getWindowById } from '../../../../core/window/window-management-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult, extractReasonFromArgs } from '../base-browser-tool';
@@ -89,81 +90,70 @@ function transformAsyncScript(script: string, timeoutMs: number = 30000): Transf
   if (!hasAsync) {
     return {
       initScript: script,
-      pollScript: `return window.__scriptState || (${script})`,
+      // Keep this as an expression (works for extension eval, Playwright, and AppleScript wrappers).
+      // NOTE: pollScript is not used when `needsPolling` is false, so keep it minimal.
+      pollScript: `(() => window.__scriptState)()`,
       needsPolling: false,
     };
   }
 
-  let body = script.trim();
+  // Most of our injected scripts are IIFEs like `(() => { ... })()`.
+  // Do NOT attempt to strip wrappers with regex (it is fragile and can corrupt the script).
+  // Instead, normalize the script so the final expression returns a value when executed inside
+  // a function body.
+  const normalizedInner = ensureFinalExpressionReturns(script);
+  const innerBody = normalizedInner.code;
 
-  // Remove wrapping IIFE
-  if (body.startsWith('(') && body.endsWith(')')) {
-    const inner = body.slice(1, -1).trim();
-    if (inner.endsWith(')')) {
-      body = inner;
-    }
-  }
-
-  // Remove async IIFE patterns
-  body = body
-    .replace(/^\s*\(\s*async\s*\(\)\s*=>\s*\{/, '{')
-    .replace(/^\s*async\s+function\s*\(\)\s*\{/, '{')
-    .replace(/\}\s*\)\s*\(\)\s*$/, '}');
-
-  let innerBody = body;
-  if (body.startsWith('{') && body.endsWith('}')) {
-    innerBody = body.slice(1, -1);
-  }
-
-  // The desktop provider wraps our code in: (function() { const __userResult = (function() { CODE })(); ... })()
-  // We need to return our IIFE's result so it becomes __userResult.
-  // Using explicit 'return' at the start ensures it works regardless of ensureFinalExpressionReturns.
+  // IMPORTANT: This code must be a valid JS *expression*.
+  // The Chrome extension path evaluates code via `eval(...)` (no top-level `return` allowed),
+  // while the AppleScript provider wraps code in a function (where `return` would be allowed).
+  // Using an IIFE expression works in both environments.
   const initScript = `
-return (() => {
-  (async () => {
-    window.__scriptState = { status: 'pending', startTime: Date.now() };
+  (() => {
+    (async () => {
+      window.__scriptState = { status: 'pending', startTime: Date.now() };
 
-    try {
-      const result = await (async () => {
-        ${innerBody}
-      })();
+      try {
+        const result = await (async () => {
+          ${innerBody}
+        })();
 
-      window.__scriptState = {
-        status: 'complete',
-        data: result,
-        error: null,
-        completionTime: Date.now(),
-        duration: Date.now() - window.__scriptState.startTime
-      };
-    } catch (error) {
-      window.__scriptState = {
-        status: 'error',
-        data: null,
-        error: error instanceof Error ? error.message : String(error),
-        errorType: error instanceof Error ? error.constructor.name : 'unknown',
-        completionTime: Date.now(),
-        duration: Date.now() - window.__scriptState.startTime
-      };
-    }
-  })();
+        window.__scriptState = {
+          status: 'complete',
+          data: result,
+          error: null,
+          completionTime: Date.now(),
+          duration: Date.now() - window.__scriptState.startTime
+        };
+      } catch (error) {
+        window.__scriptState = {
+          status: 'error',
+          data: null,
+          error: error instanceof Error ? error.message : String(error),
+          errorType: error instanceof Error ? error.constructor.name : 'unknown',
+          completionTime: Date.now(),
+          duration: Date.now() - window.__scriptState.startTime
+        };
+      }
+    })();
 
-  return { status: 'async_pending' };
-})();
+    return { status: 'async_pending' };
+  })()
   `.trim();
 
   const pollScript = `
-return (() => {
-  const state = window.__scriptState;
-  if (!state) {
-    return { status: 'not-started' };
-  }
-  if (state.status === 'pending') {
-    const elapsed = Date.now() - state.startTime;
-    return { status: 'pending', elapsed, timeout: elapsed > ${timeoutMs} };
-  }
-  return state;
-})();
-  `.trim();
+  (() => {
+    const state = window.__scriptState;
+    if (!state) {
+      return { status: 'not-started' };
+    }
+    if (state.status === 'pending') {
+      const elapsed = Date.now() - state.startTime;
+      return { status: 'pending', elapsed, timeout: elapsed > ${timeoutMs} };
+    }
+    return state;
+  })()
+	  `.trim();
 
   return {
     initScript,
@@ -232,7 +222,16 @@ export class ExecuteJavaScriptTool extends BaseBrowserTool {
     }
 
     // Execute the init script (starts async work)
-    await this.browserService.executeJavaScript(windowId, transformed.initScript, { tabId });
+    const initResult = await this.browserService.executeJavaScript(
+      windowId,
+      transformed.initScript,
+      {
+        tabId,
+      }
+    );
+    if (!initResult.success) {
+      return initResult;
+    }
 
     // Poll for completion
     // Note: AppleScript execution has ~3-5s overhead per call, so use a longer interval

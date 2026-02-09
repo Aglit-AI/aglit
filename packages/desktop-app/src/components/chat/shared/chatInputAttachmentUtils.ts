@@ -1,4 +1,5 @@
 import type { CapturedScreenshot } from '../AppPickerDialog';
+import type { CapturedAudioClip } from '../AudioCaptureDialog';
 import type { CapturedCameraPhoto } from '../CameraCaptureDialog';
 import {
   SKETCH_APP_ICON,
@@ -156,6 +157,48 @@ const buildAttachmentFromCameraCapture = (photo: CapturedCameraPhoto) => {
   return { attachment } as const;
 };
 
+const buildAttachmentFromAudioCapture = (clip: CapturedAudioClip) => {
+  const file = clip.file;
+
+  if (!(file instanceof File)) {
+    return { error: 'Audio capture failed: invalid file.' } as const;
+  }
+
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      error: `Audio clip is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+    } as const;
+  }
+
+  const previewUrl = URL.createObjectURL(file);
+  const trimmedName =
+    typeof file.name === 'string' && file.name.trim().length > 0 ? file.name.trim() : null;
+  const name = trimmedName ?? 'audio-capture';
+
+  const normalizedDeviceLabel =
+    typeof clip.deviceLabel === 'string' && clip.deviceLabel.trim().length > 0
+      ? clip.deviceLabel.trim()
+      : undefined;
+  const normalizedDeviceId =
+    typeof clip.deviceId === 'string' && clip.deviceId.trim().length > 0
+      ? clip.deviceId.trim()
+      : undefined;
+
+  const attachment = {
+    file,
+    previewUrl,
+    name,
+    mimeType: file.type || 'audio/webm',
+    size: file.size,
+    appId: 'microphone',
+    appName: 'Microphone',
+    ...(normalizedDeviceId ? { windowId: normalizedDeviceId } : {}),
+    ...(normalizedDeviceLabel ? { windowName: normalizedDeviceLabel } : {}),
+  };
+
+  return { attachment } as const;
+};
+
 const buildAttachmentFromSketch = (
   file: File,
   options?: {
@@ -199,5 +242,6 @@ export {
   buildAttachmentFromFile,
   buildAttachmentFromScreenshot,
   buildAttachmentFromCameraCapture,
+  buildAttachmentFromAudioCapture,
   buildAttachmentFromSketch,
 };

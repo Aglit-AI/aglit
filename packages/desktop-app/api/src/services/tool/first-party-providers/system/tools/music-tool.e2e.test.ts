@@ -18,6 +18,16 @@ const MAX_JOB_WAIT_MS = 35 * 60 * 1000;
 const POLL_INTERVAL_MS = 10_000;
 const TEST_AGENT_ID = 'test-p1-music-e2e';
 
+function parseBoolEnv(name: string): boolean | null {
+  const raw = String(process.env[name] || '')
+    .trim()
+    .toLowerCase();
+  if (!raw) return null;
+  if (['1', 'true', 'yes', 'y', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'n', 'off'].includes(raw)) return false;
+  return null;
+}
+
 const DEFAULT_RUNTIME_PATH =
   process.platform === 'win32'
     ? 'C:\\Users\\Allen\\Downloads\\ACE-Step-main-ref'
@@ -97,6 +107,14 @@ describe('p1_music E2E (auto-install + edit)', () => {
       if (!serverAvailable || !agentId) return;
 
       const isWin = process.platform === 'win32';
+      const envDevice = String(process.env.P1_MUSIC_E2E_DEVICE || '')
+        .trim()
+        .toLowerCase();
+      const device = envDevice || (isWin ? '' : 'mps');
+      const strictDeviceEnv = parseBoolEnv('P1_MUSIC_E2E_STRICT_DEVICE');
+      const strictDevice =
+        strictDeviceEnv !== null ? strictDeviceEnv : !isWin && device !== 'cpu' && !!device;
+
       // Defaults keep the "full-ish" test, but allow local override for faster iteration:
       //   P1_MUSIC_E2E_DURATION_SECONDS=2 P1_MUSIC_E2E_STEPS=2 pnpm exec jest ...
       const durationSeconds = Number.isFinite(Number(process.env.P1_MUSIC_E2E_DURATION_SECONDS))
@@ -133,10 +151,15 @@ describe('p1_music E2E (auto-install + edit)', () => {
             ...(isWin
               ? {}
               : {
-                  device: 'mps',
-                  strict_device: true,
-                  fp16: true,
-                  bf16: false,
+                  ...(device ? { device } : {}),
+                  strict_device: strictDevice,
+                  // MPS is typically fastest/stablest with fp16; bf16 often triggers slow paths.
+                  ...(device === 'mps'
+                    ? {
+                        fp16: true,
+                        bf16: false,
+                      }
+                    : {}),
                   // Reduce peak memory on macOS (unified memory + MPS can OOM and get SIGKILL/Jetsam'ed).
                   overlapped_decode: true,
                 }),
@@ -166,6 +189,7 @@ describe('p1_music E2E (auto-install + edit)', () => {
 
       const startedAt = Date.now();
       let outputPath: string | null = null;
+      let completionDetails: any | null = null;
 
       while (Date.now() - startedAt < MAX_JOB_WAIT_MS) {
         const statusResult = await harness.executeCustomTool(
@@ -193,6 +217,7 @@ describe('p1_music E2E (auto-install + edit)', () => {
 
         if (status === 'completed') {
           outputPath = statusData?.output_path || null;
+          completionDetails = statusData?.details || null;
           break;
         }
 
@@ -216,7 +241,36 @@ describe('p1_music E2E (auto-install + edit)', () => {
       const stat = fs.statSync(outputPath as string);
       expect(stat.size).toBeGreaterThan(1024);
 
+      const elapsedMs = Date.now() - startedAt;
+      const details = completionDetails || {};
+      const stageMs = details?.stage_ms || null;
+
       console.log(`p1_music output path: ${outputPath}`);
+      console.log(`p1_music job wall time: ${(elapsedMs / 1000).toFixed(1)}s`);
+      console.log(
+        `p1_music device summary: ${JSON.stringify(
+          {
+            requested_device: details?.requested_device,
+            strict_device: details?.strict_device,
+            device: details?.device,
+            dtype: details?.dtype,
+            pipeline_device: details?.pipeline_device,
+            pipeline_dtype: details?.pipeline_dtype,
+            module_devices: details?.module_devices,
+            mps_is_built: details?.mps_is_built,
+            mps_available: details?.mps_available,
+            torch_version: details?.torch_version,
+            platform: details?.platform,
+            maxrss_mb: details?.maxrss_mb,
+            mps_sdpa_impl: details?.mps_sdpa_impl,
+            mps_env: details?.mps_env,
+            metal_probe: details?.metal_probe,
+          },
+          null,
+          2
+        )}`
+      );
+      console.log(`p1_music stage_ms: ${JSON.stringify(stageMs, null, 2)}`);
     },
     TEST_TIMEOUT_MS
   );

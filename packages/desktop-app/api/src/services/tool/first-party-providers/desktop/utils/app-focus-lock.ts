@@ -12,10 +12,14 @@ type Waiter = () => void;
 /**
  * Global lock to serialize tool executions across concurrent agents.
  * Prevents concurrent agents from interfering with each other during tool execution.
- * Lock auto-releases after 5 seconds to prevent deadlocks.
+ * Lock auto-releases after a generous timeout to prevent deadlocks.
+ *
+ * NOTE: Some tool actions (browser navigation, downloads, etc.) can legitimately take >5s.
+ * A too-short timeout causes the lock to be force-released while the original tool call is
+ * still running, allowing concurrent tool calls to interleave and create hard-to-debug hangs.
  */
 export class GlobalToolLock {
-  private static readonly LOCK_TIMEOUT_MS = 5000;
+  private static readonly LOCK_TIMEOUT_MS = 300000;
   private static currentLock: LockState | null = null;
   private static waiters: Waiter[] = [];
 

@@ -3,7 +3,9 @@ import argparse
 import json
 import os
 import platform
+import ctypes
 import sys
+import math
 import time
 from pathlib import Path
 
@@ -63,6 +65,39 @@ def _resolve_result_path(result, explicit_output_path):
     return explicit_output_path
 
 
+def _clip_audio_for_repaint(
+    *,
+    src_audio_path: str,
+    clip_start_sec: float,
+    clip_duration_sec: float,
+    out_path: str,
+) -> str:
+    """
+    Trim a (possibly multi-minute) source track down to a small window so repaint
+    doesn't diffuse across the entire song length.
+
+    ACE-Step repaint derives `frame_length` from `src_latents.shape[-1]`, so passing a
+    long song even with a 1-second repaint mask can be extremely slow on MPS.
+    """
+    import torchaudio  # pylint: disable=import-error,import-outside-toplevel
+    import torch  # pylint: disable=import-error,import-outside-toplevel
+
+    wav, sr = torchaudio.load(src_audio_path)
+    start = max(0, int(float(clip_start_sec) * float(sr)))
+    end = start + max(0, int(float(clip_duration_sec) * float(sr)))
+    wav = wav[:, start:end]
+
+    # Pad with zeros so the clip duration stays stable.
+    target_frames = max(1, int(float(clip_duration_sec) * float(sr)))
+    if wav.shape[1] < target_frames:
+        wav = torch.nn.functional.pad(wav, (0, target_frames - wav.shape[1]), "constant", 0.0)
+
+    out_path = str(Path(out_path).expanduser().resolve())
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    torchaudio.save(out_path, wav, int(sr))
+    return out_path
+
+
 def _maxrss_mb() -> int | None:
     # Best-effort memory watermark. On macOS, ru_maxrss is in bytes.
     try:
@@ -79,6 +114,43 @@ def _maxrss_mb() -> int | None:
         return None
 
 
+def _audio_info(filepath: str) -> dict | None:
+    """Best-effort, low-overhead audio metadata for debugging."""
+    try:
+        import soundfile as sf  # pylint: disable=import-error,import-outside-toplevel
+
+        info = sf.info(str(filepath))
+        sr = int(getattr(info, "samplerate", 0) or 0)
+        frames = int(getattr(info, "frames", 0) or 0)
+        seconds = float(frames) / float(sr) if sr > 0 and frames > 0 else None
+        return {
+            "path": str(filepath),
+            "samplerate": sr or None,
+            "frames": frames or None,
+            "seconds": seconds,
+        }
+    except Exception:
+        return None
+
+
+def _probe_metal_default_device() -> dict:
+    """
+    Best-effort probe for whether Metal can create a default GPU device.
+
+    This is independent from torch.mps.* APIs (which can crash on some combos) and helps
+    distinguish "MPS unavailable" from "no Metal device visible" (headless/sandbox).
+    """
+    if platform.system() != "Darwin":
+        return {"supported": False}
+    try:
+        lib = ctypes.cdll.LoadLibrary("/System/Library/Frameworks/Metal.framework/Metal")
+        lib.MTLCreateSystemDefaultDevice.restype = ctypes.c_void_p
+        ptr = lib.MTLCreateSystemDefaultDevice()
+        return {"supported": True, "has_default_device": bool(ptr)}
+    except Exception as err:
+        return {"supported": True, "has_default_device": False, "error": str(err)}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run ACE-Step create/edit jobs for p1_music.")
     parser.add_argument("--request", required=True, help="Path to request JSON file.")
@@ -89,6 +161,36 @@ def main():
         raise FileNotFoundError(f"request file not found: {request_path}")
 
     payload = json.loads(request_path.read_text(encoding="utf-8"))
+    config = payload.get("config") or {}
+    device_raw = str(config.get("device", "auto") or "auto").strip().lower()
+    strict_device = _bool(config.get("strict_device"), False)
+    # IMPORTANT: PyTorch reads MPS env toggles at process startup / import time.
+    # If we want to prevent silent MPS->CPU fallback, we must set the env var
+    # before importing torch (or any library that imports torch).
+    if strict_device:
+        os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
+
+    # Optional: tune MPS allocator watermarks to reduce the chance of OS-level OOM/Jetsam.
+    # These env vars are read by PyTorch's MPS allocator and can help avoid hard-kills on
+    # unified-memory systems at the cost of earlier allocation failures.
+    if device_raw == "mps" or device_raw in ("auto", ""):
+        mps_high = config.get("mps_high_watermark_ratio")
+        mps_low = config.get("mps_low_watermark_ratio")
+        if mps_high is not None:
+            try:
+                os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] = str(float(mps_high))
+            except Exception:
+                pass
+        if mps_low is not None:
+            try:
+                os.environ["PYTORCH_MPS_LOW_WATERMARK_RATIO"] = str(float(mps_low))
+            except Exception:
+                pass
+
+    # ACE-Step reads this inside ACEStepPipeline.__init__. Set it early so it takes effect.
+    if device_raw == "mps" and _bool(config.get("fp16"), True):
+        os.environ["ACE_PIPELINE_DTYPE"] = "float16"
+
     runtime_path = payload.get("runtime_path")
     checkpoint_path = payload.get("checkpoint_path")
     if not runtime_path:
@@ -180,13 +282,107 @@ def main():
     lyrics = str(payload.get("lyrics", "") or "")
     duration_seconds = _number(payload.get("duration_seconds"), 30.0)
     assets = payload.get("assets") or {}
-    config = payload.get("config") or {}
 
     explicit_output_path = _resolve_output_path(payload.get("output_path") or "audio_output.wav")
 
-    device_raw = str(config.get("device", "auto") or "auto").strip().lower()
-    strict_device = _bool(config.get("strict_device"), False)
     overlapped_decode_cfg = config.get("overlapped_decode")
+    metal_probe = _probe_metal_default_device()
+
+    # On some macOS + PyTorch builds, `F.scaled_dot_product_attention` on MPS can hit
+    # CPU fallback (or very slow paths). Provide an MPS-only matmul implementation to
+    # avoid pathological slowdowns. This is intentionally best-effort and local to the
+    # runner process.
+    mps_sdpa_mode = str(config.get("mps_sdpa", "auto") or "auto").strip().lower()
+    mps_sdpa_impl = "sdpa"
+    if mps_sdpa_mode in ("auto", "matmul"):
+        try:
+            import torch.nn.functional as F  # pylint: disable=import-error,import-outside-toplevel
+
+            _orig_sdpa = getattr(F, "scaled_dot_product_attention", None)
+            if callable(_orig_sdpa):
+
+                # Cache causal masks by (L,S,device) to avoid allocating a huge mask tensor per call.
+                _causal_mask_cache = {}
+
+                def _get_causal_mask(l: int, s: int, device):
+                    key = (int(l), int(s), str(device))
+                    cached = _causal_mask_cache.get(key)
+                    if cached is not None:
+                        return cached
+                    mask = torch.ones((int(l), int(s)), device=device, dtype=torch.bool).tril()
+                    # Best-effort small cache; avoid unbounded growth on shape churn.
+                    if len(_causal_mask_cache) > 8:
+                        _causal_mask_cache.clear()
+                    _causal_mask_cache[key] = mask
+                    return mask
+
+                def _manual_sdpa(
+                    q,
+                    k,
+                    v,
+                    attn_mask=None,
+                    dropout_p=0.0,
+                    is_causal=False,
+                    scale=None,
+                    **_kwargs,  # forward-compat with newer torch SDPA params (enable_gqa, etc.)
+                ):
+                    # q,k,v: (..., L, D), (..., S, D), (..., S, D)
+                    if scale is None:
+                        scale = 1.0 / math.sqrt(float(q.shape[-1]))
+
+                    scores = torch.matmul(q, k.transpose(-2, -1)) * float(scale)
+
+                    if attn_mask is not None:
+                        # PyTorch SDPA semantics:
+                        # - bool mask: True means "masked out" (treated as -inf)
+                        # - float mask: additive
+                        if getattr(attn_mask, "dtype", None) == torch.bool:
+                            scores = scores.masked_fill(attn_mask, float("-inf"))
+                        else:
+                            scores = scores + attn_mask
+
+                    if is_causal:
+                        l = int(scores.shape[-2])
+                        s = int(scores.shape[-1])
+                        causal = _get_causal_mask(l, s, scores.device)
+                        scores = scores.masked_fill(~causal, float("-inf"))
+
+                    # Avoid forcing fp32 unless explicitly requested; fp32 conversions can be very costly on MPS.
+                    softmax_fp32 = _bool(config.get("mps_sdpa_softmax_fp32"), False)
+                    if softmax_fp32:
+                        probs = torch.softmax(scores.float(), dim=-1).to(q.dtype)
+                    else:
+                        probs = torch.softmax(scores, dim=-1)
+
+                    if dropout_p and float(dropout_p) > 0.0:
+                        probs = torch.nn.functional.dropout(probs, p=float(dropout_p), training=False)
+                    return torch.matmul(probs, v)
+
+                def _patched_sdpa(q, k, v, attn_mask=None, dropout_p=0.0, is_causal=False, **kwargs):
+                    if getattr(q, "device", None) is not None and q.device.type == "mps":
+                        return _manual_sdpa(
+                            q,
+                            k,
+                            v,
+                            attn_mask=attn_mask,
+                            dropout_p=dropout_p,
+                            is_causal=is_causal,
+                            **kwargs,
+                        )
+                    return _orig_sdpa(
+                        q,
+                        k,
+                        v,
+                        attn_mask=attn_mask,
+                        dropout_p=dropout_p,
+                        is_causal=is_causal,
+                        **kwargs,
+                    )
+
+                F.scaled_dot_product_attention = _patched_sdpa  # type: ignore[assignment]
+                mps_sdpa_impl = "matmul"
+        except Exception:
+            mps_sdpa_impl = "sdpa"
 
     def _resolve_device() -> str:
         if device_raw in ("auto", ""):
@@ -201,42 +397,24 @@ def main():
             return "cuda"
         if device_raw == "mps":
             if not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
-                raise RuntimeError("config.device=mps requested but MPS is not available")
+                mps_built = bool(hasattr(torch.backends, "mps") and torch.backends.mps.is_built())
+                raise RuntimeError(
+                    "config.device=mps requested but MPS is not available. "
+                    f"(mps_is_built={mps_built}, metal_probe={metal_probe})"
+                )
             return "mps"
         if device_raw == "cpu":
             return "cpu"
         raise RuntimeError(f"Unsupported config.device: {device_raw}")
 
     resolved_device = _resolve_device()
+    if resolved_device != "mps":
+        mps_sdpa_impl = "sdpa"
     if strict_device and device_raw in ("auto", "") and resolved_device == "cpu":
         raise RuntimeError(
             "config.strict_device=true but no GPU backend is available (CUDA/MPS). "
             "Refusing to run on CPU."
         )
-    if resolved_device == "mps" and strict_device:
-        # Prevent silent MPS->CPU fallback which can make inference *extremely* slow.
-        os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
-
-    # Optional: tune MPS allocator watermarks to reduce the chance of OS-level OOM/Jetsam.
-    # These env vars are read by PyTorch's MPS allocator and can help avoid hard-kills on
-    # unified-memory systems at the cost of earlier allocation failures.
-    if resolved_device == "mps":
-        mps_high = config.get("mps_high_watermark_ratio")
-        mps_low = config.get("mps_low_watermark_ratio")
-        if mps_high is not None:
-            try:
-                os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"] = str(float(mps_high))
-            except Exception:
-                pass
-        if mps_low is not None:
-            try:
-                os.environ["PYTORCH_MPS_LOW_WATERMARK_RATIO"] = str(float(mps_low))
-            except Exception:
-                pass
-    if resolved_device == "mps" and _bool(config.get("fp16"), True):
-        # ACE-Step forces float32 on MPS by default; allow overriding via env.
-        # This is read inside ACEStepPipeline.__init__.
-        os.environ.setdefault("ACE_PIPELINE_DTYPE", "float16")
 
     # MPS is typically fastest/stablest with float16; bf16 often triggers slow paths/fallbacks.
     dtype = "bfloat16" if _bool(config.get("bf16"), True) else "float32"
@@ -387,12 +565,44 @@ def main():
 
         if has_mask:
             task = "repaint"
+            # Clip the source audio around repaint_start to avoid repaint running on the full
+            # original track length (ACE-Step uses src_latents.shape[-1] as frame_length).
+            repaint_start_f = _number(repaint_start, 0.0)
+            repaint_end_f = _number(repaint_end, duration_seconds)
+            clip_start = max(0.0, repaint_start_f)
+            clip_duration = max(0.1, float(duration_seconds))
+            new_repaint_start = 0.0
+            new_repaint_end = max(0.0, repaint_end_f - clip_start)
+            if new_repaint_end > clip_duration:
+                new_repaint_end = clip_duration
+
+            clipped_src_path = source_audio_path
+            src_audio_info = _audio_info(source_audio_path)
+            try:
+                clip_out = str(Path(explicit_output_path).with_suffix(""))
+                clip_out = clip_out + "_src_clip.wav"
+                clipped_src_path = _clip_audio_for_repaint(
+                    src_audio_path=source_audio_path,
+                    clip_start_sec=clip_start,
+                    clip_duration_sec=clip_duration,
+                    out_path=clip_out,
+                )
+                clipped_info = _audio_info(clipped_src_path)
+                print(
+                    "[p1_music] repaint_clip "
+                    + f"clip_start_sec={clip_start:.3f} clip_dur_sec={clip_duration:.3f} "
+                    + f"mask={new_repaint_start:.3f}-{new_repaint_end:.3f} out={clipped_src_path}",
+                    flush=True,
+                )
+            except Exception as err:
+                print(f"[p1_music] repaint_clip_failed: {err}", flush=True)
+                clipped_info = None
             call_kwargs.update(
                 {
                     "task": task,
-                    "src_audio_path": source_audio_path,
-                    "repaint_start": _number(repaint_start, 0.0),
-                    "repaint_end": _number(repaint_end, duration_seconds),
+                    "src_audio_path": clipped_src_path,
+                    "repaint_start": new_repaint_start,
+                    "repaint_end": new_repaint_end,
                 }
             )
         else:
@@ -472,6 +682,7 @@ def main():
                         "machine": platform.machine(),
                         "mac_ver": platform.mac_ver()[0],
                     },
+                    "metal_probe": metal_probe,
                     "mps_os_probe": mps_os_probe,
                     "mps_env": {
                         "PYTORCH_ENABLE_MPS_FALLBACK": os.environ.get(
@@ -484,6 +695,7 @@ def main():
                             "PYTORCH_MPS_LOW_WATERMARK_RATIO"
                         ),
                     },
+                    "mps_sdpa_impl": mps_sdpa_impl,
                     # NOTE: Do NOT call torch.mps.* here. On some macOS/toolchain
                     # combos, torch's MPS bindings can segfault even if MPS is
                     # effectively unavailable (we saw crashes inside
@@ -496,6 +708,14 @@ def main():
                     ),
                     "stage_ms": stage_ms,
                     "stage_rss_mb": stage_rss_mb,
+                    "audio": {
+                        "task": task,
+                        "requested_duration_seconds": duration_seconds,
+                        "source_audio_info": src_audio_info if "src_audio_info" in locals() else None,
+                        "clipped_source_audio_info": clipped_info
+                        if "clipped_info" in locals()
+                        else None,
+                    },
                 },
             }
         )

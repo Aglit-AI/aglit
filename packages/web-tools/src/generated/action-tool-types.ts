@@ -1187,11 +1187,15 @@ export interface SunoToolInput {
   action:
     | 'open'
     | 'generate_song'
+    | 'generate_from_audio'
     | 'extend_song'
     | 'remix_song'
     | 'edit_song'
     | 'list_songs'
-    | 'play_song';
+    | 'play_song'
+    | 'download_audio';
+  /** Local audio/video file path to upload as an Audio Input (generate_from_audio). */
+  audioPath?: string;
   /** Prompt or description for generating a song. */
   prompt?: string;
   /** Custom lyrics to use when generating a song. */
@@ -1216,6 +1220,10 @@ export interface SunoToolInput {
   waitMs?: number;
   /** Include desktop view index metadata in output. */
   returnView?: boolean;
+  /** Preferred filename when downloading audio (download_audio). */
+  downloadFileName?: string;
+  /** Max time to wait for Suno to surface a song link after creation (generate_from_audio). */
+  maxWaitMs?: number;
 }
 
 export interface SunoToolOutput {
@@ -1224,9 +1232,9 @@ export interface SunoToolOutput {
   prompt?: string;
   songUrl?: string;
   songId?: string;
-  /** Best-effort result song URL after extend/remix/edit actions. */
+  /** Best-effort result song URL after generate_from_audio. */
   resultSongUrl?: string;
-  /** Best-effort result song ID after extend/remix/edit actions. */
+  /** Best-effort result song ID after generate_from_audio. */
   resultSongId?: string;
   url?: string;
   title?: string;
@@ -1234,6 +1242,8 @@ export interface SunoToolOutput {
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
+  /** Saved audio file path for download_audio. */
+  downloadedFilePath?: string;
   view?: {
     indexPath?: string;
     indexUri?: string;
@@ -1872,9 +1882,34 @@ export interface ChatMessage {
 
 export interface MuseScoreToolInput {
   /** Action to perform for MuseScore. */
-  action: 'check_install' | 'install_musescore' | 'install_mcp_plugin' | 'open_app' | 'view_app';
+  action:
+    | 'check_install'
+    | 'install_musescore'
+    | 'install_mcp_plugin'
+    | 'open_app'
+    | 'view_app'
+    | 'create_c_major_scale'
+    | 'export_pdf'
+    | 'export_audio'
+    | 'render_c_major_scale';
   /** Desktop app identifier override for view_app. */
   appId?: string;
+  /** Optional score file path to open when action=open_app. */
+  filePath?: string;
+  /** Input score path (for export_pdf/export_audio). Supports .mscz/.mscx/.musicxml/.midi/.mid, etc. */
+  inputPath?: string;
+  /** Directory for generated outputs (create_c_major_scale/render_c_major_scale). Defaults to ~/Desktop if present. */
+  outputDir?: string;
+  /** Base filename (no extension) for generated outputs. Defaults to "c_major_scale". */
+  baseName?: string;
+  /** Explicit output path for generated MusicXML (create_c_major_scale). */
+  scorePath?: string;
+  /** Explicit output path for export (export_pdf/export_audio). If omitted, defaults next to inputPath. */
+  outputPath?: string;
+  /** Audio format for export_audio/render_c_major_scale (e.g. mp3, wav, ogg). Default: mp3. */
+  audioFormat?: string;
+  /** MP3 bitrate in kbps when exporting .mp3 (default 192). */
+  bitrateKbps?: number;
   /** Wait time after open/install actions. */
   waitMs?: number;
   /** When true, call view_app after action execution to refresh stream metadata. */
@@ -1897,6 +1932,14 @@ export interface MuseScoreToolOutput {
   success?: boolean;
   action?: string;
   appId?: string;
+  /** Generated score path (MusicXML). */
+  scorePath?: string;
+  /** Exported PDF path. */
+  pdfPath?: string;
+  /** Exported audio path. */
+  audioPath?: string;
+  /** Whether the requested export(s) were produced. */
+  exported?: boolean;
   installed?: boolean;
   executablePath?: string;
   pluginInstalled?: boolean;

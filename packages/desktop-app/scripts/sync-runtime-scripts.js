@@ -81,6 +81,10 @@ const filesToCopy = [
     ),
     target: path.join(runtimeScriptsDir, 'setup-python-deps.js'),
   },
+  {
+    source: path.join(packageDir, 'api', 'scripts', 'extract-bundled-venvs.js'),
+    target: path.join(runtimeScriptsDir, 'extract-bundled-venvs.js'),
+  },
 ];
 
 const runtimeHelperFiles = [

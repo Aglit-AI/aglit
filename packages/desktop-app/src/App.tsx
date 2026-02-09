@@ -553,6 +553,55 @@ export default function App() {
     return cleanup;
   }, [isDesktop, setPendingAgentImport, setCurrentView]);
 
+  // Handle chat deep links (aglit-ai://chats/{sessionId})
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) return;
+
+    const electronAPI = (window as any).electronAPI as
+      | {
+          onOpenChat?: (
+            callback: (data: {
+              sessionId: string;
+              agentId: string;
+              mode?: 'text' | 'voice';
+            }) => void
+          ) => () => void;
+          avatarMode?: {
+            enable?: (
+              agentId: string,
+              sessionId: string | null,
+              mode: 'text' | 'voice',
+              options?: { skipMinimize?: boolean }
+            ) => Promise<{ success: boolean; error?: string }>;
+          };
+        }
+      | undefined;
+
+    if (!electronAPI?.onOpenChat) return;
+
+    const cleanup = electronAPI.onOpenChat(async data => {
+      const sessionId = typeof data?.sessionId === 'string' ? data.sessionId.trim() : '';
+      const agentId = typeof data?.agentId === 'string' ? data.agentId.trim() : '';
+      const mode: 'text' | 'voice' = data?.mode === 'voice' ? 'voice' : 'text';
+      if (!sessionId || !agentId) {
+        console.warn('[App] Chat deep link missing sessionId/agentId:', data);
+        return;
+      }
+      if (!electronAPI.avatarMode?.enable) {
+        console.warn('[App] avatarMode.enable not available; cannot open chat deep link:', data);
+        return;
+      }
+      try {
+        console.log('[App] Opening chat deep link:', { agentId, sessionId, mode });
+        await electronAPI.avatarMode.enable(agentId, sessionId, mode, { skipMinimize: true });
+      } catch (error) {
+        console.warn('[App] Failed to open chat deep link:', error);
+      }
+    });
+
+    return cleanup;
+  }, [isDesktop, isOverlayWindow]);
+
   useEffect(() => {
     if (!isDesktop) return;
     const electronAPI = (window as any).electronAPI;

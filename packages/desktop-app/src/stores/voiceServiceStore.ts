@@ -190,6 +190,13 @@ const buildConfigPayload = (
   primarySub: AgentSubscription,
   wakeWords: string[]
 ): Record<string, unknown> => ({
+  // Persist user utterance clips when the user has explicitly enabled continuous
+  // listening (wake word summon) or explicitly opened voice chat.
+  //
+  // This does not change wake word/VAD behavior; it only enables server-side
+  // audio persistence for each VAD-delimited utterance.
+  saveUserAudioClips:
+    state.connectionReasons.has('voiceChat') || state.connectionReasons.has('wakeWordSummon'),
   type: 'config',
   sessionId: primarySub.sessionId,
   agentId: primarySub.agentId,

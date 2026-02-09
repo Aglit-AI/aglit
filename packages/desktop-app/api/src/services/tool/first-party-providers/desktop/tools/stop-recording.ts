@@ -1,10 +1,17 @@
-import { CallToolResult } from '@aglit-ai/types';
+import {
+  CallToolResult,
+  type LiveStream,
+  type VisualFrame,
+  WELL_KNOWN_APP_IDS,
+} from '@aglit-ai/types';
+import { container } from 'tsyringe';
 import { BaseDesktopTool } from '../base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import * as fs from 'fs';
 import * as path from 'path';
+import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 
 /**
  * Stop Recording tool - stops active screen recording
@@ -273,6 +280,42 @@ export class StopRecordingTool extends BaseDesktopTool {
             mimeType: 'video/mp4',
           },
         } as any);
+      }
+
+      // Also publish a file live stream so the stream dock renders a playable preview.
+      if (agentId && sessionId && recordingUri) {
+        try {
+          const now = Date.now();
+          const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+          const streamId = sanitizeForPath(
+            `recording-${path.basename(recordingUri)}-${now.toString(36)}`
+          );
+          const frame: VisualFrame = { type: 'visual', path: recordingUri, timestamp: now };
+          const snapshot: LiveStream = {
+            streamId,
+            sessionId,
+            agentId,
+            appId: WELL_KNOWN_APP_IDS.FILE,
+            appName: 'Recording',
+            windowId: recordingUri,
+            windowName: path.basename(recordingUri),
+            timestamp: now,
+            updatedAt: now,
+            status: 'ended',
+            frames: [frame],
+          };
+          const liveStream = container.resolve(LiveStreamControllerService);
+          await liveStream.publishEvent(agentId, sessionId, snapshot);
+          await liveStream.persistStreamSnapshot({
+            agentId,
+            sessionId,
+            streamId,
+            streamType: 'file',
+            snapshot,
+          });
+        } catch (error) {
+          console.warn('[StopRecording] Failed to publish recording live stream:', error);
+        }
       }
 
       return result;

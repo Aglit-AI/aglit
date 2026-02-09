@@ -256,6 +256,78 @@ p1_music:
             type: object
             additionalProperties: true
             description: 'Engine config (guidance, steps, seed, preserve_melody/timbre/rhythm, engine_options).'
+
+      - type: object
+        additionalProperties: false
+        required: [action, audio_path]
+        properties:
+          action:
+            type: string
+            const: transcribe
+            description: 'Transcribe an audio file into a MIDI file (Basic Pitch).'
+          audio_path:
+            type: string
+            description: 'Input audio file path (mp3/wav/etc).'
+          output_path:
+            type: string
+            description: 'Output MIDI path (.mid). Defaults under user data audio-outputs/basic-pitch.'
+          force:
+            type: boolean
+            default: false
+            description: 'Overwrite output_path if it exists.'
+          tempo_bpm:
+            type: number
+            minimum: 30
+            maximum: 300
+            default: 120
+            description: 'MIDI tempo hint (BPM). Basic Pitch produces absolute times; this sets the MIDI tempo map.'
+          minimum_note_length_ms:
+            type: number
+            minimum: 10
+            maximum: 2000
+            default: 50
+            description: 'Filter out notes shorter than this duration.'
+          onset_threshold:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.5
+            description: 'Onset threshold (0-1).'
+          frame_threshold:
+            type: number
+            minimum: 0
+            maximum: 1
+            default: 0.3
+            description: 'Frame threshold (0-1).'
+
+      - type: object
+        additionalProperties: false
+        required: [action, song_id]
+        properties:
+          action:
+            type: string
+            const: publish_preview
+            description: 'Publish a Music live stream preview (sheet music PDF + audio) for a song/window.'
+          song_id:
+            type: string
+            description: 'Stable song/window UUID (used as LiveStream.windowId).'
+          title:
+            type: string
+            description: 'Optional song title (used as LiveStream.windowName).'
+          pdf_path:
+            type: string
+            description: 'PDF path or session-asset URI to show in the music stream.'
+          audio_path:
+            type: string
+            description: 'Audio path or session-asset URI (mp3/wav/etc) to play in the music stream.'
+          midi_path:
+            type: string
+            description: 'Optional MIDI path or session-asset URI to attach (for downstream tooling).'
+          status:
+            type: string
+            enum: [running, ended, error]
+            default: ended
+            description: 'Stream status.'
   outputSchema:
     type: object
     additionalProperties: false
@@ -291,7 +363,19 @@ p1_music:
           additionalProperties: true
       output_path:
         type: string
-        description: 'Generated/edited output file path.'
+        description: 'Generated/edited output file path (audio for create/edit, MIDI for transcribe).'
+      stream_id:
+        type: string
+        description: 'Published live stream id (for publish_preview).'
+      pdf_asset_uri:
+        type: string
+        description: 'Resolved session asset URI for the PDF (for publish_preview).'
+      audio_asset_uri:
+        type: string
+        description: 'Resolved session asset URI for the audio file (for publish_preview).'
+      midi_asset_uri:
+        type: string
+        description: 'Resolved session asset URI for the MIDI file (for publish_preview).'
       error:
         type: string
         description: 'Error text when success=false.'

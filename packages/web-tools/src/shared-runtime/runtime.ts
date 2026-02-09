@@ -112,6 +112,15 @@ class PersistentIpcConnection {
 
     if (!this.socket) {
       this.socket = net.createConnection(this.config.endpoint);
+      // IMPORTANT:
+      // Do NOT call socket.unref() here.
+      //
+      // These action tools are short-lived, but Node can exit even while there are unresolved
+      // Promises if the only remaining "handles" are unref'd. That caused tools to terminate
+      // immediately after sending the IPC request, returning only the first log line:
+      //   "[runTool] Calling ..."
+      //
+      // We rely on the IPC socket to keep the event loop alive until the response arrives.
       this.socket.setEncoding('utf8');
       this.socket.on('connect', () => this.sendHandshake());
       this.socket.on('data', chunk => this.handleData(chunk));
@@ -192,18 +201,39 @@ class PersistentIpcConnection {
   }
 
   async send(payload: IpcEnvelope, timeoutMs: number): Promise<unknown> {
-    await this.ensureConnected();
-    if (!this.socket) throw new Error('Local SDK IPC connection is not available');
+    const attemptSend = async (): Promise<unknown> => {
+      await this.ensureConnected();
+      if (!this.socket) throw new Error('Local SDK IPC connection is not available');
 
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(payload.id);
-        reject(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
-      }, timeoutMs);
+      return await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pending.delete(payload.id);
+          reject(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
 
-      this.pending.set(payload.id, { resolve, reject, timer });
-      this.socket!.write(`${JSON.stringify(payload)}\n`);
-    });
+        this.pending.set(payload.id, { resolve, reject, timer });
+        this.socket!.write(`${JSON.stringify(payload)}\n`);
+      });
+    };
+
+    try {
+      return await attemptSend();
+    } catch (error) {
+      // HMR / Electron restarts can leave a stale socket path briefly. One retry keeps the
+      // action tools resilient without masking persistent failures.
+      const message = error instanceof Error ? error.message : String(error);
+      const retryable =
+        /ECONNREFUSED/i.test(message) ||
+        /ENOENT/i.test(message) ||
+        /handshake/i.test(message) ||
+        /connection closed/i.test(message);
+      if (!retryable) {
+        throw error;
+      }
+      this.restart();
+      await sleep(150);
+      return await attemptSend();
+    }
   }
 }
 
@@ -323,7 +353,13 @@ export function unwrapToolResult(response: any): any | null {
   const result = response?.data?.result ?? response?.result ?? null;
   if (!result) return null;
   if (result._meta && typeof result._meta === 'object') {
-    return { ...result, ...result._meta };
+    const merged: any = { ...result, ...result._meta };
+    // Some tools stash the structured output under `_meta.result` to avoid polluting the
+    // top-level meta namespace. Surface it here for action-tools to consume consistently.
+    if (result._meta.result && typeof result._meta.result === 'object') {
+      Object.assign(merged, result._meta.result);
+    }
+    return merged;
   }
   return result;
 }

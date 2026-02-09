@@ -245,6 +245,13 @@ const main = async () => {
       seenPids.add(listener.pid);
       const commandLine = listener.commandLine || getCommandLine(listener.pid);
       const command = listener.command || '';
+      const normalizedCommand = command.toLowerCase();
+      const isDefaultVitePort = port === desktopPort || port === webPort;
+      // Vite ports are reserved for our dev servers. If something is already listening there,
+      // we almost always want to clear it. This avoids "Port is already in use" killing the
+      // whole tmux dev stack (Vite strictPort + concurrently -k).
+      const isSafeToKillOnVitePort =
+        isDefaultVitePort && (normalizedCommand === 'node' || normalizedCommand === 'electron');
       if (
         IS_WINDOWS &&
         (command.toLowerCase() === 'powershell.exe' ||
@@ -257,7 +264,7 @@ const main = async () => {
         );
         continue;
       }
-      if (!forceKillAll && !isKnownDevProcess(commandLine)) {
+      if (!forceKillAll && !isSafeToKillOnVitePort && !isKnownDevProcess(commandLine)) {
         console.log(
           `[dev-guard] Skipping ${listener.pid} (${command || 'unknown'}) on port ${port} (not recognized as dev process)`
         );
@@ -265,7 +272,9 @@ const main = async () => {
       }
       await terminateProcess(
         listener.pid,
-        `${command || 'process'} on port ${port}${forceKillAll ? ' (forced)' : ''}`
+        `${command || 'process'} on port ${port}${
+          forceKillAll ? ' (forced)' : isSafeToKillOnVitePort ? ' (reserved Vite port)' : ''
+        }`
       );
     }
   }

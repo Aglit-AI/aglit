@@ -11,15 +11,23 @@ import * as path from 'path';
 import {
   CallToolResult,
   ExtendedJSONSchema,
+  type LiveStream,
+  type LiveStreamSubtitleTrack,
   P1ChatInput,
   P1TodoInput,
   SessionBugReport,
+  type VisualFrame,
+  WELL_KNOWN_APP_IDS,
   getToolSchema,
   sanitizeBugReports,
 } from '@aglit-ai/types';
 import { container, delay, inject, singleton } from 'tsyringe';
 
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../config/app-scheme';
+import {
+  buildSessionAssetUri,
+  isAnySessionAssetUri,
+  stripAnySessionAssetScheme,
+} from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
@@ -320,7 +328,7 @@ export class SystemToolsProvider {
     this.executeToolsTool = new ExecuteToolsTool();
     // speakTool removed - speak is handled by avatarTool
     this.avatarTool = new AvatarTool();
-    this.musicTool = new MusicTool();
+    this.musicTool = new MusicTool(this.liveStreamService);
     this.videoTool = new VideoTool();
     this.waitTool = new WaitTool();
     this.waitForMessageTool = new WaitForMessageTool(
@@ -3011,6 +3019,41 @@ export class SystemToolsProvider {
       });
     }
 
+    // Also publish a file live stream so the in-app stream dock can render an audio player.
+    if (sessionId && sessionAssetUri) {
+      const now = Date.now();
+      const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+      const streamId = sanitizeForPath(
+        `play-audio-${path.basename(expandedPath)}-${now.toString(36)}`
+      );
+      const frame: VisualFrame = { type: 'visual', path: sessionAssetUri, timestamp: now };
+      const snapshot: LiveStream = {
+        streamId,
+        sessionId,
+        agentId,
+        appId: WELL_KNOWN_APP_IDS.FILE,
+        appName: 'Audio',
+        windowId: sessionAssetUri,
+        windowName: path.basename(expandedPath),
+        timestamp: now,
+        updatedAt: now,
+        status: 'ended',
+        frames: [frame],
+      };
+      try {
+        await this.liveStreamService.publishEvent(agentId, sessionId, snapshot);
+        await this.liveStreamService.persistStreamSnapshot({
+          agentId,
+          sessionId,
+          streamId,
+          streamType: 'file',
+          snapshot,
+        });
+      } catch (error) {
+        console.warn('[SystemToolsProvider] Failed to publish play_audio live stream:', error);
+      }
+    }
+
     return {
       content: [
         {
@@ -3119,9 +3162,52 @@ export class SystemToolsProvider {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const sessionId = args?.sessionId || context?.sessionId || 'default';
+    const agentId = context?.agentId;
 
     try {
       const result = await this.audioRecordingService.stopRecording(sessionId);
+      const sessionAssetUri =
+        typeof result.sessionAssetUri === 'string' && result.sessionAssetUri.trim().length > 0
+          ? result.sessionAssetUri.trim()
+          : undefined;
+
+      // Publish a file live stream so the stream dock renders an audio player.
+      if (agentId && sessionAssetUri) {
+        const now = Date.now();
+        const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+        const streamId = sanitizeForPath(
+          `audio-recording-${result.recordingId}-${path.basename(sessionAssetUri)}-${now.toString(36)}`
+        );
+        const frame: VisualFrame = { type: 'visual', path: sessionAssetUri, timestamp: now };
+        const snapshot: LiveStream = {
+          streamId,
+          sessionId,
+          agentId,
+          appId: WELL_KNOWN_APP_IDS.FILE,
+          appName: 'Audio Recording',
+          windowId: sessionAssetUri,
+          windowName: path.basename(result.outputPath || sessionAssetUri),
+          timestamp: now,
+          updatedAt: now,
+          status: 'ended',
+          frames: [frame],
+        };
+        try {
+          await this.liveStreamService.publishEvent(agentId, sessionId, snapshot);
+          await this.liveStreamService.persistStreamSnapshot({
+            agentId,
+            sessionId,
+            streamId,
+            streamType: 'file',
+            snapshot,
+          });
+        } catch (error) {
+          console.warn(
+            '[SystemToolsProvider] Failed to publish end_audio_recording live stream:',
+            error
+          );
+        }
+      }
 
       return {
         content: [
@@ -3135,7 +3221,7 @@ export class SystemToolsProvider {
               outputPath: result.outputPath,
               speakerAudioPath: result.speakerAudioPath,
               microphoneAudioPath: result.microphoneAudioPath,
-              sessionAssetUri: result.sessionAssetUri,
+              sessionAssetUri,
               startTime: result.startTime,
               endTime: result.endTime,
               durationSeconds: result.durationSeconds,
@@ -3152,7 +3238,7 @@ export class SystemToolsProvider {
           outputPath: result.outputPath,
           speakerAudioPath: result.speakerAudioPath,
           microphoneAudioPath: result.microphoneAudioPath,
-          sessionAssetUri: result.sessionAssetUri,
+          sessionAssetUri,
           startTime: result.startTime,
           endTime: result.endTime,
           durationSeconds: result.durationSeconds,
@@ -3172,6 +3258,10 @@ export class SystemToolsProvider {
   ): Promise<CallToolResult> {
     const filePath = args?.path;
     const copyToSession = args?.copy_to_session ?? true; // Default true for video
+    const subtitlePath = typeof args?.subtitle_path === 'string' ? args.subtitle_path : undefined;
+    const subtitlePaths = Array.isArray(args?.subtitle_paths)
+      ? (args.subtitle_paths as unknown[]).filter((p): p is string => typeof p === 'string')
+      : [];
     const startTime = typeof args?.start_time === 'number' ? args.start_time : undefined;
     const endTime = typeof args?.end_time === 'number' ? args.end_time : undefined;
     const duration = typeof args?.duration === 'number' ? args.duration : undefined;
@@ -3263,6 +3353,66 @@ export class SystemToolsProvider {
     const sessionId = context?.sessionId;
     const agentId = context?.agentId || 'root-agent';
     let sessionAssetUri: string | undefined;
+    let subtitleTracks: LiveStreamSubtitleTrack[] | undefined;
+
+    const sanitizeForPath = (value: string): string => value.replace(/[^a-zA-Z0-9_-]+/g, '_');
+
+    const extractLanguageFromFileName = (fileName: string): string | undefined => {
+      const name = path.basename(fileName);
+      const match = name.match(/\.([a-zA-Z]{2,3}(?:-[a-zA-Z]{2,4})?)\.(srt|vtt)$/i);
+      if (match?.[1]) {
+        return match[1];
+      }
+      return undefined;
+    };
+
+    const resolveSubtitleCandidates = (): string[] => {
+      const unique = new Set<string>();
+      const pushPath = (candidate: string | undefined) => {
+        if (!candidate || typeof candidate !== 'string') return;
+        const trimmed = candidate.trim();
+        if (!trimmed) return;
+        unique.add(trimmed);
+      };
+
+      pushPath(subtitlePath);
+      for (const p of subtitlePaths) {
+        pushPath(p);
+      }
+
+      if (unique.size > 0) {
+        return Array.from(unique);
+      }
+
+      // Auto-detect sidecar subtitles next to the video:
+      // - {videoBase}.vtt / {videoBase}.srt
+      // - {videoBase}.{lang}.vtt / {videoBase}.{lang}.srt
+      try {
+        const parsed = path.parse(expandedPath);
+        const dir = parsed.dir || '.';
+        const base = parsed.name;
+        const direct = [path.join(dir, `${base}.vtt`), path.join(dir, `${base}.srt`)];
+        for (const candidate of direct) {
+          if (fs.existsSync(candidate)) {
+            unique.add(candidate);
+          }
+        }
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        const pattern = new RegExp(
+          `^${base.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\$&')}\\..+\\.(vtt|srt)$`,
+          'i'
+        );
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          if (!pattern.test(entry.name)) continue;
+          unique.add(path.join(dir, entry.name));
+        }
+      } catch {
+        // Best-effort only.
+      }
+
+      return Array.from(unique);
+    };
 
     // Copy to session folder (default for video to support remote playback)
     if (copyToSession && sessionId) {
@@ -3276,7 +3426,44 @@ export class SystemToolsProvider {
         const destPath = path.join(artifactsDir, filename);
         fs.copyFileSync(expandedPath, destPath);
 
-        sessionAssetUri = `aglit-ai-dev://session/agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`;
+        sessionAssetUri = buildSessionAssetUri(
+          `agents/${agentId}/sessions/${sessionId}/artifacts/${filename}`
+        );
+
+        const subtitleCandidates = resolveSubtitleCandidates();
+        const collectedTracks: LiveStreamSubtitleTrack[] = [];
+        for (const candidate of subtitleCandidates) {
+          const resolvedCandidate = candidate.startsWith('~')
+            ? path.join(process.env.HOME || '', candidate.slice(1))
+            : candidate;
+          const absolute = path.resolve(resolvedCandidate);
+          if (!fs.existsSync(absolute)) {
+            continue;
+          }
+          const ext = path.extname(absolute).toLowerCase();
+          if (ext !== '.vtt' && ext !== '.srt') {
+            continue;
+          }
+          const subFileName = path.basename(absolute);
+          const subDest = path.join(artifactsDir, subFileName);
+          try {
+            fs.copyFileSync(absolute, subDest);
+          } catch {
+            // Best-effort.
+          }
+          const subSessionAssetUri = buildSessionAssetUri(
+            `agents/${agentId}/sessions/${sessionId}/artifacts/${subFileName}`
+          );
+          const language = extractLanguageFromFileName(subFileName);
+          collectedTracks.push({
+            path: subSessionAssetUri,
+            language,
+            label: language ? language : undefined,
+            kind: 'subtitles',
+            default: collectedTracks.length === 0,
+          });
+        }
+        subtitleTracks = collectedTracks.length > 0 ? collectedTracks : undefined;
       } catch (err) {
         console.warn('[SystemToolsProvider] Failed to copy video to session:', err);
       }
@@ -3289,10 +3476,51 @@ export class SystemToolsProvider {
         mediaType: 'video',
         path: expandedPath,
         sessionAssetUri,
+        subtitleTracks,
         startTime,
         endTime,
         duration,
       });
+
+      // Also publish a file live stream so the in-app stream dock can render a player.
+      // This is the canonical UI surface for media playback in sessions.
+      if (copyToSession && sessionAssetUri) {
+        const now = Date.now();
+        const streamId = sanitizeForPath(
+          `play-video-${path.basename(expandedPath)}-${now.toString(36)}`
+        );
+        const frame: VisualFrame = {
+          type: 'visual',
+          path: sessionAssetUri,
+          timestamp: now,
+        };
+        const snapshot: LiveStream = {
+          streamId,
+          sessionId,
+          agentId,
+          appId: WELL_KNOWN_APP_IDS.FILE,
+          appName: 'Video',
+          windowId: sessionAssetUri,
+          windowName: path.basename(expandedPath),
+          timestamp: now,
+          updatedAt: now,
+          status: 'ended',
+          frames: [frame],
+          subtitleTracks,
+        };
+        try {
+          await this.liveStreamService.publishEvent(agentId, sessionId, snapshot);
+          await this.liveStreamService.persistStreamSnapshot({
+            agentId,
+            sessionId,
+            streamId,
+            streamType: 'file',
+            snapshot,
+          });
+        } catch (error) {
+          console.warn('[SystemToolsProvider] Failed to publish play_video live stream:', error);
+        }
+      }
     }
 
     return {
@@ -3304,6 +3532,7 @@ export class SystemToolsProvider {
             success: true,
             path: expandedPath,
             sessionAssetUri,
+            subtitleTracks,
             startTime,
             endTime,
             duration,
@@ -3317,6 +3546,7 @@ export class SystemToolsProvider {
         success: true,
         path: expandedPath,
         sessionAssetUri,
+        subtitleTracks,
         startTime,
         endTime,
         duration,

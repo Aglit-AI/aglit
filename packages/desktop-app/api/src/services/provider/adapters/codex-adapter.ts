@@ -1,5 +1,6 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../../../utils/path-manager';
 import type { AgentConfig } from '@aglit-ai/types';
@@ -345,10 +346,20 @@ trust_level = "trusted"
     // MCP_TIMEOUT = server startup timeout, MCP_TOOL_TIMEOUT = tool execution timeout
     const mcpTimeoutMs = String(2147483647);
 
-    const codexHomeDir = PathManager.getCodexHomeDir();
-    const codexConfigDir = PathManager.getCodexConfigDir();
-    const codexXdgConfigDir = PathManager.getCodexXdgConfigDir();
-    const codexXdgHome = path.dirname(codexXdgConfigDir);
+    // IMPORTANT: Codex runs with a sandbox that only has access to the session workspace.
+    // If HOME/config point outside the session directory, Codex will see an empty MCP server list
+    // and won't be able to use built-in tools like view_image reliably.
+    const codexHomeDir = path.join(context.sessionPath, '.codex-home');
+    const codexConfigDir = path.join(codexHomeDir, '.codex');
+    const codexXdgHome = path.join(codexHomeDir, '.config');
+    const codexXdgConfigDir = path.join(codexXdgHome, 'codex');
+
+    try {
+      fs.mkdirSync(codexConfigDir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(codexXdgConfigDir, { recursive: true, mode: 0o700 });
+    } catch (error) {
+      console.warn('⚠️ [CodexAdapter] Failed to ensure session-scoped Codex HOME dirs:', error);
+    }
 
     const env: Record<string, string> = {
       CODEX_SESSION_PATH: context.sessionPath,
@@ -398,6 +409,44 @@ trust_level = "trusted"
     console.log(
       `[CodexAdapter] Preparing session for agent ${agentId} (${sessionId}) at ${workingDirectory}`
     );
+
+    // Seed a minimal Codex home in the session workspace so the sandboxed process can authenticate
+    // and load cached model metadata (without copying large history/session files).
+    const sessionHome = path.join(workingDirectory, '.codex-home');
+    const sessionCodexDir = path.join(sessionHome, '.codex');
+    const sessionXdgCodexDir = path.join(sessionHome, '.config', 'codex');
+
+    try {
+      fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
+      fs.mkdirSync(sessionXdgCodexDir, { recursive: true, mode: 0o700 });
+
+      const userCodexDir = path.join(os.homedir(), '.codex');
+      const seedFiles = ['auth.json', 'models_cache.json', 'version.json', 'config.toml'];
+      for (const fileName of seedFiles) {
+        const src = path.join(userCodexDir, fileName);
+        const dest = path.join(sessionCodexDir, fileName);
+        if (!fs.existsSync(src) || fs.existsSync(dest)) {
+          continue;
+        }
+        try {
+          fs.copyFileSync(src, dest);
+        } catch (error) {
+          console.warn(`⚠️ [CodexAdapter] Failed to seed ${fileName} into session HOME:`, error);
+        }
+      }
+
+      const userXdgConfig = path.join(os.homedir(), '.config', 'codex', 'config.toml');
+      const sessionXdgConfig = path.join(sessionXdgCodexDir, 'config.toml');
+      if (fs.existsSync(userXdgConfig) && !fs.existsSync(sessionXdgConfig)) {
+        try {
+          fs.copyFileSync(userXdgConfig, sessionXdgConfig);
+        } catch (error) {
+          console.warn('⚠️ [CodexAdapter] Failed to seed XDG codex config.toml:', error);
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ [CodexAdapter] Failed to prepare session-scoped Codex HOME:', error);
+    }
   }
 
   handleStreamEvent(_event: any, _context: StreamEventContext): StreamEventResult | null {
@@ -870,8 +919,28 @@ class CodexInvocationRuntime {
         return { handled: true };
       }
 
-      // Tool events are emitted by agent-management-service, not adapters
-      if (isMcpToolExecution || isFileChange) {
+      if (isMcpToolExecution) {
+        // Mirror read/view_image operations so the session gets a corresponding p1_file view execution.
+        // This is important for Codex, where `view_image` is a built-in tool and not an MCP tool.
+        void mirrorProviderReadTool({
+          context: this.context,
+          provider: 'codex',
+          toolName: item.tool_name ?? item.name ?? item.tool?.name,
+          toolInput:
+            item.arguments ??
+            item.input ??
+            item.args ??
+            item.tool_input ??
+            item.tool_arguments ??
+            item.tool?.input ??
+            item.tool?.arguments,
+          toolUseId: item.id ?? item.tool_use_id ?? item.tool?.id,
+        });
+        return { handled: true };
+      }
+
+      // Tool/file-change events are emitted by agent-management-service, not adapters.
+      if (isFileChange) {
         return { handled: true };
       }
 

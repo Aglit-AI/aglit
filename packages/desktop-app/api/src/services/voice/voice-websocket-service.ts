@@ -245,6 +245,11 @@ export interface VoiceWebSocketConfig {
   activeSessionId?: string;
   /** Active agent to route wake-word invocations to */
   activeAgentId?: string;
+  /**
+   * When true, persist captured user utterance clips to session assets.
+   * Used by remote chat voice mode so later requests can reference the audio.
+   */
+  saveUserAudioClips?: boolean;
   language?: string;
   sampleRate?: number;
   /** Enable speaker diarization (default: false for faster response) */
@@ -289,6 +294,17 @@ const WAKE_WORD_ROLLING_SECONDS = Number(process.env.AGLIT_WAKE_WORD_ROLLING_S) 
 const WAKE_WORD_ROLLING_MAX_BYTES = Math.floor(
   WAKE_WORD_ROLLING_SECONDS * SAMPLE_RATE * BYTES_PER_SAMPLE
 );
+
+// Persisted voice clips (remote chat voice mode).
+// Keep this bounded to avoid unbounded disk growth in long-running sessions.
+const VOICE_CLIPS_MAX_PER_SESSION = Number(process.env.AGLIT_VOICE_CLIPS_MAX_PER_SESSION) || 200;
+
+// Passive voice capture (wake-word listening before a concrete session exists).
+// Default: retain for 1 day, prune opportunistically while writing.
+const VOICE_CAPTURE_RETENTION_DAYS = Number(process.env.AGLIT_VOICE_CAPTURE_RETENTION_DAYS) || 1;
+const VOICE_CAPTURE_RETENTION_MS = Math.max(0, VOICE_CAPTURE_RETENTION_DAYS) * 24 * 60 * 60 * 1000;
+const VOICE_CAPTURE_MAX_FILES = Number(process.env.AGLIT_VOICE_CAPTURE_MAX_FILES) || 2000;
+const VOICE_CAPTURE_PRUNE_INTERVAL_MS = 5 * 60 * 1000;
 
 interface VoiceSession {
   id: string;
@@ -465,6 +481,7 @@ class VoiceWebSocketService {
   private invocationInFlight = new Set<string>();
   private invocationStarting = new Set<string>();
   private _debugSampleCount = 0;
+  private _lastCapturePruneAt = 0;
   private _voiceIntentHandler: VoiceIntentHandler | null = null;
   private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
   /** Track primed voices to avoid re-priming the same voice */
@@ -1274,6 +1291,7 @@ class VoiceWebSocketService {
               : session.config.activeSessionId,
           activeAgentId:
             msg.activeAgentId !== undefined ? msg.activeAgentId : session.config.activeAgentId,
+          saveUserAudioClips: msg.saveUserAudioClips === true,
           agentName: msg.agentName || session.config.agentName,
           language: msg.language, // Allow Whisper to auto-detect if not specified
           sampleRate: msg.sampleRate || SAMPLE_RATE,
@@ -2933,6 +2951,7 @@ class VoiceWebSocketService {
         minDurationMs: 500,
       });
       const debugAudioPath = this.saveDebugAudioClip(session, trimmedAudio);
+      this.saveSessionAudioClip(session, trimmedAudio);
 
       // Transcribe with Whisper (with or without diarization)
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
@@ -4921,6 +4940,163 @@ class VoiceWebSocketService {
       return debugPath;
     } catch (error) {
       console.warn('⚠️ [VoiceWS] Failed to save debug audio:', error);
+      return null;
+    }
+  }
+
+  private savePassiveAudioClip(session: VoiceSession, audio: Buffer): string | null {
+    try {
+      const logsDir = this.resolveLogsRoot();
+      const captureDir = path.join(logsDir, 'voice-capture');
+      fs.mkdirSync(captureDir, { recursive: true });
+
+      const now = Date.now();
+      if (
+        VOICE_CAPTURE_RETENTION_MS > 0 &&
+        now - this._lastCapturePruneAt > VOICE_CAPTURE_PRUNE_INTERVAL_MS
+      ) {
+        this._lastCapturePruneAt = now;
+        try {
+          const files = fs
+            .readdirSync(captureDir)
+            .filter(f => f.toLowerCase().endsWith('.wav'))
+            .map(name => {
+              try {
+                const stat = fs.statSync(path.join(captureDir, name));
+                return { name, mtimeMs: stat.mtimeMs };
+              } catch {
+                return null;
+              }
+            })
+            .filter((entry): entry is { name: string; mtimeMs: number } => Boolean(entry));
+
+          const cutoff = now - VOICE_CAPTURE_RETENTION_MS;
+          for (const f of files) {
+            if (f.mtimeMs < cutoff) {
+              try {
+                fs.unlinkSync(path.join(captureDir, f.name));
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          if (VOICE_CAPTURE_MAX_FILES > 0 && files.length > VOICE_CAPTURE_MAX_FILES) {
+            files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+            const removeCount = files.length - VOICE_CAPTURE_MAX_FILES;
+            for (let i = 0; i < removeCount; i += 1) {
+              try {
+                fs.unlinkSync(path.join(captureDir, files[i].name));
+              } catch {
+                // ignore
+              }
+            }
+          }
+        } catch {
+          // ignore pruning failures
+        }
+      }
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const clipId = randomUUID().slice(0, 8);
+      const filename = `voice-${timestamp}-${clipId}.wav`;
+      const localPath = path.join(captureDir, filename);
+      writeWavFile(localPath, audio, session.config.sampleRate || SAMPLE_RATE);
+      return localPath;
+    } catch (error) {
+      console.warn('⚠️ [VoiceWS] Failed to save passive audio clip:', error);
+      return null;
+    }
+  }
+
+  private saveSessionAudioClip(session: VoiceSession, audio: Buffer): string | null {
+    if (session.config.saveUserAudioClips !== true) {
+      return null;
+    }
+
+    // Resolve the session/agent the UI is actually interacting with (overlay can change these).
+    const chatSessionId = session.config.activeSessionId?.trim() || session.config.sessionId;
+    const agentId = session.config.activeAgentId || session.config.agentId;
+    if (!chatSessionId || !agentId || agentId === 'wake-word-summon-listener') {
+      const localPath = this.savePassiveAudioClip(session, audio);
+      if (localPath && session.ws.readyState === WebSocket.OPEN) {
+        this.sendJson(session.ws, {
+          type: 'voice_clip_saved',
+          sessionId: chatSessionId || session.config.sessionId,
+          agentId: agentId || session.config.agentId,
+          path: localPath,
+          scope: 'local',
+          timestamp: Date.now(),
+        });
+      }
+      return localPath;
+    }
+
+    try {
+      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+      const clipsDir = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', chatSessionId, 'artifacts', 'voice-clips'],
+        { ensureDirectory: true }
+      );
+
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const clipId = randomUUID().slice(0, 8);
+      const filename = `voice-${timestamp}-${clipId}.wav`;
+      const localPath = path.join(clipsDir, filename);
+
+      writeWavFile(localPath, audio, session.config.sampleRate || SAMPLE_RATE);
+
+      // Build a session-assets path (works in desktop + remote chat).
+      const sessionAssetPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+        chatSessionId
+      )}/artifacts/voice-clips/${encodeURIComponent(filename)}`;
+
+      // Best-effort pruning to keep disk bounded.
+      if (VOICE_CLIPS_MAX_PER_SESSION > 0) {
+        try {
+          const files = fs
+            .readdirSync(clipsDir)
+            .filter(f => f.toLowerCase().endsWith('.wav'))
+            .map(name => {
+              try {
+                const stat = fs.statSync(path.join(clipsDir, name));
+                return { name, mtimeMs: stat.mtimeMs };
+              } catch {
+                return null;
+              }
+            })
+            .filter((entry): entry is { name: string; mtimeMs: number } => Boolean(entry));
+
+          if (files.length > VOICE_CLIPS_MAX_PER_SESSION) {
+            files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+            const removeCount = files.length - VOICE_CLIPS_MAX_PER_SESSION;
+            for (let i = 0; i < removeCount; i += 1) {
+              try {
+                fs.unlinkSync(path.join(clipsDir, files[i].name));
+              } catch {
+                // Ignore cleanup failures.
+              }
+            }
+          }
+        } catch {
+          // Ignore pruning failures.
+        }
+      }
+
+      // Optional: UI can surface this later; clients that don't recognize it will ignore.
+      if (session.ws.readyState === WebSocket.OPEN) {
+        this.sendJson(session.ws, {
+          type: 'voice_clip_saved',
+          sessionId: chatSessionId,
+          agentId,
+          path: sessionAssetPath,
+          timestamp: Date.now(),
+        });
+      }
+
+      return sessionAssetPath;
+    } catch (error) {
+      console.warn('⚠️ [VoiceWS] Failed to save session audio clip:', error);
       return null;
     }
   }

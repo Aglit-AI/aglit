@@ -107,6 +107,8 @@ const navigateTo = async (
       ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
     },
     reason,
+    // Ensure we never hang indefinitely on a navigation.
+    timeoutMs: 90000,
   });
 
   const navResult = unwrapToolResult(navResponse) || {};
@@ -128,11 +130,31 @@ const navigateTo = async (
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
   const response = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code },
+    args: {
+      action: 'execute_javascript',
+      windowId,
+      // Keep per-script timeouts bounded; callers can always retry.
+      timeout: 20000,
+      code,
+    },
     reason,
+    // Hard cap the tool call as well (covers transport / extension / playwright stalls).
+    timeoutMs: 60000,
   });
   const result = unwrapToolResult(response);
-  return result?.result ?? result;
+  // p1_browser returns JS output in `returnValue` (and sometimes mirrors it in `structuredResponse.result`).
+  // The tool result object itself does not include a top-level `result`, so always prefer `returnValue`.
+  if (result && typeof result === 'object') {
+    const anyResult = result as any;
+    if (anyResult.returnValue !== undefined) {
+      return anyResult.returnValue;
+    }
+    const structured = anyResult.structuredResponse;
+    if (structured && typeof structured === 'object' && (structured as any).result !== undefined) {
+      return (structured as any).result;
+    }
+  }
+  return result;
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -179,14 +201,14 @@ const sendPrompt = async (windowId: string, prompt: string) => {
   if (input instanceof HTMLTextAreaElement) {
     input.value = ${JSON.stringify(prompt)};
   } else {
-    input.innerText = ${JSON.stringify(prompt)};
+    input.textContent = ${JSON.stringify(prompt)};
   }
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
 
   const button = document.querySelector('button[data-testid="send-button"], button[aria-label*="Send prompt"], button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
 
-  if (button) {
+  if (button && button instanceof HTMLButtonElement && !button.disabled) {
     button.click();
     return { sent: true, method: 'button', selector: button.outerHTML.substring(0, 100) };
   }
@@ -200,13 +222,50 @@ const sendPrompt = async (windowId: string, prompt: string) => {
 
 const ensureFileInputVisible = async (windowId: string) => {
   const script = `(() => {
-  const before = document.querySelector('input[type="file"]');
-  const attachButton = document.querySelector(
-    'button[aria-label*="attach" i], button[aria-label*="upload" i], button[data-testid*="attach" i], button[title*="attach" i]'
-  );
-  if (attachButton) attachButton.click();
-  const after = document.querySelector('input[type="file"]');
-  return { hadFileInput: !!before, clickedAttach: !!attachButton, hasFileInput: !!after };
+  const findFileInput = () =>
+    document.querySelector(
+      'input[type="file"], input[type="file"][accept], input[type="file"][multiple]'
+    );
+
+  const before = findFileInput();
+
+  // ChatGPT has a few different UIs for attaching files/images. Try the most likely buttons.
+  const buttonSelectors = [
+    // Generic attach/upload
+    'button[aria-label*="attach" i]',
+    'button[aria-label*="upload" i]',
+    'button[data-testid*="attach" i]',
+    'button[title*="attach" i]',
+    // Images mode tends to show a small image icon button in the prompt bar.
+    'button[aria-label*="image" i]',
+    'button[aria-label*="add image" i]',
+    'button[aria-label*="add images" i]',
+    'button[aria-label*="add an image" i]',
+    // Fallback: any button near the prompt bar with an SVG icon.
+    '#prompt-textarea ~ button',
+    '[data-testid*="composer" i] button',
+  ];
+
+  let clickedSelector = null;
+  for (const sel of buttonSelectors) {
+    const el = document.querySelector(sel);
+    if (el instanceof HTMLButtonElement) {
+      el.click();
+      clickedSelector = sel;
+      break;
+    }
+  }
+
+  const after = findFileInput();
+  if (after && after instanceof HTMLInputElement) {
+    after.setAttribute('data-aglit-chatgpt-upload', '1');
+  }
+  return {
+    hadFileInput: !!before,
+    clickedSelector,
+    hasFileInput: !!after,
+    selector: after ? 'input[data-aglit-chatgpt-upload="1"]' : null,
+  };
 })()`;
   return runBrowserScript(windowId, script, 'Ensure ChatGPT file input visible');
 };
@@ -257,14 +316,15 @@ const maybeDownscaleImageForUpload = async (inputPath: string): Promise<string> 
   return inputPath;
 };
 
-const uploadFile = async (windowId: string, filePath: string) => {
+const uploadFile = async (windowId: string, filePath: string, selector?: string | null) => {
   const resolvedPath = await maybeDownscaleImageForUpload(filePath);
   const response = await runTool({
     toolName: 'p1_browser',
     args: {
       action: 'select_file',
       windowId,
-      selector: 'input[type="file"]',
+      selector:
+        typeof selector === 'string' && selector.trim().length ? selector : 'input[type="file"]',
       filePath: resolvedPath,
     },
     reason: 'Upload image file to ChatGPT',
@@ -506,24 +566,51 @@ const downloadImageViaDataUrl = async (params: {
       auto_download_data_url: true,
       timeout: Math.min(Math.max(params.timeoutMs, 1000), 60000),
       code: `(() => {
-  const url = ${JSON.stringify(params.imageUrl)};
-  const toDataUrlFromFetch = async (u) => {
-    const res = await fetch(u);
-    if (!res.ok) throw new Error('fetch_failed_' + res.status);
-    const blob = await res.blob();
-    return await new Promise((resolve, reject) => {
+  const primaryUrl = ${JSON.stringify(params.imageUrl)};
+
+  const isImageContentType = (ct) => typeof ct === 'string' && /^image\\//i.test(ct.trim());
+  const isLikelyImage = (ct) => {
+    const v = (ct || '').trim().toLowerCase();
+    if (!v) return true; // some blob: responses omit content-type
+    if (isImageContentType(v)) return true;
+    if (v === 'application/octet-stream') return true;
+    return false;
+  };
+
+  const blobToDataUrl = (blob) =>
+    new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result);
       reader.onerror = () => reject(new Error('file_reader_failed'));
       reader.readAsDataURL(blob);
     });
+
+  const toDataUrlFromFetch = async (u) => {
+    const tryFetch = async (credentials) => {
+      const res = await fetch(u, { credentials, cache: 'no-store' });
+      if (!res.ok) throw new Error('fetch_failed_' + res.status);
+      const ct = res.headers.get('content-type') || '';
+      const blob = await res.blob();
+      if (!blob || !blob.size) throw new Error('fetch_empty_blob');
+      if (!isLikelyImage(ct)) throw new Error('fetch_not_image_' + ct);
+      return await blobToDataUrl(blob);
+    };
+
+    // First try without credentials (best chance to pass CORS). If that fails, try credentialed.
+    try {
+      return await tryFetch('omit');
+    } catch (e1) {
+      return await tryFetch('include');
+    }
   };
 
-  const toDataUrlFromCanvas = () => {
+  // Best-effort fallback: attempt to convert via canvas. This will fail on cross-origin images
+  // (tainted canvas), but works for same-origin/blob URLs.
+  const toDataUrlFromCanvas = (u) => {
     const imgs = Array.from(document.querySelectorAll('img'));
     const pick = imgs.find(img => {
       const s = img.currentSrc || img.src || '';
-      return s === url;
+      return s === u;
     }) || imgs[0];
     if (!pick) throw new Error('no_img_element');
     const w = pick.naturalWidth || pick.width || 0;
@@ -538,15 +625,34 @@ const downloadImageViaDataUrl = async (params: {
     return canvas.toDataURL('image/png');
   };
 
+  // Try to find a better URL than <img src> when possible (some UIs wrap images with a same-origin link).
+  const tryUrls = [];
+  tryUrls.push(primaryUrl);
+  try {
+    const imgs = Array.from(document.querySelectorAll('img'));
+    const match = imgs.find(img => (img.currentSrc || img.src || '') === primaryUrl);
+    const a = match ? match.closest('a') : null;
+    if (a && a instanceof HTMLAnchorElement && a.href && /^https?:\\/\\//i.test(a.href)) {
+      tryUrls.unshift(a.href);
+    }
+  } catch {}
+
   return (async () => {
-    try {
-      return await toDataUrlFromFetch(url);
-    } catch (e1) {
+    const errors = [];
+    for (const u of tryUrls) {
+      if (!u) continue;
       try {
-        return toDataUrlFromCanvas();
-      } catch (e2) {
-        return { ok: false, error: String(e1), error2: String(e2), url };
+        return await toDataUrlFromFetch(u);
+      } catch (e) {
+        errors.push({ url: u, error: String(e) });
       }
+    }
+
+    // Canvas fallback (may still succeed for blob:/same-origin)
+    try {
+      return toDataUrlFromCanvas(primaryUrl);
+    } catch (e2) {
+      return { ok: false, errors, error2: String(e2), url: primaryUrl };
     }
   })();
 })()`,
@@ -556,6 +662,11 @@ const downloadImageViaDataUrl = async (params: {
   });
 
   const meta = unwrapToolResult(response) || {};
+  const returned = (meta as any)?.returnValue ?? (meta as any)?.structuredResponse?.result;
+  if (returned && typeof returned === 'object' && (returned as any).ok === false) {
+    const detail = JSON.stringify(returned);
+    throw new Error(`Failed to convert ChatGPT image to data URL (${detail.slice(0, 500)})`);
+  }
   const download = (meta as any)?.structuredResponse?.download as
     | { filePath?: string; fileName?: string; streamId?: string }
     | undefined;
@@ -572,6 +683,8 @@ const waitForGeneratedImage = async (
   baselineUrls?: string[]
 ): Promise<{ media: MediaExtraction; candidate?: ImageCandidate; assistantText?: string }> => {
   const deadline = Date.now() + Math.max(0, maxWaitMs);
+  const startedAt = Date.now();
+  let lastLogAt = startedAt;
   let lastMedia: MediaExtraction = { imageUrls: [] };
   let lastAssistantText: string | undefined;
   let lastCandidate: ImageCandidate | undefined;
@@ -579,8 +692,8 @@ const waitForGeneratedImage = async (
 
   while (Date.now() < deadline) {
     const [media, candidateResult] = await Promise.all([
-      extractMedia(windowId),
-      extractLatestAssistantImageCandidate(windowId),
+      extractMedia(windowId).catch(() => ({ imageUrls: [] }) as MediaExtraction),
+      extractLatestAssistantImageCandidate(windowId).catch(() => ({}) as any),
     ]);
     // Filter out any pre-existing images (stale content from an older chat).
     const freshUrls = media.imageUrls.filter(u => !baseline.has(u));
@@ -597,6 +710,15 @@ const waitForGeneratedImage = async (
     }
     if (lastMedia.imageUrls.length) {
       return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
+    }
+
+    const now = Date.now();
+    // Helpful for debugging CI/dev hangs without being too spammy.
+    if (now - lastLogAt > 12000) {
+      lastLogAt = now;
+      console.error(
+        `[custom_chatgpt] waiting_for_image elapsedMs=${now - startedAt} baseline=${baseline.size}`
+      );
     }
     await sleep(2000);
   }
@@ -703,30 +825,60 @@ const run = async () => {
       throw new Error('prompt is required for generate_image/edit_image actions.');
     }
 
-    // Start clean to make extraction more reliable.
-    await ensureImagesMode(nav.windowId);
-    await sleep(400);
-    await openNewChat(nav.windowId);
-    await sleep(500);
+    let phase = 'init';
 
+    // Guard against hangs inside browser automation calls (we've seen rare cases where the
+    // underlying browser step never returns despite per-call timeouts).
+    const hardTimeoutMs = Math.min(Math.max(30_000, input.resultWaitMs + 60_000), 420_000);
+    const hardDeadline = Date.now() + hardTimeoutMs;
+    const hardTimer = setTimeout(() => {
+      const msg = `Hard timeout after ${hardTimeoutMs}ms during ${input.action} (phase=${phase})`;
+      console.error(`[custom_chatgpt] ${msg}`);
+      const output: ChatgptToolOutput = { success: false, action: input.action, error: msg };
+      console.log(JSON.stringify(output, null, 2));
+      process.exit(1);
+    }, hardTimeoutMs);
+
+    // ChatGPT image generation is significantly more reliable in Images mode than in a random
+    // chat thread (and the UI/DOM differs). Ensure we are in Images mode before proceeding.
+    phase = 'ensure_images_mode';
+    await ensureImagesMode(nav.windowId);
+    await sleep(750);
+
+    let uploadSelector: string | null | undefined;
     if (input.action === 'edit_image') {
       if (!input.imageFilePath) {
         throw new Error('imageFilePath is required for edit_image action.');
       }
-      data = await ensureFileInputVisible(nav.windowId);
+      phase = 'ensure_file_input';
+      const fileUi = await ensureFileInputVisible(nav.windowId);
+      uploadSelector =
+        fileUi && typeof fileUi === 'object' && typeof (fileUi as any).selector === 'string'
+          ? ((fileUi as any).selector as string)
+          : null;
+      data = fileUi;
       await sleep(250);
-      const uploadResult = await uploadFile(nav.windowId, input.imageFilePath);
+      phase = 'upload_file';
+      const uploadResult = await uploadFile(nav.windowId, input.imageFilePath, uploadSelector);
       data = { ...(data || {}), uploadResult: JSON.stringify(uploadResult) };
       await sleep(500);
     }
 
+    const overallDeadline = Date.now() + Math.max(0, input.resultWaitMs);
+
+    // Capture baseline BEFORE sending prompt so we don't accidentally include fast results.
+    phase = 'baseline_extract_media';
+    const baselineMedia = await extractMedia(nav.windowId);
+
+    phase = 'send_prompt';
     const sendResult = await sendPrompt(nav.windowId, input.prompt);
     data = { ...(data || {}), sendResult: JSON.stringify(sendResult) };
 
-    const baselineMedia = await extractMedia(nav.windowId);
+    const remainingForGeneration = Math.max(0, overallDeadline - Date.now());
+    phase = 'wait_for_generated_image';
     const waited = await waitForGeneratedImage(
       nav.windowId,
-      input.resultWaitMs,
+      remainingForGeneration,
       baselineMedia.imageUrls
     );
     imageUrls = waited.media.imageUrls;
@@ -734,37 +886,53 @@ const run = async () => {
     const candidate =
       waited.candidate ||
       (imageUrls?.length ? { src: imageUrls[imageUrls.length - 1] } : undefined);
+
+    console.error(
+      `[custom_chatgpt] candidate src=${candidate?.src ? candidate.src.slice(0, 120) : 'none'} href=${(candidate as any)?.href ? String((candidate as any).href).slice(0, 120) : 'none'} images=${imageUrls?.length ?? 0}`
+    );
     if (candidate?.src) {
       const fileNameHint =
         input.action === 'edit_image' ? 'chatgpt-edit.png' : 'chatgpt-generate.png';
+      // Don't tie download time to `resultWaitMs` (image generation can consume most of it).
+      // Instead, allocate a bounded chunk of the remaining hard timeout for downloading.
+      const remainingHardMs = Math.max(1000, hardDeadline - Date.now() - 2000);
+      const downloadBudgetMs = Math.min(90_000, remainingHardMs);
+      const urlToDownload = candidate.href || candidate.src;
+      // Prefer download streaming (no massive base64/data URL payloads through extension/native messaging).
+      // Fall back to in-page data URL conversion only if the direct download path fails.
       try {
-        downloadedImagePath = await downloadImageViaDataUrl({
-          windowId: nav.windowId,
-          imageUrl: candidate.src,
-          fileName: fileNameHint,
-          timeoutMs: Math.min(input.resultWaitMs, 60000),
-        });
-        downloadedImageSource = 'data_url';
-      } catch {
-        const urlToDownload = candidate.href || candidate.src;
-        if (urlToDownload && /^https?:\/\//i.test(urlToDownload)) {
+        phase = 'download_file';
+        if (urlToDownload && typeof urlToDownload === 'string' && urlToDownload.trim().length) {
           downloadedImagePath = await downloadFileToSession({
             windowId: nav.windowId,
             url: urlToDownload,
             fileName: fileNameHint,
-            timeoutMs: input.resultWaitMs,
+            timeoutMs: downloadBudgetMs,
           });
           downloadedImageSource = 'download_file';
         }
+      } catch (error) {
+        console.warn('[custom_chatgpt] download_file failed; falling back to data_url:', error);
+        phase = 'download_data_url';
+        downloadedImagePath = await downloadImageViaDataUrl({
+          windowId: nav.windowId,
+          imageUrl: candidate.src,
+          fileName: fileNameHint,
+          timeoutMs: Math.min(downloadBudgetMs, 60000),
+        });
+        downloadedImageSource = 'data_url';
       }
     }
 
+    phase = 'capture_screenshot';
     resultScreenshotPath = await captureScreenshot(
       nav.appId,
       input.action === 'edit_image'
         ? 'Capture ChatGPT screenshot after image edit'
         : 'Capture ChatGPT screenshot after image generation'
     );
+
+    clearTimeout(hardTimer);
   } else if (input.action === 'search_conversations') {
     if (!input.query) {
       throw new Error('query is required for search_conversations action.');

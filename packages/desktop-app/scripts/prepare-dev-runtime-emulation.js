@@ -137,6 +137,20 @@ function ensureRuntimeSourceReady() {
   }
 }
 
+function shouldCopyPackageEntry(packageRoot, entryPath) {
+  const rel = path.relative(packageRoot, entryPath);
+  if (!rel || rel === '.') {
+    return true;
+  }
+
+  // pnpm creates per-package node_modules trees composed mostly of symlinks.
+  // If we dereference+copy them, we duplicate huge dependency graphs and can hit
+  // collisions like EEXIST on nested `node_modules/.bin` during runtime assembly.
+  // Top-level deps are copied separately via the provider closure.
+  const parts = rel.split(path.sep);
+  return !parts.includes('node_modules');
+}
+
 function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
   const sourcePath = path.join(ROOT_NODE_MODULES, ...packageName.split('/'));
   const destinationPath = path.join(runtimeNodeModulesRoot, ...packageName.split('/'));
@@ -149,6 +163,7 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
     dereference: true,
     force: true,
     errorOnExist: false,
+    filter: entryPath => shouldCopyPackageEntry(sourcePath, entryPath),
   });
 }
 
@@ -164,6 +179,7 @@ function copyWorkspacePackageIntoRuntime({ packageName, runtimeNodeModulesRoot }
     dereference: true,
     force: true,
     errorOnExist: false,
+    filter: entryPath => shouldCopyPackageEntry(sourcePath, entryPath),
   });
 }
 
@@ -189,6 +205,22 @@ function linkOrCopyDirectory(sourcePath, destinationPath) {
   }
 }
 
+function linkDirectoryOnly(sourcePath, destinationPath) {
+  if (!fs.existsSync(sourcePath)) {
+    return false;
+  }
+  fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  fs.rmSync(destinationPath, { recursive: true, force: true });
+
+  try {
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(sourcePath, destinationPath, linkType);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function preparePackagedLikeResources(runtimeContainerDir) {
   const runtimeResourcesRoot = path.join(runtimeContainerDir, 'resources');
   fs.mkdirSync(runtimeResourcesRoot, { recursive: true });
@@ -206,26 +238,40 @@ function preparePackagedLikeResources(runtimeContainerDir) {
     linkOrCopyDirectory(sourcePath, destinationPath);
   }
 
-  // Emulate packaged runtime: only manifest is present under resources/python-venvs.
-  const sourceManifestPath = path.join(
-    PACKAGE_DIR,
-    'resources',
-    'python-venvs',
-    process.platform,
-    'manifest.json'
-  );
-  const destinationManifestPath = path.join(
-    runtimeResourcesRoot,
-    'python-venvs',
-    process.platform,
-    'manifest.json'
-  );
-  fs.rmSync(path.join(runtimeResourcesRoot, 'python-venvs'), { recursive: true, force: true });
-  fs.mkdirSync(path.dirname(destinationManifestPath), { recursive: true });
-  if (!fs.existsSync(sourceManifestPath)) {
-    throw new Error(`Missing runtime venv manifest: ${sourceManifestPath}`);
+  // Local dev should work even when the current version isn't published to GitHub Releases yet.
+  // Prefer linking local venv archives (whisper.tar.gz / vision.tar.gz) into the emulated resources
+  // root, and fall back to manifest-only when symlinks aren't available (common on Windows).
+  const includeArchives = process.env.AGLIT_DEV_RUNTIME_INCLUDE_VENV_ARCHIVES !== '0';
+  const venvSourceRoot = path.join(PACKAGE_DIR, 'resources', 'python-venvs');
+  const venvDestRoot = path.join(runtimeResourcesRoot, 'python-venvs');
+
+  let venvsLinked = false;
+  if (includeArchives) {
+    venvsLinked = linkDirectoryOnly(venvSourceRoot, venvDestRoot);
   }
-  fs.copyFileSync(sourceManifestPath, destinationManifestPath);
+
+  if (!venvsLinked) {
+    // Emulate packaged runtime: only manifest is present under resources/python-venvs.
+    const sourceManifestPath = path.join(
+      PACKAGE_DIR,
+      'resources',
+      'python-venvs',
+      process.platform,
+      'manifest.json'
+    );
+    const destinationManifestPath = path.join(
+      runtimeResourcesRoot,
+      'python-venvs',
+      process.platform,
+      'manifest.json'
+    );
+    fs.rmSync(path.join(runtimeResourcesRoot, 'python-venvs'), { recursive: true, force: true });
+    fs.mkdirSync(path.dirname(destinationManifestPath), { recursive: true });
+    if (!fs.existsSync(sourceManifestPath)) {
+      throw new Error(`Missing runtime venv manifest: ${sourceManifestPath}`);
+    }
+    fs.copyFileSync(sourceManifestPath, destinationManifestPath);
+  }
 
   return runtimeResourcesRoot;
 }

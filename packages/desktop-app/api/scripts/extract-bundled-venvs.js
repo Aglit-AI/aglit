@@ -392,6 +392,19 @@ async function verifyArchiveChecksum(
  */
 function getBundledPythonPath() {
   const appPath = getAppInstallationPath();
+  // Packaged-like layout uses `<Resources>/python-standalone/...`.
+  // Repo layout during local execution uses `<repo>/resources/python-standalone/...`.
+  const candidateRoots = [appPath, path.join(appPath, 'resources')];
+  for (const root of candidateRoots) {
+    const candidate =
+      process.platform === 'win32'
+        ? path.join(root, 'python-standalone', 'python', 'python.exe')
+        : path.join(root, 'python-standalone', 'python', 'bin', 'python3.11');
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  // Default to the packaged-like location; callers will handle missing file.
   return process.platform === 'win32'
     ? path.join(appPath, 'python-standalone', 'python', 'python.exe')
     : path.join(appPath, 'python-standalone', 'python', 'bin', 'python3.11');
@@ -453,6 +466,15 @@ function fixPythonSymlinks(venvPath) {
   }
 
   return true;
+}
+
+function pathExistsOrSymlink(filePath) {
+  try {
+    fs.lstatSync(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -565,30 +587,38 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
   const forceFixSymlinks = process.env.AGLIT_FORCE_FIX_SYMLINKS === '1';
 
   // Skip if already extracted and valid with bundled Python
-  if (!force && fs.existsSync(pythonPath)) {
-    const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
-
+  // NOTE: `pythonPath` is usually a symlink. `existsSync` follows it, so a dangling symlink
+  // appears as "missing" even though we can repair it. Use `lstatSync` to detect that case.
+  if (!force && pathExistsOrSymlink(pythonPath)) {
     // Check if symlink points to bundled Python
     if (!isUsingBundledPython(pythonPath, destDir)) {
-      // Try to fix symlinks first before re-extracting (much faster)
-      if (isPackaged) {
-        log(`🔗 ${venvName} has incorrect symlinks, fixing...`);
-        if (fixPythonSymlinks(venvPath)) {
-          // Verify the fix worked
-          const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
-          if (result.status === 0) {
-            log(`✅ ${venvName} symlinks fixed successfully`);
-            return { extracted: false, skipped: true, fixed: true };
-          }
+      // Try to fix symlinks first before re-extracting (much faster).
+      // Required in BOTH packaged and dev runs because venvs are extracted into userData
+      // (relative symlinks like ../../../python-standalone/... won't resolve from there).
+      log(`🔗 ${venvName} has incorrect/broken symlinks, fixing...`);
+      if (fixPythonSymlinks(venvPath) || forceFixSymlinks) {
+        const result = spawnSync(pythonPath, ['--version'], {
+          encoding: 'utf8',
+          timeout: 5000,
+          // Extracted venvs often rely on bundled python-build-standalone; without PYTHONHOME,
+          // Python can fail to import `encodings` and crash at startup.
+          env: getBundledPythonEnv(),
+        });
+        if (result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
+          log(`✅ ${venvName} symlinks fixed successfully`);
+          return { extracted: false, skipped: true, fixed: true };
         }
-        // Symlink fix failed, need to re-extract
-        log(`⚠️  ${venvName} symlink fix failed, re-extracting...`);
-      } else {
-        log(`⚠️  ${venvName} uses wrong Python, re-extracting...`);
       }
+
+      // Symlink fix failed, need to re-extract.
+      log(`⚠️  ${venvName} symlink fix failed, re-extracting...`);
       fs.rmSync(venvPath, { recursive: true, force: true });
     } else {
-      const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
+      const result = spawnSync(pythonPath, ['--version'], {
+        encoding: 'utf8',
+        timeout: 5000,
+        env: getBundledPythonEnv(),
+      });
       if (result.status === 0) {
         if (verifyVenvDependencies(venvName, venvPath)) {
           // Already extracted and using bundled Python with required modules
@@ -630,14 +660,11 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
       }
 
       // Verify extraction
-      const isPackaged = process.resourcesPath && !process.resourcesPath.includes('node_modules');
       if (!fs.existsSync(pythonPath)) {
-        if (isPackaged || forceFixSymlinks) {
-          if (fixPythonSymlinks(venvPath)) {
-            log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
-          } else {
-            log(`⚠️  ${venvName} symlink fix failed - STT/TTS may not work`);
-          }
+        if (fixPythonSymlinks(venvPath)) {
+          log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
+        } else if (forceFixSymlinks) {
+          log(`⚠️  ${venvName} symlink fix failed - STT/TTS may not work`);
         }
       }
 

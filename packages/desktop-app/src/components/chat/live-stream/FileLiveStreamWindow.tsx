@@ -6,7 +6,7 @@ import { File, FileText, Save } from 'lucide-react';
 
 import { p1_fileTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
+import { SecureAudio, SecureImage, SecureTrack, SecureVideo } from '../../shared/SecureMedia';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -21,7 +21,7 @@ import {
 } from './live-stream-props';
 
 /** File type categories for rendering */
-type FileCategory = 'image' | 'video' | 'pdf' | 'code' | 'unknown';
+type FileCategory = 'image' | 'video' | 'audio' | 'pdf' | 'code' | 'unknown';
 
 type FileStreamIconPalette = {
   accent: string;
@@ -45,6 +45,7 @@ const TEXT_SPAN_DEFAULT_COLOR = '#38bdf8';
 const FILE_STREAM_ICON_COLORS: Record<FileCategory, FileStreamIconPalette> = {
   code: { accent: '#7dd3fc', background: '#0f172a' },
   image: { accent: '#f472b6', background: '#2b1034' },
+  audio: { accent: '#34d399', background: '#062a1c' },
   pdf: { accent: '#fb7185', background: '#3b101c' },
   video: { accent: '#facc15', background: '#2a1f0a' },
   unknown: { accent: '#cbd5f5', background: '#1f2140' },
@@ -228,6 +229,11 @@ function inferFileCategory(filePath?: string | null, windowName?: string | null)
   // Video extensions
   if (/\.(mp4|webm|mov|avi|mkv|m4v)$/i.test(lower)) {
     return 'video';
+  }
+
+  // Audio extensions
+  if (/\.(mp3|wav|m4a|aac|ogg|flac)$/i.test(lower)) {
+    return 'audio';
   }
 
   // PDF
@@ -995,7 +1001,38 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               isPreview ? 'p-0' : 'p-2'
             }`}
           >
-            <SecureVideo src={latestVisualSrc} controls className="max-h-full max-w-full rounded" />
+            <SecureVideo src={latestVisualSrc} controls className="max-h-full max-w-full rounded">
+              {(event.subtitleTracks ?? [])
+                .filter(track => track && typeof track.path === 'string' && track.path.trim())
+                .map((track, idx) => {
+                  const src = resolveSessionAssetSrc([track.path]) ?? track.path;
+                  const label =
+                    (typeof track.label === 'string' && track.label.trim()) ||
+                    (typeof track.language === 'string' && track.language.trim()) ||
+                    `Subtitles ${idx + 1}`;
+                  return (
+                    <SecureTrack
+                      key={`${track.path}-${idx}`}
+                      src={src}
+                      kind={track.kind ?? 'subtitles'}
+                      srcLang={track.language}
+                      label={label}
+                      default={track.default === true}
+                    />
+                  );
+                })}
+            </SecureVideo>
+          </div>
+        ) : fileCategory === 'audio' && latestVisualSrc ? (
+          /* Audio files */
+          <div
+            className={`h-full flex items-start justify-start bg-slate-900/50 ${
+              isPreview ? 'p-0' : 'p-3'
+            }`}
+          >
+            <div className="w-full">
+              <SecureAudio src={latestVisualSrc} controls preload="metadata" className="w-full" />
+            </div>
           </div>
         ) : fileCategory === 'pdf' && latestVisualSrc ? (
           /* PDF files */

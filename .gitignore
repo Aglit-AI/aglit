@@ -74,6 +74,8 @@ latest
 tmp-*
 temp-*
 .tmp-*
+# Occasionally a stray template-expansion artifact ends up at repo root.
+*normalized.code*
 
 # macOS system files
 .DS_Store
@@ -232,6 +234,8 @@ packages/desktop-app/native/windows-camera-capture-helper/obj/
 # Temporary and generated output files
 packages/desktop-app/.tmp-*
 .tmp/
+scripts/tmp/
+packages/web-tools/scripts/tmp/
 release-test-fast/
 release-test-full/
 release-test-win/

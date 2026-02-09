@@ -5803,6 +5803,20 @@ if (shouldStartElectronApp) {
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
       console.log('✅ [Startup] Services initialized, app ready');
 
+      // Handle Windows/Linux deep link passed in argv on first launch.
+      try {
+        const schemePrefix = `${APP_SCHEME}://`;
+        const deepLinkArg = process.argv.find(
+          arg => typeof arg === 'string' && arg.startsWith(schemePrefix)
+        );
+        if (deepLinkArg) {
+          console.log('🔗 [DeepLink] Startup argv deep link:', deepLinkArg);
+          await handleDeepLink(deepLinkArg);
+        }
+      } catch (error) {
+        console.warn('⚠️ [DeepLink] Failed to process startup argv deep link:', error);
+      }
+
       ensureVisionRuntimeInBackground('electron-startup');
     } catch (error) {
       console.error('❌ Failed to initialize application:', error);
@@ -5846,6 +5860,107 @@ async function handleDeepLink(url: string): Promise<void> {
 
   try {
     const parsed = new URL(url);
+
+    const userDataDirForDeepLink = app?.getPath ? app.getPath('userData') : null;
+    const sendToRendererWhenReady = (channel: string, payload: any) => {
+      if (!mainWindow) {
+        return;
+      }
+      const send = () => {
+        try {
+          mainWindow?.webContents?.send(channel, payload);
+        } catch (error) {
+          console.warn('⚠️ [DeepLink] Failed to send payload to renderer:', error);
+        }
+      };
+
+      try {
+        // If the page is still loading, wait for did-finish-load to avoid dropping the message.
+        if (mainWindow.webContents.isLoadingMainFrame()) {
+          mainWindow.webContents.once('did-finish-load', send);
+          return;
+        }
+      } catch {
+        // Best-effort.
+      }
+      send();
+    };
+
+    const resolveAgentIdForSessionId = (sessionId: string): string | null => {
+      if (!userDataDirForDeepLink) {
+        return null;
+      }
+      try {
+        const agentsDir = path.join(userDataDirForDeepLink, 'agents');
+        if (!fs.existsSync(agentsDir)) {
+          return null;
+        }
+        const entries = fs.readdirSync(agentsDir, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const agentId = entry.name;
+          const sessionPath = path.join(agentsDir, agentId, 'sessions', sessionId);
+          if (fs.existsSync(sessionPath)) {
+            return agentId;
+          }
+        }
+      } catch (error) {
+        console.warn('⚠️ [DeepLink] Failed to resolve agent for session:', error);
+      }
+      return null;
+    };
+
+    // Handle chat open deep link: aglit-ai://chats/{sessionId}
+    // URL could be aglit-ai://chats/<sessionId> or aglit-ai:///chats/<sessionId>
+    const chatMatch =
+      parsed.pathname.match(/^\/?chats\/([^/]+)\/?$/) ||
+      parsed.pathname.match(/^\/?chat\/([^/]+)\/?$/) ||
+      ((parsed.host === 'chats' || parsed.host === 'chat') &&
+        parsed.pathname.match(/^\/?([^/]+)\/?$/)) ||
+      null;
+    if (parsed.host === 'chats' || parsed.host === 'chat' || chatMatch) {
+      const rawSessionId =
+        chatMatch && Array.isArray(chatMatch)
+          ? chatMatch[1]
+          : parsed.pathname.split('/').filter(Boolean)[1] || '';
+      let sessionId = (rawSessionId || '').trim();
+      try {
+        sessionId = decodeURIComponent(sessionId).trim();
+      } catch {
+        // Keep raw value if it wasn't valid URI encoding.
+      }
+      const explicitAgentId = parsed.searchParams.get('agentId')?.trim() || null;
+      const agentId = explicitAgentId || (sessionId ? resolveAgentIdForSessionId(sessionId) : null);
+      const modeParam = parsed.searchParams.get('mode')?.trim().toLowerCase();
+      const mode = modeParam === 'voice' ? 'voice' : 'text';
+
+      if (!sessionId) {
+        console.warn('⚠️ [DeepLink] chat deep link missing sessionId:', url);
+        return;
+      }
+      if (!agentId) {
+        console.warn('⚠️ [DeepLink] chat deep link could not resolve agentId for sessionId:', {
+          sessionId,
+          url,
+        });
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+          sendToRendererWhenReady('deep-link-open-chat', { sessionId, agentId: '', mode });
+        }
+        return;
+      }
+
+      console.log(
+        `💬 [DeepLink] Open chat requested - sessionId: ${sessionId}, agentId: ${agentId}`
+      );
+      if (mainWindow) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        sendToRendererWhenReady('deep-link-open-chat', { sessionId, agentId, mode });
+      }
+      return;
+    }
 
     // Handle agent import: aglit-ai://agents/{agentId}
     // URL could be aglit-ai://agents/xxx or aglit-ai:///agents/xxx
@@ -5992,6 +6107,16 @@ if (shouldStartElectronApp) {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+    }
+    try {
+      const schemePrefix = `${APP_SCHEME}://`;
+      const deepLinkArg = argv.find(arg => typeof arg === 'string' && arg.startsWith(schemePrefix));
+      if (deepLinkArg) {
+        console.log('🔗 [DeepLink] second-instance argv deep link:', deepLinkArg);
+        void handleDeepLink(deepLinkArg);
+      }
+    } catch (error) {
+      console.warn('⚠️ [DeepLink] Failed to process second-instance argv:', error);
     }
   });
 

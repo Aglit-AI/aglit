@@ -15,6 +15,8 @@ jest.mock('../chat/chat-orchestrator-service', () => ({
   emitEventToSession: jest.fn(),
   getActiveProviderInvocations: jest.fn(() => []),
   registerProviderInvocation: jest.fn(),
+  recordSessionActivity: jest.fn(),
+  resumePausedSession: jest.fn().mockResolvedValue({ resumed: false }),
   setSessionAutoApproveTools: jest.fn(),
   unregisterProviderInvocation: jest.fn(),
 }));

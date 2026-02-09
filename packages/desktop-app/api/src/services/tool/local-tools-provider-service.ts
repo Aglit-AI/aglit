@@ -100,6 +100,9 @@ export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'custom';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
+// Some action tools can install their backing app, or run useful headless actions even when the
+// GUI app is not installed yet. These should remain discoverable in p1_custom.
+const ACTION_TOOLS_ALLOW_MISSING_APP = new Set<string>(['custom_kdenlive', 'custom_musescore']);
 
 const MAX_CHARACTERS = 4000;
 
@@ -482,7 +485,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         if (fs.existsSync(pkgPath)) {
           try {
             const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-            if (pkg.name === 'aglit-ai-monorepo' || pkg.workspaces) {
+            // Be strict: some machines have unrelated package.json/workspaces higher up the tree
+            // (e.g. ~/Projects/package.json). Returning those breaks action-tool discovery.
+            if (pkg.name === 'aglit-ai-monorepo') {
               return dir;
             }
           } catch {
@@ -635,8 +640,14 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Build tools list - app installation checks are synchronous from cache
     const tools: CustomToolApiModel[] = [];
     for (const [toolId, metadata] of this.actionToolsCache.entries()) {
-      // Skip app tools if the app isn't installed (reads from background-refreshed cache)
-      if (metadata.appId && !this.isAppInstalled(metadata.appId)) {
+      // Skip app tools if the app isn't installed (reads from background-refreshed cache).
+      // Exception: some tools can run useful headless actions even without the GUI app present
+      // (e.g. custom_kdenlive uses ffmpeg for stitch/edit). Let those load regardless.
+      if (
+        metadata.appId &&
+        !ACTION_TOOLS_ALLOW_MISSING_APP.has(toolId) &&
+        !this.isAppInstalled(metadata.appId)
+      ) {
         continue;
       }
 
@@ -688,7 +699,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
     try {
       const metadata: ActionToolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8'));
-      if (metadata.appId && !this.isAppInstalled(metadata.appId)) {
+      if (
+        metadata.appId &&
+        !ACTION_TOOLS_ALLOW_MISSING_APP.has(toolId) &&
+        !this.isAppInstalled(metadata.appId)
+      ) {
         return null;
       }
       this.actionToolsCache.set(toolId, metadata);
@@ -1347,8 +1362,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           console.warn(`⚠️ [USER-TOOLS] Skipping non-finite number for key: ${key}`);
         }
       } else if (Array.isArray(value)) {
-        const sanitizedArray = value.map(v => this.sanitizeCliValue(String(v))).join(',');
-        const escaped = this.escapeShellArg(sanitizedArray);
+        // Preserve structured arrays by JSON-encoding them so action tools can parse them back.
+        // Many action tools (via shared/args.js) support JSON parsing for CLI values.
+        const jsonStr = JSON.stringify(value);
+        const escaped = this.escapeShellArg(jsonStr);
         cliParts.push(`--${key} ${escaped}`);
       } else if (typeof value === 'object') {
         const jsonStr = JSON.stringify(value);

@@ -7,7 +7,16 @@
  *
  * These components handle the async signing transparently.
  */
-import { ImgHTMLAttributes, VideoHTMLAttributes, memo, useEffect, useRef, useState } from 'react';
+import {
+  AudioHTMLAttributes,
+  ImgHTMLAttributes,
+  TrackHTMLAttributes,
+  VideoHTMLAttributes,
+  memo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import {
   getApiUrl,
@@ -839,6 +848,7 @@ export const SecureVideo = memo(function SecureVideo({
   src,
   fallback,
   onSignedUrlReady,
+  children,
   ...props
 }: SecureVideoProps) {
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
@@ -902,7 +912,99 @@ export const SecureVideo = memo(function SecureVideo({
     return null;
   }
 
-  return <video src={dataSrc} {...props} />;
+  return (
+    <video src={dataSrc} {...props}>
+      {children}
+    </video>
+  );
+});
+
+// ============================================================================
+// SecureAudio
+// ============================================================================
+
+export interface SecureAudioProps extends Omit<AudioHTMLAttributes<HTMLAudioElement>, 'src'> {
+  /** The audio source URL to sign and load */
+  src: string | undefined;
+  /** Optional fallback to show while signing/loading */
+  fallback?: React.ReactNode;
+  /** Optional callback when the signed URL is ready */
+  onSignedUrlReady?: (signedUrl: string) => void;
+}
+
+/**
+ * An audio component that automatically signs URLs for remote session requests.
+ *
+ * Use this instead of <audio> for any audio loaded from the API in remote chat mode.
+ * In non-remote mode, it behaves exactly like a regular <audio> tag.
+ */
+export const SecureAudio = memo(function SecureAudio({
+  src,
+  fallback,
+  onSignedUrlReady,
+  ...props
+}: SecureAudioProps) {
+  const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
+  const [isLoading, setIsLoading] = useState(true);
+  const mountedRef = useRef(true);
+  const currentUrlRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!src) {
+      setDataSrc(undefined);
+      setIsLoading(false);
+      currentUrlRef.current = undefined;
+      return;
+    }
+
+    if (src === currentUrlRef.current && dataSrc) {
+      return;
+    }
+
+    if (!urlNeedsSecureFetch(src)) {
+      setDataSrc(src);
+      setIsLoading(false);
+      currentUrlRef.current = src;
+      onSignedUrlReady?.(src);
+      return;
+    }
+
+    setIsLoading(true);
+    currentUrlRef.current = src;
+
+    fetchWithSignedHeaders(src)
+      .then(dataUrl => {
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(dataUrl);
+          setIsLoading(false);
+          onSignedUrlReady?.(dataUrl);
+        }
+      })
+      .catch(error => {
+        console.warn('[SecureAudio] Failed to fetch with signed headers:', error);
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(src);
+          setIsLoading(false);
+        }
+      });
+  }, [src, dataSrc, onSignedUrlReady]);
+
+  if (isLoading) {
+    return fallback ? <>{fallback}</> : null;
+  }
+
+  if (!dataSrc) {
+    return null;
+  }
+
+  return <audio src={dataSrc} {...props} />;
 });
 
 // ============================================================================
@@ -970,6 +1072,98 @@ export const SecureSource = memo(function SecureSource({ src, type }: SecureSour
   }
 
   return <source src={dataSrc} type={type} />;
+});
+
+// ============================================================================
+// SecureTrack (for use inside <video> for subtitles/captions)
+// ============================================================================
+
+export interface SecureTrackProps extends TrackHTMLAttributes<HTMLTrackElement> {
+  /** Subtitle/caption source URL to load (session asset URLs are supported). */
+  src: string | undefined;
+}
+
+const srtToVtt = (srt: string): string => {
+  const normalized = srt.replace(/\r\n/g, '\n').trim();
+  if (normalized.length === 0) {
+    return 'WEBVTT\n\n';
+  }
+  // Basic SRT -> VTT:
+  // - Add WEBVTT header
+  // - Replace "," with "." in timestamps
+  // - Keep cue numbering lines (they're allowed but not required)
+  const withDotTimestamps = normalized.replace(
+    /(\d{2}:\d{2}:\d{2}),(\d{3})\s*-->\s*(\d{2}:\d{2}:\d{2}),(\d{3})/g,
+    '$1.$2 --> $3.$4'
+  );
+  return `WEBVTT\n\n${withDotTimestamps}\n`;
+};
+
+const textToVttDataUrl = (text: string): string => {
+  return `data:text/vtt;charset=utf-8,${encodeURIComponent(text)}`;
+};
+
+export const SecureTrack = memo(function SecureTrack({ src, ...props }: SecureTrackProps) {
+  const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
+  const mountedRef = useRef(true);
+  const currentUrlRef = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!src) {
+      setDataSrc(undefined);
+      currentUrlRef.current = undefined;
+      return;
+    }
+
+    if (src === currentUrlRef.current && dataSrc) {
+      return;
+    }
+
+    currentUrlRef.current = src;
+
+    // For data URLs, pass through as-is.
+    if (src.startsWith('data:')) {
+      setDataSrc(src);
+      return;
+    }
+
+    const isSrt = /\.srt(\?|#|$)/i.test(src);
+
+    fetchTextWithSignedHeaders(src)
+      .then(text => {
+        if (!mountedRef.current || currentUrlRef.current !== src) {
+          return;
+        }
+        if (isSrt) {
+          setDataSrc(textToVttDataUrl(srtToVtt(text)));
+          return;
+        }
+        // If it already looks like VTT, keep it. Otherwise, still wrap as VTT data URL so
+        // Chromium's <track> parser doesn't depend on server Content-Type.
+        const trimmed = text.replace(/\r\n/g, '\n').trimStart();
+        const vttText = trimmed.startsWith('WEBVTT') ? trimmed : `WEBVTT\n\n${trimmed}\n`;
+        setDataSrc(textToVttDataUrl(vttText));
+      })
+      .catch(error => {
+        console.warn('[SecureTrack] Failed to fetch track:', error);
+        if (mountedRef.current && currentUrlRef.current === src) {
+          setDataSrc(undefined);
+        }
+      });
+  }, [src, dataSrc]);
+
+  if (!dataSrc) {
+    return null;
+  }
+
+  return <track src={dataSrc} {...props} />;
 });
 
 // ============================================================================

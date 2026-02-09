@@ -891,11 +891,36 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // We deliberately ignore session-config.json model because it may contain stale values
       // from when the session was initialized. The source of truth is always system settings.
       const systemDefaultModel = await getSystemDefaultModel();
+      const isModelCompatibleWithProvider = (
+        model: string | undefined,
+        provider: Provider
+      ): boolean => {
+        if (!model) return false;
+        const modelLower = model.toLowerCase();
+        switch (provider) {
+          case 'codex':
+            return modelLower.startsWith('gpt-') || modelLower.includes('codex');
+          case 'claude':
+            return modelLower.startsWith('claude-');
+          case 'gemini':
+            return modelLower.startsWith('gemini');
+          case 'qwen':
+            return modelLower.startsWith('qwen') || modelLower.startsWith('qwq');
+          case 'ollama':
+            return true;
+          default:
+            return true;
+        }
+      };
+
       const modelFromConfig =
         typeof agentConfig?.providerSettings?.chatModel === 'string' &&
         agentConfig.providerSettings.chatModel.trim().length > 0
           ? agentConfig.providerSettings.chatModel.trim()
-          : (systemDefaultModel ?? undefined);
+          : systemDefaultModel &&
+              isModelCompatibleWithProvider(systemDefaultModel, providerFromConfig)
+            ? systemDefaultModel
+            : undefined;
 
       const queueResponse = await fetchImpl(
         `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
@@ -1748,13 +1773,25 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `â„¹ï¸ [ProviderInvocationRouter] Session-config provider ${effectiveProviderForAgent} - using provider default model`
         );
       } else if (providerSource === 'agent' && agentModel) {
-        effectiveModelForAgent = agentModel;
-        verboseLog(`â„¹ï¸ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
+        if (isModelCompatibleWithProvider(agentModel, effectiveProviderForAgent)) {
+          effectiveModelForAgent = agentModel;
+          verboseLog(`â„¹ï¸ [ProviderInvocationRouter] Using agent model: ${agentModel}`);
+        } else {
+          verboseLog(
+            `â„¹ï¸ [ProviderInvocationRouter] Agent model ${agentModel} is not compatible with provider ${effectiveProviderForAgent} - using provider default model`
+          );
+        }
       } else if (providerSource === 'system' && systemDefaultModel) {
-        effectiveModelForAgent = systemDefaultModel;
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
-        );
+        if (isModelCompatibleWithProvider(systemDefaultModel, effectiveProviderForAgent)) {
+          effectiveModelForAgent = systemDefaultModel;
+          verboseLog(
+            `â„¹ï¸ [ProviderInvocationRouter] Using system default model: ${systemDefaultModel}`
+          );
+        } else {
+          verboseLog(
+            `â„¹ï¸ [ProviderInvocationRouter] System default model ${systemDefaultModel} is not compatible with provider ${effectiveProviderForAgent} - using provider default model`
+          );
+        }
       }
 
       // Vision Provider/Model Resolution (same precedence as chat)

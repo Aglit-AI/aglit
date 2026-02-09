@@ -6,6 +6,7 @@ import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { ChatLiveStreamWindow } from './ChatLiveStreamWindow';
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
+import { MusicLiveStreamWindow } from './MusicLiveStreamWindow';
 import { SketchLiveStreamWindow } from './SketchLiveStreamWindow';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
@@ -92,6 +93,25 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
       return (
         <FileLiveStreamWindow
           event={event}
+          fitPreviewToContent={fitPreviewToContent}
+          browserProfileId={browserProfileId}
+          variant={variant}
+          onClose={onClose}
+          showControls={showControls}
+          className={className}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+          startFrame={startFrame}
+          zIndex={zIndex}
+          compact={compact}
+          borderless={borderless}
+        />
+      );
+
+    case WELL_KNOWN_APP_IDS.MUSIC:
+      return (
+        <MusicLiveStreamWindow
+          event={event}
+          attachmentSessionId={attachmentSessionId}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}

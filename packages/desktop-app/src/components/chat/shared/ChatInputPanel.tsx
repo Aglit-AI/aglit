@@ -129,6 +129,8 @@ export interface ChatInputPanelProps {
   allowAppCapture?: boolean;
   /** When false, hides the camera capture option from the attachment menu. */
   allowCameraCapture?: boolean;
+  /** When false, hides the audio capture option from the attachment menu. */
+  allowAudioCapture?: boolean;
   /** When false, hides the sketch option from the attachment menu. */
   allowSketchCapture?: boolean;
   /** Todo/queue props (optional) */
@@ -157,6 +159,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   attachment,
   allowAppCapture = true,
   allowCameraCapture = true,
+  allowAudioCapture = true,
   allowSketchCapture = true,
   todo,
   suggestions,
@@ -499,6 +502,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             attachmentOverride={attachment as AttachmentProps | undefined}
             allowAppCapture={allowAppCapture}
             allowCameraCapture={allowCameraCapture}
+            allowAudioCapture={allowAudioCapture}
             allowSketchCapture={allowSketchCapture}
             showAttachmentSummary={false}
             renderTrailing={

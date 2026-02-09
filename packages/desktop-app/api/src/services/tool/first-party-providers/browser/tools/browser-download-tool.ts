@@ -128,7 +128,6 @@ export class BrowserDownloadTool extends BaseBrowserTool {
       : this.browserService.getSessionForAgent(agentId, undefined, windowId);
 
     const downloadReason = extractReasonFromArgs(args);
-    const waitForCompletion = args.wait_for_completion === true;
 
     // Determine browser type from session info
     const sessionInfo = this.browserService.getSessionInfo(sessionId);
@@ -286,71 +285,20 @@ export class BrowserDownloadTool extends BaseBrowserTool {
     try {
       let savedFile: { filePath: string; fileName: string; size: number } | null = null;
 
-      // Try Chrome extension first for Chrome browsers
-      if (browserType === 'chrome' && !page) {
+      // Prefer the Chrome/Edge extension path when available: it is truly async and progress is trackable.
+      if ((browserType === 'chrome' || browserType === 'edge') && !page) {
         const extensionAvailable = await this.extensionService.isExtensionAvailable();
         if (extensionAvailable) {
           console.log(`[BrowserDownload] Using Chrome extension for download: ${args.url}`);
-          if (waitForCompletion) {
-            const extensionResult = await this.downloadViaExtension(
-              streamId,
-              args.url,
-              expectedFileName
-            );
-            if (extensionResult) {
-              savedFile = extensionResult;
-            }
-          } else {
-            const extensionResult = await this.extensionService.requestDownload(
-              args.url,
-              expectedFileName,
-              streamId
-            );
-            if (!extensionResult.success || !extensionResult.downloadId) {
-              throw new Error(extensionResult.error || 'Extension download request failed');
-            }
-            this.downloadManager.attachDownloadId(streamId, extensionResult.downloadId);
-            return {
-              result: {
-                content: [
-                  {
-                    type: 'text',
-                    text: `✅ Download started. Stream ID: ${streamId}\n\nUse p1_browser with action "check_download_progress" and this stream ID to check progress.`,
-                  },
-                ],
-                isError: false,
-                _meta: {
-                  sessionId,
-                  windowId,
-                  agentId,
-                  action: 'browser_download',
-                  streamId,
-                  expectedFileName,
-                  reason: downloadReason,
-                  url: args.url,
-                  browserType,
-                  tabId,
-                },
-              },
-              sessionId,
-              skipAutomaticCapture: true,
-            };
+          const extensionResult = await this.extensionService.requestDownload(
+            args.url,
+            expectedFileName,
+            streamId
+          );
+          if (!extensionResult.success || !extensionResult.downloadId) {
+            throw new Error(extensionResult.error || 'Extension download request failed');
           }
-        }
-      }
-
-      if (!savedFile && page) {
-        savedFile = await this.processPlaywrightDownload(
-          page,
-          args.url,
-          streamId,
-          expectedFileName
-        );
-      } else if (!savedFile) {
-        // Try browser fetch first (preserves cookies/auth), fall back for CORS-blocked resources
-        if (!waitForCompletion) {
-          await this.triggerNativeDownload(windowId, args.url, expectedFileName, tabId);
-          this.downloadManager.updateDownloadMetadata(streamId, { status: 'running' });
+          this.downloadManager.attachDownloadId(streamId, extensionResult.downloadId);
           return {
             result: {
               content: [
@@ -377,7 +325,20 @@ export class BrowserDownloadTool extends BaseBrowserTool {
             skipAutomaticCapture: true,
           };
         }
+      }
 
+      if (!savedFile && page) {
+        savedFile = await this.processPlaywrightDownload(
+          page,
+          args.url,
+          streamId,
+          expectedFileName
+        );
+      } else if (!savedFile) {
+        // Try browser fetch first (preserves cookies/auth), fall back for CORS-blocked resources.
+        // We do not "fire-and-forget" native downloads here because we cannot reliably move them
+        // into the session downloads folder without waiting. (The extension path above is the
+        // supported async handle.)
         try {
           savedFile = await this.downloadViaBrowserFetch(
             windowId,
