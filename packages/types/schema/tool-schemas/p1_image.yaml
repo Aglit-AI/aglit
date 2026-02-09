@@ -91,7 +91,7 @@ p1_image:
             description: Warmup image height (default 256).
           warmupSteps:
             type: integer
-            description: Warmup steps (default 1).
+            description: Warmup steps (default 2).
       - type: object
         additionalProperties: false
         required: [action, backend]
