@@ -21,7 +21,8 @@ const EXPECTED_TOOL_IDS = [
 
   // File tools (1)
   'p1_file', // consolidated file operations
-  'p1_image', // local ComfyUI image generation/inpaint/upscale workflows
+  'p1_image', // local FLUX2 image generation/edit/upscale (auto backend)
+  'p1_comfy', // ComfyUI install/start/stop/open UI (not bundled)
 
   // Model management (1)
   'p1_model', // consolidated model + provider management
@@ -61,13 +62,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 25 first-party tools', () => {
+  it('verifies the schema has exactly 26 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(25);
+    expect(firstPartyIds.length).toBe(26);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 

@@ -437,6 +437,10 @@ export const loadMfluxWorkerModels = async (params: {
 }): Promise<{ loaded: any; pid?: number }> => {
   return await withWorkerTail(async () => {
     const client = await ensureWorkerRunning(params.mfluxRoot);
+    const warmupSteps =
+      params.warmup === true && typeof params.warmupSteps === 'number'
+        ? Math.max(2, Math.round(params.warmupSteps))
+        : params.warmupSteps;
     const result = await client.request<any>(
       'load',
       {
@@ -446,7 +450,7 @@ export const loadMfluxWorkerModels = async (params: {
         warmup: Boolean(params.warmup),
         warmupWidth: params.warmupWidth,
         warmupHeight: params.warmupHeight,
-        warmupSteps: params.warmupSteps,
+        warmupSteps,
       },
       30 * 60 * 1000
     );
@@ -509,32 +513,45 @@ export const runMfluxGenerateFlux2 = async (params: {
 
     // If a persistent worker is loaded, prefer it to keep the model warm in memory.
     try {
-      const status = getMfluxWorkerStatus();
-      if (status.running) {
-        const start = Date.now();
-        await withWorkerTail(async () => {
-          const client = await ensureWorkerRunning(params.mfluxRoot);
+      const start = Date.now();
+      await withWorkerTail(async () => {
+        const client = await ensureWorkerRunning(params.mfluxRoot);
+        const loadedQ = client.loaded?.flux2?.quantize ?? null;
+        const wantQ = typeof params.quantize === 'number' ? params.quantize : null;
+        const needsLoad =
+          !client.loaded?.flux2 || (typeof params.quantize === 'number' && loadedQ !== wantQ);
+        if (needsLoad) {
           await client.request(
-            'generate_flux2',
+            'load',
             {
-              seed: params.seed,
-              prompt: params.prompt,
-              steps: params.steps,
-              width: params.width,
-              height: params.height,
-              guidance: 1.0,
-              outputPath: out,
+              quantize: wantQ,
+              flux2: true,
+              seedvr2: false,
+              warmup: false,
             },
-            20 * 60 * 1000
+            30 * 60 * 1000
           );
-        });
-        return {
-          outputPath: out,
-          elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
-          stdout: '',
-          stderr: '',
-        };
-      }
+        }
+        await client.request(
+          'generate_flux2',
+          {
+            seed: params.seed,
+            prompt: params.prompt,
+            steps: params.steps,
+            width: params.width,
+            height: params.height,
+            guidance: 1.0,
+            outputPath: out,
+          },
+          20 * 60 * 1000
+        );
+      });
+      return {
+        outputPath: out,
+        elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
+        stdout: '',
+        stderr: '',
+      };
     } catch (error) {
       appendLog(`[mflux-worker] generate fallback to CLI: ${String(error)}`);
     }
@@ -595,31 +612,44 @@ export const runMfluxEditFlux2 = async (params: {
       path.join(mfluxOutputDir(), `p1_image_mflux_edit_${Date.now()}_${model}.png`);
 
     try {
-      const status = getMfluxWorkerStatus();
-      if (status.running) {
-        const start = Date.now();
-        await withWorkerTail(async () => {
-          const client = await ensureWorkerRunning(params.mfluxRoot);
+      const start = Date.now();
+      await withWorkerTail(async () => {
+        const client = await ensureWorkerRunning(params.mfluxRoot);
+        const loadedQ = client.loaded?.flux2?.quantize ?? null;
+        const wantQ = typeof params.quantize === 'number' ? params.quantize : null;
+        const needsLoad =
+          !client.loaded?.flux2 || (typeof params.quantize === 'number' && loadedQ !== wantQ);
+        if (needsLoad) {
           await client.request(
-            'edit_flux2',
+            'load',
             {
-              seed: params.seed,
-              prompt: params.prompt,
-              steps: params.steps,
-              guidance: 1.0,
-              imagePaths: params.imagePaths,
-              outputPath: out,
+              quantize: wantQ,
+              flux2: true,
+              seedvr2: false,
+              warmup: false,
             },
-            20 * 60 * 1000
+            30 * 60 * 1000
           );
-        });
-        return {
-          outputPath: out,
-          elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
-          stdout: '',
-          stderr: '',
-        };
-      }
+        }
+        await client.request(
+          'edit_flux2',
+          {
+            seed: params.seed,
+            prompt: params.prompt,
+            steps: params.steps,
+            guidance: 1.0,
+            imagePaths: params.imagePaths,
+            outputPath: out,
+          },
+          20 * 60 * 1000
+        );
+      });
+      return {
+        outputPath: out,
+        elapsedSec: Math.max(0.001, (Date.now() - start) / 1000),
+        stdout: '',
+        stderr: '',
+      };
     } catch (error) {
       appendLog(`[mflux-worker] edit fallback to CLI: ${String(error)}`);
     }
@@ -673,12 +703,29 @@ export const runMfluxUpscaleSeedvr2 = async (params: {
       params.outputPath?.trim() ||
       path.join(mfluxOutputDir(), `p1_image_mflux_upscale_seedvr2_${Date.now()}.png`);
 
-    try {
-      const status = getMfluxWorkerStatus();
-      if (status.running) {
+    // The worker path currently does not support a "low RAM" mode. On 16GB unified
+    // memory Macs, SeedVR2 can be much more reliable with the CLI `--low-ram` flag.
+    if (!params.lowRam) {
+      try {
         const start = Date.now();
         await withWorkerTail(async () => {
           const client = await ensureWorkerRunning(params.mfluxRoot);
+          const loadedQ = client.loaded?.seedvr2?.quantize ?? null;
+          const wantQ = typeof params.quantize === 'number' ? params.quantize : null;
+          const needsLoad =
+            !client.loaded?.seedvr2 || (typeof params.quantize === 'number' && loadedQ !== wantQ);
+          if (needsLoad) {
+            await client.request(
+              'load',
+              {
+                quantize: wantQ,
+                flux2: false,
+                seedvr2: true,
+                warmup: false,
+              },
+              30 * 60 * 1000
+            );
+          }
           await client.request(
             'upscale_seedvr2',
             {
@@ -697,9 +744,9 @@ export const runMfluxUpscaleSeedvr2 = async (params: {
           stdout: '',
           stderr: '',
         };
+      } catch (error) {
+        appendLog(`[mflux-worker] upscale fallback to CLI: ${String(error)}`);
       }
-    } catch (error) {
-      appendLog(`[mflux-worker] upscale fallback to CLI: ${String(error)}`);
     }
 
     const bin = mfluxBinPath(params.mfluxRoot, 'mflux-upscale-seedvr2');

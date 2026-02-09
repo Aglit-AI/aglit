@@ -5,11 +5,9 @@ import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
 import { compositeEditedWithMask } from './mask-composite';
 import {
-  asBackend,
   asNumber,
   asOptionalNumber,
   asString,
-  assertMacMemorySafeForFlux2,
   ensureFileExists,
   randomSeed,
   withDefaultQuality,
@@ -19,12 +17,10 @@ import {
   ensureComfyInstalled,
   executeComfyPrompt,
   getComfyStatus,
-  openComfyUi,
   resolveComfyRoot,
   resolveComfyPythonPath,
   stageComfyImageInput,
   startComfyServer,
-  stopComfyServer,
 } from '../comfy-runtime';
 import {
   ensureMfluxInstalled,
@@ -39,21 +35,11 @@ import { buildMfluxLoadResponse, buildMfluxUnloadResponse } from './image-tool-m
 import {
   buildFlux2GenerateWorkflow,
   buildFlux2InpaintWorkflow,
-  buildFluxFillInpaintWorkflow,
   buildImageScaleWorkflow,
 } from './workflows';
 
-type ImageAction =
-  | 'install'
-  | 'status'
-  | 'start'
-  | 'open_ui'
-  | 'stop'
-  | 'load'
-  | 'unload'
-  | 'generate'
-  | 'inpaint'
-  | 'upscale';
+type ImageAction = 'status' | 'load' | 'unload' | 'generate' | 'inpaint' | 'upscale';
+type ImageBackend = 'mflux' | 'comfy';
 
 const DEFAULT_PORT = 8188;
 const DEFAULT_GENERATE_WIDTH = 1024;
@@ -63,25 +49,16 @@ const DEFAULT_INPAINT_GUIDANCE = 2.5;
 const DEFAULT_INPAINT_MAX_SIDE = 512;
 const DEFAULT_GENERATE_STEPS = 6;
 const DEFAULT_GENERATE_GUIDANCE = 2.5;
-const DEFAULT_MFLUX_WIDTH = 768;
-const DEFAULT_MFLUX_HEIGHT = 512;
-const DEFAULT_MFLUX_STEPS = 4;
+const DEFAULT_MFLUX_WIDTH = 256;
+const DEFAULT_MFLUX_HEIGHT = 384;
+const DEFAULT_MFLUX_STEPS = process.platform === 'darwin' ? 2 : 4;
 const DEFAULT_MFLUX_QUANTIZE = 8;
+
+const supportsMflux = (): boolean => process.platform === 'darwin' && process.arch === 'arm64';
 
 const normalizeAction = (value: unknown): ImageAction => {
   const action = (asString(value) || 'status') as ImageAction;
-  const allowed: ImageAction[] = [
-    'install',
-    'status',
-    'start',
-    'open_ui',
-    'stop',
-    'load',
-    'unload',
-    'generate',
-    'inpaint',
-    'upscale',
-  ];
+  const allowed: ImageAction[] = ['status', 'load', 'unload', 'generate', 'inpaint', 'upscale'];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported image action: ${action}`);
   }
@@ -98,7 +75,7 @@ export class ImageTool extends BaseTool {
   }
 
   get shortDescription(): string {
-    return 'Install and run local ComfyUI image generation/inpainting workflows';
+    return 'Local FLUX2 image generation, editing (mask-based), and upscaling';
   }
 
   get categories(): string[] {
@@ -113,16 +90,8 @@ export class ImageTool extends BaseTool {
 
     try {
       switch (action) {
-        case 'install':
-          return await this.handleInstall(args);
         case 'status':
           return await this.handleStatus(args);
-        case 'start':
-          return await this.handleStart(args, false);
-        case 'open_ui':
-          return await this.handleStart(args, true);
-        case 'stop':
-          return await this.handleStop(args);
         case 'load':
           return await this.handleLoad(args);
         case 'unload':
@@ -154,8 +123,10 @@ export class ImageTool extends BaseTool {
     port: number;
     status: Awaited<ReturnType<typeof getComfyStatus>>;
   }> {
-    const comfyRoot = resolveComfyRoot(asString(args.comfyRoot));
-    const pythonPath = resolveComfyPythonPath(comfyRoot, asString(args.pythonPath));
+    // These low-level args are intentionally not part of the p1_image tool schema.
+    // Use p1_comfy if you want to explicitly manage the ComfyUI server.
+    const comfyRoot = resolveComfyRoot(undefined);
+    const pythonPath = resolveComfyPythonPath(comfyRoot, undefined);
     const requestedPort = asOptionalNumber(args.port);
 
     await ensureComfyInstalled({
@@ -185,123 +156,45 @@ export class ImageTool extends BaseTool {
     };
   }
 
-  private async handleInstall(args: Record<string, any>): Promise<CallToolResult> {
-    const comfyRoot = resolveComfyRoot(asString(args.comfyRoot));
-    const pythonPath = resolveComfyPythonPath(comfyRoot, asString(args.pythonPath));
-
-    const install = await ensureComfyInstalled({
-      comfyRoot,
-      pythonPath,
-      forceInstallRequirements: args.forceInstallRequirements === true,
-    });
-
-    const status = await getComfyStatus({
-      comfyRoot,
-      pythonPath,
-      port: asOptionalNumber(args.port),
-    });
-
-    const missingHint = describeMissingModelHint(status);
-
-    return this.createSuccessResult(
-      {
-        success: true,
-        action: 'install',
-        install,
-        status,
-        ...(missingHint ? { message: missingHint } : {}),
-      },
-      'system',
-      missingHint
-        ? `ComfyUI installed. ${missingHint}`
-        : 'ComfyUI installed and required FLUX models are present.'
-    );
-  }
-
   private async handleStatus(args: Record<string, any>): Promise<CallToolResult> {
-    const status = await getComfyStatus({
-      comfyRoot: asString(args.comfyRoot),
-      pythonPath: asString(args.pythonPath),
-      port: asOptionalNumber(args.port),
-    });
-
-    const missingHint = describeMissingModelHint(status);
+    const backend: ImageBackend = supportsMflux() ? 'mflux' : 'comfy';
+    const mfluxWorker = getMfluxWorkerStatus();
+    const status =
+      backend === 'comfy' ? await getComfyStatus({ port: asOptionalNumber(args.port) }) : null;
+    const missingHint = status ? describeMissingModelHint(status) : null;
     return this.createSuccessResult(
       {
         success: true,
         action: 'status',
-        ...status,
-        mfluxWorker: getMfluxWorkerStatus(),
+        backend,
+        mfluxWorker,
+        ...(status ? { comfy: status } : {}),
+        recommendations: supportsMflux()
+          ? {
+              macos: {
+                steps: 2,
+                width: 256,
+                height: 384,
+                quantize: 8,
+                note: 'Prefer small images + 2 steps, then upscale if needed.',
+              },
+            }
+          : undefined,
         ...(missingHint ? { message: missingHint } : {}),
       },
       'system',
-      missingHint ? `ComfyUI status retrieved. ${missingHint}` : 'ComfyUI status retrieved.'
-    );
-  }
-
-  private async handleStart(args: Record<string, any>, headed: boolean): Promise<CallToolResult> {
-    const comfyRoot = resolveComfyRoot(asString(args.comfyRoot));
-    const pythonPath = resolveComfyPythonPath(comfyRoot, asString(args.pythonPath));
-    const port = asOptionalNumber(args.port);
-
-    await ensureComfyInstalled({
-      comfyRoot,
-      pythonPath,
-      forceInstallRequirements: args.forceInstallRequirements === true,
-    });
-
-    const started = await startComfyServer({
-      comfyRoot,
-      pythonPath,
-      port,
-      headed,
-      startupTimeoutMs: asNumber(args.startupTimeoutMs, 120000),
-    });
-
-    if (headed) {
-      openComfyUi(started.port);
-    }
-
-    const status = await getComfyStatus({ comfyRoot, pythonPath, port: started.port });
-
-    return this.createSuccessResult(
-      {
-        success: true,
-        action: headed ? 'open_ui' : 'start',
-        ...started,
-        status,
-      },
-      'system',
-      headed
-        ? `ComfyUI is running and UI opened on http://127.0.0.1:${status.port}`
-        : `ComfyUI is running on http://127.0.0.1:${status.port}`
-    );
-  }
-
-  private async handleStop(args: Record<string, any>): Promise<CallToolResult> {
-    const port = asOptionalNumber(args.port);
-    const stop = await stopComfyServer({
-      port,
-      pid: asOptionalNumber(args.pid),
-    });
-
-    const status = await getComfyStatus({ port });
-
-    return this.createSuccessResult(
-      {
-        success: true,
-        action: 'stop',
-        ...stop,
-        status,
-      },
-      'system',
-      stop.stopped
-        ? `Stopped ComfyUI on port ${port}.`
-        : `No running ComfyUI instance found on port ${port}.`
+      supportsMflux()
+        ? 'Image backend ready (mflux/MLX). Tip: use 2 steps + small size, then upscale.'
+        : missingHint
+          ? `ComfyUI status retrieved. ${missingHint}`
+          : 'ComfyUI status retrieved.'
     );
   }
 
   private async handleLoad(args: Record<string, any>): Promise<CallToolResult> {
+    if (!supportsMflux()) {
+      throw new Error('load is only supported on macOS Apple Silicon (mflux/MLX).');
+    }
     const response = await buildMfluxLoadResponse({
       args,
       defaultQuantize: DEFAULT_MFLUX_QUANTIZE,
@@ -310,6 +203,13 @@ export class ImageTool extends BaseTool {
   }
 
   private async handleUnload(args: Record<string, any>): Promise<CallToolResult> {
+    if (!supportsMflux()) {
+      return this.createSuccessResult(
+        { success: true, action: 'unload', stopped: true },
+        'system',
+        'No mflux worker running (non-mac platform).'
+      );
+    }
     const response = await buildMfluxUnloadResponse({ args });
     return this.createSuccessResult(response.data, 'system', response.message);
   }
@@ -321,11 +221,7 @@ export class ImageTool extends BaseTool {
     }
     const effectivePrompt = withDefaultQuality(prompt);
 
-    const backend = asBackend(args.backend);
-    if (backend === 'comfy') {
-      assertMacMemorySafeForFlux2(args);
-    }
-
+    const backend: ImageBackend = supportsMflux() ? 'mflux' : 'comfy';
     if (backend === 'mflux') {
       const install = await ensureMfluxInstalled();
       const width = Math.max(256, asNumber(args.width, DEFAULT_MFLUX_WIDTH));
@@ -383,10 +279,12 @@ export class ImageTool extends BaseTool {
     const seed = asNumber(args.seed, randomSeed());
     const filenamePrefix =
       asString(args.filenamePrefix) ||
-      (asString(args.imagePath) ? 'p1_image_flux2_ref' : 'p1_image_flux2_generate');
+      (asString(args.referenceImagePath ?? args.imagePath)
+        ? 'p1_image_flux2_ref'
+        : 'p1_image_flux2_generate');
 
     let imageName: string | undefined;
-    const imagePath = asString(args.imagePath);
+    const imagePath = asString(args.referenceImagePath ?? args.imagePath);
     if (imagePath) {
       ensureFileExists(imagePath, 'generate imagePath');
       imageName = stageComfyImageInput({
@@ -460,7 +358,7 @@ export class ImageTool extends BaseTool {
     ensureFileExists(imagePath, 'inpaint imagePath');
     ensureFileExists(maskPath, 'inpaint maskPath');
 
-    const backend = asBackend(args.backend);
+    const backend: ImageBackend = supportsMflux() ? 'mflux' : 'comfy';
     if (backend === 'mflux') {
       const install = await ensureMfluxInstalled();
       const steps = Math.max(1, asNumber(args.steps, DEFAULT_MFLUX_STEPS));
@@ -524,28 +422,10 @@ export class ImageTool extends BaseTool {
       false
     );
 
-    const useFluxFill = args.useFluxFill === true;
-    if (useFluxFill) {
-      if (process.platform === 'darwin') {
-        throw new Error(
-          'FLUX Fill uses FP8 weights that are not supported by the MPS backend on macOS. ' +
-            'Use FLUX2 inpaint instead (useFluxFill=false).'
-        );
-      }
-      if (!status.models.fluxFillDev) {
-        throw new Error(
-          describeMissingModelHint(status) ||
-            'Missing FLUX Fill model files required for inpaint action.'
-        );
-      }
-    } else if (!status.models.flux2Klein4b) {
+    if (!status.models.flux2Klein4b) {
       throw new Error(
         describeMissingModelHint(status) || 'Missing FLUX2 model files required for inpaint action.'
       );
-    }
-
-    if (!useFluxFill) {
-      assertMacMemorySafeForFlux2(args);
     }
 
     const imageName = stageComfyImageInput({
@@ -562,56 +442,40 @@ export class ImageTool extends BaseTool {
     const steps = Math.max(1, asNumber(args.steps, DEFAULT_INPAINT_STEPS));
     const guidance = asNumber(args.guidance, DEFAULT_INPAINT_GUIDANCE);
     const seed = asNumber(args.seed, randomSeed());
-    const filenamePrefix =
-      asString(args.filenamePrefix) ||
-      (useFluxFill ? 'p1_image_flux_fill_inpaint' : 'p1_image_flux2_inpaint');
+    const filenamePrefix = asString(args.filenamePrefix) || 'p1_image_flux2_inpaint';
 
-    const workflow = await (async () => {
-      if (useFluxFill) {
-        return buildFluxFillInpaintWorkflow({
-          prompt: effectivePrompt,
-          imageName,
-          maskName,
-          steps,
-          guidance,
-          seed,
-          filenamePrefix,
-        });
+    // Scale to maxSide by default to reduce memory usage.
+    const sharp = require('sharp');
+    const meta = await sharp(path.resolve(imagePath)).metadata();
+    const sourceWidth = Number.isFinite(meta?.width) ? meta.width : undefined;
+    const sourceHeight = Number.isFinite(meta?.height) ? meta.height : undefined;
+    const requestedWidth = asOptionalNumber(args.width);
+    const requestedHeight = asOptionalNumber(args.height);
+    const maxSide = Math.max(256, asNumber(args.maxSide, DEFAULT_INPAINT_MAX_SIDE));
+
+    const roundTo16 = (value: number): number => Math.max(256, Math.round(value / 16) * 16);
+    const [targetWidth, targetHeight] = (() => {
+      if (requestedWidth && requestedHeight) {
+        return [roundTo16(requestedWidth), roundTo16(requestedHeight)];
       }
-
-      // Scale to maxSide by default to avoid OOM on 16GB unified memory.
-      const sharp = require('sharp');
-      const meta = await sharp(path.resolve(imagePath)).metadata();
-      const sourceWidth = Number.isFinite(meta?.width) ? meta.width : undefined;
-      const sourceHeight = Number.isFinite(meta?.height) ? meta.height : undefined;
-      const requestedWidth = asOptionalNumber(args.width);
-      const requestedHeight = asOptionalNumber(args.height);
-      const maxSide = Math.max(256, asNumber(args.maxSide, DEFAULT_INPAINT_MAX_SIDE));
-
-      const roundTo16 = (value: number): number => Math.max(256, Math.round(value / 16) * 16);
-      const [targetWidth, targetHeight] = (() => {
-        if (requestedWidth && requestedHeight) {
-          return [roundTo16(requestedWidth), roundTo16(requestedHeight)];
-        }
-        if (sourceWidth && sourceHeight) {
-          const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
-          return [roundTo16(sourceWidth * scale), roundTo16(sourceHeight * scale)];
-        }
-        return [512, 512];
-      })();
-
-      return buildFlux2InpaintWorkflow({
-        prompt: effectivePrompt,
-        imageName,
-        maskName,
-        width: targetWidth,
-        height: targetHeight,
-        steps,
-        guidance,
-        seed,
-        filenamePrefix,
-      });
+      if (sourceWidth && sourceHeight) {
+        const scale = Math.min(1, maxSide / Math.max(sourceWidth, sourceHeight));
+        return [roundTo16(sourceWidth * scale), roundTo16(sourceHeight * scale)];
+      }
+      return [512, 512];
     })();
+
+    const workflow = buildFlux2InpaintWorkflow({
+      prompt: effectivePrompt,
+      imageName,
+      maskName,
+      width: targetWidth,
+      height: targetHeight,
+      steps,
+      guidance,
+      seed,
+      filenamePrefix,
+    });
 
     const result = await executeComfyPrompt({
       comfyRoot,
@@ -642,9 +506,7 @@ export class ImageTool extends BaseTool {
         outputPath: result.outputPath,
       },
       'system',
-      useFluxFill
-        ? `Inpainted image with FLUX Fill in ${result.elapsedSec}s: ${result.outputPath}`
-        : `Inpainted image with FLUX2 in ${result.elapsedSec}s: ${result.outputPath}`
+      `Inpainted image with FLUX2 in ${result.elapsedSec}s: ${result.outputPath}`
     );
   }
 
@@ -656,7 +518,7 @@ export class ImageTool extends BaseTool {
 
     ensureFileExists(imagePath, 'upscale imagePath');
 
-    const backend = asBackend(args.backend);
+    const backend: ImageBackend = supportsMflux() ? 'mflux' : 'comfy';
     if (backend === 'mflux') {
       const install = await ensureMfluxInstalled();
       const outputPath = asString(args.outputPath);
@@ -698,10 +560,32 @@ export class ImageTool extends BaseTool {
 
     const { comfyRoot, pythonPath, port } = await this.ensureInstalledAndStarted(args, false);
 
-    const width = asOptionalNumber(args.width);
-    const height = asOptionalNumber(args.height);
+    const sharp = require('sharp');
+    const meta = await sharp(path.resolve(imagePath)).metadata();
+    const sourceWidth = Number.isFinite(meta?.width) ? meta.width : undefined;
+    const sourceHeight = Number.isFinite(meta?.height) ? meta.height : undefined;
+
+    const resolution = asString(args.resolution);
+    const widthArg = asOptionalNumber(args.width);
+    const heightArg = asOptionalNumber(args.height);
+    const [width, height] = (() => {
+      if (widthArg && heightArg) return [widthArg, heightArg];
+      if (resolution && sourceWidth && sourceHeight) {
+        const m = resolution
+          .trim()
+          .toLowerCase()
+          .match(/^(\d+)x$/);
+        if (m) {
+          const factor = Math.max(1, Number(m[1]));
+          return [Math.round(sourceWidth * factor), Math.round(sourceHeight * factor)];
+        }
+      }
+      return [undefined, undefined];
+    })();
     if (!width || !height) {
-      throw new Error('upscale requires both width and height.');
+      throw new Error(
+        'upscale requires width+height, or resolution like "2x" (and a readable source image).'
+      );
     }
 
     const imageName = stageComfyImageInput({

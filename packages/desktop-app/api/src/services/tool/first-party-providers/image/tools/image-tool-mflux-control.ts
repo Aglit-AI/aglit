@@ -4,16 +4,13 @@ import {
   loadMfluxWorkerModels,
   unloadMfluxWorker,
 } from '../mflux-runtime';
-import { asBackend, asOptionalNumber } from './image-tool-utils';
+import { asOptionalNumber } from './image-tool-utils';
 
 export const buildMfluxLoadResponse = async (params: {
   args: Record<string, any>;
   defaultQuantize: number;
 }) => {
-  const backend = asBackend(params.args.backend);
-  if (backend !== 'mflux') {
-    throw new Error('load is only supported for backend="mflux" (keeps FLUX2 warm in memory).');
-  }
+  const backend = 'mflux' as const;
 
   const install = await ensureMfluxInstalled();
   const quantize = asOptionalNumber(params.args.quantize) ?? params.defaultQuantize;
@@ -60,10 +57,7 @@ export const buildMfluxLoadResponse = async (params: {
 };
 
 export const buildMfluxUnloadResponse = async (params: { args: Record<string, any> }) => {
-  const backend = asBackend(params.args.backend);
-  if (backend !== 'mflux') {
-    throw new Error('unload is only supported for backend="mflux".');
-  }
+  const backend = 'mflux' as const;
 
   const stopped = await unloadMfluxWorker({ exit: params.args.exit !== false });
   return {

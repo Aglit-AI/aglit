@@ -69,6 +69,23 @@ const mapAction = (action: ComfyUiAction): string => {
   }
 };
 
+const pickToolName = (action: ComfyUiAction): 'p1_comfy' | 'p1_image' => {
+  switch (action) {
+    case 'install':
+    case 'status':
+    case 'start_server':
+    case 'open_ui':
+    case 'stop_server':
+      return 'p1_comfy';
+    case 'generate_image':
+    case 'inpaint_image':
+    case 'upscale_image':
+      return 'p1_image';
+    default:
+      return 'p1_comfy';
+  }
+};
+
 const extractResultPayload = (raw: Record<string, any>): Record<string, unknown> => {
   if (raw && typeof raw.result === 'object' && raw.result !== null) {
     return raw.result as Record<string, unknown>;
@@ -78,35 +95,56 @@ const extractResultPayload = (raw: Record<string, any>): Record<string, unknown>
 
 const buildImageArgs = (
   raw: Record<string, unknown>,
-  mappedAction: string
+  mappedAction: string,
+  toolName: 'p1_comfy' | 'p1_image',
+  originalAction: ComfyUiAction
 ): Record<string, unknown> => {
-  const passthroughKeys = [
+  const comfyPassthrough = [
     'comfyRoot',
     'pythonPath',
     'port',
     'forceInstallRequirements',
     'startupTimeoutMs',
+  ] as const;
+  const imagePassthrough = [
     'prompt',
     'imagePath',
     'maskPath',
     'outputPath',
-    'filenamePrefix',
     'width',
     'height',
     'steps',
-    'guidance',
     'seed',
     'timeoutMs',
+    'quantize',
+    'maskFeatherPx',
+    'maskThreshold',
+    'resolution',
+    'softness',
+    'lowRam',
   ] as const;
 
   const args: Record<string, unknown> = {
     action: mappedAction,
   };
 
-  for (const key of passthroughKeys) {
-    if (raw[key] !== undefined) {
-      args[key] = raw[key];
+  if (toolName === 'p1_comfy') {
+    for (const key of comfyPassthrough) {
+      if (raw[key] !== undefined) {
+        args[key] = raw[key];
+      }
     }
+    return args;
+  }
+
+  for (const key of imagePassthrough) {
+    if (raw[key] === undefined) continue;
+    // p1_image schema uses referenceImagePath for generate; custom tool uses imagePath.
+    if (originalAction === 'generate_image' && key === 'imagePath') {
+      args.referenceImagePath = raw[key];
+      continue;
+    }
+    args[key] = raw[key];
   }
 
   return args;
@@ -116,6 +154,7 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const action = normalizeAction(rawInput.action);
   const mappedAction = mapAction(action);
+  const toolName = pickToolName(action);
 
   const output: ComfyUiOutput = {
     success: true,
@@ -123,10 +162,10 @@ const run = async () => {
   };
 
   try {
-    const args = buildImageArgs(rawInput, mappedAction);
+    const args = buildImageArgs(rawInput, mappedAction, toolName, action);
 
     const response = await runTool({
-      toolName: 'p1_image',
+      toolName,
       args,
       reason: `custom_comfy_ui ${action}`,
     });
@@ -137,11 +176,11 @@ const run = async () => {
     output.result = result;
     output.message =
       (typeof result.message === 'string' && result.message) ||
-      `Executed p1_image action "${mappedAction}".`;
+      `Executed ${toolName} action "${mappedAction}".`;
 
     if (result.success === false) {
       output.success = false;
-      output.error = (result.error as string) || 'p1_image returned success=false.';
+      output.error = (result.error as string) || `${toolName} returned success=false.`;
     }
   } catch (error) {
     output.success = false;

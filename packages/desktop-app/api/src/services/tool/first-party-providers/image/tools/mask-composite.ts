@@ -19,11 +19,30 @@ export const compositeEditedWithMask = async (params: {
     throw new Error('Failed reading source image dimensions for mask composite.');
   }
 
-  let maskPipeline = sharp(path.resolve(params.maskPath))
-    // Nearest keeps hard masks hard; avoids subtle background blending.
-    .resize(width, height, { fit: 'fill', kernel: 'nearest' })
-    .removeAlpha()
-    .greyscale();
+  const resolvedMaskPath = path.resolve(params.maskPath);
+  const resizedMask = sharp(resolvedMaskPath).resize(width, height, {
+    fit: 'fill',
+    kernel: 'nearest',
+  });
+
+  // Prefer alpha channel when the mask was drawn with transparency (common for brush tools).
+  // If alpha is fully opaque everywhere, fall back to luminance.
+  let maskPipeline = resizedMask.clone().removeAlpha().greyscale();
+  try {
+    const alphaRaw = await resizedMask
+      .clone()
+      .ensureAlpha()
+      .extractChannel(3)
+      .raw()
+      .toBuffer({ resolveWithObject: false });
+    const hasAnyTransparency = alphaRaw.some((v: number) => v !== 255);
+    if (hasAnyTransparency) {
+      maskPipeline = resizedMask.clone().ensureAlpha().extractChannel(3);
+    }
+  } catch {
+    // Best-effort: some formats may not support alpha extraction.
+  }
+
   const feather = Number(params.maskFeatherPx ?? 0);
   if (Number.isFinite(feather) && feather > 0) {
     maskPipeline = maskPipeline.blur(Math.min(64, feather));

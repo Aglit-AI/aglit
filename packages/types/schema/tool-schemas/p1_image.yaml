@@ -1,8 +1,14 @@
 p1_image:
   displayName: Image
   description: >
-    Local image workflows. Default backend is ComfyUI (Flux2 generate + Flux2 or Flux Fill inpaint).
-    Optional MLX backend via mflux for Flux2 generate and image-conditioned edits (mask applied client-side).
+    Local image generation, editing (mask-based), and upscaling with FLUX2.
+
+    Backend selection is automatic:
+      - macOS Apple Silicon: mflux (MLX) persistent worker (recommended; lower OOM risk vs ComfyUI).
+      - Other platforms: ComfyUI (Flux2 workflows).
+
+    Tip for macOS (16GB unified memory): prefer smaller images (e.g. 256x384) and fewer steps (2),
+    then upscale if needed.
   categories: [App, Image]
 
   inputSchema:
@@ -13,67 +19,14 @@ p1_image:
         properties:
           action:
             type: string
-            const: install
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
-            type: integer
-          forceInstallRequirements:
-            type: boolean
-      - type: object
-        additionalProperties: false
-        required: [action]
-        properties:
-          action:
-            type: string
             const: status
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
-            type: integer
       - type: object
         additionalProperties: false
         required: [action]
-        properties:
-          action:
-            type: string
-            enum: [start, open_ui]
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
-            type: integer
-          startupTimeoutMs:
-            type: integer
-          forceInstallRequirements:
-            type: boolean
-      - type: object
-        additionalProperties: false
-        required: [action]
-        properties:
-          action:
-            type: string
-            const: stop
-          port:
-            type: integer
-          pid:
-            type: integer
-      - type: object
-        additionalProperties: false
-        required: [action, backend]
         properties:
           action:
             type: string
             const: load
-          backend:
-            type: string
-            enum: [mflux]
-            description: Load/keep FLUX2 weights warm in a persistent MLX worker process (no ComfyUI).
           quantize:
             type: integer
             description: mflux quantization level (e.g. 8). Lower is higher quality but uses more memory.
@@ -82,7 +35,7 @@ p1_image:
             description: Also load the SeedVR2 upscaler into the worker.
           warmup:
             type: boolean
-            description: Run a tiny warmup inference to force weight load + MLX/Metal compilation (reduces next-call latency).
+            description: Run a small warmup inference to reduce next-call latency.
           warmupWidth:
             type: integer
             description: Warmup image width (default 256).
@@ -91,18 +44,14 @@ p1_image:
             description: Warmup image height (default 256).
           warmupSteps:
             type: integer
-            description: Warmup steps (default 2).
+            description: Warmup steps (default 2; clamped to >=2).
       - type: object
         additionalProperties: false
-        required: [action, backend]
+        required: [action]
         properties:
           action:
             type: string
             const: unload
-          backend:
-            type: string
-            enum: [mflux]
-            description: Unload the persistent MLX worker process (frees memory).
           exit:
             type: boolean
             description: When true (default), terminates the worker process after unloading.
@@ -113,21 +62,12 @@ p1_image:
           action:
             type: string
             const: generate
-          backend:
-            type: string
-            enum: [comfy, mflux]
-            description: Backend to use. comfy uses ComfyUI. mflux uses MLX (no ComfyUI).
-          allowUnsafeMemory:
-            type: boolean
-            description: Allow running FLUX2 on low-RAM macOS machines (may OOM/crash).
           prompt:
             type: string
-          imagePath:
+          referenceImagePath:
             type: string
-            description: Optional reference image for context-preserving edits.
+            description: Optional reference image (used by some backends for context-preserving edits).
           outputPath:
-            type: string
-          filenamePrefix:
             type: string
           width:
             type: integer
@@ -135,20 +75,16 @@ p1_image:
             type: integer
           steps:
             type: integer
-          guidance:
-            type: number
+            description: macOS default is 2; other platforms may default higher.
           seed:
             type: integer
           quantize:
             type: integer
-            description: mflux quantization level (e.g. 8). Lower is higher quality but uses more memory.
+            description: mflux quantization level (e.g. 8).
+          guidance:
+            type: number
+            description: Optional guidance (ignored by mflux; used by some ComfyUI graphs).
           timeoutMs:
-            type: integer
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
             type: integer
       - type: object
         additionalProperties: false
@@ -157,16 +93,6 @@ p1_image:
           action:
             type: string
             const: inpaint
-          backend:
-            type: string
-            enum: [comfy, mflux]
-            description: Backend to use. comfy uses ComfyUI. mflux uses MLX edit+mask composite (no ComfyUI).
-          allowUnsafeMemory:
-            type: boolean
-            description: Allow running FLUX2 on low-RAM macOS machines (may OOM/crash).
-          useFluxFill:
-            type: boolean
-            description: Use Flux Fill model (ComfyUI only; not supported on macOS).
           prompt:
             type: string
           imagePath:
@@ -181,27 +107,25 @@ p1_image:
             description: mflux only. 0-255 threshold to binarize mask after optional feather (higher preserves more background).
           outputPath:
             type: string
-          filenamePrefix:
-            type: string
+          width:
+            type: integer
+          height:
+            type: integer
+          maxSide:
+            type: integer
+            description: ComfyUI only. Resize max side for memory safety (default 512).
           steps:
             type: integer
-          guidance:
-            type: number
+            description: macOS default is 2; other platforms may default higher.
           seed:
             type: integer
           quantize:
             type: integer
-            description: mflux quantization level (e.g. 8). Lower is higher quality but uses more memory.
-          maxSide:
-            type: integer
-            description: ComfyUI Flux2 inpaint resize max side to reduce OOM risk.
+            description: mflux quantization level (e.g. 8).
+          guidance:
+            type: number
+            description: Optional guidance (ignored by mflux; used by some ComfyUI graphs).
           timeoutMs:
-            type: integer
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
             type: integer
       - type: object
         additionalProperties: false
@@ -210,79 +134,27 @@ p1_image:
           action:
             type: string
             const: upscale
-          backend:
-            type: string
-            enum: [comfy, mflux]
-            description: Backend to use. comfy uses ComfyUI (simple ImageScale). mflux uses SeedVR2 ML upscaler.
           imagePath:
             type: string
+          resolution:
+            type: string
+            description: Upscale ratio or target size (mflux supports e.g. 2x; ComfyUI uses width/height if provided).
           width:
             type: integer
           height:
             type: integer
-          resolution:
-            type: string
-            description: mflux only. Target resolution for shortest edge (pixels) or scale factor (e.g. '2x').
           softness:
             type: number
-            description: mflux only. 0..1 optional pre-downsampling control (0 is off).
+            description: mflux only. 0..1.
           lowRam:
             type: boolean
-            description: mflux only. Enable low-RAM mode for the upscaler.
-          quantize:
-            type: integer
-            description: mflux only. Quantize the upscaler (e.g. 8).
+            description: mflux only. Prefer lower memory mode for SeedVR2 (recommended on 16GB Macs).
           seed:
             type: integer
-            description: mflux only. Random seed for reproducibility.
+          quantize:
+            type: integer
+            description: mflux quantization level (e.g. 8).
           outputPath:
-            type: string
-          filenamePrefix:
             type: string
           timeoutMs:
             type: integer
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
-            type: integer
-        anyOf:
-          - required: [width, height]
-            description: ComfyUI ImageScale parameters.
-          - required: [resolution]
-            description: SeedVR2 upscale parameters.
-    discriminator:
-      propertyName: action
-
-  outputSchema:
-    oneOf:
-      - type: object
-        additionalProperties: true
-        required: [success, action]
-        properties:
-          success:
-            type: boolean
-          action:
-            type: string
-            enum: [install, status, start, open_ui, stop, generate, inpaint, upscale]
-          message:
-            type: string
-          comfyRoot:
-            type: string
-          pythonPath:
-            type: string
-          port:
-            type: integer
-          running:
-            type: boolean
-          healthy:
-            type: boolean
-          outputPath:
-            type: string
-          promptId:
-            type: string
-          elapsedSec:
-            type: number
-          error:
-            type: string

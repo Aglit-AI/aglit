@@ -12,7 +12,7 @@
  *
  * Notes:
  *   - First run will download FLUX.2 weights via Hugging Face cache (large).
- *   - This test uses `backend: "mflux"` so it does NOT start ComfyUI.
+ *   - On macOS Apple Silicon, p1_image automatically uses mflux (MLX) and does NOT start ComfyUI.
  */
 
 import * as fs from 'fs';
@@ -125,7 +125,6 @@ describe('p1_image MFLUX E2E', () => {
         'p1_image',
         {
           action: 'load',
-          backend: 'mflux',
           quantize,
           loadSeedvr2: RUN_UPSCALE,
           warmup: true,
@@ -142,7 +141,6 @@ describe('p1_image MFLUX E2E', () => {
         'p1_image',
         {
           action: 'generate',
-          backend: 'mflux',
           prompt: orangePrompt,
           width,
           height,
@@ -169,7 +167,6 @@ describe('p1_image MFLUX E2E', () => {
           'p1_image',
           {
             action: 'generate',
-            backend: 'mflux',
             prompt: orangePrompt,
             width,
             height,
@@ -201,7 +198,6 @@ describe('p1_image MFLUX E2E', () => {
         'p1_image',
         {
           action: 'inpaint',
-          backend: 'mflux',
           prompt: blackPrompt,
           imagePath: orangePath,
           maskPath,
@@ -238,7 +234,6 @@ describe('p1_image MFLUX E2E', () => {
           'p1_image',
           {
             action: 'upscale',
-            backend: 'mflux',
             imagePath: blackPath,
             resolution,
             lowRam: true,
@@ -264,7 +259,7 @@ describe('p1_image MFLUX E2E', () => {
 
       const unloadResult = await harness.executeCustomTool(
         'p1_image',
-        { action: 'unload', backend: 'mflux', exit: true },
+        { action: 'unload', exit: true },
         agentId,
         { sessionId: `p1-image-mflux-unload-${stamp.toString(36)}`, timeout: TEST_TIMEOUT_MS }
       );

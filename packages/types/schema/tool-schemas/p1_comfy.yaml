@@ -1,0 +1,67 @@
+p1_comfy:
+  displayName: ComfyUI
+  description: >
+    Install/start/stop ComfyUI locally and open the web UI.
+
+    This tool installs ComfyUI into the userData directory on first use (not bundled with the app).
+    After starting, the UI is available at http://127.0.0.1:<port> .
+  categories: [App, Image]
+
+  inputSchema:
+    oneOf:
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: install
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: status
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            enum: [start, open_ui]
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          startupTimeoutMs:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+      - type: object
+        additionalProperties: false
+        required: [action]
+        properties:
+          action:
+            type: string
+            const: stop
+          port:
+            type: integer
+          pid:
+            type: integer
