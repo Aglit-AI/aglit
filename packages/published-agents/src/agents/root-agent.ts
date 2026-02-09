@@ -243,7 +243,7 @@ Be specific and descriptive about WHAT you're doing and WHERE:
 
 export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   {
-    phrase: 'Take a photo of me and make it into a professional headshot using ChatGPT.',
+    phrase: 'Take a photo of me and make it into a professional headshot.',
     tags: ['hero'],
   },
   {

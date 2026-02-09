@@ -6,6 +6,7 @@ from typing import Optional, Tuple
 import mlx.core as mx
 
 from mlx_rotary import apply_rotary_emb
+from mlx_quant import QuantConfig, quantized_linear
 
 
 @dataclass(frozen=True)
@@ -20,14 +21,32 @@ class LiteLAWeights:
     to_out_b: mx.array
 
 
-def linear(x: mx.array, w: mx.array, b: Optional[mx.array]) -> mx.array:
-    # Torch CPU half GEMMs typically accumulate in fp32. Do the same to improve
-    # fixture parity (fixtures are exported from torch on CPU).
-    x32 = x.astype(mx.float32)
-    w32 = w.astype(mx.float32)
-    y = mx.matmul(x32, mx.transpose(w32))
+_W_T_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
+
+
+def linear(
+    x: mx.array,
+    w: mx.array,
+    b: Optional[mx.array],
+    *,
+    accum_dtype: mx.Dtype,
+    quant: Optional[QuantConfig] = None,
+) -> mx.array:
+    # Parity mode uses fp32 accum to match torch CPU fixture behavior.
+    x_acc = x.astype(accum_dtype)
+    if quant is not None:
+        # quantized_matmul returns fp16/bf16 depending on MLX; cast back to requested dtype.
+        y = quantized_linear(x_acc, w.astype(mx.float16), (b.astype(mx.float16) if b is not None else None), quant)
+        return y.astype(x.dtype)
+
+    key = (id(w), accum_dtype)
+    w_t = _W_T_CACHE.get(key)
+    if w_t is None:
+        w_t = mx.transpose(w.astype(accum_dtype))
+        _W_T_CACHE[key] = w_t
+    y = mx.matmul(x_acc, w_t)
     if b is not None:
-        y = y + b.astype(mx.float32)
+        y = y + b.astype(accum_dtype)
     return y.astype(x.dtype)
 
 
@@ -40,6 +59,8 @@ def lite_la_attention_forward(
     sin: mx.array,  # [S, head_dim]
     eps: float = 1e-15,
     pad_val: float = 1.0,
+    parity_fp32: bool = True,
+    quant: Optional[QuantConfig] = None,
 ) -> mx.array:
     """
     MLX implementation matching `CustomLiteLAProcessor2_0.__call__` for the
@@ -48,11 +69,12 @@ def lite_la_attention_forward(
     dtype = hidden_states.dtype
     bsz, seq_len, inner_dim = hidden_states.shape
     head_dim = inner_dim // heads
+    accum_dtype = mx.float32 if parity_fp32 else mx.float16
 
     # Projections: [B, S, inner_dim]
-    q = linear(hidden_states, weights.to_q_w, weights.to_q_b)
-    k = linear(hidden_states, weights.to_k_w, weights.to_k_b)
-    v = linear(hidden_states, weights.to_v_w, weights.to_v_b)
+    q = linear(hidden_states, weights.to_q_w, weights.to_q_b, accum_dtype=accum_dtype, quant=quant)
+    k = linear(hidden_states, weights.to_k_w, weights.to_k_b, accum_dtype=accum_dtype, quant=quant)
+    v = linear(hidden_states, weights.to_v_w, weights.to_v_b, accum_dtype=accum_dtype, quant=quant)
 
     # Reshape per torch code:
     # q: [B, heads, D, S]
@@ -73,10 +95,10 @@ def lite_la_attention_forward(
     q = mx.maximum(q, 0.0)
     k = mx.maximum(k, 0.0)
 
-    # Accumulate in float32 (matches `.float()` in torch code).
-    q32 = q.astype(mx.float32)
-    k32 = k.astype(mx.float32)
-    v32 = v.astype(mx.float32)
+    # Accumulate in fp32 for parity; fp16 for speed.
+    q32 = q.astype(accum_dtype)
+    k32 = k.astype(accum_dtype)
+    v32 = v.astype(accum_dtype)
 
     # Pad value along the "D" axis (axis=2) by 1 on the right.
     v_pad = mx.pad(v32, [(0, 0), (0, 0), (0, 1), (0, 0)], constant_values=pad_val)
@@ -95,5 +117,5 @@ def lite_la_attention_forward(
     hs = mx.transpose(hs, (0, 2, 1)).astype(dtype)
 
     # Output projection
-    out = linear(hs, weights.to_out_w, weights.to_out_b)
+    out = linear(hs, weights.to_out_w, weights.to_out_b, accum_dtype=accum_dtype, quant=quant)
     return out

@@ -21,6 +21,7 @@ from typing import Optional, Tuple
 import mlx.core as mx
 
 from mlx_block import rms_norm
+from mlx_quant import QuantConfig
 from mlx_rotary import qwen2_rotary_cos_sin
 from mlx_transformer_stack import TransformerStackWeights, stack_forward
 
@@ -28,17 +29,30 @@ from mlx_transformer_stack import TransformerStackWeights, stack_forward
 def silu(x: mx.array) -> mx.array:
     return x * mx.sigmoid(x)
 
+_W_T_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
+_CONV2D_W_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
 
-def linear_nlc(x: mx.array, w_torch: mx.array, b_torch: Optional[mx.array]) -> mx.array:
+
+def linear_nlc(
+    x: mx.array,
+    w_torch: mx.array,
+    b_torch: Optional[mx.array],
+    *,
+    accum_dtype: mx.Dtype,
+) -> mx.array:
     """
     Torch Linear weights are [out, in].
     x: [B, T, in]
     """
-    x32 = x.astype(mx.float32)
-    w32 = w_torch.astype(mx.float32)
-    y = mx.matmul(x32, mx.transpose(w32))
+    x_acc = x.astype(accum_dtype)
+    key = (id(w_torch), accum_dtype)
+    w_t = _W_T_CACHE.get(key)
+    if w_t is None:
+        w_t = mx.transpose(w_torch.astype(accum_dtype))
+        _W_T_CACHE[key] = w_t
+    y = mx.matmul(x_acc, w_t)
     if b_torch is not None:
-        y = y + b_torch.astype(mx.float32)
+        y = y + b_torch.astype(accum_dtype)
     return y.astype(x.dtype)
 
 
@@ -50,6 +64,7 @@ def conv2d_nhwc(
     stride: Tuple[int, int],
     padding: Tuple[int, int],
     groups: int = 1,
+    accum_dtype: mx.Dtype,
 ) -> mx.array:
     """
     Torch Conv2d weights are [Cout, Cin/groups, kH, kW].
@@ -57,12 +72,15 @@ def conv2d_nhwc(
       x: [N, H, W, Cin]
       w: [Cout, kH, kW, Cin/groups]
     """
-    # Accumulate like torch CPU half kernels.
-    x32 = x_nhwc.astype(mx.float32)
-    w32 = mx.transpose(w_torch, (0, 2, 3, 1)).astype(mx.float32)
-    y = mx.conv2d(x32, w32, stride=stride, padding=padding, groups=groups)
+    x_acc = x_nhwc.astype(accum_dtype)
+    key = (id(w_torch), accum_dtype)
+    w_acc = _CONV2D_W_CACHE.get(key)
+    if w_acc is None:
+        w_acc = mx.transpose(w_torch, (0, 2, 3, 1)).astype(accum_dtype)
+        _CONV2D_W_CACHE[key] = w_acc
+    y = mx.conv2d(x_acc, w_acc, stride=stride, padding=padding, groups=groups)
     if b_torch is not None:
-        y = y + b_torch.astype(mx.float32)
+        y = y + b_torch.astype(accum_dtype)
     return y.astype(x_nhwc.dtype)
 
 
@@ -133,9 +151,19 @@ class TimestepEmbedderWeights:
 
 def timestep_embedder_forward(t_emb_256: mx.array, *, weights: TimestepEmbedderWeights) -> mx.array:
     # diffusers TimestepEmbedding: Linear -> SiLU -> Linear
-    x = linear_nlc(mx.expand_dims(t_emb_256, axis=1), weights.linear_1_w, weights.linear_1_b)[:, 0, :]
+    x = linear_nlc(
+        mx.expand_dims(t_emb_256, axis=1),
+        weights.linear_1_w,
+        weights.linear_1_b,
+        accum_dtype=mx.float32,
+    )[:, 0, :]
     x = silu(x)
-    x = linear_nlc(mx.expand_dims(x, axis=1), weights.linear_2_w, weights.linear_2_b)[:, 0, :]
+    x = linear_nlc(
+        mx.expand_dims(x, axis=1),
+        weights.linear_2_w,
+        weights.linear_2_b,
+        accum_dtype=mx.float32,
+    )[:, 0, :]
     return x
 
 
@@ -151,20 +179,37 @@ class PatchEmbedWeights:
     gn_eps: float = 1e-6
 
 
-def patch_embed_forward(latent_nchw: mx.array, *, weights: PatchEmbedWeights) -> mx.array:
+def patch_embed_forward(latent_nchw: mx.array, *, weights: PatchEmbedWeights, parity_fp32: bool = True) -> mx.array:
     """
     latent: [B, C, H, W] (Torch convention).
     Returns hidden_states: [B, T, dim] where T = (H/16 * W/1).
     """
     # Convert to NHWC for MLX conv2d.
     x = mx.transpose(latent_nchw, (0, 2, 3, 1))
+    accum_dtype = mx.float32 if parity_fp32 else mx.float16
 
     # Conv2d(kernel=(16,1), stride=(16,1))
-    x = conv2d_nhwc(x, weights.conv0_w, weights.conv0_b, stride=(16, 1), padding=(0, 0), groups=1)
+    x = conv2d_nhwc(
+        x,
+        weights.conv0_w,
+        weights.conv0_b,
+        stride=(16, 1),
+        padding=(0, 0),
+        groups=1,
+        accum_dtype=accum_dtype,
+    )
     x = group_norm_nhwc(x, weight=weights.gn_w, bias=weights.gn_b, num_groups=int(weights.gn_groups), eps=float(weights.gn_eps))
 
     # Conv2d(1x1)
-    x = conv2d_nhwc(x, weights.conv2_w, weights.conv2_b, stride=(1, 1), padding=(0, 0), groups=1)
+    x = conv2d_nhwc(
+        x,
+        weights.conv2_w,
+        weights.conv2_b,
+        stride=(1, 1),
+        padding=(0, 0),
+        groups=1,
+        accum_dtype=accum_dtype,
+    )
 
     # Flatten BCHW -> BNC, but we're NHWC: [B, H', W', C] -> [B, H'*W', C]
     b, h, w, c = x.shape
@@ -193,6 +238,7 @@ def final_layer_forward(
     output_length: int,
     weights: FinalLayerWeights,
     eps: float = 1e-6,
+    parity_fp32: bool = True,
 ) -> mx.array:
     bsz, t, dim = hidden_states.shape
 
@@ -201,8 +247,13 @@ def final_layer_forward(
     shift = ss[:, 0:1, :]
     scale = ss[:, 1:2, :]
 
-    x = t2i_modulate(rms_norm(hidden_states, eps=eps), shift, scale)
-    x = linear_nlc(x, weights.linear_w, weights.linear_b)  # [B, T, patch*out_ch]
+    x = t2i_modulate(rms_norm(hidden_states, eps=eps, parity_fp32=parity_fp32), shift, scale)
+    x = linear_nlc(
+        x,
+        weights.linear_w,
+        weights.linear_b,
+        accum_dtype=(mx.float32 if parity_fp32 else mx.float16),
+    )  # [B, T, patch*out_ch]
 
     # Unpatchify: [B, T, patch_h*patch_w*out_ch] -> [B, out_ch, patch_h, T]
     out_ch = int(weights.out_channels)
@@ -243,17 +294,26 @@ def decode_forward(
     output_length: int,
     weights: DecodeWeights,
     attn_fp32: bool = True,
+    parity_fp32: bool = True,
+    quant: QuantConfig | None = None,
 ) -> mx.array:
+    accum_dtype = mx.float32 if parity_fp32 else mx.float16
     # Time embedding
     t_256 = timestep_embedding(timestep, dim=256, flip_sin_to_cos=True, downscale_freq_shift=0.0)
     embedded_timestep = timestep_embedder_forward(t_256, weights=weights.timestep_embedder).astype(mx.float16)
 
     # temb for AdaLN in blocks
-    temb = silu(embedded_timestep.astype(mx.float32)).astype(mx.float16)
-    temb = linear_nlc(mx.expand_dims(temb, axis=1), weights.t_block_w, weights.t_block_b)[:, 0, :]
+    temb_in = embedded_timestep.astype(mx.float32 if parity_fp32 else mx.float16)
+    temb = silu(temb_in).astype(mx.float16)
+    temb = linear_nlc(
+        mx.expand_dims(temb, axis=1),
+        weights.t_block_w,
+        weights.t_block_b,
+        accum_dtype=accum_dtype,
+    )[:, 0, :]
 
     # PatchEmbed -> [B, T, dim]
-    hidden_states = patch_embed_forward(latent_nchw, weights=weights.patch_embed)
+    hidden_states = patch_embed_forward(latent_nchw, weights=weights.patch_embed, parity_fp32=parity_fp32)
 
     # Rotary cos/sin for token seq and encoder seq
     seq_len = int(hidden_states.shape[1])
@@ -277,6 +337,8 @@ def decode_forward(
         weights=weights.transformer_stack,
         eps=float(weights.eps),
         attn_fp32=bool(attn_fp32),
+        parity_fp32=parity_fp32,
+        quant=quant,
     )
 
     # Final layer -> latent-like output
@@ -286,5 +348,6 @@ def decode_forward(
         output_length=int(output_length),
         weights=weights.final_layer,
         eps=float(weights.eps),
+        parity_fp32=parity_fp32,
     )
     return out

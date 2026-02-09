@@ -11,6 +11,30 @@ function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
 }
 
+function parseFps(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  if (!Number.isFinite(n)) {
+    return null;
+  }
+  return n;
+}
+
+function clampRemoteFps(fps: number | null | undefined): number {
+  // Remote camera capture supports fractional FPS (e.g. 0.5 = 1 frame per 2s).
+  const raw = typeof fps === 'number' && Number.isFinite(fps) ? fps : 0.5;
+  return Math.max(0.1, Math.min(30, raw));
+}
+
+function normalizeDesktopFps(fps: unknown): number | undefined {
+  // Desktop camera capture helper expects an integer-ish FPS; keep it sane.
+  const parsed = parseFps(fps);
+  if (parsed === null) {
+    return undefined;
+  }
+  const rounded = Math.round(parsed);
+  return Math.max(1, Math.min(30, rounded));
+}
+
 export class CameraTool extends BaseTool {
   constructor(
     private readonly cameraService: CameraCaptureService,
@@ -106,7 +130,7 @@ export class CameraTool extends BaseTool {
           agentId: context.agentId,
           sessionId: context.sessionId,
           deviceId: args.deviceId,
-          fps: args.fps,
+          fps: normalizeDesktopFps(args.fps),
           width: args.width,
           height: args.height,
           label: args.label,
@@ -129,7 +153,7 @@ export class CameraTool extends BaseTool {
         const stream = await this.cameraService.updateStream({
           streamId,
           deviceId: args.deviceId,
-          fps: args.fps,
+          fps: normalizeDesktopFps(args.fps),
           width: args.width,
           height: args.height,
           label: args.label,
@@ -235,7 +259,7 @@ export class CameraTool extends BaseTool {
         const stream = await this.remoteCameraService.createPendingStream({
           agentId: context.agentId,
           sessionId: context.sessionId,
-          fps: args.fps ?? 5,
+          fps: clampRemoteFps(parseFps(args.fps)),
           width: args.width,
           height: args.height,
           label: args.label ?? 'Camera',

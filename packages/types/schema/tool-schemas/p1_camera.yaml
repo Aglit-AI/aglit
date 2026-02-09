@@ -24,10 +24,11 @@ p1_camera:
         type: string
         description: "Camera device identifier (create/update, desktop only)."
       fps:
-        type: integer
-        description: "Frames per second."
-        minimum: 1
+        type: number
+        description: "Frames per second. For remote camera capture, fractional FPS is allowed (e.g. 0.5 = one frame every 2 seconds)."
+        minimum: 0.1
         maximum: 30
+        default: 0.5
       width:
         type: integer
         description: "Requested capture width in pixels."

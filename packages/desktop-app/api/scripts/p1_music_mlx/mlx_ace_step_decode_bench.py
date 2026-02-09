@@ -22,6 +22,10 @@ from mlx_ace_step_decode import (
     PatchEmbedWeights,
     TimestepEmbedderWeights,
     decode_forward,
+    final_layer_forward,
+    patch_embed_forward,
+    timestep_embedding,
+    timestep_embedder_forward,
 )
 from mlx_transformer_stack import TransformerStackWeights
 from mlx_weights_loader import SafeTensorsNumpyReader, parse_blocks, parse_cfg, required_block_suffixes
@@ -36,12 +40,48 @@ def main() -> None:
     parser.add_argument("--blocks", default="0-3", help='Block indices, e.g. "0-3" or "all".')
     parser.add_argument("--timestep", type=int, default=500)
     parser.add_argument("--attn-fp32", action="store_true", help="Compute MLX cross-attn matmuls in fp32.")
+    parser.add_argument(
+        "--parity-fp32",
+        action="store_true",
+        help="Use slower fp32-accumulation paths intended for torch fixture parity (not benchmarking).",
+    )
+    parser.add_argument("--quant-bits", type=int, default=0, help="Weight-only quantization bits (0 disables).")
+    parser.add_argument("--quant-group-size", type=int, default=64, help="Quantization group size.")
+    parser.add_argument("--quant-mode", default="affine", help='Quantization mode (default: "affine").')
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="Include stage-level timing breakdown for a single forward (adds overhead).",
+    )
+    parser.add_argument(
+        "--profile-blocks",
+        action="store_true",
+        help="When profiling, measure each transformer block individually (very slow, diagnostic only).",
+    )
+    parser.add_argument(
+        "--compile",
+        action="store_true",
+        help="Use mx.compile on the full forward. May improve kernel fusion, may increase warmup time.",
+    )
+    parser.add_argument(
+        "--report-memory",
+        action="store_true",
+        help="Include MLX Metal memory stats (active/cache/peak) in output JSON.",
+    )
     parser.add_argument("--warmup-runs", type=int, default=1)
     parser.add_argument("--bench-runs", type=int, default=3)
     parser.add_argument("--checkpoint-path", default="", help="ACE-Step checkpoints path.")
     args = parser.parse_args()
 
     import mlx.core as mx  # pylint: disable=import-error
+    # Strict GPU-only: fail if MLX is not using Metal.
+    try:
+        mx.set_default_device(mx.gpu)
+    except Exception:
+        pass
+    dev = str(mx.default_device())
+    if "gpu" not in dev.lower():
+        raise SystemExit("mlx default device is not gpu: " + dev)
     # Use a custom safetensors reader to avoid torch and handle BF16 weights.
 
     model_state = load_json(default_model_state_path()) if default_model_state_path().exists() else {}
@@ -165,35 +205,170 @@ def main() -> None:
         attention_head_dim=int(tcfg.attention_head_dim),
     )
 
+    stage_ms = None
+    block_ms = None
+    if bool(args.profile):
+        # Stage-level breakdown for one forward. We eval() after each stage to get accurate timings.
+        from mlx_rotary import qwen2_rotary_cos_sin  # local import
+        from mlx_transformer_stack import stack_forward  # local import
+
+        t0 = time.time()
+        t_256 = timestep_embedding(timestep_mx, dim=256, flip_sin_to_cos=True, downscale_freq_shift=0.0)
+        embedded_timestep = timestep_embedder_forward(t_256, weights=weights.timestep_embedder).astype(mx.float16)
+        mx.eval(embedded_timestep)
+        mx.synchronize()
+        ms_time = int((time.time() - t0) * 1000)
+
+        t2 = time.time()
+        hidden_states = patch_embed_forward(latent_mx, weights=weights.patch_embed, parity_fp32=bool(args.parity_fp32))
+        mx.eval(hidden_states)
+        mx.synchronize()
+        ms_patch = int((time.time() - t2) * 1000)
+
+        t3 = time.time()
+        cos, sin = qwen2_rotary_cos_sin(
+            seq_len=int(hidden_states.shape[1]),
+            dim=int(weights.attention_head_dim),
+            base=float(weights.rope_theta),
+            dtype=mx.float16,
+        )
+        cos_cross, sin_cross = qwen2_rotary_cos_sin(
+            seq_len=int(enc_mx.shape[1]),
+            dim=int(weights.attention_head_dim),
+            base=float(weights.rope_theta),
+            dtype=mx.float16,
+        )
+        mx.eval(cos)
+        mx.eval(cos_cross)
+        mx.synchronize()
+        ms_rope = int((time.time() - t3) * 1000)
+
+        t4 = time.time()
+        # We don't have a cheap hook to measure just t_block here without duplicating code,
+        # so profile focuses on the main forward stages.
+        if bool(args.profile_blocks):
+            from mlx_block import block_forward  # local import
+
+            x = hidden_states
+            per: list[int] = []
+            for blk_w in weights.transformer_stack.blocks:
+                tb0 = time.time()
+                x = block_forward(
+                    hidden_states=x,
+                    encoder_hidden_states=enc_mx,
+                    temb=mx.zeros((1, 6 * dim), dtype=mx.float16),
+                    cos=cos,
+                    sin=sin,
+                    cos_cross=cos_cross,
+                    sin_cross=sin_cross,
+                    weights=blk_w,
+                    eps=float(weights.eps),
+                    attn_fp32=bool(args.attn_fp32),
+                    parity_fp32=bool(args.parity_fp32),
+                )
+                mx.eval(x)
+                mx.synchronize()
+                per.append(int((time.time() - tb0) * 1000))
+            hs2 = x
+            block_ms = per
+            ms_blocks = int((time.time() - t4) * 1000)
+        else:
+            hs2 = stack_forward(
+                hidden_states=hidden_states,
+                encoder_hidden_states=enc_mx,
+                temb=mx.zeros((1, 6 * dim), dtype=mx.float16),
+                cos=cos,
+                sin=sin,
+                cos_cross=cos_cross,
+                sin_cross=sin_cross,
+                weights=weights.transformer_stack,
+                eps=float(weights.eps),
+                attn_fp32=bool(args.attn_fp32),
+                parity_fp32=bool(args.parity_fp32),
+            )
+            mx.eval(hs2)
+            mx.synchronize()
+            ms_blocks = int((time.time() - t4) * 1000)
+
+        t5 = time.time()
+        y = final_layer_forward(
+            hs2,
+            mx.zeros((1, dim), dtype=mx.float16),
+            output_length=int(args.width),
+            weights=weights.final_layer,
+            eps=float(weights.eps),
+            parity_fp32=bool(args.parity_fp32),
+        )
+        mx.eval(y)
+        mx.synchronize()
+        ms_final = int((time.time() - t5) * 1000)
+
+        stage_ms = {
+            "timestep_embed": ms_time,
+            "patch_embed": ms_patch,
+            "rope_tables": ms_rope,
+            "blocks": ms_blocks,
+            "final_layer": ms_final,
+        }
+
     # Warmups
-    for _ in range(max(0, int(args.warmup_runs))):
-        y = decode_forward(
-            latent_mx,
-            timestep=timestep_mx,
-            encoder_hidden_states=enc_mx,
+    def forward(latent, enc, timestep):
+        from mlx_quant import QuantConfig
+
+        quant = None
+        if int(args.quant_bits) > 0:
+            quant = QuantConfig(
+                bits=int(args.quant_bits),
+                group_size=int(args.quant_group_size),
+                mode=str(args.quant_mode),
+            )
+        return decode_forward(
+            latent,
+            timestep=timestep,
+            encoder_hidden_states=enc,
             output_length=int(args.width),
             weights=weights,
             attn_fp32=bool(args.attn_fp32),
+            parity_fp32=bool(args.parity_fp32),
+            quant=quant,
         )
+
+    if bool(args.compile):
+        forward = mx.compile(forward)
+
+    # Ensure a clean queue before timing.
+    mx.synchronize()
+
+    for _ in range(max(0, int(args.warmup_runs))):
+        y = forward(latent_mx, enc_mx, timestep_mx)
         mx.eval(y)
+        mx.synchronize()
 
     # Bench
     ms_runs = []
     for _ in range(max(1, int(args.bench_runs))):
+        mx.synchronize()
         t0 = time.time()
-        y = decode_forward(
-            latent_mx,
-            timestep=timestep_mx,
-            encoder_hidden_states=enc_mx,
-            output_length=int(args.width),
-            weights=weights,
-            attn_fp32=bool(args.attn_fp32),
-        )
+        y = forward(latent_mx, enc_mx, timestep_mx)
         mx.eval(y)
+        mx.synchronize()
         ms_runs.append(int((time.time() - t0) * 1000))
+
+    mlx_meta = {"default_device": str(mx.default_device())}
+    if bool(args.report_memory) and hasattr(mx, "metal"):
+        try:
+            mlx_meta["memory"] = {
+                "active_bytes": int(mx.metal.get_active_memory()),
+                "cache_bytes": int(mx.metal.get_cache_memory()),
+                "peak_bytes": int(mx.metal.get_peak_memory()),
+            }
+        except Exception:
+            pass
 
     out = {
         "ms": {"load": ms_load, "runs": ms_runs, "min": min(ms_runs), "median": int(np.median(ms_runs))},
+        "stage_ms": stage_ms,
+        "block_ms": block_ms,
         "args": vars(args),
         "config": {
             "dim": dim,
@@ -202,6 +377,7 @@ def main() -> None:
             "rope_theta": tcfg.rope_theta,
             "blocks": blocks,
         },
+        "mlx": mlx_meta,
     }
     print(json.dumps(out, indent=2))
 

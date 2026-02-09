@@ -6,6 +6,7 @@ from typing import Iterable, List, Sequence
 import mlx.core as mx
 
 from mlx_block import BlockWeights, block_forward
+from mlx_quant import QuantConfig
 
 
 @dataclass(frozen=True)
@@ -25,6 +26,8 @@ def stack_forward(
     weights: TransformerStackWeights,
     eps: float = 1e-6,
     attn_fp32: bool = True,
+    parity_fp32: bool = True,
+    quant: QuantConfig | None = None,
 ) -> mx.array:
     x = hidden_states
     for blk_w in weights.blocks:
@@ -39,6 +42,7 @@ def stack_forward(
             weights=blk_w,
             eps=eps,
             attn_fp32=attn_fp32,
+            parity_fp32=parity_fp32,
+            quant=quant,
         )
     return x
-

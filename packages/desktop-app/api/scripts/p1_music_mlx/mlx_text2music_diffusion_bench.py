@@ -42,12 +42,33 @@ def main() -> None:
     parser.add_argument("--blocks", default="0-3", help='Block indices, e.g. "0-3" or "all".')
     parser.add_argument("--timestep", type=int, default=500)
     parser.add_argument("--attn-fp32", action="store_true", help="Compute MLX cross-attn matmuls in fp32.")
+    parser.add_argument(
+        "--parity-fp32",
+        action="store_true",
+        help="Use slower fp32-accumulation paths intended for torch fixture parity (not benchmarking).",
+    )
+    parser.add_argument("--quant-bits", type=int, default=0, help="Weight-only quantization bits (0 disables).")
+    parser.add_argument("--quant-group-size", type=int, default=64, help="Quantization group size.")
+    parser.add_argument("--quant-mode", default="affine", help='Quantization mode (default: "affine").')
     parser.add_argument("--warmup-runs", type=int, default=1)
     parser.add_argument("--bench-runs", type=int, default=1)
     parser.add_argument("--checkpoint-path", default="", help="ACE-Step checkpoints path.")
+    parser.add_argument(
+        "--report-memory",
+        action="store_true",
+        help="Include MLX Metal memory stats (active/cache/peak) in output JSON.",
+    )
     args = parser.parse_args()
 
     import mlx.core as mx  # pylint: disable=import-error
+    # Strict GPU-only: fail if MLX is not using Metal.
+    try:
+        mx.set_default_device(mx.gpu)
+    except Exception:
+        pass
+    dev = str(mx.default_device())
+    if "gpu" not in dev.lower():
+        raise SystemExit("mlx default device is not gpu: " + dev)
 
     model_state = load_json(default_model_state_path()) if default_model_state_path().exists() else {}
     checkpoint_path = Path(args.checkpoint_path or model_state.get("checkpointPath") or "").expanduser().resolve()
@@ -179,10 +200,21 @@ def main() -> None:
         return s, list(s.timesteps_np)
 
     def run_once() -> dict:
+        from mlx_quant import QuantConfig
+
+        quant = None
+        if int(args.quant_bits) > 0:
+            quant = QuantConfig(
+                bits=int(args.quant_bits),
+                group_size=int(args.quant_group_size),
+                mode=str(args.quant_mode),
+            )
+
         scheduler, timesteps = make_scheduler()
         lat = latent0
         step_ms = []
         for t in timesteps:
+            mx.synchronize()
             t0 = time.time()
             model_out = decode_forward(
                 lat,
@@ -191,9 +223,12 @@ def main() -> None:
                 output_length=int(args.width),
                 weights=weights,
                 attn_fp32=bool(args.attn_fp32),
+                parity_fp32=bool(args.parity_fp32),
+                quant=quant,
             )
             lat = scheduler.step(model_output=model_out, timestep=t, sample=lat, omega=0.0).prev_sample
             mx.eval(lat)
+            mx.synchronize()
             step_ms.append(int((time.time() - t0) * 1000))
         return {"step_ms": step_ms, "total_ms": int(sum(step_ms))}
 
@@ -205,6 +240,17 @@ def main() -> None:
     for _ in range(max(1, int(args.bench_runs))):
         runs.append(run_once())
 
+    mlx_meta = {"default_device": str(mx.default_device())}
+    if bool(args.report_memory) and hasattr(mx, "metal"):
+        try:
+            mlx_meta["memory"] = {
+                "active_bytes": int(mx.metal.get_active_memory()),
+                "cache_bytes": int(mx.metal.get_cache_memory()),
+                "peak_bytes": int(mx.metal.get_peak_memory()),
+            }
+        except Exception:
+            pass
+
     out = {
         "ms": {"load": ms_load, "runs": runs},
         "args": vars(args),
@@ -215,7 +261,7 @@ def main() -> None:
             "rope_theta": tcfg.rope_theta,
             "blocks": blocks,
         },
-        "mlx": {"default_device": str(mx.default_device())},
+        "mlx": mlx_meta,
     }
     print(json.dumps(out, indent=2))
 

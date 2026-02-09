@@ -58,7 +58,7 @@ export function useRemoteCameraCapture({
   const [state, setState] = useState<RemoteCameraState>({
     streamId: null,
     status: 'idle',
-    fps: 5,
+    fps: 0.5,
     frameCount: 0,
   });
 
@@ -125,7 +125,7 @@ export function useRemoteCameraCapture({
           ...prev,
           streamId: request.streamId,
           status: 'requesting',
-          fps: request.fps ?? 5,
+          fps: request.fps ?? 0.5,
           width: request.width,
           height: request.height,
           error: undefined,
@@ -207,7 +207,7 @@ export function useRemoteCameraCapture({
         body: {
           streamId: request.streamId,
           deviceLabel,
-          fps: request.fps ?? 5,
+          fps: request.fps ?? 0.5,
           width: actualWidth,
           height: actualHeight,
         },
@@ -225,7 +225,7 @@ export function useRemoteCameraCapture({
 
       // Start frame capture loop using setTimeout (not setInterval)
       // This ensures we wait for each frame to finish before starting the next
-      const fps = request.fps ?? 5;
+      const fps = request.fps ?? 0.5;
       const intervalMs = Math.floor(1000 / fps);
 
       const captureLoop = async () => {

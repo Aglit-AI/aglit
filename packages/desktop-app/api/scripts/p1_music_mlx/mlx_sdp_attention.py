@@ -7,6 +7,7 @@ from typing import Optional
 import mlx.core as mx
 
 from mlx_rotary import apply_rotary_emb
+from mlx_quant import QuantConfig, quantized_linear
 
 
 @dataclass(frozen=True)
@@ -21,14 +22,34 @@ class SDPAWeights:
     to_out_b: mx.array
 
 
-def linear(x: mx.array, w: mx.array, b: Optional[mx.array]) -> mx.array:
-    # Torch CPU half GEMMs typically accumulate in fp32. Do the same to improve
-    # fixture parity (fixtures are exported from torch on CPU).
-    x32 = x.astype(mx.float32)
-    w32 = w.astype(mx.float32)
-    y = mx.matmul(x32, mx.transpose(w32))
+_W_T_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
+
+
+def linear(
+    x: mx.array,
+    w: mx.array,
+    b: Optional[mx.array],
+    *,
+    accum_dtype: mx.Dtype,
+    quant: Optional[QuantConfig] = None,
+) -> mx.array:
+    """
+    Torch fixtures for parity were exported from CPU where half GEMMs often accumulate in fp32.
+    For performance benchmarks/production we want fp16.
+    """
+    x_acc = x.astype(accum_dtype)
+    if quant is not None:
+        y = quantized_linear(x_acc, w.astype(mx.float16), (b.astype(mx.float16) if b is not None else None), quant)
+        return y.astype(x.dtype)
+
+    key = (id(w), accum_dtype)
+    w_t = _W_T_CACHE.get(key)
+    if w_t is None:
+        w_t = mx.transpose(w.astype(accum_dtype))
+        _W_T_CACHE[key] = w_t
+    y = mx.matmul(x_acc, w_t)
     if b is not None:
-        y = y + b.astype(mx.float32)
+        y = y + b.astype(accum_dtype)
     return y.astype(x.dtype)
 
 
@@ -44,6 +65,8 @@ def sdp_cross_attention_forward(
     sin_cross: mx.array,  # [S2, head_dim]
     attn_compute_dtype: mx.Dtype = mx.float16,
     softmax_dtype: mx.Dtype = mx.float32,
+    parity_fp32: bool = True,
+    quant: Optional[QuantConfig] = None,
 ) -> mx.array:
     """
     MLX implementation matching `CustomerAttnProcessor2_0.__call__` for the
@@ -57,9 +80,11 @@ def sdp_cross_attention_forward(
     head_dim = dim // heads
     scale = 1.0 / math.sqrt(head_dim)
 
-    q = linear(hidden_states, weights.to_q_w, weights.to_q_b)
-    k = linear(encoder_hidden_states, weights.to_k_w, weights.to_k_b)
-    v = linear(encoder_hidden_states, weights.to_v_w, weights.to_v_b)
+    accum_dtype = mx.float32 if parity_fp32 else mx.float16
+
+    q = linear(hidden_states, weights.to_q_w, weights.to_q_b, accum_dtype=accum_dtype, quant=quant)
+    k = linear(encoder_hidden_states, weights.to_k_w, weights.to_k_b, accum_dtype=accum_dtype, quant=quant)
+    v = linear(encoder_hidden_states, weights.to_v_w, weights.to_v_b, accum_dtype=accum_dtype, quant=quant)
 
     # [B, H, S, D] / [B, H, S2, D]
     q = mx.transpose(mx.reshape(q, (bsz, seq_len, heads, head_dim)), (0, 2, 1, 3))
@@ -70,25 +95,37 @@ def sdp_cross_attention_forward(
     q = apply_rotary_emb(q, cos, sin)
     k = apply_rotary_emb(k, cos_cross, sin_cross)
 
-    # Attention math. For parity with torch CPU SDPA (which returns fp16 here),
-    # allow running matmuls in fp16 but softmax in fp32.
+    # Attention math.
+    #
+    # For parity we keep the explicit stable softmax; for performance we use MLX's
+    # fused SDPA implementation which is dramatically faster on Metal.
     q_attn = q.astype(attn_compute_dtype)
     k_attn = k.astype(attn_compute_dtype)
     v_attn = v.astype(attn_compute_dtype)
 
-    scores = mx.matmul(q_attn, mx.transpose(k_attn, (0, 1, 3, 2))) * scale
-
-    # Implement a numerically-stable softmax explicitly. MLX's built-in softmax
-    # can differ slightly from torch's CPU implementation; this version reduces
-    # parity drift on exported fixtures.
-    s = scores.astype(softmax_dtype)
-    s = s - mx.max(s, axis=-1, keepdims=True)
-    e = mx.exp(s)
-    probs = (e / mx.sum(e, axis=-1, keepdims=True)).astype(attn_compute_dtype)
-    out = mx.matmul(probs, v_attn)  # [B, H, S, D]
+    if not parity_fp32 and hasattr(mx, "fast") and hasattr(mx.fast, "scaled_dot_product_attention"):
+        out = mx.fast.scaled_dot_product_attention(q_attn, k_attn, v_attn, scale=scale, mask=None)
+    else:
+        scores = mx.matmul(q_attn, mx.transpose(k_attn, (0, 1, 3, 2))) * scale
+        # Implement a numerically-stable softmax explicitly. MLX's built-in softmax
+        # can differ slightly from torch's CPU implementation; this version reduces
+        # parity drift on exported fixtures.
+        s = scores.astype(softmax_dtype)
+        s = s - mx.max(s, axis=-1, keepdims=True)
+        e = mx.exp(s)
+        probs = (e / mx.sum(e, axis=-1, keepdims=True)).astype(attn_compute_dtype)
+        out = mx.matmul(probs, v_attn)  # [B, H, S, D]
 
     # Torch CPU tends to accumulate GEMMs in fp32 even when inputs/outputs are fp16.
     # Keeping the output-projection input in fp32 materially improves fixture parity.
-    out = mx.reshape(mx.transpose(out, (0, 2, 1, 3)), (bsz, seq_len, dim)).astype(mx.float32)
-    out = linear(out, weights.to_out_w, weights.to_out_b).astype(dtype)
+    out = mx.reshape(mx.transpose(out, (0, 2, 1, 3)), (bsz, seq_len, dim))
+    if parity_fp32:
+        out = out.astype(mx.float32)
+    out = linear(
+        out,
+        weights.to_out_w,
+        weights.to_out_b,
+        accum_dtype=(mx.float32 if parity_fp32 else mx.float16),
+        quant=quant,
+    ).astype(dtype)
     return out
