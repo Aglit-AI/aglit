@@ -815,7 +815,9 @@ async function runChecks() {
   // A clean clone can otherwise fail TypeScript checks (missing dist/ and generated/ files).
   try {
     log('Building workspace dependencies required for type checks...');
-    run('pnpm --filter @aglit-ai/types run build', { cwd: REPO_ROOT });
+    // Avoid running @aglit-ai/types prebuild branding generation during deploy checks (it can
+    // rewrite tracked icon assets). We only need the generated TypeScript interfaces.
+    run('pnpm --filter @aglit-ai/types run generate:interfaces', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/published-agents run build', { cwd: REPO_ROOT });
     run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
