@@ -48,7 +48,8 @@ def _handle_load(params):
   warmup = bool(params.get("warmup", False))
   warmup_w = int(params.get("warmupWidth", 256) or 256)
   warmup_h = int(params.get("warmupHeight", 256) or 256)
-  warmup_steps = int(params.get("warmupSteps", 1) or 1)
+  # Some schedulers can error at 1 step (e.g. division by zero). Use 2 for warmup by default.
+  warmup_steps = int(params.get("warmupSteps", 2) or 2)
   warmup_prompt = str(params.get("warmupPrompt", "warmup") or "warmup")
 
   if load_flux2:

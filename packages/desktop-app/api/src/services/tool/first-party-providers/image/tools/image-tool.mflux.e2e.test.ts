@@ -131,7 +131,7 @@ describe('p1_image MFLUX E2E', () => {
           warmup: true,
           warmupWidth: 256,
           warmupHeight: 256,
-          warmupSteps: 1,
+          warmupSteps: 2,
         },
         agentId,
         { sessionId: `p1-image-mflux-load-${stamp.toString(36)}`, timeout: TEST_TIMEOUT_MS }
