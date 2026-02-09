@@ -1,8 +1,8 @@
 p1_image:
   displayName: Image
   description: >
-    Local ComfyUI image workflows. Install/start ComfyUI, open the headed UI,
-    generate images with FLUX2, inpaint with FLUX Fill, and run simple upscale.
+    Local image workflows. Default backend is ComfyUI (Flux2 generate + Flux2 or Flux Fill inpaint).
+    Optional MLX backend via mflux for Flux2 generate and image-conditioned edits (mask applied client-side).
   categories: [App, Image]
 
   inputSchema:
@@ -70,6 +70,13 @@ p1_image:
           action:
             type: string
             const: generate
+          backend:
+            type: string
+            enum: [comfy, mflux]
+            description: Backend to use. comfy uses ComfyUI. mflux uses MLX (no ComfyUI).
+          allowUnsafeMemory:
+            type: boolean
+            description: Allow running FLUX2 on low-RAM macOS machines (may OOM/crash).
           prompt:
             type: string
           imagePath:
@@ -89,6 +96,9 @@ p1_image:
             type: number
           seed:
             type: integer
+          quantize:
+            type: integer
+            description: mflux quantization level (e.g. 8). Lower is higher quality but uses more memory.
           timeoutMs:
             type: integer
           comfyRoot:
@@ -104,12 +114,28 @@ p1_image:
           action:
             type: string
             const: inpaint
+          backend:
+            type: string
+            enum: [comfy, mflux]
+            description: Backend to use. comfy uses ComfyUI. mflux uses MLX edit+mask composite (no ComfyUI).
+          allowUnsafeMemory:
+            type: boolean
+            description: Allow running FLUX2 on low-RAM macOS machines (may OOM/crash).
+          useFluxFill:
+            type: boolean
+            description: Use Flux Fill model (ComfyUI only; not supported on macOS).
           prompt:
             type: string
           imagePath:
             type: string
           maskPath:
             type: string
+          maskFeatherPx:
+            type: number
+            description: mflux only. Gaussian blur radius applied to mask before compositing to reduce seams.
+          maskThreshold:
+            type: integer
+            description: mflux only. 0-255 threshold to binarize mask after optional feather (higher preserves more background).
           outputPath:
             type: string
           filenamePrefix:
@@ -120,6 +146,12 @@ p1_image:
             type: number
           seed:
             type: integer
+          quantize:
+            type: integer
+            description: mflux quantization level (e.g. 8). Lower is higher quality but uses more memory.
+          maxSide:
+            type: integer
+            description: ComfyUI Flux2 inpaint resize max side to reduce OOM risk.
           timeoutMs:
             type: integer
           comfyRoot:
@@ -130,17 +162,36 @@ p1_image:
             type: integer
       - type: object
         additionalProperties: false
-        required: [action, imagePath, width, height]
+        required: [action, imagePath]
         properties:
           action:
             type: string
             const: upscale
+          backend:
+            type: string
+            enum: [comfy, mflux]
+            description: Backend to use. comfy uses ComfyUI (simple ImageScale). mflux uses SeedVR2 ML upscaler.
           imagePath:
             type: string
           width:
             type: integer
           height:
             type: integer
+          resolution:
+            type: string
+            description: mflux only. Target resolution for shortest edge (pixels) or scale factor (e.g. '2x').
+          softness:
+            type: number
+            description: mflux only. 0..1 optional pre-downsampling control (0 is off).
+          lowRam:
+            type: boolean
+            description: mflux only. Enable low-RAM mode for the upscaler.
+          quantize:
+            type: integer
+            description: mflux only. Quantize the upscaler (e.g. 8).
+          seed:
+            type: integer
+            description: mflux only. Random seed for reproducibility.
           outputPath:
             type: string
           filenamePrefix:
@@ -153,6 +204,11 @@ p1_image:
             type: string
           port:
             type: integer
+        anyOf:
+          - required: [width, height]
+            description: ComfyUI ImageScale parameters.
+          - required: [resolution]
+            description: SeedVR2 upscale parameters.
     discriminator:
       propertyName: action
 

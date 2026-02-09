@@ -58,6 +58,30 @@ export class StopRecordingTool extends BaseDesktopTool {
       // Stop the recording process
       await this.desktopService.stopRecording(recording);
 
+      // The recording process can exit slightly before the output file is visible on disk.
+      // Wait briefly so we don't return a non-existent path/asset URI.
+      const waitForFile = async (
+        filePath: string,
+        options: { timeoutMs: number; minBytes?: number } = { timeoutMs: 2000 }
+      ): Promise<boolean> => {
+        const minBytes = typeof options.minBytes === 'number' ? options.minBytes : 1;
+        const deadline = Date.now() + Math.max(0, options.timeoutMs);
+        while (Date.now() <= deadline) {
+          try {
+            if (fs.existsSync(filePath)) {
+              const size = fs.statSync(filePath).size;
+              if (size >= minBytes) {
+                return true;
+              }
+            }
+          } catch {
+            // ignore transient fs errors while the file is being finalized
+          }
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        return false;
+      };
+
       if (process.platform === 'win32') {
         await new Promise(resolve => setTimeout(resolve, 500));
         try {
@@ -104,6 +128,17 @@ export class StopRecordingTool extends BaseDesktopTool {
 
           // Move video from Desktop to session folder when needed
           if (outputInSessionFolder) {
+            const exists = await waitForFile(recording.outputPath, {
+              timeoutMs: 2000,
+              minBytes: 1,
+            });
+            if (!exists) {
+              this.desktopService.removeRecording(sessionId);
+              return this.formatErrorResult(
+                'Screen recording completed but the video file was not found on disk. Please try again.',
+                { sessionId, outputPath: recording.outputPath }
+              );
+            }
             finalVideoPath = recording.outputPath;
             videoUri = this.desktopService.generateSessionAssetUri(
               sessionId,
@@ -114,6 +149,14 @@ export class StopRecordingTool extends BaseDesktopTool {
           } else if (fs.existsSync(recording.outputPath)) {
             await fs.promises.copyFile(recording.outputPath, sessionVideoPath);
             await fs.promises.unlink(recording.outputPath);
+            const exists = await waitForFile(sessionVideoPath, { timeoutMs: 2000, minBytes: 1 });
+            if (!exists) {
+              this.desktopService.removeRecording(sessionId);
+              return this.formatErrorResult(
+                'Screen recording completed but the video file could not be moved into the session folder. Please try again.',
+                { sessionId, outputPath: recording.outputPath, sessionVideoPath }
+              );
+            }
             finalVideoPath = sessionVideoPath;
             videoUri = this.desktopService.generateSessionAssetUri(
               sessionId,
@@ -121,6 +164,18 @@ export class StopRecordingTool extends BaseDesktopTool {
               videoFilename
             );
             console.log(`📁 [StopRecording] Moved video to session folder: ${sessionVideoPath}`);
+          } else {
+            const exists = await waitForFile(recording.outputPath, {
+              timeoutMs: 2000,
+              minBytes: 1,
+            });
+            if (!exists) {
+              this.desktopService.removeRecording(sessionId);
+              return this.formatErrorResult(
+                'Screen recording completed but the video file was not found on disk. Please try again.',
+                { sessionId, outputPath: recording.outputPath }
+              );
+            }
           }
 
           // Generate thumbnail

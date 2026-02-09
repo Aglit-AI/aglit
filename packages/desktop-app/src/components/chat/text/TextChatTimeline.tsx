@@ -1494,6 +1494,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [pendingToolApproval]);
   const shouldShowPendingApprovalBanner =
     Boolean(pendingToolApproval) &&
+    pendingToolApproval?.status === 'pending' &&
     !isFinalizationApproval &&
     (!autoApproveTools || pendingToolApproval?.type === 'manual');
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;

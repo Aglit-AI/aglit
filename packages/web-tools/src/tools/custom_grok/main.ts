@@ -45,6 +45,8 @@ type NormalizedInput = GrokToolInput & {
   returnView: boolean;
   openFirst: boolean;
   browserProfileId?: string;
+  imagineType?: 'image' | 'video';
+  generationTimeoutMs: number;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -52,6 +54,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const allowed: GrokAction[] = [
     'open',
     'ask',
+    'imagine',
     'search_conversations',
     'new_chat',
     'open_settings',
@@ -61,10 +64,20 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   }
 
   const waitMs = parseNumber(raw.waitMs);
+  const generationTimeoutMsRaw = parseNumber(raw.generationTimeoutMs);
+  const generationTimeoutMs =
+    generationTimeoutMsRaw && generationTimeoutMsRaw >= 1000
+      ? Math.min(generationTimeoutMsRaw, 300000)
+      : 120000;
+  const imagineTypeRaw = parseString(raw.imagineType);
+  const imagineType =
+    imagineTypeRaw === 'video' ? 'video' : imagineTypeRaw === 'image' ? 'image' : undefined;
 
   return {
     action,
     prompt: parseString(raw.prompt),
+    imagineType,
+    generationTimeoutMs,
     query: parseString(raw.query),
     windowId: parseString(raw.windowId),
     browserProfileId: parseString(raw.browserProfileId),
@@ -148,6 +161,40 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
   return extractScriptResult(result);
 };
 
+const captureBrowserView = async (
+  windowId: string,
+  reason: string
+): Promise<{ screenshotPath?: string; pageHtmlPath?: string }> => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'view', windowId },
+    reason,
+  });
+  // NOTE: browser tools intentionally strip screenshotPath metadata, so extract the
+  // session asset URI from the resource_link content instead.
+  const toolResult = (response as any)?.data?.result ?? null;
+  const content = Array.isArray(toolResult?.content) ? toolResult.content : [];
+  const resource = content.find(
+    (item: any) =>
+      item &&
+      item.type === 'resource_link' &&
+      typeof item.uri === 'string' &&
+      item.uri.trim().length > 0
+  );
+  const screenshotPath =
+    resource && typeof resource.uri === 'string' && resource.uri.trim().length
+      ? resource.uri.trim()
+      : undefined;
+  const result = unwrapToolResult(response) || {};
+  return {
+    pageHtmlPath:
+      typeof result.pageHtmlPath === 'string' && result.pageHtmlPath.trim().length
+        ? result.pageHtmlPath
+        : undefined,
+    screenshotPath,
+  };
+};
+
 const ensureActiveConversation = async (windowId: string) => {
   const script = `(() => {
   const links = Array.from(document.querySelectorAll('a[href^="/c/"]'));
@@ -178,6 +225,22 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     indexUri: vision?.indexUri,
     windowId: window?.windowId || viewResult.windowId,
   };
+};
+
+const captureStartImage = async (
+  appId: string | undefined,
+  reason: string
+): Promise<string | undefined> => {
+  if (!appId) return undefined;
+  const response = await runTool({
+    toolName: 'p1_desktop',
+    args: { action: 'screenshot', appId, format: 'png' },
+    reason,
+  });
+  const result = unwrapToolResult(response) || {};
+  return typeof result.screenshotPath === 'string' && result.screenshotPath.trim().length
+    ? result.screenshotPath
+    : undefined;
 };
 
 const sendPromptViaDesktop = async (params: {
@@ -348,11 +411,243 @@ const openNewChat = async (windowId: string) => {
   return runBrowserScript(windowId, script, 'Open Grok new chat');
 };
 
+const startImagine = async (params: {
+  windowId: string;
+  prompt: string;
+  imagineType: 'image' | 'video';
+}) => {
+  const script = `(() => {
+  const desired = ${JSON.stringify(params.imagineType)};
+
+  const clickByText = (texts) => {
+    const candidates = Array.from(document.querySelectorAll('button,[role="tab"],[role="button"],a'));
+    for (const el of candidates) {
+      const t = (el.textContent || '').trim().toLowerCase();
+      if (!t) continue;
+      if (texts.some(x => t === x || t.includes(x))) {
+        el.click();
+        return { clicked: true, text: t };
+      }
+    }
+    return { clicked: false };
+  };
+
+  // Best-effort mode selection (UI varies). Don't fail if not found.
+  if (desired === 'video') {
+    clickByText(['video', 'animate', 'animation']);
+  } else {
+    clickByText(['image', 'images', 'photo', 'picture']);
+  }
+
+  const input =
+    document.querySelector('textarea') ||
+    document.querySelector('div[contenteditable="true"][role="textbox"]') ||
+    document.querySelector('[contenteditable="true"]') ||
+    document.querySelector('input[type="text"]');
+
+  if (!input) {
+    const login = Array.from(document.querySelectorAll('button,a')).some(el =>
+      ((el.textContent || '')).toLowerCase().includes('sign in') ||
+      ((el.textContent || '')).toLowerCase().includes('log in')
+    );
+    return { started: false, reason: login ? 'not_logged_in_or_blocked' : 'no_prompt_input' };
+  }
+
+  const text = ${JSON.stringify(params.prompt)};
+  if (input instanceof HTMLTextAreaElement || input instanceof HTMLInputElement) {
+    input.focus();
+    input.value = text;
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  } else {
+    input.focus();
+    if (document.execCommand) {
+      document.execCommand('selectAll', false, null);
+      document.execCommand('insertText', false, text);
+    } else {
+      input.textContent = text;
+    }
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, data: text, inputType: 'insertText' }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  const isVisible = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    } catch {
+      return false;
+    }
+  };
+
+  const hasGenerateIntent = (el) => {
+    const aria = (el.getAttribute && (el.getAttribute('aria-label') || '')) || '';
+    const testid = (el.getAttribute && (el.getAttribute('data-testid') || '')) || '';
+    const t = ((el.textContent || '')).trim();
+    const hay = (aria + ' ' + testid + ' ' + t).toLowerCase();
+    return (
+      hay.includes('generate') ||
+      hay.includes('create') ||
+      hay.includes('imagine') ||
+      hay.includes('make') ||
+      hay.includes('go')
+    );
+  };
+
+  const form = (input instanceof Element) ? input.closest('form') : null;
+  if (form) {
+    try {
+      const submit = form.querySelector('button[type="submit"], input[type="submit"]');
+      if (submit && isVisible(submit)) {
+        submit.click();
+        return { started: true, method: 'form_submit_click' };
+      }
+      if (typeof form.requestSubmit === 'function') {
+        form.requestSubmit();
+        return { started: true, method: 'form_requestSubmit' };
+      }
+    } catch {
+      // continue to button scan
+    }
+  }
+
+  const candidates = Array.from(document.querySelectorAll('button,[role="button"],a,input[type="submit"]'))
+    .filter(isVisible);
+  const generate = candidates.find(el => hasGenerateIntent(el));
+
+  if (generate) {
+    const disabled =
+      (generate instanceof HTMLButtonElement && (generate.disabled || generate.getAttribute('aria-disabled') === 'true')) ||
+      (generate instanceof HTMLInputElement && generate.disabled) ||
+      (generate.getAttribute && generate.getAttribute('aria-disabled') === 'true') ||
+      false;
+    generate.click();
+    return {
+      started: true,
+      method: 'click',
+      disabled,
+      label: (generate.textContent || '').trim(),
+      ariaLabel: (generate.getAttribute && generate.getAttribute('aria-label')) || null,
+    };
+  }
+
+  // Last resort: try keyboard submits (some UIs only respond to enter combos).
+  try {
+    const el = input instanceof HTMLElement ? input : null;
+    if (el) {
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, ctrlKey: true }));
+      el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, metaKey: true }));
+      return { started: true, method: 'enter_fallback' };
+    }
+  } catch {
+    // ignore
+  }
+
+  const loginWall = candidates.some(el => ((el.textContent || '')).toLowerCase().includes('sign in') || ((el.textContent || '')).toLowerCase().includes('log in'));
+  return {
+    started: false,
+    reason: loginWall ? 'not_logged_in_or_blocked' : 'no_generate_button',
+    debug: candidates.slice(0, 20).map(el => ({
+      tag: (el.tagName || '').toLowerCase(),
+      text: ((el.textContent || '')).trim().slice(0, 80),
+      aria: (el.getAttribute && el.getAttribute('aria-label')) || null,
+      testid: (el.getAttribute && el.getAttribute('data-testid')) || null,
+    })),
+  };
+})()`;
+
+  return runBrowserScript(params.windowId, script, 'Start Grok imagine');
+};
+
+const findImagineResult = async (windowId: string, imagineType: 'image' | 'video') => {
+  const script = `(() => {
+  const preferVideo = ${imagineType === 'video' ? 'true' : 'false'};
+
+  const scoreEl = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      const area = Math.max(0, r.width) * Math.max(0, r.height);
+      return area;
+    } catch {
+      return 0;
+    }
+  };
+
+  const videos = Array.from(document.querySelectorAll('video'))
+    .map(v => ({ url: v.currentSrc || v.src || '', score: scoreEl(v), tag: 'video' }))
+    .filter(x => x.url && !x.url.startsWith('blob:') && !x.url.startsWith('data:'))
+    .sort((a, b) => b.score - a.score);
+
+  const images = Array.from(document.querySelectorAll('img'))
+    .map(img => ({ url: img.currentSrc || img.src || '', score: scoreEl(img), tag: 'img' }))
+    .filter(x => x.url && !x.url.startsWith('data:'))
+    .filter(x => x.score >= 200 * 200)
+    .sort((a, b) => b.score - a.score);
+
+  const links = Array.from(document.querySelectorAll('a[href]'))
+    .map(a => ({ url: a.href || '', text: (a.textContent || '').trim().toLowerCase(), score: scoreEl(a), tag: 'a' }))
+    .filter(x => x.url && (x.url.includes('.mp4') || x.url.includes('.mov') || x.text.includes('download')))
+    .sort((a, b) => b.score - a.score);
+
+  const candidates = [];
+  if (preferVideo) {
+    candidates.push(...videos, ...links, ...images);
+  } else {
+    candidates.push(...images, ...videos, ...links);
+  }
+
+  const best = candidates[0];
+  return {
+    found: Boolean(best && best.url),
+    url: best?.url || null,
+    tag: best?.tag || null,
+    candidates: candidates.slice(0, 5),
+  };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Check Grok imagine result');
+};
+
+const waitForImagineResult = async (params: {
+  windowId: string;
+  imagineType: 'image' | 'video';
+  timeoutMs: number;
+  pollMs?: number;
+}) => {
+  const pollMs = params.pollMs ? Math.max(250, Math.min(params.pollMs, 5000)) : 1500;
+  const deadline = Date.now() + Math.max(1000, params.timeoutMs);
+
+  let lastUrl: string | null = null;
+  while (Date.now() < deadline) {
+    const result = await findImagineResult(params.windowId, params.imagineType);
+    if (result && typeof result === 'object' && (result as any).found) {
+      const url = (result as any).url as string | null;
+      if (url && url !== lastUrl) {
+        lastUrl = url;
+        // Return immediately on first non-null candidate.
+        return result;
+      }
+      if (url) {
+        return result;
+      }
+    }
+    await sleep(pollMs);
+  }
+
+  return { found: false, url: null, timeoutMs: params.timeoutMs };
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const targetUrl = input.action === 'open_settings' ? `${BASE_URL}/settings` : BASE_URL;
+  const targetUrl =
+    input.action === 'open_settings'
+      ? `${BASE_URL}/settings`
+      : input.action === 'imagine'
+        ? `${BASE_URL}/imagine`
+        : BASE_URL;
   const nav = await navigateTo(targetUrl, input, 'Open Grok');
 
   if (input.waitMs) {
@@ -369,6 +664,49 @@ const run = async () => {
     await ensureActiveConversation(nav.windowId);
     await sleep(DEFAULT_WAIT_MS);
     data = await sendPrompt(nav.windowId, input.prompt, nav.appId);
+  } else if (input.action === 'imagine') {
+    if (!input.prompt) {
+      throw new Error('prompt is required for imagine action.');
+    }
+    const imagineType = input.imagineType ?? 'image';
+    const startView = await captureBrowserView(nav.windowId, 'Grok imagine: start snapshot');
+    const startScreenshotPath =
+      startView.screenshotPath ?? (await captureStartImage(nav.appId, 'Grok imagine: start image'));
+    const started = await startImagine({
+      windowId: nav.windowId,
+      prompt: input.prompt,
+      imagineType,
+    });
+    if (started && typeof started === 'object' && (started as any).started === false) {
+      const reason =
+        typeof (started as any).reason === 'string' ? (started as any).reason : 'unknown';
+      throw new Error(`Grok imagine could not start (${reason}).`);
+    }
+    const result = await waitForImagineResult({
+      windowId: nav.windowId,
+      imagineType,
+      timeoutMs: input.generationTimeoutMs,
+    });
+    if (!result || typeof result !== 'object' || !(result as any).found) {
+      throw new Error(`Grok imagine timed out after ${input.generationTimeoutMs}ms.`);
+    }
+    const resultView = await captureBrowserView(nav.windowId, 'Grok imagine: result snapshot');
+    const resultScreenshotPath =
+      resultView.screenshotPath ??
+      (await captureStartImage(nav.appId, 'Grok imagine: result image (post-generation)'));
+    data = {
+      action: 'imagine',
+      imagineType,
+      navScreenshotPath: nav.screenshotPath,
+      startScreenshotPath,
+      started,
+      result,
+      resultScreenshotPath,
+    } as any;
+    // Prefer the start image as the canonical screenshotPath for this tool run.
+    if (startScreenshotPath) {
+      nav.screenshotPath = startScreenshotPath;
+    }
   } else if (input.action === 'search_conversations') {
     if (!input.query) {
       throw new Error('query is required for search_conversations action.');

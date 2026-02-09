@@ -61,38 +61,24 @@ async function writeMaskPng(params: {
   rectW: number;
   rectH: number;
 }): Promise<void> {
-  // White = edit, black = preserve.
-  const sharp = require('sharp');
   const { outputPath, width, height, rectW, rectH } = params;
-  const bg = await sharp({
-    create: {
-      width,
-      height,
-      channels: 3,
-      background: { r: 0, g: 0, b: 0 },
-    },
-  })
-    .png()
-    .toBuffer();
-
   const rw = Math.max(1, Math.round(width * rectW));
   const rh = Math.max(1, Math.round(height * rectH));
   const left = Math.max(0, Math.round((width - rw) / 2));
   const top = Math.max(0, Math.round((height - rh) / 2));
 
-  const rect = await sharp({
-    create: {
-      width: rw,
-      height: rh,
-      channels: 3,
-      background: { r: 255, g: 255, b: 255 },
-    },
-  })
-    .png()
-    .toBuffer();
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 
-  await sharp(bg)
-    .composite([{ input: rect, left, top }])
+  // White = edit, black = preserve.
+  // Use raw buffers instead of `sharp({ create: ... })` to avoid TS type drift in sharp definitions.
+  const sharp = require('sharp');
+  const buf = Buffer.alloc(width * height, 0);
+  for (let y = top; y < top + rh; y++) {
+    const start = y * width + left;
+    buf.fill(255, start, start + rw);
+  }
+
+  await sharp(buf, { raw: { width, height, channels: 1 } })
     .png()
     .toFile(outputPath);
 }

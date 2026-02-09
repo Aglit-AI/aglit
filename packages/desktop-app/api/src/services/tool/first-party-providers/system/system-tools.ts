@@ -3183,10 +3183,74 @@ export class SystemToolsProvider {
       };
     }
 
+    const resolveLocalPath = (value: string): string => {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return value;
+      }
+
+      // Convert session-asset URIs to local file paths.
+      // Supports:
+      // - aglit-ai://session/agents/{agentId}/sessions/{sessionId}/...
+      // - aglit-ai-dev://session/agents/{agentId}/sessions/{sessionId}/...
+      if (isAnySessionAssetUri(trimmed)) {
+        const stripped = stripAnySessionAssetScheme(trimmed);
+        if (stripped) {
+          const match = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+          if (match) {
+            const [, resolvedAgentId, resolvedSessionId, rest] = match;
+            const restSegments = rest
+              .split('/')
+              .filter(Boolean)
+              .map(segment => {
+                try {
+                  return decodeURIComponent(segment);
+                } catch {
+                  return segment;
+                }
+              });
+            return path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              resolvedAgentId,
+              'sessions',
+              resolvedSessionId,
+              ...restSegments
+            );
+          }
+        }
+      }
+
+      // Convert /session-assets/{agentId}/{sessionId}/... to local file path.
+      const sessionAssetsMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+      if (sessionAssetsMatch) {
+        const [, resolvedAgentIdRaw, resolvedSessionIdRaw, rest] = sessionAssetsMatch;
+        const decodeSafe = (segment: string): string => {
+          try {
+            return decodeURIComponent(segment);
+          } catch {
+            return segment;
+          }
+        };
+        const restSegments = rest.split('/').filter(Boolean).map(decodeSafe);
+        return path.join(
+          PathManager.getUserDataPath(),
+          'agents',
+          decodeSafe(resolvedAgentIdRaw),
+          'sessions',
+          decodeSafe(resolvedSessionIdRaw),
+          ...restSegments
+        );
+      }
+
+      return trimmed;
+    };
+
     // Expand home directory
-    const expandedPath = filePath.startsWith('~')
-      ? path.join(process.env.HOME || '', filePath.slice(1))
-      : filePath;
+    const normalizedPath = resolveLocalPath(filePath);
+    const expandedPath = normalizedPath.startsWith('~')
+      ? path.join(process.env.HOME || '', normalizedPath.slice(1))
+      : normalizedPath;
 
     // Check if file exists
     if (!fs.existsSync(expandedPath)) {

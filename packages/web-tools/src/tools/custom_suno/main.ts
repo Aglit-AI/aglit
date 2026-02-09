@@ -54,7 +54,15 @@ type NormalizedInput = SunoToolInput & {
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'generate_song') as SunoAction;
-  const allowed: SunoAction[] = ['open', 'generate_song', 'list_songs', 'play_song'];
+  const allowed: SunoAction[] = [
+    'open',
+    'generate_song',
+    'extend_song',
+    'remix_song',
+    'edit_song',
+    'list_songs',
+    'play_song',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -220,6 +228,46 @@ const buildSongUrl = (input: NormalizedInput): string | null => {
   return null;
 };
 
+const parseSongIdFromUrl = (url: string | undefined): string | undefined => {
+  if (!url) return undefined;
+  const match = url.match(/\/song\/([a-zA-Z0-9_-]+)/);
+  return match?.[1];
+};
+
+const clickSongAction = async (windowId: string, action: SunoAction) => {
+  const patterns =
+    action === 'extend_song'
+      ? ['extend']
+      : action === 'remix_song'
+        ? ['remix']
+        : ['edit', 'remix', 'extend'];
+
+  const script = `(() => {
+  const patterns = ${JSON.stringify(patterns)};
+  const candidates = Array.from(document.querySelectorAll('button, a, [role="button"], [role="link"]'));
+
+  const normalize = (s) => (s || '').trim().toLowerCase();
+  const matches = (s) => {
+    const t = normalize(s);
+    return patterns.some(p => t.includes(p));
+  };
+
+  for (const el of candidates) {
+    const text = normalize(el.textContent);
+    const aria = normalize(el.getAttribute && el.getAttribute('aria-label'));
+    if (!matches(text) && !matches(aria)) continue;
+    const disabled = (el instanceof HTMLButtonElement && el.disabled) || el.getAttribute?.('aria-disabled') === 'true';
+    if (disabled) continue;
+    el.click();
+    return { clicked: true, patterns, text: text.slice(0, 80) || null, aria: aria.slice(0, 80) || null };
+  }
+
+  return { clicked: false, patterns };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Click Suno song action button');
+};
+
 const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) => {
   const script = `(() => {
   const result = {
@@ -341,6 +389,16 @@ const run = async () => {
       throw new Error('prompt or lyrics is required for generate_song action.');
     }
     targetUrl = `${BASE_URL}/create`;
+  } else if (
+    input.action === 'extend_song' ||
+    input.action === 'remix_song' ||
+    input.action === 'edit_song'
+  ) {
+    const songUrl = buildSongUrl(input);
+    if (!songUrl) {
+      throw new Error('songUrl or songId is required for extend/remix/edit actions.');
+    }
+    targetUrl = songUrl;
   } else if (input.action === 'list_songs') {
     targetUrl = `${BASE_URL}/library`;
   } else if (input.action === 'play_song') {
@@ -351,16 +409,40 @@ const run = async () => {
     targetUrl = songUrl;
   }
 
-  const nav = await navigateTo(targetUrl, input, 'Open Suno');
+  const nav = await navigateTo(targetUrl, input, 'Open Suno', false);
 
   if (input.waitMs) {
     await sleep(input.waitMs);
   }
 
   let data: SunoToolOutput['data'] | undefined;
+  let resultSongUrl: string | undefined;
+  let resultSongId: string | undefined;
 
   if (input.action === 'generate_song') {
     data = await fillAndSubmitSongForm(nav.windowId, input);
+  } else if (
+    input.action === 'extend_song' ||
+    input.action === 'remix_song' ||
+    input.action === 'edit_song'
+  ) {
+    if (!input.prompt && !input.lyrics) {
+      throw new Error('prompt or lyrics is required for extend/remix/edit actions.');
+    }
+    const clickResult = await clickSongAction(nav.windowId, input.action);
+    await sleep(800);
+    const submitResult = await fillAndSubmitSongForm(nav.windowId, input);
+    await sleep(1200);
+    const pageInfo = await getPageInfo(nav.windowId, 'Read Suno result page');
+    resultSongUrl = pageInfo.url;
+    resultSongId = parseSongIdFromUrl(resultSongUrl);
+
+    // Keep data as a simple key/value object (tool schema is loose, but action-tool-types are stricter).
+    data = {
+      clickResult: JSON.stringify(clickResult),
+      submitResult: JSON.stringify(submitResult),
+      resultUrl: resultSongUrl || '',
+    };
   } else if (input.action === 'list_songs') {
     data = await listSongs(nav.windowId);
   } else if (input.action === 'play_song') {
@@ -375,6 +457,8 @@ const run = async () => {
     prompt: input.prompt,
     songUrl: input.songUrl,
     songId: input.songId,
+    resultSongUrl,
+    resultSongId,
     url: nav.url,
     title: nav.title,
     windowId: nav.windowId,

@@ -171,6 +171,19 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function isPidRunning(pid: number | undefined): boolean {
+  if (!pid || !Number.isFinite(pid) || pid <= 0) return false;
+  try {
+    // Works on POSIX and Windows. Throws ESRCH if the process doesn't exist.
+    process.kill(pid, 0);
+    return true;
+  } catch (err: any) {
+    if (err?.code === 'ESRCH') return false;
+    // EPERM (or other) means it exists but we can't signal it.
+    return true;
+  }
+}
+
 async function downloadFile(url: string, targetPath: string): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     const parsed = new URL(url);
@@ -210,6 +223,61 @@ async function downloadFile(url: string, targetPath: string): Promise<void> {
     });
     req.on('error', err => reject(err));
   });
+}
+
+async function acquireFileLock(
+  lockPath: string,
+  opts?: { staleMs?: number; waitMs?: number }
+): Promise<() => void> {
+  const staleMs = opts?.staleMs ?? 60 * 60 * 1000; // 1h
+  const waitMs = opts?.waitMs ?? 1000;
+  const started = Date.now();
+  const info = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
+
+  // Cross-process lock to prevent multiple heavyweight python jobs running concurrently
+  // (can easily OOM on 16GB machines when the 3.5B model is loaded twice).
+  while (true) {
+    try {
+      fs.writeFileSync(lockPath, info, { encoding: 'utf8', flag: 'wx' });
+      return () => {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+      };
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        // If the lock holder process is gone, treat the lock as stale immediately.
+        try {
+          const raw = fs.readFileSync(lockPath, 'utf8');
+          const parsed = JSON.parse(raw) as { pid?: number; startedAt?: string };
+          if (parsed?.pid && !isPidRunning(parsed.pid)) {
+            fs.unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          // ignore parse errors and fall back to mtime-based staleness below
+        }
+
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // If it disappeared between checks, retry immediately.
+        continue;
+      }
+      // Wait and retry.
+      await sleep(waitMs);
+      // Safety: don't block forever.
+      if (Date.now() - started > staleMs) {
+        throw new Error(`Timed out waiting for existing lock: ${lockPath}`);
+      }
+    }
+  }
 }
 
 export class MusicTool extends BaseTool {
@@ -490,7 +558,6 @@ export class MusicTool extends BaseTool {
       `    'cuda_available': bool(torch.cuda.is_available()),\n` +
       `    'mps_built': bool(getattr(torch.backends, 'mps', None) and torch.backends.mps.is_built()),\n` +
       `    'mps_available': bool(getattr(torch.backends, 'mps', None) and torch.backends.mps.is_available()),\n` +
-      `    'mps_device_count': int(torch.mps.device_count()) if hasattr(torch, 'mps') else None,\n` +
       `  },\n` +
       `  'bench': {\n` +
       `    'size': n,\n` +
@@ -2013,6 +2080,9 @@ export class MusicTool extends BaseTool {
     const config = { ...this.normalizeConfig(args.config) } as Record<string, unknown>;
     const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(config, key);
     if (!has('device')) config.device = 'auto';
+    // On macOS, CPU fallback can make p1_music unusably slow. Default to strict GPU-only so
+    // failures are explicit instead of silently running on CPU for minutes.
+    if (!has('strict_device') && process.platform === 'darwin') config.strict_device = true;
     if (!has('steps')) config.steps = 2;
     if (!has('guidance_scale')) config.guidance_scale = 7.0;
     if (!has('omega_scale')) config.omega_scale = 8.0;
@@ -2272,47 +2342,71 @@ export class MusicTool extends BaseTool {
     fs.writeFileSync(requestPath, JSON.stringify(requestPayload, null, 2), 'utf8');
 
     const args = [runnerScript, '--request', requestPath];
-    const stdout: string[] = [];
-    const stderr: string[] = [];
+    const stdoutPath = path.join(outputsDir, `${job.id}.stdout.log`);
+    const stderrPath = path.join(outputsDir, `${job.id}.stderr.log`);
+    const stdoutStream = fs.createWriteStream(stdoutPath, { flags: 'w' });
+    const stderrStream = fs.createWriteStream(stderrPath, { flags: 'w' });
+    let stdoutTail = '';
+    let stderrTail = '';
+    const appendTail = (prev: string, next: string): string => {
+      const combined = prev + next;
+      if (combined.length <= MAX_JOB_LOG_CHARS) return combined;
+      return combined.slice(combined.length - MAX_JOB_LOG_CHARS);
+    };
 
-    await new Promise<void>((resolve, reject) => {
-      const child = spawn(pythonPath, args, {
-        cwd: state.runtimePath,
-        env: this.getPythonEnv('with_home'),
-        shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
-      });
+    const lockPath = path.join(this.getAudioModelsRoot(), '__p1_music_job.lock');
+    const releaseLock = await acquireFileLock(lockPath);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(pythonPath, args, {
+          cwd: state.runtimePath,
+          env: { ...this.getPythonEnv('with_home'), PYTHONUNBUFFERED: '1' },
+          shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+        });
 
-      child.stdout?.on('data', chunk => {
-        stdout.push(chunk.toString());
-      });
-      child.stderr?.on('data', chunk => {
-        stderr.push(chunk.toString());
-      });
-      child.on('error', err => reject(err));
-      child.on('close', code => {
-        if (code === 0) {
-          resolve();
-          return;
-        }
-        reject(
-          new Error(
-            trimLogs(
-              `Audio job failed (code ${code}).\n${stderr.join('') || stdout.join('') || 'No logs.'}`
+        child.stdout?.on('data', chunk => {
+          const text = chunk.toString();
+          stdoutStream.write(text);
+          stdoutTail = appendTail(stdoutTail, text);
+        });
+        child.stderr?.on('data', chunk => {
+          const text = chunk.toString();
+          stderrStream.write(text);
+          stderrTail = appendTail(stderrTail, text);
+        });
+        child.on('error', err => reject(err));
+        child.on('close', code => {
+          stdoutStream.end();
+          stderrStream.end();
+          if (code === 0) {
+            resolve();
+            return;
+          }
+          reject(
+            new Error(
+              trimLogs(
+                `Audio job failed (code ${code}).\n${stderrTail || stdoutTail || 'No logs.'}\nstdout_log=${stdoutPath}\nstderr_log=${stderrPath}`
+              )
             )
-          )
-        );
+          );
+        });
       });
-    });
+    } finally {
+      releaseLock();
+    }
 
-    const stdoutText = stdout.join('');
-    const stderrText = stderr.join('');
-    const parsed = this.parseRunnerJson(stdoutText);
-    job.logs = [trimLogs(stdoutText), trimLogs(stderrText)].filter(Boolean);
+    const parsed = this.parseRunnerJson(stdoutTail);
+    job.logs = [
+      stdoutTail ? trimLogs(stdoutTail) : '',
+      stderrTail ? trimLogs(stderrTail) : '',
+      `stdout_log=${stdoutPath}`,
+      `stderr_log=${stderrPath}`,
+    ].filter(Boolean);
 
     if (!parsed.output_path || !fs.existsSync(parsed.output_path)) {
       throw new Error(
         trimLogs(
-          `Runner completed without output_path. stdout=${stdoutText || '(empty)'} stderr=${stderrText || '(empty)'}`
+          `Runner completed without output_path. stdout=${stdoutTail || '(empty)'} stderr=${stderrTail || '(empty)'}\nstdout_log=${stdoutPath}\nstderr_log=${stderrPath}`
         )
       );
     }

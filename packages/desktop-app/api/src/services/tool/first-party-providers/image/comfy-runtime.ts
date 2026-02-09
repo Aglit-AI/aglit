@@ -5,9 +5,20 @@ import * as path from 'path';
 import * as net from 'net';
 
 import { PathManager } from '../../../../utils/path-manager';
-import { ComfyRunPromptResult, executeComfyPrompt, stageComfyImageInput } from './comfy-prompt';
+import {
+  ComfyRunPromptResult,
+  executeComfyPrompt as executeComfyPromptInternal,
+  stageComfyImageInput,
+} from './comfy-prompt';
+import {
+  describeMissingModelHintForStatus,
+  FLUX2_REQUIRED_GROUPS,
+  FLUX_FILL_REQUIRED_FILES,
+  modelCheck,
+} from './comfy-models';
+export { formatRunCommandPreview } from './comfy-runtime-utils';
 
-export { executeComfyPrompt, stageComfyImageInput, type ComfyRunPromptResult };
+export { stageComfyImageInput, type ComfyRunPromptResult };
 
 export type ComfyInstallResult = {
   installed: boolean;
@@ -57,33 +68,7 @@ const RUNTIME_DIRNAME = 'image-runtime';
 const STATE_FILENAME = 'comfy-runtime.json';
 const LOG_FILENAME = 'comfy-server.log';
 
-// Flux2 weights come in multiple quantization variants. On macOS (MPS) we
-// generally prefer non-FP8/FP4 weights for compatibility.
-const FLUX2_REQUIRED_GROUPS: string[][] =
-  process.platform === 'darwin'
-    ? [
-        ['models/unet/flux-2-klein-4b.safetensors', 'models/unet/flux-2-klein-4b-fp8.safetensors'],
-        [
-          'models/text_encoders/qwen_3_4b.safetensors',
-          'models/text_encoders/qwen_3_4b_fp4_flux2.safetensors',
-        ],
-        ['models/vae/flux2-vae.safetensors'],
-      ]
-    : [
-        ['models/unet/flux-2-klein-4b-fp8.safetensors', 'models/unet/flux-2-klein-4b.safetensors'],
-        [
-          'models/text_encoders/qwen_3_4b_fp4_flux2.safetensors',
-          'models/text_encoders/qwen_3_4b.safetensors',
-        ],
-        ['models/vae/flux2-vae.safetensors'],
-      ];
-
-const FLUX_FILL_REQUIRED_FILES = [
-  'models/unet/black-forest-labs_FLUX.1-Fill-dev_flux1-fill-dev_fp8.safetensors',
-  'models/vae/dev_vae.safetensors',
-  'models/clip/clip_l.safetensors',
-  'models/clip/t5xxl_fp8_e4m3fn.safetensors',
-];
+const comfyStartPromises = new Map<string, Promise<ComfyStartResult>>();
 
 type RuntimeState = {
   pid?: number;
@@ -261,6 +246,17 @@ const pidAlive = (pid?: number): boolean => {
   }
 };
 
+const pickFreePort = async (): Promise<number> => {
+  return await new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => resolve((address as any).port as number));
+    });
+  });
+};
+
 const isPortInUse = async (port: number): Promise<boolean> => {
   // Fast, cross-platform check. If something is listening we will get EADDRINUSE.
   return await new Promise(resolve => {
@@ -288,6 +284,39 @@ const pidsListeningOnPort = (port: number): number[] => {
   } catch {
     return [];
   }
+};
+
+const idleStopTimersByPort = new Map<number, NodeJS.Timeout>();
+const lastActivityByPort = new Map<number, number>();
+
+const noteComfyActivity = (port: number): void => {
+  lastActivityByPort.set(port, Date.now());
+  const timer = idleStopTimersByPort.get(port);
+  if (timer) {
+    clearTimeout(timer);
+    idleStopTimersByPort.delete(port);
+  }
+};
+
+const scheduleIdleStopIfConfigured = (port: number): void => {
+  const raw = process.env.AGLIT_COMFY_IDLE_STOP_MS;
+  const idleMs = raw ? Number(raw) : 0;
+  if (!Number.isFinite(idleMs) || idleMs <= 0) {
+    return;
+  }
+
+  const last = lastActivityByPort.get(port) ?? Date.now();
+  const remaining = Math.max(250, idleMs - (Date.now() - last));
+  const timer = setTimeout(() => {
+    const last2 = lastActivityByPort.get(port) ?? 0;
+    if (Date.now() - last2 < idleMs - 25) {
+      scheduleIdleStopIfConfigured(port);
+      return;
+    }
+    void stopComfyServer({ port }).catch(() => {});
+  }, remaining);
+
+  idleStopTimersByPort.set(port, timer);
 };
 
 const fetchJson = async (
@@ -333,20 +362,6 @@ const waitForHealthy = async (port: number, timeoutMs: number): Promise<boolean>
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
   return false;
-};
-
-const modelCheck = (
-  comfyRoot: string,
-  requiredGroups: string[][]
-): { ok: boolean; missing: string[] } => {
-  const missing: string[] = [];
-  for (const group of requiredGroups) {
-    const exists = group.some(relativePath => fs.existsSync(path.join(comfyRoot, relativePath)));
-    if (!exists) {
-      missing.push(group[0]);
-    }
-  }
-  return { ok: missing.length === 0, missing };
 };
 
 export const getComfyStatus = async (params?: {
@@ -463,6 +478,18 @@ export const ensureComfyInstalled = async (params?: {
   };
 };
 
+export const executeComfyPrompt = async (
+  params: Parameters<typeof executeComfyPromptInternal>[0]
+): Promise<ComfyRunPromptResult> => {
+  noteComfyActivity(params.port);
+  try {
+    return await executeComfyPromptInternal(params);
+  } finally {
+    noteComfyActivity(params.port);
+    scheduleIdleStopIfConfigured(params.port);
+  }
+};
+
 const openBrowser = (url: string): void => {
   try {
     if (process.platform === 'win32') {
@@ -503,112 +530,150 @@ export const startComfyServer = async (params?: {
   headed?: boolean;
   startupTimeoutMs?: number;
 }): Promise<ComfyStartResult> => {
-  const comfyRoot = resolveComfyRoot(params?.comfyRoot);
-  const pythonPath = resolveComfyPythonPath(comfyRoot, params?.pythonPath);
-  const port = toNumber(params?.port, readState()?.port ?? DEFAULT_PORT);
+  // Prevent concurrent "start" calls from racing each other and spawning multiple
+  // ComfyUI processes (common cause of macOS swap/OOM).
+  const comfyRootForLock = resolveComfyRoot(params?.comfyRoot);
+  const existingStart = comfyStartPromises.get(comfyRootForLock);
+  if (existingStart) return await existingStart;
 
-  if (!fs.existsSync(path.join(comfyRoot, 'main.py'))) {
-    throw new Error(`ComfyUI is not installed at ${comfyRoot}. Run install first.`);
-  }
-
-  const alreadyHealthy = await isComfyHealthy(port);
-  if (alreadyHealthy) {
-    if (params?.headed) {
-      openBrowser(`http://127.0.0.1:${port}`);
+  const startPromise = (async (): Promise<ComfyStartResult> => {
+    const comfyRoot = comfyRootForLock;
+    const pythonPath = resolveComfyPythonPath(comfyRoot, params?.pythonPath);
+    const stateAtStart = readState();
+    if (stateAtStart?.pid && !pidAlive(stateAtStart.pid)) {
+      clearState();
     }
-    const state = readState();
-    return {
-      started: false,
-      alreadyRunning: true,
+    const requestedPort = params?.port;
+    let port = toNumber(requestedPort, stateAtStart?.port ?? DEFAULT_PORT);
+
+    if (!fs.existsSync(path.join(comfyRoot, 'main.py'))) {
+      throw new Error(`ComfyUI is not installed at ${comfyRoot}. Run install first.`);
+    }
+
+    // If we already have a running instance in state, always prefer it.
+    if (stateAtStart?.comfyRoot === comfyRoot && pidAlive(stateAtStart.pid)) {
+      const stateHealthy = await isComfyHealthy(stateAtStart.port);
+      if (stateHealthy) {
+        if (params?.headed) {
+          openBrowser(`http://127.0.0.1:${stateAtStart.port}`);
+        }
+        return {
+          started: false,
+          alreadyRunning: true,
+          comfyRoot,
+          pythonPath,
+          port: stateAtStart.port,
+          pid: stateAtStart.pid,
+          logPath: comfyLogPath(),
+        };
+      }
+    }
+
+    const alreadyHealthy = await isComfyHealthy(port);
+    if (alreadyHealthy) {
+      if (params?.headed) {
+        openBrowser(`http://127.0.0.1:${port}`);
+      }
+      const state = readState();
+      return {
+        started: false,
+        alreadyRunning: true,
+        comfyRoot,
+        pythonPath,
+        port,
+        pid: state?.pid,
+        logPath: comfyLogPath(),
+      };
+    }
+
+    // If something is already bound but unhealthy, try to stop it to avoid
+    // starting multiple ComfyUI instances and OOMing on macOS.
+    if (await isPortInUse(port)) {
+      const state = readState();
+      const statePid = state?.port === port ? state?.pid : undefined;
+      if (statePid && pidAlive(statePid)) {
+        killProcess(statePid);
+        clearState();
+        await new Promise(resolve => setTimeout(resolve, 500));
+      } else {
+        // Don't kill unknown listeners. Pick a new free port.
+        port = await pickFreePort();
+      }
+    }
+
+    // Still in use? (race). Pick a new free port rather than killing anything.
+    if (await isPortInUse(port)) port = await pickFreePort();
+
+    const logFile = comfyLogPath();
+    fs.mkdirSync(path.dirname(logFile), { recursive: true });
+    const fd = fs.openSync(logFile, 'a');
+
+    const args = [
+      'main.py',
+      '--listen',
+      '127.0.0.1',
+      '--port',
+      String(port),
+      '--disable-auto-launch',
+    ];
+
+    // macOS safety defaults: ComfyUI + Flux can easily OOM unified memory if we
+    // don't run in low VRAM mode.
+    if (process.platform === 'darwin') {
+      args.push('--use-split-cross-attention', '--lowvram', '--cache-lru', '1');
+    }
+
+    const child = spawn(pythonPath, args, {
+      cwd: comfyRoot,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', fd, fd],
+      env:
+        process.platform === 'darwin'
+          ? { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' }
+          : process.env,
+      shell: process.platform === 'win32' && /^(py|python|python3)$/i.test(pythonPath),
+    });
+    child.unref();
+    fs.closeSync(fd);
+
+    writeState({
+      pid: child.pid,
       comfyRoot,
       pythonPath,
       port,
-      pid: state?.pid,
-      logPath: comfyLogPath(),
-    };
-  }
+      startedAt: new Date().toISOString(),
+    });
 
-  // If something is already bound but unhealthy, try to stop it to avoid
-  // starting multiple ComfyUI instances and OOMing on macOS.
-  if (await isPortInUse(port)) {
-    const state = readState();
-    const statePid = state?.port === port ? state?.pid : undefined;
-    if (statePid && pidAlive(statePid)) {
-      killProcess(statePid);
-    } else {
-      for (const listenerPid of pidsListeningOnPort(port)) {
-        if (pidAlive(listenerPid)) {
-          killProcess(listenerPid);
-        }
-      }
+    const timeoutMs = toNumber(params?.startupTimeoutMs, 120000);
+    const healthy = await waitForHealthy(port, timeoutMs);
+    if (!healthy) {
+      throw new Error(
+        `ComfyUI did not become healthy within ${timeoutMs}ms. Check logs at ${logFile}.`
+      );
     }
-    clearState();
-    // Give the OS a moment to release the port.
-    await new Promise(resolve => setTimeout(resolve, 500));
+
+    if (params?.headed) {
+      openBrowser(`http://127.0.0.1:${port}`);
+    }
+
+    return {
+      started: true,
+      alreadyRunning: false,
+      comfyRoot,
+      pythonPath,
+      port,
+      pid: child.pid,
+      logPath: logFile,
+    };
+  })();
+
+  comfyStartPromises.set(comfyRootForLock, startPromise);
+  try {
+    return await startPromise;
+  } finally {
+    comfyStartPromises.delete(comfyRootForLock);
   }
-
-  const logFile = comfyLogPath();
-  fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  const fd = fs.openSync(logFile, 'a');
-
-  const args = [
-    'main.py',
-    '--listen',
-    '127.0.0.1',
-    '--port',
-    String(port),
-    '--disable-auto-launch',
-  ];
-
-  // macOS safety defaults: ComfyUI + Flux can easily OOM unified memory if we
-  // don't run in low VRAM mode.
-  if (process.platform === 'darwin') {
-    args.push('--use-split-cross-attention', '--lowvram', '--cache-lru', '1');
-  }
-
-  const child = spawn(pythonPath, args, {
-    cwd: comfyRoot,
-    detached: true,
-    windowsHide: true,
-    stdio: ['ignore', fd, fd],
-    env:
-      process.platform === 'darwin'
-        ? { ...process.env, PYTORCH_ENABLE_MPS_FALLBACK: '1' }
-        : process.env,
-    shell: process.platform === 'win32' && /^(py|python|python3)$/i.test(pythonPath),
-  });
-  child.unref();
-  fs.closeSync(fd);
-
-  writeState({
-    pid: child.pid,
-    comfyRoot,
-    pythonPath,
-    port,
-    startedAt: new Date().toISOString(),
-  });
-
-  const timeoutMs = toNumber(params?.startupTimeoutMs, 120000);
-  const healthy = await waitForHealthy(port, timeoutMs);
-  if (!healthy) {
-    throw new Error(
-      `ComfyUI did not become healthy within ${timeoutMs}ms. Check logs at ${logFile}.`
-    );
-  }
-
-  if (params?.headed) {
-    openBrowser(`http://127.0.0.1:${port}`);
-  }
-
-  return {
-    started: true,
-    alreadyRunning: false,
-    comfyRoot,
-    pythonPath,
-    port,
-    pid: child.pid,
-    logPath: logFile,
-  };
 };
 
 const killProcess = (pid: number): void => {
@@ -653,10 +718,10 @@ export const stopComfyServer = async (params?: {
 
   // If state is stale or missing, also kill any listener on the port.
   if (!healthyBefore) {
-    for (const listenerPid of pidsListeningOnPort(port)) {
-      if (listenerPid !== pid && pidAlive(listenerPid)) {
-        killProcess(listenerPid);
-      }
+    // Avoid killing unknown processes. Only kill the state PID if we have one.
+    const statePid = state?.port === port ? state?.pid : undefined;
+    if (statePid && pidAlive(statePid)) {
+      killProcess(statePid);
     }
   }
 
@@ -676,22 +741,8 @@ export const openComfyUi = (port: number): void => {
 };
 
 export const describeMissingModelHint = (status: ComfyRuntimeStatus): string | null => {
-  if (status.missingModels.length === 0) {
-    return null;
-  }
-
-  const formatted = status.missingModels.map(item => `- ${item}`).join('\n');
-  return `Required model files are missing in ${status.comfyRoot}:\n${formatted}`;
-};
-
-export const formatRunCommandPreview = (command: string, args: string[], cwd: string): string => {
-  const quote = (value: string): string => {
-    if (process.platform === 'win32') {
-      return `"${value.replace(/\"/g, '\\\"')}"`;
-    }
-    return `'${value.replace(/'/g, "'\\''")}'`;
-  };
-
-  const rendered = [quote(command), ...args.map(arg => quote(arg))].join(' ');
-  return `cd ${quote(cwd)} && ${rendered}`;
+  return describeMissingModelHintForStatus({
+    comfyRoot: status.comfyRoot,
+    missingModels: status.missingModels,
+  });
 };

@@ -324,7 +324,7 @@ export class VideoTool extends BaseTool {
       comfyRoot,
       asString(pick(args, 'python_path', 'pythonPath'))
     );
-    const port = asNumber(pick(args, 'port') ?? DEFAULT_PORT, DEFAULT_PORT);
+    const port = asOptionalNumber(pick(args, 'port'));
 
     await ensureComfyInstalled({
       comfyRoot,
@@ -335,7 +335,7 @@ export class VideoTool extends BaseTool {
       ),
     });
 
-    await startComfyServer({
+    const started = await startComfyServer({
       comfyRoot,
       pythonPath,
       port,
@@ -343,9 +343,9 @@ export class VideoTool extends BaseTool {
       startupTimeoutMs: asNumber(pick(args, 'startup_timeout_ms', 'startupTimeoutMs'), 120000),
     });
 
-    const status = await getComfyStatus({ comfyRoot, pythonPath, port });
+    const status = await getComfyStatus({ comfyRoot, pythonPath, port: started.port });
     if (!status.healthy) {
-      throw new Error(`ComfyUI is not healthy on port ${port}.`);
+      throw new Error(`ComfyUI is not healthy on port ${status.port}.`);
     }
 
     const videoModelStatus = modelCheck(comfyRoot);
@@ -353,7 +353,7 @@ export class VideoTool extends BaseTool {
     return {
       comfyRoot,
       pythonPath,
-      port,
+      port: status.port,
       status,
       videoModelStatus,
     };
@@ -378,7 +378,7 @@ export class VideoTool extends BaseTool {
     const status = await getComfyStatus({
       comfyRoot,
       pythonPath,
-      port: asNumber(pick(args, 'port') ?? DEFAULT_PORT, DEFAULT_PORT),
+      port: asOptionalNumber(pick(args, 'port')),
     });
 
     const videoModelStatus = modelCheck(comfyRoot);
@@ -472,7 +472,7 @@ export class VideoTool extends BaseTool {
       comfyRoot,
       asString(pick(args, 'python_path', 'pythonPath'))
     );
-    const port = asNumber(pick(args, 'port') ?? DEFAULT_PORT, DEFAULT_PORT);
+    const port = asOptionalNumber(pick(args, 'port'));
 
     await ensureComfyInstalled({
       comfyRoot,
@@ -492,10 +492,10 @@ export class VideoTool extends BaseTool {
     });
 
     if (headed) {
-      openComfyUi(port);
+      openComfyUi(started.port);
     }
 
-    const status = await getComfyStatus({ comfyRoot, pythonPath, port });
+    const status = await getComfyStatus({ comfyRoot, pythonPath, port: started.port });
     const videoModelStatus = modelCheck(comfyRoot);
 
     return this.createSuccessResult(
@@ -507,7 +507,7 @@ export class VideoTool extends BaseTool {
         healthy: status.healthy,
         comfy_root: comfyRoot,
         python_path: pythonPath,
-        port,
+        port: status.port,
         model_status: {
           wan22_5b: {
             installed: videoModelStatus.ok,
@@ -522,13 +522,13 @@ export class VideoTool extends BaseTool {
       },
       'system',
       headed
-        ? `ComfyUI is running and UI opened on http://127.0.0.1:${port}`
-        : `ComfyUI is running on http://127.0.0.1:${port}`
+        ? `ComfyUI is running and UI opened on http://127.0.0.1:${status.port}`
+        : `ComfyUI is running on http://127.0.0.1:${status.port}`
     );
   }
 
   private async handleStop(args: Record<string, any>): Promise<CallToolResult> {
-    const port = asNumber(pick(args, 'port') ?? DEFAULT_PORT, DEFAULT_PORT);
+    const port = asOptionalNumber(pick(args, 'port'));
     const stop = await stopComfyServer({
       port,
       pid: asOptionalNumber(pick(args, 'pid')),

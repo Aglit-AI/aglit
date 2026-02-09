@@ -36,6 +36,33 @@ type OutputAssetRef = {
 
 const DEFAULT_TIMEOUT_MS = 300000;
 
+// Serialize prompts per ComfyUI server/port. ComfyUI itself queues prompts, but
+// submitting concurrently from our app tends to spike memory and can lead to
+// multiple heavy jobs being in flight, especially when callers retry on
+// soft-timeouts.
+const promptLockTailByPort = new Map<number, Promise<void>>();
+
+const withPromptLock = async <T>(port: number, fn: () => Promise<T>): Promise<T> => {
+  const previous = (promptLockTailByPort.get(port) ?? Promise.resolve()).catch(() => {});
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {
+    release = resolve;
+  });
+
+  const tail = previous.then(() => gate);
+  promptLockTailByPort.set(port, tail);
+
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (promptLockTailByPort.get(port) === tail) {
+      promptLockTailByPort.delete(port);
+    }
+  }
+};
+
 const sanitizeFileComponent = (value: string): string =>
   value.replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/_+/g, '_');
 
@@ -286,30 +313,32 @@ export const stageComfyImageInput = ({
 export const executeComfyPrompt = async (
   params: ExecuteComfyPromptParams
 ): Promise<ComfyRunPromptResult> => {
-  const started = Date.now();
-  const timeoutMs = Number.isFinite(params.timeoutMs)
-    ? Number(params.timeoutMs)
-    : DEFAULT_TIMEOUT_MS;
+  return await withPromptLock(params.port, async () => {
+    const started = Date.now();
+    const timeoutMs = Number.isFinite(params.timeoutMs)
+      ? Number(params.timeoutMs)
+      : DEFAULT_TIMEOUT_MS;
 
-  const submitted = await postPrompt(params.port, params.prompt);
-  const outputNode = await waitForPromptOutput(
-    params.port,
-    submitted.promptId,
-    params.outputNodeId,
-    timeoutMs
-  );
-  const sourcePath = resolveGeneratedAssetPath(params.comfyRoot, outputNode);
+    const submitted = await postPrompt(params.port, params.prompt);
+    const outputNode = await waitForPromptOutput(
+      params.port,
+      submitted.promptId,
+      params.outputNodeId,
+      timeoutMs
+    );
+    const sourcePath = resolveGeneratedAssetPath(params.comfyRoot, outputNode);
 
-  const destinationPath = resolveDestinationPath(
-    params.outputPath,
-    sourcePath,
-    params.defaultOutputBaseName || `comfy_${Date.now()}`
-  );
-  fs.copyFileSync(sourcePath, destinationPath);
+    const destinationPath = resolveDestinationPath(
+      params.outputPath,
+      sourcePath,
+      params.defaultOutputBaseName || `comfy_${Date.now()}`
+    );
+    fs.copyFileSync(sourcePath, destinationPath);
 
-  return {
-    promptId: submitted.promptId,
-    outputPath: destinationPath,
-    elapsedSec: Number(((Date.now() - started) / 1000).toFixed(2)),
-  };
+    return {
+      promptId: submitted.promptId,
+      outputPath: destinationPath,
+      elapsedSec: Number(((Date.now() - started) / 1000).toFixed(2)),
+    };
+  });
 };

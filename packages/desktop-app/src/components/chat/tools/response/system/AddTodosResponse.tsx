@@ -5,7 +5,6 @@ import { memo } from 'react';
 import { ListChecks } from 'lucide-react';
 
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
-import { TodoItem, TodoListSnapshot } from './TodoListSnapshot';
 
 /** Actual tool output format from add-todos.ts */
 interface AddTodosToolOutput {
@@ -28,13 +27,7 @@ export const AddTodosResponse = memo(({ result, isError, _meta }: ToolResponsePr
   const success = !isError && typedResult !== null;
   const addedCount = typedResult?.addedCount ?? 0;
   const summary = typedResult?.summary;
-
-  // Map addedItems to TodoItem format - all newly added items are pending
-  const todos: TodoItem[] = (typedResult?.addedItems || []).map(item => ({
-    id: item.id || '',
-    content: item.content || '',
-    status: 'pending' as const,
-  }));
+  const addedItems = typedResult?.addedItems ?? [];
 
   return (
     <div className="space-y-1.5">
@@ -51,7 +44,24 @@ export const AddTodosResponse = memo(({ result, isError, _meta }: ToolResponsePr
           </span>
         )}
       </div>
-      {todos.length > 0 && <TodoListSnapshot todos={todos} />}
+      {addedItems.length > 0 ? (
+        <div className="rounded border border-slate-700/60 bg-slate-900/60 px-2 py-1.5">
+          <ul className="space-y-1">
+            {addedItems.slice(0, 10).map(item => (
+              <li key={item.id} className="text-[10px] text-slate-200 break-words">
+                {item.content || (
+                  <span className="italic text-slate-500">{t('toolResponse.noContent')}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {addedItems.length > 10 ? (
+            <div className="mt-1 text-[10px] text-slate-500">
+              {t('toolResponse.moreItems', { count: addedItems.length - 10 })}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 });

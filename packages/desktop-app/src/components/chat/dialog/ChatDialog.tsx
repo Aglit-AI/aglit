@@ -4809,8 +4809,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       isDialogOpen={isOpen}
                       hidePrewarmGreeting={hidePrewarmGreeting}
                       onOpenApprovalDialog={
-                        pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
-                          ? () => setDismissedApprovalId(null)
+                        effectivePendingApproval?.status === 'pending'
+                          ? handleAvatarViewApprovalDetails
                           : undefined
                       }
                       onAssistantDialogOpen={
@@ -4852,8 +4852,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   isDialogOpen={isOpen}
                   hidePrewarmGreeting={hidePrewarmGreeting}
                   onOpenApprovalDialog={
-                    pendingToolApproval && dismissedApprovalId === pendingToolApproval.id
-                      ? () => setDismissedApprovalId(null)
+                    effectivePendingApproval?.status === 'pending'
+                      ? handleAvatarViewApprovalDetails
                       : undefined
                   }
                   onAssistantDialogOpen={

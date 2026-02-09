@@ -6,3 +6,4 @@ resources/python-venvs/darwin/*
 /python-venvs/
 python-standalone-packaged
 native/**/obj/
+tmp/

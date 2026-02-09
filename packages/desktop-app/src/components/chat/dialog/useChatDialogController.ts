@@ -2483,6 +2483,14 @@ export function useChatDialogController({
         return;
       }
 
+      const computeRemainingCount = (items: SessionTodoItem[]): number =>
+        (items ?? []).filter(
+          item =>
+            item.status === 'pending' ||
+            item.status === 'in_progress' ||
+            item.status === 'processing'
+        ).length;
+
       const normalizeTodos = (items: SessionTodoItem[] | any[]): SessionTodoItem[] => {
         const nowIso = new Date().toISOString();
         return (items ?? []).map(item => {
@@ -2513,8 +2521,7 @@ export function useChatDialogController({
         const pendingCount =
           typeof pendingCountOverride === 'number'
             ? pendingCountOverride
-            : items.filter(item => item.status === 'pending' || item.status === 'in_progress')
-                .length;
+            : computeRemainingCount(items);
         setQueuedMessages(items);
         setQueuedPendingCount(pendingCount);
       };
@@ -2529,13 +2536,19 @@ export function useChatDialogController({
         });
         if (result.success && result.data) {
           const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
-          const summaryPending = (result.data as any).summary?.pending;
+          const summary = (result.data as any).summary;
+          const summaryPending = summary?.pending;
+          const summaryInProgress = summary?.inProgress;
+          // Normalize to the same "remaining" semantics used in TodoListDialog:
+          // pending + inProgress (processing is counted as inProgress server-side).
           const pendingCount =
             typeof (result.data as any).pending === 'number'
               ? (result.data as any).pending
-              : typeof summaryPending === 'number'
-                ? summaryPending
-                : undefined;
+              : typeof summaryPending === 'number' && typeof summaryInProgress === 'number'
+                ? summaryPending + summaryInProgress
+                : typeof summaryPending === 'number'
+                  ? summaryPending
+                  : undefined;
           const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
           updateFromResult(todos, pendingCount);
         }
@@ -3200,10 +3213,6 @@ export function useChatDialogController({
     // The SSE event will update the state correctly
     const timeSinceLastSubmit = Date.now() - lastQueueSubmitTimeRef.current;
     if (timeSinceLastSubmit < 2000) {
-      return;
-    }
-    // In windowed mode, skip API calls - main window handles API and syncs via cross-window store
-    if (windowed) {
       return;
     }
     void refreshQueuedMessages(activeSessionId);
@@ -4727,6 +4736,14 @@ export function useChatDialogController({
         setApprovingToolId(null);
         setRejectingToolId(null);
         setPendingToolApproval(prev => (prev && prev.id === toolExecutionId ? null : prev));
+        rememberResolvedApproval(toolExecutionId);
+        if (approval.sessionId) {
+          clearPausedAction(approval.sessionId);
+        } else if (currentSession?.id) {
+          clearPausedAction(currentSession.id);
+        } else if (storeSessionKey) {
+          clearPausedAction(storeSessionKey);
+        }
 
         if (!silent) {
           info('Tool approved. Executing…');
@@ -4752,9 +4769,11 @@ export function useChatDialogController({
     [
       agentId,
       biometricToolApprovalEnabled,
+      clearPausedAction,
       currentSession?.id,
       info,
       pendingToolApproval,
+      rememberResolvedApproval,
       showError,
       storeSessionKey,
     ]
@@ -4806,6 +4825,14 @@ export function useChatDialogController({
           x_aglit_ai_tool_reason: 'UI: Reject pending tool',
         });
         setPendingToolApproval(null);
+        rememberResolvedApproval(toolExecutionId);
+        if (approval.sessionId) {
+          clearPausedAction(approval.sessionId);
+        } else if (currentSession?.id) {
+          clearPausedAction(currentSession.id);
+        } else if (storeSessionKey) {
+          clearPausedAction(storeSessionKey);
+        }
         info('Tool rejected. You can continue with a follow-up message.');
         setRejectingToolId(null);
         return true;
@@ -4819,11 +4846,13 @@ export function useChatDialogController({
     [
       agentId,
       biometricToolApprovalEnabled,
+      clearPausedAction,
       currentSession?.id,
       info,
       handleApproveTool,
       pendingToolApproval,
       pruneToolStreams,
+      rememberResolvedApproval,
       showError,
       storeSessionKey,
     ]
@@ -4912,7 +4941,18 @@ export function useChatDialogController({
         const pendingCount = payload?.pendingCount ?? payload?.summary?.pending ?? null;
         const inProgressCount = payload?.summary?.inProgress ?? 0;
         if (typeof pendingCount === 'number') {
-          setQueuedPendingCount(pendingCount + inProgressCount);
+          setQueuedPendingCount(
+            pendingCount + (typeof inProgressCount === 'number' ? inProgressCount : 0)
+          );
+        } else if (items) {
+          setQueuedPendingCount(
+            items.filter(
+              item =>
+                item.status === 'pending' ||
+                item.status === 'in_progress' ||
+                item.status === 'processing'
+            ).length
+          );
         }
         return;
       }
@@ -6256,6 +6296,7 @@ export function useChatDialogController({
             setPendingToolApproval(null);
             setApprovingToolId(null);
           });
+          clearPausedAction(trackedSessionId);
           if (ENABLE_SESSION_DEBUG_LOGS) {
             sessionDebugLog('✅ [ChatDialogController] Cleared pendingToolApproval state');
           }
@@ -6718,15 +6759,17 @@ export function useChatDialogController({
         return false;
       }
 
-      const conversation = useSessionConversationStore.getState().getConversation(activeSessionId);
-      if (hasRecentQueuedUserMessage(conversation, trimmed, now)) {
+      const storeState = useSessionConversationStore.getState();
+      const storeConversation = storeState.getConversation(activeSessionId);
+      if (hasRecentQueuedUserMessage(storeConversation, trimmed, now)) {
         console.warn('[ChatDialogController] Queue message skipped: already queued', {
           sessionId: activeSessionId,
           text: trimmed,
         });
         return false;
       }
-      const lastMessage = conversation?.messages?.[conversation.messages.length - 1];
+      const lastMessage =
+        storeConversation?.messages?.[storeConversation.messages.length - 1] ?? undefined;
       if (
         lastMessage?.role === 'user' &&
         typeof lastMessage.content === 'string' &&
@@ -6758,7 +6801,34 @@ export function useChatDialogController({
         status: 'queued',
       };
       const clientMessageId = ensureClientMessageId(queuedMessage);
-      useSessionConversationStore.getState().appendMessage(activeSessionId, queuedMessage);
+      // Ensure the cross-window store has enough context so the optimistic message renders immediately.
+      // Without this, appendMessage() may create a minimal conversation that loses to currentSession in
+      // ChatDialog's sessionForTimeline selection, causing a visible delay until SSE catches up.
+      if (currentSession?.id === activeSessionId) {
+        const storeMsgCount = storeConversation?.messages?.length ?? 0;
+        const storeToolCount = storeConversation?.toolExecutions?.length ?? 0;
+        const localMsgCount = currentSession.messages?.length ?? 0;
+        const localToolCount = currentSession.toolExecutions?.length ?? 0;
+        if (!storeConversation || storeMsgCount + storeToolCount < localMsgCount + localToolCount) {
+          storeState.updateConversation(activeSessionId, currentSession);
+        }
+        setCurrentSession(prev => {
+          if (!prev || prev.id !== activeSessionId) {
+            return prev;
+          }
+          const existing = prev.messages ?? [];
+          // Avoid duplicates if this was already injected (e.g., fast double-click).
+          if (existing.some(msg => (msg as any).clientMessageId === clientMessageId)) {
+            return prev;
+          }
+          return {
+            ...prev,
+            messages: [...existing, queuedMessage],
+            lastActivity: new Date(),
+          };
+        });
+      }
+      storeState.appendMessage(activeSessionId, queuedMessage);
       console.log('[ChatDialogController] Queued message locally', {
         sessionId: activeSessionId,
         clientMessageId,
@@ -6801,7 +6871,6 @@ export function useChatDialogController({
       } catch (error) {
         console.error('❌ [ChatDialog] Failed to queue message:', error);
         showError('Failed to queue message. Please try again.');
-        const storeState = useSessionConversationStore.getState();
         const existingConversation = storeState.getConversation(activeSessionId);
         if (existingConversation?.messages) {
           const filteredMessages = existingConversation.messages.filter(
@@ -6812,6 +6881,17 @@ export function useChatDialogController({
             messages: filteredMessages,
           });
         }
+        setCurrentSession(prev => {
+          if (!prev || prev.id !== activeSessionId) {
+            return prev;
+          }
+          const existing = prev.messages ?? [];
+          const filtered = existing.filter(msg => (msg as any).clientMessageId !== clientMessageId);
+          if (filtered.length === existing.length) {
+            return prev;
+          }
+          return { ...prev, messages: filtered, lastActivity: new Date() };
+        });
         return false;
       } finally {
         queueSubmittingRef.current[activeSessionId] = false;
@@ -6819,10 +6899,11 @@ export function useChatDialogController({
       }
     },
     [
-      currentSession?.id,
+      currentSession,
       info,
       sessionId,
       setMessage,
+      setCurrentSession,
       showError,
       updateAwaitingUserMessageState,
       updateLocalSessionContext,

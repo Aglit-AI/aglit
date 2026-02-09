@@ -56,7 +56,9 @@ describe('p1_music E2E (auto-install + edit)', () => {
     jest.setTimeout(TEST_TIMEOUT_MS);
     harness = new TestHarness();
 
-    serverAvailable = await harness.ensureServerAvailable();
+    // IPC connect + first tool call can take a few seconds depending on whether the desktop
+    // app is already warm. Use a longer health timeout to avoid flaky "skipped" runs.
+    serverAvailable = await harness.ensureServerAvailable({ timeoutMs: 15_000, attempts: 2 });
     if (!serverAvailable) {
       console.log('Server not available - test will be skipped (run pnpm run dev)');
       return;
@@ -95,9 +97,11 @@ describe('p1_music E2E (auto-install + edit)', () => {
       if (!serverAvailable || !agentId) return;
 
       const isWin = process.platform === 'win32';
-      const durationSeconds = isWin ? 20 : 2;
-      const maskEnd = isWin ? 5 : 1;
-      const steps = isWin ? 28 : 2;
+      // Use a longer clip so the E2E actually validates "song-like" output on macOS too.
+      // Keep Windows parity (also used to validate CUDA performance).
+      const durationSeconds = 20;
+      const maskEnd = 5;
+      const steps = isWin ? 28 : 28;
 
       const sessionId = `p1-music-${Date.now().toString(36)}`;
 
@@ -118,7 +122,15 @@ describe('p1_music E2E (auto-install + edit)', () => {
             },
           },
           config: {
-            ...(isWin ? {} : { device: 'cpu', overlapped_decode: true, bf16: true }),
+            ...(isWin
+              ? {}
+              : {
+                  device: 'mps',
+                  strict_device: true,
+                  fp16: true,
+                  bf16: false,
+                  overlapped_decode: false,
+                }),
             steps,
             guidance_scale: isWin ? 11 : 7,
             scheduler_type: 'euler',
@@ -158,7 +170,15 @@ describe('p1_music E2E (auto-install + edit)', () => {
           { sessionId, timeout: 120_000 }
         );
 
-        expect(statusResult.success).toBe(true);
+        if (!statusResult.success) {
+          throw new Error(
+            `check_status tool call failed.\nerror=${statusResult.error || '(none)'}\nresponse=${JSON.stringify(
+              statusResult.response,
+              null,
+              2
+            )}`
+          );
+        }
         const statusData = extractToolData(harness, statusResult);
         const status = statusData?.status;
 
@@ -172,6 +192,11 @@ describe('p1_music E2E (auto-install + edit)', () => {
           throw new Error(
             `p1_music job failed: ${statusData?.error || 'unknown error'}\n${details}`
           );
+        }
+
+        if (status === 'not_found') {
+          const details = JSON.stringify(statusData?.details || {}, null, 2);
+          throw new Error(`p1_music job not found (likely server restart/HMR):\n${details}`);
         }
 
         await sleep(POLL_INTERVAL_MS);

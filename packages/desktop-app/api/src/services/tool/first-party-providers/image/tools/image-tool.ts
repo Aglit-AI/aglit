@@ -5,6 +5,17 @@ import type { CallToolResult } from '@aglit-ai/types';
 
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+import { compositeEditedWithMask } from './mask-composite';
+import {
+  asBackend,
+  asNumber,
+  asOptionalNumber,
+  asString,
+  assertMacMemorySafeForFlux2,
+  ensureFileExists,
+  randomSeed,
+  withDefaultQuality,
+} from './image-tool-utils';
 import {
   describeMissingModelHint,
   ensureComfyInstalled,
@@ -17,6 +28,12 @@ import {
   startComfyServer,
   stopComfyServer,
 } from '../comfy-runtime';
+import {
+  ensureMfluxInstalled,
+  runMfluxEditFlux2,
+  runMfluxGenerateFlux2,
+  runMfluxUpscaleSeedvr2,
+} from '../mflux-runtime';
 import {
   buildFlux2GenerateWorkflow,
   buildFlux2InpaintWorkflow,
@@ -42,45 +59,10 @@ const DEFAULT_INPAINT_GUIDANCE = 2.5;
 const DEFAULT_INPAINT_MAX_SIDE = 512;
 const DEFAULT_GENERATE_STEPS = 6;
 const DEFAULT_GENERATE_GUIDANCE = 2.5;
-
-// Flux2 doesn't have a separate negative-prompt channel in our current Comfy graph.
-// We still provide a default quality suffix + "avoid" clause to steer outputs.
-const DEFAULT_QUALITY_SUFFIX =
-  'high quality, high detail, sharp focus, well lit, good composition, coherent anatomy';
-const DEFAULT_AVOID_SUFFIX =
-  'avoid: low quality, blurry, noisy, jpeg artifacts, watermark, signature, text, logo, extra limbs, deformed, bad anatomy';
-
-const withDefaultQuality = (prompt: string): string => {
-  const p = prompt.trim();
-  return `${p}, ${DEFAULT_QUALITY_SUFFIX}. ${DEFAULT_AVOID_SUFFIX}`.trim();
-};
-
-const asString = (value: unknown): string | undefined => {
-  if (typeof value !== 'string') return undefined;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-};
-
-const asNumber = (value: unknown, fallback: number): number => {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? numeric : fallback;
-};
-
-const asOptionalNumber = (value: unknown): number | undefined => {
-  const numeric = Number(value);
-  return Number.isFinite(numeric) ? numeric : undefined;
-};
-
-const randomSeed = (): number => {
-  return Math.floor(Math.random() * 0x7fffffff);
-};
-
-const ensureFileExists = (filePath: string, label: string): void => {
-  const absolute = path.resolve(filePath);
-  if (!fs.existsSync(absolute)) {
-    throw new Error(`${label} does not exist: ${absolute}`);
-  }
-};
+const DEFAULT_MFLUX_WIDTH = 768;
+const DEFAULT_MFLUX_HEIGHT = 512;
+const DEFAULT_MFLUX_STEPS = 4;
+const DEFAULT_MFLUX_QUANTIZE = 8;
 
 const normalizeAction = (value: unknown): ImageAction => {
   const action = (asString(value) || 'status') as ImageAction;
@@ -164,7 +146,7 @@ export class ImageTool extends BaseTool {
   }> {
     const comfyRoot = resolveComfyRoot(asString(args.comfyRoot));
     const pythonPath = resolveComfyPythonPath(comfyRoot, asString(args.pythonPath));
-    const port = asNumber(args.port, DEFAULT_PORT);
+    const requestedPort = asOptionalNumber(args.port);
 
     await ensureComfyInstalled({
       comfyRoot,
@@ -172,23 +154,23 @@ export class ImageTool extends BaseTool {
       forceInstallRequirements: args.forceInstallRequirements === true,
     });
 
-    await startComfyServer({
+    const started = await startComfyServer({
       comfyRoot,
       pythonPath,
-      port,
+      ...(requestedPort ? { port: requestedPort } : {}),
       headed,
       startupTimeoutMs: asNumber(args.startupTimeoutMs, 120000),
     });
 
-    const status = await getComfyStatus({ comfyRoot, pythonPath, port });
+    const status = await getComfyStatus({ comfyRoot, pythonPath, port: started.port });
     if (!status.healthy) {
-      throw new Error(`ComfyUI is not healthy on port ${port}.`);
+      throw new Error(`ComfyUI is not healthy on port ${status.port}.`);
     }
 
     return {
       comfyRoot,
       pythonPath,
-      port,
+      port: status.port,
       status,
     };
   }
@@ -206,7 +188,7 @@ export class ImageTool extends BaseTool {
     const status = await getComfyStatus({
       comfyRoot,
       pythonPath,
-      port: asNumber(args.port, DEFAULT_PORT),
+      port: asOptionalNumber(args.port),
     });
 
     const missingHint = describeMissingModelHint(status);
@@ -249,7 +231,7 @@ export class ImageTool extends BaseTool {
   private async handleStart(args: Record<string, any>, headed: boolean): Promise<CallToolResult> {
     const comfyRoot = resolveComfyRoot(asString(args.comfyRoot));
     const pythonPath = resolveComfyPythonPath(comfyRoot, asString(args.pythonPath));
-    const port = asNumber(args.port, DEFAULT_PORT);
+    const port = asOptionalNumber(args.port);
 
     await ensureComfyInstalled({
       comfyRoot,
@@ -266,10 +248,10 @@ export class ImageTool extends BaseTool {
     });
 
     if (headed) {
-      openComfyUi(port);
+      openComfyUi(started.port);
     }
 
-    const status = await getComfyStatus({ comfyRoot, pythonPath, port });
+    const status = await getComfyStatus({ comfyRoot, pythonPath, port: started.port });
 
     return this.createSuccessResult(
       {
@@ -280,13 +262,13 @@ export class ImageTool extends BaseTool {
       },
       'system',
       headed
-        ? `ComfyUI is running and UI opened on http://127.0.0.1:${port}`
-        : `ComfyUI is running on http://127.0.0.1:${port}`
+        ? `ComfyUI is running and UI opened on http://127.0.0.1:${status.port}`
+        : `ComfyUI is running on http://127.0.0.1:${status.port}`
     );
   }
 
   private async handleStop(args: Record<string, any>): Promise<CallToolResult> {
-    const port = asNumber(args.port, DEFAULT_PORT);
+    const port = asOptionalNumber(args.port);
     const stop = await stopComfyServer({
       port,
       pid: asOptionalNumber(args.pid),
@@ -314,6 +296,49 @@ export class ImageTool extends BaseTool {
       throw new Error('generate requires prompt.');
     }
     const effectivePrompt = withDefaultQuality(prompt);
+
+    const backend = asBackend(args.backend);
+    if (backend === 'comfy') {
+      assertMacMemorySafeForFlux2(args);
+    }
+
+    if (backend === 'mflux') {
+      const install = await ensureMfluxInstalled();
+      const width = Math.max(256, asNumber(args.width, DEFAULT_MFLUX_WIDTH));
+      const height = Math.max(256, asNumber(args.height, DEFAULT_MFLUX_HEIGHT));
+      const steps = Math.max(1, asNumber(args.steps, DEFAULT_MFLUX_STEPS));
+      const seed = asNumber(args.seed, randomSeed());
+      const outputPath = asString(args.outputPath);
+      const quantize = asOptionalNumber(args.quantize) ?? DEFAULT_MFLUX_QUANTIZE;
+
+      const result = await runMfluxGenerateFlux2({
+        mfluxRoot: install.mfluxRoot,
+        prompt: effectivePrompt,
+        steps,
+        width,
+        height,
+        seed,
+        outputPath,
+        quantize,
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'generate',
+          backend,
+          seed,
+          steps,
+          width,
+          height,
+          prompt: effectivePrompt,
+          elapsedSec: result.elapsedSec,
+          outputPath: result.outputPath,
+        },
+        'system',
+        `Generated image with MFLUX (FLUX2) in ${result.elapsedSec}s: ${result.outputPath}`
+      );
+    }
 
     const { comfyRoot, pythonPath, port, status } = await this.ensureInstalledAndStarted(
       args,
@@ -372,6 +397,7 @@ export class ImageTool extends BaseTool {
       {
         success: true,
         action: 'generate',
+        backend,
         comfyRoot,
         pythonPath,
         port,
@@ -410,6 +436,65 @@ export class ImageTool extends BaseTool {
     ensureFileExists(imagePath, 'inpaint imagePath');
     ensureFileExists(maskPath, 'inpaint maskPath');
 
+    const backend = asBackend(args.backend);
+    if (backend === 'mflux') {
+      const install = await ensureMfluxInstalled();
+      const steps = Math.max(1, asNumber(args.steps, DEFAULT_MFLUX_STEPS));
+      const seed = asNumber(args.seed, randomSeed());
+      const outputPath =
+        asString(args.outputPath) ||
+        path.join(process.cwd(), `p1_image_mflux_inpaint_${Date.now()}.png`);
+      const quantize = asOptionalNumber(args.quantize) ?? DEFAULT_MFLUX_QUANTIZE;
+      const maskFeatherPx = asOptionalNumber(args.maskFeatherPx ?? args.mask_feather_px);
+      const maskThreshold = asOptionalNumber(args.maskThreshold ?? args.mask_threshold);
+
+      // First run an image-conditioned edit with Flux2, then composite the edited
+      // result into the original using the provided mask.
+      const edited = await runMfluxEditFlux2({
+        mfluxRoot: install.mfluxRoot,
+        prompt: effectivePrompt,
+        imagePaths: [path.resolve(imagePath)],
+        steps,
+        seed,
+        quantize,
+      });
+
+      const startComposite = Date.now();
+      await compositeEditedWithMask({
+        sourcePath: imagePath,
+        editedPath: edited.outputPath,
+        maskPath,
+        outputPath,
+        maskFeatherPx,
+        maskThreshold,
+      });
+      const compositeSec = (Date.now() - startComposite) / 1000;
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'inpaint',
+          backend,
+          seed,
+          steps,
+          prompt: effectivePrompt,
+          imagePath,
+          maskPath,
+          elapsedSec: edited.elapsedSec + compositeSec,
+          outputPath,
+          details: {
+            editedOutputPath: edited.outputPath,
+            editElapsedSec: edited.elapsedSec,
+            compositeElapsedSec: compositeSec,
+          },
+        },
+        'system',
+        `Edited+masked image with MFLUX (FLUX2) in ${(edited.elapsedSec + compositeSec).toFixed(
+          2
+        )}s: ${outputPath}`
+      );
+    }
+
     const { comfyRoot, pythonPath, port, status } = await this.ensureInstalledAndStarted(
       args,
       false
@@ -417,6 +502,12 @@ export class ImageTool extends BaseTool {
 
     const useFluxFill = args.useFluxFill === true;
     if (useFluxFill) {
+      if (process.platform === 'darwin') {
+        throw new Error(
+          'FLUX Fill uses FP8 weights that are not supported by the MPS backend on macOS. ' +
+            'Use FLUX2 inpaint instead (useFluxFill=false).'
+        );
+      }
       if (!status.models.fluxFillDev) {
         throw new Error(
           describeMissingModelHint(status) ||
@@ -427,6 +518,10 @@ export class ImageTool extends BaseTool {
       throw new Error(
         describeMissingModelHint(status) || 'Missing FLUX2 model files required for inpaint action.'
       );
+    }
+
+    if (!useFluxFill) {
+      assertMacMemorySafeForFlux2(args);
     }
 
     const imageName = stageComfyImageInput({
@@ -508,6 +603,7 @@ export class ImageTool extends BaseTool {
       {
         success: true,
         action: 'inpaint',
+        backend,
         comfyRoot,
         pythonPath,
         port,
@@ -535,6 +631,46 @@ export class ImageTool extends BaseTool {
     }
 
     ensureFileExists(imagePath, 'upscale imagePath');
+
+    const backend = asBackend(args.backend);
+    if (backend === 'mflux') {
+      const install = await ensureMfluxInstalled();
+      const outputPath = asString(args.outputPath);
+      const resolution = asString(args.resolution) || '2x';
+      const softness = asOptionalNumber(args.softness);
+      const seed = asOptionalNumber(args.seed);
+      const quantize = asOptionalNumber(args.quantize);
+      const lowRam = args.lowRam === true || args.low_ram === true;
+
+      const result = await runMfluxUpscaleSeedvr2({
+        mfluxRoot: install.mfluxRoot,
+        imagePath,
+        outputPath,
+        resolution,
+        softness: typeof softness === 'number' ? softness : undefined,
+        seed: typeof seed === 'number' ? seed : undefined,
+        quantize: typeof quantize === 'number' ? quantize : undefined,
+        lowRam,
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'upscale',
+          backend,
+          imagePath,
+          resolution,
+          softness: typeof softness === 'number' ? softness : undefined,
+          seed: typeof seed === 'number' ? seed : undefined,
+          quantize: typeof quantize === 'number' ? quantize : undefined,
+          lowRam,
+          elapsedSec: result.elapsedSec,
+          outputPath: result.outputPath,
+        },
+        'system',
+        `Upscaled image with MFLUX (SeedVR2) in ${result.elapsedSec}s: ${result.outputPath}`
+      );
+    }
 
     const { comfyRoot, pythonPath, port } = await this.ensureInstalledAndStarted(args, false);
 

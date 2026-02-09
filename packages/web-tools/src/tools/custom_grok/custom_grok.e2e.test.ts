@@ -8,7 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 15000;
+const TOOL_TIMEOUT_MS = 180_000;
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
@@ -91,6 +91,41 @@ async function main() {
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
+  }
+
+  try {
+    const result = await invokeTool({
+      action: 'imagine',
+      prompt: 'A clean studio photo of a red apple on a white table, soft lighting.',
+      imagineType: 'image',
+      generationTimeoutMs: 120000,
+      waitMs: 800,
+    });
+
+    const maybeError = typeof result?.error === 'string' ? result.error : null;
+    if (maybeError && maybeError.includes('not_logged_in_or_blocked')) {
+      console.log('⚠️ imagine skipped (not logged in / blocked by Grok)');
+      results.push({ name: 'imagine (skipped)', passed: true });
+    } else {
+      const ok =
+        typeof result?.windowId === 'string' &&
+        (typeof result?.screenshotPath === 'string' ||
+          typeof result?.data?.startScreenshotPath === 'string');
+      results.push({ name: 'imagine', passed: ok });
+      console.log(ok ? '✅ imagine' : '❌ imagine');
+      if (!ok) {
+        console.log('❌ imagine result:', result);
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('not_logged_in_or_blocked')) {
+      console.log('⚠️ imagine skipped (not logged in / blocked by Grok)');
+      results.push({ name: 'imagine (skipped)', passed: true });
+    } else {
+      console.error('❌ imagine threw:', error);
+      results.push({ name: 'imagine', passed: false });
+    }
   }
 
   const passed = results.filter(r => r.passed).length;

@@ -1881,14 +1881,14 @@ const SENSITIVE_LOG_HEADERS = new Set([
 
 const headersForLog = (headers: Headers): Record<string, unknown> => {
   const out: Record<string, unknown> = {};
-  for (const [rawKey, rawValue] of headers.entries()) {
+  headers.forEach((rawValue, rawKey) => {
     const key = rawKey.toLowerCase();
     if (SENSITIVE_LOG_HEADERS.has(key)) {
       out[key] = rawValue ? true : false;
-      continue;
+      return;
     }
     out[key] = rawValue;
-  }
+  });
   return out;
 };
 

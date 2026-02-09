@@ -1491,6 +1491,8 @@ async function handleCaptureScreenshot(message) {
     return { ok: false, error: 'No active tab found.' };
   }
 
+  const allowFocus = message?.allowFocus === true;
+
   try {
     const result = await withDebugger(tab.id, async () => {
       await sendDebuggerCommand(tab.id, 'Page.enable');
@@ -1500,7 +1502,15 @@ async function handleCaptureScreenshot(message) {
       return { ok: true, dataUrl: `data:image/png;base64,${result.data}` };
     }
   } catch (error) {
-    // Fall back to visible tab capture for cases where CDP screenshot isn't available.
+    // Fall back to visible tab capture only when explicitly allowed, since it may
+    // require the Chrome window to be focused (and can steal focus from the user).
+  }
+
+  if (!allowFocus) {
+    return {
+      ok: false,
+      error: 'CDP screenshot failed and allowFocus is false; refusing to use captureVisibleTab.',
+    };
   }
 
   if (!tab.windowId) {
@@ -1723,7 +1733,8 @@ async function handleSwitchTab(message) {
     return { ok: false, error: 'tabId is required' };
   }
   const tab = await chrome.tabs.get(message.tabId);
-  if (tab?.windowId) {
+  const focusWindow = message?.focusWindow === true;
+  if (focusWindow && tab?.windowId) {
     await chrome.windows.update(tab.windowId, { focused: true });
   }
   await chrome.tabs.update(message.tabId, { active: true });

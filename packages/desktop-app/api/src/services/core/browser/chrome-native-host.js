@@ -577,6 +577,7 @@ function handleMessage(message) {
       sendMessage({
         type: 'captureScreenshot',
         tabId: message.tabId,
+        allowFocus: message.allowFocus,
         requestId: message.requestId,
         auth: createMessageAuth('captureScreenshot'),
       });
@@ -672,6 +673,7 @@ function handleMessage(message) {
       sendMessage({
         type: 'switchTab',
         tabId: message.tabId,
+        focusWindow: message.focusWindow,
         requestId: message.requestId,
         auth: createMessageAuth('switchTab'),
       });

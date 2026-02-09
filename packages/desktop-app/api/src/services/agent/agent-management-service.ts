@@ -419,7 +419,10 @@ const extractTerminalText = (payloadData: any): string | null => {
 
 const MIN_TOOL_TIMEOUT_SECONDS = 1;
 const MAX_TOOL_TIMEOUT_SECONDS = Number.POSITIVE_INFINITY;
-const DEFAULT_TOOL_TIMEOUT_SECONDS = 60; // 1 minute fallback when env unset/invalid
+// Default to "infinite" for now. Some first-party tools (e.g. local image gen)
+// can legitimately take minutes on consumer hardware, and the old default caused
+// false failures + cascading retries (which can lead to OOM).
+const DEFAULT_TOOL_TIMEOUT_SECONDS: number | null = null;
 
 const parseDefaultToolTimeout = (raw?: string | null): number | null | undefined => {
   if (!raw || !raw.trim()) {
@@ -442,7 +445,10 @@ const parsedGlobalTimeout = parseDefaultToolTimeout(
 const GLOBAL_TOOL_TIMEOUT_SECONDS =
   parsedGlobalTimeout === undefined ? DEFAULT_TOOL_TIMEOUT_SECONDS : parsedGlobalTimeout;
 
-const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 10;
+// Disable response soft-timeout by default. The old 10s soft-timeout returned
+// "still running in the background" for normal workloads, which caused callers
+// (and tests) to re-invoke tools and accidentally start multiple heavy jobs.
+const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS: number | null = null;
 const parsedSoftToolResponseTimeout = parseDefaultToolTimeout(
   process.env.AGLIT_DEFAULT_TOOL_RESPONSE_TIMEOUT_SECONDS ?? null
 );
