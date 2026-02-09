@@ -811,6 +811,20 @@ async function runChecks() {
     // Ignore git errors - non-fatal check
   }
 
+  // 0b. Ensure workspace packages that expose generated/dist types are built before running tsc.
+  // A clean clone can otherwise fail TypeScript checks (missing dist/ and generated/ files).
+  try {
+    log('Building workspace dependencies required for type checks...');
+    run('pnpm --filter @aglit-ai/types run build', { cwd: REPO_ROOT });
+    run('pnpm --filter @aglit-ai/sdk run build', { cwd: REPO_ROOT });
+    run('pnpm --filter @aglit-ai/published-agents run build', { cwd: REPO_ROOT });
+    run('pnpm --filter @aglit-ai/crypto run build', { cwd: REPO_ROOT });
+    success('Workspace dependency builds completed');
+  } catch (err) {
+    error(`Workspace dependency build failed: ${err.message}`);
+    process.exit(1);
+  }
+
   // Run all checks in parallel for faster execution
   log('Running lint and type checks in parallel...');
   const desktopAppDir = path.join(__dirname, '..');
