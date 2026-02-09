@@ -288,6 +288,7 @@ class WhisperServer {
 
   private async _start(): Promise<void> {
     const startMs = Date.now();
+    let settled = false;
 
     // Kill any orphaned server processes from previous runs
     try {
@@ -333,6 +334,17 @@ class WhisperServer {
     console.log(`🎤 [STTServer] Spawn: ${getVenvPython()} ${serverPath} (backend=${STT_BACKEND})`);
 
     return new Promise((resolve, reject) => {
+      const resolveOnce = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const rejectOnce = (err: Error) => {
+        if (settled) return;
+        settled = true;
+        reject(err);
+      };
+
       this.process = spawn(
         getVenvPython(),
         [serverPath],
@@ -354,8 +366,24 @@ class WhisperServer {
 
       this.rl.on('line', line => {
         try {
+          // Some libs (notably Hugging Face hub) can emit download progress to stdout.
+          // stdout must remain JSON-only for the Node bridge. If a line contains a JSON
+          // object with leading/trailing noise, try to recover by extracting the JSON.
+          let rawLine = line;
+
           // Pre-process line to handle NaN values which are not valid JSON
-          const sanitizedLine = line.replace(/: NaN/g, ': null');
+          rawLine = rawLine.replace(/: NaN/g, ': null');
+
+          const firstBrace = rawLine.indexOf('{');
+          const lastBrace = rawLine.lastIndexOf('}');
+          if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+            throw new Error('non_json_stdout');
+          }
+          const sanitizedLine =
+            firstBrace === 0 && lastBrace === rawLine.length - 1
+              ? rawLine
+              : rawLine.slice(firstBrace, lastBrace + 1);
+
           const response: WhisperResponse = JSON.parse(sanitizedLine);
 
           if (response.ready) {
@@ -374,14 +402,14 @@ class WhisperServer {
             }
             this.isReady = true;
             this.restartCount = 0;
-            resolve();
+            resolveOnce();
             return;
           }
 
           if (response.fatal) {
             console.error(`❌ [STTServer] Fatal error: ${response.error}`);
             this.cleanup();
-            reject(new Error(response.error || 'Fatal server error'));
+            rejectOnce(new Error(response.error || 'Fatal server error'));
             return;
           }
 
@@ -423,11 +451,13 @@ class WhisperServer {
       this.process.on('error', err => {
         console.error(`❌ [STTServer] Process error: ${err.message}`);
         this.cleanup();
-        reject(err);
+        rejectOnce(err);
       });
 
       this.process.on('exit', (code, signal) => {
         sttLog(`🎤 [STTServer] Process exited (code=${code}, signal=${signal})`);
+        const wasReady = this.isReady;
+        const stderrTailLines = this.stderrLines.slice(-this.maxStderrLines);
         if (signal === 'SIGKILL' || code === 137) {
           console.warn('⚠️ [STTServer] Process killed (possible OOM or OS kill).');
         }
@@ -448,7 +478,20 @@ class WhisperServer {
         }
         this.pendingRequests.clear();
 
-        // Try to restart if not shutting down
+        // If we never reached "ready", fail the startup promise immediately.
+        // Otherwise callers can hang until the startup timeout, even if the process crashed fast.
+        if (!wasReady) {
+          const stderrTail =
+            stderrTailLines.length > 0 ? `\nLast stderr lines:\n${stderrTailLines.join('\n')}` : '';
+          rejectOnce(
+            new Error(
+              `STT server exited before ready (code=${code}, signal=${signal}).${stderrTail}`
+            )
+          );
+          return;
+        }
+
+        // Try to restart if it was previously ready and exited unexpectedly.
         if (this.restartCount < this.maxRestarts && !signal) {
           this.restartCount++;
           sttLog(`🎤 [STTServer] Attempting restart ${this.restartCount}/${this.maxRestarts}...`);
@@ -464,7 +507,7 @@ class WhisperServer {
           console.error(`❌ [STTServer] Startup timeout after ${startupTimeoutMs}ms`);
           logResourceSnapshot('startup-timeout');
           this.cleanup();
-          reject(new Error('Server startup timeout'));
+          rejectOnce(new Error('Server startup timeout'));
         }
       }, startupTimeoutMs);
     });

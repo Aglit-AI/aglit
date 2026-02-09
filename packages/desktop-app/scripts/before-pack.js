@@ -247,6 +247,16 @@ module.exports = async function beforePack(context) {
   validateCriticalBundledDeps({ packageNodeModules });
   endTimer('validate critical bundled deps');
 
+  startTimer('validate kokoro mlx helper');
+  try {
+    validateKokoroMlxHelperArtifacts({ platform: context.electronPlatformName });
+    endTimer('validate kokoro mlx helper');
+  } catch (error) {
+    err('\n❌ PACKAGING ABORTED: Kokoro MLX helper validation failed');
+    err(error.message || error);
+    process.exit(1);
+  }
+
   // Bundle Python virtual environments for the target platform
   startTimer('bundle python venvs');
   log('📦 Bundling Python virtual environments...');
@@ -478,6 +488,41 @@ function validateWhisperArchive(archivePath) {
   if (!hasMlx) {
     throw new Error(
       `Whisper archive missing mlx_whisper package. Rebuild the whisper venv before packaging.`
+    );
+  }
+}
+
+function validateKokoroMlxHelperArtifacts({ platform }) {
+  if (platform !== 'darwin') return;
+
+  const packageRoot = path.join(__dirname, '..');
+  const helperPath = path.join(
+    packageRoot,
+    'dist-electron',
+    'desktop-app',
+    'bin',
+    'kokoro-tts-helper'
+  );
+  const metallibPath = path.join(
+    packageRoot,
+    'dist-electron',
+    'desktop-app',
+    'bin',
+    'mlx-swift_Cmlx.bundle',
+    'Contents',
+    'Resources',
+    'default.metallib'
+  );
+
+  const missing = [];
+  if (!fs.existsSync(helperPath)) missing.push(helperPath);
+  if (!fs.existsSync(metallibPath)) missing.push(metallibPath);
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Kokoro MLX helper artifacts missing:\n${missing.join('\n')}\n` +
+        'Run: pnpm --filter @aglit-ai/desktop-app run build:kokoro-tts-helper\n' +
+        'If you really need to bypass this locally, set AGLIT_ALLOW_MISSING_KOKORO_METALLIB=1.'
     );
   }
 }

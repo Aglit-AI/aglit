@@ -1177,8 +1177,10 @@ let backgroundWarmupScheduled = false;
 let environmentVerified = false; // Cache: environment already verified as ready
 const INSTALL_LOCK_MAX_WAIT_MS = 2 * 60 * 1000;
 let mlxUnavailableLogged = false;
-const ALLOW_KOKORO_ONNX =
-  process.env.AGLIT_ALLOW_KOKORO_ONNX === '1' || process.platform !== 'darwin';
+// Kokoro ONNX (Python) is a fallback for non-mac platforms.
+// On macOS we always prefer the bundled Swift/MLX helper; allowing ONNX fallback
+// masks MLX packaging/runtime failures and leads to confusing "venv missing" errors.
+const ALLOW_KOKORO_ONNX = process.platform !== 'darwin';
 
 interface PythonCommand {
   executable: string;

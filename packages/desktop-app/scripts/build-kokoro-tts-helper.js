@@ -133,6 +133,22 @@ function ensureSwiftBinary() {
       log(
         '  3. The metallib will be at: ~/Library/Developer/Xcode/DerivedData/.../mlx-swift_Cmlx.bundle'
       );
+
+      // Shipping a macOS build without the metallib results in MLX startup timeouts at runtime.
+      // Fail production packaging early so we don't publish a broken Kokoro MLX build.
+      if (!isDevBuild && process.env.AGLIT_ALLOW_MISSING_KOKORO_METALLIB !== '1') {
+        throw new Error(
+          'Missing MLX metallib bundle (default.metallib). ' +
+            'Set AGLIT_ALLOW_MISSING_KOKORO_METALLIB=1 to bypass for local dev only.'
+        );
+      }
+    }
+  }
+
+  // Re-check after attempting to locate/copy.
+  if (!fs.existsSync(metallibPath)) {
+    if (!isDevBuild && process.env.AGLIT_ALLOW_MISSING_KOKORO_METALLIB !== '1') {
+      throw new Error(`Missing MLX metallib bundle at ${metallibPath}`);
     }
   }
 
@@ -160,6 +176,22 @@ function copyBinaryToDist() {
       fs.rmSync(outputMetallibPath, { recursive: true, force: true });
     }
     spawnSync('cp', ['-R', metallibBundlePath, outputMetallibPath]);
+  }
+
+  const outputMetallibFile = path.join(
+    outputMetallibPath,
+    'Contents',
+    'Resources',
+    'default.metallib'
+  );
+  if (
+    !fs.existsSync(outputMetallibFile) &&
+    process.env.AGLIT_ALLOW_MISSING_KOKORO_METALLIB !== '1'
+  ) {
+    throw new Error(
+      `Kokoro metallib missing from dist output: ${outputMetallibFile}. ` +
+        'This will cause Kokoro MLX startup to hang/timeout in packaged builds.'
+    );
   }
 
   log(`Helper copied to ${outputBinaryPath}`);

@@ -530,14 +530,84 @@ function collectRuntimeAssetMappings() {
   }
 
   if (process.platform === 'darwin') {
-    const kokoroDir = path.join(__dirname, '..', 'resources', 'kokoro-mlx', 'models');
-    const kokoroModel = path.join(kokoroDir, 'kokoro-v1_0.safetensors');
-    const kokoroVoices = path.join(kokoroDir, 'voices.npz');
-    if (fs.existsSync(kokoroModel)) {
-      mappings.push({ source: kokoroModel, name: 'tts-model.safetensors' });
+    const MIN_MODEL_BYTES = 50 * 1024 * 1024; // ~327MB expected
+    const MIN_VOICES_BYTES = 1 * 1024 * 1024; // ~28MB expected
+
+    const isLikelyGitLfsPointer = filePath => {
+      try {
+        const fd = fs.openSync(filePath, 'r');
+        try {
+          const buf = Buffer.alloc(64);
+          const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+          const head = buf.slice(0, bytes).toString('utf8');
+          return head.startsWith('version https://git-lfs.github.com/spec/v1');
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {
+        return false;
+      }
+    };
+
+    const isValidKokoroFile = (filePath, minBytes) => {
+      try {
+        if (!fs.existsSync(filePath)) return false;
+        const size = fs.statSync(filePath).size;
+        if (size < minBytes) return false;
+        if (isLikelyGitLfsPointer(filePath)) return false;
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    // Prefer real model files from a local source directory over repo resources, because
+    // repo resources may contain Git LFS pointer files.
+    const resolveHomePath = input => {
+      if (!input) return input;
+      if (input === '~') return os.homedir();
+      if (input.startsWith('~/')) return path.join(os.homedir(), input.slice(2));
+      return input;
+    };
+
+    const envSource = resolveHomePath(process.env.AGLIT_KOKORO_MLX_MODEL_SOURCE);
+    const prodUserData =
+      resolveHomePath(process.env.AGLIT_USER_DATA_PATH) ||
+      path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
+    const devUserData = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+
+    const candidates = [
+      envSource,
+      path.join(prodUserData, 'models', 'kokoro'),
+      path.join(devUserData, 'models', 'kokoro'),
+      path.join(__dirname, '..', 'resources', 'kokoro-mlx', 'models'),
+    ].filter(Boolean);
+
+    let selectedDir = null;
+    for (const candidate of candidates) {
+      const modelPath = path.join(candidate, 'kokoro-v1_0.safetensors');
+      const voicesPath = path.join(candidate, 'voices.npz');
+      if (
+        isValidKokoroFile(modelPath, MIN_MODEL_BYTES) &&
+        isValidKokoroFile(voicesPath, MIN_VOICES_BYTES)
+      ) {
+        selectedDir = candidate;
+        break;
+      }
     }
-    if (fs.existsSync(kokoroVoices)) {
+
+    if (selectedDir) {
+      const kokoroModel = path.join(selectedDir, 'kokoro-v1_0.safetensors');
+      const kokoroVoices = path.join(selectedDir, 'voices.npz');
+      mappings.push({ source: kokoroModel, name: 'tts-model.safetensors' });
       mappings.push({ source: kokoroVoices, name: 'tts-voices.npz' });
+    } else {
+      log(
+        '⚠️  Kokoro MLX model files not found (or invalid/LFS pointers). Skipping Kokoro runtime assets.'
+      );
+      log('    Provide valid files via:');
+      log('      - AGLIT_KOKORO_MLX_MODEL_SOURCE=/path/to/models');
+      log('      - or ensure they exist in ~/Library/Application Support/Aglit AI/models/kokoro');
     }
   }
 
@@ -564,6 +634,68 @@ function stageRuntimeAssets(releaseDir, mappings) {
     staged.push(targetPath);
   }
   return staged;
+}
+
+function assertRequiredRuntimeAssets(mappings) {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  if ((process.env.AGLIT_ALLOW_MISSING_KOKORO_MLX_ASSETS || '').trim() === '1') {
+    return;
+  }
+
+  const required = ['tts-model.safetensors', 'tts-voices.npz'];
+  const present = new Set(mappings.map(m => m.name));
+  const missing = required.filter(name => !present.has(name));
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required macOS Kokoro MLX runtime assets: ${missing.join(', ')}.\n` +
+        'These are used by ensureKokoroMLXModels() to bootstrap TTS on Apple Silicon.\n' +
+        'Fix: ensure Kokoro model files exist locally so beforePack can bundle them into ' +
+        '`packages/desktop-app/resources/kokoro-mlx/models/`, then re-run deploy.\n' +
+        'Hints:\n' +
+        '- Put files in ~/Library/Application Support/Aglit AI/models/kokoro (or (Dev))\n' +
+        '- Or set AGLIT_KOKORO_MLX_MODEL_SOURCE to a folder containing kokoro-v1_0.safetensors and voices.npz\n' +
+        'Override (not recommended): set AGLIT_ALLOW_MISSING_KOKORO_MLX_ASSETS=1'
+    );
+  }
+
+  // Also validate size/content so we don't upload Git LFS pointers or truncated files.
+  const MIN_MODEL_BYTES = 50 * 1024 * 1024;
+  const MIN_VOICES_BYTES = 1 * 1024 * 1024;
+  const isLikelyGitLfsPointer = filePath => {
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      try {
+        const buf = Buffer.alloc(64);
+        const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+        const head = buf.slice(0, bytes).toString('utf8');
+        return head.startsWith('version https://git-lfs.github.com/spec/v1');
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return false;
+    }
+  };
+  const mappingByName = new Map(mappings.map(m => [m.name, m.source]));
+  const modelPath = mappingByName.get('tts-model.safetensors');
+  const voicesPath = mappingByName.get('tts-voices.npz');
+  const validateFile = (label, filePath, minBytes) => {
+    if (!filePath || !fs.existsSync(filePath)) {
+      throw new Error(`Missing Kokoro runtime asset source for ${label}: ${filePath || '(unset)'}`);
+    }
+    const size = fs.statSync(filePath).size;
+    if (size < minBytes) {
+      throw new Error(`Kokoro runtime asset ${label} is too small (${size} bytes): ${filePath}`);
+    }
+    if (isLikelyGitLfsPointer(filePath)) {
+      throw new Error(`Kokoro runtime asset ${label} appears to be a Git LFS pointer: ${filePath}`);
+    }
+  };
+  validateFile('tts-model.safetensors', modelPath, MIN_MODEL_BYTES);
+  validateFile('tts-voices.npz', voicesPath, MIN_VOICES_BYTES);
 }
 
 function ensureTag(tagName) {
@@ -1963,6 +2095,7 @@ Automated release created from manual deployment.
     });
 
     const runtimeMappings = collectRuntimeAssetMappings();
+    assertRequiredRuntimeAssets(runtimeMappings);
     const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
     await uploadAssetsInParallel(tagName, stagedRuntimeAssets, {
       concurrency: uploadConcurrency,

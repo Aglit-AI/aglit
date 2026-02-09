@@ -27,6 +27,14 @@ import numpy as np
 # Suppress warnings
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
+# IMPORTANT: stdout is reserved for the JSON protocol (ready + responses). Some dependencies
+# (notably huggingface_hub/tqdm during model downloads) can emit progress to stdout, which
+# will break the Node-side JSON parser and cause the STT server to "hang" until timeout.
+# Disable progress/telemetry as early as possible (before importing mlx_whisper).
+os.environ.setdefault('HF_HUB_DISABLE_PROGRESS_BARS', '1')
+os.environ.setdefault('HF_HUB_DISABLE_TELEMETRY', '1')
+os.environ.setdefault('TQDM_DISABLE', '1')
+
 # HF_HUB_OFFLINE is set AFTER the first successful model load (in main())
 # to allow initial downloads while avoiding network checks on subsequent runs
 

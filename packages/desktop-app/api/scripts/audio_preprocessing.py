@@ -340,8 +340,21 @@ def silero_vad_filter(
             speech_segments.append((seg_start, num_windows))
 
         if not speech_segments:
-            # No speech detected - return empty-ish audio to avoid hallucination
-            return np.zeros(int(sr * 0.01), dtype=np.float32)
+            # No speech detected.
+            #
+            # In practice we occasionally see false negatives from Silero VAD (especially on
+            # short clips, quiet mics, or after upstream trimming). Returning near-empty audio
+            # here causes Whisper to output an empty transcription even when speech is present,
+            # which breaks wake word summon and voice chat.
+            #
+            # "Fail open" when the clip is clearly non-silent: keep the original audio and let
+            # the caller's VAD / Whisper handle it. For true silence, keep the old behavior to
+            # avoid hallucinations.
+            rms = float(np.sqrt(np.mean(audio ** 2))) if len(audio) > 0 else 0.0
+            if rms < 0.005:
+                return np.zeros(int(sr * 0.01), dtype=np.float32)
+            log(f"Silero VAD found no speech but RMS={rms:.4f}; returning original audio")
+            return audio
 
         # Add padding and extract speech audio
         speech_audio_parts = []
