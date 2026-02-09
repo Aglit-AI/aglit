@@ -133,7 +133,7 @@ import { voiceTTSService } from '../../../voice/voice-tts-service';
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const MAX_OPEN_APPS_SUMMARY = 5;
 const OPEN_APPS_OCR_HINT =
-  'Hint: use p1_desktop_view on these apps/windows, then p1_file action=image_to_text on the screenshot path to read on-screen text.';
+  'Hint: to read on-screen text, use `p1_desktop_view` (returns screenshotPath). If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop_view` with windowId or `p1_desktop` action=view). Then OCR with `p1_file` (action=image_to_text).';
 
 const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null => {
   if (!openApps || openApps.length === 0) {
@@ -155,7 +155,8 @@ const formatOpenAppsSummary = (openApps?: OpenAppInfo[] | null): string | null =
   const lines = visibleApps.map((app, index) => {
     const title = app.windowTitle?.trim();
     const titleSuffix = title ? ` - "${truncate(title)}"` : '';
-    return `${index + 1}. ${app.appName}${titleSuffix}`;
+    // Include the OS windowId explicitly so the agent can call p1_desktop view reliably.
+    return `${index + 1}. ${app.appName}${titleSuffix} (Window Id ${app.windowId})`;
   });
   if (sorted.length > MAX_OPEN_APPS_SUMMARY) {
     lines.push(`...and ${sorted.length - MAX_OPEN_APPS_SUMMARY} more`);
@@ -598,6 +599,12 @@ export class SystemToolsProvider {
               context
             );
           }
+          // Convenience aliases: LLMs frequently guess these are top-level p1_system actions.
+          // Route them to the desktop_session tool instead of failing with "Unknown action".
+          case 'running_applications':
+          case 'windows':
+          case 'capture_window':
+            return this.desktopSessionTool.execute(args, context);
           default:
             return {
               content: [{ type: 'text', text: `Unknown p1_system action: ${action}` }],

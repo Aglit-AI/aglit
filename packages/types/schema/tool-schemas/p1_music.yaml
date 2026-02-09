@@ -299,6 +299,18 @@ p1_music:
             maximum: 1
             default: 0.3
             description: 'Frame threshold (0-1).'
+          max_notes:
+            type: integer
+            minimum: 0
+            maximum: 200000
+            default: 12000
+            description: 'Soft cap on MIDI note count. 0 disables. Used to avoid generating extremely dense MIDI that can OOM downstream score renderers.'
+          max_passes:
+            type: integer
+            minimum: 0
+            maximum: 12
+            default: 6
+            description: 'When max_notes is set, increase minimum_note_length_ms in multiple passes (cheap) before pruning notes.'
 
       - type: object
         additionalProperties: false
@@ -323,6 +335,9 @@ p1_music:
           midi_path:
             type: string
             description: 'Optional MIDI path or session-asset URI to attach (for downstream tooling).'
+          musicxml_path:
+            type: string
+            description: 'Optional MusicXML path or session-asset URI (.musicxml/.mxl) for interactive sheet playback.'
           status:
             type: string
             enum: [running, ended, error]
@@ -376,6 +391,9 @@ p1_music:
       midi_asset_uri:
         type: string
         description: 'Resolved session asset URI for the MIDI file (for publish_preview).'
+      musicxml_asset_uri:
+        type: string
+        description: 'Resolved session asset URI for the MusicXML file (for publish_preview).'
       error:
         type: string
         description: 'Error text when success=false.'

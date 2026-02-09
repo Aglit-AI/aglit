@@ -16,6 +16,10 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
+import fs from 'fs';
+import path from 'path';
+
+import { PathManager } from '../../../../../utils/path-manager';
 
 // ============================================================================
 // Configuration
@@ -23,10 +27,15 @@ import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 
+// Don't capture harness.baseUrl at module load time; the harness can resolve
+// localhost vs 127.0.0.1 based on the environment.
 const CONFIG = {
-  baseUrl: process.env.TEST_BASE_URL || harness.baseUrl,
   agentId: 'root-agent',
 };
+
+function getBaseUrl(): string {
+  return process.env.TEST_BASE_URL || harness.baseUrl;
+}
 
 // ============================================================================
 // Test Helpers
@@ -74,6 +83,34 @@ function assertIncludes(actual: string, substring: string, message: string): voi
   }
 }
 
+async function sleep(ms: number): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function waitFor(
+  condition: () => boolean | Promise<boolean>,
+  options?: { timeoutMs?: number; pollMs?: number }
+): Promise<void> {
+  const timeoutMs = options?.timeoutMs ?? 4000;
+  const pollMs = options?.pollMs ?? 100;
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await condition()) return;
+    await sleep(pollMs);
+  }
+  throw new Error(`Timed out after ${timeoutMs}ms waiting for condition`);
+}
+
+function axisAngleToQuat(
+  axis: { x: number; y: number; z: number },
+  angleRad: number
+): [number, number, number, number] {
+  const half = angleRad / 2;
+  const s = Math.sin(half);
+  const c = Math.cos(half);
+  return [axis.x * s, axis.y * s, axis.z * s, c];
+}
+
 // ============================================================================
 // Avatar Speak Tests
 // ============================================================================
@@ -88,15 +125,17 @@ async function testAvatarSpeak(): Promise<void> {
       {
         action: 'speak',
         text: 'Hello, this is a test of the avatar speak functionality.',
+        // Force file mode so we can assert on a stable audioPath even when voice WS is active.
+        force_file: true,
       },
       CONFIG.agentId,
       { timeout: 30000 }
     );
 
     assertTruthy(result.success, 'Speak action should succeed');
-    const rawResult = result.rawResult;
-    assertTruthy(rawResult?.audioPath, 'Should return audioPath');
-    console.log(`     Audio path: ${rawResult?.audioPath}`);
+    const metaResult = result.rawResult?._meta?.result;
+    assertTruthy(metaResult?.audioPath, 'Should return audioPath');
+    console.log(`     Audio path: ${metaResult?.audioPath}`);
   });
 
   // Test 2: Speak with custom speed
@@ -107,14 +146,15 @@ async function testAvatarSpeak(): Promise<void> {
         action: 'speak',
         text: 'This is spoken at a faster speed.',
         speed: 1.5,
+        force_file: true,
       },
       CONFIG.agentId,
       { timeout: 30000 }
     );
 
     assertTruthy(result.success, 'Speak action with speed should succeed');
-    const rawResult = result.rawResult;
-    assertTruthy(rawResult?.audioPath, 'Should return audioPath');
+    const metaResult = result.rawResult?._meta?.result;
+    assertTruthy(metaResult?.audioPath, 'Should return audioPath');
   });
 
   // Test 3: Speak with suggestions
@@ -125,17 +165,18 @@ async function testAvatarSpeak(): Promise<void> {
         action: 'speak',
         text: 'The weather today is sunny.',
         suggestions: ['What about tomorrow?', 'Any rain this week?'],
+        force_file: true,
       },
       CONFIG.agentId,
       { timeout: 30000 }
     );
 
     assertTruthy(result.success, 'Speak action with suggestions should succeed');
-    const rawResult = result.rawResult;
-    assertTruthy(rawResult?.audioPath, 'Should return audioPath');
-    assertTruthy(rawResult?.followUpSuggestions, 'Should return followUpSuggestions');
-    assertEqual(rawResult?.followUpSuggestions?.length, 2, 'Should have 2 suggestions');
-    console.log(`     Suggestions: ${JSON.stringify(rawResult?.followUpSuggestions)}`);
+    const metaResult = result.rawResult?._meta?.result;
+    assertTruthy(metaResult?.audioPath, 'Should return audioPath');
+    assertTruthy(metaResult?.followUpSuggestions, 'Should return followUpSuggestions');
+    assertEqual(metaResult?.followUpSuggestions?.length, 2, 'Should have 2 suggestions');
+    console.log(`     Suggestions: ${JSON.stringify(metaResult?.followUpSuggestions)}`);
   });
 
   // Test 4: Speak with empty suggestions (should not include in result)
@@ -146,14 +187,15 @@ async function testAvatarSpeak(): Promise<void> {
         action: 'speak',
         text: 'Testing empty suggestions.',
         suggestions: ['', '  ', 'Valid suggestion'],
+        force_file: true,
       },
       CONFIG.agentId,
       { timeout: 30000 }
     );
 
     assertTruthy(result.success, 'Speak action should succeed');
-    const rawResult = result.rawResult;
-    assertEqual(rawResult?.followUpSuggestions?.length, 1, 'Should only have 1 valid suggestion');
+    const metaResult = result.rawResult?._meta?.result;
+    assertEqual(metaResult?.followUpSuggestions?.length, 1, 'Should only have 1 valid suggestion');
   });
 
   // Test 5: Speak with different languages
@@ -246,20 +288,21 @@ async function testVoiceSettings(): Promise<void> {
 
   // Test 1: Get current settings
   await test('Can fetch provider settings', async () => {
-    const response = await fetch(`${CONFIG.baseUrl}/system/settings`);
+    const response = await fetch(`${getBaseUrl()}/system/settings`);
     assertTruthy(response.ok, 'Settings endpoint should return 200');
     const settings = await response.json();
     assertTruthy(settings !== null, 'Settings should be returned');
-    console.log(`     TTS Speed: ${settings.ttsSpeed ?? 'default'}`);
-    console.log(`     Voice Personality: ${settings.voicePersonality ?? 'default'}`);
+    const providerSettings = settings?.settings?.providerSettings ?? {};
+    console.log(`     TTS Speed: ${providerSettings.ttsSpeed ?? 'default'}`);
+    console.log(`     Voice Personality: ${providerSettings.voicePersonality ?? 'default'}`);
   });
 
   // Test 2: Update voice speed
   await test('Can update TTS speed setting', async () => {
-    const response = await fetch(`${CONFIG.baseUrl}/system/settings`, {
+    const response = await fetch(`${getBaseUrl()}/system/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttsSpeed: 1.2 }),
+      body: JSON.stringify({ providerSettings: { ttsSpeed: 1.2 } }),
     });
     assertTruthy(response.ok, 'Settings update should succeed');
   });
@@ -269,10 +312,10 @@ async function testVoiceSettings(): Promise<void> {
     const personalities = ['professional', 'casual', 'energetic', 'calm', 'empathetic'];
 
     for (const personality of personalities) {
-      const response = await fetch(`${CONFIG.baseUrl}/system/settings`, {
+      const response = await fetch(`${getBaseUrl()}/system/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ voicePersonality: personality }),
+        body: JSON.stringify({ providerSettings: { voicePersonality: personality } }),
       });
       assertTruthy(response.ok, `Setting personality to ${personality} should succeed`);
     }
@@ -280,10 +323,10 @@ async function testVoiceSettings(): Promise<void> {
 
   // Reset to default
   await test('Reset voice settings to defaults', async () => {
-    const response = await fetch(`${CONFIG.baseUrl}/system/settings`, {
+    const response = await fetch(`${getBaseUrl()}/system/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ttsSpeed: 1.0, voicePersonality: 'casual' }),
+      body: JSON.stringify({ providerSettings: { ttsSpeed: 1.0, voicePersonality: 'casual' } }),
     });
     assertTruthy(response.ok, 'Settings reset should succeed');
   });
@@ -309,9 +352,86 @@ async function testAvatarMimic(): Promise<void> {
     );
 
     assertTruthy(result.success, 'List recordings should succeed');
-    const rawResult = result.rawResult;
-    assertTruthy(Array.isArray(rawResult?.recordings), 'Should return recordings array');
-    console.log(`     Found ${rawResult?.recordings?.length ?? 0} recordings`);
+    const metaResult = result.rawResult?._meta?.result;
+    assertTruthy(Array.isArray(metaResult?.recordings), 'Should return recordings array');
+    console.log(`     Found ${metaResult?.recordings?.length ?? 0} recordings`);
+  });
+
+  // Test 2: Import a synthetic recording (integration seam for motion diffusion / offline mocap)
+  let importedRecordingId: string | null = null;
+  await test('Can import a motion recording payload', async () => {
+    const fps = 30;
+    const frameCount = 90; // 3s
+    const frames = Array.from({ length: frameCount }, (_, i) => {
+      const t = (1000 / fps) * i;
+      // Simple wave-like motion on leftUpperArm, plus a small jaw open.
+      const phase = i / (frameCount - 1);
+      const angle = Math.sin(phase * Math.PI * 2) * 0.6;
+      return {
+        t,
+        face: { jawOpen: Math.max(0, Math.sin(phase * Math.PI * 2)) * 0.6 },
+        pose: {
+          leftUpperArm: axisAngleToQuat({ x: 1, y: 0, z: 0 }, angle),
+          leftLowerArm: axisAngleToQuat({ x: 1, y: 0, z: 0 }, angle * 0.7),
+          leftHand: axisAngleToQuat({ x: 0, y: 1, z: 0 }, angle * 0.3),
+        },
+      };
+    });
+
+    const result = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'mimic',
+        mimicMode: 'import_recording' as any,
+        recording: {
+          name: 'e2e-synthetic-wave',
+          fps,
+          frames,
+        } as any,
+      } as any,
+      CONFIG.agentId,
+      { timeout: 20000 }
+    );
+
+    assertTruthy(result.success, 'Import recording should succeed');
+    const metaResult = result.rawResult?._meta?.result;
+    assertTruthy(typeof metaResult?.recordingId === 'string', 'Import should return recordingId');
+    importedRecordingId = metaResult?.recordingId;
+    console.log(`     Imported recording: ${importedRecordingId}`);
+  });
+
+  // Test 3: Playback the imported recording (drives VRM via mimic frame stream)
+  await test('Can playback an imported recording', async () => {
+    assertTruthy(importedRecordingId, 'Should have importedRecordingId from prior test');
+    const result = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'mimic',
+        mimicMode: 'playback',
+        recordingId: importedRecordingId!,
+      } as any,
+      CONFIG.agentId,
+      { timeout: 20000 }
+    );
+
+    assertTruthy(result.success, 'Playback should succeed');
+  });
+
+  // Cleanup: delete imported recording (best-effort)
+  await test('Can delete an imported recording', async () => {
+    if (!importedRecordingId) return;
+    const result = await harness.executeTool(
+      'p1_avatar',
+      {
+        action: 'mimic',
+        mimicMode: 'delete_recording',
+        recordingId: importedRecordingId,
+      } as any,
+      CONFIG.agentId,
+      { timeout: 20000 }
+    );
+
+    assertTruthy(result.success, 'Delete recording should succeed');
   });
 }
 
@@ -321,6 +441,8 @@ async function testAvatarMimic(): Promise<void> {
 
 async function testSceneControl(): Promise<void> {
   console.log('\n🎬 SCENE CONTROL TESTS\n');
+
+  const userDataPath = PathManager.getUserDataPath();
 
   // Test 1: Set background color
   await test('Can set scene background color', async () => {
@@ -356,8 +478,19 @@ async function testSceneControl(): Promise<void> {
   });
 
   // Test 3: Spawn and remove object
-  await test('Can spawn and remove scene objects', async () => {
-    // Spawn a box
+  await test('Can spawn and remove scene objects (persists sceneState)', async () => {
+    // Use a stable sessionId so we can verify persisted sceneState in session-config.json.
+    const sessionId = `e2e-avatar-scene-${Date.now()}`;
+    const configPath = path.join(
+      userDataPath,
+      'agents',
+      CONFIG.agentId,
+      'sessions',
+      sessionId,
+      'session-config.json'
+    );
+
+    // Spawn a "cat box" (3D box textured with a cat image).
     const spawnResult = await harness.executeTool(
       'p1_avatar',
       {
@@ -367,14 +500,27 @@ async function testSceneControl(): Promise<void> {
           type: 'box',
           position: { x: 1, y: 0, z: 0 },
           scale: { x: 0.5, y: 0.5, z: 0.5 },
-          color: '#ff0000',
+          texture:
+            'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3a/Cat03.jpg/512px-Cat03.jpg',
         },
       },
       CONFIG.agentId,
-      { timeout: 10000 }
+      { timeout: 10000, sessionId }
     );
 
     assertTruthy(spawnResult.success, 'Spawn object should succeed');
+
+    await waitFor(() => {
+      if (!fs.existsSync(configPath)) return false;
+      try {
+        const raw = fs.readFileSync(configPath, 'utf8');
+        const json = JSON.parse(raw);
+        const objects = json?.sceneState?.spawnedObjects;
+        return Array.isArray(objects) && objects.some((o: any) => o?.id === 'test-box');
+      } catch {
+        return false;
+      }
+    });
 
     // Remove the box
     const removeResult = await harness.executeTool(
@@ -384,10 +530,22 @@ async function testSceneControl(): Promise<void> {
         object: { id: 'test-box' },
       },
       CONFIG.agentId,
-      { timeout: 10000 }
+      { timeout: 10000, sessionId }
     );
 
     assertTruthy(removeResult.success, 'Remove object should succeed');
+
+    await waitFor(() => {
+      if (!fs.existsSync(configPath)) return false;
+      try {
+        const raw = fs.readFileSync(configPath, 'utf8');
+        const json = JSON.parse(raw);
+        const objects = json?.sceneState?.spawnedObjects;
+        return Array.isArray(objects) && objects.every((o: any) => o?.id !== 'test-box');
+      } catch {
+        return false;
+      }
+    });
   });
 }
 
@@ -404,7 +562,7 @@ async function main(): Promise<void> {
   }
 
   console.log('🎙️ Voice Parity E2E Tests\n');
-  console.log(`Base URL: ${CONFIG.baseUrl}`);
+  console.log(`Base URL: ${getBaseUrl()}`);
   console.log(`Agent ID: ${CONFIG.agentId}`);
   console.log('');
 

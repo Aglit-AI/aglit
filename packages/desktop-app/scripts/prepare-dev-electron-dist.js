@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const resolveElectronPackagePath = () => {
@@ -98,6 +99,78 @@ const setPlistString = (contents, key, value) => {
   return contents;
 };
 
+function safePlistText(value) {
+  // Avoid breaking the plist if the app name contains special characters.
+  return String(value || '')
+    .replace(/[\r\n\t]/g, ' ')
+    .replace(/[<>]/g, '')
+    .trim();
+}
+
+function ensureUrlSchemeRegistration(infoPlistPath, { appName, scheme }) {
+  const plistBuddy = '/usr/libexec/PlistBuddy';
+  if (!fs.existsSync(plistBuddy)) {
+    return;
+  }
+
+  const safeName = safePlistText(appName);
+  const safeScheme = String(scheme || '')
+    .trim()
+    .replace(/[<>\s]/g, '');
+  if (!safeScheme) {
+    return;
+  }
+
+  const run = command => {
+    execFileSync(plistBuddy, ['-c', command, infoPlistPath], { stdio: 'ignore' });
+  };
+
+  try {
+    run('Delete :CFBundleURLTypes');
+  } catch {
+    // Ignore if it didn't exist.
+  }
+
+  // Re-create CFBundleURLTypes deterministically.
+  run('Add :CFBundleURLTypes array');
+  run('Add :CFBundleURLTypes:0 dict');
+  run('Add :CFBundleURLTypes:0:CFBundleTypeRole string Editor');
+  run(`Add :CFBundleURLTypes:0:CFBundleURLName string ${safeName}`);
+  run('Add :CFBundleURLTypes:0:CFBundleURLSchemes array');
+  run(`Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ${safeScheme}`);
+}
+
+function updateDevInfoPlist({ infoPlistPath, appName, bundleId }) {
+  const originalPlist = fs.readFileSync(infoPlistPath, 'utf8');
+  let updatedPlist = ['CFBundleName', 'CFBundleDisplayName'].reduce(
+    (contents, key) => setPlistString(contents, key, appName),
+    originalPlist
+  );
+
+  if (bundleId) {
+    updatedPlist = setPlistString(updatedPlist, 'CFBundleIdentifier', bundleId);
+  }
+
+  const iconName = 'icon.icns';
+  updatedPlist = setPlistString(updatedPlist, 'CFBundleIconFile', iconName);
+
+  if (updatedPlist !== originalPlist) {
+    fs.writeFileSync(infoPlistPath, updatedPlist, 'utf8');
+  }
+
+  // Ensure the dev bundle advertises the URL scheme so LaunchServices can route deep links.
+  const appScheme =
+    process.env.AGLIT_APP_SCHEME ||
+    (bundleId && bundleId.includes('-dev') ? 'aglit-ai-dev' : 'aglit-ai');
+  try {
+    ensureUrlSchemeRegistration(infoPlistPath, { appName, scheme: appScheme });
+  } catch {
+    // Best-effort; failure here should not block local dev.
+  }
+
+  return { iconName };
+}
+
 const shouldReuseDist = (version, appName, bundleId) => {
   if (!fs.existsSync(VERSION_MARKER)) {
     return false;
@@ -110,6 +183,38 @@ const shouldReuseDist = (version, appName, bundleId) => {
 
   const infoPlistPath = path.join(getAppBundlePath(appName), 'Contents', 'Info.plist');
   if (!fs.existsSync(infoPlistPath)) {
+    return false;
+  }
+
+  // If the Info.plist is invalid/corrupted, force a rebuild.
+  try {
+    execFileSync('/usr/bin/plutil', ['-lint', infoPlistPath], { stdio: 'ignore' });
+  } catch {
+    return false;
+  }
+
+  // If framework symlinks point outside the bundle (e.g. absolute links into node_modules),
+  // Chromium's resource lookups can fail (notably icudtl.dat), which makes Electron crash.
+  // This can happen if the Electron dist copy step doesn't preserve relative symlinks.
+  try {
+    const frameworkBase = path.join(
+      getAppBundlePath(appName),
+      'Contents',
+      'Frameworks',
+      'Electron Framework.framework'
+    );
+    const currentLink = path.join(frameworkBase, 'Versions', 'Current');
+    const resourcesLink = path.join(frameworkBase, 'Resources');
+    for (const linkPath of [currentLink, resourcesLink]) {
+      if (!fs.lstatSync(linkPath).isSymbolicLink()) {
+        continue;
+      }
+      const target = fs.readlinkSync(linkPath);
+      if (target.startsWith('/')) {
+        return false;
+      }
+    }
+  } catch {
     return false;
   }
 
@@ -128,6 +233,10 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
 
   const electronVersion = readElectronVersion();
   if (shouldReuseDist(electronVersion, appName, bundleId)) {
+    const infoPlistPath = path.join(getAppBundlePath(appName), 'Contents', 'Info.plist');
+    if (fs.existsSync(infoPlistPath)) {
+      updateDevInfoPlist({ infoPlistPath, appName, bundleId });
+    }
     ensureDevRuntimeLayout(appName);
     return { distPath: DEV_ELECTRON_DIST_DIR, updated: false };
   }
@@ -135,7 +244,9 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   fs.rmSync(DEV_ELECTRON_DIST_DIR, { recursive: true, force: true });
   fs.mkdirSync(DEV_ELECTRON_DIST_DIR, { recursive: true });
   const electronDistDir = getElectronDistDir();
-  fs.cpSync(electronDistDir, DEV_ELECTRON_DIST_DIR, { recursive: true });
+  // Use ditto for macOS bundle copies. Node's fs.cpSync has historically produced
+  // absolute symlinks in some environments, which breaks framework resource lookup.
+  execFileSync('/usr/bin/ditto', [electronDistDir, DEV_ELECTRON_DIST_DIR]);
 
   const electronAppPath = path.join(DEV_ELECTRON_DIST_DIR, 'Electron.app');
   const appBundlePath = getAppBundlePath(appName);
@@ -145,19 +256,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
   }
 
   const infoPlistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
-  const originalPlist = fs.readFileSync(infoPlistPath, 'utf8');
-  let updatedPlist = ['CFBundleName', 'CFBundleDisplayName'].reduce(
-    (contents, key) => setPlistString(contents, key, appName),
-    originalPlist
-  );
-
-  if (bundleId) {
-    updatedPlist = setPlistString(updatedPlist, 'CFBundleIdentifier', bundleId);
-  }
-
-  const iconName = 'icon.icns';
-  updatedPlist = setPlistString(updatedPlist, 'CFBundleIconFile', iconName);
-  fs.writeFileSync(infoPlistPath, updatedPlist, 'utf8');
+  const { iconName } = updateDevInfoPlist({ infoPlistPath, appName, bundleId });
 
   const iconTargetPath = path.join(appBundlePath, 'Contents', 'Resources', iconName);
   if (fs.existsSync(DEFAULT_ICON_SOURCE)) {

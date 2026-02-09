@@ -6,6 +6,95 @@ from typing import Iterable, List, Sequence
 import numpy as np
 
 
+class SafeTensorsNumpyReader:
+    """
+    Minimal safetensors reader that can return numpy arrays without torch.
+
+    Motivation:
+    - `safetensors.safe_open(..., framework="np")` fails if the file contains BF16 tensors
+      and numpy doesn't know a `bfloat16` dtype (common in ACE-Step checkpoints).
+    - We want MLX-only benchmarking/parity scripts that do not import torch.
+    """
+
+    def __init__(self, path: str):
+        from pathlib import Path
+
+        self.path = str(Path(path).expanduser().resolve())
+        self._fp = None
+        self._mmap = None
+        self._header = None
+
+    def __enter__(self) -> "SafeTensorsNumpyReader":
+        import json
+        import mmap
+        import struct
+
+        self._fp = open(self.path, "rb")  # pylint: disable=consider-using-with
+        self._mmap = mmap.mmap(self._fp.fileno(), 0, access=mmap.ACCESS_READ)
+        # File format: [u64 header_len][header_json][tensor_data...]
+        header_len = struct.unpack("<Q", self._mmap[:8])[0]
+        header_bytes = self._mmap[8 : 8 + header_len]
+        self._header = json.loads(header_bytes.decode("utf-8"))
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._mmap is not None:
+            try:
+                self._mmap.close()
+            finally:
+                self._mmap = None
+        if self._fp is not None:
+            try:
+                self._fp.close()
+            finally:
+                self._fp = None
+        self._header = None
+
+    def keys(self) -> list[str]:
+        if not isinstance(self._header, dict):
+            return []
+        return [k for k in self._header.keys() if k != "__metadata__"]
+
+    def get_tensor(self, key: str) -> np.ndarray:
+        if self._mmap is None or not isinstance(self._header, dict):
+            raise RuntimeError("SafeTensorsNumpyReader is not open")
+        entry = self._header.get(key)
+        if entry is None:
+            raise KeyError(key)
+        dtype = str(entry.get("dtype", "")).upper()
+        shape = entry.get("shape", [])
+        offsets = entry.get("data_offsets", None)
+        if offsets is None or len(offsets) != 2:
+            raise ValueError(f"Invalid data_offsets for {key}")
+
+        # Data offsets are relative to the start of the data section.
+        # The data section begins at 8 + header_len.
+        import struct
+
+        header_len = struct.unpack("<Q", self._mmap[:8])[0]
+        data_base = 8 + int(header_len)
+        b0 = data_base + int(offsets[0])
+        b1 = data_base + int(offsets[1])
+        buf = memoryview(self._mmap)[b0:b1]
+
+        if dtype in ("F16", "FLOAT16"):
+            arr = np.frombuffer(buf, dtype=np.float16)
+        elif dtype in ("F32", "FLOAT32"):
+            arr = np.frombuffer(buf, dtype=np.float32)
+        elif dtype in ("BF16", "BFLOAT16"):
+            # safetensors stores bf16 as uint16 words of the *top* 16 bits of float32.
+            u16 = np.frombuffer(buf, dtype=np.uint16)
+            u32 = (u16.astype(np.uint32) << np.uint32(16)).view(np.float32)
+            arr = u32.astype(np.float16)
+        else:
+            raise TypeError(f"Unsupported dtype for MLX weights: {dtype} ({key})")
+
+        # Reshape and return.
+        if shape:
+            arr = arr.reshape(tuple(int(x) for x in shape))
+        return arr
+
+
 def _to_fp16(arr: np.ndarray) -> np.ndarray:
     # MLX matmul/conv kernels are generally best with fp16 weights.
     # Also normalize any bf16/float64/etc to fp16 for portability.
@@ -100,7 +189,9 @@ def load_block_weights_np(*, st, block_index: int, suffixes: Iterable[str]) -> d
     """
     Load a subset of tensors for a given transformer block into numpy arrays.
 
-    `st` is a `safetensors.safe_open(...)` handle.
+    `st` is a handle that supports `get_tensor(key)`, such as:
+    - `safetensors.safe_open(...)`
+    - `SafeTensorsNumpyReader` (preferred for MLX-only scripts)
     """
     prefix = f"transformer_blocks.{block_index}."
     out: dict[str, np.ndarray] = {}
@@ -109,4 +200,3 @@ def load_block_weights_np(*, st, block_index: int, suffixes: Iterable[str]) -> d
         arr = st.get_tensor(key)
         out[suf] = _to_fp16(arr)
     return out
-

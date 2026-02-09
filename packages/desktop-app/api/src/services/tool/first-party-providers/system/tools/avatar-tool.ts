@@ -14,6 +14,7 @@ import { container } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import * as crypto from 'crypto';
 
 import { FileStorageManager } from '../../../../core/file-storage-manager';
 import { DesktopService } from '../../../../core/desktop-automation-service';
@@ -236,6 +237,7 @@ import {
 import {
   MotionRecordingService,
   MotionRecordingMeta,
+  MotionFrame,
 } from '../../../../core/motion/motion-recording-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
@@ -288,7 +290,14 @@ type AvatarAction =
   | 'list_avatars'
   | 'test_avatar';
 
-type MimicMode = 'start' | 'stop' | 'record' | 'playback' | 'list_recordings' | 'delete_recording';
+type MimicMode =
+  | 'start'
+  | 'stop'
+  | 'record'
+  | 'playback'
+  | 'list_recordings'
+  | 'delete_recording'
+  | 'import_recording';
 type FacingMode = 'user' | 'environment';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
@@ -356,6 +365,12 @@ interface MimicConfig {
   trackFace?: boolean;
   trackPose?: boolean;
   trackHands?: boolean;
+  recording?: {
+    name?: string;
+    fps?: number;
+    createdAt?: string;
+    frames: MotionFrame[];
+  };
 }
 
 interface AvatarToolArgs {
@@ -378,6 +393,7 @@ interface AvatarToolArgs {
   trackFace?: boolean;
   trackPose?: boolean;
   trackHands?: boolean;
+  recording?: MimicConfig['recording'];
   // TTS parameters for action=speak
   language?: string;
   /** Explicit voice ID override (if not provided, uses agent's configured voice) */
@@ -455,6 +471,7 @@ export class AvatarTool extends BaseTool {
         trackFace,
         trackPose,
         trackHands,
+        recording,
         // TTS parameters
         language = 'en',
         voice: explicitVoice,
@@ -629,6 +646,7 @@ export class AvatarTool extends BaseTool {
           'playback',
           'list_recordings',
           'delete_recording',
+          'import_recording',
         ];
         if (!validMimicModes.includes(mimicMode)) {
           return this.createErrorResult(
@@ -643,6 +661,15 @@ export class AvatarTool extends BaseTool {
           });
         }
 
+        if (mimicMode === 'import_recording') {
+          if (!recording || !Array.isArray(recording.frames) || recording.frames.length === 0) {
+            return this.createErrorResult(
+              'recording.frames is required for mimicMode=import_recording',
+              { windowId: 'system' }
+            );
+          }
+        }
+
         // Handle mimic actions
         return this.executeMimic(
           {
@@ -653,6 +680,7 @@ export class AvatarTool extends BaseTool {
             trackFace: trackFace ?? true,
             trackPose: trackPose ?? true,
             trackHands: trackHands ?? true,
+            recording,
           },
           context
         );
@@ -670,6 +698,27 @@ export class AvatarTool extends BaseTool {
           position: object.position || { x: 0, y: 0, z: -1 },
           scale: object.scale || { x: 1, y: 1, z: 1 },
         };
+      }
+
+      // Best-effort: download remote GLB/GLTF into the session so the renderer can load it
+      // without running into CORS issues (common on model hosting CDNs).
+      if (
+        action === 'spawn_object' &&
+        spawnObject?.type === 'model' &&
+        typeof spawnObject.modelUrl === 'string' &&
+        /^https?:\/\//i.test(spawnObject.modelUrl) &&
+        context?.agentId &&
+        context?.sessionId
+      ) {
+        const localUrl = await this.downloadModelToSessionAssets({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          sourceUrl: spawnObject.modelUrl,
+          objectId: spawnObject.id || objectId || 'model',
+        });
+        if (localUrl) {
+          spawnObject = { ...spawnObject, modelUrl: localUrl };
+        }
       }
 
       // Emit avatar action event to UI
@@ -1372,6 +1421,43 @@ export class AvatarTool extends BaseTool {
           );
         }
 
+        case 'import_recording': {
+          const payload = config.recording;
+          if (!payload || !Array.isArray(payload.frames) || payload.frames.length === 0) {
+            return this.createErrorResult(
+              'recording.frames is required for mimicMode=import_recording',
+              {
+                windowId: 'system',
+              }
+            );
+          }
+
+          const saved = await recordingService.saveRecording({
+            agentId,
+            recordingId,
+            name: payload.name || recordingName,
+            fps: payload.fps,
+            trackFace,
+            trackPose,
+            trackHands,
+            createdAt: payload.createdAt,
+            frames: payload.frames,
+          });
+
+          return this.createSuccessResult(
+            {
+              success: true,
+              action: 'mimic',
+              recordingId: saved.id,
+              duration: saved.duration,
+              frameCount: saved.frameCount,
+              message: `Imported recording: ${saved.name} (${saved.duration.toFixed(1)}s)`,
+            },
+            'system',
+            `Imported mimic recording: ${saved.name}`
+          );
+        }
+
         default:
           return this.createErrorResult(`Unknown mimic mode: ${mode}`, { windowId: 'system' });
       }
@@ -1380,6 +1466,74 @@ export class AvatarTool extends BaseTool {
       return this.createErrorResult(error.message || 'Mimic action failed', {
         windowId: 'system',
       });
+    }
+  }
+
+  private async downloadModelToSessionAssets(params: {
+    agentId: string;
+    sessionId: string;
+    sourceUrl: string;
+    objectId: string;
+  }): Promise<string | null> {
+    const { agentId, sessionId, sourceUrl, objectId } = params;
+
+    const sessionDirs = resolveSessionDirectories({ agentId, sessionId } as ToolExecutionContext);
+    if (!sessionDirs) {
+      return null;
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(sourceUrl);
+    } catch {
+      return null;
+    }
+
+    const extFromPath = path.extname(parsed.pathname || '').toLowerCase();
+    const ext = extFromPath === '.gltf' ? '.gltf' : '.glb';
+
+    const safeId = String(objectId || 'model')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 60);
+    const hash = crypto.createHash('sha1').update(sourceUrl).digest('hex').slice(0, 10);
+    const fileName = `${safeId}-${hash}${ext}`;
+
+    const modelsDir = path.join(sessionDirs.sessionPath, 'artifacts', 'models');
+    const outPath = path.join(modelsDir, fileName);
+    const assetUrl = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(
+      sessionId
+    )}/artifacts/models/${encodeURIComponent(fileName)}`;
+
+    try {
+      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 0) {
+        return assetUrl;
+      }
+    } catch {
+      // Continue to download.
+    }
+
+    try {
+      fs.mkdirSync(modelsDir, { recursive: true });
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timeout = controller ? setTimeout(() => controller.abort(), 15000) : null;
+      const res = await fetch(sourceUrl, {
+        method: 'GET',
+        ...(controller ? { signal: controller.signal } : {}),
+      }).finally(() => {
+        if (timeout) clearTimeout(timeout);
+      });
+      if (!res.ok) {
+        return null;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      if (buf.length === 0) {
+        return null;
+      }
+      await fs.promises.writeFile(outPath, buf);
+      return assetUrl;
+    } catch (error) {
+      console.warn('[AvatarTool] Failed to download model asset for spawn_object:', error);
+      return null;
     }
   }
 

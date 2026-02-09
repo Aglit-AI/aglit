@@ -347,7 +347,18 @@ async function main() {
   console.log('\n6) Transcribing clipped Suno audio -> MIDI (p1_music transcribe)...\n');
   const transcribe = await harness.executeTool(
     'p1_music',
-    { action: 'transcribe', audio_path: clippedAudioPath, output_path: midiOutPath, force: true },
+    {
+      action: 'transcribe',
+      audio_path: clippedAudioPath,
+      output_path: midiOutPath,
+      force: true,
+      // Keep the MIDI small enough for MuseScore to render without OOM.
+      minimum_note_length_ms: 120,
+      onset_threshold: 0.6,
+      frame_threshold: 0.35,
+      max_notes: 8000,
+      max_passes: 6,
+    },
     agentId,
     { sessionId, timeout: 10 * 60 * 1000, reason: 'E2E: transcribe Suno audio -> MIDI' }
   );

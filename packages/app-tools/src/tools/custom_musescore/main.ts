@@ -16,6 +16,7 @@ type MuseScoreAction =
   | 'create_c_major_scale'
   | 'export_pdf'
   | 'export_audio'
+  | 'export_musicxml'
   | 'render_c_major_scale';
 
 type MuseScoreInput = {
@@ -46,6 +47,7 @@ type MuseScoreOutput = {
   scorePath?: string;
   pdfPath?: string;
   audioPath?: string;
+  musicXmlPath?: string;
   exported?: boolean;
   installed?: boolean;
   executablePath?: string;
@@ -76,6 +78,47 @@ const DEFAULT_OUTPUT_BASENAME = 'c_major_scale';
 const DEFAULT_AUDIO_FORMAT = 'mp3';
 const DEFAULT_MP3_BITRATE_KBPS = 192;
 const EXPORT_TIMEOUT_MS = 60000;
+const EXPORT_LOCK_STALE_MS = 20 * 60 * 1000; // 20m
+const EXPORT_LOCK_WAIT_MS = 750;
+
+const acquireFileLock = async (
+  lockPath: string,
+  opts?: { staleMs?: number; waitMs?: number }
+): Promise<() => void> => {
+  const staleMs = opts?.staleMs ?? EXPORT_LOCK_STALE_MS;
+  const waitMs = opts?.waitMs ?? EXPORT_LOCK_WAIT_MS;
+  const started = Date.now();
+  const info = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
+
+  while (true) {
+    try {
+      fs.writeFileSync(lockPath, info, { encoding: 'utf8', flag: 'wx' });
+      return () => {
+        try {
+          fs.unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+      };
+    } catch (err: any) {
+      if (err?.code !== 'EEXIST') throw err;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > staleMs) {
+          fs.unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // If it disappeared between checks, retry immediately.
+        continue;
+      }
+      await sleep(waitMs);
+      if (Date.now() - started > staleMs) {
+        throw new Error(`Timed out waiting for MuseScore export lock: ${lockPath}`);
+      }
+    }
+  }
+};
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -127,6 +170,7 @@ const normalizeInput = (raw: Record<string, unknown>): MuseScoreInput => {
     'create_c_major_scale',
     'export_pdf',
     'export_audio',
+    'export_musicxml',
     'render_c_major_scale',
   ];
   if (!allowed.includes(action)) {
@@ -296,99 +340,128 @@ const runMuseScoreExport = async (params: {
   const timeoutMs = params.timeoutMs ?? EXPORT_TIMEOUT_MS;
   ensureParentDir(params.outputPath);
   assertCanWriteNewFile(params.outputPath, params.force);
+  const lockPath = path.join(defaultOutputDir(), 'musescore-export.lock');
+  ensureParentDir(lockPath);
+  const releaseLock = await acquireFileLock(lockPath);
 
-  const args: string[] = [];
-  // Use -f to ignore warnings about corrupted scores etc.
-  if (params.force) args.push('-f');
+  try {
+    const baseArgs: string[] = [];
+    // Prefer converter session type when available to reduce the chance of GUI-mode launches.
+    // MuseScore 4 supports this. Some older versions may not; we retry without if needed.
+    const converterArgs: string[] = ['--session-type', 'converter'];
+    // Use -f to ignore warnings about corrupted scores etc.
+    if (params.force) baseArgs.push('-f');
 
-  if (params.outputPath.toLowerCase().endsWith('.mp3')) {
-    const bitrate = params.bitrateKbps ?? DEFAULT_MP3_BITRATE_KBPS;
-    args.push('-b', String(bitrate));
-  }
+    if (params.outputPath.toLowerCase().endsWith('.mp3')) {
+      const bitrate = params.bitrateKbps ?? DEFAULT_MP3_BITRATE_KBPS;
+      baseArgs.push('-b', String(bitrate));
+    }
 
-  args.push('-o', params.outputPath);
-  args.push(params.inputPath);
+    baseArgs.push('-o', params.outputPath);
+    baseArgs.push(params.inputPath);
 
-  // Do NOT rely on a wrapper timeout without cleanup: if MuseScore hangs, it can keep running
-  // and consume large memory. We kill the process tree on timeout.
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(params.executablePath, args, {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      // Give it its own process group so we can kill the whole tree on POSIX.
-      detached: process.platform !== 'win32',
-    });
+    // Do NOT rely on a wrapper timeout without cleanup: if MuseScore hangs, it can keep running
+    // and consume large memory. We kill the process tree on timeout.
+    const runOnce = async (
+      args: string[]
+    ): Promise<{ code: number | null; stdout: string; stderr: string }> => {
+      return await new Promise((resolve, reject) => {
+        const child = spawn(params.executablePath, args, {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+          // Give it its own process group so we can kill the whole tree on POSIX.
+          detached: process.platform !== 'win32',
+        });
 
-    let stderr = '';
-    let stdout = '';
-    child.stdout?.on('data', chunk => {
-      stdout += chunk.toString('utf8');
-    });
-    child.stderr?.on('data', chunk => {
-      stderr += chunk.toString('utf8');
-    });
+        let stderr = '';
+        let stdout = '';
+        child.stdout?.on('data', chunk => {
+          stdout += chunk.toString('utf8');
+        });
+        child.stderr?.on('data', chunk => {
+          stderr += chunk.toString('utf8');
+        });
 
-    let settled = false;
-    const settle = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      fn();
-    };
+        let settled = false;
+        const settle = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          fn();
+        };
 
-    const killTree = () => {
-      try {
-        if (process.platform === 'win32') {
-          // /T kills child processes, /F forces.
-          spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
-            stdio: 'ignore',
-            windowsHide: true,
-          });
-          return;
-        }
-
-        if (child.pid) {
-          // Kill the entire process group if possible.
+        const killTree = () => {
           try {
-            process.kill(-child.pid, 'SIGKILL');
-          } catch {
-            try {
-              child.kill('SIGKILL');
-            } catch {
-              // ignore
+            if (process.platform === 'win32') {
+              // /T kills child processes, /F forces.
+              spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+                stdio: 'ignore',
+                windowsHide: true,
+              });
+              return;
             }
+
+            if (child.pid) {
+              // Kill the entire process group if possible.
+              try {
+                process.kill(-child.pid, 'SIGKILL');
+              } catch {
+                try {
+                  child.kill('SIGKILL');
+                } catch {
+                  // ignore
+                }
+              }
+            }
+          } catch {
+            // ignore
           }
-        }
-      } catch {
-        // ignore
-      }
+        };
+
+        const timeout = setTimeout(() => {
+          killTree();
+          settle(() => reject(new Error(`MuseScore export timed out after ${timeoutMs}ms`)));
+        }, timeoutMs);
+
+        child.on('error', err => {
+          clearTimeout(timeout);
+          settle(() => reject(err));
+        });
+        child.on('close', code => {
+          clearTimeout(timeout);
+          settle(() => resolve({ code, stdout, stderr }));
+        });
+      });
     };
 
-    const timeout = setTimeout(() => {
-      killTree();
-      settle(() => reject(new Error(`MuseScore export timed out after ${timeoutMs}ms`)));
-    }, timeoutMs);
-
-    child.on('error', err => {
-      clearTimeout(timeout);
-      settle(() => reject(err));
-    });
-    child.on('close', code => {
-      clearTimeout(timeout);
-      if (code === 0) {
-        settle(() => resolve());
-        return;
+    const primaryArgs = [...converterArgs, ...baseArgs];
+    const primary = await runOnce(primaryArgs);
+    if (primary.code === 0) {
+      // success
+    } else {
+      const combined = `${primary.stderr}\n${primary.stdout}`.toLowerCase();
+      const maybeUnknownSessionType =
+        combined.includes('session-type') &&
+        (combined.includes('unknown option') || combined.includes('unknown command'));
+      if (maybeUnknownSessionType) {
+        const fallback = await runOnce(baseArgs);
+        if (fallback.code !== 0) {
+          throw new Error(
+            `MuseScore export failed (exit ${fallback.code ?? 'unknown'}).` +
+              (fallback.stderr.trim() ? ` stderr: ${fallback.stderr.trim()}` : '') +
+              (fallback.stdout.trim() ? ` stdout: ${fallback.stdout.trim()}` : '')
+          );
+        }
+      } else {
+        throw new Error(
+          `MuseScore export failed (exit ${primary.code ?? 'unknown'}).` +
+            (primary.stderr.trim() ? ` stderr: ${primary.stderr.trim()}` : '') +
+            (primary.stdout.trim() ? ` stdout: ${primary.stdout.trim()}` : '')
+        );
       }
-      settle(() =>
-        reject(
-          new Error(
-            `MuseScore export failed (exit ${code ?? 'unknown'}).` +
-              (stderr.trim() ? ` stderr: ${stderr.trim()}` : '') +
-              (stdout.trim() ? ` stdout: ${stdout.trim()}` : '')
-          )
-        )
-      );
-    });
-  });
+    }
+  } finally {
+    releaseLock();
+  }
 
   // CLI can exit 0 but still fail to create output in some cases; verify.
   assertFileExists(params.outputPath, 'Export output');
@@ -439,6 +512,47 @@ const createCmajorScale = (input: MuseScoreInput): { scorePath: string } => {
   assertFileExists(scorePath, 'Generated score');
 
   return { scorePath };
+};
+
+const exportMusicXml = async (input: MuseScoreInput): Promise<{ musicXmlPath: string }> => {
+  if (!input.inputPath) {
+    throw new Error('inputPath is required for export_musicxml');
+  }
+  const executablePath = resolveMuseScoreExecutable();
+  if (!executablePath) {
+    throw new Error(
+      `MuseScore is not installed. Run action=install_musescore or install manually from ${MUSESCORE_DOWNLOAD_URL}`
+    );
+  }
+
+  const inputPath = path.resolve(input.inputPath);
+  assertFileExists(inputPath, 'inputPath');
+
+  const resolvedOutputPath = (() => {
+    const explicit = parseString(input.outputPath);
+    if (explicit) {
+      const resolved = path.resolve(explicit);
+      if (!/\.(musicxml|mxl)$/i.test(resolved)) {
+        return `${resolved}.musicxml`;
+      }
+      return resolved;
+    }
+    const dir = path.dirname(inputPath);
+    const base = stripExtension(inputPath);
+    return path.join(dir, `${base}.musicxml`);
+  })();
+
+  ensureParentDir(resolvedOutputPath);
+  assertCanWriteNewFile(resolvedOutputPath, input.force ?? false);
+
+  await runMuseScoreExport({
+    executablePath,
+    inputPath,
+    outputPath: resolvedOutputPath,
+    force: input.force ?? false,
+  });
+
+  return { musicXmlPath: resolvedOutputPath };
 };
 
 const resolvePluginDirectories = (): string[] => {
@@ -687,12 +801,38 @@ const openMuseScore = async (
     args.push(target);
   }
 
-  const child = spawn(executablePath, args, {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
+  // IMPORTANT: On macOS, spawning the internal `.../Contents/MacOS/mscore` binary directly can
+  // create multiple app instances (and balloon memory) when called repeatedly. Prefer `open -a`
+  // so LaunchServices reuses the existing app instance.
+  const launch = (): void => {
+    if (process.platform === 'darwin') {
+      const idx = executablePath.indexOf('.app/Contents/');
+      const appBundlePath = idx >= 0 ? executablePath.slice(0, idx + 4) : '';
+      if (appBundlePath && fs.existsSync(appBundlePath)) {
+        const openArgs = ['-a', appBundlePath, ...args];
+        const child = spawn('open', openArgs, { detached: true, stdio: 'ignore' });
+        child.unref();
+        return;
+      }
+    }
+
+    if (process.platform === 'win32') {
+      // Use `start` so Windows uses its normal app activation semantics.
+      const startArgs = ['/c', 'start', '""', `"${executablePath}"`, ...args.map(a => `"${a}"`)];
+      const child = spawn('cmd', startArgs, { detached: true, stdio: 'ignore', windowsHide: true });
+      child.unref();
+      return;
+    }
+
+    const child = spawn(executablePath, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  };
+
+  launch();
 
   await sleep(input.waitMs ?? DEFAULT_WAIT_MS);
 
@@ -840,6 +980,13 @@ const run = async () => {
       output.audioPath = outputPath;
       output.exported = true;
       output.message = `Exported audio to ${outputPath}`;
+    } else if (input.action === 'export_musicxml') {
+      const result = await exportMusicXml(input);
+      output.installed = true;
+      output.executablePath = resolveMuseScoreExecutable();
+      output.musicXmlPath = result.musicXmlPath;
+      output.exported = true;
+      output.message = `Exported MusicXML to ${result.musicXmlPath}`;
     } else if (input.action === 'render_c_major_scale') {
       const executablePath = resolveMuseScoreExecutable();
       if (!executablePath) {

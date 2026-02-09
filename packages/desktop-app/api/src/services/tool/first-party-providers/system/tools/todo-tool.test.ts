@@ -1,0 +1,52 @@
+/// <reference types="jest" />
+
+import { TodoTool } from './todo-tool';
+
+describe('TodoTool', () => {
+  it('rejects using an executing tool execution as completion proof', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+    const toolExecutionId = 'tool-1';
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Do the thing',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn(),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn().mockResolvedValue({
+        id: sessionId,
+        toolExecutions: [
+          {
+            id: toolExecutionId,
+            toolName: 'p1_terminal',
+            displayName: 'Terminal',
+            timestamp: new Date('2026-02-09T00:00:00.000Z'),
+            isError: false,
+            result: 'PENDING_EXECUTION',
+            metadata: { isExecuting: true },
+            toolExecutionContext: { status: 'executing' },
+          },
+        ],
+      }),
+    } as any;
+
+    const tool = new TodoTool(todoService, chatHistoryService);
+
+    const result = await tool.execute(
+      { action: 'mark_done', todoId, toolExecutionId } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content?.[0]?.type).toBe('text');
+    expect(String(result.content?.[0]?.text)).toMatch(/still executing|pending approval/i);
+    expect(todoService.markTodoDone).not.toHaveBeenCalled();
+  });
+});

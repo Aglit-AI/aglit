@@ -43,6 +43,9 @@ const TOOL_REJECTION_GUIDANCE =
 const USER_FOLLOWUP_GUIDANCE =
   'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
 
+const IMAGE_TO_3D_GUIDANCE =
+  'IMAGE-TO-3D: For best results when turning an image into a 3D model, pre-edit the reference image to remove the background and increase subject contrast. Use a FULL-BODY image (head-to-toe) where BOTH ARMS and BOTH LEGS are clearly visible. For humanoids, prefer a clean T-pose with arms and legs separated.';
+
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
     case 'darwin':
@@ -579,6 +582,11 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     'Never speak technical details, JSON, or internal reasoning.',
     'Assume anything you output could be spoken aloud; avoid tool narration (e.g., "I need to call...").',
     'Include 1-3 follow-up suggestions in speak calls.',
+    '',
+    'VOICE AUDIO: While voice chat/wake-word is active, each user utterance is persisted as a short .wav "voice clip" under the current session (artifacts/voice-clips). If the user says "use my humming/recording", prefer the most recent clip in the last 30-120s. Use `p1_system` action=`list_speech_clips` with `windowSeconds` (or `startTime`/`endTime`) to fetch clips by time range; pick the newest clip and use its `audioPath` (or copy it into the current session if needed) as input to tools like Suno/basic-pitch.',
+    '',
+    'AVATAR MOTION: You can embed animation/emotion markers inside the p1_avatar speak text (e.g., ${action:wave}, ${action:nod}, ${emotion:happy}). Use ONLY actions/emotions that are listed in the system prompt (Emotions: ... | Actions: ...).',
+    'LONG MOTIONS: For multi-second motion sequences (motion diffusion / mocap), import a recording via p1_avatar action=mimic mimicMode=import_recording with recording.frames, then play it with mimicMode=playback.',
   ].join('\n');
 }
 
@@ -687,6 +695,8 @@ export function buildSystemPromptWithAssets(
     'END OF TURN: The final tool call MUST be p1_system respond_to_user. Use p1_system request_clarification ONLY when unresolved todos remain and user input is required. Do not end a run without respond_to_user when todos are complete.';
   const todoPlanningGuidance =
     'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing.';
+  const toolWaitingGuidance =
+    'TOOL WAITING: NEVER finish/stop a run just because a tool is taking a while. Treat "PENDING_EXECUTION" or metadata.isExecuting=true as "tool still running" (not a result). Do NOT mark related todos as completed and do NOT finalize while waiting. Instead: keep waiting (p1_system action:"wait" for a few seconds and then continue), retry with a larger timeout, switch approach/tool, or ask the user for input if truly blocked. Only cancel a todo when it is actually not possible and include a concrete reason.';
 
   const parts: string[] = [];
 
@@ -696,6 +706,9 @@ export function buildSystemPromptWithAssets(
   parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
+  if (isRootAgent) {
+    parts.push(IMAGE_TO_3D_GUIDANCE);
+  }
   parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {
     parts.push(agentModeGuidance);
@@ -748,6 +761,7 @@ export function buildSystemPromptWithAssets(
 
   parts.push(sessionCompletionGuidance);
   parts.push(todoPlanningGuidance);
+  parts.push(toolWaitingGuidance);
 
   // If evaluation is enabled, add the respond_to_user tool description to the system prompt
   if (hasEvaluationEnabled) {

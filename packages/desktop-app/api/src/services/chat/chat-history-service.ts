@@ -1136,9 +1136,11 @@ ${toolsList}
               | undefined;
             const provider = (entryMetadata?.provider || '').toLowerCase();
             const entryToolName = entry.tool_name || 'unknown';
-            // Determine the status based on whether tool execution completed
-            // Tools from logs have completed execution (either successfully or with error)
+            // Determine execution status.
+            // Note: We write placeholder tool log entries while a tool is still running.
             const isPendingApproval = entry.content === 'PENDING_APPROVAL';
+            const isPendingExecution =
+              entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
             const requiresApprovalFlag =
               entryMetadata?.requiresApproval === true ||
               entryMetadata?.approvalRequired === true ||
@@ -1146,9 +1148,11 @@ ${toolsList}
               isPendingApproval;
             const toolExecutionStatus = isPendingApproval
               ? ('pending' as const)
-              : entry.is_error
-                ? ('error' as const)
-                : ('completed' as const);
+              : isPendingExecution
+                ? ('executing' as const)
+                : entry.is_error
+                  ? ('error' as const)
+                  : ('completed' as const);
             const toolRecord: ToolExecutionRecord = {
               id: entry.tool_use_id || `tool-${Date.now()}`,
               toolName: entryToolName,

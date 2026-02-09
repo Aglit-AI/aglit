@@ -2286,6 +2286,15 @@ Do NOT call respond_to_user unless you have completed the user's request.`;
                 continue;
               }
 
+              // Placeholder tool log entries are UI-facing. Including them in LLM prefills causes the
+              // model to "think" a tool already finished and continue prematurely.
+              if (
+                isToolEntry &&
+                (content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true)
+              ) {
+                continue;
+              }
+
               if (isToolEntry && content.length > TOOL_RESPONSE_PREVIEW_LIMIT) {
                 content =
                   content.slice(0, TOOL_RESPONSE_PREVIEW_LIMIT) +

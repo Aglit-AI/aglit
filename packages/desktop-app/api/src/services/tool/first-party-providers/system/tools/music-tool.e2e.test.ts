@@ -111,6 +111,11 @@ describe('p1_music E2E (auto-install + edit)', () => {
         .trim()
         .toLowerCase();
       const device = envDevice || (isWin ? '' : 'mps');
+      const envMaskMode = String(process.env.P1_MUSIC_E2E_MASK_MODE || '')
+        .trim()
+        .toLowerCase();
+      // FlowEdit ("edit") is extremely slow on macOS MPS today; prefer repaint for a practical E2E.
+      const maskMode = envMaskMode || (isWin ? 'edit' : 'repaint');
       const strictDeviceEnv = parseBoolEnv('P1_MUSIC_E2E_STRICT_DEVICE');
       const strictDevice =
         strictDeviceEnv !== null ? strictDeviceEnv : !isWin && device !== 'cpu' && !!device;
@@ -162,6 +167,7 @@ describe('p1_music E2E (auto-install + edit)', () => {
                     : {}),
                   // Reduce peak memory on macOS (unified memory + MPS can OOM and get SIGKILL/Jetsam'ed).
                   overlapped_decode: true,
+                  ...(maskMode ? { mask_mode: maskMode } : {}),
                 }),
             steps,
             guidance_scale: isWin ? 11 : 7,

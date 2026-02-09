@@ -748,6 +748,84 @@ export class PathManager {
   static getCanonicalRuntimeRoot(): string | undefined {
     const resolveRuntimeRootCandidate = (candidate: string): string | undefined =>
       this.resolveRuntimeRootCandidate(candidate);
+
+    // In local dev we emulate a packaged runtime root under a temp directory so provider CLIs and
+    // other packaged-only paths (dist-electron/, node_modules/) can be resolved from non-Electron
+    // processes (API server, scripts, tests).
+    const resolveDevRuntimeEmulationRoot = (): string | undefined => {
+      if (process.env.NODE_ENV === 'production') {
+        return undefined;
+      }
+
+      const getDefaultBaseDirectory = (): string => {
+        if (process.platform === 'win32') {
+          const localAppData =
+            process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+          return path.join(localAppData, 'Aglit AI (Dev)', 'runtime-emulation');
+        }
+        return path.join(os.tmpdir(), 'aglit-ai-dev-runtime-emulation');
+      };
+
+      const baseDir = path.resolve(
+        (process.env.AGLIT_DEV_RUNTIME_ROOT_BASE ||
+          process.env.AGLIT_RUNTIME_ROOT_BASE ||
+          getDefaultBaseDirectory()) as string
+      );
+
+      const pointerPath = path.join(baseDir, 'current-runtime.txt');
+      const tryCandidate = (candidate: string): string | undefined => {
+        const resolved = resolveRuntimeRootCandidate(candidate);
+        if (resolved) {
+          this.invalidateRuntimeExecutableCacheIfRootChanged(resolved);
+          process.env.AGLIT_RUNTIME_ROOT = resolved;
+          return resolved;
+        }
+        return undefined;
+      };
+
+      // Fast path: pointer file written by prepare-dev-runtime-emulation.js
+      try {
+        if (fs.existsSync(pointerPath)) {
+          const raw = fs.readFileSync(pointerPath, 'utf8').split('\n')[0]?.trim();
+          if (raw) {
+            const resolved = tryCandidate(raw);
+            if (resolved) return resolved;
+          }
+        }
+      } catch {
+        // Ignore and fall through to directory scan.
+      }
+
+      // Best-effort: pick newest runtime-v* directory if pointer is missing/stale.
+      try {
+        if (!fs.existsSync(baseDir)) return undefined;
+        const entries = fs
+          .readdirSync(baseDir, { withFileTypes: true })
+          .filter(ent => ent.isDirectory() && ent.name.startsWith('runtime-v'))
+          .map(ent => {
+            const full = path.join(baseDir, ent.name);
+            let mtimeMs = 0;
+            try {
+              mtimeMs = fs.statSync(full).mtimeMs;
+            } catch {
+              mtimeMs = 0;
+            }
+            return { full, mtimeMs };
+          })
+          .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+        for (const entry of entries) {
+          const candidate = path.join(entry.full, 'app.asar.unpacked');
+          const resolved = tryCandidate(candidate);
+          if (resolved) return resolved;
+        }
+      } catch {
+        // Ignore.
+      }
+
+      return undefined;
+    };
+
     const runtimeRootOverride = (process.env.AGLIT_RUNTIME_ROOT || '').trim();
     if (runtimeRootOverride) {
       const resolvedOverride = path.resolve(runtimeRootOverride);
@@ -755,6 +833,19 @@ export class PathManager {
       if (resolvedRuntimeRoot) {
         this.invalidateRuntimeExecutableCacheIfRootChanged(resolvedRuntimeRoot);
         return resolvedRuntimeRoot;
+      }
+
+      // In local dev we sometimes race the dev-runtime-emulation builder (or encounter a stale temp
+      // folder). Prefer falling back to the dev emulated runtime root instead of crashing the app.
+      if (process.env.NODE_ENV !== 'production') {
+        const emulated = resolveDevRuntimeEmulationRoot();
+        if (emulated) {
+          // eslint-disable-next-line no-console
+          console.warn(
+            `[PathManager] Ignoring invalid AGLIT_RUNTIME_ROOT override and falling back to dev runtime root: ${resolvedOverride} -> ${emulated}`
+          );
+          return emulated;
+        }
       }
 
       throw new Error(
@@ -771,6 +862,13 @@ export class PathManager {
         process.env.AGLIT_RUNTIME_ROOT = resourcesRuntimeRoot;
         return resourcesRuntimeRoot;
       }
+    }
+
+    // Best-effort dev fallback for contexts that don't have process.resourcesPath
+    // (e.g. helper scripts, dev servers, tests).
+    if (process.env.NODE_ENV !== 'production') {
+      const emulated = resolveDevRuntimeEmulationRoot();
+      if (emulated) return emulated;
     }
 
     return undefined;

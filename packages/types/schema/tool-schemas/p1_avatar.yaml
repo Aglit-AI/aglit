@@ -278,7 +278,7 @@ p1_avatar:
         additionalProperties: false
       mimicMode:
         type: string
-        enum: [ start, stop, record, playback, list_recordings, delete_recording ]
+        enum: [ start, stop, record, playback, list_recordings, delete_recording, import_recording ]
         description: "Mimic operation mode."
       recordingId:
         type: string
@@ -286,6 +286,66 @@ p1_avatar:
       recordingName:
         type: string
         description: "Name for new recording."
+      recording:
+        type: object
+        description: "Recording payload for mimicMode=import_recording (externally-generated motion)."
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            description: "Optional recording name override."
+          fps:
+            type: number
+            description: "Frames per second (defaults to 30)."
+          createdAt:
+            type: string
+            format: date-time
+            description: "Optional created timestamp (ISO)."
+          frames:
+            type: array
+            minItems: 1
+            description: "Frame list. Frame timestamps are milliseconds relative to recording start."
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                t:
+                  type: number
+                  description: "Timestamp in ms from recording start."
+                face:
+                  type: object
+                  description: "Face blendshape values (0-1)."
+                  additionalProperties:
+                    type: number
+                pose:
+                  type: object
+                  description: "Body pose bone rotations (quaternions [x,y,z,w]). Keys should match VRM humanoid bone names."
+                  additionalProperties:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    items:
+                      type: number
+                leftHand:
+                  type: object
+                  description: "Left hand bone rotations (quaternions [x,y,z,w])."
+                  additionalProperties:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    items:
+                      type: number
+                rightHand:
+                  type: object
+                  description: "Right hand bone rotations (quaternions [x,y,z,w])."
+                  additionalProperties:
+                    type: array
+                    minItems: 4
+                    maxItems: 4
+                    items:
+                      type: number
+              required: [ t ]
+        required: [ frames ]
       facingMode:
         type: string
         enum: [ user, environment ]

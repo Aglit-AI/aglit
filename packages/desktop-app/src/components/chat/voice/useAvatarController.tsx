@@ -116,6 +116,7 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
   const [isMimicking, setIsMimicking] = useState(false);
   const [playbackRecording, setPlaybackRecording] = useState<MotionRecording | null>(null);
   const mimicFrameRef = useRef<MotionFrame | null>(null);
+  const playbackRafRef = useRef<number | null>(null);
 
   // Animation queue system - prevents rapid animation switching
   const animationStartTimeRef = useRef<number>(Date.now());
@@ -290,6 +291,56 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
     setPlaybackRecording(null);
     mimicFrameRef.current = null;
   }, []);
+
+  // Playback loop for saved motion recordings. This drives the avatar via mimicFrameRef
+  // without re-rendering at 30fps.
+  useEffect(() => {
+    const recording = playbackRecording;
+    if (!recording) return;
+
+    const frames = Array.isArray(recording.frames) ? recording.frames : [];
+    const fps = typeof recording.fps === 'number' && recording.fps > 0 ? recording.fps : 30;
+    const frameDurationMs = 1000 / fps;
+
+    if (frames.length === 0) {
+      stopMimic();
+      return;
+    }
+
+    // If live mimic capture is active, stop capture before playing back.
+    setMimicRequest(null);
+    setIsMimicking(true);
+
+    let lastIndex = -1;
+    const startTime = performance.now();
+
+    const tick = (now: number) => {
+      const elapsedMs = now - startTime;
+      const index = Math.min(frames.length - 1, Math.floor(elapsedMs / frameDurationMs));
+
+      if (index !== lastIndex) {
+        mimicFrameRef.current = frames[index] ?? null;
+        lastIndex = index;
+      }
+
+      if (index >= frames.length - 1) {
+        playbackRafRef.current = null;
+        stopMimic();
+        return;
+      }
+
+      playbackRafRef.current = window.requestAnimationFrame(tick);
+    };
+
+    playbackRafRef.current = window.requestAnimationFrame(tick);
+
+    return () => {
+      if (playbackRafRef.current !== null) {
+        window.cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
+    };
+  }, [playbackRecording, stopMimic]);
 
   // Clear all tool execution timers
   const clearToolExecutionTimers = useCallback(() => {

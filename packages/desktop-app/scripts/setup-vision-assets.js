@@ -218,8 +218,20 @@ function spawnAsync(command, args, options = {}, prefix) {
 
 async function ensureVenv(prefix) {
   if (fs.existsSync(venvDir)) {
-    log(`Virtual environment already exists at ${venvDir}`, prefix);
-    return ensurePip(prefix);
+    const venvPython = getVenvPython();
+    if (!fs.existsSync(venvPython)) {
+      // A partially-created venv can happen if a prior install was interrupted.
+      // Treat it as corrupted and recreate, otherwise pnpm postinstall becomes permanently broken.
+      warn(`Vision venv exists but python is missing at ${venvPython}; recreating venv`, prefix);
+      try {
+        fs.rmSync(venvDir, { recursive: true, force: true });
+      } catch {
+        // ignore; we'll try to create anyway and let failures be handled below.
+      }
+    } else {
+      log(`Virtual environment already exists at ${venvDir}`, prefix);
+      return ensurePip(prefix);
+    }
   }
 
   const pythonExec = resolvePythonExec(prefix);
@@ -496,10 +508,23 @@ module.exports = { ensureVisionRuntime };
 if (require.main === module) {
   ensureVisionRuntime()
     .then(success => {
-      process.exit(success ? 0 : 1);
+      if (success) {
+        process.exit(0);
+        return;
+      }
+      // Vision is an optional feature; failing postinstall blocks unrelated dev work.
+      // Set AGLIT_VISION_SETUP_STRICT=1 to make this fatal (e.g. in CI).
+      const strict = String(process.env.AGLIT_VISION_SETUP_STRICT || '').trim() === '1';
+      if (strict) {
+        process.exit(1);
+        return;
+      }
+      warn('Vision setup did not complete successfully; continuing anyway.');
+      process.exit(0);
     })
     .catch(error => {
       console.error('[setup-vision-assets] Fatal error:', error);
-      process.exit(1);
+      const strict = String(process.env.AGLIT_VISION_SETUP_STRICT || '').trim() === '1';
+      process.exit(strict ? 1 : 0);
     });
 }

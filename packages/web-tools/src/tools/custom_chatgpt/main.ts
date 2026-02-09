@@ -32,6 +32,61 @@ const DEFAULT_WAIT_MS = 1200;
 const DEFAULT_RESULT_WAIT_MS = 60000;
 const MAX_RESULT_WAIT_MS = 300000;
 
+const waitForFileReady = async (filePath: string, timeoutMs = 30000): Promise<boolean> => {
+  // Some download paths return a filePath before the file has finished writing.
+  // Require the file to exist, be non-trivially sized, and have a stable size for long enough
+  // to avoid false-positives during slow/chunked writes.
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let lastSize = -1;
+  let stableCount = 0;
+  let firstNonTrivialAt = 0;
+  while (Date.now() < deadline) {
+    try {
+      // Chrome may write to a sidecar and only rename at completion.
+      if (
+        await fs.stat(`${filePath}.crdownload`).then(
+          () => true,
+          () => false
+        )
+      ) {
+        await sleep(400);
+        continue;
+      }
+      const stat = await fs.stat(filePath);
+      const size = stat.isFile() ? stat.size : -1;
+      if (size > 1024) {
+        if (!firstNonTrivialAt) firstNonTrivialAt = Date.now();
+        if (size === lastSize) {
+          stableCount += 1;
+        } else {
+          stableCount = 0;
+          lastSize = size;
+        }
+        // Require stability across multiple polls and for a minimum wall time.
+        // (A short pause during a long write can otherwise look "stable".)
+        if (stableCount >= 6 && Date.now() - firstNonTrivialAt >= 5000) return true;
+      }
+    } catch {
+      // ignore
+    }
+    await sleep(400);
+  }
+  try {
+    if (
+      await fs.stat(`${filePath}.crdownload`).then(
+        () => true,
+        () => false
+      )
+    ) {
+      return false;
+    }
+    const stat = await fs.stat(filePath);
+    return stat.isFile() && stat.size > 1024;
+  } catch {
+    return false;
+  }
+};
+
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
@@ -192,7 +247,28 @@ const captureScreenshot = async (
 
 const sendPrompt = async (windowId: string, prompt: string) => {
   const script = `(() => {
-  const input = document.getElementById('prompt-textarea') || document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+  const findSendButton = () => {
+    const selectors = [
+      'button[data-testid="send-button"]',
+      'button[aria-label*="Send prompt" i]',
+      'button[aria-label*="Send" i]',
+      'button[aria-label*="Generate" i]',
+      'button[aria-label*="Create" i]',
+      'button[type="submit"]',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el && el instanceof HTMLButtonElement) return el;
+    }
+    return null;
+  };
+
+  const button = findSendButton();
+  const container = (button && (button.closest('form') || button.closest('[role="form"]') || button.closest('main') || button.parentElement)) || document.body;
+  const input =
+    (container && (container.querySelector('#prompt-textarea') || container.querySelector('textarea') || container.querySelector('div[contenteditable="true"][role="textbox"], [contenteditable="true"]'))) ||
+    document.getElementById('prompt-textarea') ||
+    document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
   if (!input) {
     return { sent: false, error: 'Input not found' };
   }
@@ -206,11 +282,9 @@ const sendPrompt = async (windowId: string, prompt: string) => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
 
-  const button = document.querySelector('button[data-testid="send-button"], button[aria-label*="Send prompt"], button[aria-label*="Send"], button[data-testid*="send-button"], button[type="submit"]');
-
-  if (button && button instanceof HTMLButtonElement && !button.disabled) {
+  if (button && !button.disabled) {
     button.click();
-    return { sent: true, method: 'button', selector: button.outerHTML.substring(0, 100) };
+    return { sent: true, method: 'button', selector: (button.outerHTML || '').substring(0, 100) };
   }
 
   input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
@@ -354,6 +428,9 @@ const extractMedia = async (windowId: string): Promise<MediaExtraction> => {
   for (const img of imgs) {
     const src = img.currentSrc || img.src || '';
     if (!src) continue;
+    // Skip placeholder / partially-loaded images.
+    if (!img.complete) continue;
+    if (!img.naturalWidth || !img.naturalHeight) continue;
     if (src.startsWith('data:')) continue;
     // Filter obvious UI icons.
     const w = img.naturalWidth || img.width || 0;
@@ -441,6 +518,9 @@ const extractLatestAssistantImageCandidate = async (
     })
     .filter(entry => {
       if (!entry.src) return false;
+      // Skip placeholder / partially-loaded images.
+      if (!entry.img.complete) return false;
+      if (!entry.img.naturalWidth || !entry.img.naturalHeight) return false;
       if (entry.src.startsWith('data:')) return false;
       if (entry.w && entry.h && entry.w < 96 && entry.h < 96) return false;
       if (/favicon|logo|avatar|spinner|loading/i.test(entry.src)) return false;
@@ -505,7 +585,8 @@ const downloadFileToSession = async (params: {
       file_name: params.fileName,
     },
     reason: 'Download ChatGPT image',
-    timeoutMs: 60000,
+    // Download start should return quickly; don't block this tool run for a long time here.
+    timeoutMs: Math.min(30_000, Math.max(5_000, params.timeoutMs)),
   });
   const startMeta = unwrapToolResult(start) || {};
   const streamId =
@@ -514,21 +595,43 @@ const downloadFileToSession = async (params: {
       : typeof (startMeta as any).downloadStreamId === 'string' &&
           (startMeta as any).downloadStreamId.trim().length
         ? (startMeta as any).downloadStreamId.trim()
-        : null) ?? null;
+        : typeof (startMeta as any).windowId === 'string' &&
+            (startMeta as any).windowId.trim().length
+          ? (startMeta as any).windowId.trim()
+          : null) ?? null;
   if (!streamId) {
     throw new Error('ChatGPT image download did not return a streamId.');
   }
 
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
+  let lastBytes = -1;
+  let lastChangeAt = Date.now();
   while (Date.now() < deadline) {
-    const progress = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'check_download_progress', streamId },
-      reason: 'Wait for ChatGPT image download',
-      timeoutMs: 60000,
-    });
-    const meta = unwrapToolResult(progress) || {};
+    let meta: any = {};
+    try {
+      const progress = await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'check_download_progress', streamId },
+        reason: 'Wait for ChatGPT image download',
+        timeoutMs: 15_000,
+      });
+      meta = unwrapToolResult(progress) || {};
+    } catch {
+      meta = {};
+    }
     const status = typeof (meta as any).status === 'string' ? (meta as any).status : null;
+    const bytes =
+      typeof (meta as any).bytesDownloaded === 'number'
+        ? (meta as any).bytesDownloaded
+        : typeof (meta as any).totalBytesDownloaded === 'number'
+          ? (meta as any).totalBytesDownloaded
+          : typeof (meta as any).receivedBytes === 'number'
+            ? (meta as any).receivedBytes
+            : null;
+    if (typeof bytes === 'number' && bytes > lastBytes) {
+      lastBytes = bytes;
+      lastChangeAt = Date.now();
+    }
     if (status === 'completed') {
       const filePath = typeof (meta as any).filePath === 'string' ? (meta as any).filePath : null;
       if (filePath && filePath.trim().length > 0) {
@@ -536,7 +639,7 @@ const downloadFileToSession = async (params: {
       }
       throw new Error('ChatGPT image download completed but filePath missing.');
     }
-    if (status === 'failed' || status === 'error') {
+    if (status === 'error') {
       const errorText =
         typeof (meta as any).error === 'string'
           ? (meta as any).error
@@ -544,6 +647,9 @@ const downloadFileToSession = async (params: {
             ? (meta as any).message
             : 'unknown_error';
       throw new Error(`ChatGPT image download failed (${errorText}).`);
+    }
+    if (Date.now() - lastChangeAt > 20_000) {
+      throw new Error(`ChatGPT image download stalled (status=${status || 'unknown'})`);
     }
     await sleep(1200);
   }
@@ -688,6 +794,12 @@ const waitForGeneratedImage = async (
   let lastMedia: MediaExtraction = { imageUrls: [] };
   let lastAssistantText: string | undefined;
   let lastCandidate: ImageCandidate | undefined;
+  let lastCandidateSrc: string | null = null;
+  let candidateStableCount = 0;
+  let candidateFirstSeenAt = 0;
+  let lastUrlsSignature: string | null = null;
+  let urlsStableCount = 0;
+  let urlsFirstSeenAt = 0;
   const baseline = new Set((baselineUrls || []).filter(Boolean));
 
   while (Date.now() < deadline) {
@@ -702,17 +814,41 @@ const waitForGeneratedImage = async (
     const nextCandidate = candidateResult.candidate;
     if (nextCandidate?.src && !baseline.has(nextCandidate.src)) {
       lastCandidate = nextCandidate;
-    }
-
-    // Prefer a candidate from the assistant turn. If we at least see images on the page, return too.
-    if (lastCandidate?.src) {
-      return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
-    }
-    if (lastMedia.imageUrls.length) {
-      return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
+      const now = Date.now();
+      if (nextCandidate.src === lastCandidateSrc) {
+        candidateStableCount += 1;
+      } else {
+        lastCandidateSrc = nextCandidate.src;
+        candidateStableCount = 1;
+        candidateFirstSeenAt = now;
+      }
     }
 
     const now = Date.now();
+    const candidateIsStable =
+      !!lastCandidateSrc && candidateStableCount >= 2 && now - candidateFirstSeenAt >= 5000;
+
+    const urlsSignature = freshUrls.length ? freshUrls.join('|') : '';
+    if (urlsSignature && urlsSignature === lastUrlsSignature) {
+      urlsStableCount += 1;
+    } else if (urlsSignature) {
+      lastUrlsSignature = urlsSignature;
+      urlsStableCount = 1;
+      urlsFirstSeenAt = now;
+    }
+    const urlsAreStable = !!urlsSignature && urlsStableCount >= 2 && now - urlsFirstSeenAt >= 5000;
+
+    // Prefer a candidate from the assistant turn.
+    if (lastCandidate?.src && candidateIsStable) {
+      return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
+    }
+
+    // Fall back to URL stability. Avoid returning immediately on the first sighting of a URL,
+    // because the Images page can briefly surface thumbnails / placeholders.
+    if (urlsAreStable) {
+      return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
+    }
+
     // Helpful for debugging CI/dev hangs without being too spammy.
     if (now - lastLogAt > 12000) {
       lastLogAt = now;
@@ -845,19 +981,19 @@ const run = async () => {
     await ensureImagesMode(nav.windowId);
     await sleep(750);
 
-    let uploadSelector: string | null | undefined;
+    phase = 'ensure_image_generator_ui';
+    const imageUi = await ensureFileInputVisible(nav.windowId);
+    data = { ...(data || {}), imageUi };
+    const uploadSelector =
+      imageUi && typeof imageUi === 'object' && typeof (imageUi as any).selector === 'string'
+        ? ((imageUi as any).selector as string)
+        : null;
+    await sleep(250);
+
     if (input.action === 'edit_image') {
       if (!input.imageFilePath) {
         throw new Error('imageFilePath is required for edit_image action.');
       }
-      phase = 'ensure_file_input';
-      const fileUi = await ensureFileInputVisible(nav.windowId);
-      uploadSelector =
-        fileUi && typeof fileUi === 'object' && typeof (fileUi as any).selector === 'string'
-          ? ((fileUi as any).selector as string)
-          : null;
-      data = fileUi;
-      await sleep(250);
       phase = 'upload_file';
       const uploadResult = await uploadFile(nav.windowId, input.imageFilePath, uploadSelector);
       data = { ...(data || {}), uploadResult: JSON.stringify(uploadResult) };
@@ -876,10 +1012,30 @@ const run = async () => {
 
     const remainingForGeneration = Math.max(0, overallDeadline - Date.now());
     phase = 'wait_for_generated_image';
+    let waitedBaseline = baselineMedia.imageUrls;
+    // For edit flows, ChatGPT often emits an initial assistant turn like "Analyzing image" that
+    // includes the original image (the upload) before producing the edited result. Treat that
+    // first candidate as baseline so we wait for the *new* image.
+    if (input.action === 'edit_image' && remainingForGeneration > 10_000) {
+      phase = 'wait_for_edit_baseline';
+      const warm = await waitForGeneratedImage(
+        nav.windowId,
+        Math.min(45_000, remainingForGeneration),
+        waitedBaseline
+      );
+      const extraBaseline: string[] = [];
+      if (warm.candidate?.src) extraBaseline.push(warm.candidate.src);
+      if (Array.isArray(warm.media?.imageUrls) && warm.media.imageUrls.length) {
+        extraBaseline.push(...warm.media.imageUrls);
+      }
+      waitedBaseline = Array.from(new Set([...waitedBaseline, ...extraBaseline].filter(Boolean)));
+    }
+
+    phase = 'wait_for_generated_image';
     const waited = await waitForGeneratedImage(
       nav.windowId,
       remainingForGeneration,
-      baselineMedia.imageUrls
+      waitedBaseline
     );
     imageUrls = waited.media.imageUrls;
     assistantText = waited.assistantText || waited.media.assistantText;
@@ -898,21 +1054,24 @@ const run = async () => {
       const remainingHardMs = Math.max(1000, hardDeadline - Date.now() - 2000);
       const downloadBudgetMs = Math.min(90_000, remainingHardMs);
       const urlToDownload = candidate.href || candidate.src;
-      // Prefer download streaming (no massive base64/data URL payloads through extension/native messaging).
-      // Fall back to in-page data URL conversion only if the direct download path fails.
+
+      // Re-check once shortly after generation to reduce the chance we grab an intermediate render.
+      await sleep(2000);
       try {
-        phase = 'download_file';
-        if (urlToDownload && typeof urlToDownload === 'string' && urlToDownload.trim().length) {
-          downloadedImagePath = await downloadFileToSession({
-            windowId: nav.windowId,
-            url: urlToDownload,
-            fileName: fileNameHint,
-            timeoutMs: downloadBudgetMs,
-          });
-          downloadedImageSource = 'download_file';
+        const recheck = await extractLatestAssistantImageCandidate(nav.windowId);
+        if (recheck?.candidate?.src && recheck.candidate.src !== candidate.src) {
+          candidate.src = recheck.candidate.src;
+          if (recheck.candidate.href) {
+            (candidate as any).href = recheck.candidate.href;
+          }
         }
-      } catch (error) {
-        console.warn('[custom_chatgpt] download_file failed; falling back to data_url:', error);
+      } catch {
+        // ignore
+      }
+
+      // For ChatGPT images, the direct `download_file` path can get stuck in "pending" (auth/cookie/CORS).
+      // Prefer in-page conversion + auto-download first, then fall back to streaming download.
+      try {
         phase = 'download_data_url';
         downloadedImagePath = await downloadImageViaDataUrl({
           windowId: nav.windowId,
@@ -921,6 +1080,39 @@ const run = async () => {
           timeoutMs: Math.min(downloadBudgetMs, 60000),
         });
         downloadedImageSource = 'data_url';
+
+        if (downloadedImagePath) {
+          const ready = await waitForFileReady(downloadedImagePath, 45000);
+          if (!ready) {
+            throw new Error(
+              `ChatGPT image download did not finish writing: ${downloadedImagePath}`
+            );
+          }
+        }
+      } catch (error) {
+        console.warn(
+          '[custom_chatgpt] data_url download failed; falling back to download_file:',
+          error
+        );
+        phase = 'download_file';
+        if (urlToDownload && typeof urlToDownload === 'string' && urlToDownload.trim().length) {
+          downloadedImagePath = await downloadFileToSession({
+            windowId: nav.windowId,
+            url: urlToDownload,
+            fileName: fileNameHint,
+            timeoutMs: Math.min(downloadBudgetMs, 45_000),
+          });
+          downloadedImageSource = 'download_file';
+
+          if (downloadedImagePath) {
+            const ready = await waitForFileReady(downloadedImagePath, 45000);
+            if (!ready) {
+              throw new Error(
+                `ChatGPT image download did not finish writing: ${downloadedImagePath}`
+              );
+            }
+          }
+        }
       }
     }
 

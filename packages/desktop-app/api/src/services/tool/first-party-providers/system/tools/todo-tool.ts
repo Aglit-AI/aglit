@@ -17,6 +17,10 @@ import { BaseTool } from '../../base-tool';
 // All valid actions for p1_todo
 type TodoAction = 'add' | 'mark_done' | 'view';
 
+type ProofResolutionResult =
+  | { proof: SessionTodoProof; error?: undefined }
+  | { proof: null; error?: string };
+
 // Exhaustive check helper
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -283,9 +287,10 @@ export class TodoTool extends BaseTool {
         windowId
       );
 
-      if (!proof) {
+      if (!proof.proof) {
         return this.createErrorResult(
-          `Could not find tool execution '${toolExecutionId}' for proof. Ensure the ID is correct.`,
+          proof.error ||
+            `Could not find tool execution '${toolExecutionId}' for proof. Ensure the ID is correct.`,
           { windowId: 'system' }
         );
       }
@@ -294,7 +299,7 @@ export class TodoTool extends BaseTool {
         agentId,
         sessionId,
         todoId,
-        proof,
+        proof.proof,
         notes
       );
 
@@ -302,7 +307,7 @@ export class TodoTool extends BaseTool {
         return this.createErrorResult(`Failed to update todo '${todoId}'`);
       }
 
-      const proofSummary = `Tool: ${proof.displayName || proof.toolName} (${proof.id})`;
+      const proofSummary = `Tool: ${proof.proof.displayName || proof.proof.toolName} (${proof.proof.id})`;
 
       return this.createSuccessResult(
         {
@@ -310,9 +315,9 @@ export class TodoTool extends BaseTool {
           content: updatedItem.content,
           status: updatedItem.status,
           proof: {
-            id: proof.id,
-            toolName: proof.toolName,
-            displayName: proof.displayName,
+            id: proof.proof.id,
+            toolName: proof.proof.toolName,
+            displayName: proof.proof.displayName,
           },
         },
         'system',
@@ -419,13 +424,42 @@ export class TodoTool extends BaseTool {
     fallbackDisplayName?: string,
     fallbackToolName?: string,
     fallbackWindowId?: string
-  ): Promise<SessionTodoProof | null> {
+  ): Promise<ProofResolutionResult> {
     try {
       const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
       const execution = conversation?.toolExecutions?.find(t => t.id === executionId);
 
       if (!execution) {
-        return null;
+        return { proof: null };
+      }
+
+      const executionStatus = execution.toolExecutionContext?.status;
+      const executionMeta = (execution.metadata as Record<string, unknown> | undefined) || {};
+      const isExecutingMeta = executionMeta.isExecuting === true;
+      const rawContent = typeof execution.result === 'string' ? execution.result : '';
+
+      // Do not allow placeholder tool executions (still running / awaiting approval) as todo proof.
+      if (
+        executionStatus === 'pending' ||
+        executionStatus === 'executing' ||
+        isExecutingMeta ||
+        rawContent === 'PENDING_EXECUTION' ||
+        rawContent === 'PENDING_APPROVAL'
+      ) {
+        const statusLabel =
+          executionStatus === 'pending'
+            ? 'pending approval'
+            : executionStatus === 'executing'
+              ? 'still executing'
+              : isExecutingMeta || rawContent === 'PENDING_EXECUTION'
+                ? 'still executing'
+                : rawContent === 'PENDING_APPROVAL'
+                  ? 'pending approval'
+                  : 'not completed';
+        return {
+          proof: null,
+          error: `Tool execution '${executionId}' is ${statusLabel}. Wait for it to finish before using it as proof.`,
+        };
       }
 
       const meta = (execution as any)._meta || {};
@@ -444,20 +478,22 @@ export class TodoTool extends BaseTool {
         fallbackWindowId;
 
       return {
-        id: executionId,
-        toolName: execution.toolName || fallbackToolName || 'unknown_tool',
-        displayName:
-          execution.displayName ||
-          (metadata.displayName as string | undefined) ||
-          fallbackDisplayName,
-        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
-        description: (metadata.description as string | undefined) || undefined,
-        success: execution.isError === true ? false : true,
-        streamId,
+        proof: {
+          id: executionId,
+          toolName: execution.toolName || fallbackToolName || 'unknown_tool',
+          displayName:
+            execution.displayName ||
+            (metadata.displayName as string | undefined) ||
+            fallbackDisplayName,
+          timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+          description: (metadata.description as string | undefined) || undefined,
+          success: execution.isError === true ? false : true,
+          streamId,
+        },
       };
     } catch (error) {
       console.warn('[TodoTool] Failed to resolve proof from toolExecutionId:', executionId, error);
-      return null;
+      return { proof: null };
     }
   }
 

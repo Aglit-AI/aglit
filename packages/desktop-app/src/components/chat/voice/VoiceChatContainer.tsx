@@ -1,3 +1,4 @@
+import { getApiBaseUrl } from '@/config/api';
 import type { SpeakerSegment } from '@/hooks/useAudioRecorder';
 import { useAuth } from '@/hooks/useAuth';
 import { executeTool } from '@/hooks/useToolsAPI';
@@ -32,6 +33,7 @@ import { normalizeToolIdentifier } from '../toolIdentifiers';
 import { resolveToolReason } from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
+import { BodyMimicCapture } from './BodyMimicCapture';
 import { VoiceChatApprovalPanel } from './VoiceChatApprovalPanel';
 import { VoiceChatDialogPanel } from './VoiceChatDialogPanel';
 import { VoiceChatFollowUpPanel } from './VoiceChatFollowUpPanel';
@@ -751,7 +753,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     currentEmotion,
     currentAnimation,
     isSpeaking,
+    lookTarget,
     sceneState,
+    mimicRequest,
+    mimicFrameRef,
+    updateMimicFrame,
     toolExecutionState,
     setAnimation,
     setEmotion,
@@ -2143,6 +2149,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           audioLevel={effectiveAudioLevel}
           sceneState={sceneState}
           sceneId={avatarScene}
+          lookTarget={lookTarget}
+          mimicFrameRef={mimicFrameRef}
           phonemeSchedule={effectivePhonemeSchedule}
           audioStartTime={effectiveAudioStartTime}
           onLoad={handleAvatarLoad}
@@ -2150,6 +2158,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           onProgress={setLoadingProgress}
           onAnimationComplete={wrappedOnAnimationComplete}
         />
+
+        {/* Motion capture (mimic) capture loop. Only mounted when tool requests mimic. */}
+        {resolvedSessionId && mimicRequest && (
+          <BodyMimicCapture
+            sessionId={resolvedSessionId}
+            request={mimicRequest}
+            onFrame={updateMimicFrame}
+            apiBaseUrl={getApiBaseUrl()}
+            showPreview={false}
+          />
+        )}
 
         {/* Live streams moved to ChatDialog for consistent overlay across voice/text modes */}
 

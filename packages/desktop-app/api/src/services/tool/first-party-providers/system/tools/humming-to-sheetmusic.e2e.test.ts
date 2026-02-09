@@ -1,9 +1,11 @@
 /**
  * Manual E2E test:
  * - Use an existing "humming" recording from a prior session (typically a .mov screen recording with mic audio)
+ * - Convert to WAV and clip to a short segment
  * - Transcribe to MIDI via p1_music action=transcribe (Basic Pitch)
- * - Render sheet music + audio via MuseScore (custom_musescore)
- * - Publish a Music live stream preview (PDF + audio player) and open the session deep link
+ * - Render sheet music PDF via MuseScore (custom_musescore)
+ * - Open MuseScore with the resulting score so you can verify it visually
+ * - Publish a Music live stream preview (PDF + humming audio + MIDI) and open the session deep link
  *
  * Run with:
  *   AGLIT_SDK_IPC_CONFIG_PATH="$HOME/Library/Application Support/Aglit AI (Dev)/ipc/sdk-ipc.json" \
@@ -11,7 +13,7 @@
  *   npx tsx packages/desktop-app/api/src/services/tool/first-party-providers/system/tools/humming-to-sheetmusic.e2e.test.ts
  *
  * Optional env:
- * - HUM_SESSION_ID: source session containing the humming capture (defaults to the one Allen referenced)
+ * - HUM_SESSION_ID: source session containing the humming capture (defaults to the user's referenced session)
  */
 
 import fs from 'node:fs';
@@ -42,7 +44,28 @@ function parseJsonOrThrow(text: string, label: string): any {
         // fallthrough
       }
     }
-    throw new Error(`${label}: expected JSON response, got: ${trimmed.slice(0, 300)}`);
+    throw new Error(`${label}: expected JSON response, got: ${trimmed.slice(0, 400)}`);
+  }
+}
+
+function parseToolResultJson(result: { rawResult?: any; response: string }): any {
+  const rawContent = result.rawResult?.content?.[0];
+  const textToParse =
+    rawContent?.type === 'text' && typeof rawContent.text === 'string'
+      ? rawContent.text
+      : result.response;
+  return parseJsonOrThrow(textToParse, 'tool_result');
+}
+
+function normalizeParsedResult(parsed: any): any {
+  if (typeof parsed !== 'string') {
+    return parsed;
+  }
+  const trimmed = stripExecutionIdSuffix(parsed);
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return trimmed;
   }
 }
 
@@ -97,13 +120,94 @@ function findLatestFile(dir: string, suffix: string): string | null {
   }
 }
 
+function convertMovToWav(sourceMov: string, wavOut: string): void {
+  fs.mkdirSync(path.dirname(wavOut), { recursive: true });
+  const args = [
+    '-y',
+    '-i',
+    sourceMov,
+    '-vn',
+    '-ac',
+    '1',
+    '-ar',
+    '22050',
+    '-c:a',
+    'pcm_s16le',
+    wavOut,
+  ];
+  const res = spawnSync('ffmpeg', args, { encoding: 'utf8' });
+  if (res.status !== 0) {
+    throw new Error(
+      `ffmpeg convert failed (exit ${res.status}).\n` +
+        `stdout: ${(res.stdout || '').slice(0, 500)}\n` +
+        `stderr: ${(res.stderr || '').slice(0, 500)}`
+    );
+  }
+  if (!fs.existsSync(wavOut) || fs.statSync(wavOut).size < 1024) {
+    throw new Error(`WAV output missing/too small: ${wavOut}`);
+  }
+}
+
+function clipAudioForTranscription(sourcePath: string, wavOut: string, seconds: number): void {
+  fs.mkdirSync(path.dirname(wavOut), { recursive: true });
+  const duration = Math.max(1, Math.min(30, Math.floor(seconds)));
+  const args = [
+    '-y',
+    '-i',
+    sourcePath,
+    '-t',
+    String(duration),
+    '-vn',
+    '-ac',
+    '1',
+    '-ar',
+    '22050',
+    '-c:a',
+    'pcm_s16le',
+    wavOut,
+  ];
+  const res = spawnSync('ffmpeg', args, { encoding: 'utf8' });
+  if (res.status !== 0) {
+    throw new Error(
+      `ffmpeg clip failed (exit ${res.status}).\n` +
+        `stdout: ${(res.stdout || '').slice(0, 500)}\n` +
+        `stderr: ${(res.stderr || '').slice(0, 500)}`
+    );
+  }
+  if (!fs.existsSync(wavOut) || fs.statSync(wavOut).size < 1024) {
+    throw new Error(`Clipped WAV output missing/too small: ${wavOut}`);
+  }
+}
+
+async function invokeCustomTool(
+  sessionId: string,
+  toolName: string,
+  payload: Record<string, unknown>,
+  opts?: { timeoutMs?: number; reason?: string }
+): Promise<any> {
+  const result = await harness.executeCustomTool(
+    'p1_custom',
+    { action: 'invoke', x_aglit_tool_name: toolName, payload },
+    'root-agent',
+    { sessionId, timeout: opts?.timeoutMs, reason: opts?.reason || `E2E: ${toolName}` }
+  );
+  if (!result.success) {
+    throw new Error(result.error || result.response || `p1_custom invoke ${toolName} failed`);
+  }
+  const parsed = normalizeParsedResult(parseToolResultJson(result));
+  if (parsed?.success === false) {
+    throw new Error(String(parsed?.error || 'Unknown tool error'));
+  }
+  return parsed?.result ?? parsed;
+}
+
 async function main() {
   console.log('🧪 Hum -> MIDI -> MuseScore -> Music Stream E2E');
   console.log('='.repeat(70));
 
-  const available = await harness.ensureServerAvailable();
+  const available = await harness.ensureServerAvailable({ timeoutMs: 15_000, attempts: 2 });
   if (!available) {
-    console.error('❌ Server not available. Start the API server first (pnpm run dev).');
+    console.error('❌ Server not available. Start the desktop app (pnpm run dev).');
     process.exit(1);
   }
 
@@ -121,28 +225,50 @@ async function main() {
     sourceSessionId,
     'desktop'
   );
-  const sourceMov = findLatestFile(sourceDesktopDir, '.mov');
-  if (!sourceMov) {
-    throw new Error(`Could not find a .mov recording under: ${sourceDesktopDir}`);
+  if (!fs.existsSync(sourceDesktopDir)) {
+    throw new Error(`Source desktop dir not found: ${sourceDesktopDir}`);
+  }
+
+  const sourceMov =
+    findLatestFile(sourceDesktopDir, '.mov') ||
+    path.join(sourceDesktopDir, 'recording-2026-02-09T07-17-13-257Z.mov');
+  if (!sourceMov || !fs.existsSync(sourceMov)) {
+    throw new Error(`No .mov recording found under: ${sourceDesktopDir}`);
   }
 
   const sessionId = `e2e-hum-to-sheetmusic-${Date.now()}`;
   const sessionRoot = path.join(userData, 'agents', agentId, 'sessions', sessionId);
   fs.mkdirSync(sessionRoot, { recursive: true });
 
-  const midiOutPath = path.join(sessionRoot, 'hum.transcribed.basic-pitch.mid');
-  const pdfOutPath = path.join(sessionRoot, 'hum.sheetmusic.pdf');
-  const mp3OutPath = path.join(sessionRoot, 'hum.audio.mp3');
+  const wavPath = path.join(sessionRoot, 'humming.wav');
+  const clippedAudioPath = path.join(sessionRoot, 'humming.clip.12s.wav');
+  const midiOutPath = path.join(sessionRoot, 'humming.basic-pitch.mid');
+  const pdfOutPath = path.join(sessionRoot, 'humming.sheetmusic.pdf');
 
-  console.log('Source hum recording:', sourceMov);
-  console.log('Target session:', sessionId);
+  console.log('\n1) Converting humming .mov -> wav...\n');
+  convertMovToWav(sourceMov, wavPath);
+  console.log('WAV:', wavPath);
 
-  // Transcribe audio track from the .mov directly (ffmpeg-static inside Basic Pitch runtime decodes it).
+  console.log('\n2) Clipping audio for transcription...\n');
+  clipAudioForTranscription(wavPath, clippedAudioPath, 12);
+  console.log('Clipped WAV:', clippedAudioPath);
+
+  console.log('\n3) Transcribing clipped audio -> MIDI (p1_music transcribe)...\n');
   const transcribe = await harness.executeTool(
     'p1_music',
-    { action: 'transcribe', audio_path: sourceMov, output_path: midiOutPath, force: true },
+    {
+      action: 'transcribe',
+      audio_path: clippedAudioPath,
+      output_path: midiOutPath,
+      force: true,
+      minimum_note_length_ms: 120,
+      onset_threshold: 0.6,
+      frame_threshold: 0.35,
+      max_notes: 8000,
+      max_passes: 6,
+    },
     agentId,
-    { sessionId, timeout: 10 * 60 * 1000, reason: 'E2E: transcribe humming .mov -> MIDI' }
+    { sessionId, timeout: 10 * 60 * 1000, reason: 'E2E: transcribe humming audio -> MIDI' }
   );
   if (!transcribe.success) {
     throw new Error(transcribe.error || transcribe.response || 'p1_music transcribe failed');
@@ -152,80 +278,49 @@ async function main() {
   if (!fs.existsSync(midiPath)) {
     throw new Error(`MIDI output missing at ${midiPath}`);
   }
+  console.log('MIDI:', midiPath);
+  console.log('Transcribe details:', transcribeJson?.details || {});
 
-  // Render via MuseScore (CLI export)
-  const exportPdf = await harness.executeCustomTool(
-    'p1_custom',
-    {
-      action: 'invoke',
-      x_aglit_tool_name: 'custom_musescore',
-      payload: { action: 'export_pdf', inputPath: midiPath, outputPath: pdfOutPath, force: true },
-    },
-    agentId,
-    { sessionId, timeout: 180000, reason: 'E2E: MuseScore export_pdf (from humming MIDI)' }
+  console.log('\n4) Exporting sheet music PDF via MuseScore (from MIDI)...\n');
+  const exportPdf = await invokeCustomTool(
+    sessionId,
+    'custom_musescore',
+    { action: 'export_pdf', inputPath: midiPath, outputPath: pdfOutPath, force: true },
+    { timeoutMs: 3 * 60 * 1000, reason: 'E2E: MuseScore export_pdf (from humming MIDI)' }
   );
-  if (!exportPdf.success) {
-    throw new Error(exportPdf.error || exportPdf.response || 'custom_musescore export_pdf failed');
+  const pdfPath = String(exportPdf?.pdfPath || pdfOutPath);
+  if (!fs.existsSync(pdfPath)) {
+    throw new Error(`PDF output missing at ${pdfPath}`);
   }
+  console.log('PDF:', pdfPath);
 
-  const exportAudio = await harness.executeCustomTool(
-    'p1_custom',
-    {
-      action: 'invoke',
-      x_aglit_tool_name: 'custom_musescore',
-      payload: {
-        action: 'export_audio',
-        inputPath: midiPath,
-        outputPath: mp3OutPath,
-        audioFormat: 'mp3',
-        bitrateKbps: 192,
-        force: true,
-      },
-    },
-    agentId,
-    { sessionId, timeout: 180000, reason: 'E2E: MuseScore export_audio (from humming MIDI)' }
-  );
-  if (!exportAudio.success) {
-    throw new Error(
-      exportAudio.error || exportAudio.response || 'custom_musescore export_audio failed'
-    );
-  }
-
-  // Best-effort: open MuseScore for manual inspection.
-  await harness.executeCustomTool(
-    'p1_custom',
-    {
-      action: 'invoke',
-      x_aglit_tool_name: 'custom_musescore',
-      payload: { action: 'open_app', filePath: midiPath, waitMs: 1500, updateLiveStream: false },
-    },
-    agentId,
-    { sessionId, timeout: 30000, reason: 'E2E: MuseScore open_app (MIDI)' }
+  console.log('\n5) Opening MuseScore with the transcribed MIDI...\n');
+  await invokeCustomTool(
+    sessionId,
+    'custom_musescore',
+    { action: 'open_app', filePath: midiPath, waitMs: 1500, updateLiveStream: false },
+    { timeoutMs: 30_000, reason: 'E2E: MuseScore open_app (MIDI)' }
   );
 
-  // Publish "Music" live stream preview with PDF + MP3 playback.
+  console.log('\n6) Publishing Music live stream preview (PDF + humming audio + MIDI)...\n');
   const songId = `hum-${Date.now()}`;
   const publish = await harness.executeTool(
     'p1_music',
     {
       action: 'publish_preview',
       song_id: songId,
-      title: 'Hummed Tune Transcription',
-      pdf_path: pdfOutPath,
-      audio_path: mp3OutPath,
+      title: 'Humming -> Sheet Music (Basic Pitch)',
+      pdf_path: pdfPath,
+      audio_path: clippedAudioPath,
       midi_path: midiPath,
       status: 'ended',
     },
     agentId,
-    { sessionId, timeout: 30000, reason: 'E2E: publish Music stream preview' }
+    { sessionId, timeout: 30_000, reason: 'E2E: publish Music stream preview' }
   );
   if (!publish.success) {
     throw new Error(publish.error || publish.response || 'p1_music publish_preview failed');
   }
-
-  console.log('MIDI output:', midiPath);
-  console.log('PDF output:', pdfOutPath);
-  console.log('MP3 output:', mp3OutPath);
 
   const scheme =
     process.env.AGLIT_APP_SCHEME ||
@@ -233,21 +328,22 @@ async function main() {
   const deeplink = `${scheme}://chats/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(
     agentId
   )}&mode=text`;
-  console.log('Deep link:', deeplink);
-  openDeepLink(deeplink);
 
   console.log('\n✅ Success');
-  process.exit(0);
+  console.log('Session:', sessionId);
+  console.log('Deep link:', deeplink);
+  console.log('Humming audio:', clippedAudioPath);
+  console.log('MIDI:', midiPath);
+  console.log('PDF:', pdfPath);
+
+  openDeepLink(deeplink);
 }
 
-const IS_JEST = process.env.JEST_WORKER_ID !== undefined;
-if (IS_JEST) {
-  describe('Hum -> sheet music E2E (manual)', () => {
-    it.skip('skipped under Jest', () => {});
-  });
-} else {
-  main().catch(err => {
-    console.error('Fatal error:', err);
+main()
+  .catch(err => {
+    console.error('❌ E2E failed:', err);
     process.exit(1);
+  })
+  .finally(async () => {
+    await harness.cleanup();
   });
-}

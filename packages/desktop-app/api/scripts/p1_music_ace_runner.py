@@ -9,6 +9,18 @@ import math
 import time
 from pathlib import Path
 
+# If the runner appears "hung" (e.g. long checkpoint load), sending SIGUSR1 to the
+# python process will dump stack traces to stderr for debugging.
+try:
+    import faulthandler  # pylint: disable=import-outside-toplevel
+    import signal  # pylint: disable=import-outside-toplevel
+
+    faulthandler.enable()
+    if hasattr(signal, "SIGUSR1"):
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
+except Exception:
+    pass
+
 
 def _bool(value, default=False):
     if value is None:
@@ -96,6 +108,114 @@ def _clip_audio_for_repaint(
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     torchaudio.save(out_path, wav, int(sr))
     return out_path
+
+
+def _match_channel_count(wav, target_channels):
+    """Best-effort channel alignment for splicing."""
+    try:
+        import torch  # pylint: disable=import-error,import-outside-toplevel
+
+        if wav is None:
+            return wav
+        if int(getattr(wav, "ndim", 0) or 0) != 2:
+            return wav
+        ch = int(wav.shape[0])
+        if ch == int(target_channels):
+            return wav
+        if ch == 1 and int(target_channels) > 1:
+            return wav.repeat(int(target_channels), 1)
+        if ch > int(target_channels):
+            return wav[: int(target_channels), :]
+        # ch < target_channels: repeat last channel.
+        pad = wav[-1:, :].repeat(int(target_channels) - ch, 1)
+        return torch.cat([wav, pad], dim=0)
+    except Exception:
+        return wav
+
+
+def _splice_repaint_segment(
+    *,
+    source_audio_path: str,
+    repaint_clip_output_path: str,
+    target_duration_sec: float,
+    clip_start_sec: float,
+    repaint_start_sec_in_clip: float,
+    repaint_end_sec_in_clip: float,
+    out_path: str,
+    crossfade_sec: float = 0.02,
+) -> dict:
+    """
+    Splice only the repainted region back into the original full-length source track.
+
+    ACE-Step repaint returns a full clip. When we clip the source to accelerate repaint,
+    we must splice the edited segment back into the original audio so the final output
+    preserves the full track duration.
+    """
+    import torchaudio  # pylint: disable=import-error,import-outside-toplevel
+    import torch  # pylint: disable=import-error,import-outside-toplevel
+
+    src, sr = torchaudio.load(str(source_audio_path))
+    edited, sr2 = torchaudio.load(str(repaint_clip_output_path))
+    sr = int(sr)
+    sr2 = int(sr2)
+    if sr2 != sr:
+        try:
+            edited = torchaudio.functional.resample(edited, sr2, sr)
+        except Exception:
+            # Fall back to whatever SR came back; indices may be off, but avoid crashing.
+            sr = sr2
+
+    edited = _match_channel_count(edited, int(src.shape[0]))
+
+    # The p1_music API uses duration_seconds as the requested output length. Preserve that
+    # behavior by cropping the source to the requested duration before splicing.
+    target_frames = max(1, int(float(target_duration_sec) * float(sr)))
+    if int(src.shape[1]) > target_frames:
+        src = src[:, :target_frames].contiguous()
+
+    # Compute slice bounds in frames.
+    clip_start_sec_f = float(clip_start_sec)
+    clip_i0 = max(0, int(float(repaint_start_sec_in_clip) * float(sr)))
+    clip_i1 = max(clip_i0 + 1, int(float(repaint_end_sec_in_clip) * float(sr)))
+
+    src_i0 = max(0, int((clip_start_sec_f + float(repaint_start_sec_in_clip)) * float(sr)))
+    src_i1 = src_i0 + (clip_i1 - clip_i0)
+
+    # Clamp to available audio.
+    clip_i1 = min(clip_i1, int(edited.shape[1]))
+    src_i1 = min(src_i1, int(src.shape[1]))
+    frames = min(clip_i1 - clip_i0, src_i1 - src_i0)
+    if frames <= 0:
+        raise RuntimeError("repaint splice resulted in empty segment")
+    clip_i1 = clip_i0 + frames
+    src_i1 = src_i0 + frames
+
+    seg = edited[:, clip_i0:clip_i1].clone()
+    orig_seg = src[:, src_i0:src_i1]
+
+    # Short crossfade to avoid clicks at splice boundaries.
+    fade = int(float(crossfade_sec) * float(sr))
+    fade = max(0, fade)
+    fade = min(fade, int(frames // 2))
+    if fade > 0:
+        ramp = torch.linspace(0.0, 1.0, steps=fade, dtype=seg.dtype, device=seg.device)
+        seg[:, :fade] = seg[:, :fade] * ramp + orig_seg[:, :fade] * (1.0 - ramp)
+        seg[:, -fade:] = seg[:, -fade:] * (1.0 - ramp) + orig_seg[:, -fade:] * ramp
+
+    src[:, src_i0:src_i1] = seg
+
+    out_path = str(Path(out_path).expanduser().resolve())
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    torchaudio.save(out_path, src, int(sr))
+    return {
+        "out_path": out_path,
+        "sample_rate": sr,
+        "src_frames": int(src.shape[1]),
+        "splice_src_frames": frames,
+        "splice_src_range": [src_i0, src_i1],
+        "splice_clip_range": [clip_i0, clip_i1],
+        "crossfade_frames": fade,
+    }
 
 
 def _maxrss_mb() -> int | None:
@@ -292,7 +412,9 @@ def main():
     # CPU fallback (or very slow paths). Provide an MPS-only matmul implementation to
     # avoid pathological slowdowns. This is intentionally best-effort and local to the
     # runner process.
-    mps_sdpa_mode = str(config.get("mps_sdpa", "auto") or "auto").strip().lower()
+    # Default to native SDPA. The matmul fallback can be useful on some builds, but it can also
+    # be significantly slower for this workload.
+    mps_sdpa_mode = str(config.get("mps_sdpa", "sdpa") or "sdpa").strip().lower()
     mps_sdpa_impl = "sdpa"
     if mps_sdpa_mode in ("auto", "matmul"):
         try:
@@ -434,6 +556,163 @@ def main():
         overlapped_decode=_bool(overlapped_decode_cfg, False),
     )
 
+    # FlowEdit perf: ACE-Step's flowedit uses `self.calc_v()` which calls
+    # `ace_step_transformer.forward()`. That re-runs the encoder stack (speaker + genre + lyric
+    # encoder) *every diffusion step*, which can be catastrophically slow on MPS.
+    #
+    # Patch `calc_v()` to cache encoder outputs and call `decode()` directly instead.
+    flowedit_fastpath_active = False
+    if _bool(config.get("flowedit_fastpath"), True):
+        try:
+            import types  # pylint: disable=import-outside-toplevel
+            from acestep.apg_guidance import apg_forward, cfg_forward  # pylint: disable=import-error,import-outside-toplevel
+
+            _encode_cache = {}
+
+            def _tensor_key(t):
+                try:
+                    return (
+                        int(t.data_ptr()),
+                        tuple(int(x) for x in t.shape),
+                        str(t.device),
+                        str(t.dtype),
+                    )
+                except Exception:
+                    return (id(t),)
+
+            def _encode_cached(
+                encoder_text_hidden_states,
+                text_attention_mask,
+                speaker_embds,
+                lyric_token_ids,
+                lyric_mask,
+            ):
+                key = (
+                    _tensor_key(encoder_text_hidden_states),
+                    _tensor_key(text_attention_mask),
+                    _tensor_key(speaker_embds),
+                    _tensor_key(lyric_token_ids),
+                    _tensor_key(lyric_mask),
+                )
+                cached = _encode_cache.get(key)
+                if cached is not None:
+                    return cached
+                enc_h, enc_m = model.ace_step_transformer.encode(
+                    encoder_text_hidden_states,
+                    text_attention_mask,
+                    speaker_embds,
+                    lyric_token_ids,
+                    lyric_mask,
+                )
+                if len(_encode_cache) > 4:
+                    _encode_cache.clear()
+                _encode_cache[key] = (enc_h, enc_m)
+                return enc_h, enc_m
+
+            def _patched_calc_v(
+                self,
+                zt_src,
+                zt_tar,
+                t,
+                encoder_text_hidden_states,
+                text_attention_mask,
+                target_encoder_text_hidden_states,
+                target_text_attention_mask,
+                speaker_embds,
+                target_speaker_embeds,
+                lyric_token_ids,
+                lyric_mask,
+                target_lyric_token_ids,
+                target_lyric_mask,
+                do_classifier_free_guidance=False,
+                guidance_scale=1.0,
+                target_guidance_scale=1.0,
+                cfg_type="apg",
+                attention_mask=None,
+                momentum_buffer=None,
+                momentum_buffer_tar=None,
+                return_src_pred=True,
+            ):
+                noise_pred_src = None
+                if return_src_pred:
+                    src_latent_model_input = (
+                        torch.cat([zt_src, zt_src]) if do_classifier_free_guidance else zt_src
+                    )
+                    timestep = t.expand(src_latent_model_input.shape[0])
+                    output_length = int(src_latent_model_input.shape[-1])
+                    enc_h, enc_m = _encode_cached(
+                        encoder_text_hidden_states,
+                        text_attention_mask,
+                        speaker_embds,
+                        lyric_token_ids,
+                        lyric_mask,
+                    )
+                    noise_pred_src = self.ace_step_transformer.decode(
+                        hidden_states=src_latent_model_input,
+                        attention_mask=attention_mask,
+                        encoder_hidden_states=enc_h,
+                        encoder_hidden_mask=enc_m,
+                        output_length=output_length,
+                        timestep=timestep,
+                    ).sample
+                    if do_classifier_free_guidance:
+                        noise_pred_with_cond_src, noise_pred_uncond_src = noise_pred_src.chunk(2)
+                        if cfg_type == "apg":
+                            noise_pred_src = apg_forward(
+                                pred_cond=noise_pred_with_cond_src,
+                                pred_uncond=noise_pred_uncond_src,
+                                guidance_scale=guidance_scale,
+                                momentum_buffer=momentum_buffer,
+                            )
+                        elif cfg_type == "cfg":
+                            noise_pred_src = cfg_forward(
+                                cond_output=noise_pred_with_cond_src,
+                                uncond_output=noise_pred_uncond_src,
+                                cfg_strength=guidance_scale,
+                            )
+
+                tar_latent_model_input = (
+                    torch.cat([zt_tar, zt_tar]) if do_classifier_free_guidance else zt_tar
+                )
+                timestep = t.expand(tar_latent_model_input.shape[0])
+                output_length = int(tar_latent_model_input.shape[-1])
+                enc_h_tar, enc_m_tar = _encode_cached(
+                    target_encoder_text_hidden_states,
+                    target_text_attention_mask,
+                    target_speaker_embeds,
+                    target_lyric_token_ids,
+                    target_lyric_mask,
+                )
+                noise_pred_tar = self.ace_step_transformer.decode(
+                    hidden_states=tar_latent_model_input,
+                    attention_mask=attention_mask,
+                    encoder_hidden_states=enc_h_tar,
+                    encoder_hidden_mask=enc_m_tar,
+                    output_length=output_length,
+                    timestep=timestep,
+                ).sample
+                if do_classifier_free_guidance:
+                    noise_pred_with_cond_tar, noise_pred_uncond_tar = noise_pred_tar.chunk(2)
+                    if cfg_type == "apg":
+                        noise_pred_tar = apg_forward(
+                            pred_cond=noise_pred_with_cond_tar,
+                            pred_uncond=noise_pred_uncond_tar,
+                            guidance_scale=target_guidance_scale,
+                            momentum_buffer=momentum_buffer_tar,
+                        )
+                    elif cfg_type == "cfg":
+                        noise_pred_tar = cfg_forward(
+                            cond_output=noise_pred_with_cond_tar,
+                            uncond_output=noise_pred_uncond_tar,
+                            cfg_strength=target_guidance_scale,
+                        )
+                return noise_pred_src, noise_pred_tar
+
+            model.calc_v = types.MethodType(_patched_calc_v, model)  # type: ignore[assignment]
+            flowedit_fastpath_active = True
+        except Exception:
+            flowedit_fastpath_active = False
+
     def _module_device_dtype(mod):
         try:
             if mod is None:
@@ -519,6 +798,7 @@ def main():
     _wrap_checkpoint_stage("load_quantized_checkpoint", "load_quantized_checkpoint")
     _wrap_stage("text2music_diffusion_process")
     _wrap_stage("edit_diffusion_process")
+    _wrap_stage("flowedit_diffusion_process")
     _wrap_stage("repaint_diffusion_process")
     _wrap_stage("latents2audio")
     _wrap_stage("save_wav_file")
@@ -549,6 +829,9 @@ def main():
     }
 
     task = "text2music"
+    repaint_clip_meta = None
+    repaint_splice_meta = None
+    pipeline_save_path = explicit_output_path
 
     if action == "edit":
         source_audio_path = assets.get("source_audio_path")
@@ -564,20 +847,53 @@ def main():
         has_mask = repaint_start is not None and repaint_end is not None
 
         if has_mask:
-            task = "repaint"
+            # "edit" with a mask means: clip a small window around the mask, run an edit on the
+            # clip, then splice only the masked region back into the original source.
+            #
+            # ACE-Step's native "repaint" mode does not use edit_target_{prompt,lyrics}. It can be
+            # good for texture/inpainting, but it is often worse at lyric replacement. We default
+            # to masked edit here for correctness; callers can force repaint via config.mask_mode.
+            mask_mode = str(config.get("mask_mode", "edit") or "edit").strip().lower()
+            if mask_mode not in ("edit", "repaint"):
+                mask_mode = "edit"
+            task = "repaint" if mask_mode == "repaint" else "edit"
             # Clip the source audio around repaint_start to avoid repaint running on the full
             # original track length (ACE-Step uses src_latents.shape[-1] as frame_length).
             repaint_start_f = _number(repaint_start, 0.0)
             repaint_end_f = _number(repaint_end, duration_seconds)
-            clip_start = max(0.0, repaint_start_f)
-            clip_duration = max(0.1, float(duration_seconds))
-            new_repaint_start = 0.0
-            new_repaint_end = max(0.0, repaint_end_f - clip_start)
+            repaint_start_f = max(0.0, min(float(repaint_start_f), float(duration_seconds)))
+            repaint_end_f = max(repaint_start_f + 0.01, min(float(repaint_end_f), float(duration_seconds)))
+            src_audio_info = _audio_info(source_audio_path)
+            src_seconds = None
+            try:
+                if src_audio_info and src_audio_info.get("seconds") is not None:
+                    src_seconds = float(src_audio_info.get("seconds"))
+            except Exception:
+                src_seconds = None
+
+            # Use a small context window around the repaint mask.
+            # NOTE: The previous code incorrectly used clip_duration=duration_seconds, which
+            # effectively disables clipping for multi-minute sources and makes repaint unusably slow.
+            context = _number(config.get("repaint_clip_context_sec"), None)
+            if context is None:
+                context = _number(config.get("repaint_clip_margin_sec"), 1.0)
+            context = max(0.0, float(context))
+
+            clip_start = max(0.0, float(repaint_start_f) - context)
+            clip_end = float(repaint_end_f) + context
+            # Never clip beyond the requested output duration. This keeps repaint work bounded
+            # even when the source track is multi-minute.
+            clip_end = min(clip_end, float(duration_seconds))
+            if src_seconds is not None and src_seconds > 0.0:
+                clip_end = min(clip_end, src_seconds)
+            clip_duration = max(0.1, float(clip_end) - float(clip_start))
+
+            new_repaint_start = max(0.0, float(repaint_start_f) - float(clip_start))
+            new_repaint_end = max(new_repaint_start + 0.01, float(repaint_end_f) - float(clip_start))
             if new_repaint_end > clip_duration:
                 new_repaint_end = clip_duration
 
             clipped_src_path = source_audio_path
-            src_audio_info = _audio_info(source_audio_path)
             try:
                 clip_out = str(Path(explicit_output_path).with_suffix(""))
                 clip_out = clip_out + "_src_clip.wav"
@@ -597,18 +913,59 @@ def main():
             except Exception as err:
                 print(f"[p1_music] repaint_clip_failed: {err}", flush=True)
                 clipped_info = None
-            call_kwargs.update(
-                {
-                    "task": task,
-                    "src_audio_path": clipped_src_path,
-                    "repaint_start": new_repaint_start,
-                    "repaint_end": new_repaint_end,
-                }
-            )
+
+            # Save the clip output to a separate file, then splice only the masked segment back
+            # into the original full-length source and write the final output to explicit_output_path.
+            pipeline_save_path = str(Path(explicit_output_path).with_suffix(""))
+            pipeline_save_path = pipeline_save_path + ("_repaint_clip.wav" if task == "repaint" else "_edit_clip.wav")
+            call_kwargs["save_path"] = pipeline_save_path
+            # IMPORTANT: For repaint, audio_duration should match the clipped source window,
+            # otherwise ACE-Step will still diffuse across the (longer) requested duration.
+            call_kwargs["audio_duration"] = float(clip_duration)
+            repaint_clip_meta = {
+                "clip_start_sec": float(clip_start),
+                "clip_duration_sec": float(clip_duration),
+                "repaint_start_sec_in_clip": float(new_repaint_start),
+                "repaint_end_sec_in_clip": float(new_repaint_end),
+                "pipeline_save_path": str(pipeline_save_path),
+                "context_sec": float(context),
+                "mask_mode": str(mask_mode),
+            }
+
+            if task == "repaint":
+                call_kwargs.update(
+                    {
+                        "task": "repaint",
+                        "src_audio_path": clipped_src_path,
+                        "repaint_start": new_repaint_start,
+                        "repaint_end": new_repaint_end,
+                    }
+                )
+            else:
+                # Masked FlowEdit: use the clipped source audio + target prompt/lyrics.
+                # Default source prompt/lyrics to empty so the model relies on src_audio_path
+                # rather than (incorrect) text conditioning.
+                source_prompt = str(config.get("source_prompt", "") or "")
+                source_lyrics = str(config.get("source_lyrics", "") or "")
+                call_kwargs.update(
+                    {
+                        "task": "edit",
+                        "prompt": source_prompt,
+                        "lyrics": source_lyrics,
+                        "src_audio_path": clipped_src_path,
+                        "edit_target_prompt": prompt,
+                        "edit_target_lyrics": lyrics,
+                        "edit_n_min": _number(config.get("edit_n_min"), 0.7),
+                        "edit_n_max": _number(config.get("edit_n_max"), 1.0),
+                        "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
+                    }
+                )
         else:
             task = "edit"
-            source_prompt = str(config.get("source_prompt", prompt))
-            source_lyrics = str(config.get("source_lyrics", lyrics))
+            # Full-track edit: default source prompt/lyrics to empty strings so the edit
+            # relies on src_audio_path; target prompt/lyrics come from the request payload.
+            source_prompt = str(config.get("source_prompt", "") or "")
+            source_lyrics = str(config.get("source_lyrics", "") or "")
             call_kwargs.update(
                 {
                     "task": task,
@@ -634,10 +991,29 @@ def main():
     txt_dev, txt_dtype = _module_device_dtype(getattr(model, "text_encoder_model", None))
     dcae_dev, dcae_dtype = _module_device_dtype(getattr(model, "music_dcae", None))
 
-    output_path = _resolve_result_path(result, explicit_output_path)
+    output_path = _resolve_result_path(result, pipeline_save_path)
     output_path = str(Path(output_path).expanduser().resolve())
     if not os.path.exists(output_path):
         raise RuntimeError(f"expected output not found: {output_path}")
+
+    # If we clipped the source around a mask window (repaint OR masked edit),
+    # splice the generated segment back into the original source so the final output is full-length.
+    if repaint_clip_meta is not None:
+        try:
+            splice_fade = _number(config.get("repaint_splice_crossfade_sec"), 0.02)
+            repaint_splice_meta = _splice_repaint_segment(
+                source_audio_path=source_audio_path,
+                repaint_clip_output_path=output_path,
+                target_duration_sec=float(duration_seconds),
+                clip_start_sec=float(repaint_clip_meta.get("clip_start_sec") or 0.0),
+                repaint_start_sec_in_clip=float(repaint_clip_meta.get("repaint_start_sec_in_clip") or 0.0),
+                repaint_end_sec_in_clip=float(repaint_clip_meta.get("repaint_end_sec_in_clip") or 0.0),
+                out_path=explicit_output_path,
+                crossfade_sec=float(splice_fade),
+            )
+            output_path = str(Path(explicit_output_path).expanduser().resolve())
+        except Exception as err:
+            print(f"[p1_music] repaint_splice_failed: {err}", flush=True)
 
     # Avoid calling MPS APIs that can segfault on some OS/toolchain combos.
     mps_os_probe = None
@@ -696,6 +1072,7 @@ def main():
                         ),
                     },
                     "mps_sdpa_impl": mps_sdpa_impl,
+                    "flowedit_fastpath": bool(flowedit_fastpath_active),
                     # NOTE: Do NOT call torch.mps.* here. On some macOS/toolchain
                     # combos, torch's MPS bindings can segfault even if MPS is
                     # effectively unavailable (we saw crashes inside
@@ -715,6 +1092,8 @@ def main():
                         "clipped_source_audio_info": clipped_info
                         if "clipped_info" in locals()
                         else None,
+                        "repaint_clip": repaint_clip_meta,
+                        "repaint_splice": repaint_splice_meta,
                     },
                 },
             }

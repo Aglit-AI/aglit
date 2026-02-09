@@ -88,7 +88,11 @@ async function build() {
 
     // Write to a temporary directory and atomically replace the target dir to
     // avoid consumers (e.g., electron-builder) observing a half-written bundle.
-    const tempOutDir = path.join(outDir, '..', '_electron-tmp');
+    // Use a per-process temp dir to avoid races when file watchers trigger back-to-back rebuilds.
+    const tempOutDir = path.join(outDir, '..', `_electron-tmp-${process.pid}`);
+    if (fs.existsSync(tempOutDir)) {
+      fs.rmSync(tempOutDir, { recursive: true, force: true });
+    }
     await esbuild.build({
       entryPoints,
       bundle: true,

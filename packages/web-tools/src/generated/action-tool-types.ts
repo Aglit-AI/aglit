@@ -971,6 +971,75 @@ export interface MeridianAutomationTrace {
   notes?: string;
 }
 
+export interface MeshyWebToolInput {
+  /** Action to perform on Meshy. */
+  action:
+    | 'open'
+    | 'login'
+    | 'open_asset'
+    | 'create_3d_from_text'
+    | 'create_3d_from_image'
+    | 'texture_with_images'
+    | 'list_assets'
+    | 'download_asset'
+    | 'rig_humanoid';
+  /** Prompt/description for create_3d_from_text, create_3d_from_image, or texture_with_images. */
+  prompt?: string;
+  /** For create_3d_from_image: absolute path to the source image to upload. */
+  imageFilePath?: string;
+  /** For create_3d_from_image: image URL to download into the session and upload. */
+  imageUrl?: string;
+  /** For texture_with_images: absolute paths to one or more style/texture reference images to upload. */
+  textureImageFilePaths?: string[];
+  /** For texture_with_images: one or more image URLs to download into the session and upload. */
+  textureImageUrls?: string[];
+  /** For open_asset/texture_with_images/download_asset/rig_humanoid: Meshy asset/task URL to open first. If omitted (where allowed), the tool operates on the currently-open Meshy tab/windowId. */
+  assetUrl?: string;
+  /** For download_asset: preferred format to download. */
+  format?: 'glb' | 'fbx' | 'obj' | 'usdz' | 'any';
+  /** For download_asset: also try to download texture image files when links are discoverable in the UI. */
+  downloadTextures?: boolean;
+  /** For create_3d_from_text/create_3d_from_image/texture_with_images: wait until download links appear. */
+  waitForResult?: boolean;
+  /** For create_3d_from_text/create_3d_from_image/texture_with_images: max wait for result. */
+  maxWaitMs?: number;
+  /** For create_3d_from_text/create_3d_from_image/texture_with_images: polling interval. */
+  pollIntervalMs?: number;
+  /** For create_3d_from_text/create_3d_from_image/texture_with_images: if true, automatically download the generated model. */
+  downloadResult?: boolean;
+  /** Reuse an existing browser window ID. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface MeshyWebToolOutput {
+  success: boolean;
+  action: string;
+  prompt?: string;
+  assetUrl?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+    indexPath?: string;
+    indexUri?: string;
+    windowId?: string;
+  };
+  /** Action-specific payload (asset list, discovered download links, downloaded file paths). */
+  data?: Record<string, string>;
+  error?: string;
+}
+
 export interface NetflixToolInput {
   /** Action to perform on Netflix. Use 'always_play' for continuous playback on ADB devices (Android TV). */
   action: 'open' | 'search' | 'play' | 'always_play' | 'stop_always_play';
@@ -1891,12 +1960,13 @@ export interface MuseScoreToolInput {
     | 'create_c_major_scale'
     | 'export_pdf'
     | 'export_audio'
+    | 'export_musicxml'
     | 'render_c_major_scale';
   /** Desktop app identifier override for view_app. */
   appId?: string;
   /** Optional score file path to open when action=open_app. */
   filePath?: string;
-  /** Input score path (for export_pdf/export_audio). Supports .mscz/.mscx/.musicxml/.midi/.mid, etc. */
+  /** Input score path (for export_pdf/export_audio/export_musicxml). Supports .mscz/.mscx/.musicxml/.midi/.mid, etc. */
   inputPath?: string;
   /** Directory for generated outputs (create_c_major_scale/render_c_major_scale). Defaults to ~/Desktop if present. */
   outputDir?: string;
@@ -1904,7 +1974,7 @@ export interface MuseScoreToolInput {
   baseName?: string;
   /** Explicit output path for generated MusicXML (create_c_major_scale). */
   scorePath?: string;
-  /** Explicit output path for export (export_pdf/export_audio). If omitted, defaults next to inputPath. */
+  /** Explicit output path for export (export_pdf/export_audio/export_musicxml). If omitted, defaults next to inputPath. */
   outputPath?: string;
   /** Audio format for export_audio/render_c_major_scale (e.g. mp3, wav, ogg). Default: mp3. */
   audioFormat?: string;
@@ -2199,6 +2269,10 @@ export type CustomLinkedinToolResponse = LinkedinToolOutput;
 export type CustomMeridianToolRequest = MeridianToolInput;
 
 export type CustomMeridianToolResponse = MeridianToolOutput;
+
+export type CustomMeshyAiToolRequest = MeshyWebToolInput;
+
+export type CustomMeshyAiToolResponse = MeshyWebToolOutput;
 
 export type CustomNetflixToolRequest = NetflixToolInput;
 

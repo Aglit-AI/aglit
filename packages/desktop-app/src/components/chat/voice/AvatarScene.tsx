@@ -1,9 +1,10 @@
+import type React from 'react';
 import { memo, useMemo } from 'react';
 
 import { getAvatarScene, getDefaultAvatarScene } from '@aglit-ai/types';
 
 import { type PhonemeScheduleEntry, VRMAvatar } from './VRMAvatar';
-import type { SceneState, SpawnedObject } from './useAvatarController';
+import type { MotionFrame, SceneState, SpawnedObject } from './useAvatarController';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
 type AvatarAnimation =
@@ -33,6 +34,10 @@ interface AvatarSceneProps {
   audioLevel?: number;
   sceneState?: SceneState;
   sceneId?: string | null;
+  /** Ref to current mimic frame data (updated at 30fps without triggering re-render) */
+  mimicFrameRef?: React.RefObject<MotionFrame | null>;
+  /** World-space look target for avatar eye gaze (p1_avatar action=look_at). */
+  lookTarget?: { x: number; y: number; z: number } | null;
   /** Phoneme schedule for lip sync (from TTS) */
   phonemeSchedule?: PhonemeScheduleEntry[];
   /** Audio start time for phoneme sync (from useVoicePlayback) */
@@ -279,6 +284,8 @@ export const AvatarScene = memo(function AvatarScene({
   audioLevel = 0,
   sceneState,
   sceneId,
+  mimicFrameRef,
+  lookTarget,
   phonemeSchedule,
   audioStartTime,
   onLoad,
@@ -314,6 +321,8 @@ export const AvatarScene = memo(function AvatarScene({
       isSpeaking={isSpeaking}
       audioLevel={audioLevel}
       sceneState={resolvedSceneState}
+      lookTarget={lookTarget}
+      mimicFrameRef={mimicFrameRef}
       phonemeSchedule={phonemeSchedule}
       audioStartTime={audioStartTime}
       onLoad={onLoad}

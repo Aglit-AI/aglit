@@ -15,6 +15,7 @@ from mlx_transformer_stack import TransformerStackWeights, stack_forward
 from mlx_weights_loader import (
     parse_blocks,
     parse_cfg,
+    SafeTensorsNumpyReader,
     load_block_weights_np,
     required_block_suffixes,
 )
@@ -50,7 +51,6 @@ def main() -> None:
     sys.path.insert(0, str(runtime_path))
     import torch  # pylint: disable=import-error
     import mlx.core as mx  # pylint: disable=import-error
-    from safetensors import safe_open  # pylint: disable=import-error
 
     from acestep.models.ace_step_transformer import Qwen2RotaryEmbedding  # pylint: disable=import-error
     from acestep.models.attention import LinearTransformerBlock  # pylint: disable=import-error
@@ -122,7 +122,7 @@ def main() -> None:
     mlx_blocks = []
 
     t_load0 = time.time()
-    with safe_open(str(st_path), framework="np", device="cpu") as st:
+    with SafeTensorsNumpyReader(str(st_path)) as st:
         for bi in blocks:
             # Torch block (loads from numpy arrays into tensors).
             np_state = load_block_weights_np(st=st, block_index=bi, suffixes=suffixes)
@@ -245,4 +245,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

@@ -56,6 +56,8 @@ interface VRMAvatarProps {
   isSpeaking?: boolean;
   audioLevel?: number;
   sceneState?: SceneState;
+  /** World-space look target for avatar eye gaze (p1_avatar action=look_at). */
+  lookTarget?: { x: number; y: number; z: number } | null;
   /** Ref to current mimic frame data (updated at 30fps without triggering re-render) */
   mimicFrameRef?: React.RefObject<MotionFrame | null>;
   /** Phoneme schedule for accurate lip sync (from TTS) */
@@ -531,6 +533,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   isSpeaking = false,
   audioLevel = 0,
   sceneState,
+  lookTarget,
   mimicFrameRef,
   phonemeSchedule,
   audioStartTime,
@@ -567,6 +570,14 @@ export const VRMAvatar = memo(function VRMAvatar({
   const backgroundTextureRef = useRef<THREE.Texture | null>(null);
   const textureLoaderRef = useRef<THREE.TextureLoader | null>(null);
   const gltfLoaderRef = useRef<GLTFLoader | null>(null);
+  const lookAtTargetRef = useRef<THREE.Object3D | null>(null);
+  const lookAtOffsetRef = useRef<{ x: number; y: number; z: number }>({ x: 0, y: 0, z: 0 });
+  const nextLookAtOffsetChangeAtRef = useRef(0);
+  const lookAtTmpCamPosRef = useRef(new THREE.Vector3());
+  const lookAtTmpCamDirRef = useRef(new THREE.Vector3());
+  const lookAtTmpRightRef = useRef(new THREE.Vector3());
+  const lookAtTmpUpRef = useRef(new THREE.Vector3());
+  const lookAtWorldUpRef = useRef(new THREE.Vector3(0, 1, 0));
 
   // Mixamo animation refs
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
@@ -647,6 +658,13 @@ export const VRMAvatar = memo(function VRMAvatar({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x1e293b); // slate-800 for visibility
     sceneRef.current = scene;
+
+    // LookAt target helper object (we move this around for camera eye-contact offsets and look_at actions)
+    const lookAtTarget = new THREE.Object3D();
+    lookAtTarget.name = 'vrm-lookat-target';
+    lookAtTarget.position.set(0, 1.2, 1.5);
+    lookAtTargetRef.current = lookAtTarget;
+    scene.add(lookAtTarget);
 
     // Camera - positioned to show avatar face with desk/computer visible to the left
     // Desk is angled at avatar's left, camera from front-right captures both
@@ -801,7 +819,12 @@ export const VRMAvatar = memo(function VRMAvatar({
 
     const headPos = new THREE.Vector3();
     headBone.getWorldPosition(headPos);
-    console.log('[VRMAvatar] Head world position:', headPos.x.toFixed(3), headPos.y.toFixed(3), headPos.z.toFixed(3));
+    console.log(
+      '[VRMAvatar] Head world position:',
+      headPos.x.toFixed(3),
+      headPos.y.toFixed(3),
+      headPos.z.toFixed(3)
+    );
 
     const material = new THREE.MeshBasicMaterial({
       color: 0xdcdce1,
@@ -815,29 +838,44 @@ export const VRMAvatar = memo(function VRMAvatar({
     const glassesGroup = new THREE.Group();
     glassesGroup.name = 'glasses-group';
 
-    const leftLens = new THREE.Mesh(new THREE.TorusGeometry(lensRadius, tubeRadius, 8, 24), material);
+    const leftLens = new THREE.Mesh(
+      new THREE.TorusGeometry(lensRadius, tubeRadius, 8, 24),
+      material
+    );
     leftLens.position.set(lensSpacing, 0, 0);
     leftLens.frustumCulled = false;
     glassesGroup.add(leftLens);
 
-    const rightLens = new THREE.Mesh(new THREE.TorusGeometry(lensRadius, tubeRadius, 8, 24), material);
+    const rightLens = new THREE.Mesh(
+      new THREE.TorusGeometry(lensRadius, tubeRadius, 8, 24),
+      material
+    );
     rightLens.position.set(-lensSpacing, 0, 0);
     rightLens.frustumCulled = false;
     glassesGroup.add(rightLens);
 
     const bridgeWidth = (lensSpacing - lensRadius) * 2 + 0.006;
-    const bridge = new THREE.Mesh(new THREE.BoxGeometry(bridgeWidth, tubeRadius * 2, tubeRadius * 2), material);
+    const bridge = new THREE.Mesh(
+      new THREE.BoxGeometry(bridgeWidth, tubeRadius * 2, tubeRadius * 2),
+      material
+    );
     bridge.frustumCulled = false;
     glassesGroup.add(bridge);
 
     const templeLen = 0.065;
     const templeX = lensSpacing + lensRadius;
-    const leftTemple = new THREE.Mesh(new THREE.BoxGeometry(tubeRadius * 2, tubeRadius * 2, templeLen), material);
+    const leftTemple = new THREE.Mesh(
+      new THREE.BoxGeometry(tubeRadius * 2, tubeRadius * 2, templeLen),
+      material
+    );
     leftTemple.position.set(templeX, 0, -templeLen / 2);
     leftTemple.frustumCulled = false;
     glassesGroup.add(leftTemple);
 
-    const rightTemple = new THREE.Mesh(new THREE.BoxGeometry(tubeRadius * 2, tubeRadius * 2, templeLen), material);
+    const rightTemple = new THREE.Mesh(
+      new THREE.BoxGeometry(tubeRadius * 2, tubeRadius * 2, templeLen),
+      material
+    );
     rightTemple.position.set(-templeX, 0, -templeLen / 2);
     rightTemple.frustumCulled = false;
     glassesGroup.add(rightTemple);
@@ -849,7 +887,12 @@ export const VRMAvatar = memo(function VRMAvatar({
       glassesGroup.position.set(0, 0.046, 0.028);
       glassesGroup.frustumCulled = false;
       rawHead.add(glassesGroup);
-      console.log('[VRMAvatar] Glasses attached to raw head bone:', rawHead.name, 'children now:', rawHead.children.length);
+      console.log(
+        '[VRMAvatar] Glasses attached to raw head bone:',
+        rawHead.name,
+        'children now:',
+        rawHead.children.length
+      );
     } else {
       // Fallback: add to scene at world position
       glassesGroup.position.set(headPos.x, headPos.y + 0.046, headPos.z + 0.028);
@@ -1099,10 +1142,52 @@ export const VRMAvatar = memo(function VRMAvatar({
 
     const delta = clockRef.current.getDelta();
 
-    // Update VRM LookAt - make avatar look at camera for eye contact
-    if (vrmRef.current?.lookAt && cameraRef.current) {
-      // Set the lookAt target to the camera position for eye contact
-      vrmRef.current.lookAt.target = cameraRef.current;
+    // Update VRM LookAt.
+    // Default: eye contact with camera, with small offsets (micro-saccades) so it feels less robotic.
+    // If lookTarget is provided, override to that world-space point.
+    if (vrmRef.current?.lookAt && cameraRef.current && lookAtTargetRef.current) {
+      const time = clockRef.current.getElapsedTime();
+
+      if (
+        lookTarget &&
+        Number.isFinite(lookTarget.x) &&
+        Number.isFinite(lookTarget.y) &&
+        Number.isFinite(lookTarget.z)
+      ) {
+        lookAtTargetRef.current.position.set(lookTarget.x, lookTarget.y, lookTarget.z);
+      } else {
+        // Occasionally change the camera offset target.
+        if (time >= nextLookAtOffsetChangeAtRef.current) {
+          const speaking = animationValuesRef.current.isSpeaking;
+          const span = speaking ? 0.015 : 0.03;
+          lookAtOffsetRef.current = {
+            x: (Math.random() - 0.5) * span,
+            y: (Math.random() - 0.5) * span,
+            z: 0,
+          };
+          nextLookAtOffsetChangeAtRef.current = time + (speaking ? 2.0 : 1.2) + Math.random() * 2.2;
+        }
+
+        const camPos = lookAtTmpCamPosRef.current;
+        const camDir = lookAtTmpCamDirRef.current;
+        const right = lookAtTmpRightRef.current;
+        const trueUp = lookAtTmpUpRef.current;
+        const worldUp = lookAtWorldUpRef.current;
+
+        cameraRef.current.getWorldPosition(camPos);
+        cameraRef.current.getWorldDirection(camDir);
+
+        right.crossVectors(camDir, worldUp).normalize();
+        trueUp.crossVectors(right, camDir).normalize();
+
+        const o = lookAtOffsetRef.current;
+        lookAtTargetRef.current.position
+          .copy(camPos)
+          .addScaledVector(right, o.x)
+          .addScaledVector(trueUp, o.y);
+      }
+
+      vrmRef.current.lookAt.target = lookAtTargetRef.current;
     }
 
     // Update VRM (handles spring bones, physics, lookAt, etc.)
@@ -1131,8 +1216,10 @@ export const VRMAvatar = memo(function VRMAvatar({
       smoothedAudioLevelRef.current +=
         smoothingFactor * (targetAudioLevel - smoothedAudioLevelRef.current);
 
-      // Keep scene position stable
-      vrm.scene.position.y = breathingOffset;
+      // Keep scene position stable, add a small "talk bob" while speaking.
+      const speakIntensity = speaking ? Math.min(1, smoothedAudioLevelRef.current * 2) : 0;
+      const talkBob = speaking ? Math.sin(time * 8.0) * 0.002 * speakIntensity : 0;
+      vrm.scene.position.y = breathingOffset + talkBob;
 
       // Apply procedural idle pose when no FBX animation is playing
       // Check both current and fading actions to prevent fighting during transitions
@@ -1167,6 +1254,28 @@ export const VRMAvatar = memo(function VRMAvatar({
             }
           }
         });
+      }
+
+      // Speaking gestures: light head/neck motion for more lifelike voice mode.
+      // Only apply when procedural idle is active (no FBX) and mimic isn't driving pose.
+      if (
+        speaking &&
+        speakIntensity > 0.05 &&
+        !currentIsActive &&
+        !mimicFrameRef?.current?.pose &&
+        vrm.humanoid
+      ) {
+        const neck = vrm.humanoid.getNormalizedBoneNode('neck');
+        const head = vrm.humanoid.getNormalizedBoneNode('head');
+        const nod = Math.sin(time * 3.2) * 0.05 * speakIntensity;
+        const sway = Math.sin(time * 2.1 + 1.2) * 0.04 * speakIntensity;
+        if (neck) {
+          neck.rotation.x += (nod - neck.rotation.x) * 0.08;
+          neck.rotation.y += (sway - neck.rotation.y) * 0.08;
+        }
+        if (head) {
+          head.rotation.z += (-sway * 0.5 - head.rotation.z) * 0.06;
+        }
       }
 
       // Apply lip sync when speaking using expressions (v3 API uses expressionManager)

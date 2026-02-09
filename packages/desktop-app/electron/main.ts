@@ -6062,13 +6062,24 @@ async function handleDeepLink(url: string): Promise<void> {
 if (shouldStartElectronApp) {
   // Register as default protocol handler for the app scheme
   // Dev uses aglit-ai-dev://, production uses aglit-ai://
-  if (process.defaultApp) {
-    // During development, register with the path to Electron
-    if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient(APP_SCHEME, process.execPath, [path.resolve(process.argv[1])]);
+  // IMPORTANT: our local dev "bundle" is a renamed Electron.app; it only runs the real app when
+  // invoked with the JS entrypoint (e.g. dist-electron/.../electron/main.js). macOS deep links
+  // will launch the registered bundle without any extra args unless we explicitly register the
+  // handler with the entrypoint path (Electron dev-mode style registration).
+  try {
+    const isProductionEnv = process.env.NODE_ENV === 'production';
+    const entryArg = process.argv.length >= 2 ? process.argv[1] : null;
+    const entryPath = entryArg ? path.resolve(entryArg) : null;
+    const shouldRegisterWithEntrypoint =
+      !isProductionEnv && !!entryPath && entryPath.endsWith('.js') && fs.existsSync(entryPath);
+
+    if (shouldRegisterWithEntrypoint) {
+      app.setAsDefaultProtocolClient(APP_SCHEME, process.execPath, [entryPath]);
+    } else {
+      app.setAsDefaultProtocolClient(APP_SCHEME);
     }
-  } else {
-    // In production, register normally
+  } catch (error) {
+    console.warn('⚠️ [DeepLink] Failed to register protocol handler:', error);
     app.setAsDefaultProtocolClient(APP_SCHEME);
   }
   console.log(`✅ [DeepLink] Registered as handler for ${APP_SCHEME}:// URLs`);

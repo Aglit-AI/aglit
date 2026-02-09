@@ -844,7 +844,12 @@ class PersistentIpcConnection {
       const envelopeId = payload.id;
       const timer = setTimeout(() => {
         this.pendingResponses.delete(envelopeId);
-        reject(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
+        // A timeout almost always means the socket is wedged (server restart, connection dropped,
+        // or a framing/parse issue). Close it so the next request reconnects instead of repeatedly
+        // timing out on the same broken connection.
+        const err = new Error(`Local SDK IPC timeout after ${timeoutMs}ms`);
+        this.cleanup(err);
+        reject(err);
       }, timeoutMs);
 
       this.pendingResponses.set(envelopeId, { resolve, reject, timer });

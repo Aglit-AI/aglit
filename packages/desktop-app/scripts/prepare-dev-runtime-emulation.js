@@ -7,7 +7,7 @@ const PACKAGE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = path.join(PACKAGE_DIR, 'dist-electron');
-const RUNTIME_LAYOUT_VERSION = 2;
+const RUNTIME_LAYOUT_VERSION = 4;
 const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
 
 function getDefaultBaseDirectory() {
@@ -148,7 +148,19 @@ function shouldCopyPackageEntry(packageRoot, entryPath) {
   // collisions like EEXIST on nested `node_modules/.bin` during runtime assembly.
   // Top-level deps are copied separately via the provider closure.
   const parts = rel.split(path.sep);
-  return !parts.includes('node_modules');
+  if (!parts.includes('node_modules')) {
+    return true;
+  }
+
+  // Some packages rely on pnpm's nested dependency layout for correct ESM/CJS resolution.
+  // Example: @google/gemini-cli-core expects its own node_modules/glob + mime versions.
+  // These nested trees are small (<2MB) so it's safe to include them in the dev runtime.
+  const normalizedRoot = packageRoot.replaceAll(path.sep, '/');
+  const allowNestedNodeModules = [
+    '/node_modules/@google/gemini-cli-core',
+    '/node_modules/@joshua.litt/get-ripgrep',
+  ];
+  return allowNestedNodeModules.some(suffix => normalizedRoot.endsWith(suffix));
 }
 
 function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {

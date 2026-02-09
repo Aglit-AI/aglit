@@ -7,6 +7,7 @@
 
 import { TestHarness } from '@aglit-ai/testing';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 
 const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 360000;
@@ -78,11 +79,20 @@ async function waitForFile(path: string, timeoutMs = 10000): Promise<boolean> {
   return fs.existsSync(path);
 }
 
+function sha256File(filePath: string): string {
+  const buf = fs.readFileSync(filePath);
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
 async function main() {
   console.log('🧪 custom_chatgpt E2E Tests');
   console.log('='.repeat(40));
 
-  const available = await harness.ensureServerAvailable();
+  const available = await harness.ensureServerAvailable({
+    attempts: 10,
+    delayMs: 1000,
+    timeoutMs: 4000,
+  });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
     await harness.cleanup();
@@ -123,8 +133,8 @@ async function main() {
       waitMs: 0,
     });
     const filePath =
-      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath : '';
-    const ok = !!filePath && (await waitForFile(filePath, 10000));
+      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath.trim() : '';
+    const ok = !!filePath && (await waitForFile(filePath, 60000));
     results.push({ name: 'generate_image_download', passed: ok });
     console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
     if (!ok) {
@@ -151,13 +161,24 @@ async function main() {
       waitMs: 0,
     });
     const filePath =
-      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath : '';
-    const ok = !!filePath && (await waitForFile(filePath, 10000));
+      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath.trim() : '';
+    // Image-edit downloads can be slower (larger artifacts + auth-bound fetches). Give it more time.
+    const ok = !!filePath && (await waitForFile(filePath, 180000));
     results.push({ name: 'edit_image_download', passed: ok });
     console.log(ok ? '✅ edit_image_download' : '❌ edit_image_download');
     if (!ok) {
       console.log('❌ edit_image result:', result);
     } else {
+      try {
+        const genHash = sha256File(generatedPath);
+        const editHash = sha256File(filePath);
+        if (genHash === editHash) {
+          console.log('❌ edit_image_download: edited image hash matches generated image hash');
+          results[results.length - 1] = { name: 'edit_image_download', passed: false };
+        }
+      } catch (e) {
+        console.log('⚠️ hash compare skipped:', e instanceof Error ? e.message : String(e));
+      }
       console.log('   downloaded:', filePath);
     }
   } catch (error) {

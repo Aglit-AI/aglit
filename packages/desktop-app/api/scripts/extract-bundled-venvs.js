@@ -465,6 +465,57 @@ function fixPythonSymlinks(venvPath) {
     }
   }
 
+  // Keep pyvenv.cfg consistent with the symlink target.
+  // If these drift (e.g. venv created with Homebrew Python but python symlink rewritten),
+  // CPython can fail to locate stdlib and crash with:
+  //   ModuleNotFoundError: No module named 'encodings'
+  //
+  // We still set PYTHONHOME in getBundledPythonEnv() for safety, but making the venv
+  // self-consistent avoids hard failures when callers forget PYTHONHOME.
+  try {
+    const cfgPath = path.join(venvPath, 'pyvenv.cfg');
+    if (fs.existsSync(cfgPath)) {
+      const homeBin = path.dirname(bundledPython);
+      const desired = {
+        home: homeBin,
+        executable: bundledPython,
+        command: `${bundledPython} -m venv ${venvPath}`,
+      };
+      const normalized = fs.readFileSync(cfgPath, 'utf8').replace(/\r/g, '');
+      const lines = normalized.split('\n');
+      const out = [];
+      const seen = new Set();
+      for (const line of lines) {
+        const trimmed = line.trim();
+        const lower = trimmed.toLowerCase();
+        if (lower.startsWith('home =')) {
+          out.push(`home = ${desired.home}`);
+          seen.add('home');
+          continue;
+        }
+        if (lower.startsWith('executable =')) {
+          out.push(`executable = ${desired.executable}`);
+          seen.add('executable');
+          continue;
+        }
+        if (lower.startsWith('command =')) {
+          out.push(`command = ${desired.command}`);
+          seen.add('command');
+          continue;
+        }
+        out.push(line);
+      }
+      if (!seen.has('home')) out.push(`home = ${desired.home}`);
+      if (!seen.has('executable')) out.push(`executable = ${desired.executable}`);
+      if (!seen.has('command')) out.push(`command = ${desired.command}`);
+      fs.writeFileSync(cfgPath, out.join('\n').trimEnd() + '\n', 'utf8');
+    }
+  } catch (err) {
+    log(
+      `⚠️  Failed to patch pyvenv.cfg for ${venvPath}: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
+
   return true;
 }
 
@@ -530,7 +581,33 @@ function isUsingBundledPython(pythonPath, destDir) {
 
     // In dev mode, accept either absolute or relative path
     const correctRelativePath = '../../../python-standalone/python/bin/python3.11';
-    return target === bundledPython || target === correctRelativePath;
+    const linkOk = target === bundledPython || target === correctRelativePath;
+    if (!linkOk) {
+      return false;
+    }
+
+    // Also ensure pyvenv.cfg points at bundled Python. If these drift, venv startup can
+    // crash with "No module named 'encodings'" unless PYTHONHOME is set.
+    const venvPath = path.dirname(path.dirname(pythonPath));
+    const cfgPath = path.join(venvPath, 'pyvenv.cfg');
+    if (!fs.existsSync(cfgPath)) {
+      return false;
+    }
+    const cfg = fs.readFileSync(cfgPath, 'utf8').replace(/\r/g, '');
+    const homeLine = cfg.split('\n').find(line => line.trim().toLowerCase().startsWith('home ='));
+    const executableLine = cfg
+      .split('\n')
+      .find(line => line.trim().toLowerCase().startsWith('executable ='));
+    const homeValue = homeLine ? homeLine.split('=').slice(1).join('=').trim() : '';
+    const executableValue = executableLine
+      ? executableLine.split('=').slice(1).join('=').trim()
+      : '';
+    const expectedHome = path.dirname(bundledPython);
+    const homeOk = homeValue ? path.resolve(homeValue) === path.resolve(expectedHome) : false;
+    const exeOk = executableValue
+      ? path.resolve(executableValue) === path.resolve(bundledPython)
+      : true;
+    return homeOk && exeOk;
   } catch {
     return false;
   }
@@ -660,7 +737,12 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
       }
 
       // Verify extraction
-      if (!fs.existsSync(pythonPath)) {
+      // After extraction into userData, venv metadata can drift (symlinks/cfg pointing at
+      // a different Python). Fix both symlinks and pyvenv.cfg so the venv is self-consistent.
+      if (
+        forceFixSymlinks ||
+        (pathExistsOrSymlink(pythonPath) && !isUsingBundledPython(pythonPath, destDir))
+      ) {
         if (fixPythonSymlinks(venvPath)) {
           log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
         } else if (forceFixSymlinks) {

@@ -326,7 +326,11 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     context: { agentId, sessionId },
   };
 
-  console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
+  const debug =
+    process.env.AGLIT_ACTION_TOOL_DEBUG === '1' || process.env.AGLIT_ACTION_TOOL_DEBUG === 'true';
+  if (debug) {
+    console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
+  }
   try {
     const result = await callLocalSdkIpc(
       {
@@ -337,14 +341,18 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       },
       { timeoutMs }
     );
-    console.error(`[runTool] ${request.toolName} completed`);
+    if (debug) {
+      console.error(`[runTool] ${request.toolName} completed`);
+    }
 
     return { data: result };
   } catch (error) {
-    console.error(
-      `[runTool] ${request.toolName} error:`,
-      error instanceof Error ? error.message : String(error)
-    );
+    if (debug) {
+      console.error(
+        `[runTool] ${request.toolName} error:`,
+        error instanceof Error ? error.message : String(error)
+      );
+    }
     throw error;
   }
 }

@@ -39,6 +39,44 @@ ipcRenderer.on('session-overlay:user-message', (_event, data) => {
   console.log('🎤 [Preload:main] DIRECT listener - user-message received:', data);
 });
 
+type DeepLinkAgentImportPayload = { agentId: string };
+type DeepLinkOpenChatPayload = { sessionId: string; agentId: string; mode?: 'text' | 'voice' };
+
+// Deep link events can arrive before React has registered listeners (App.tsx useEffect).
+// Buffer the latest event in preload and deliver it to the first subscriber.
+let pendingAgentImport: DeepLinkAgentImportPayload | null = null;
+let pendingOpenChat: DeepLinkOpenChatPayload | null = null;
+const agentImportListeners = new Set<(data: DeepLinkAgentImportPayload) => void>();
+const openChatListeners = new Set<(data: DeepLinkOpenChatPayload) => void>();
+
+ipcRenderer.on('deep-link-agent-import', (_event, data: DeepLinkAgentImportPayload) => {
+  pendingAgentImport = data;
+  if (agentImportListeners.size > 0) {
+    for (const cb of agentImportListeners) {
+      try {
+        cb(data);
+      } catch (error) {
+        console.warn('⚠️ [Preload] deep-link-agent-import listener error:', error);
+      }
+    }
+    pendingAgentImport = null;
+  }
+});
+
+ipcRenderer.on('deep-link-open-chat', (_event, data: DeepLinkOpenChatPayload) => {
+  pendingOpenChat = data;
+  if (openChatListeners.size > 0) {
+    for (const cb of openChatListeners) {
+      try {
+        cb(data);
+      } catch (error) {
+        console.warn('⚠️ [Preload] deep-link-open-chat listener error:', error);
+      }
+    }
+    pendingOpenChat = null;
+  }
+});
+
 // Expose as electronAPI to match your working implementation
 contextBridge.exposeInMainWorld('electronAPI', {
   // Platform info for platform-specific UI adjustments (e.g., title bar, drag regions)
@@ -480,21 +518,26 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Agent import deep link callback (aglit-ai://agents/{agentId})
   onAgentImport: (callback: (data: { agentId: string }) => void): (() => void) => {
-    const listener = (_event: any, data: { agentId: string }) => callback(data);
-    ipcRenderer.on('deep-link-agent-import', listener);
-    return () => ipcRenderer.removeListener('deep-link-agent-import', listener);
+    agentImportListeners.add(callback);
+    if (pendingAgentImport) {
+      const data = pendingAgentImport;
+      pendingAgentImport = null;
+      queueMicrotask(() => callback(data));
+    }
+    return () => agentImportListeners.delete(callback);
   },
 
   // Chat open deep link callback (aglit-ai://chats/{sessionId})
   onOpenChat: (
     callback: (data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }) => void
   ): (() => void) => {
-    const listener = (
-      _event: any,
-      data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }
-    ) => callback(data);
-    ipcRenderer.on('deep-link-open-chat', listener);
-    return () => ipcRenderer.removeListener('deep-link-open-chat', listener);
+    openChatListeners.add(callback);
+    if (pendingOpenChat) {
+      const data = pendingOpenChat;
+      pendingOpenChat = null;
+      queueMicrotask(() => callback(data));
+    }
+    return () => openChatListeners.delete(callback);
   },
 });
 

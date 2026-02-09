@@ -24,7 +24,7 @@ from mlx_ace_step_decode import (
     decode_forward,
 )
 from mlx_transformer_stack import TransformerStackWeights
-from mlx_weights_loader import parse_blocks, parse_cfg, required_block_suffixes
+from mlx_weights_loader import SafeTensorsNumpyReader, parse_blocks, parse_cfg, required_block_suffixes
 
 
 def main() -> None:
@@ -42,7 +42,7 @@ def main() -> None:
     args = parser.parse_args()
 
     import mlx.core as mx  # pylint: disable=import-error
-    from safetensors import safe_open  # pylint: disable=import-error
+    # Use a custom safetensors reader to avoid torch and handle BF16 weights.
 
     model_state = load_json(default_model_state_path()) if default_model_state_path().exists() else {}
     checkpoint_path = Path(args.checkpoint_path or model_state.get("checkpointPath") or "").expanduser().resolve()
@@ -67,32 +67,27 @@ def main() -> None:
 
     suffixes = required_block_suffixes()
 
-    # Load weights (torch framework to tolerate bf16 in safetensors).
+    # Load weights (torch-free, but handles bf16 in safetensors).
     t_load0 = time.time()
-    with safe_open(str(st_path), framework="pt", device="cpu") as st:
-        import torch  # pylint: disable=import-error
+    with SafeTensorsNumpyReader(str(st_path)) as st:
+        pe_conv0_w = st.get_tensor("proj_in.early_conv_layers.0.weight")
+        pe_conv0_b = st.get_tensor("proj_in.early_conv_layers.0.bias")
+        pe_gn_w = st.get_tensor("proj_in.early_conv_layers.1.weight")
+        pe_gn_b = st.get_tensor("proj_in.early_conv_layers.1.bias")
+        pe_conv2_w = st.get_tensor("proj_in.early_conv_layers.2.weight")
+        pe_conv2_b = st.get_tensor("proj_in.early_conv_layers.2.bias")
 
-        def t(key: str) -> np.ndarray:
-            return st.get_tensor(key).to(dtype=torch.float16).cpu().numpy()
+        te_l1_w = st.get_tensor("timestep_embedder.linear_1.weight")
+        te_l1_b = st.get_tensor("timestep_embedder.linear_1.bias")
+        te_l2_w = st.get_tensor("timestep_embedder.linear_2.weight")
+        te_l2_b = st.get_tensor("timestep_embedder.linear_2.bias")
 
-        pe_conv0_w = t("proj_in.early_conv_layers.0.weight")
-        pe_conv0_b = t("proj_in.early_conv_layers.0.bias")
-        pe_gn_w = t("proj_in.early_conv_layers.1.weight")
-        pe_gn_b = t("proj_in.early_conv_layers.1.bias")
-        pe_conv2_w = t("proj_in.early_conv_layers.2.weight")
-        pe_conv2_b = t("proj_in.early_conv_layers.2.bias")
+        tblock_w = st.get_tensor("t_block.1.weight")
+        tblock_b = st.get_tensor("t_block.1.bias")
 
-        te_l1_w = t("timestep_embedder.linear_1.weight")
-        te_l1_b = t("timestep_embedder.linear_1.bias")
-        te_l2_w = t("timestep_embedder.linear_2.weight")
-        te_l2_b = t("timestep_embedder.linear_2.bias")
-
-        tblock_w = t("t_block.1.weight")
-        tblock_b = t("t_block.1.bias")
-
-        fl_ss = t("final_layer.scale_shift_table")
-        fl_w = t("final_layer.linear.weight")
-        fl_b = t("final_layer.linear.bias")
+        fl_ss = st.get_tensor("final_layer.scale_shift_table")
+        fl_w = st.get_tensor("final_layer.linear.weight")
+        fl_b = st.get_tensor("final_layer.linear.bias")
 
         # Blocks
         from mlx_block import BlockWeights  # pylint: disable=import-error
@@ -102,7 +97,7 @@ def main() -> None:
         mlx_blocks = []
         for bi in blocks:
             prefix = f"transformer_blocks.{bi}."
-            np_state = {suf: st.get_tensor(prefix + suf).to(dtype=torch.float16).cpu().numpy() for suf in suffixes}
+            np_state = {suf: st.get_tensor(prefix + suf) for suf in suffixes}
 
             def mxw(name: str):
                 return mx.array(np_state[name])
@@ -213,4 +208,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

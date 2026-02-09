@@ -74,10 +74,41 @@ function resolveIpcConfigPath(): string {
   return path.join(ipcDir, 'sdk-ipc.json');
 }
 
+type IpcConfig = {
+  version?: number;
+  transport?: string;
+  endpoint?: string;
+  token?: string;
+  helperPath?: string;
+};
+
+function readIpcConfig(configPath: string): IpcConfig | null {
+  try {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as IpcConfig) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isValidIpcConfigPath(configPath: string): boolean {
+  try {
+    if (!fs.existsSync(configPath)) return false;
+    const config = readIpcConfig(configPath);
+    if (!config?.endpoint || typeof config.endpoint !== 'string') return false;
+    if (!fs.existsSync(config.endpoint)) return false;
+    // Ensure we didn't pick up a stale config pointing at a deleted socket path.
+    return fs.statSync(config.endpoint).isSocket();
+  } catch {
+    return false;
+  }
+}
+
 function isIpcConfigAvailable(): boolean {
   try {
     const ipcConfigPath = resolveIpcConfigPath();
-    return fs.existsSync(ipcConfigPath);
+    return isValidIpcConfigPath(ipcConfigPath);
   } catch {
     return false;
   }
@@ -97,6 +128,24 @@ if (process.env.NODE_ENV !== 'production') {
   // Set to '0' explicitly if you need to exercise the XPC path.
   process.env.AGLIT_SDK_BYPASS_XPC = process.env.AGLIT_SDK_BYPASS_XPC ?? '1';
   process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK = process.env.AGLIT_SDK_ALLOW_SOCKET_FALLBACK ?? '1';
+
+  // Some environments have a stale AGLIT_USER_DATA_PATH/AGLIT_SDK_IPC_* pointing at an old
+  // sdk-ipc.json whose socket endpoint no longer exists. Prefer the default dev userData path
+  // if it has a live socket.
+  const configuredConfigPath = resolveIpcConfigPath();
+  if (!isValidIpcConfigPath(configuredConfigPath)) {
+    const defaultUserData = getDefaultUserDataPath();
+    const defaultConfigPath = path.join(defaultUserData, 'ipc', 'sdk-ipc.json');
+    if (configuredConfigPath !== defaultConfigPath && isValidIpcConfigPath(defaultConfigPath)) {
+      process.env.AGLIT_USER_DATA_PATH = defaultUserData;
+      process.env.AGLIT_SDK_IPC_DIR = path.join(defaultUserData, 'ipc');
+      process.env.AGLIT_SDK_IPC_CONFIG_PATH = defaultConfigPath;
+      // eslint-disable-next-line no-console
+      console.log(
+        `[TestHarness] Using default IPC config instead of stale config: ${configuredConfigPath} -> ${defaultConfigPath}`
+      );
+    }
+  }
 }
 export interface ToolExecutionResult {
   success: boolean;
@@ -223,10 +272,10 @@ export class TestHarness {
 
   constructor(options: { port?: number | string } = {}) {
     const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
-    // Node's fetch may prefer IPv6 ::1 for localhost; our dev server commonly binds
-    // IPv4-only (0.0.0.0/127.0.0.1). Use an explicit IPv4 loopback to avoid flaky
-    // "server not available" checks on macOS.
-    this.serverUrl = `http://127.0.0.1:${port}`;
+    // Prefer localhost by default. Some of our dev servers bind IPv6-only ([::1]) on macOS,
+    // which breaks explicit IPv4 loopback checks. If you need to force IPv4, set
+    // TEST_BASE_URL or pass a different host via your own wrapper.
+    this.serverUrl = `http://localhost:${port}`;
 
     TestHarness.activeHarnesses.add(this);
     TestHarness.registerExitHooks();
@@ -904,17 +953,31 @@ export class TestHarness {
       try {
         sdkResult = await Promise.race([sdkResultPromise, timeoutPromise]);
       } catch (sdkError: any) {
-        // Fall back to HTTP execution if IPC gets stuck (handshake lost, socket wedged, etc.).
-        // This keeps E2E tests moving and gives us an actionable server-side error payload.
-        const httpFallback = await this.executeToolViaHttp(
-          toolName,
-          argsWithReason,
-          agentId,
-          shouldIncludeSessionId && sessionId ? sessionId : undefined,
-          timeout
-        );
-        if (httpFallback) {
-          return httpFallback;
+        // IMPORTANT:
+        // In desktop dev, /agents/:agentId/tools/execute is IPC-only by design (REST is not mounted),
+        // so "helpful" HTTP fallback just turns a transient IPC issue into a guaranteed 404.
+        // Keep HTTP fallback opt-in for environments where REST execution is expected.
+        const allowHttpFallback =
+          String(process.env.AGLIT_E2E_ALLOW_HTTP_TOOL_FALLBACK || '')
+            .trim()
+            .toLowerCase() === '1' ||
+          String(process.env.AGLIT_E2E_ALLOW_HTTP_TOOL_FALLBACK || '')
+            .trim()
+            .toLowerCase() === 'true';
+
+        if (allowHttpFallback) {
+          // Fall back to HTTP execution if IPC gets stuck (handshake lost, socket wedged, etc.).
+          // This keeps E2E tests moving and gives us an actionable server-side error payload.
+          const httpFallback = await this.executeToolViaHttp(
+            toolName,
+            argsWithReason,
+            agentId,
+            shouldIncludeSessionId && sessionId ? sessionId : undefined,
+            timeout
+          );
+          if (httpFallback) {
+            return httpFallback;
+          }
         }
         throw sdkError;
       }

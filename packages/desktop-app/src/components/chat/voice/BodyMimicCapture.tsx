@@ -7,10 +7,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { Camera } from '@mediapipe/camera_utils';
 import { Holistic, Results as HolisticResults } from '@mediapipe/holistic';
 import * as Kalidokit from 'kalidokit';
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 
 import type { MimicRequest, MotionFrame } from './useAvatarController';
 
@@ -72,8 +72,8 @@ export function BodyMimicCapture({
       // Call local callback
       onFrame?.(frame);
 
-      // Send to server if we have an API URL and recording ID
-      if (apiBaseUrl && request.recordingId) {
+      // Send to server if we have an API URL (used for recording + remote multi-client updates)
+      if (apiBaseUrl) {
         try {
           await requestChatApi({
             baseUrl: apiBaseUrl,
@@ -81,7 +81,7 @@ export function BodyMimicCapture({
             params: { sessionId },
             body: {
               streamId: request.streamId,
-              recordingId: request.recordingId,
+              ...(request.recordingId ? { recordingId: request.recordingId } : {}),
               frame,
             },
           });

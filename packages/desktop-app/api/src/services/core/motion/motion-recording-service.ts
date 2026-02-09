@@ -251,6 +251,108 @@ export class MotionRecordingService {
   }
 
   /**
+   * Save a complete recording payload to disk (import path).
+   *
+   * This is used for importing externally-generated motion (e.g. offline pipelines)
+   * where frame timestamps are already relative to recording start.
+   */
+  async saveRecording(params: {
+    agentId: string;
+    recordingId?: string;
+    name?: string;
+    fps?: number;
+    trackFace?: boolean;
+    trackPose?: boolean;
+    trackHands?: boolean;
+    createdAt?: string;
+    frames: MotionFrame[];
+  }): Promise<MotionRecordingMeta> {
+    const {
+      agentId,
+      recordingId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      name = new Date().toISOString(),
+      fps = 30,
+      trackFace = true,
+      trackPose = true,
+      trackHands = true,
+      createdAt,
+      frames,
+    } = params;
+
+    if (!Array.isArray(frames) || frames.length === 0) {
+      throw new Error('Cannot save recording with no frames');
+    }
+
+    // Filter out untracked data and normalize timestamps (must be relative ms).
+    const normalizedFrames: MotionFrame[] = frames.map(frame => {
+      const t = typeof frame?.t === 'number' && Number.isFinite(frame.t) ? frame.t : 0;
+      const out: MotionFrame = {
+        t,
+        face: frame.face,
+        pose: frame.pose,
+        leftHand: frame.leftHand,
+        rightHand: frame.rightHand,
+      };
+      if (!trackFace) delete out.face;
+      if (!trackPose) delete out.pose;
+      if (!trackHands) {
+        delete out.leftHand;
+        delete out.rightHand;
+      }
+      return out;
+    });
+
+    let minT = Infinity;
+    let maxT = -Infinity;
+    for (const f of normalizedFrames) {
+      if (typeof f.t === 'number' && Number.isFinite(f.t)) {
+        if (f.t < minT) minT = f.t;
+        if (f.t > maxT) maxT = f.t;
+      }
+    }
+    if (!Number.isFinite(minT) || !Number.isFinite(maxT)) {
+      minT = 0;
+      maxT = Math.max(0, (normalizedFrames.length - 1) * (1000 / Math.max(1, fps)));
+    }
+    const duration = Math.max(0, (maxT - minT) / 1000);
+
+    const fullRecording: MotionRecording = {
+      version: CURRENT_VERSION,
+      id: recordingId,
+      name,
+      fps,
+      duration,
+      frameCount: normalizedFrames.length,
+      createdAt: createdAt || new Date().toISOString(),
+      agentId,
+      tracks: {
+        face: Boolean(trackFace),
+        pose: Boolean(trackPose),
+        hands: Boolean(trackHands),
+      },
+      frames: normalizedFrames,
+    };
+
+    this.ensureRecordingsDir(agentId);
+    const filePath = this.getRecordingFilePath(agentId, recordingId);
+    await fs.promises.writeFile(filePath, JSON.stringify(fullRecording), 'utf-8');
+
+    console.log(
+      `🎬 [MotionRecording] Imported recording: ${recordingId} (${fullRecording.frameCount} frames, ${fullRecording.duration.toFixed(1)}s)`
+    );
+
+    return {
+      id: fullRecording.id,
+      name: fullRecording.name,
+      fps: fullRecording.fps,
+      duration: fullRecording.duration,
+      frameCount: fullRecording.frameCount,
+      createdAt: fullRecording.createdAt,
+      tracks: fullRecording.tracks,
+    };
+  }
+
+  /**
    * Cancel an active recording without saving
    */
   cancelRecording(recordingId: string): boolean {

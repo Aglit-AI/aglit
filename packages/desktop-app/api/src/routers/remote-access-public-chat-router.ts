@@ -1150,67 +1150,34 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     }
   );
 
-  // Get agent chat configuration - local resolution to avoid tunnel 502s
+  // Get chat configuration - local resolution to avoid tunnel 502s.
+  // Public version: agent is resolved by remoteChatSecurity (subdomain/API key), not by path param.
   apiRouter.get(
-    '/agents/:agentId/chat-config',
+    '/chat-config',
     remoteChatSecurity,
-    withMetrics(
-      'GET /agents/:agentId/chat-config',
-      async (req: RemoteAccessRequest, res: Response) => {
-        try {
-          const { agentId } = req.params ?? {};
-          if (!agentId) {
-            return res.status(400).json({ success: false, error: 'agentId is required' });
-          }
-          const { chatConfig, fullAgentConfig } =
-            await RemoteAccessChatPageService.loadChatResources(agentId);
-          res.json({
-            success: true,
-            agentId,
-            chatConfig: chatConfig ?? null,
-            agent: fullAgentConfig ?? null,
-          });
-        } catch (error) {
-          console.error('❌ [PublicChat] Failed to load chat-config:', error);
-          res.status(502).json({
-            success: false,
-            error: 'chat_config_unavailable',
-            message: error instanceof Error ? error.message : 'Failed to load chat configuration',
-          });
-        }
-      }
-    )
-  );
-
-  // Get agent metadata - local resolution for public chat
-  apiRouter.get(
-    '/agents/:agentId',
-    remoteChatSecurity,
-    withMetrics('GET /agents/:agentId', async (req: RemoteAccessRequest, res: Response) => {
+    withMetrics('GET /chat-config', async (req: RemoteAccessRequest, res: Response) => {
       try {
-        const { agentId } = req.params ?? {};
+        const agentId =
+          typeof req.agentId === 'string' && req.agentId.trim().length > 0
+            ? req.agentId.trim()
+            : '';
         if (!agentId) {
           return res.status(400).json({ success: false, error: 'agentId is required' });
         }
-        const { fullAgentConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
-        if (!fullAgentConfig) {
-          return res.status(404).json({
-            success: false,
-            error: 'agent_not_found',
-            message: `Agent ${agentId} not found`,
-          });
-        }
+        const { chatConfig, fullAgentConfig } =
+          await RemoteAccessChatPageService.loadChatResources(agentId);
         res.json({
           success: true,
           agentId,
-          agent: fullAgentConfig,
+          chatConfig: chatConfig ?? null,
+          agent: fullAgentConfig ?? null,
         });
       } catch (error) {
-        console.error('❌ [PublicChat] Failed to load agent metadata:', error);
-        res.status(404).json({
+        console.error('❌ [PublicChat] Failed to load chat-config:', error);
+        res.status(502).json({
           success: false,
-          error: 'agent_not_found',
-          message: error instanceof Error ? error.message : 'Failed to load agent',
+          error: 'chat_config_unavailable',
+          message: error instanceof Error ? error.message : 'Failed to load chat configuration',
         });
       }
     })

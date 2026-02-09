@@ -270,18 +270,32 @@ const downloadFileToSession = async (params: {
     timeoutMs: 60000,
   });
   const startMeta = unwrapToolResult(start) || {};
-  const streamId =
+  const extractText = (val: any): string => {
+    if (!val) return '';
+    if (typeof val === 'string') return val;
+    if (Array.isArray(val?.content)) {
+      const t = val.content.find((c: any) => c && typeof c === 'object' && c.type === 'text')?.text;
+      return typeof t === 'string' ? t : '';
+    }
+    return '';
+  };
+
+  // `download_file` must return a download stream id; DO NOT fall back to windowId/browser-tab:*.
+  let streamId =
     (typeof (startMeta as any).streamId === 'string' && (startMeta as any).streamId.trim().length
       ? (startMeta as any).streamId.trim()
       : typeof (startMeta as any).downloadStreamId === 'string' &&
           (startMeta as any).downloadStreamId.trim().length
         ? (startMeta as any).downloadStreamId.trim()
-        : typeof (startMeta as any).windowId === 'string' &&
-            (startMeta as any).windowId.trim().length
-          ? (startMeta as any).windowId.trim()
-          : null) ?? null;
+        : '') || '';
+
   if (!streamId) {
-    throw new Error('Start image download did not return a streamId.');
+    const text = extractText(startMeta);
+    const m = text.match(/Stream ID:\s*([A-Za-z0-9._:-]+)/i);
+    if (m) streamId = m[1];
+  }
+  if (!streamId) {
+    throw new Error('Download did not return a streamId.');
   }
 
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
@@ -302,7 +316,10 @@ const downloadFileToSession = async (params: {
       if (filePath && filePath.trim().length > 0) {
         return filePath.trim();
       }
-      throw new Error('Start image download completed but filePath missing.');
+      const text = extractText(meta);
+      throw new Error(
+        `Download completed but filePath missing.${text ? ` Tool said: ${text.slice(0, 200)}` : ''}`
+      );
     }
     if (status === 'error') {
       const errorText =
@@ -316,7 +333,7 @@ const downloadFileToSession = async (params: {
     await sleep(1200);
   }
 
-  throw new Error(`Start image download timed out after ${params.timeoutMs}ms.`);
+  throw new Error(`Download timed out after ${params.timeoutMs}ms.`);
 };
 
 const guessDownloadFileName = (params: { url: string; imagineType: 'image' | 'video' }): string => {
@@ -987,6 +1004,7 @@ const run = async () => {
     const resultUrl =
       typeof (result as any).url === 'string' ? ((result as any).url as string) : '';
     let downloadedResult: { filePath: string; fileName: string } | null = null;
+    let downloadedResultError: string | null = null;
     let playback: { requested: boolean; success: boolean; error?: string } | null = null;
     if (input.downloadResult && resultUrl.trim().length > 0) {
       try {
@@ -1000,6 +1018,7 @@ const run = async () => {
         downloadedResult = { filePath, fileName };
       } catch (error) {
         // Best-effort only; still return the URL and screenshots so the user can inspect.
+        downloadedResultError = error instanceof Error ? error.message : String(error);
         downloadedResult = null;
       }
     }
@@ -1033,6 +1052,7 @@ const run = async () => {
       started,
       result,
       downloadedResult,
+      downloadedResultError,
       playback,
       resultScreenshotPath,
     } as any;

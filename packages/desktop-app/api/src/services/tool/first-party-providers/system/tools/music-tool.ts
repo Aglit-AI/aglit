@@ -483,6 +483,8 @@ const tempoBpm = Number(args.tempo_bpm || 120);
 const minNoteMs = Number(args.minimum_note_length_ms || 50);
 const onsetThreshold = Number(args.onset_threshold || 0.5);
 const frameThreshold = Number(args.frame_threshold || 0.3);
+const targetMaxNotes = args.max_notes ? Number(args.max_notes) : null;
+const maxPasses = args.max_passes ? Number(args.max_passes) : 6;
 
 if (!inputPath || !outputPath) {
   throw new Error('Missing --input or --output');
@@ -574,9 +576,42 @@ await basicPitch.evaluateModel(
 );
 
 const fps = Math.floor(22050 / 256);
-const minNoteFrames = Math.max(1, Math.round((minNoteMs / 1000) * fps));
-const noteFrames = outputToNotesPoly(frames, onsets, onsetThreshold, frameThreshold, minNoteFrames);
+let minNoteFrames = Math.max(1, Math.round((minNoteMs / 1000) * fps));
+
+// Basic Pitch can generate extremely note-dense MIDI (esp. noisy/complex audio),
+// which can OOM downstream score renderers like MuseScore. When max_notes is set,
+// we first increase the minimum note length (cheap, no re-inference) until the
+// note count drops, then as a final fallback prune by a simple salience score.
+let noteFrames = outputToNotesPoly(frames, onsets, onsetThreshold, frameThreshold, minNoteFrames);
+let passes = 0;
+if (targetMaxNotes && Number.isFinite(targetMaxNotes) && targetMaxNotes > 0) {
+  const limit = Math.floor(targetMaxNotes);
+  const maxIters = Math.max(0, Math.min(12, Math.floor(maxPasses)));
+  while (noteFrames.length > limit && passes < maxIters) {
+    passes += 1;
+    // Increase minimum note length by ~35% each pass.
+    minNoteFrames = Math.max(minNoteFrames + 1, Math.round(minNoteFrames * 1.35));
+    noteFrames = outputToNotesPoly(frames, onsets, onsetThreshold, frameThreshold, minNoteFrames);
+  }
+}
+
 let notes = noteFramesToTime(noteFrames);
+const rawCount = notes.length;
+if (targetMaxNotes && Number.isFinite(targetMaxNotes) && targetMaxNotes > 0 && notes.length > targetMaxNotes) {
+  const limit = Math.floor(targetMaxNotes);
+  notes = notes
+    .map(n => ({
+      n,
+      // Favor longer, louder notes.
+      w:
+        Math.max(0, Number(n.durationSeconds || 0)) *
+        Math.max(0.01, Math.min(1.0, Number(n.amplitude ?? 0.8))),
+    }))
+    .sort((a, b) => b.w - a.w)
+    .slice(0, limit)
+    .map(x => x.n)
+    .sort((a, b) => Number(a.startTimeSeconds || 0) - Number(b.startTimeSeconds || 0));
+}
 
 const midi = new Midi();
 midi.header.setTempo(Math.max(30, Math.min(300, tempoBpm)));
@@ -593,7 +628,16 @@ for (const n of notes) {
 fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 fs.writeFileSync(outputPath, Buffer.from(midi.toArray()));
 
-console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
+console.log(
+  JSON.stringify({
+    ok: true,
+    outputPath,
+    noteCount: notes.length,
+    rawNoteCount: rawCount,
+    passes,
+    minNoteFrames,
+  })
+);
 `;
 
     if (!fs.existsSync(scriptPath) || fs.readFileSync(scriptPath, 'utf8') !== script) {
@@ -616,6 +660,8 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     const minimumNoteLengthMs = Number(args.minimum_note_length_ms ?? 50);
     const onsetThreshold = Number(args.onset_threshold ?? 0.5);
     const frameThreshold = Number(args.frame_threshold ?? 0.3);
+    const maxNotes = args.max_notes === undefined ? 12_000 : Number(args.max_notes);
+    const maxPasses = args.max_passes === undefined ? 6 : Number(args.max_passes);
 
     const outRoot = this.getBasicPitchOutputsRoot();
     fs.mkdirSync(outRoot, { recursive: true });
@@ -654,6 +700,10 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
           String(onsetThreshold),
           '--frame_threshold',
           String(frameThreshold),
+          '--max_notes',
+          String(maxNotes),
+          '--max_passes',
+          String(maxPasses),
         ],
         {
           cwd: runtimeRoot,
@@ -721,7 +771,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     agentId: string;
     sessionId: string;
     songId: string;
-    kind: 'pdf' | 'audio' | 'midi';
+    kind: 'pdf' | 'audio' | 'midi' | 'musicxml';
   }): string {
     const { input, agentId, sessionId, songId, kind } = params;
     const raw = String(input || '').trim();
@@ -792,6 +842,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     const pdfPathRaw = typeof args.pdf_path === 'string' ? args.pdf_path : '';
     const audioPathRaw = typeof args.audio_path === 'string' ? args.audio_path : '';
     const midiPathRaw = typeof args.midi_path === 'string' ? args.midi_path : '';
+    const musicXmlPathRaw = typeof args.musicxml_path === 'string' ? args.musicxml_path : '';
 
     const pdfAssetUri = pdfPathRaw
       ? this.resolveToSessionAssetUri({
@@ -820,6 +871,15 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
           kind: 'midi',
         })
       : '';
+    const musicXmlAssetUri = musicXmlPathRaw
+      ? this.resolveToSessionAssetUri({
+          input: musicXmlPathRaw,
+          agentId,
+          sessionId,
+          songId,
+          kind: 'musicxml',
+        })
+      : '';
 
     const timestamp = Date.now();
     const streamId = `music:${sanitizeSegment(songId)}`;
@@ -833,6 +893,9 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     }
     if (midiAssetUri) {
       frames.push({ type: 'visual', path: midiAssetUri, timestamp: t++ });
+    }
+    if (musicXmlAssetUri) {
+      frames.push({ type: 'visual', path: musicXmlAssetUri, timestamp: t++ });
     }
 
     const snapshot: LiveStream = {
@@ -867,6 +930,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
         pdf_asset_uri: pdfAssetUri || undefined,
         audio_asset_uri: audioAssetUri || undefined,
         midi_asset_uri: midiAssetUri || undefined,
+        musicxml_asset_uri: musicXmlAssetUri || undefined,
       },
       songId,
       'Published music preview stream.'
@@ -1710,6 +1774,64 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     return { runtimePath, checkpointPath };
   }
 
+  private isAceStepCheckpointRoot(checkpointPath: string): boolean {
+    const required = ['music_dcae_f8c8', 'music_vocoder', 'ace_step_transformer', 'umt5-base'];
+    return required.every(dir => fs.existsSync(path.join(checkpointPath, dir)));
+  }
+
+  private resolveAceStepCheckpointRoot(checkpointPath: string): string {
+    // ACE-Step's pipeline expects the checkpoint dir to contain model subfolders directly.
+    // If `checkpointPath` is a HuggingFace Hub cache root (models--*/snapshots/*), the pipeline
+    // will attempt a (possibly huge) download. Prefer a local snapshot directory when present.
+    try {
+      if (this.isAceStepCheckpointRoot(checkpointPath)) {
+        return checkpointPath;
+      }
+
+      const candidates: string[] = [];
+
+      // Most common: checkpoints/models--ACE-Step--ACE-Step-v1-3.5B/snapshots/<hash>/
+      const directSnapshots = path.join(
+        checkpointPath,
+        'models--ACE-Step--ACE-Step-v1-3.5B',
+        'snapshots'
+      );
+      if (fs.existsSync(directSnapshots)) {
+        for (const entry of fs.readdirSync(directSnapshots, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          candidates.push(path.join(directSnapshots, entry.name));
+        }
+      }
+
+      // Generic fallback: any models--*/snapshots/<hash> under this checkpoint dir.
+      for (const entry of fs.existsSync(checkpointPath)
+        ? fs.readdirSync(checkpointPath, { withFileTypes: true })
+        : []) {
+        if (!entry.isDirectory()) continue;
+        if (!entry.name.startsWith('models--')) continue;
+        const snapshotsDir = path.join(checkpointPath, entry.name, 'snapshots');
+        if (!fs.existsSync(snapshotsDir)) continue;
+        for (const snap of fs.readdirSync(snapshotsDir, { withFileTypes: true })) {
+          if (!snap.isDirectory()) continue;
+          candidates.push(path.join(snapshotsDir, snap.name));
+        }
+      }
+
+      // Prefer the newest snapshot that looks complete.
+      const usable = candidates
+        .filter(p => this.isAceStepCheckpointRoot(p))
+        .map(p => ({ path: p, mtimeMs: fs.statSync(p).mtimeMs }))
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+      if (usable.length > 0) {
+        return usable[0].path;
+      }
+    } catch {
+      // Ignore and fall back to original.
+    }
+    return checkpointPath;
+  }
+
   private getBundledPythonExecutable(): string | null {
     const pythonHome = PathManager.getBundledPythonHomePath();
     if (!pythonHome) return null;
@@ -1785,10 +1907,27 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
 
   private probePythonBinaryAuto(pythonPath: string, args: string[]): PythonProbeResult {
     const noHome = this.probePythonBinary(pythonPath, args, this.getPythonEnv('no_home'));
-    if (noHome.ok) return noHome;
+    if (noHome.ok) return { ok: true, mode: 'no_home' };
     const withHome = this.probePythonBinary(pythonPath, args, this.getPythonEnv('with_home'));
-    if (withHome.ok) return withHome;
+    if (withHome.ok) return { ok: true, mode: 'with_home' };
     return { ok: false, error: withHome.error || noHome.error };
+  }
+
+  private resolvePythonEnvMode(pythonPath: string): 'with_home' | 'no_home' {
+    // `ModuleNotFoundError: No module named 'encodings'` is often caused by a mismatched PYTHONHOME.
+    // Detect whether the interpreter needs PYTHONHOME (bundled python-build-standalone) or not
+    // (normal system/venv python), and spawn with the matching env consistently.
+    const probe = this.probePythonBinaryAuto(pythonPath, ['-c', 'import encodings, sys']);
+    if (probe.ok) {
+      return probe.mode === 'with_home' ? 'with_home' : 'no_home';
+    }
+    // Default to no_home; callers will surface the underlying probe error.
+    return 'no_home';
+  }
+
+  private resolvePythonExecEnv(pythonPath: string): NodeJS.ProcessEnv {
+    const mode = this.resolvePythonEnvMode(pythonPath);
+    return this.getPythonEnv(mode);
   }
 
   private async ensureRuntimeVenvPython(
@@ -1829,11 +1968,12 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
         basePython.toLowerCase().includes('runtime-emulation'));
 
     const venvArgs = ['-m', 'venv', ...(shouldCopyInterpreter ? ['--copies'] : []), venvDir];
+    const baseEnvMode = this.resolvePythonEnvMode(basePython);
     const create = spawnSync(basePython, venvArgs, {
       encoding: 'utf8',
       timeout: 5 * 60 * 1000,
       cwd: runtimePath,
-      env: this.getPythonEnv('with_home'),
+      env: this.getPythonEnv(baseEnvMode),
       shell: process.platform === 'win32' && (basePython === 'python' || basePython === 'py'),
     });
     if (create.status !== 0) {
@@ -1915,6 +2055,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
       // Ignore marker parse errors; we will reinstall and rewrite it.
     }
 
+    const pythonEnv = this.resolvePythonExecEnv(pythonPath);
     await new Promise<void>((resolve, reject) => {
       const child = spawn(
         pythonPath,
@@ -1922,7 +2063,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
         {
           cwd: runtimePath,
           stdio: ['ignore', 'pipe', 'pipe'],
-          env: this.getPythonEnv('with_home'),
+          env: pythonEnv,
           shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
         }
       );
@@ -1975,6 +2116,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
         }
       }
 
+      const pythonEnv = this.resolvePythonExecEnv(pythonPath);
       await new Promise<void>((resolve, reject) => {
         const child = spawn(
           pythonPath,
@@ -1982,7 +2124,7 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
           {
             cwd: process.cwd(),
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: this.getPythonEnv('with_home'),
+            env: pythonEnv,
             shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
           }
         );
@@ -2042,10 +2184,11 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
   }
 
   private getPythonAbiTag(pythonPath: string): string {
+    const pythonEnv = this.resolvePythonExecEnv(pythonPath);
     const probe = spawnSync(
       pythonPath,
       ['-c', 'import sys; print(f"cp{sys.version_info.major}{sys.version_info.minor}")'],
-      { encoding: 'utf8', timeout: 15_000, env: this.getPythonEnv('with_home') }
+      { encoding: 'utf8', timeout: 15_000, env: pythonEnv }
     );
     if (probe.status !== 0) {
       throw new Error(
@@ -2110,11 +2253,12 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
       this.downloadWithCurl(picked.url, wheelPath);
     }
 
+    const pythonEnv = this.resolvePythonExecEnv(pythonPath);
     await new Promise<void>((resolve, reject) => {
       const child = spawn(pythonPath, ['-m', 'pip', 'install', '--no-deps', wheelPath], {
         cwd: wheelDir,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: this.getPythonEnv('with_home'),
+        env: pythonEnv,
       });
       let stderr = '';
       let stdout = '';
@@ -2503,6 +2647,32 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     const includeLogs = args.include_logs === true;
     const store = getAudioJobStore();
 
+    // Fast path: most callers poll a single job_id. Avoid scanning the entire models dir
+    // (and serializing large status payloads) while a heavyweight background job is running.
+    if (jobId) {
+      const found = store.jobs.get(jobId);
+      if (!found) {
+        return this.createSuccessResult({
+          success: false,
+          action: 'check_status',
+          status: 'not_found',
+          error: `job_id not found: ${jobId}`,
+        });
+      }
+      return this.createSuccessResult({
+        success: true,
+        action: 'check_status',
+        model: found.model,
+        job_id: found.id,
+        status: found.status,
+        output_path: found.outputPath,
+        error: found.error,
+        // Keep runner details at the top level for easy telemetry/debugging in clients.
+        details: found.runnerDetails,
+        ...(includeLogs ? { logs: found.logs } : {}),
+      });
+    }
+
     const modelStates: Array<Record<string, unknown>> = [];
     const modelsRoot = this.getAudioModelsRoot();
     if (fs.existsSync(modelsRoot)) {
@@ -2577,29 +2747,6 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
       }
     }
 
-    if (jobId) {
-      const found = store.jobs.get(jobId);
-      if (!found) {
-        return this.createSuccessResult({
-          success: false,
-          action: 'check_status',
-          status: 'not_found',
-          error: `job_id not found: ${jobId}`,
-          details: { models: modelStates, installs, jobs },
-        });
-      }
-      return this.createSuccessResult({
-        success: true,
-        action: 'check_status',
-        model: found.model,
-        job_id: found.id,
-        status: found.status,
-        output_path: found.outputPath,
-        error: found.error,
-        details: { models: modelStates, installs, jobs, runner_details: found.runnerDetails },
-      });
-    }
-
     return this.createSuccessResult({
       success: true,
       action: 'check_status',
@@ -2649,18 +2796,28 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     // On macOS, CPU fallback can make p1_music unusably slow. Default to strict GPU-only so
     // failures are explicit instead of silently running on CPU for minutes.
     if (!has('strict_device') && process.platform === 'darwin') config.strict_device = true;
-    // ACE-Step's published M2 Max benchmarks assume `torch_compile=true`. Without it, MPS can be
-    // dramatically slower (minutes instead of seconds). Users can still override this to false.
-    if (!has('torch_compile') && process.platform === 'darwin') config.torch_compile = true;
-    // Some Torch builds have a pathological MPS SDPA implementation. Allow an opt-in fast path
-    // (matmul SDPA) and default to it on macOS; override with config.mps_sdpa="sdpa" if needed.
-    if (!has('mps_sdpa') && process.platform === 'darwin') config.mps_sdpa = 'matmul';
+    // ACE-Step's published M2 Max benchmarks often use `torch_compile=true`, but in practice this
+    // can be extremely slow or unstable on some macOS + PyTorch builds. Default to false so jobs
+    // reliably complete; callers can opt-in per request.
+    if (!has('torch_compile') && process.platform === 'darwin') config.torch_compile = false;
+    // Some Torch builds have a pathological MPS SDPA implementation. We support a matmul-based
+    // SDPA fallback in the runner, but default to native SDPA (when available) since the matmul
+    // path can be significantly slower on large sequence lengths.
+    if (!has('mps_sdpa') && process.platform === 'darwin') config.mps_sdpa = 'sdpa';
+    // Prefer fp16 on MPS (bf16 frequently triggers slow paths on macOS).
+    if (!has('fp16') && process.platform === 'darwin') config.fp16 = true;
+    if (!has('bf16') && process.platform === 'darwin') config.bf16 = false;
+    // Best-effort MPS allocator tuning to reduce OS-level OOM/Jetsam on unified memory systems.
+    // These are passed through to the python runner which sets the relevant env vars early.
+    if (!has('mps_high_watermark_ratio') && process.platform === 'darwin')
+      config.mps_high_watermark_ratio = 0.85;
+    if (!has('mps_low_watermark_ratio') && process.platform === 'darwin')
+      config.mps_low_watermark_ratio = 0.7;
     if (!has('steps')) config.steps = 2;
     if (!has('guidance_scale')) config.guidance_scale = 7.0;
     if (!has('omega_scale')) config.omega_scale = 8.0;
     if (!has('cfg_type')) config.cfg_type = 'apg';
     if (!has('scheduler_type')) config.scheduler_type = 'euler';
-    if (!has('bf16')) config.bf16 = true;
     if (!has('overlapped_decode')) config.overlapped_decode = true;
 
     const durationSeconds = Number.isFinite(Number(args.duration_seconds))
@@ -2875,12 +3032,16 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     if (!fileExists(state.runtimePath)) {
       throw new Error(`Runtime path missing: ${state.runtimePath}`);
     }
-    const checkpointPath = state.checkpointPath || path.join(state.runtimePath, 'checkpoints');
-    if (!fileExists(checkpointPath)) {
-      fs.mkdirSync(checkpointPath, { recursive: true });
+    const rawCheckpointPath = state.checkpointPath || path.join(state.runtimePath, 'checkpoints');
+    if (!fileExists(rawCheckpointPath)) {
+      fs.mkdirSync(rawCheckpointPath, { recursive: true });
       job.logs.push(
-        `checkpoint_path_missing_created: ${checkpointPath} (model will auto-download if supported)`
+        `checkpoint_path_missing_created: ${rawCheckpointPath} (model will auto-download if supported)`
       );
+    }
+    const checkpointPath = this.resolveAceStepCheckpointRoot(rawCheckpointPath);
+    if (checkpointPath !== rawCheckpointPath) {
+      job.logs.push(`checkpoint_path_resolved: ${rawCheckpointPath} -> ${checkpointPath}`);
     }
     let pythonPath = state.pythonPath || this.getRuntimeVenvPython(state.runtimePath);
     const pythonProbe = this.probePythonBinaryAuto(pythonPath, ['-c', 'import encodings, sys']);
@@ -2942,10 +3103,11 @@ console.log(JSON.stringify({ ok: true, outputPath, noteCount: notes.length }));
     const releaseLock = await acquireFileLock(lockPath);
     try {
       try {
+        const pythonEnv = this.resolvePythonExecEnv(pythonPath);
         await new Promise<void>((resolve, reject) => {
           const child = spawn(pythonPath, args, {
             cwd: state.runtimePath,
-            env: { ...this.getPythonEnv('with_home'), PYTHONUNBUFFERED: '1' },
+            env: { ...pythonEnv, PYTHONUNBUFFERED: '1' },
             shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
           });
 

@@ -14,6 +14,7 @@ from mlx_transformer_stack import TransformerStackWeights, stack_forward
 from mlx_weights_loader import (
     parse_blocks,
     parse_cfg,
+    SafeTensorsNumpyReader,
     load_block_weights_np,
     required_block_suffixes,
 )
@@ -33,7 +34,7 @@ def main() -> None:
     args = parser.parse_args()
 
     import mlx.core as mx  # pylint: disable=import-error
-    from safetensors import safe_open  # pylint: disable=import-error
+    # Use a custom safetensors reader to avoid torch and handle BF16 weights.
 
     model_state = load_json(default_model_state_path()) if default_model_state_path().exists() else {}
     checkpoint_path = Path(args.checkpoint_path or model_state.get("checkpointPath") or "").expanduser().resolve()
@@ -72,7 +73,7 @@ def main() -> None:
     mlx_blocks = []
 
     t_load0 = time.time()
-    with safe_open(str(st_path), framework="np", device="cpu") as st:
+    with SafeTensorsNumpyReader(str(st_path)) as st:
         for bi in blocks:
             np_state = load_block_weights_np(st=st, block_index=bi, suffixes=suffixes)
 
@@ -162,4 +163,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

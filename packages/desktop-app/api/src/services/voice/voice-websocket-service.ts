@@ -30,7 +30,12 @@
 
 import { WebSocket, WebSocketServer } from 'ws';
 import { IncomingMessage } from 'http';
-import { getToolSchema } from '@aglit-ai/types';
+import {
+  getToolSchema,
+  WELL_KNOWN_APP_IDS,
+  type LiveStream,
+  type VisualFrame,
+} from '@aglit-ai/types';
 import {
   invokeSession,
   addSubscriber,
@@ -76,6 +81,23 @@ import { SystemSettingsService } from '../system-settings-service';
 import { matchesApprovalIntent } from './voice-approval-keywords';
 // ─── Modular Services ─────────────────────────────────────────────────────────
 import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
+
+function normalizeSpokenText(text: string): string {
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\p{L}\p{N}\s'".,!?-]/gu, ''); // drop control chars/odd markers
+}
+
+function sanitizeStreamSegment(value: string): string {
+  return String(value || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_')
+    .slice(0, 120);
+}
 import {
   voiceSTTService,
   VAD_CONFIG,
@@ -388,6 +410,9 @@ interface VoiceSession {
   utteranceTimeoutId: NodeJS.Timeout | null;
   /** Whether we've already spoken the final message for this session */
   finalMessageSpoken?: boolean;
+  /** Last avatar speak text (used to dedupe respond_to_user TTS) */
+  lastAvatarSpeakText?: string;
+  lastAvatarSpeakAt?: number;
   // ─── Wake Word Mode ───────────────────────────────────────────────────────
   /** Whether wake word detection is enabled */
   wakeWordEnabled: boolean;
@@ -1727,6 +1752,8 @@ class VoiceWebSocketService {
               voiceLog(
                 `🗣️ [VoiceWS] Global: Avatar speak detected: "${speakText.slice(0, 50)}..."`
               );
+              session.lastAvatarSpeakText = typeof speakText === 'string' ? speakText : undefined;
+              session.lastAvatarSpeakAt = Date.now();
               if (!globalLlmStarted) {
                 globalLlmStarted = true;
                 this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
@@ -1758,13 +1785,40 @@ class VoiceWebSocketService {
                   );
                   return;
                 }
-                // Prepend idle animation so avatar returns to idle pose while speaking
-                const finalMessageWithIdle = `\${action:idle} ${finalMessage}`;
-                voiceLog(
-                  `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
-                );
-                void this.queueSpeech(chatSessionId, finalMessageWithIdle);
-                session.finalMessageSpoken = true;
+
+                // Dedupe: if the agent already used p1_avatar speak with the same text, don't speak it again.
+                // (Voice mode users perceive this as "it repeats itself".)
+                try {
+                  const lastSpeakAt = session.lastAvatarSpeakAt ?? 0;
+                  const withinWindow = Date.now() - lastSpeakAt < 2 * 60 * 1000; // 2 minutes
+                  const lastSpeak = session.lastAvatarSpeakText ?? '';
+                  if (
+                    withinWindow &&
+                    normalizeSpokenText(lastSpeak) &&
+                    normalizeSpokenText(lastSpeak) === normalizeSpokenText(finalMessage)
+                  ) {
+                    voiceLog(
+                      `🗣️ [VoiceWS] respond_to_user matches last avatar speak for ${chatSessionId} - skipping TTS`
+                    );
+                    session.finalMessageSpoken = true;
+                  } else {
+                    // Prepend idle animation so avatar returns to idle pose while speaking
+                    const finalMessageWithIdle = `\${action:idle} ${finalMessage}`;
+                    voiceLog(
+                      `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
+                    );
+                    void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+                    session.finalMessageSpoken = true;
+                  }
+                } catch {
+                  // Prepend idle animation so avatar returns to idle pose while speaking
+                  const finalMessageWithIdle = `\${action:idle} ${finalMessage}`;
+                  voiceLog(
+                    `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
+                  );
+                  void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+                  session.finalMessageSpoken = true;
+                }
 
                 // Send as llm_chunk for dialog display
                 if (!globalLlmStarted) {
@@ -5092,6 +5146,41 @@ class VoiceWebSocketService {
           path: sessionAssetPath,
           timestamp: Date.now(),
         });
+      }
+
+      // Also publish a single "latest voice clip" live stream so the stream dock shows
+      // a playable audio file without requiring end_audio_recording.
+      try {
+        const liveStreamController = container.resolve(LiveStreamControllerService);
+        const now = Date.now();
+        const streamId = `voice_clip_latest:${sanitizeStreamSegment(agentId)}:${sanitizeStreamSegment(
+          chatSessionId
+        )}`;
+        const frame: VisualFrame = { type: 'visual', path: sessionAssetPath, timestamp: now };
+        const snapshot: LiveStream = {
+          streamId,
+          sessionId: chatSessionId,
+          agentId,
+          appId: WELL_KNOWN_APP_IDS.FILE,
+          appName: 'Voice Clip',
+          windowId: 'voice-clip-latest',
+          windowName: 'Latest voice clip',
+          timestamp: now,
+          updatedAt: now,
+          status: 'ended',
+          frames: [frame],
+          annotations: [],
+        };
+        void liveStreamController.publishEvent(agentId, chatSessionId, snapshot);
+        void liveStreamController.persistStreamSnapshot({
+          agentId,
+          sessionId: chatSessionId,
+          streamId,
+          streamType: 'file',
+          snapshot,
+        });
+      } catch {
+        // best-effort; if livestream isn't available yet, the clip is still saved to session assets.
       }
 
       return sessionAssetPath;
