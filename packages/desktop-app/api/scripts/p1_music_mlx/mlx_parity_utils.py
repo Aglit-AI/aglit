@@ -23,8 +23,11 @@ def compare_arrays(*, got, expected, atol: float, rtol: float) -> Tuple[bool, Co
 
     got = np.asarray(got)
     expected = np.asarray(expected)
-    abs_err = np.abs(got - expected)
-    denom = np.maximum(np.abs(expected), 1e-8)
+    # Compute error metrics in fp32 to avoid float16 underflow (e.g. 1e-8 -> 0).
+    got32 = got.astype(np.float32, copy=False)
+    exp32 = expected.astype(np.float32, copy=False)
+    abs_err = np.abs(got32 - exp32)
+    denom = np.maximum(np.abs(exp32), 1e-8).astype(np.float32, copy=False)
     rel_err = abs_err / denom
     ok = bool(np.all(abs_err <= (atol + rtol * np.abs(expected))))
     stats = CompareStats(
@@ -34,4 +37,3 @@ def compare_arrays(*, got, expected, atol: float, rtol: float) -> Tuple[bool, Co
         mean_rel=float(rel_err.mean() if rel_err.size else 0.0),
     )
     return ok, stats
-

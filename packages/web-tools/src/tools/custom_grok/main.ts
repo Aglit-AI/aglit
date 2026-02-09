@@ -214,6 +214,214 @@ const ensureActiveConversation = async (windowId: string) => {
   return runBrowserScript(windowId, script, 'Ensure Grok conversation');
 };
 
+const findStartImageInputSelector = async (windowId: string) => {
+  const script = `(() => {
+  const inputs = Array.from(document.querySelectorAll('input[type="file"]'));
+  if (!inputs.length) {
+    return { found: false, reason: 'no_file_input' };
+  }
+
+  const isVisible = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    } catch {
+      return false;
+    }
+  };
+
+  // Prefer visible inputs, but allow hidden ones too since upload controls are often hidden.
+  const pick = inputs.find(isVisible) || inputs[0];
+  pick.setAttribute('data-aglit-start-image', '1');
+  return { found: true, selector: 'input[data-aglit-start-image="1"]', total: inputs.length };
+})()`;
+
+  return runBrowserScript(windowId, script, 'Find Grok start image input');
+};
+
+const downloadFileToSession = async (params: {
+  windowId: string;
+  url: string;
+  fileName: string;
+  timeoutMs: number;
+}) => {
+  const start = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'download_file',
+      windowId: params.windowId,
+      url: params.url,
+      file_name: params.fileName,
+    },
+    reason: 'Download start image',
+    timeoutMs: 60000,
+  });
+  const startMeta = unwrapToolResult(start) || {};
+  const streamId =
+    (typeof (startMeta as any).streamId === 'string' && (startMeta as any).streamId.trim().length
+      ? (startMeta as any).streamId.trim()
+      : typeof (startMeta as any).downloadStreamId === 'string' &&
+          (startMeta as any).downloadStreamId.trim().length
+        ? (startMeta as any).downloadStreamId.trim()
+        : typeof (startMeta as any).windowId === 'string' &&
+            (startMeta as any).windowId.trim().length
+          ? (startMeta as any).windowId.trim()
+          : null) ?? null;
+  if (!streamId) {
+    throw new Error('Start image download did not return a streamId.');
+  }
+
+  const deadline = Date.now() + Math.max(1000, params.timeoutMs);
+  while (Date.now() < deadline) {
+    const progress = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'check_download_progress',
+        streamId,
+      },
+      reason: 'Wait for start image download',
+      timeoutMs: 60000,
+    });
+    const meta = unwrapToolResult(progress) || {};
+    const status = typeof (meta as any).status === 'string' ? (meta as any).status : null;
+    if (status === 'completed') {
+      const filePath = typeof (meta as any).filePath === 'string' ? (meta as any).filePath : null;
+      if (filePath && filePath.trim().length > 0) {
+        return filePath.trim();
+      }
+      throw new Error('Start image download completed but filePath missing.');
+    }
+    if (status === 'error') {
+      const errorText =
+        typeof (meta as any).error === 'string'
+          ? (meta as any).error
+          : typeof (meta as any).message === 'string'
+            ? (meta as any).message
+            : 'unknown_error';
+      throw new Error(`Start image download failed (${errorText}).`);
+    }
+    await sleep(1200);
+  }
+
+  throw new Error(`Start image download timed out after ${params.timeoutMs}ms.`);
+};
+
+const downloadImageViaDataUrl = async (params: {
+  windowId: string;
+  imageUrl: string;
+  fileName: string;
+  timeoutMs: number;
+}): Promise<string> => {
+  await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'navigate', windowId: params.windowId, url: params.imageUrl },
+    reason: 'Open start image URL',
+    timeoutMs: 60000,
+  });
+  await sleep(800);
+
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      windowId: params.windowId,
+      download_file_name: params.fileName,
+      auto_download_data_url: true,
+      timeout: Math.min(Math.max(params.timeoutMs, 1000), 60000),
+      code: `(() => {
+  const img = document.querySelector('img');
+  if (!img) return { ok: false, reason: 'no_img_element', href: location.href };
+  const canvas = document.createElement('canvas');
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (!w || !h) return { ok: false, reason: 'no_dimensions', w, h };
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return { ok: false, reason: 'no_canvas_context' };
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas.toDataURL('image/png');
+})()`,
+    },
+    reason: 'Convert start image to data URL',
+    timeoutMs: 60000,
+  });
+
+  const meta = unwrapToolResult(response) || {};
+  const download = (meta as any)?.structuredResponse?.download as
+    | { filePath?: string; fileName?: string; streamId?: string }
+    | undefined;
+  const filePath = typeof download?.filePath === 'string' ? download.filePath.trim() : '';
+  if (!filePath) {
+    throw new Error('Failed to auto-save start image data URL (missing download.filePath).');
+  }
+  return filePath;
+};
+
+const prepareStartImage = async (params: {
+  windowId: string;
+  startImageUrl?: string;
+  startImageFilePath?: string;
+}): Promise<{ filePath: string; source: 'url' | 'data_url' | 'file' } | null> => {
+  const filePath =
+    typeof params.startImageFilePath === 'string' && params.startImageFilePath.trim().length > 0
+      ? params.startImageFilePath.trim()
+      : null;
+  if (filePath) {
+    return { filePath, source: 'file' };
+  }
+
+  const url =
+    typeof params.startImageUrl === 'string' && params.startImageUrl.trim().length > 0
+      ? params.startImageUrl.trim()
+      : null;
+  if (!url) {
+    return null;
+  }
+
+  try {
+    const downloaded = await downloadFileToSession({
+      windowId: params.windowId,
+      url,
+      fileName: 'grok-start-image',
+      timeoutMs: 60000,
+    });
+    return { filePath: downloaded, source: 'url' };
+  } catch {
+    const downloaded = await downloadImageViaDataUrl({
+      windowId: params.windowId,
+      imageUrl: url,
+      fileName: 'grok-start-image.png',
+      timeoutMs: 45000,
+    });
+    return { filePath: downloaded, source: 'data_url' };
+  }
+};
+
+const uploadStartImage = async (params: { windowId: string; filePath: string }) => {
+  const selectorInfo = await findStartImageInputSelector(params.windowId);
+  const selector =
+    selectorInfo &&
+    typeof selectorInfo === 'object' &&
+    typeof (selectorInfo as any).selector === 'string'
+      ? ((selectorInfo as any).selector as string)
+      : 'input[type=\"file\"]';
+
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'select_file',
+      windowId: params.windowId,
+      selector,
+      filePath: params.filePath,
+    },
+    reason: 'Upload start image to Grok imagine',
+    timeoutMs: 60000,
+  });
+  const meta = unwrapToolResult(response) || {};
+  return { selector, meta };
+};
+
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
   if (!appId) return {};
   const response = await runTool({
@@ -703,6 +911,25 @@ const run = async () => {
       throw new Error('prompt is required for imagine action.');
     }
     const imagineType = input.imagineType ?? 'image';
+    const startImage = await prepareStartImage({
+      windowId: nav.windowId,
+      startImageUrl: input.startImageUrl,
+      startImageFilePath: input.startImageFilePath,
+    });
+
+    if (startImage) {
+      // downloadImageViaDataUrl may have navigated away from grok.com; return to imagine page.
+      await runTool({
+        toolName: 'p1_browser',
+        args: { action: 'navigate', windowId: nav.windowId, url: `${BASE_URL}/imagine` },
+        reason: 'Return to Grok imagine',
+        timeoutMs: 60000,
+      });
+      await sleep(Math.max(200, Math.min(input.waitMs, 2000)));
+      await uploadStartImage({ windowId: nav.windowId, filePath: startImage.filePath });
+      await sleep(500);
+    }
+
     const startView = await captureBrowserView(nav.windowId, 'Grok imagine: start snapshot');
     const startScreenshotPath =
       startView.screenshotPath ?? (await captureStartImage(nav.appId, 'Grok imagine: start image'));
@@ -733,6 +960,7 @@ const run = async () => {
       imagineType,
       navScreenshotPath: nav.screenshotPath,
       startScreenshotPath,
+      startImage,
       started,
       result,
       resultScreenshotPath,
