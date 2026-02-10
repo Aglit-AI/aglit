@@ -2246,14 +2246,15 @@ Version Types:
   minor           - Increment minor version (0.1.0 → 0.2.0)
   major           - Increment major version (0.1.0 → 1.0.0)
 
-	Options:
-	  --dry-run, -n   - Show what would happen without making changes
-	  --no-sign       - Skip codesign + notarization (fast local build)
-	  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
-	  --no-bump       - Keep current package.json version (no version bump commit)
-	  --no-pull       - Skip syncing with origin before deploying
-	  --required      - Mark this release as a required update (blocks app until installed)
-	  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
+		Options:
+		  --dry-run, -n   - Show what would happen without making changes
+		  --build-only    - Build + package locally; skip GitHub release and git pushes
+		  --no-sign       - Skip codesign + notarization (fast local build)
+		  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
+		  --no-bump       - Keep current package.json version (no version bump commit)
+		  --no-pull       - Skip syncing with origin before deploying
+		  --required      - Mark this release as a required update (blocks app until installed)
+		  (Windows) Signing defaults to off. Set AGLIT_FORCE_WIN_SIGN=1 to enable.
 
 	Examples:
 	  pnpm run deploy                    # Patch version bump
@@ -2272,10 +2273,10 @@ This command will:
 5. Upload the installers as release assets
 6. Commit and push the version bump
 
-Requirements:
-- GitHub CLI (gh) must be installed and authenticated
-- Must be run from the desktop-app package directory
-`);
+	Requirements:
+	- GitHub CLI (gh) must be installed and authenticated (unless using --build-only)
+	- Must be run from the desktop-app package directory
+	`);
 }
 
 async function main() {
@@ -2288,6 +2289,7 @@ async function main() {
 
   const securityScanOnly = args.includes('--security-scan');
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
+  const buildOnly = args.includes('--build-only') || args.includes('--local-only');
   let noSign = args.includes('--no-sign');
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
@@ -2346,6 +2348,9 @@ async function main() {
   if (isDryRun) {
     log('🧪 DRY RUN MODE - No files will be modified or pushed');
   }
+  if (buildOnly) {
+    log('🏗️  BUILD-ONLY MODE - Will build/package locally; skipping GitHub release and git pushes');
+  }
 
   // Check if we're in the right directory
   if (!fs.existsSync(PACKAGE_JSON_PATH)) {
@@ -2353,18 +2358,20 @@ async function main() {
     process.exit(1);
   }
 
-  // Check if gh CLI is available
-  try {
-    run('gh --version', { silent: true });
-  } catch (err) {
-    error('GitHub CLI (gh) is required. Install it from: https://cli.github.com/');
-    process.exit(1);
-  }
-  try {
-    run('gh auth status -h github.com', { silent: true });
-  } catch (err) {
-    error('GitHub CLI is not authenticated. Run: gh auth login');
-    process.exit(1);
+  if (!buildOnly) {
+    // Check if gh CLI is available
+    try {
+      run('gh --version', { silent: true });
+    } catch (err) {
+      error('GitHub CLI (gh) is required. Install it from: https://cli.github.com/');
+      process.exit(1);
+    }
+    try {
+      run('gh auth status -h github.com', { silent: true });
+    } catch (err) {
+      error('GitHub CLI is not authenticated. Run: gh auth login');
+      process.exit(1);
+    }
   }
 
   try {
@@ -2415,7 +2422,7 @@ async function main() {
       : currentVersion;
     const newVersion = noBump ? currentVersion : bumpVersion(versionType);
     const allowVersionReuse = (process.env.AGLIT_ALLOW_VERSION_REUSE || '').trim() === '1';
-    if (noBump && !allowVersionReuse) {
+    if (!buildOnly && noBump && !allowVersionReuse) {
       const tagName = `v${newVersion}`;
       const releaseExists = tryRun(`gh release view ${tagName} --repo ${RELEASE_REPO}`, {
         silent: true,
@@ -2437,6 +2444,13 @@ async function main() {
     generateSparkleAppcast(newVersion, { previousVersion });
 
     const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
+
+    if (buildOnly) {
+      const releaseDir = getReleaseDir();
+      success(`Build-only complete! Packaged version ${newVersion}.`);
+      success(`Local artifacts: ${releaseDir}`);
+      return;
+    }
 
     // 4. Create GitHub release
     await createGitHubRelease(newVersion, notesPath);
