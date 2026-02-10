@@ -15,6 +15,18 @@ const isDevBuild = process.argv.includes('--dev') || process.env.AGLIT_DEV_BUILD
 const buildConfig = isDevBuild ? 'debug' : 'release';
 
 const binaryPath = path.join(helperSourceDir, '.build', buildConfig, 'kokoro-tts-helper');
+const libKokoroSwiftPath = path.join(
+  helperSourceDir,
+  '.build',
+  buildConfig,
+  'libKokoroSwift.dylib'
+);
+const libMisakiSwiftPath = path.join(
+  helperSourceDir,
+  '.build',
+  buildConfig,
+  'libMisakiSwift.dylib'
+);
 
 const metallibBundlePath = path.join(
   helperSourceDir,
@@ -168,6 +180,22 @@ function copyBinaryToDist() {
   // Copy binary
   fs.copyFileSync(binaryPath, outputBinaryPath);
   fs.chmodSync(outputBinaryPath, 0o755);
+
+  // Copy required dylibs next to the helper binary. The helper links to these via @rpath.
+  // If they are missing from the packaged bundle, Kokoro TTS fails to start with:
+  //   dyld: Library not loaded: @rpath/libKokoroSwift.dylib
+  const dylibsToCopy = [
+    { src: libKokoroSwiftPath, name: 'libKokoroSwift.dylib' },
+    { src: libMisakiSwiftPath, name: 'libMisakiSwift.dylib' },
+  ];
+  for (const { src, name } of dylibsToCopy) {
+    if (!fs.existsSync(src)) {
+      throw new Error(`Kokoro TTS helper dylib not found after build: ${src}`);
+    }
+    const dest = path.join(outputDir, name);
+    fs.copyFileSync(src, dest);
+    fs.chmodSync(dest, 0o755);
+  }
 
   // Copy metallib bundle (remove existing to avoid nested copy)
   const outputMetallibPath = path.join(outputDir, 'mlx-swift_Cmlx.bundle');

@@ -513,6 +513,20 @@ function validateKokoroMlxHelperArtifacts({ platform }) {
     'bin',
     'kokoro-tts-helper'
   );
+  const kokoroSwiftLibPath = path.join(
+    packageRoot,
+    'dist-electron',
+    'desktop-app',
+    'bin',
+    'libKokoroSwift.dylib'
+  );
+  const misakiSwiftLibPath = path.join(
+    packageRoot,
+    'dist-electron',
+    'desktop-app',
+    'bin',
+    'libMisakiSwift.dylib'
+  );
   const metallibPath = path.join(
     packageRoot,
     'dist-electron',
@@ -526,6 +540,8 @@ function validateKokoroMlxHelperArtifacts({ platform }) {
 
   const missing = [];
   if (!fs.existsSync(helperPath)) missing.push(helperPath);
+  if (!fs.existsSync(kokoroSwiftLibPath)) missing.push(kokoroSwiftLibPath);
+  if (!fs.existsSync(misakiSwiftLibPath)) missing.push(misakiSwiftLibPath);
   if (!fs.existsSync(metallibPath)) missing.push(metallibPath);
 
   if (missing.length > 0) {
