@@ -531,7 +531,13 @@ function validateBundledVenvs({ platform }) {
   const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
   const bundleMap = new Map(bundles.map(bundle => [bundle.name, bundle]));
   const requiredVenvs = ['whisper'];
-  const allowRuntimeDownload = process.env.AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD === '1';
+  // Default behavior on Windows: keep the installer/bundle smaller and faster to produce by
+  // downloading heavy Python venv archives at runtime (first run) if they aren't bundled.
+  // CI/release pipelines can force strict bundling by setting AGLIT_REQUIRE_BUNDLED_VENVS=1.
+  const requireBundledVenvs = process.env.AGLIT_REQUIRE_BUNDLED_VENVS === '1';
+  const allowRuntimeDownload =
+    process.env.AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD === '1' ||
+    (!requireBundledVenvs && platform === 'win32');
 
   for (const name of requiredVenvs) {
     const entry = bundleMap.get(name);
@@ -550,7 +556,7 @@ function validateBundledVenvs({ platform }) {
       throw new Error(
         `Required venv archive missing: ${archivePath}\n` +
           `Run: node scripts/bundle-python-venvs.js --platform ${platform}\n` +
-          `Or set AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD=1 to allow runtime download (not recommended for releases).`
+          `Or allow runtime download by setting AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD=1 (default on win32).`
       );
     }
     if (platform === 'darwin' && name === 'whisper') {
