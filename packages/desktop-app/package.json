@@ -319,9 +319,7 @@
         "from": "resources/python-venvs",
         "to": "python-venvs",
         "filter": [
-          "**/*",
-          "!**/.DS_Store",
-          "!**/.temp/**"
+          "**/manifest.json"
         ]
       },
       {
@@ -384,16 +382,6 @@
     ],
     "mac": {
       "icon": "../../assets/icons/icon.icns",
-      "extraResources": [
-        {
-          "from": "resources/kokoro-mlx",
-          "to": "kokoro-mlx",
-          "filter": [
-            "**/*",
-            "!**/.DS_Store"
-          ]
-        }
-      ],
       "publish": [
         {
           "provider": "github",

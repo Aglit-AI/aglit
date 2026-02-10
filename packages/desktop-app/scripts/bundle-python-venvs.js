@@ -783,15 +783,36 @@ async function createManifest(bundles, platform) {
     });
   }
 
+  const manifestPath = path.join(getBundleDest(platform), 'manifest.json');
+  const comparable = { version: 1, platform, bundles: bundleEntries };
+
+  // Avoid dirtying the repo (and needless rebuilds) when nothing actually changed.
+  // The manifest is packaged into the app and used for runtime downloads, so it
+  // should only change when the bundle set / hashes change.
+  try {
+    if (fs.existsSync(manifestPath)) {
+      const existing = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const existingComparable = {
+        version: existing?.version ?? 1,
+        platform: existing?.platform ?? platform,
+        bundles: Array.isArray(existing?.bundles) ? existing.bundles : [],
+      };
+
+      if (JSON.stringify(existingComparable) === JSON.stringify(comparable)) {
+        log(`📋 Manifest unchanged: ${manifestPath}`);
+        return existing;
+      }
+    }
+  } catch {
+    // If the manifest is unreadable, overwrite it below.
+  }
+
   const manifest = {
-    version: 1,
-    platform,
+    ...comparable,
     createdAt: new Date().toISOString(),
-    bundles: bundleEntries,
   };
 
-  const manifestPath = path.join(getBundleDest(platform), 'manifest.json');
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   log(`📋 Created manifest: ${manifestPath}`);
   return manifest;
 }
