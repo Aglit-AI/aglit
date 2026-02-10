@@ -1561,60 +1561,104 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   const appPublicKey = readSparklePublicKeyFromApp(packagedAppPath);
   const keychainPublicKey = readSparklePublicKeyFromKeychain();
 
-  // Decide whether to sign using the macOS Keychain key or an explicit private key file.
-  //
-  // Keychain signing can block in non-interactive environments due to Keychain access prompts.
-  // If a private key (or key file) is provided via env, prefer file signing by default.
-  const hasFileKeyMaterial =
-    Boolean(String(keyFileOverride || '').trim()) || Boolean(String(privateKey || '').trim());
-  let signingMode = 'file';
-  if (signingModeOverride === 'keychain' || signingModeOverride === 'file') {
-    signingMode = signingModeOverride;
-  } else if (hasFileKeyMaterial) {
-    signingMode = 'file';
-  } else if (appPublicKey && keychainPublicKey && appPublicKey === keychainPublicKey) {
-    signingMode = 'keychain';
-  }
-  log(
-    `Sparkle signing mode: ${signingMode} (override=${signingModeOverride || 'none'}, hasFileKey=${hasFileKeyMaterial})`
+  const appMatchesKeychainKey = Boolean(
+    appPublicKey && keychainPublicKey && appPublicKey === keychainPublicKey
   );
 
-  let keyPath = keyFileOverride;
-  let tempKeyPath = null;
-  if (signingMode === 'file') {
+  const resolveFileSigningCandidate = () => {
+    let keyPath = (keyFileOverride || '').trim();
+    let tempKeyPath = null;
     if (!keyPath) {
-      if (!privateKey) {
-        error(
-          'Missing Sparkle private key. Set AGLIT_SPARKLE_PRIVATE_KEY or AGLIT_SPARKLE_KEY_FILE, or set AGLIT_SPARKLE_SIGNING_MODE=keychain.'
-        );
-        process.exit(1);
+      const pk = String(privateKey || '').trim();
+      if (!pk) {
+        return { keyPath: null, tempKeyPath: null, derivedPublicKey: '' };
       }
       tempKeyPath = path.join(os.tmpdir(), `sparkle-key-${Date.now()}.txt`);
-      fs.writeFileSync(tempKeyPath, privateKey.trim(), { mode: 0o600 });
+      fs.writeFileSync(tempKeyPath, pk, { mode: 0o600 });
       keyPath = tempKeyPath;
     }
 
-    // Fail fast if the signing private key doesn't match what the packaged app will use to verify updates.
-    // This is critical: the currently installed app validates the appcast using SUPublicEDKey.
-    try {
-      const keyText = keyPath ? fs.readFileSync(keyPath, 'utf8') : '';
-      const derivedPublicKey = deriveSparklePublicKeyFromPrivateKeyText(keyText);
-      if (appPublicKey && derivedPublicKey && appPublicKey !== derivedPublicKey) {
-        error('Sparkle signing key mismatch detected.');
+    const keyText = fs.readFileSync(keyPath, 'utf8');
+    const derivedPublicKey = deriveSparklePublicKeyFromPrivateKeyText(keyText);
+    return { keyPath, tempKeyPath, derivedPublicKey };
+  };
+
+  const exportKeychainPrivateKeyToTempFile = () => {
+    const tmp = path.join(os.tmpdir(), `sparkle-keychain-export-${Date.now()}.txt`);
+    execSync(`"${SPARKLE_GENERATE_KEYS}" -x "${tmp}"`, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'ignore', 'ignore'],
+    });
+    return tmp;
+  };
+
+  const fileCandidate = resolveFileSigningCandidate();
+  const fileKeyMatchesApp = Boolean(
+    appPublicKey &&
+    fileCandidate.keyPath &&
+    fileCandidate.derivedPublicKey &&
+    appPublicKey === fileCandidate.derivedPublicKey
+  );
+
+  let signingMode = 'file';
+  let keyPath = '';
+  let tempKeyPath = null;
+
+  if (signingModeOverride === 'file') {
+    signingMode = 'file';
+  } else if (signingModeOverride === 'keychain') {
+    signingMode = 'keychain';
+  } else if (fileKeyMatchesApp) {
+    signingMode = 'file';
+  } else if (appMatchesKeychainKey) {
+    signingMode = 'keychain';
+  } else {
+    signingMode = 'file';
+  }
+
+  log(
+    `Sparkle signing mode: ${signingMode} (override=${signingModeOverride || 'none'}, ` +
+      `appKey=${appPublicKey ? 'yes' : 'no'}, fileKeyMatchesApp=${fileKeyMatchesApp}, keychainKeyMatchesApp=${appMatchesKeychainKey})`
+  );
+
+  if (signingMode === 'file') {
+    if (!fileCandidate.keyPath) {
+      if (appMatchesKeychainKey) {
+        signingMode = 'keychain';
+      } else {
         error(
-          `Packaged app SUPublicEDKey (${appPublicKey}) does not match derived public key (${derivedPublicKey}).`
-        );
-        error(
-          'Fix: update your Sparkle signing private key to match the app key, or set AGLIT_SPARKLE_SIGNING_MODE=keychain for local releases.'
+          'Missing Sparkle signing key. Set AGLIT_SPARKLE_PRIVATE_KEY/AGLIT_SPARKLE_KEY_FILE, or ensure the Sparkle key exists in your Keychain.'
         );
         process.exit(1);
       }
-    } catch (err) {
-      error(`Sparkle signing key validation failed: ${err.message}`);
-      process.exit(1);
+    } else if (appPublicKey && fileCandidate.derivedPublicKey && !fileKeyMatchesApp) {
+      // Do not sign with a mismatched file key. Prefer keychain if that matches.
+      if (appMatchesKeychainKey) {
+        warn(
+          `⚠️  Sparkle file key does not match packaged SUPublicEDKey; using Keychain key instead.\n` +
+            `    appKey=${appPublicKey}\n` +
+            `    fileKey=${fileCandidate.derivedPublicKey}\n` +
+            `    keychainKey=${keychainPublicKey}`
+        );
+        signingMode = 'keychain';
+      } else {
+        error('Sparkle signing key mismatch detected.');
+        error(
+          `Packaged app SUPublicEDKey (${appPublicKey}) does not match derived public key (${fileCandidate.derivedPublicKey}).`
+        );
+        error(
+          'Fix: use a Sparkle signing private key that matches the app key, or update the app SUPublicEDKey (breaking existing installs).'
+        );
+        process.exit(1);
+      }
+    } else {
+      keyPath = fileCandidate.keyPath;
+      tempKeyPath = fileCandidate.tempKeyPath;
     }
-  } else {
-    // Keychain signing mode: validate the packaged app key matches the keychain public key (when available).
+  }
+
+  if (signingMode === 'keychain') {
+    // Validate the packaged app key matches the keychain public key (when available).
     if (appPublicKey && keychainPublicKey && appPublicKey !== keychainPublicKey) {
       error('Sparkle keychain signing mismatch detected.');
       error(
@@ -1622,6 +1666,24 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
       );
       error('Fix: update the app SUPublicEDKey, or sign using a matching private key file.');
       process.exit(1);
+    }
+
+    // Avoid Keychain access prompts by exporting the keychain key to a temp file and using file signing.
+    try {
+      const exportedKeyPath = exportKeychainPrivateKeyToTempFile();
+      const exportedText = fs.readFileSync(exportedKeyPath, 'utf8');
+      const exportedPublicKey = deriveSparklePublicKeyFromPrivateKeyText(exportedText);
+      if (appPublicKey && exportedPublicKey && appPublicKey !== exportedPublicKey) {
+        throw new Error('exported key does not match packaged SUPublicEDKey');
+      }
+      signingMode = 'file';
+      keyPath = exportedKeyPath;
+      tempKeyPath = exportedKeyPath;
+      log('Sparkle keychain export successful; using file signing to avoid Keychain prompts.');
+    } catch (err) {
+      warn(
+        `⚠️  Failed to export Sparkle keychain key for non-interactive signing; using Keychain signing. (${err.message || err})`
+      );
     }
   }
 
