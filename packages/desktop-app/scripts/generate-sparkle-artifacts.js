@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const { generateSparkleAppcast } = require('./deploy');
+const { cleanupSparkleCache, generateSparkleAppcast } = require('./deploy');
 
 function log(message) {
   const ts = new Date().toISOString();
@@ -18,6 +18,7 @@ function main() {
 
   log(`Generating Sparkle artifacts for version ${version}...`);
   generateSparkleAppcast(version, { previousVersion });
+  cleanupSparkleCache({ reason: 'after parallel sparkle generation' });
   log('Sparkle artifact generation complete.');
 }
 

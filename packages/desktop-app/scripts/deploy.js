@@ -42,6 +42,10 @@ const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip
 const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION || '').trim();
 const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const SPARKLE_APPCAST_CACHE_DIR =
+  process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Caches', 'Sparkle_generate_appcast')
+    : null;
 
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
@@ -183,6 +187,48 @@ function log(message) {
 
 function quote(value) {
   return `"${String(value).replace(/"/g, '\\"')}"`;
+}
+
+function shouldCleanSparkleCache() {
+  if (process.platform !== 'darwin') {
+    return false;
+  }
+  if ((process.env.AGLIT_KEEP_SPARKLE_CACHE || '').trim() === '1') {
+    return false;
+  }
+  const explicit = (process.env.AGLIT_CLEAN_SPARKLE_CACHE || '').trim();
+  if (!explicit) {
+    // Default to cleaning on macOS; Sparkle's cache can grow extremely large.
+    return true;
+  }
+  return explicit === '1' || explicit.toLowerCase() === 'true';
+}
+
+function cleanupSparkleCache({ reason = '' } = {}) {
+  if (!shouldCleanSparkleCache()) {
+    return;
+  }
+  if (!SPARKLE_APPCAST_CACHE_DIR) {
+    return;
+  }
+  try {
+    if (!fs.existsSync(SPARKLE_APPCAST_CACHE_DIR)) {
+      return;
+    }
+    log(
+      `🧹 Cleaning Sparkle generate_appcast cache${
+        reason ? ` (${reason})` : ''
+      }: ${SPARKLE_APPCAST_CACHE_DIR}`
+    );
+    fs.rmSync(SPARKLE_APPCAST_CACHE_DIR, { recursive: true, force: true });
+    log('✅ Sparkle cache cleaned');
+  } catch (error) {
+    log(
+      `⚠️  Failed to clean Sparkle cache at ${SPARKLE_APPCAST_CACHE_DIR}: ${
+        error?.message || String(error)
+      }`
+    );
+  }
 }
 
 function clearXattrsRecursive(targetPath, { fatal = false } = {}) {
@@ -1417,6 +1463,7 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   run(args.join(' '), { stdio: 'inherit' });
 
   copySparkleArtifacts({ sparkleDir, releaseDir, version });
+  cleanupSparkleCache({ reason: 'after generate_appcast' });
 
   if (tempKeyPath) {
     try {
@@ -2350,6 +2397,8 @@ async function main() {
   }
   if (buildOnly) {
     log('🏗️  BUILD-ONLY MODE - Will build/package locally; skipping GitHub release and git pushes');
+    // Avoid parallel Sparkle generation (afterSign hook) during local validation runs.
+    process.env.AGLIT_DISABLE_SPARKLE = '1';
   }
 
   // Check if we're in the right directory
@@ -2447,6 +2496,7 @@ async function main() {
       generateSparkleAppcast(newVersion, { previousVersion });
     } else {
       log('Skipping Sparkle appcast/delta generation (--build-only).');
+      cleanupSparkleCache({ reason: 'after build-only packaging' });
     }
 
     const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
@@ -2472,6 +2522,7 @@ async function main() {
 
     success(`Deployment complete! Version ${newVersion} released.`);
     success(`View release: https://github.com/${RELEASE_REPO}/releases`);
+    cleanupSparkleCache({ reason: 'after deploy' });
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);
@@ -2491,5 +2542,6 @@ module.exports = {
   createGitHubRelease,
   generateReleaseNotes,
   generateSparkleAppcast,
+  cleanupSparkleCache,
   ensureSparkleTools,
 };
