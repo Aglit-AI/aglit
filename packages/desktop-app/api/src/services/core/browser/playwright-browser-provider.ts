@@ -3220,9 +3220,15 @@ app.on('window-all-closed', () => {
     (async () => {
       try {
         const logPrefix = toolName ? `[${toolName}]` : '[BackgroundCapture]';
-        console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
+        const session = this.findSession(sessionId, agentId, windowId);
+        // Background capture is best-effort. Many browser tools run via the Chrome
+        // extension and do not create a Playwright session, so "missing session"
+        // is expected and should be a no-op (not a warning).
+        if (!session) {
+          return;
+        }
 
-        const session = this.requireSession(sessionId);
+        console.log(`📄 ${logPrefix} Starting background capture for session: ${sessionId}`);
         const sessionPath = this.getSessionFolderPath(sessionId, session.agentId, session.windowId);
         const captureUrl = (() => {
           if (typeof url === 'string' && url.trim().length > 0) {
