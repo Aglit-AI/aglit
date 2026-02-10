@@ -2296,6 +2296,7 @@ Version Types:
 		Options:
 		  --dry-run, -n   - Show what would happen without making changes
 		  --build-only    - Build + package locally; skip GitHub release and git pushes
+		  --sign          - With --build-only, force codesign + notarization (slower)
 		  --no-sign       - Skip codesign + notarization (fast local build)
 		  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
 		  --no-bump       - Keep current package.json version (no version bump commit)
@@ -2341,6 +2342,14 @@ async function main() {
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
   const noPull = args.includes('--no-pull');
+  const forceSignInBuildOnly =
+    args.includes('--sign') || (process.env.AGLIT_BUILD_ONLY_SIGN || '').trim() === '1';
+
+  // Build-only is a local validation mode. Default to skipping codesign/notarization
+  // unless the caller explicitly opts in via --sign or AGLIT_BUILD_ONLY_SIGN=1.
+  if (buildOnly && !forceSignInBuildOnly) {
+    noSign = true;
+  }
 
   // Scan-only mode: never builds, bumps, tags, publishes, or touches git state.
   // Intended to validate existing local artifacts in ./release.
