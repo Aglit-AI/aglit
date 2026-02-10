@@ -64,6 +64,9 @@ function run(cmd, cmdArgs, options = {}) {
       ...process.env,
       NODE_ENV: 'production',
       APPLE_SKIP_NOTARIZE: '1', // Sign but skip notarization for speed
+      // Quick-bundle is for fast iteration; keep the bundle small by allowing runtime venv downloads.
+      // (Whisper/Kokoro/etc. venv archives will be fetched on first run if not bundled.)
+      AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD: '1',
       ...(forceRebuild ? { AGLIT_FORCE_REBUILD: '1' } : {}),
     },
     ...options,
