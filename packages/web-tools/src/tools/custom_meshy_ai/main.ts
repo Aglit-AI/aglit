@@ -918,6 +918,67 @@ const summarizeBrowserFileSelectResult = (result: unknown) => {
   };
 };
 
+const CREDITS_ERROR_RE =
+  /(insufficient\s+credits?|not\s+enough\s+credits?|out\s+of\s+credits?|no\s+credits?|need\s+more\s+credits?|ran\s+out\s+of\s+credits?)/i;
+
+export const __internal_CREDITS_ERROR_RE_SOURCE = CREDITS_ERROR_RE.source;
+
+export const __internal_extractCreditsErrorFromText = (
+  text: string,
+  options?: { ctaPresent?: boolean }
+): string | null => {
+  const lines = String(text || '')
+    .split(/\n+/)
+    .map(s => String(s || '').trim())
+    .filter(Boolean);
+  const badRe = new RegExp(CREDITS_ERROR_RE.source, 'i');
+
+  for (const l of lines.slice(0, 400)) {
+    if (badRe.test(l)) return l.slice(0, 220);
+  }
+
+  // Optional fallback: if the page shows an "add/buy/upgrade credits" CTA and also shows
+  // an explicit 0 credit balance, treat it as out-of-credits.
+  if (options?.ctaPresent) {
+    const creditLines = lines.filter(l => /credit/i.test(l)).slice(0, 200);
+    const zeroBalanceLine = creditLines.find(
+      l => /\bcredits?\b[^\n\r]*\b0\b/i.test(l) || /\b0\b[^\n\r]*\bcredits?\b/i.test(l)
+    );
+    if (zeroBalanceLine) return zeroBalanceLine.slice(0, 220);
+  }
+
+  return null;
+};
+
+const detectMeshyCreditsError = async (windowId: string): Promise<string | null> => {
+  // Keep this snippet short: the macOS browser provider executes JS via AppleScript and large
+  // payloads can fail (E2BIG). Only return a small, user-facing message when detected.
+  const script = `(() => {
+  const text = String(document.body?.innerText || document.body?.textContent || '');
+  const lines = text.split(/\\n+/).map(s => String(s || '').trim()).filter(Boolean).slice(0, 400);
+  const badRe = new RegExp(${JSON.stringify(CREDITS_ERROR_RE.source)}, 'i');
+
+  for (const l of lines) {
+    if (badRe.test(l)) return l.slice(0, 220);
+  }
+
+  // Some UIs show a modal/button rather than inline text. If we see an "add/buy/upgrade credits"
+  // CTA and also see an explicit 0 credit balance, treat it as out-of-credits.
+  const ctaText = Array.from(document.querySelectorAll('button,[role=\"button\"],a'))
+    .map(el => String((el.getAttribute?.('aria-label') || '') + ' ' + (el.textContent || '')).trim())
+    .find(t => /(buy|add|purchase)\\s+credits|upgrade/i.test(t));
+
+  const creditLines = lines.filter(l => /credit/i.test(l)).slice(0, 200);
+  const zeroBalanceLine = creditLines.find(l => /\\bcredits?\\b[^\\n\\r]*\\b0\\b/i.test(l) || /\\b0\\b[^\\n\\r]*\\bcredits?\\b/i.test(l));
+  if (ctaText && zeroBalanceLine) return zeroBalanceLine.slice(0, 220);
+
+  return null;
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Detect Meshy credit errors');
+  if (typeof result === 'string' && result.trim()) return result.trim();
+  return null;
+};
+
 const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined) => {
   const script = `(() => {
   const prompt = ${JSON.stringify(prompt || '')};
@@ -965,7 +1026,12 @@ const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined)
     try { submit.click(); clicked = true; label = ((submit.getAttribute?.('aria-label') || submit.textContent || '')).trim().slice(0, 80) || null; } catch {}
   }
 
-  return { promptSet, clicked, label };
+  const text = String(document.body?.innerText || document.body?.textContent || '');
+  const lines = text.split(/\\n+/).map(s => String(s || '').trim()).filter(Boolean).slice(0, 400);
+  const badRe = new RegExp(${JSON.stringify(CREDITS_ERROR_RE.source)}, 'i');
+  const creditError = lines.find(l => badRe.test(l)) || null;
+
+  return { promptSet, clicked, label, creditError: creditError ? creditError.slice(0, 220) : null };
 })()`;
   return await runBrowserScript(windowId, script, 'Fill Meshy prompt and submit');
 };
@@ -2641,6 +2707,15 @@ const run = async () => {
     const baselineUrl = await getCurrentUrl(nav.windowId);
     const baselineLinks = await getAssetLikeLinks(nav.windowId).catch(() => []);
     const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
+    // Meshy will block generation if the account is out of credits. Fail fast with a clear error.
+    if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
+      throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
+    }
+    await sleep(900);
+    const creditsError = await detectMeshyCreditsError(nav.windowId).catch(() => null);
+    if (creditsError) {
+      throw new Error(`Meshy appears to be out of credits: ${creditsError}`);
+    }
     let createdUrl = await waitForUrlChange(nav.windowId, baselineUrl, 10000);
     if (createdUrl === baselineUrl) {
       const newLink = await waitForNewAssetLink(
@@ -2750,6 +2825,15 @@ const run = async () => {
     await sleep(600);
 
     const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
+    // Meshy will block generation if the account is out of credits. Fail fast with a clear error.
+    if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
+      throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
+    }
+    await sleep(900);
+    const creditsError = await detectMeshyCreditsError(nav.windowId).catch(() => null);
+    if (creditsError) {
+      throw new Error(`Meshy appears to be out of credits: ${creditsError}`);
+    }
     let createdUrl = await waitForUrlChange(nav.windowId, baselineUrl, 10000);
     if (createdUrl === baselineUrl) {
       const newLink = await waitForNewAssetLink(
@@ -2900,6 +2984,15 @@ const run = async () => {
     }
 
     const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
+    // Meshy will block texturing if the account is out of credits. Fail fast with a clear error.
+    if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
+      throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
+    }
+    await sleep(900);
+    const creditsError = await detectMeshyCreditsError(nav.windowId).catch(() => null);
+    if (creditsError) {
+      throw new Error(`Meshy appears to be out of credits: ${creditsError}`);
+    }
     await sleep(500);
 
     let createdUrl = await waitForUrlChange(nav.windowId, baselineUrl, 10000);
@@ -3156,15 +3249,27 @@ const run = async () => {
   process.exit(0);
 };
 
-run().catch(error => {
-  console.error('[custom_meshy_ai] Failed:', error);
-  const output: MeshyWebToolOutput = {
-    success: false,
-    action: 'open',
-    error: error instanceof Error ? error.message : String(error),
-  };
-  console.log(JSON.stringify(output, null, 2));
-  // IMPORTANT: Always exit 0 so p1_custom returns stdout (the JSON error payload) to callers.
-  // Non-zero exit codes often get collapsed into a generic "Command failed: node main.js ..." error.
-  process.exit(0);
-});
+const isDirectRun = (() => {
+  try {
+    const invoked = process.argv?.[1];
+    if (!invoked) return false;
+    return import.meta.url === pathToFileURL(path.resolve(invoked)).href;
+  } catch {
+    return false;
+  }
+})();
+
+if (isDirectRun) {
+  run().catch(error => {
+    console.error('[custom_meshy_ai] Failed:', error);
+    const output: MeshyWebToolOutput = {
+      success: false,
+      action: 'open',
+      error: error instanceof Error ? error.message : String(error),
+    };
+    console.log(JSON.stringify(output, null, 2));
+    // IMPORTANT: Always exit 0 so p1_custom returns stdout (the JSON error payload) to callers.
+    // Non-zero exit codes often get collapsed into a generic "Command failed: node main.js ..." error.
+    process.exit(0);
+  });
+}
