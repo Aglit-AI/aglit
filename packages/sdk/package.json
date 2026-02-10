@@ -26,7 +26,8 @@
     "generate:languages": "node scripts/generate-clients.js",
     "test:examples": "SERVER_PORT=49217 node examples/run-all.js",
     "deploy": "node scripts/deploy.js",
-    "publish:go": "node scripts/publish-go.js"
+    "publish:go": "node scripts/publish-go.js",
+    "prepack": "pnpm run build"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*"
