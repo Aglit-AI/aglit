@@ -207,6 +207,7 @@ module.exports = async function beforePack(context) {
     { name: '@google/gemini-cli', required: true },
     { name: '@google/gemini-cli-core', required: true },
     { name: '@ffmpeg-installer', required: true },
+    { name: '@xenova/transformers', required: true },
     { name: '@anthropic-ai/claude-code', required: true },
     { name: '@openai/codex', required: true },
     { name: '@qwen-code/qwen-code', required: true },
@@ -245,6 +246,7 @@ module.exports = async function beforePack(context) {
 
   startTimer('validate critical bundled deps');
   validateCriticalBundledDeps({ packageNodeModules });
+  ensureTransformersSharpVendor({ packageNodeModules, platform: context.electronPlatformName });
   endTimer('validate critical bundled deps');
 
   startTimer('validate kokoro mlx helper');
@@ -461,6 +463,53 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
     throw new Error(
       `Critical bundled dependencies are missing:\n${missing.join('\n')}\n` +
         'Run pnpm install and pnpm run prepare:runtime before packaging.'
+    );
+  }
+}
+
+function ensureTransformersSharpVendor({ packageNodeModules, platform }) {
+  // @xenova/transformers unconditionally imports `sharp` in its image utilities.
+  // If sharp@0.32.x install scripts are blocked, libvips isn't downloaded and
+  // packaged apps log failures like "libvips-cpp.42.dylib not found".
+  //
+  // Fix at packaging time by downloading the vendor libs when missing.
+  // electron-builder must unpack this vendor directory (see build.asarUnpack).
+  if (platform !== 'darwin') return;
+
+  const sharpRoot = path.join(
+    packageNodeModules,
+    '@xenova',
+    'transformers',
+    'node_modules',
+    'sharp'
+  );
+  const libvipsScript = path.join(sharpRoot, 'install', 'libvips.js');
+  const vendorDir = path.join(sharpRoot, 'vendor');
+
+  if (!fs.existsSync(libvipsScript)) {
+    return;
+  }
+
+  if (fs.existsSync(vendorDir)) {
+    const findResult = spawnSync('find', [vendorDir, '-name', '*.dylib', '-print', '-quit'], {
+      encoding: 'utf8',
+    });
+    if (findResult.status === 0 && String(findResult.stdout || '').trim()) {
+      return;
+    }
+  }
+
+  log('📦 Ensuring @xenova/transformers sharp vendor (libvips) is present...');
+  const result = spawnSync('node', [libvipsScript], {
+    stdio: 'inherit',
+    cwd: sharpRoot,
+    env: process.env,
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `Failed to prepare sharp vendor libs for @xenova/transformers.\n` +
+        `Expected vendor libs under: ${vendorDir}\n` +
+        `Try running: node ${libvipsScript}`
     );
   }
 }

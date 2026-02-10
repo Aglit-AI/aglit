@@ -267,6 +267,7 @@
       "dist-electron/types/**",
       "dist-electron/desktop-app/electron/bin/**",
       "dist-electron/desktop-app/scripts/**",
+      "node_modules/@xenova/transformers/node_modules/sharp/vendor/**",
       "node_modules/@anthropic-ai/claude-code/**",
       "node_modules/@openai/codex/**",
       "node_modules/@qwen-code/qwen-code/**",
