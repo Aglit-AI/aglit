@@ -43,12 +43,45 @@ const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION |
 const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 
-// Deploy log file path
-const DEPLOY_LOG_DIR =
-  process.platform === 'win32'
+function resolveDeployLogDir() {
+  const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
+  if (override) {
+    return path.isAbsolute(override) ? override : path.resolve(REPO_ROOT, override);
+  }
+
+  return process.platform === 'win32'
     ? path.join(process.env.APPDATA || os.homedir(), 'Aglit AI (Dev)', 'logs')
     : path.join(os.homedir(), 'Library', 'Logs', '@aglit-ai', 'desktop-app');
-const DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
+}
+
+// Deploy log file path. Best-effort only: if we can't write to the OS log dir
+// (common in sandboxed/CI environments), fall back to a repo-local path and
+// never fail the deploy just because logging is unavailable.
+let DEPLOY_LOG_DIR = resolveDeployLogDir();
+let DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
+let FILE_LOGGING_DISABLED = false;
+
+function setFallbackDeployLogDir(reason) {
+  // Keep it deterministic and inside the repo so it's writable in restricted environments.
+  const fallbackDir = path.join(REPO_ROOT, '.deploy-logs');
+  if (DEPLOY_LOG_DIR === fallbackDir) {
+    return;
+  }
+
+  DEPLOY_LOG_DIR = fallbackDir;
+  DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
+
+  try {
+    fs.mkdirSync(DEPLOY_LOG_DIR, { recursive: true });
+    const timestamp = new Date().toISOString();
+    fs.appendFileSync(
+      DEPLOY_LOG_PATH,
+      `[${timestamp}] [WARN] Falling back to repo-local deploy log dir (${reason}).\n`
+    );
+  } catch {
+    FILE_LOGGING_DISABLED = true;
+  }
+}
 let ACTIVE_RELEASE_DIR = null;
 
 function resolveReleaseDir() {
@@ -73,16 +106,43 @@ function setReleaseDir(dir) {
 
 // Ensure log directory exists
 function ensureLogDir() {
+  if (FILE_LOGGING_DISABLED) {
+    return;
+  }
   if (!fs.existsSync(DEPLOY_LOG_DIR)) {
-    fs.mkdirSync(DEPLOY_LOG_DIR, { recursive: true });
+    try {
+      fs.mkdirSync(DEPLOY_LOG_DIR, { recursive: true });
+    } catch (error) {
+      setFallbackDeployLogDir(
+        `cannot create log dir ${quote(DEPLOY_LOG_DIR)} (${error?.code || 'unknown'})`
+      );
+    }
   }
 }
 
 function logToFile(message) {
+  if (FILE_LOGGING_DISABLED) {
+    return;
+  }
+
   ensureLogDir();
   const timestamp = new Date().toISOString();
   const logLine = `[${timestamp}] ${message}\n`;
-  fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
+  try {
+    fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
+  } catch (error) {
+    setFallbackDeployLogDir(
+      `cannot append to ${quote(DEPLOY_LOG_PATH)} (${error?.code || 'unknown'})`
+    );
+    if (FILE_LOGGING_DISABLED) {
+      return;
+    }
+    try {
+      fs.appendFileSync(DEPLOY_LOG_PATH, logLine);
+    } catch {
+      FILE_LOGGING_DISABLED = true;
+    }
+  }
 }
 
 function timestamp() {
@@ -94,8 +154,26 @@ function logLine(message) {
 }
 
 function logRawToFile(message) {
+  if (FILE_LOGGING_DISABLED) {
+    return;
+  }
+
   ensureLogDir();
-  fs.appendFileSync(DEPLOY_LOG_PATH, message);
+  try {
+    fs.appendFileSync(DEPLOY_LOG_PATH, message);
+  } catch (error) {
+    setFallbackDeployLogDir(
+      `cannot append raw to ${quote(DEPLOY_LOG_PATH)} (${error?.code || 'unknown'})`
+    );
+    if (FILE_LOGGING_DISABLED) {
+      return;
+    }
+    try {
+      fs.appendFileSync(DEPLOY_LOG_PATH, message);
+    } catch {
+      FILE_LOGGING_DISABLED = true;
+    }
+  }
 }
 
 function log(message) {
