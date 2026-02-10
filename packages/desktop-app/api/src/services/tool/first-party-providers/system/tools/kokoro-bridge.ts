@@ -2021,6 +2021,10 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
     const outputPath = options.outputPath || path.join(os.tmpdir(), `kokoro-${Date.now()}.wav`);
 
     // Try Swift MLX first (5x faster than ONNX on Apple Silicon)
+    if (process.platform === 'darwin' && process.arch === 'arm64') {
+      // Self-heal upgrade scenarios where userData contains stale Git LFS pointer files.
+      await ensureKokoroMLXModels();
+    }
     if (isMLXAvailable()) {
       console.log(
         `🔊 [KokoroBridge] Attempting MLX TTS with voice=${voice}, speed=${speed}, lang=${lang}`
@@ -2221,6 +2225,9 @@ export async function speakStreaming(
     const desiredChunkMs = handlers.chunkMs ?? 160;
 
     // Try MLX first (5x faster on Apple Silicon)
+    if (process.platform === 'darwin' && process.arch === 'arm64') {
+      await ensureKokoroMLXModels();
+    }
     if (isMLXAvailable()) {
       const tempPath = path.join(
         os.tmpdir(),
@@ -2562,6 +2569,9 @@ export async function synthesizeToFile(
       fs.mkdirSync(outputDir, { recursive: true });
     }
     // Try MLX first (5x faster on Apple Silicon)
+    if (process.platform === 'darwin' && process.arch === 'arm64') {
+      await ensureKokoroMLXModels();
+    }
     if (isMLXAvailable()) {
       const mlxStart = Date.now();
       const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
@@ -2635,7 +2645,9 @@ export function warmupKokoroEnvironment(): void {
 
       // Try Swift MLX first (5x faster on Apple Silicon)
       // isMLXAvailable() returns false on non-macOS, so this only runs on macOS
-      await ensureKokoroMLXModels();
+      if (process.platform === 'darwin' && process.arch === 'arm64') {
+        await ensureKokoroMLXModels();
+      }
       if (isMLXAvailable()) {
         console.log('🔊 [KokoroBridge] Starting Swift MLX TTS server (GPU-accelerated)...');
         const mlxReady = await warmupMLX(rootAgentVoice);
