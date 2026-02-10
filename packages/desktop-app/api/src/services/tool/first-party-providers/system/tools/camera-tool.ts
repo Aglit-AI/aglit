@@ -79,6 +79,73 @@ function normalizeDesktopFps(fps: unknown): number | undefined {
   return Math.max(1, Math.min(30, rounded));
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function parseIsoTimestampMs(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function needsWarmFrame(stream: any, warmupMs: number): boolean {
+  if (!stream || stream.status !== 'running') return false;
+
+  // If we have a frame counter (remote streams), require at least 2 frames before returning.
+  if (typeof stream.frameCount === 'number' && Number.isFinite(stream.frameCount)) {
+    if (stream.frameCount < 2) return true;
+  }
+
+  const latest =
+    typeof stream.latestFrameTimestamp === 'number' && Number.isFinite(stream.latestFrameTimestamp)
+      ? stream.latestFrameTimestamp
+      : 0;
+  if (!latest) return true;
+
+  const startedAtMs = parseIsoTimestampMs(stream.startedAt);
+  if (startedAtMs === null) return false;
+
+  return latest < startedAtMs + warmupMs;
+}
+
+async function waitForWarmFrame(params: {
+  stream: any;
+  getStream: (streamId: string) => any | null;
+  warmupMs?: number;
+  maxWaitMs?: number;
+  pollMs?: number;
+}): Promise<any> {
+  const warmupMs = typeof params.warmupMs === 'number' ? params.warmupMs : 2000;
+  const pollMs = typeof params.pollMs === 'number' ? params.pollMs : 250;
+  const maxWaitMs = typeof params.maxWaitMs === 'number' ? params.maxWaitMs : warmupMs + 750;
+
+  const initial = params.stream;
+  const streamId = typeof initial?.streamId === 'string' ? initial.streamId : '';
+  if (!streamId) return initial;
+
+  // Never block on pending streams (remote permission prompt path).
+  if (initial?.status === 'pending') return initial;
+
+  if (!needsWarmFrame(initial, warmupMs)) return initial;
+
+  const deadline = Date.now() + maxWaitMs;
+  let last = initial;
+
+  while (Date.now() < deadline) {
+    await sleep(pollMs);
+    const next = params.getStream(streamId);
+    if (!next) return last;
+    last = next;
+
+    if (next?.status === 'pending') return next;
+    if (next?.status !== 'running') return next;
+    if (!needsWarmFrame(next, warmupMs)) return next;
+  }
+
+  return last;
+}
+
 export class CameraTool extends BaseTool {
   constructor(
     private readonly cameraService: CameraCaptureService,
@@ -130,13 +197,19 @@ export class CameraTool extends BaseTool {
         ...this.cameraService.listStreams(),
         ...(this.remoteCameraService?.listStreams() ?? []),
       ];
-      const stream = pickMostRecentStream(streams);
-      if (!stream) {
+      const picked = pickMostRecentStream(streams);
+      if (!picked) {
         return this.createErrorResult(
           "No camera streams found. Use action: 'capture' to start one first.",
           { windowId: 'system' }
         );
       }
+
+      // Small warm-up delay/poll: avoids returning the "camera warming up" frame when available.
+      const getStream = (streamId: string) =>
+        this.cameraService.getStream(streamId) ?? this.remoteCameraService?.getStream(streamId);
+      const stream = await waitForWarmFrame({ stream: picked, getStream });
+
       const payload = { success: true, stream };
       const latestFrameText = formatLatestFrameText(stream);
       return this.createSuccessResult(
@@ -180,8 +253,10 @@ export class CameraTool extends BaseTool {
           return this.createErrorResult('streamId is required for view', { windowId: 'system' });
         }
         // Check both desktop and remote streams
-        const stream =
-          this.cameraService.getStream(streamId) ?? this.remoteCameraService?.getStream(streamId);
+        const getStream = (id: string) =>
+          this.cameraService.getStream(id) ?? this.remoteCameraService?.getStream(id);
+        const picked = getStream(streamId);
+        const stream = picked ? await waitForWarmFrame({ stream: picked, getStream }) : null;
         const success = Boolean(stream);
         const payload = {
           success,
@@ -205,7 +280,7 @@ export class CameraTool extends BaseTool {
           });
         }
 
-        const stream = await this.cameraService.startStream({
+        const started = await this.cameraService.startStream({
           agentId: context.agentId,
           sessionId: context.sessionId,
           deviceId: args.deviceId,
@@ -213,6 +288,12 @@ export class CameraTool extends BaseTool {
           width: args.width,
           height: args.height,
           label: args.label,
+        });
+
+        // Give the camera a moment to warm up so "latestFrame*" typically points at a real frame.
+        const stream = await waitForWarmFrame({
+          stream: started,
+          getStream: id => this.cameraService.getStream(id),
         });
 
         const payload = { success: true, stream };
@@ -311,7 +392,13 @@ export class CameraTool extends BaseTool {
         if (!streamId) {
           return this.createErrorResult('streamId is required for view', { windowId: 'system' });
         }
-        const stream = this.remoteCameraService.getStream(streamId);
+        const picked = this.remoteCameraService.getStream(streamId);
+        const stream = picked
+          ? await waitForWarmFrame({
+              stream: picked,
+              getStream: id => this.remoteCameraService!.getStream(id),
+            })
+          : null;
         const success = Boolean(stream);
         const payload = {
           success,
