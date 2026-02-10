@@ -1,11 +1,11 @@
 p1_image:
   displayName: Image
   description: >
-    Local FLUX2 image generation, editing (mask-based), and upscaling.
+    Local image generation/editing/upscaling.
 
-    This tool is FLUX-only and does not use ComfyUI.
-      - macOS Apple Silicon: uses mflux (MLX) persistent worker.
-      - Other platforms: currently unsupported.
+    Backends:
+      - macOS Apple Silicon: uses mflux (MLX) for generate/inpaint/upscale.
+      - Windows/Linux: uses local ComfyUI for generate/inpaint/upscale.
 
     Tip for macOS (16GB unified memory): prefer smaller images (e.g. 256x384) and fewer steps (2), then upscale if needed.
   categories: [App, Image]
@@ -19,6 +19,13 @@ p1_image:
           action:
             type: string
             const: status
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+
       - type: object
         additionalProperties: false
         required: [action]
@@ -44,6 +51,20 @@ p1_image:
           warmupSteps:
             type: integer
             description: Warmup steps (default 2; clamped to >=2).
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          headed:
+            type: boolean
+            description: When true, opens the ComfyUI browser UI after starting.
+          startupTimeoutMs:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+
       - type: object
         additionalProperties: false
         required: [action]
@@ -53,7 +74,14 @@ p1_image:
             const: unload
           exit:
             type: boolean
-            description: When true (default), terminates the worker process after unloading.
+            description: When true (default), terminates the mflux worker process after unloading.
+          port:
+            type: integer
+            description: ComfyUI only. Port to stop (default 8188).
+          pid:
+            type: integer
+            description: ComfyUI only. PID to stop.
+
       - type: object
         additionalProperties: false
         required: [action, prompt]
@@ -63,22 +91,43 @@ p1_image:
             const: generate
           prompt:
             type: string
+          imagePath:
+            type: string
+            description: ComfyUI only. Optional reference image to guide generation.
           outputPath:
             type: string
+          filenamePrefix:
+            type: string
+            description: ComfyUI only. SaveImage prefix.
           width:
             type: integer
           height:
             type: integer
           steps:
             type: integer
-            description: macOS default is 2.
+          guidance:
+            type: number
+            description: ComfyUI only. CFG scale.
           seed:
             type: integer
           quantize:
             type: integer
-            description: mflux quantization level (e.g. 8).
+            description: mflux only. Quantization level (e.g. 8).
           timeoutMs:
             type: integer
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          headed:
+            type: boolean
+          startupTimeoutMs:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+
       - type: object
         additionalProperties: false
         required: [action, prompt, imagePath, maskPath]
@@ -92,6 +141,9 @@ p1_image:
             type: string
           maskPath:
             type: string
+          useFluxFill:
+            type: boolean
+            description: ComfyUI only. Use FLUX Fill model/workflow when available.
           maskFeatherPx:
             type: number
             description: mflux only. Gaussian blur radius applied to mask before compositing to reduce seams.
@@ -100,23 +152,41 @@ p1_image:
             description: mflux only. 0-255 threshold to binarize mask after optional feather (higher preserves more background).
           outputPath:
             type: string
+          filenamePrefix:
+            type: string
+            description: ComfyUI only. SaveImage prefix.
           width:
             type: integer
           height:
             type: integer
           maxSide:
             type: integer
-            description: Deprecated (ComfyUI-only). Ignored.
+            description: ComfyUI only. Max side used when width/height not provided (default 512).
           steps:
             type: integer
-            description: macOS default is 2.
+          guidance:
+            type: number
+            description: ComfyUI only. CFG scale.
           seed:
             type: integer
           quantize:
             type: integer
-            description: mflux quantization level (e.g. 8).
+            description: mflux only. Quantization level (e.g. 8).
           timeoutMs:
             type: integer
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          headed:
+            type: boolean
+          startupTimeoutMs:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
+
       - type: object
         additionalProperties: false
         required: [action, imagePath]
@@ -128,11 +198,15 @@ p1_image:
             type: string
           resolution:
             type: string
-            description: Upscale ratio or target size (mflux supports e.g. 2x).
+            description: >
+              mflux supports values like 2x.
+              ComfyUI: you can also pass 2x to infer width/height.
           width:
             type: integer
+            description: ComfyUI only when resolution not provided.
           height:
             type: integer
+            description: ComfyUI only when resolution not provided.
           softness:
             type: number
             description: mflux only. 0..1.
@@ -143,8 +217,23 @@ p1_image:
             type: integer
           quantize:
             type: integer
-            description: mflux quantization level (e.g. 8).
+            description: mflux only. Quantization level (e.g. 8).
           outputPath:
             type: string
+          filenamePrefix:
+            type: string
+            description: ComfyUI only. SaveImage prefix.
           timeoutMs:
             type: integer
+          comfyRoot:
+            type: string
+          pythonPath:
+            type: string
+          port:
+            type: integer
+          headed:
+            type: boolean
+          startupTimeoutMs:
+            type: integer
+          forceInstallRequirements:
+            type: boolean
