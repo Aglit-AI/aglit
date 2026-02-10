@@ -1561,17 +1561,23 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   const appPublicKey = readSparklePublicKeyFromApp(packagedAppPath);
   const keychainPublicKey = readSparklePublicKeyFromKeychain();
 
-  // Decide whether to sign using the macOS Keychain key (preferred for local releases)
-  // or an explicit private key file (preferred for CI).
+  // Decide whether to sign using the macOS Keychain key or an explicit private key file.
   //
-  // If the packaged app's SUPublicEDKey matches the keychain key, default to keychain
-  // signing to avoid accidental mismatches from stale env files.
+  // Keychain signing can block in non-interactive environments due to Keychain access prompts.
+  // If a private key (or key file) is provided via env, prefer file signing by default.
+  const hasFileKeyMaterial =
+    Boolean(String(keyFileOverride || '').trim()) || Boolean(String(privateKey || '').trim());
   let signingMode = 'file';
   if (signingModeOverride === 'keychain' || signingModeOverride === 'file') {
     signingMode = signingModeOverride;
+  } else if (hasFileKeyMaterial) {
+    signingMode = 'file';
   } else if (appPublicKey && keychainPublicKey && appPublicKey === keychainPublicKey) {
     signingMode = 'keychain';
   }
+  log(
+    `Sparkle signing mode: ${signingMode} (override=${signingModeOverride || 'none'}, hasFileKey=${hasFileKeyMaterial})`
+  );
 
   let keyPath = keyFileOverride;
   let tempKeyPath = null;
