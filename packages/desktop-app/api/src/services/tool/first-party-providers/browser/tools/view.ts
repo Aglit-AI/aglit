@@ -37,7 +37,9 @@ const normalizeExtensionWindowId = (windowId?: string): string | undefined => {
 };
 
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
-const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'gemini', 'qwen']);
+// Note: Exclude Gemini. For Gemini we prefer its native read_file tool on the local screenshot path
+// rather than sending base64 image blobs in tool results.
+const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'qwen']);
 
 @singleton()
 export class BrowserViewTool extends BaseBrowserTool {
@@ -215,11 +217,21 @@ export class BrowserViewTool extends BaseBrowserTool {
       }
     }
 
+    const sessionRelativeScreenshotPath =
+      sessionPath && screenshot.screenshotPath.startsWith(sessionPath)
+        ? './' + path.relative(sessionPath, screenshot.screenshotPath)
+        : screenshot.screenshotPath;
+
+    const guidanceLines: string[] = ['🖼️ Captured browser view.'];
+    // Provide a local path so vision-capable providers with native file tools (e.g., Gemini read_file)
+    // can load the image without base64.
+    guidanceLines.push(`Local screenshot path: ${sessionRelativeScreenshotPath}`);
+
     const result: CallToolResult = {
       content: [
         {
           type: 'text',
-          text: `🖼️ Captured browser view.`,
+          text: guidanceLines.join('\n'),
         },
         ...(inlineImageContent ? [inlineImageContent] : []),
         {
@@ -244,6 +256,8 @@ export class BrowserViewTool extends BaseBrowserTool {
         appId,
         streamId,
         screenshotPath: sharedScreenshotPath,
+        localScreenshotPath: screenshot.screenshotPath,
+        sessionRelativeScreenshotPath,
       },
     };
 

@@ -311,8 +311,9 @@ describe('Providers use native image viewing (no p1_file image_analyze)', () => 
     };
 
     // attachment: native multimodal image input.
-    // path: force the model to use either built-in vision tooling (Codex view_image) or
-    // consume the attached image content returned by p1_file view (Claude/Gemini).
+    // path: force the model to use either built-in vision tooling (Codex view_image),
+    // consume the attached image content returned by p1_file view (Claude),
+    // or use the provider's native read_file tool on the session read path (Gemini).
     const args: any =
       mode === 'attachment'
         ? {
@@ -330,15 +331,26 @@ describe('Providers use native image viewing (no p1_file image_analyze)', () => 
                 'Do NOT call p1_file action="image_analyze".',
               ].join('\n'),
             }
-          : {
-              ...baseArgs,
-              message: [
-                ...promptLines,
-                `The image is at this path: ${imagePath}`,
-                'Call p1_file action="view" on that path and then answer from the attached image content.',
-                'Do NOT call p1_file action="image_analyze".',
-              ].join('\n'),
-            };
+          : provider === 'gemini'
+            ? {
+                ...baseArgs,
+                message: [
+                  ...promptLines,
+                  `The image is at this path: ${imagePath}`,
+                  'Call p1_file action="view" on that path to get a "Session read path".',
+                  'Then call your built-in read_file tool on the Session read path and answer from what you see.',
+                  'Do NOT call p1_file action="image_analyze".',
+                ].join('\n'),
+              }
+            : {
+                ...baseArgs,
+                message: [
+                  ...promptLines,
+                  `The image is at this path: ${imagePath}`,
+                  'Call p1_file action="view" on that path and then answer from the attached image content.',
+                  'Do NOT call p1_file action="image_analyze".',
+                ].join('\n'),
+              };
 
     const result = await harness.executeTool('p1_chat', args, 'root-agent', {
       timeout: 180000,
@@ -384,7 +396,8 @@ describe('Providers use native image viewing (no p1_file image_analyze)', () => 
 
     expect(usedImageAnalyze).toBe(false);
     if (mode === 'path' && provider !== 'codex') {
-      // In path mode, Claude/Gemini should call p1_file view and answer from the attached image content.
+      // In path mode, Claude/Gemini should call p1_file view.
+      // Claude answers from tool-result image content; Gemini should read the session read path via read_file.
       expect(usedFileView).toBe(true);
     }
 

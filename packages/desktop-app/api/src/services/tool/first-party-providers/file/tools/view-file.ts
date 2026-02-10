@@ -34,7 +34,9 @@ const VISION_CAPABLE_PROVIDERS = new Set(['codex', 'claude', 'gemini', 'qwen']);
 // For these, prefer view_image over inlining base64 into tool results.
 const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
 // Providers that can consume MCP tool result image content (type: "image").
-const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'gemini', 'qwen']);
+// Note: We intentionally exclude Gemini here. Gemini should prefer its native read_file tool on the
+// session-read link (no base64) rather than consuming large image blobs in tool results.
+const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'qwen']);
 
 export class ViewFileTool {
   get name(): string {
@@ -193,6 +195,13 @@ export class ViewFileTool {
               } Use the built-in view_image tool to inspect this image${
                 sessionReadPath ? ` (use the session read path above)` : ''
               }, then answer from what you see. Do not call p1_file action="image_analyze".`;
+            }
+            if (provider === 'gemini') {
+              return `Image file: ${absolutePath} (${fileSize}).${
+                sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
+              } Gemini should NOT use base64 from tool results. Instead: call p1_file view first (already done), then call Gemini's built-in read_file tool on the session read path${
+                sessionReadPath ? '' : ' (if present)'
+              } and answer from what you see. Do not call p1_file action="image_analyze".`;
             }
             return `Image file: ${absolutePath} (${fileSize}).${
               sessionReadPath ? ` Session read path: ${sessionReadPath}.` : ''
