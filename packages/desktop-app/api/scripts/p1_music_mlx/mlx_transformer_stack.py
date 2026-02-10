@@ -18,6 +18,7 @@ def stack_forward(
     *,
     hidden_states: mx.array,
     encoder_hidden_states: mx.array,
+    encoder_attention_mask: mx.array | None = None,
     temb: mx.array,
     cos: mx.array,
     sin: mx.array,
@@ -34,6 +35,7 @@ def stack_forward(
         x = block_forward(
             hidden_states=x,
             encoder_hidden_states=encoder_hidden_states,
+            encoder_attention_mask=encoder_attention_mask,
             temb=temb,
             cos=cos,
             sin=sin,

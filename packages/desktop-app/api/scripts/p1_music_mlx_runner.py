@@ -605,6 +605,9 @@ def _run_mlx_diffusion_repaint_or_create(
     encoder_full_mx,
     encoder_null_mx,
     encoder_only_text_mx,
+    encoder_full_mask_mx,
+    encoder_null_mask_mx,
+    encoder_only_text_mask_mx,
     decode_weights,
     rope_theta: float,
     attention_head_dim: int,
@@ -729,6 +732,7 @@ def _run_mlx_diffusion_repaint_or_create(
                 latents,
                 timestep=ts,
                 encoder_hidden_states=encoder_full_mx,
+                encoder_attention_mask=encoder_full_mask_mx,
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
@@ -738,6 +742,7 @@ def _run_mlx_diffusion_repaint_or_create(
                 latents,
                 timestep=ts,
                 encoder_hidden_states=encoder_null_mx,
+                encoder_attention_mask=encoder_null_mask_mx,
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
@@ -748,6 +753,7 @@ def _run_mlx_diffusion_repaint_or_create(
                     latents,
                     timestep=ts,
                     encoder_hidden_states=encoder_only_text_mx,
+                    encoder_attention_mask=encoder_only_text_mask_mx,
                     output_length=int(latents.shape[-1]),
                     weights=decode_weights,
                     attn_fp32=bool(attn_fp32),
@@ -778,6 +784,7 @@ def _run_mlx_diffusion_repaint_or_create(
                 latents,
                 timestep=ts,
                 encoder_hidden_states=encoder_full_mx,
+                encoder_attention_mask=encoder_full_mask_mx,
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
@@ -824,8 +831,12 @@ def _run_mlx_flowedit_masked_edit(
     edit_n_avg: int,
     encoder_src_mx,
     encoder_src_null_mx,
+    encoder_src_mask_mx,
+    encoder_src_null_mask_mx,
     encoder_tar_mx,
     encoder_tar_null_mx,
+    encoder_tar_mask_mx,
+    encoder_tar_null_mask_mx,
     decode_weights,
     attn_fp32: bool,
     parity_fp32: bool,
@@ -870,14 +881,19 @@ def _run_mlx_flowedit_masked_edit(
     mx.random.seed(int(seed))
     zt_edit = x_src  # clone not needed; we'll rebind
     xt_tar = None
+    # Match ACE-Step flowedit behavior:
+    # - During the "edit ODE" phase (i < n_max), APG momentum is applied to the *source* branch only.
+    # - During the final sampling phase (i >= n_max), APG momentum is applied to the *target* branch.
     momentum_src = MomentumBufferMLX()
-    momentum_tar = MomentumBufferMLX()
+    momentum_tar_last = MomentumBufferMLX()
 
     def _predict_cfg(
         latents: mx.array,
         *,
         encoder_cond: mx.array,
         encoder_uncond: mx.array,
+        encoder_cond_mask: mx.array,
+        encoder_uncond_mask: mx.array,
         momentum: MomentumBufferMLX | None,
     ):
         t_val = np.float32(t)
@@ -890,6 +906,7 @@ def _run_mlx_flowedit_masked_edit(
                 latents,
                 timestep=ts,
                 encoder_hidden_states=encoder_cond,
+                encoder_attention_mask=encoder_cond_mask,
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
@@ -898,12 +915,14 @@ def _run_mlx_flowedit_masked_edit(
 
         # Batch cond+uncond in one decode_forward call (closer to torch impl).
         enc2 = mx.concatenate([encoder_cond, encoder_uncond], axis=0)
+        mask2 = mx.concatenate([encoder_cond_mask, encoder_uncond_mask], axis=0)
         lat2 = mx.concatenate([latents, latents], axis=0)
         ts2 = mx.array(np.full((int(lat2.shape[0]),), t_val, dtype=np.float32))
         pred2 = decode_forward(
             lat2,
             timestep=ts2,
             encoder_hidden_states=enc2,
+            encoder_attention_mask=mask2,
             output_length=int(lat2.shape[-1]),
             weights=decode_weights,
             attn_fp32=bool(attn_fp32),
@@ -946,13 +965,18 @@ def _run_mlx_flowedit_masked_edit(
                     zt_src,
                     encoder_cond=encoder_src_mx,
                     encoder_uncond=encoder_src_null_mx,
+                    encoder_cond_mask=encoder_src_mask_mx,
+                    encoder_uncond_mask=encoder_src_null_mask_mx,
                     momentum=momentum_src,
                 )
+                # Important: no target momentum in phase 1 (closer to torch flowedit.calc_v()).
                 Vt_tar = _predict_cfg(
                     zt_tar,
                     encoder_cond=encoder_tar_mx,
                     encoder_uncond=encoder_tar_null_mx,
-                    momentum=momentum_tar,
+                    encoder_cond_mask=encoder_tar_mask_mx,
+                    encoder_uncond_mask=encoder_tar_null_mask_mx,
+                    momentum=None,
                 )
                 V_delta_avg = V_delta_avg + (Vt_tar.astype(mx.float32) - Vt_src.astype(mx.float32)) / float(
                     max(1, int(edit_n_avg))
@@ -977,7 +1001,9 @@ def _run_mlx_flowedit_masked_edit(
                 xt_tar,
                 encoder_cond=encoder_tar_mx,
                 encoder_uncond=encoder_tar_null_mx,
-                momentum=momentum_tar,
+                encoder_cond_mask=encoder_tar_mask_mx,
+                encoder_uncond_mask=encoder_tar_null_mask_mx,
+                momentum=momentum_tar_last,
             )
             xt_tar = xt_tar.astype(mx.float32) + mx.array((t_im1 - t_i), dtype=mx.float32) * Vt_tar.astype(mx.float32)
             xt_tar = xt_tar.astype(mx.float16)
@@ -1391,7 +1417,7 @@ def main() -> None:
 
     # 3) Conditioning encodings (torch lightweight encoder modules)
     t1 = time.time()
-    enc_full_t, _enc_mask = _encode_conditioning_torch(
+    enc_full_t, enc_full_mask_t = _encode_conditioning_torch(
         text_hidden_states=text_hidden_cpu,
         text_attention_mask=text_mask_cpu,
         speaker_embeds=speaker_embeds,
@@ -1399,16 +1425,10 @@ def main() -> None:
         lyric_mask=lyric_mask,
         enc_modules=enc_modules,
     )
-    # MLX decode path currently ignores encoder masks. Emulate masking by zeroing masked positions
-    # in encoder_hidden_states so uncond / only-text / no-lyric paths work correctly.
-    try:
-        enc_full_t = enc_full_t * _enc_mask.unsqueeze(-1).to(dtype=enc_full_t.dtype)
-    except Exception:
-        pass
     # Null: zero speaker + zero text + zero lyric tokens.
     # IMPORTANT: match ACE-Step flowedit CFG behavior: lyric_mask is zeroed for uncond.
     lyric_mask_zero = torch.zeros_like(lyric_mask)
-    enc_null_t, _ = _encode_conditioning_torch(
+    enc_null_t, enc_null_mask_t = _encode_conditioning_torch(
         text_hidden_states=torch.zeros_like(text_hidden_cpu),
         text_attention_mask=text_mask_cpu,
         speaker_embeds=torch.zeros_like(speaker_embeds),
@@ -1416,12 +1436,8 @@ def main() -> None:
         lyric_mask=lyric_mask_zero,
         enc_modules=enc_modules,
     )
-    try:
-        enc_null_t = enc_null_t * (_.unsqueeze(-1).to(dtype=enc_null_t.dtype))
-    except Exception:
-        pass
     # Only-text: zero lyric tokens, keep text
-    enc_only_text_t, _ = _encode_conditioning_torch(
+    enc_only_text_t, enc_only_text_mask_t = _encode_conditioning_torch(
         text_hidden_states=text_hidden_cpu,
         text_attention_mask=text_mask_cpu,
         speaker_embeds=torch.zeros_like(speaker_embeds),
@@ -1429,10 +1445,6 @@ def main() -> None:
         lyric_mask=lyric_mask_zero,
         enc_modules=enc_modules,
     )
-    try:
-        enc_only_text_t = enc_only_text_t * (_.unsqueeze(-1).to(dtype=enc_only_text_t.dtype))
-    except Exception:
-        pass
     ms_encode = int((time.time() - t1) * 1000)
 
     # Source encodings for FlowEdit
@@ -1444,7 +1456,7 @@ def main() -> None:
             src_lyric_token_idx = torch.tensor(ids, dtype=torch.long).view(1, -1)
             src_lyric_mask = torch.ones((1, int(src_lyric_token_idx.shape[1])), dtype=torch.long)
         t1b = time.time()
-        enc_src_t, _ = _encode_conditioning_torch(
+        enc_src_t, enc_src_mask_t = _encode_conditioning_torch(
             text_hidden_states=src_text_hidden_cpu,
             text_attention_mask=src_text_mask_cpu,
             speaker_embeds=speaker_embeds,
@@ -1452,11 +1464,7 @@ def main() -> None:
             lyric_mask=src_lyric_mask,
             enc_modules=enc_modules,
         )
-        try:
-            enc_src_t = enc_src_t * (_.unsqueeze(-1).to(dtype=enc_src_t.dtype))
-        except Exception:
-            pass
-        enc_src_null_t, _ = _encode_conditioning_torch(
+        enc_src_null_t, enc_src_null_mask_t = _encode_conditioning_torch(
             text_hidden_states=torch.zeros_like(src_text_hidden_cpu),
             text_attention_mask=src_text_mask_cpu,
             speaker_embeds=torch.zeros_like(speaker_embeds),
@@ -1464,22 +1472,25 @@ def main() -> None:
             lyric_mask=torch.zeros_like(src_lyric_mask),
             enc_modules=enc_modules,
         )
-        try:
-            enc_src_null_t = enc_src_null_t * (_.unsqueeze(-1).to(dtype=enc_src_null_t.dtype))
-        except Exception:
-            pass
         ms_encode_src = int((time.time() - t1b) * 1000)
         enc_src_mx = mx.array(enc_src_t.detach().cpu().numpy().astype(np.float16, copy=False))
+        enc_src_mask_mx = mx.array(enc_src_mask_t.detach().cpu().numpy().astype(np.float32, copy=False))
         enc_src_null_mx = mx.array(enc_src_null_t.detach().cpu().numpy().astype(np.float16, copy=False))
+        enc_src_null_mask_mx = mx.array(enc_src_null_mask_t.detach().cpu().numpy().astype(np.float32, copy=False))
     else:
         ms_encode_src = 0
         enc_src_mx = None
         enc_src_null_mx = None
+        enc_src_mask_mx = None
+        enc_src_null_mask_mx = None
 
     # Convert to MLX arrays once.
     enc_full_mx = mx.array(enc_full_t.detach().cpu().numpy().astype(np.float16, copy=False))
+    enc_full_mask_mx = mx.array(enc_full_mask_t.detach().cpu().numpy().astype(np.float32, copy=False))
     enc_null_mx = mx.array(enc_null_t.detach().cpu().numpy().astype(np.float16, copy=False))
+    enc_null_mask_mx = mx.array(enc_null_mask_t.detach().cpu().numpy().astype(np.float32, copy=False))
     enc_only_text_mx = mx.array(enc_only_text_t.detach().cpu().numpy().astype(np.float16, copy=False))
+    enc_only_text_mask_mx = mx.array(enc_only_text_mask_t.detach().cpu().numpy().astype(np.float32, copy=False))
 
     # 4) Source latents (repaint/edit only)
     src_latents = None
@@ -1509,8 +1520,12 @@ def main() -> None:
             edit_n_avg=int(_integer(config.get("edit_n_avg"), 1)),
             encoder_src_mx=enc_src_mx,
             encoder_src_null_mx=enc_src_null_mx,
+            encoder_src_mask_mx=enc_src_mask_mx,
+            encoder_src_null_mask_mx=enc_src_null_mask_mx,
             encoder_tar_mx=enc_full_mx,
             encoder_tar_null_mx=enc_null_mx,
+            encoder_tar_mask_mx=enc_full_mask_mx,
+            encoder_tar_null_mask_mx=enc_null_mask_mx,
             decode_weights=decode_weights,
             attn_fp32=bool(attn_fp32),
             parity_fp32=bool(parity_fp32),
@@ -1536,6 +1551,9 @@ def main() -> None:
             encoder_full_mx=enc_full_mx,
             encoder_null_mx=enc_null_mx,
             encoder_only_text_mx=enc_only_text_mx,
+            encoder_full_mask_mx=enc_full_mask_mx,
+            encoder_null_mask_mx=enc_null_mask_mx,
+            encoder_only_text_mask_mx=enc_only_text_mask_mx,
             decode_weights=decode_weights,
             rope_theta=float(tcfg.rope_theta),
             attention_head_dim=int(tcfg.attention_head_dim),

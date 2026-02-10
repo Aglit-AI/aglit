@@ -114,6 +114,7 @@ def block_forward(
     *,
     hidden_states: mx.array,  # [B, S, dim]
     encoder_hidden_states: mx.array,  # [B, S2, dim]
+    encoder_attention_mask: Optional[mx.array] = None,  # [B, S2]
     temb: mx.array,  # [B, 6*dim]
     cos: mx.array,  # [S, head_dim]
     sin: mx.array,  # [S, head_dim]
@@ -162,6 +163,7 @@ def block_forward(
     cross_out = sdp_cross_attention_forward(
         hidden_states=hs_after_self,
         encoder_hidden_states=encoder_hidden_states,
+        encoder_attention_mask=encoder_attention_mask,
         weights=weights.cross_attn,
         heads=heads,
         cos=cos,

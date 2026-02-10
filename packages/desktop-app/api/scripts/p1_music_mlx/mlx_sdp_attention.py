@@ -57,6 +57,7 @@ def sdp_cross_attention_forward(
     *,
     hidden_states: mx.array,  # [B, S, dim]
     encoder_hidden_states: mx.array,  # [B, S2, dim]
+    encoder_attention_mask: Optional[mx.array] = None,  # [B, S2] with 1=keep, 0=mask
     weights: SDPAWeights,
     heads: int,
     cos: mx.array,  # [S, head_dim]
@@ -101,7 +102,9 @@ def sdp_cross_attention_forward(
     # fused SDPA implementation which is dramatically faster on Metal.
     # For parity mode, keep attention math in fp32 to better match torch's SDPA behavior
     # and to avoid fp16 overflow in deep stacks.
-    if parity_fp32:
+    # With encoder masks enabled, keep attention math in fp32 for stability. The masked path
+    # adds large negative biases which are prone to fp16 underflow/NaNs in deep stacks.
+    if parity_fp32 or (encoder_attention_mask is not None):
         q_attn = q.astype(mx.float32)
         k_attn = k.astype(mx.float32)
         v_attn = v.astype(mx.float32)
@@ -110,10 +113,24 @@ def sdp_cross_attention_forward(
         k_attn = k.astype(attn_compute_dtype)
         v_attn = v.astype(attn_compute_dtype)
 
-    if not parity_fp32 and hasattr(mx, "fast") and hasattr(mx.fast, "scaled_dot_product_attention"):
+    # NOTE: We must support encoder attention masks for correct CFG/uncond behavior in ACE-Step.
+    # MLX's fused SDPA may or may not support additive masks consistently across versions, so
+    # fall back to the explicit path when a mask is provided.
+    if (
+        encoder_attention_mask is None
+        and (not parity_fp32)
+        and hasattr(mx, "fast")
+        and hasattr(mx.fast, "scaled_dot_product_attention")
+    ):
         out = mx.fast.scaled_dot_product_attention(q_attn, k_attn, v_attn, scale=scale, mask=None)
     else:
         scores = mx.matmul(q_attn, mx.transpose(k_attn, (0, 1, 3, 2))) * scale
+        if encoder_attention_mask is not None:
+            # encoder_attention_mask: [B, S2] -> [B, 1, 1, S2]
+            m = encoder_attention_mask.astype(mx.float32)
+            m = mx.reshape(m, (int(m.shape[0]), 1, 1, int(m.shape[1])))
+            # Add a large negative bias where m==0 so softmax gives ~0 probability.
+            scores = scores + (mx.array(-1.0e4, dtype=mx.float32) * (1.0 - m))
         # Implement a numerically-stable softmax explicitly. MLX's built-in softmax
         # can differ slightly from torch's CPU implementation; this version reduces
         # parity drift on exported fixtures.

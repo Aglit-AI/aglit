@@ -291,6 +291,7 @@ def decode_forward(
     *,
     timestep: mx.array,  # [B] (int/float)
     encoder_hidden_states: mx.array,  # [B, S2, dim]
+    encoder_attention_mask: mx.array | None = None,  # [B, S2] with 1=keep, 0=mask
     output_length: int,
     weights: DecodeWeights,
     attn_fp32: bool = True,
@@ -329,6 +330,7 @@ def decode_forward(
     hs2 = stack_forward(
         hidden_states=hidden_states,
         encoder_hidden_states=encoder_hidden_states,
+        encoder_attention_mask=encoder_attention_mask,
         temb=temb,
         cos=cos,
         sin=sin,
