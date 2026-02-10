@@ -61,40 +61,6 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
 
       const allTools = await toolsProviderService.getAllProviderTools();
 
-      const stripLegacyImageAnalyzeForRootAgent = (tool: any): any => {
-        if (!minimalSchema) return tool;
-        if (agentId !== 'root-agent') return tool;
-
-        const toolId = typeof tool?.id === 'string' ? tool.id : '';
-        const toolName = typeof tool?.name === 'string' ? tool.name : '';
-        if (toolId !== 'p1_file' && toolName !== 'p1_file') {
-          return tool;
-        }
-
-        const cloned = { ...tool };
-        // Avoid surfacing the legacy action in the LLM tool list for root-agent.
-        // Root-agent (and modern providers) should use native image viewing instead.
-        const schema =
-          tool?.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema : null;
-        if (schema) {
-          const nextSchema = JSON.parse(JSON.stringify(schema));
-          const actionProp = nextSchema?.properties?.action;
-          if (actionProp && Array.isArray(actionProp.enum)) {
-            actionProp.enum = actionProp.enum.filter((v: any) => v !== 'image_analyze');
-          }
-          if (nextSchema?.properties && typeof nextSchema.properties === 'object') {
-            delete nextSchema.properties.query;
-            delete nextSchema.properties.provider;
-            delete nextSchema.properties.model;
-          }
-          cloned.inputSchema = nextSchema;
-        }
-
-        cloned.description =
-          'Unified file operations tool. Root-agent: image_analyze is disabled (use view_image / normal file viewing).';
-        return cloned;
-      };
-
       // Helper to return minimal schema (only what MCP/LLM needs)
       const toMinimalSchema = (tool: any): any => {
         if (!minimalSchema) return tool;
@@ -104,7 +70,7 @@ export function createUserToolsRouter(deps: UserToolsRouterDependencies, config:
           description: tool.description,
           inputSchema: tool.inputSchema,
         };
-        return stripLegacyImageAnalyzeForRootAgent(minimal);
+        return minimal;
       };
 
       const availableTools: any[] = [];

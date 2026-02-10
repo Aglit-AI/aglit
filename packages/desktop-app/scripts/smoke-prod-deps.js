@@ -266,6 +266,23 @@ async function main() {
   if (!fileExists(resourcesRoot)) {
     fail(`resources root missing at ${resourcesRoot}`);
   }
+
+  // Packaged builds must bundle action tools so p1_custom can invoke first-party web/app/device tools
+  // (e.g. custom_chatgpt). In dev-runtime-emulation we still load action tools directly from the
+  // workspace, so only enforce this when validating a real packaged app bundle.
+  if (overrideResourcesRoot) {
+    const requiredActionTool = path.join(
+      resourcesRoot,
+      'action-tools',
+      'web-tools',
+      'custom_chatgpt',
+      'metadata.json'
+    );
+    if (!fileExists(requiredActionTool)) {
+      fail(`packaged action tools missing (expected ${requiredActionTool})`);
+    }
+    ok('packaged action tools present (custom_chatgpt)');
+  }
   const nodePath = path.join(
     runtimeRoot,
     'dist-electron',

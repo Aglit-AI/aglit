@@ -27,8 +27,6 @@ type FileAction =
   | 'open'
   | 'session_write';
 
-const VISION_CAPABLE_PROVIDERS = new Set<Provider>(['codex', 'claude', 'gemini', 'qwen']);
-
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
 }
@@ -84,31 +82,6 @@ export class FileTool implements FileToolInterface {
 
     if (!action) {
       return this.createErrorResult('action is required');
-    }
-
-    const provider = context?.provider;
-    // Root-agent + vision-capable providers should not use the legacy "image_analyze" path.
-    // Instead, return a normal view response (which includes an inline image attachment for
-    // Gemini/Claude/Qwen, or a session read path for Codex). Returning success here avoids
-    // the common "retry loop" where the LLM keeps calling image_analyze after an error.
-    if (action === 'image_analyze') {
-      const providerSupportsVision = provider ? VISION_CAPABLE_PROVIDERS.has(provider) : false;
-      const isRootAgent = context?.agentId === 'root-agent';
-      if (isRootAgent || providerSupportsVision) {
-        const viewArgs = { ...args, action: 'view' as const };
-        const viewResult = await this.viewTool.execute(terminalService, viewArgs, context);
-        const existingContent = Array.isArray(viewResult.content) ? viewResult.content : [];
-        const guidance = isRootAgent
-          ? 'image_analyze is disabled for root-agent. Returned a normal image view result instead.'
-          : `This session is using ${provider}, which supports vision. Returned a normal image view result instead (do not call p1_file action="image_analyze").`;
-        return {
-          ...viewResult,
-          // Preserve errors from view (e.g. file not found), but avoid throwing an error just
-          // because the caller requested image_analyze.
-          isError: viewResult.isError === true,
-          content: [{ type: 'text', text: guidance }, ...existingContent],
-        };
-      }
     }
 
     const isCodexProvider = context?.provider === 'codex';

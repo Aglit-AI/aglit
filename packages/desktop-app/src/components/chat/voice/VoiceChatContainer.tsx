@@ -1663,7 +1663,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const getRandomIntroPhrase = useCallback(() => {
     const validPhrases = introductionPhrases.filter(p => typeof p === 'string' && p.trim());
     if (validPhrases.length === 0) {
-      return null;
+      // Voice mode should always have *some* greeting; otherwise the UI can appear "blank".
+      return 'Hi. What can I help you with?';
     }
     return validPhrases[Math.floor(Math.random() * validPhrases.length)]?.trim() || null;
   }, [introductionPhrases]);

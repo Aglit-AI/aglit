@@ -895,6 +895,24 @@ async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
 async function findSystemPython(): Promise<{ executable: string; args: string[] } | null> {
   const candidates: Array<{ executable: string; args: string[] }> = [];
 
+  // Prefer bundled python-build-standalone when available (packaged app and dev-runtime-emulation).
+  // This avoids relying on a separately installed system Python, and makes STT recovery possible
+  // even if runtime asset extraction failed.
+  try {
+    const bundledHome = PathManager.getBundledPythonHomePath();
+    if (bundledHome) {
+      const bundledExec =
+        process.platform === 'win32'
+          ? path.join(bundledHome, 'python.exe')
+          : path.join(bundledHome, 'bin', 'python3.11');
+      if (fs.existsSync(bundledExec)) {
+        candidates.push({ executable: bundledExec, args: [] });
+      }
+    }
+  } catch {
+    // Ignore; bundled python is optional.
+  }
+
   if (process.platform === 'win32') {
     candidates.push({ executable: 'py', args: ['-3.12'] });
     candidates.push({ executable: 'py', args: ['-3.11'] });
@@ -974,6 +992,7 @@ async function createWhisperVenv(): Promise<void> {
   const venvResult = spawnSync(python.executable, [...python.args, '-m', 'venv', venvDir], {
     encoding: 'utf8',
     timeout: 120000,
+    env: getPythonEnv(),
   });
   if (venvResult.status !== 0) {
     throw new Error(`Failed to create venv: ${venvResult.stderr || venvResult.error}`);
@@ -1021,6 +1040,32 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
       }
     }
 
+    // Recovery path: if runtime asset extraction failed (network, permissions, etc.),
+    // try bootstrapping a venv locally using bundled python-build-standalone (preferred)
+    // or system Python. This keeps STT from being permanently broken.
+    const allowBootstrap = (process.env.AGLIT_STT_BOOTSTRAP_VENV || '').trim() !== '0';
+    if (allowBootstrap) {
+      try {
+        console.warn(
+          `⚠️ [STTBridge] Whisper venv missing after waiting; attempting bootstrap install...`
+        );
+        try {
+          fs.rmSync(venvPath, { recursive: true, force: true });
+        } catch {}
+        await createWhisperVenv();
+        if (await isPythonEnvReady(60000)) {
+          console.warn(`✅ [STTBridge] Whisper venv bootstrapped successfully`);
+          return;
+        }
+      } catch (bootstrapError: any) {
+        console.warn(
+          `⚠️ [STTBridge] Whisper venv bootstrap failed: ${
+            bootstrapError?.message ?? String(bootstrapError)
+          }`
+        );
+      }
+    }
+
     throw new Error(
       `Whisper Python environment not found at ${venvPath}. ` +
         `The venv should be provided by runtime assets (stt.tar.gz) and extracted on startup. ` +
@@ -1038,6 +1083,31 @@ async function ensurePythonEnvironment(maxWaitMs = 120000): Promise<void> {
         `✅ [STTBridge] Whisper venv fully ready after ${Math.round((Date.now() - startWait) / 1000)}s`
       );
       return;
+    }
+  }
+
+  // One last recovery attempt: if we have a Python binary but are missing the required module,
+  // try bootstrapping/reinstalling the venv.
+  const allowBootstrap = (process.env.AGLIT_STT_BOOTSTRAP_VENV || '').trim() !== '0';
+  if (allowBootstrap) {
+    try {
+      console.warn(
+        `⚠️ [STTBridge] Whisper venv incomplete (${backendName} missing); attempting bootstrap reinstall...`
+      );
+      try {
+        fs.rmSync(venvPath, { recursive: true, force: true });
+      } catch {}
+      await createWhisperVenv();
+      if (await isPythonEnvReady(60000)) {
+        console.warn(`✅ [STTBridge] Whisper venv bootstrapped successfully`);
+        return;
+      }
+    } catch (bootstrapError: any) {
+      console.warn(
+        `⚠️ [STTBridge] Whisper venv bootstrap failed: ${
+          bootstrapError?.message ?? String(bootstrapError)
+        }`
+      );
     }
   }
 

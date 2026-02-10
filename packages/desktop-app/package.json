@@ -282,6 +282,42 @@
     ],
     "extraResources": [
       {
+        "from": "../../packages/web-tools/dist/tools",
+        "to": "action-tools/web-tools",
+        "filter": [
+          "**/*",
+          "!**/*.test.*",
+          "!**/*.e2e.*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/.DS_Store"
+        ]
+      },
+      {
+        "from": "../../packages/app-tools/dist/tools",
+        "to": "action-tools/app-tools",
+        "filter": [
+          "**/*",
+          "!**/*.test.*",
+          "!**/*.e2e.*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/.DS_Store"
+        ]
+      },
+      {
+        "from": "../../packages/device-tools/dist/tools",
+        "to": "action-tools/device-tools",
+        "filter": [
+          "**/*",
+          "!**/*.test.*",
+          "!**/*.e2e.*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/.DS_Store"
+        ]
+      },
+      {
         "from": "../../packages/chrome-extension",
         "to": "chrome-extension",
         "filter": [

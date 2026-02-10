@@ -1706,8 +1706,29 @@ export class AutoUpdaterService extends EventEmitter {
     this.stopSparkleProgressMonitor();
 
     const total = options.totalBytes && options.totalBytes > 0 ? options.totalBytes : 0;
-    const bundleId = this.readMacBundleIdentifier(options.appBundlePath);
-    if (!bundleId) {
+    // Prefer Electron's cache path, which already resolves to:
+    // macOS: ~/Library/Caches/<bundleId>
+    // This avoids parsing Info.plist (can be binary plist and not UTF-8).
+    let appCacheRoot: string | null = null;
+    try {
+      // Electron supports app.getPath('cache') in practice, but some @types/electron versions
+      // don't include it in the PathName union.
+      const candidate = app.getPath('cache' as any);
+      appCacheRoot =
+        typeof candidate === 'string' && candidate.trim().length > 0 ? candidate : null;
+    } catch {
+      appCacheRoot = null;
+    }
+
+    // Fallback to bundle identifier parsing if needed (best-effort).
+    if (!appCacheRoot) {
+      const bundleId = this.readMacBundleIdentifier(options.appBundlePath);
+      if (bundleId) {
+        appCacheRoot = path.join(os.homedir(), 'Library', 'Caches', bundleId);
+      }
+    }
+
+    if (!appCacheRoot) {
       // Still send a 0% progress event so the UI flips into a downloading state.
       this.sendToRenderer('update-download-progress', {
         bytesPerSecond: 0,
@@ -1718,13 +1739,7 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    const sparkleRoot = path.join(
-      os.homedir(),
-      'Library',
-      'Caches',
-      bundleId,
-      'org.sparkle-project.Sparkle'
-    );
+    const sparkleRoot = path.join(appCacheRoot, 'org.sparkle-project.Sparkle');
     const candidateDirs = [
       path.join(sparkleRoot, 'PersistentDownloads'),
       path.join(sparkleRoot, 'Installation'),

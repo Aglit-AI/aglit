@@ -1108,7 +1108,12 @@ def _run_mlx_flowedit_masked_edit(
 
     do_cfg = not (float(guidance_scale) == 0.0 or float(guidance_scale) == 1.0)
     n_min = int(int(steps) * float(edit_n_min))
+    # Interpret edit_n_max as a fraction of the trajectory where 1.0 means "include the final step".
+    # Our loop indices are [0, steps-1], so clamp n_max accordingly.
     n_max = int(int(steps) * float(edit_n_max))
+    n_max = max(0, min(int(steps) - 1, n_max))
+    if n_max < n_min:
+        n_max = n_min
     if n_max < n_min:
         n_max = n_min
 

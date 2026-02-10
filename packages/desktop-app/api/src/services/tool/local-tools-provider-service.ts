@@ -504,6 +504,26 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const projectRoot = findProjectRoot();
 
     const possiblePaths = [
+      // Packaged app: action tools are bundled into Resources/action-tools/**.
+      ...(process.resourcesPath
+        ? [
+            path.join(process.resourcesPath, 'action-tools', 'web-tools'),
+            path.join(process.resourcesPath, 'action-tools', 'app-tools'),
+            path.join(process.resourcesPath, 'action-tools', 'device-tools'),
+          ]
+        : []),
+      // Packaged app / dev fallback: resolve via PathManager's resources root.
+      ...(() => {
+        try {
+          return [
+            PathManager.getDesktopResourcesPath('action-tools', 'web-tools'),
+            PathManager.getDesktopResourcesPath('action-tools', 'app-tools'),
+            PathManager.getDesktopResourcesPath('action-tools', 'device-tools'),
+          ];
+        } catch {
+          return [];
+        }
+      })(),
       // From discovered project root
       projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'dist', 'tools') : null,
       projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'dist', 'tools') : null,
