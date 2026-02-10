@@ -2441,7 +2441,13 @@ async function main() {
     await packageInstallers({ noSign, version: newVersion, previousVersion });
 
     // 3b. Generate Sparkle appcast + deltas (macOS only)
-    generateSparkleAppcast(newVersion, { previousVersion });
+    // Build-only runs are intended for local packaging validation and should not
+    // fail due to Sparkle appcast/delta generation (which can be disk/network heavy).
+    if (!buildOnly) {
+      generateSparkleAppcast(newVersion, { previousVersion });
+    } else {
+      log('Skipping Sparkle appcast/delta generation (--build-only).');
+    }
 
     const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
 
