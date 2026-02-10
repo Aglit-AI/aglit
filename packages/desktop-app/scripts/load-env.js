@@ -36,6 +36,13 @@ function loadEnvFile() {
     console.log('⚠️  SKIP_CODE_SIGNING=1 - skipping code signing configuration');
     // Also disable electron-builder's auto-discovery to fully skip signing
     process.env.CSC_IDENTITY_AUTO_DISCOVERY = 'false';
+    // Prevent electron-builder from attempting to sign when a signing identity is already
+    // present in the ambient environment (e.g. loaded by a parent deploy script).
+    delete process.env.CSC_NAME;
+    delete process.env.CSC_LINK;
+    delete process.env.CSC_KEY_PASSWORD;
+    delete process.env.CSC_INSTALLER_LINK;
+    delete process.env.CSC_INSTALLER_KEY_PASSWORD;
     return;
   }
 
