@@ -47,8 +47,13 @@ const sparkleFeedUrl =
   process.env.AGLIT_SPARKLE_FEED_URL ||
   process.env.AGLIT_SPARKLE_UPDATE_URL ||
   'https://github.com/Aglit-AI/desktop-app-release-mac/releases/latest/download/appcast.xml';
+// Sparkle EdDSA public key used by the app to validate update signatures.
+// This is intentionally committed (public key only) to avoid relying on local env files.
+// If you need to rotate this, you must also rotate the signing private key and ensure
+// older versions can still validate the appcast they fetch.
+const DEFAULT_SPARKLE_PUBLIC_KEY = 'qIbxPdsckQqqpboBN8dkEu/hPSZk7zG4Tyc1XionD/E=';
 const sparklePublicKey =
-  process.env.AGLIT_SPARKLE_PUBLIC_KEY || process.env.SPARKLE_PUBLIC_KEY || '';
+  process.env.AGLIT_SPARKLE_PUBLIC_KEY || process.env.SPARKLE_PUBLIC_KEY || DEFAULT_SPARKLE_PUBLIC_KEY;
 
 if (Array.isArray(config.asarUnpack)) {
   if (!config.asarUnpack.includes('dist-electron/desktop-app/native/**')) {

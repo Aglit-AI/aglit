@@ -38,6 +38,7 @@ const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const SPARKLE_RESOURCES_DIR = path.join(__dirname, '..', 'resources', 'sparkle-cli');
 const SPARKLE_GENERATE_APPCAST = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_appcast');
+const SPARKLE_GENERATE_KEYS = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_keys');
 const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip';
 const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION || '').trim();
 const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
@@ -1499,28 +1500,134 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
 
   const keyFileOverride = process.env.AGLIT_SPARKLE_KEY_FILE || process.env.SPARKLE_KEY_FILE || '';
   const privateKey = process.env.AGLIT_SPARKLE_PRIVATE_KEY || process.env.SPARKLE_PRIVATE_KEY || '';
+  const signingModeOverride = (process.env.AGLIT_SPARKLE_SIGNING_MODE || '').trim().toLowerCase();
+
+  const resolvePackagedMacAppBundle = () => {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    return path.join(getReleaseDir(), `mac-${arch}`, 'Aglit AI.app');
+  };
+
+  const readSparklePublicKeyFromApp = appBundlePath => {
+    try {
+      const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+      if (!fs.existsSync(plistPath)) return '';
+      const value = execSync(`/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "${plistPath}"`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      return value;
+    } catch {
+      return '';
+    }
+  };
+
+  const readSparklePublicKeyFromKeychain = () => {
+    try {
+      const out = execSync(`"${SPARKLE_GENERATE_KEYS}" -p`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      // generate_keys prints the public key on the last line.
+      const lines = out
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .filter(Boolean);
+      return lines[lines.length - 1] || '';
+    } catch {
+      return '';
+    }
+  };
+
+  const deriveSparklePublicKeyFromPrivateKeyText = keyText => {
+    // Sparkle's exported private key (generate_keys -x) is base64 encoding of the 32-byte seed.
+    // Some setups may provide a 64-byte secret key; support both.
+    const nacl = require('tweetnacl');
+    const trimmed = String(keyText || '').trim();
+    if (!trimmed) return '';
+    const bytes = Buffer.from(trimmed, 'base64');
+    if (bytes.length !== 32 && bytes.length !== 64) {
+      throw new Error(
+        `Unexpected Sparkle private key length (${bytes.length} bytes after base64 decode)`
+      );
+    }
+    const kp =
+      bytes.length === 32
+        ? nacl.sign.keyPair.fromSeed(new Uint8Array(bytes))
+        : nacl.sign.keyPair.fromSecretKey(new Uint8Array(bytes));
+    return Buffer.from(kp.publicKey).toString('base64');
+  };
+
+  const packagedAppPath = resolvePackagedMacAppBundle();
+  const appPublicKey = readSparklePublicKeyFromApp(packagedAppPath);
+  const keychainPublicKey = readSparklePublicKeyFromKeychain();
+
+  // Decide whether to sign using the macOS Keychain key (preferred for local releases)
+  // or an explicit private key file (preferred for CI).
+  //
+  // If the packaged app's SUPublicEDKey matches the keychain key, default to keychain
+  // signing to avoid accidental mismatches from stale env files.
+  let signingMode = 'file';
+  if (signingModeOverride === 'keychain' || signingModeOverride === 'file') {
+    signingMode = signingModeOverride;
+  } else if (appPublicKey && keychainPublicKey && appPublicKey === keychainPublicKey) {
+    signingMode = 'keychain';
+  }
 
   let keyPath = keyFileOverride;
   let tempKeyPath = null;
-  if (!keyPath) {
-    if (!privateKey) {
-      error(
-        'Missing Sparkle private key. Set AGLIT_SPARKLE_PRIVATE_KEY or AGLIT_SPARKLE_KEY_FILE.'
-      );
+  if (signingMode === 'file') {
+    if (!keyPath) {
+      if (!privateKey) {
+        error(
+          'Missing Sparkle private key. Set AGLIT_SPARKLE_PRIVATE_KEY or AGLIT_SPARKLE_KEY_FILE, or set AGLIT_SPARKLE_SIGNING_MODE=keychain.'
+        );
+        process.exit(1);
+      }
+      tempKeyPath = path.join(os.tmpdir(), `sparkle-key-${Date.now()}.txt`);
+      fs.writeFileSync(tempKeyPath, privateKey.trim(), { mode: 0o600 });
+      keyPath = tempKeyPath;
+    }
+
+    // Fail fast if the signing private key doesn't match what the packaged app will use to verify updates.
+    // This is critical: the currently installed app validates the appcast using SUPublicEDKey.
+    try {
+      const keyText = keyPath ? fs.readFileSync(keyPath, 'utf8') : '';
+      const derivedPublicKey = deriveSparklePublicKeyFromPrivateKeyText(keyText);
+      if (appPublicKey && derivedPublicKey && appPublicKey !== derivedPublicKey) {
+        error('Sparkle signing key mismatch detected.');
+        error(
+          `Packaged app SUPublicEDKey (${appPublicKey}) does not match derived public key (${derivedPublicKey}).`
+        );
+        error(
+          'Fix: update your Sparkle signing private key to match the app key, or set AGLIT_SPARKLE_SIGNING_MODE=keychain for local releases.'
+        );
+        process.exit(1);
+      }
+    } catch (err) {
+      error(`Sparkle signing key validation failed: ${err.message}`);
       process.exit(1);
     }
-    tempKeyPath = path.join(os.tmpdir(), `sparkle-key-${Date.now()}.txt`);
-    fs.writeFileSync(tempKeyPath, privateKey.trim(), { mode: 0o600 });
-    keyPath = tempKeyPath;
+  } else {
+    // Keychain signing mode: validate the packaged app key matches the keychain public key (when available).
+    if (appPublicKey && keychainPublicKey && appPublicKey !== keychainPublicKey) {
+      error('Sparkle keychain signing mismatch detected.');
+      error(
+        `Packaged app SUPublicEDKey (${appPublicKey}) does not match keychain public key (${keychainPublicKey}).`
+      );
+      error('Fix: update the app SUPublicEDKey, or sign using a matching private key file.');
+      process.exit(1);
+    }
   }
 
-  const args = [
-    `"${SPARKLE_GENERATE_APPCAST}"`,
-    `--ed-key-file "${keyPath}"`,
+  const args = [`"${SPARKLE_GENERATE_APPCAST}"`];
+  if (signingMode === 'file') {
+    args.push(`--ed-key-file "${keyPath}"`);
+  }
+  args.push(
     `--download-url-prefix "${downloadUrlPrefix}"`,
     `--maximum-deltas "${process.env.AGLIT_SPARKLE_MAX_DELTAS || '1'}"`,
-    `"${sparkleDir}"`,
-  ];
+    `"${sparkleDir}"`
+  );
   if (SPARKLE_DELTA_COMPRESSION) {
     args.splice(args.length - 1, 0, `--delta-compression "${SPARKLE_DELTA_COMPRESSION}"`);
   }
