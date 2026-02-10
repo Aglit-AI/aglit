@@ -38,6 +38,12 @@ export interface RemoteCameraStreamState {
   updatedAt: string;
   outputDir: string;
   frameCount: number;
+  // Latest captured frame (if any). Both paths are useful:
+  // - sessionAsset URI for fast UI/tool consumption
+  // - absolute path for browser select_file and file operations
+  latestFrameSessionAssetUri?: string;
+  latestFrameAbsolutePath?: string;
+  latestFrameTimestamp?: number;
 }
 
 export interface RemoteCameraStartParams {
@@ -238,12 +244,15 @@ export class RemoteCameraService {
       // Update stream state
       stream.frameCount++;
       stream.updatedAt = new Date().toISOString();
+      stream.latestFrameAbsolutePath = framePath;
 
       const width = validation.width ?? providedWidth ?? 640;
       const height = validation.height ?? providedHeight ?? 480;
 
       // Create session asset URI
       const assetPath = this.toSessionAssetUri(framePath) ?? framePath;
+      stream.latestFrameSessionAssetUri = assetPath;
+      stream.latestFrameTimestamp = frameTimestamp;
       const frameEntry: VisualFrame = {
         type: 'visual',
         path: assetPath,

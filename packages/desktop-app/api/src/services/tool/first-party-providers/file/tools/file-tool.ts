@@ -87,15 +87,28 @@ export class FileTool implements FileToolInterface {
     }
 
     const provider = context?.provider;
-    if (action === 'image_analyze' && provider && VISION_CAPABLE_PROVIDERS.has(provider)) {
-      const guidance =
-        `This session is using ${provider}, which supports vision. ` +
-        `Do not call p1_file action="image_analyze". ` +
-        `Instead, view the image with native vision: ` +
-        (provider === 'codex'
-          ? 'use the built-in view_image tool.'
-          : 'use the image attachment provided by the user/tool result (or call p1_file action="view" and answer from the attached image content).');
-      return this.createErrorResult(guidance);
+    // Root-agent + vision-capable providers should not use the legacy "image_analyze" path.
+    // Instead, return a normal view response (which includes an inline image attachment for
+    // Gemini/Claude/Qwen, or a session read path for Codex). Returning success here avoids
+    // the common "retry loop" where the LLM keeps calling image_analyze after an error.
+    if (action === 'image_analyze') {
+      const providerSupportsVision = provider ? VISION_CAPABLE_PROVIDERS.has(provider) : false;
+      const isRootAgent = context?.agentId === 'root-agent';
+      if (isRootAgent || providerSupportsVision) {
+        const viewArgs = { ...args, action: 'view' as const };
+        const viewResult = await this.viewTool.execute(terminalService, viewArgs, context);
+        const existingContent = Array.isArray(viewResult.content) ? viewResult.content : [];
+        const guidance = isRootAgent
+          ? 'image_analyze is disabled for root-agent. Returned a normal image view result instead.'
+          : `This session is using ${provider}, which supports vision. Returned a normal image view result instead (do not call p1_file action="image_analyze").`;
+        return {
+          ...viewResult,
+          // Preserve errors from view (e.g. file not found), but avoid throwing an error just
+          // because the caller requested image_analyze.
+          isError: viewResult.isError === true,
+          content: [{ type: 'text', text: guidance }, ...existingContent],
+        };
+      }
     }
 
     const isCodexProvider = context?.provider === 'codex';

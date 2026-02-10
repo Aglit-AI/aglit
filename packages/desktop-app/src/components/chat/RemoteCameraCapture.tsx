@@ -5,7 +5,7 @@
  * by the agent via the p1_camera tool with source: 'remote'.
  *
  * Flow:
- * 1. Agent calls p1_camera with action: 'create', source: 'remote'
+ * 1. Agent calls p1_camera with action: 'capture', source: 'remote'
  * 2. Server emits 'remote_camera_request' event to client
  * 3. This component receives the event, prompts user for camera permission
  * 4. On permission granted, starts capturing frames at specified FPS

@@ -22,6 +22,9 @@ export type CameraStreamState = {
   updatedAt: string;
   agentId: string;
   sessionId: string;
+  latestFrameSessionAssetUri?: string;
+  latestFrameAbsolutePath?: string;
+  latestFrameTimestamp?: number;
 };
 
 @singleton()
@@ -210,6 +213,9 @@ export class CameraCaptureService {
     }
 
     const assetPath = this.toSessionAssetUri(hostPath) ?? hostPath;
+    stream.latestFrameAbsolutePath = hostPath;
+    stream.latestFrameSessionAssetUri = assetPath;
+    stream.latestFrameTimestamp = timestamp;
     const frameEntry: VisualFrame = {
       type: 'visual',
       path: assetPath,
@@ -255,7 +261,10 @@ export class CameraCaptureService {
     });
   }
 
-  private async publishStreamStatus(stream: CameraStreamState, status: 'running' | 'ended' | 'error') {
+  private async publishStreamStatus(
+    stream: CameraStreamState,
+    status: 'running' | 'ended' | 'error'
+  ) {
     const timestamp = Date.now();
     await this.liveStreamController.publishEvent(stream.agentId, stream.sessionId, {
       streamId: stream.streamId,

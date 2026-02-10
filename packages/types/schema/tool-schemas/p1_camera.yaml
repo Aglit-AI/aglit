@@ -4,14 +4,17 @@
 
 p1_camera:
   displayName: Camera
-  description: "Access the user's camera to see their physical environment — objects they are holding, their surroundings, or anything in the real world. Use 'create' to start a camera feed. Use this tool when the user asks about something physical (e.g. 'what is this?', 'look at this', 'what am I holding?')."
+  description: "Access the user's camera to see their physical environment — objects they are holding, their surroundings, or anything in the real world. Use 'capture' to start a camera feed. Use 'view' to retrieve the latest captured frame. Use this tool when the user asks about something physical (e.g. 'what is this?', 'look at this', 'what am I holding?')."
+  x_aglit_ai_autoexecute:
+    - list
+    - view
   inputSchema:
     type: object
     properties:
       action:
         type: string
-        enum: [ list, get, create, update, delete ]
-        description: "Action to perform. Use 'create' to start a camera stream to see the user's physical environment. Use 'list' to check active streams or available devices."
+        enum: [ list, view, capture, update, delete ]
+        description: "Action to perform. Use 'capture' to start a camera stream to see the user's physical environment. Use 'view' to retrieve the latest frame for a stream. Use 'list' to check active streams or available devices."
       source:
         type: string
         enum: [ desktop, remote ]
@@ -19,10 +22,10 @@ p1_camera:
         description: "Camera source to use (remote uses the active client browser; desktop uses native macOS capture)."
       streamId:
         type: string
-        description: "Stream ID for get/update/delete."
+        description: "Stream ID for view/update/delete. Optional for view: if omitted, returns the most recent active stream."
       deviceId:
         type: string
-        description: "Camera device identifier (create/update, desktop only)."
+        description: "Camera device identifier (capture/update, desktop only)."
       fps:
         type: number
         description: "Frames per second. For remote camera capture, fractional FPS is allowed (e.g. 0.5 = one frame every 2 seconds)."
@@ -106,7 +109,7 @@ p1_camera:
               description: Output dir.
             status:
               type: string
-              enum: [ running, stopped, error ]
+              enum: [ pending, running, stopped, error ]
               description: Status.
             startedAt:
               type: string
@@ -114,10 +117,19 @@ p1_camera:
             updatedAt:
               type: string
               description: Updated at.
+            latestFrameSessionAssetUri:
+              type: string
+              description: "Session asset URI for the latest captured frame (if available)."
+            latestFrameAbsolutePath:
+              type: string
+              description: "Absolute filesystem path for the latest captured frame (if available)."
+            latestFrameTimestamp:
+              type: integer
+              description: "Timestamp (ms) for the latest captured frame (if available)."
           additionalProperties: false
       stream:
         type: object
-        description: "Stream details for get/create/update/delete."
+        description: "Stream details for view/capture/update/delete."
         properties:
           streamId:
             type: string
@@ -142,7 +154,7 @@ p1_camera:
             description: Output dir.
           status:
             type: string
-            enum: [ running, stopped, error ]
+            enum: [ pending, running, stopped, error ]
             description: Status.
           startedAt:
             type: string
@@ -150,6 +162,15 @@ p1_camera:
           updatedAt:
             type: string
             description: Updated at.
+          latestFrameSessionAssetUri:
+            type: string
+            description: "Session asset URI for the latest captured frame (if available)."
+          latestFrameAbsolutePath:
+            type: string
+            description: "Absolute filesystem path for the latest captured frame (if available)."
+          latestFrameTimestamp:
+            type: integer
+            description: "Timestamp (ms) for the latest captured frame (if available)."
         additionalProperties: false
       message:
         type: string

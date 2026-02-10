@@ -4,11 +4,55 @@ import { CameraCaptureService } from '../../../../core/camera/camera-capture-ser
 import { RemoteCameraService } from '../../../../core/camera/remote-camera-service';
 import { emitEventToSession } from '../../../../chat/chat-orchestrator-service';
 
-type CameraAction = 'list' | 'get' | 'create' | 'update' | 'delete';
+type CameraAction = 'list' | 'view' | 'capture' | 'update' | 'delete';
 type CameraSource = 'desktop' | 'remote';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
+}
+
+function formatLatestFrameText(stream: any): string | null {
+  const uri =
+    typeof stream?.latestFrameSessionAssetUri === 'string'
+      ? stream.latestFrameSessionAssetUri.trim()
+      : '';
+  const abs =
+    typeof stream?.latestFrameAbsolutePath === 'string'
+      ? stream.latestFrameAbsolutePath.trim()
+      : '';
+  if (uri && abs) {
+    return `Latest frame: ${uri}\nAbsolute path: ${abs}`;
+  }
+  if (uri) {
+    return `Latest frame: ${uri}`;
+  }
+  if (abs) {
+    return `Latest frame: ${abs}`;
+  }
+  return null;
+}
+
+function getStreamSortTimestamp(stream: any): number {
+  const latest =
+    typeof stream?.latestFrameTimestamp === 'number' && Number.isFinite(stream.latestFrameTimestamp)
+      ? stream.latestFrameTimestamp
+      : 0;
+  if (latest > 0) return latest;
+  const updated = typeof stream?.updatedAt === 'string' ? Date.parse(stream.updatedAt) : Number.NaN;
+  if (Number.isFinite(updated)) return updated;
+  const started = typeof stream?.startedAt === 'string' ? Date.parse(stream.startedAt) : Number.NaN;
+  if (Number.isFinite(started)) return started;
+  return 0;
+}
+
+function pickMostRecentStream(streams: any[]): any | null {
+  if (!Array.isArray(streams) || streams.length === 0) return null;
+  const active = streams.filter(s => s?.status === 'running' || s?.status === 'pending');
+  const candidates = active.length > 0 ? active : streams;
+  const sorted = [...candidates].sort(
+    (a, b) => getStreamSortTimestamp(b) - getStreamSortTimestamp(a)
+  );
+  return sorted[0] ?? null;
 }
 
 function parseFps(value: unknown): number | null {
@@ -62,10 +106,44 @@ export class CameraTool extends BaseTool {
   async execute(args: Record<string, any>, context?: ToolExecutionContext) {
     const rawSource = typeof args.source === 'string' ? args.source : undefined;
     const source: CameraSource = rawSource === 'desktop' ? 'desktop' : 'remote';
-    const action = (args.action ?? args.operation) as CameraAction | undefined;
+    const rawAction = args.action ?? args.operation;
+    const action =
+      rawAction === 'list' ||
+      rawAction === 'view' ||
+      rawAction === 'capture' ||
+      rawAction === 'update' ||
+      rawAction === 'delete'
+        ? (rawAction as CameraAction)
+        : undefined;
 
     if (!action) {
-      return this.createErrorResult('action is required', { windowId: 'system' });
+      return this.createErrorResult(
+        `Unknown or missing action for camera tool. Use one of: list, view, capture, update, delete.`,
+        { windowId: 'system' }
+      );
+    }
+
+    // Convenience: allow view without streamId (returns the most recent active stream).
+    // This makes the common "take a photo" workflow fast: capture -> view (no streamId juggling).
+    if (action === 'view' && !args.streamId) {
+      const streams = [
+        ...this.cameraService.listStreams(),
+        ...(this.remoteCameraService?.listStreams() ?? []),
+      ];
+      const stream = pickMostRecentStream(streams);
+      if (!stream) {
+        return this.createErrorResult(
+          "No camera streams found. Use action: 'capture' to start one first.",
+          { windowId: 'system' }
+        );
+      }
+      const payload = { success: true, stream };
+      const latestFrameText = formatLatestFrameText(stream);
+      return this.createSuccessResult(
+        payload,
+        stream.streamId ?? 'system',
+        `📷 Camera stream ${stream.streamId} is ${stream.status}.${latestFrameText ? `\n${latestFrameText}` : ''}`
+      );
     }
 
     // Handle remote camera source
@@ -96,10 +174,10 @@ export class CameraTool extends BaseTool {
         );
       }
 
-      case 'get': {
+      case 'view': {
         const streamId = args.streamId as string | undefined;
         if (!streamId) {
-          return this.createErrorResult('streamId is required for get', { windowId: 'system' });
+          return this.createErrorResult('streamId is required for view', { windowId: 'system' });
         }
         // Check both desktop and remote streams
         const stream =
@@ -110,16 +188,17 @@ export class CameraTool extends BaseTool {
           stream: stream ?? null,
           message: stream ? undefined : 'Stream not found',
         };
+        const latestFrameText = stream ? formatLatestFrameText(stream) : null;
         return this.createSuccessResult(
           payload,
           stream?.streamId ?? 'system',
           stream
-            ? `📷 Camera stream ${streamId} is active.`
+            ? `📷 Camera stream ${streamId} is ${stream.status}.${latestFrameText ? `\n${latestFrameText}` : ''}`
             : `⚠️ Camera stream ${streamId} not found.`
         );
       }
 
-      case 'create': {
+      case 'capture': {
         if (!context?.agentId || !context?.sessionId) {
           return this.createErrorResult('Camera streams require an active session.', {
             windowId: 'system',
@@ -227,10 +306,10 @@ export class CameraTool extends BaseTool {
         );
       }
 
-      case 'get': {
+      case 'view': {
         const streamId = args.streamId as string | undefined;
         if (!streamId) {
-          return this.createErrorResult('streamId is required for get', { windowId: 'system' });
+          return this.createErrorResult('streamId is required for view', { windowId: 'system' });
         }
         const stream = this.remoteCameraService.getStream(streamId);
         const success = Boolean(stream);
@@ -239,16 +318,17 @@ export class CameraTool extends BaseTool {
           stream: stream ?? null,
           message: stream ? undefined : 'Stream not found',
         };
+        const latestFrameText = stream ? formatLatestFrameText(stream) : null;
         return this.createSuccessResult(
           payload,
           stream?.streamId ?? 'system',
           stream
-            ? `📷 Remote camera stream ${streamId} is ${stream.status}.`
+            ? `📷 Remote camera stream ${streamId} is ${stream.status}.${latestFrameText ? `\n${latestFrameText}` : ''}`
             : `⚠️ Remote camera stream ${streamId} not found.`
         );
       }
 
-      case 'create': {
+      case 'capture': {
         if (!context?.agentId || !context?.sessionId) {
           return this.createErrorResult('Camera streams require an active session.', {
             windowId: 'system',

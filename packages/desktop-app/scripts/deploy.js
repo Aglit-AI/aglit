@@ -41,6 +41,10 @@ const SPARKLE_GENERATE_APPCAST = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'genera
 const SPARKLE_GENERATE_KEYS = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_keys');
 const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip';
 const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION || '').trim();
+// Sparkle delta generation can be extremely slow for our large .app payloads (big app.asar).
+// Default to *no deltas* unless explicitly enabled via env var.
+// Sparkle works fine without deltas; it will download the full sparkle zip.
+const DEFAULT_SPARKLE_MAX_DELTAS = process.platform === 'darwin' ? '0' : '1';
 const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const SPARKLE_APPCAST_CACHE_DIR =
@@ -1686,7 +1690,7 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   }
   args.push(
     `--download-url-prefix "${downloadUrlPrefix}"`,
-    `--maximum-deltas "${process.env.AGLIT_SPARKLE_MAX_DELTAS || '1'}"`,
+    `--maximum-deltas "${process.env.AGLIT_SPARKLE_MAX_DELTAS || DEFAULT_SPARKLE_MAX_DELTAS}"`,
     `"${sparkleDir}"`
   );
   if (SPARKLE_DELTA_COMPRESSION) {

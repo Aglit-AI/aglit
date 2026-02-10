@@ -4748,13 +4748,8 @@ export class AgentManagementService {
       return false;
     }
 
-    const cameraSource = typeof args?.source === 'string' ? args.source.toLowerCase() : undefined;
-    const isRemoteCameraCreate =
-      normalizedToolId === 'p1_camera' && operation === 'create' && cameraSource !== 'desktop';
-    if (isRemoteCameraCreate) {
-      // Remote camera permission dialog acts as the approval prompt.
-      return false;
-    }
+    // Note: camera capture is treated like any other non-autoexecute action.
+    // The remote permission dialog is separate from our tool approval layer.
 
     // Check auto-execute configuration from schema (x_aglit_ai_autoexecute)
     const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);

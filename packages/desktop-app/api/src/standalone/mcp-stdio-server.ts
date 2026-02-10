@@ -419,6 +419,8 @@ function startToolsPrefetch() {
   const toolIds = [...config.toolIds, ...ALWAYS_ENABLED_TOOL_IDS];
   const toolsUrlBase = resolveTargetUrl('/user/tools');
   toolsUrlBase.searchParams.set('minimalSchema', 'true');
+  // Provide agentId so the server can tailor minimal schemas (e.g., hide legacy tools/actions).
+  toolsUrlBase.searchParams.set('agentId', agentId);
   toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
   const toolsUrl = toolsUrlBase.toString();
 
@@ -665,6 +667,7 @@ function setupMCPHandlers(server: Server) {
         // Fallback: fetch tools (slow path)
         const toolsUrlBase = resolveTargetUrl('/user/tools');
         toolsUrlBase.searchParams.set('minimalSchema', 'true');
+        toolsUrlBase.searchParams.set('agentId', agentId);
         if (toolIds.length > 0) {
           toolsUrlBase.searchParams.set('toolIds', toolIds.join(','));
         }

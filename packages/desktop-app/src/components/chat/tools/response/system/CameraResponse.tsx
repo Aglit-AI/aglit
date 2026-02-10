@@ -8,9 +8,10 @@ import { ToolResponseProps, extractTypedOutput } from '../../shared';
 interface CameraStream {
   streamId?: string;
   label?: string;
-  status?: 'pending' | 'capturing' | 'stopped' | 'error';
+  status?: 'pending' | 'running' | 'capturing' | 'stopped' | 'error';
   fps?: number;
   frameCount?: number;
+  latestFrameSessionAssetUri?: string;
 }
 
 /** Camera tool output format */
@@ -33,7 +34,8 @@ export const CameraResponse = memo(({ args, isError, _meta }: ToolResponseProps)
   // Icon based on action/status
   const getIcon = () => {
     if (isError) return <XCircle size={12} className="text-rose-300" />;
-    if (stream?.status === 'capturing') return <Video size={12} className="text-emerald-300" />;
+    if (stream?.status === 'capturing' || stream?.status === 'running')
+      return <Video size={12} className="text-emerald-300" />;
     if (stream?.status === 'pending') return <Clock size={12} className="text-amber-300" />;
     if (action === 'list') return <Camera size={12} className="text-blue-300" />;
     return <CheckCircle2 size={12} className="text-emerald-300" />;
@@ -54,8 +56,9 @@ export const CameraResponse = memo(({ args, isError, _meta }: ToolResponseProps)
     if (stream) {
       const label = stream.label || 'Camera';
       switch (stream.status) {
+        case 'running':
         case 'capturing':
-          return `${label}: capturing${stream.frameCount ? ` (${stream.frameCount} frames)` : ''}`;
+          return `${label}: live${stream.frameCount ? ` (${stream.frameCount} frames)` : ''}`;
         case 'pending':
           return `${label}: waiting for permission`;
         case 'stopped':

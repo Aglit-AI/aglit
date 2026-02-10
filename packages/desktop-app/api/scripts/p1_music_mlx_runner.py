@@ -595,19 +595,20 @@ def _mlx_get_warm_device() -> str:
     return _MLX_WARM_DEVICE
 
 
-def _load_mlx_models_and_weights(params: dict) -> dict:
+def _load_mlx_models_and_weights_uncached(
+    *,
+    checkpoint_path: str,
+    st_path: str,
+    tcfg,
+    device: str,
+    dtype,
+    encoder_device: str,
+) -> dict:
     """
-    Heavy init for MLX backend. Kept in a helper so the warm server can cache it.
-    Returns a dict with decode weights + torch-side models and load timings.
+    Heavy init for MLX backend (weights + torch-side encoders).
+    The warm server should call _load_mlx_models_and_weights_cached() to reuse these objects.
     """
     import time  # pylint: disable=import-outside-toplevel
-
-    checkpoint_path = str(params["checkpoint_path"])
-    st_path = Path(str(params["st_path"]))
-    tcfg = params["tcfg"]
-    device = str(params["device"])
-    dtype = params["dtype"]
-    encoder_device = str(params["encoder_device"])
 
     import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
     import torch  # pylint: disable=import-error,import-outside-toplevel
@@ -637,35 +638,142 @@ def _load_mlx_models_and_weights(params: dict) -> dict:
     from p1_music_mlx.mlx_lite_la_attention import LiteLAWeights  # pylint: disable=import-error,import-outside-toplevel
     from p1_music_mlx.mlx_sdp_attention import SDPAWeights  # pylint: disable=import-error,import-outside-toplevel
 
-    cache_key = (checkpoint_path, str(st_path), device, str(dtype), encoder_device)
-    cached = _MLX_WARM_CACHE.get(cache_key)
-    if cached is None:
-        cached = _load_mlx_models_and_weights(
-            {
-                "checkpoint_path": checkpoint_path,
-                "st_path": str(st_path),
-                "tcfg": tcfg,
-                "device": device,
-                "dtype": dtype,
-                "encoder_device": encoder_device,
-            }
-        )
-        _MLX_WARM_CACHE[cache_key] = cached
-        ms_load_weights = int(cached.get("ms_load_weights") or 0)
-        ms_load_text = int(cached.get("ms_load_text") or 0)
-        ms_load_audio = int(cached.get("ms_load_audio") or 0)
-        ms_load_enc = int(cached.get("ms_load_enc") or 0)
-    else:
-        ms_load_weights = 0
-        ms_load_text = 0
-        ms_load_audio = 0
-        ms_load_enc = 0
+    st_path_p = Path(str(st_path))
+    suffixes = required_block_suffixes()
 
-    decode_weights = cached["decode_weights"]
-    tokenizer = cached["tokenizer"]
-    text_model = cached["text_model"]
-    music_dcae = cached["music_dcae"]
-    enc_modules = cached["enc_modules"]
+    t_load0 = time.time()
+    with SafeTensorsNumpyReader(str(st_path_p)) as st:
+        # PatchEmbed
+        pe_conv0_w = st.get_tensor("proj_in.early_conv_layers.0.weight")
+        pe_conv0_b = st.get_tensor("proj_in.early_conv_layers.0.bias")
+        pe_gn_w = st.get_tensor("proj_in.early_conv_layers.1.weight")
+        pe_gn_b = st.get_tensor("proj_in.early_conv_layers.1.bias")
+        pe_conv2_w = st.get_tensor("proj_in.early_conv_layers.2.weight")
+        pe_conv2_b = st.get_tensor("proj_in.early_conv_layers.2.bias")
+
+        # Timestep embedder
+        te_l1_w = st.get_tensor("timestep_embedder.linear_1.weight")
+        te_l1_b = st.get_tensor("timestep_embedder.linear_1.bias")
+        te_l2_w = st.get_tensor("timestep_embedder.linear_2.weight")
+        te_l2_b = st.get_tensor("timestep_embedder.linear_2.bias")
+
+        # t_block
+        tblock_w = st.get_tensor("t_block.1.weight")
+        tblock_b = st.get_tensor("t_block.1.bias")
+
+        # Final layer
+        fl_ss = st.get_tensor("final_layer.scale_shift_table")
+        fl_w = st.get_tensor("final_layer.linear.weight")
+        fl_b = st.get_tensor("final_layer.linear.bias")
+
+        # Transformer blocks
+        mlx_blocks = []
+        for bi in range(int(tcfg.num_layers)):
+            prefix = f"transformer_blocks.{bi}."
+            np_state = {suf: st.get_tensor(prefix + suf) for suf in suffixes}
+
+            def mxw(name: str):
+                return mx.array(np_state[name])
+
+            mlx_blocks.append(
+                BlockWeights(
+                    scale_shift_table=mxw("scale_shift_table"),
+                    self_attn=LiteLAWeights(
+                        to_q_w=mxw("attn.to_q.weight"),
+                        to_q_b=mxw("attn.to_q.bias"),
+                        to_k_w=mxw("attn.to_k.weight"),
+                        to_k_b=mxw("attn.to_k.bias"),
+                        to_v_w=mxw("attn.to_v.weight"),
+                        to_v_b=mxw("attn.to_v.bias"),
+                        to_out_w=mxw("attn.to_out.0.weight"),
+                        to_out_b=mxw("attn.to_out.0.bias"),
+                    ),
+                    cross_attn=SDPAWeights(
+                        to_q_w=mxw("cross_attn.to_q.weight"),
+                        to_q_b=mxw("cross_attn.to_q.bias"),
+                        to_k_w=mxw("cross_attn.to_k.weight"),
+                        to_k_b=mxw("cross_attn.to_k.bias"),
+                        to_v_w=mxw("cross_attn.to_v.weight"),
+                        to_v_b=mxw("cross_attn.to_v.bias"),
+                        to_out_w=mxw("cross_attn.to_out.0.weight"),
+                        to_out_b=mxw("cross_attn.to_out.0.bias"),
+                    ),
+                    ff_inv_w=mxw("ff.inverted_conv.conv.weight"),
+                    ff_inv_b=mxw("ff.inverted_conv.conv.bias"),
+                    ff_depth_w=mxw("ff.depth_conv.conv.weight"),
+                    ff_depth_b=mxw("ff.depth_conv.conv.bias"),
+                    ff_point_w=mxw("ff.point_conv.conv.weight"),
+                )
+            )
+    ms_load_weights = int((time.time() - t_load0) * 1000)
+
+    decode_weights = DecodeWeights(
+        timestep_embedder=TimestepEmbedderWeights(
+            linear_1_w=mx.array(te_l1_w),
+            linear_1_b=mx.array(te_l1_b),
+            linear_2_w=mx.array(te_l2_w),
+            linear_2_b=mx.array(te_l2_b),
+        ),
+        t_block_w=mx.array(tblock_w),
+        t_block_b=mx.array(tblock_b),
+        patch_embed=PatchEmbedWeights(
+            conv0_w=mx.array(pe_conv0_w),
+            conv0_b=mx.array(pe_conv0_b),
+            gn_w=mx.array(pe_gn_w),
+            gn_b=mx.array(pe_gn_b),
+            conv2_w=mx.array(pe_conv2_w),
+            conv2_b=mx.array(pe_conv2_b),
+        ),
+        transformer_stack=TransformerStackWeights(blocks=mlx_blocks),
+        final_layer=FinalLayerWeights(
+            scale_shift_table=mx.array(fl_ss),
+            linear_w=mx.array(fl_w),
+            linear_b=mx.array(fl_b),
+            out_channels=8,
+            patch_h=16,
+            patch_w=1,
+        ),
+        rope_theta=float(tcfg.rope_theta),
+        attention_head_dim=int(tcfg.attention_head_dim),
+    )
+
+    # Torch text encoder (UMT5) and tokenizer
+    t_text0 = time.time()
+    text_ckpt = str((Path(checkpoint_path) / "umt5-base").resolve())
+    if not os.path.exists(text_ckpt):
+        text_ckpt = str((st_path_p.parent.parent / "umt5-base").resolve())
+    if not os.path.exists(text_ckpt):
+        raise FileNotFoundError(f"umt5-base not found under {checkpoint_path}")
+    tokenizer = AutoTokenizer.from_pretrained(text_ckpt)
+    text_model = UMT5EncoderModel.from_pretrained(text_ckpt)
+    text_model = text_model.to(device).eval().to(dtype)
+    text_model.requires_grad_(False)
+    ms_load_text = int((time.time() - t_text0) * 1000)
+
+    # Torch audio decoder/encoder + vocoder
+    audio0 = time.time()
+    dcae_root = Path(st_path_p).parent.parent / "music_dcae_f8c8"
+    voc_root = Path(st_path_p).parent.parent / "music_vocoder"
+    if not dcae_root.exists() or not voc_root.exists():
+        dcae_root = Path(checkpoint_path) / "music_dcae_f8c8"
+        voc_root = Path(checkpoint_path) / "music_vocoder"
+    if not dcae_root.exists() or not voc_root.exists():
+        raise FileNotFoundError(f"music_dcae_f8c8/music_vocoder not found under {checkpoint_path}")
+    music_dcae = MusicDCAE(
+        dcae_checkpoint_path=str(dcae_root), vocoder_checkpoint_path=str(voc_root)
+    )
+    music_dcae = music_dcae.to(device).eval().to(dtype)
+    music_dcae.requires_grad_(False)
+    ms_load_audio = int((time.time() - audio0) * 1000)
+
+    # Torch-side lightweight encoder modules (speaker/genre/lyric encoder)
+    enc0 = time.time()
+    enc_modules = _load_encoder_modules_torch(
+        safetensors_path=str(st_path_p),
+        device=encoder_device,
+        dtype=dtype,
+    )
+    ms_load_enc = int((time.time() - enc0) * 1000)
 
     return {
         "decode_weights": decode_weights,
@@ -678,6 +786,37 @@ def _load_mlx_models_and_weights(params: dict) -> dict:
         "ms_load_audio": ms_load_audio,
         "ms_load_enc": ms_load_enc,
     }
+
+
+def _load_mlx_models_and_weights_cached(
+    *,
+    checkpoint_path: str,
+    st_path: str,
+    tcfg,
+    device: str,
+    dtype,
+    encoder_device: str,
+) -> dict:
+    cache_key = (str(checkpoint_path), str(st_path), str(device), str(dtype), str(encoder_device))
+    cached = _MLX_WARM_CACHE.get(cache_key)
+    if cached is None:
+        cached = _load_mlx_models_and_weights_uncached(
+            checkpoint_path=str(checkpoint_path),
+            st_path=str(st_path),
+            tcfg=tcfg,
+            device=str(device),
+            dtype=dtype,
+            encoder_device=str(encoder_device),
+        )
+        _MLX_WARM_CACHE[cache_key] = cached
+        return cached
+    # Return a shallow copy that zeroes out load timings for reporting purposes.
+    out = dict(cached)
+    out["ms_load_weights"] = 0
+    out["ms_load_text"] = 0
+    out["ms_load_audio"] = 0
+    out["ms_load_enc"] = 0
+    return out
 
 
 def _run_mlx_diffusion_repaint_or_create(
@@ -1149,19 +1288,12 @@ def run_payload(payload: dict) -> dict:
 
     # MLX strict GPU device
     mlx_dev = _mlx_get_warm_device()
+    import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
 
     # Imports (torch side)
     import numpy as np  # pylint: disable=import-error,import-outside-toplevel
     import torch  # pylint: disable=import-error,import-outside-toplevel
-    from transformers import (  # pylint: disable=import-error,import-outside-toplevel
-        AutoTokenizer,
-        UMT5EncoderModel,
-    )
     from safetensors import safe_open  # pylint: disable=import-error,import-outside-toplevel
-
-    from acestep.music_dcae.music_dcae_pipeline import (  # pylint: disable=import-error,import-outside-toplevel
-        MusicDCAE,
-    )
 
     # Torch runs alongside MLX (Metal). In practice, keeping large torch models on MPS can starve
     # MLX and make diffusion dramatically slower due to memory pressure. Default to CPU for all
@@ -1182,182 +1314,63 @@ def run_payload(payload: dict) -> dict:
         encoder_device = "cpu"
 
     # Locate transformer safetensors (for MLX weights + torch-side encoder modules).
-    # We use the same convention as the torch pipeline: checkpoint_path contains ace_step_transformer/.
+    #
+    # Supported layouts:
+    # - Flat: <checkpoint_path>/ace_step_transformer/diffusion_pytorch_model.safetensors
+    # - Flat: <checkpoint_path>/diffusion_pytorch_model.safetensors
+    # - HF cache:
+    #   <checkpoint_path>/models--ACE-Step--ACE-Step-v1-3.5B/snapshots/<sha>/ace_step_transformer/diffusion_pytorch_model.safetensors
     st_path = Path(checkpoint_path) / "ace_step_transformer" / "diffusion_pytorch_model.safetensors"
     if not st_path.exists():
-        # Support passing the "ace_step_transformer" folder itself.
         st_path2 = Path(checkpoint_path) / "diffusion_pytorch_model.safetensors"
         if st_path2.exists():
             st_path = st_path2
         else:
-            raise FileNotFoundError(f"diffusion_pytorch_model.safetensors not found under {checkpoint_path}")
+            hf_candidates = sorted(
+                Path(checkpoint_path).glob(
+                    "models--ACE-Step--ACE-Step-v1-3.5B/snapshots/*/ace_step_transformer/diffusion_pytorch_model.safetensors"
+                )
+            )
+            if hf_candidates:
+                st_path = hf_candidates[-1]
+            else:
+                any_candidates = sorted(
+                    Path(checkpoint_path).glob("**/ace_step_transformer/diffusion_pytorch_model.safetensors")
+                )
+                if any_candidates:
+                    st_path = any_candidates[-1]
+                else:
+                    raise FileNotFoundError(
+                        f"diffusion_pytorch_model.safetensors not found under {checkpoint_path}"
+                    )
 
     # Parse config.json for transformer dims/layers (MLX loader uses it).
     cfg_path = st_path.parent / "config.json"
     if not cfg_path.exists():
         raise FileNotFoundError(f"config.json not found next to {st_path}")
 
-    # Load MLX decode weights (all blocks) once per invocation.
-    from p1_music_mlx.mlx_weights_loader import (  # pylint: disable=import-error,import-outside-toplevel
-        SafeTensorsNumpyReader,
-        parse_cfg,
-        required_block_suffixes,
-    )
-    from p1_music_mlx.mlx_ace_step_decode import (  # pylint: disable=import-error,import-outside-toplevel
-        DecodeWeights,
-        FinalLayerWeights,
-        PatchEmbedWeights,
-        TimestepEmbedderWeights,
-    )
-    from p1_music_mlx.mlx_transformer_stack import (  # pylint: disable=import-error,import-outside-toplevel
-        TransformerStackWeights,
-    )
+    # Parse transformer config (dim, heads, head_dim, rope_theta, num_layers)
+    from p1_music_mlx.mlx_weights_loader import parse_cfg  # pylint: disable=import-error,import-outside-toplevel
 
-    # Read transformer config (dim, heads, head_dim, rope_theta, num_layers)
     tcfg = parse_cfg(json.loads(cfg_path.read_text(encoding="utf-8")))
 
-    # Load weights (numpy) then wrap as mx.array in DecodeWeights
-    import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
-    from p1_music_mlx.mlx_block import BlockWeights  # pylint: disable=import-error,import-outside-toplevel
-    from p1_music_mlx.mlx_lite_la_attention import LiteLAWeights  # pylint: disable=import-error,import-outside-toplevel
-    from p1_music_mlx.mlx_sdp_attention import SDPAWeights  # pylint: disable=import-error,import-outside-toplevel
-
-    suffixes = required_block_suffixes()
-    t_load0 = time.time()
-    with SafeTensorsNumpyReader(str(st_path)) as st:
-        # PatchEmbed
-        pe_conv0_w = st.get_tensor("proj_in.early_conv_layers.0.weight")
-        pe_conv0_b = st.get_tensor("proj_in.early_conv_layers.0.bias")
-        pe_gn_w = st.get_tensor("proj_in.early_conv_layers.1.weight")
-        pe_gn_b = st.get_tensor("proj_in.early_conv_layers.1.bias")
-        pe_conv2_w = st.get_tensor("proj_in.early_conv_layers.2.weight")
-        pe_conv2_b = st.get_tensor("proj_in.early_conv_layers.2.bias")
-
-        # Timestep embedder
-        te_l1_w = st.get_tensor("timestep_embedder.linear_1.weight")
-        te_l1_b = st.get_tensor("timestep_embedder.linear_1.bias")
-        te_l2_w = st.get_tensor("timestep_embedder.linear_2.weight")
-        te_l2_b = st.get_tensor("timestep_embedder.linear_2.bias")
-
-        # t_block
-        tblock_w = st.get_tensor("t_block.1.weight")
-        tblock_b = st.get_tensor("t_block.1.bias")
-
-        # Final layer
-        fl_ss = st.get_tensor("final_layer.scale_shift_table")
-        fl_w = st.get_tensor("final_layer.linear.weight")
-        fl_b = st.get_tensor("final_layer.linear.bias")
-
-        # Transformer blocks
-        mlx_blocks = []
-        for bi in range(int(tcfg.num_layers)):
-            prefix = f"transformer_blocks.{bi}."
-            np_state = {suf: st.get_tensor(prefix + suf) for suf in suffixes}
-
-            def mxw(name: str):
-                return mx.array(np_state[name])
-
-            mlx_blocks.append(
-                BlockWeights(
-                    scale_shift_table=mxw("scale_shift_table"),
-                    self_attn=LiteLAWeights(
-                        to_q_w=mxw("attn.to_q.weight"),
-                        to_q_b=mxw("attn.to_q.bias"),
-                        to_k_w=mxw("attn.to_k.weight"),
-                        to_k_b=mxw("attn.to_k.bias"),
-                        to_v_w=mxw("attn.to_v.weight"),
-                        to_v_b=mxw("attn.to_v.bias"),
-                        to_out_w=mxw("attn.to_out.0.weight"),
-                        to_out_b=mxw("attn.to_out.0.bias"),
-                    ),
-                    cross_attn=SDPAWeights(
-                        to_q_w=mxw("cross_attn.to_q.weight"),
-                        to_q_b=mxw("cross_attn.to_q.bias"),
-                        to_k_w=mxw("cross_attn.to_k.weight"),
-                        to_k_b=mxw("cross_attn.to_k.bias"),
-                        to_v_w=mxw("cross_attn.to_v.weight"),
-                        to_v_b=mxw("cross_attn.to_v.bias"),
-                        to_out_w=mxw("cross_attn.to_out.0.weight"),
-                        to_out_b=mxw("cross_attn.to_out.0.bias"),
-                    ),
-                    ff_inv_w=mxw("ff.inverted_conv.conv.weight"),
-                    ff_inv_b=mxw("ff.inverted_conv.conv.bias"),
-                    ff_depth_w=mxw("ff.depth_conv.conv.weight"),
-                    ff_depth_b=mxw("ff.depth_conv.conv.bias"),
-                    ff_point_w=mxw("ff.point_conv.conv.weight"),
-                )
-            )
-    ms_load_weights = int((time.time() - t_load0) * 1000)
-
-    decode_weights = DecodeWeights(
-        timestep_embedder=TimestepEmbedderWeights(
-            linear_1_w=mx.array(te_l1_w),
-            linear_1_b=mx.array(te_l1_b),
-            linear_2_w=mx.array(te_l2_w),
-            linear_2_b=mx.array(te_l2_b),
-        ),
-        t_block_w=mx.array(tblock_w),
-        t_block_b=mx.array(tblock_b),
-        patch_embed=PatchEmbedWeights(
-            conv0_w=mx.array(pe_conv0_w),
-            conv0_b=mx.array(pe_conv0_b),
-            gn_w=mx.array(pe_gn_w),
-            gn_b=mx.array(pe_gn_b),
-            conv2_w=mx.array(pe_conv2_w),
-            conv2_b=mx.array(pe_conv2_b),
-        ),
-        transformer_stack=TransformerStackWeights(blocks=mlx_blocks),
-        final_layer=FinalLayerWeights(
-            scale_shift_table=mx.array(fl_ss),
-            linear_w=mx.array(fl_w),
-            linear_b=mx.array(fl_b),
-            out_channels=8,
-            patch_h=16,
-            patch_w=1,
-        ),
-        rope_theta=float(tcfg.rope_theta),
-        attention_head_dim=int(tcfg.attention_head_dim),
-    )
-
-    # Torch text encoder (UMT5) and tokenizer
-    text_ckpt = str((Path(checkpoint_path) / "umt5-base").resolve())
-    if not os.path.exists(text_ckpt):
-        # If checkpoint_path is the snapshot root, umt5-base is sibling of ace_step_transformer.
-        text_ckpt = str((Path(st_path).parent.parent / "umt5-base").resolve())
-    if not os.path.exists(text_ckpt):
-        raise FileNotFoundError(f"umt5-base folder not found under checkpoint_path: {checkpoint_path}")
-
-    tok0 = time.time()
-    tokenizer = AutoTokenizer.from_pretrained(text_ckpt)
-    text_model = UMT5EncoderModel.from_pretrained(text_ckpt, torch_dtype=dtype).eval()
-    text_model = text_model.to(device)
-    text_model.requires_grad_(False)
-    ms_load_text = int((time.time() - tok0) * 1000)
-
-    # MusicDCAE (audio encode/decode)
-    audio0 = time.time()
-    dcae_root = Path(st_path).parent.parent / "music_dcae_f8c8"
-    voc_root = Path(st_path).parent.parent / "music_vocoder"
-    if not dcae_root.exists() or not voc_root.exists():
-        # fallback: under checkpoint_path
-        dcae_root = Path(checkpoint_path) / "music_dcae_f8c8"
-        voc_root = Path(checkpoint_path) / "music_vocoder"
-    if not dcae_root.exists() or not voc_root.exists():
-        raise FileNotFoundError(f"music_dcae_f8c8/music_vocoder not found under {checkpoint_path}")
-
-    music_dcae = MusicDCAE(dcae_checkpoint_path=str(dcae_root), vocoder_checkpoint_path=str(voc_root))
-    music_dcae = music_dcae.to(device).eval().to(dtype)
-    music_dcae.requires_grad_(False)
-    ms_load_audio = int((time.time() - audio0) * 1000)
-
-    # Torch-side lightweight encoder modules (speaker/genre/lyric encoder)
-    enc0 = time.time()
-    enc_modules = _load_encoder_modules_torch(
-        safetensors_path=str(st_path),
-        device=encoder_device,
+    loaded = _load_mlx_models_and_weights_cached(
+        checkpoint_path=checkpoint_path,
+        st_path=str(st_path),
+        tcfg=tcfg,
+        device=device,
         dtype=dtype,
+        encoder_device=encoder_device,
     )
-    ms_load_enc = int((time.time() - enc0) * 1000)
+    decode_weights = loaded["decode_weights"]
+    tokenizer = loaded["tokenizer"]
+    text_model = loaded["text_model"]
+    music_dcae = loaded["music_dcae"]
+    enc_modules = loaded["enc_modules"]
+    ms_load_weights = int(loaded.get("ms_load_weights") or 0)
+    ms_load_text = int(loaded.get("ms_load_text") or 0)
+    ms_load_audio = int(loaded.get("ms_load_audio") or 0)
+    ms_load_enc = int(loaded.get("ms_load_enc") or 0)
 
     # Build task + output pathing
     explicit_output_path = _resolve_output_path(payload.get("output_path") or "audio_output.wav")
@@ -1367,13 +1380,37 @@ def run_payload(payload: dict) -> dict:
     repaint_splice_meta = None
 
     # Default knobs (mirror p1_music_ace_runner.py)
-    infer_steps = _integer(config.get("steps"), 8)
-    guidance_scale = _number(config.get("guidance_scale"), 7.0)
+    infer_steps = _integer(config.get("steps"), 40)
+    guidance_scale = _number(config.get("guidance_scale"), 12.0)
     scheduler_type = str(config.get("scheduler_type", "euler")).lower()
     cfg_type = str(config.get("cfg_type", "apg")).lower()
-    omega_scale = _number(config.get("omega_scale"), 8.0)
+    omega_scale = _number(config.get("omega_scale"), 10.0)
+
+    # Double-condition guidance parity:
+    # Torch runner defaults guidance_scale_text/lyric to guidance_scale when lyrics are present
+    # so lyric conditioning isn't silently ignored.
     guidance_scale_text = config.get("guidance_scale_text", None)
     guidance_scale_lyric = config.get("guidance_scale_lyric", None)
+    try:
+        guidance_scale_text = (
+            _number(guidance_scale_text, None) if guidance_scale_text is not None else None
+        )
+    except Exception:
+        guidance_scale_text = None
+    try:
+        guidance_scale_lyric = (
+            _number(guidance_scale_lyric, None) if guidance_scale_lyric is not None else None
+        )
+    except Exception:
+        guidance_scale_lyric = None
+    if (guidance_scale_text is None and guidance_scale_lyric is None) and lyrics:
+        guidance_scale_text = float(guidance_scale)
+        guidance_scale_lyric = float(guidance_scale)
+    elif guidance_scale_text is None and guidance_scale_lyric is not None:
+        guidance_scale_text = float(guidance_scale_lyric)
+    elif guidance_scale_lyric is None and guidance_scale_text is not None:
+        guidance_scale_lyric = float(guidance_scale_text)
+
     guidance_interval = _number(config.get("guidance_interval"), 0.5)
     guidance_interval_decay = _number(config.get("guidance_interval_decay"), 0.0)
     min_guidance_scale = _number(config.get("min_guidance_scale"), 3.0)

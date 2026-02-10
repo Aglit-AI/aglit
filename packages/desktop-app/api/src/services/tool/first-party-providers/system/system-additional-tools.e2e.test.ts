@@ -197,12 +197,12 @@ describe('Additional System Tools E2E Tests', () => {
       const sessionId = `camera-stream-${randomUUID().slice(0, 8)}`;
       const createResult = await harness.executeTool(
         'p1_camera',
-        { action: 'create', source: 'desktop', fps: 2, label: 'Test Camera' },
+        { action: 'capture', source: 'desktop', fps: 2, label: 'Test Camera' },
         testAgentId,
         { sessionId, timeout: 30000 }
       );
 
-      if (shouldSkipTool(createResult, 'p1_camera create desktop')) {
+      if (shouldSkipTool(createResult, 'p1_camera capture desktop')) {
         return;
       }
 
@@ -213,7 +213,7 @@ describe('Additional System Tools E2E Tests', () => {
         createResult.rawResult?.data?.stream;
 
       if (!stream?.streamId || !stream?.outputDir) {
-        throw new Error('Camera create did not return stream info');
+        throw new Error('Camera capture did not return stream info');
       }
 
       const outputDir = path.resolve(stream.outputDir);
