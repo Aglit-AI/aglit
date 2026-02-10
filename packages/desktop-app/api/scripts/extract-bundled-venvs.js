@@ -20,6 +20,34 @@ const { fileURLToPath } = require('url');
 const { spawn, spawnSync } = require('child_process');
 
 const MAX_REDIRECTS = 5;
+const DISABLE_GITHUB_LATEST_FALLBACK =
+  process.env.AGLIT_DISABLE_RUNTIME_ASSET_LATEST_FALLBACK === '1';
+
+function maybeRewriteGithubVersionedDownloadUrlToLatest(url) {
+  if (DISABLE_GITHUB_LATEST_FALLBACK) {
+    return null;
+  }
+
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== 'github.com') {
+      return null;
+    }
+
+    // https://github.com/<owner>/<repo>/releases/download/v<version>/<asset>
+    const match = parsed.pathname.match(
+      /^\/([^/]+)\/([^/]+)\/releases\/download\/v[^/]+\/(.+)$/
+    );
+    if (!match) {
+      return null;
+    }
+
+    const [, owner, repo, assetPath] = match;
+    return `https://github.com/${owner}/${repo}/releases/latest/download/${assetPath}`;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Get the app installation path (where bundled resources live)
@@ -220,6 +248,16 @@ function downloadFile(url, destination, depth = 0) {
       }
 
       if (status >= 400) {
+        if (status === 404) {
+          const latestUrl = maybeRewriteGithubVersionedDownloadUrlToLatest(url);
+          if (latestUrl) {
+            warn(
+              `Runtime asset missing for app version; retrying download from latest release: ${latestUrl}`
+            );
+            response.resume();
+            return resolve(downloadFile(latestUrl, destination, depth + 1));
+          }
+        }
         warn(`Download failed (${status}) for ${url}`);
         response.resume();
         return resolve(false);
@@ -294,7 +332,7 @@ async function ensureArchiveAvailable(bundle, bundlePath, cacheDir, baseUrl) {
 
   if (!fs.existsSync(cachedPath)) {
     const downloadUrl = `${baseUrl}/${assetName}`;
-    log(`📥 Downloading ${assetName} from ${downloadUrl}`);
+    log(`[download] ${assetName} from ${downloadUrl}`);
     const downloaded = await downloadFile(downloadUrl, cachedPath);
     if (!downloaded) {
       return null;
@@ -373,7 +411,7 @@ async function verifyArchiveChecksum(
   try {
     const actual = await getFileSha256(archivePath, sidecarPath);
     if (actual === expected) {
-      log(`✅ Checksum verified for ${label}`);
+      log(`[ok] Checksum verified for ${label}`);
       return true;
     }
     warn(
@@ -444,7 +482,7 @@ function fixPythonSymlinks(venvPath) {
 
   const bundledPython = getBundledPythonPath();
   if (!fs.existsSync(bundledPython)) {
-    log(`⚠️  Bundled Python not found at ${bundledPython}`);
+    log(`[warn] Bundled Python not found at ${bundledPython}`);
     return false;
   }
 
@@ -512,7 +550,9 @@ function fixPythonSymlinks(venvPath) {
     }
   } catch (err) {
     log(
-      `⚠️  Failed to patch pyvenv.cfg for ${venvPath}: ${err instanceof Error ? err.message : String(err)}`
+      `[warn] Failed to patch pyvenv.cfg for ${venvPath}: ${
+        err instanceof Error ? err.message : String(err)
+      }`
     );
   }
 
@@ -680,7 +720,9 @@ function verifyVenvDependencies(venvName, venvPath) {
   }
 
   const stderr = (result.stderr || '').trim();
-  log(`❌ ${venvName} extracted but ${requiredModule} import failed${stderr ? `: ${stderr}` : ''}`);
+  log(
+    `[error] ${venvName} extracted but ${requiredModule} import failed${stderr ? `: ${stderr}` : ''}`
+  );
   return false;
 }
 
@@ -695,60 +737,83 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
   const pythonPath = path.join(venvPath, binDir, pythonBinary);
   const force = Boolean(options.force);
   const forceFixSymlinks = process.env.AGLIT_FORCE_FIX_SYMLINKS === '1';
+  const isWindows = process.platform === 'win32';
 
   // Skip if already extracted and valid with bundled Python
   // NOTE: `pythonPath` is usually a symlink. `existsSync` follows it, so a dangling symlink
   // appears as "missing" even though we can repair it. Use `lstatSync` to detect that case.
   if (!force && pathExistsOrSymlink(pythonPath)) {
-    // Check if symlink points to bundled Python
-    if (!isUsingBundledPython(pythonPath, destDir)) {
-      // Try to fix symlinks first before re-extracting (much faster).
-      // Required in BOTH packaged and dev runs because venvs are extracted into userData
-      // (relative symlinks like ../../../python-standalone/... won't resolve from there).
-      log(`🔗 ${venvName} has incorrect/broken symlinks, fixing...`);
-      if (fixPythonSymlinks(venvPath) || forceFixSymlinks) {
-        const result = spawnSync(pythonPath, ['--version'], {
-          encoding: 'utf8',
-          timeout: 5000,
-          // Extracted venvs often rely on bundled python-build-standalone; without PYTHONHOME,
-          // Python can fail to import `encodings` and crash at startup.
-          env: getBundledPythonEnv(),
-        });
-        if (result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
-          log(`✅ ${venvName} symlinks fixed successfully`);
-          return { extracted: false, skipped: true, fixed: true };
-        }
-      }
-
-      // Symlink fix failed, need to re-extract.
-      log(`⚠️  ${venvName} symlink fix failed, re-extracting...`);
-      fs.rmSync(venvPath, { recursive: true, force: true });
-    } else {
+    // Windows venvs ship a real python.exe and do not rely on relative symlinks.
+    // The symlink repair logic below is POSIX-specific.
+    if (isWindows) {
       const result = spawnSync(pythonPath, ['--version'], {
         encoding: 'utf8',
         timeout: 5000,
         env: getBundledPythonEnv(),
       });
-      if (result.status === 0) {
-        if (verifyVenvDependencies(venvName, venvPath)) {
-          // Already extracted and using bundled Python with required modules
-          return { extracted: false, skipped: true };
+      if (result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
+        return { extracted: false, skipped: true };
+      }
+
+      log(`[win32] ${venvName} invalid, re-extracting...`);
+      try {
+        fs.rmSync(venvPath, { recursive: true, force: true });
+      } catch (error) {
+        log(
+          `[win32] Failed to remove invalid ${venvName} venv (${error.message}); leaving it in place.`
+        );
+        return { extracted: false, skipped: false, failed: true };
+      }
+    } else {
+      // Check if symlink points to bundled Python
+      if (!isUsingBundledPython(pythonPath, destDir)) {
+        // Try to fix symlinks first before re-extracting (much faster).
+        // Required in BOTH packaged and dev runs because venvs are extracted into userData
+        // (relative symlinks like ../../../python-standalone/... won't resolve from there).
+        log(`[symlinks] ${venvName} has incorrect/broken symlinks, fixing...`);
+        if (fixPythonSymlinks(venvPath) || forceFixSymlinks) {
+          const result = spawnSync(pythonPath, ['--version'], {
+            encoding: 'utf8',
+            timeout: 5000,
+            // Extracted venvs often rely on bundled python-build-standalone; without PYTHONHOME,
+            // Python can fail to import `encodings` and crash at startup.
+            env: getBundledPythonEnv(),
+          });
+          if (result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
+            log(`[symlinks] ${venvName} symlinks fixed successfully`);
+            return { extracted: false, skipped: true, fixed: true };
+          }
         }
-        log(`⚠️  ${venvName} missing required runtime modules, re-extracting...`);
+
+        // Symlink fix failed, need to re-extract.
+        log(`[symlinks] ${venvName} symlink fix failed, re-extracting...`);
         fs.rmSync(venvPath, { recursive: true, force: true });
       } else {
-        // Invalid venv, remove and re-extract
-        log(`⚠️  ${venvName} invalid, re-extracting...`);
-        fs.rmSync(venvPath, { recursive: true, force: true });
+        const result = spawnSync(pythonPath, ['--version'], {
+          encoding: 'utf8',
+          timeout: 5000,
+          env: getBundledPythonEnv(),
+        });
+        if (result.status === 0) {
+          if (verifyVenvDependencies(venvName, venvPath)) {
+            // Already extracted and using bundled Python with required modules
+            return { extracted: false, skipped: true };
+          }
+          log(`[venv] ${venvName} missing required runtime modules, re-extracting...`);
+          fs.rmSync(venvPath, { recursive: true, force: true });
+        } else {
+          // Invalid venv, remove and re-extract
+          log(`[venv] ${venvName} invalid, re-extracting...`);
+          fs.rmSync(venvPath, { recursive: true, force: true });
+        }
       }
     }
   }
-
   if (force && fs.existsSync(venvPath)) {
     fs.rmSync(venvPath, { recursive: true, force: true });
   }
 
-  log(`📦 Extracting ${venvName}...`);
+  log(`[extract] ${venvName}...`);
   const startTime = Date.now();
 
   // Extract the archive ASYNCHRONOUSLY to not block the event loop
@@ -764,7 +829,7 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
 
     tarProcess.on('close', code => {
       if (code !== 0) {
-        log(`❌ Failed to extract ${venvName}: ${stderr}`);
+        log(`[error] Failed to extract ${venvName}: ${stderr}`);
         resolve({ extracted: false, skipped: false, failed: true });
         return;
       }
@@ -773,18 +838,19 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
       // After extraction into userData, venv metadata can drift (symlinks/cfg pointing at
       // a different Python). Fix both symlinks and pyvenv.cfg so the venv is self-consistent.
       if (
-        forceFixSymlinks ||
-        (pathExistsOrSymlink(pythonPath) && !isUsingBundledPython(pythonPath, destDir))
+        !isWindows &&
+        (forceFixSymlinks ||
+          (pathExistsOrSymlink(pythonPath) && !isUsingBundledPython(pythonPath, destDir)))
       ) {
         if (fixPythonSymlinks(venvPath)) {
-          log(`🔗 ${venvName} symlinks fixed to use bundled Python`);
+          log(`[symlinks] ${venvName} fixed to use bundled Python`);
         } else if (forceFixSymlinks) {
-          log(`⚠️  ${venvName} symlink fix failed - STT/TTS may not work`);
+          log(`[warn] ${venvName} symlink fix failed - STT/TTS may not work`);
         }
       }
 
       if (!fs.existsSync(pythonPath)) {
-        log(`❌ ${venvName} extracted but Python not found at ${pythonPath}`);
+        log(`[error] ${venvName} extracted but Python not found at ${pythonPath}`);
         resolve({ extracted: false, skipped: false, failed: true });
         return;
       }
@@ -795,12 +861,12 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
       }
 
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-      log(`✅ ${venvName} extracted (${elapsed}s)`);
+      log(`[ok] ${venvName} extracted (${elapsed}s)`);
       resolve({ extracted: true, skipped: false });
     });
 
     tarProcess.on('error', err => {
-      log(`❌ Failed to spawn tar for ${venvName}: ${err.message}`);
+      log(`[error] Failed to spawn tar for ${venvName}: ${err.message}`);
       resolve({ extracted: false, skipped: false, failed: true });
     });
   });
@@ -832,7 +898,7 @@ async function main() {
   if (manifest.platform && manifest.platform !== process.platform) {
     const bundleCount = bundles.length;
     log(
-      `⚠️  Bundled venvs are for ${manifest.platform}, but current platform is ${process.platform}. ` +
+      `[warn] Bundled venvs are for ${manifest.platform}, but current platform is ${process.platform}. ` +
         'Skipping extraction.'
     );
     return { extracted: 0, skipped: 0, failed: bundleCount };
@@ -876,9 +942,9 @@ async function main() {
     forceReextract = true;
   }
   if (forceReextract) {
-    log('🔄 Bundle manifest changed; forcing venv re-extraction.');
+    log('[manifest] Bundle manifest changed; forcing venv re-extraction.');
   } else {
-    log('✅ Bundle manifest unchanged; validating and reusing existing extracted venvs.');
+    log('[manifest] Bundle manifest unchanged; validating and reusing existing extracted venvs.');
   }
 
   // Extract each bundle - run ALL extractions in parallel to not block event loop
@@ -890,7 +956,7 @@ async function main() {
       (async () => {
         const archivePath = await ensureArchiveAvailable(bundle, bundlePath, cacheDir, baseUrl);
         if (!archivePath) {
-          log(`⚠️  Archive not available: ${bundle.archive}`);
+          log(`[warn] Archive not available: ${bundle.archive}`);
           return { extracted: false, skipped: false, failed: true };
         }
         return extractVenvAsync(archivePath, destPath, bundle.name, { force: forceReextract });

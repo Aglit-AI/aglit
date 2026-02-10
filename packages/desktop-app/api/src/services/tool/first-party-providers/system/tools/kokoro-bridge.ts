@@ -1345,8 +1345,10 @@ function acquireKokoroInstallLock(maxWaitMs: number = INSTALL_LOCK_MAX_WAIT_MS):
 }
 
 async function checkKokoroEnvironment(): Promise<{ ready: boolean; needsReinstall: boolean }> {
-  const MIN_MODEL_BYTES = 5_000_000;
-  const MIN_VOICES_BYTES = 10_000;
+  // Kokoro ONNX model/voices are large; a partial download can still be "big enough"
+  // to pass tiny thresholds but will fail to load (e.g., protobuf parse errors).
+  const MIN_MODEL_BYTES = 300_000_000;
+  const MIN_VOICES_BYTES = 20_000_000;
 
   const isFileTooSmall = (filePath: string, minBytes: number): boolean => {
     try {
@@ -1671,8 +1673,10 @@ async function ensureKokoroEnvironment(): Promise<void> {
 }
 
 async function downloadKokoroModels(): Promise<void> {
-  const MIN_MODEL_BYTES = 5_000_000;
-  const MIN_VOICES_BYTES = 10_000;
+  // Keep in sync with checkKokoroEnvironment(). These sizes are intentionally high to
+  // force a re-download if a previous download was interrupted.
+  const MIN_MODEL_BYTES = 300_000_000;
+  const MIN_VOICES_BYTES = 20_000_000;
 
   const isFileTooSmall = (filePath: string, minBytes: number): boolean => {
     try {
@@ -1737,9 +1741,47 @@ async function downloadKokoroModels(): Promise<void> {
     console.log('📥 Downloading Kokoro model (kokoro-v1.0.onnx)...');
     const modelUrl =
       'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx';
-    const downloadResult = await runCommand('curl', ['-L', '-o', modelPath, modelUrl], 300000);
-    if (!downloadResult.success) {
-      throw new Error(`Failed to download Kokoro model: ${downloadResult.stderr}`);
+    const tempModelPath = `${modelPath}.download`;
+    try {
+      if (fs.existsSync(tempModelPath)) {
+        fs.unlinkSync(tempModelPath);
+      }
+    } catch {
+      // Ignore cleanup errors; we'll overwrite via curl.
+    }
+
+    const downloadResult = await runCommand(
+      'curl',
+      ['-L', '-o', tempModelPath, modelUrl],
+      300000
+    );
+    if (!downloadResult.success || isFileTooSmall(tempModelPath, MIN_MODEL_BYTES)) {
+      try {
+        if (fs.existsSync(tempModelPath)) {
+          fs.unlinkSync(tempModelPath);
+        }
+      } catch {
+        // Ignore unlink errors
+      }
+      throw new Error(
+        `Failed to download Kokoro model (too small or download failed): ${downloadResult.stderr}`
+      );
+    }
+
+    try {
+      fs.renameSync(tempModelPath, modelPath);
+    } catch (error) {
+      try {
+        fs.copyFileSync(tempModelPath, modelPath);
+        fs.unlinkSync(tempModelPath);
+      } catch {
+        // ignore
+      }
+      throw new Error(
+        `Failed to finalize Kokoro model download: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
     }
   }
 
@@ -1780,14 +1822,44 @@ async function downloadKokoroModels(): Promise<void> {
     let downloaded = false;
     let lastError = '';
     for (const voicesUrl of voicesUrls) {
-      const downloadResult = await runCommand('curl', ['-L', '-o', voicesPath, voicesUrl], 300000);
+      const tempVoicesPath = `${voicesPath}.download`;
+      try {
+        if (fs.existsSync(tempVoicesPath)) {
+          fs.unlinkSync(tempVoicesPath);
+        }
+      } catch {
+        // Ignore cleanup errors; we'll overwrite via curl.
+      }
+
+      const downloadResult = await runCommand(
+        'curl',
+        ['-L', '-o', tempVoicesPath, voicesUrl],
+        300000
+      );
       if (
         downloadResult.success &&
-        !isFileTooSmall(voicesPath, MIN_VOICES_BYTES) &&
-        isVoicesBinaryValid(voicesPath)
+        !isFileTooSmall(tempVoicesPath, MIN_VOICES_BYTES) &&
+        isVoicesBinaryValid(tempVoicesPath)
       ) {
+        try {
+          fs.renameSync(tempVoicesPath, voicesPath);
+        } catch {
+          try {
+            fs.copyFileSync(tempVoicesPath, voicesPath);
+            fs.unlinkSync(tempVoicesPath);
+          } catch {
+            // ignore
+          }
+        }
         downloaded = true;
         break;
+      }
+      try {
+        if (fs.existsSync(tempVoicesPath)) {
+          fs.unlinkSync(tempVoicesPath);
+        }
+      } catch {
+        // ignore
       }
       lastError = downloadResult.stderr || downloadResult.stdout || 'Unknown error';
     }
