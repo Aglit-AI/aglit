@@ -41,6 +41,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'p1_music_mlx_runner.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx_server.py'),
+    target: path.join(runtimeScriptsDir, 'p1_music_mlx_server.py'),
+  },
+  {
     source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
     target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
   },

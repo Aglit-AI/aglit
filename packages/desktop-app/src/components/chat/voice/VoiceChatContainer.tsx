@@ -329,7 +329,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   // - agentStore: agent config (avatar model/scene settings)
   // - sessionConversationStore: session data (messages, scene state)
   // ============================================================================
-  const resolvedSessionId = normalizeSessionId(sessionId) ?? null;
+  // Voice UI should be keyed by the actual chat session ID. Some flows (notably prewarm/adopt)
+  // can temporarily pass null/"hidden" even though the voice service already knows the active
+  // session. Falling back here prevents the dialog from rendering blank under the '' key.
+  const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const resolvedSessionId =
+    normalizeSessionId(sessionId) ?? normalizeSessionId(voiceServiceActiveSessionId) ?? null;
   const storeState = useVoiceSession(resolvedSessionId ?? '');
 
   // Store actions for triggering callbacks (replaces callback props)
@@ -514,7 +519,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const effectiveLastUserMessage = storeState.lastUserMessage ?? null;
   const effectiveSpeakerSegments = storeState.speakerSegments;
   const voiceServiceError = useVoiceServiceStore(state => state.error);
-  const voiceServiceSessionId = useVoiceServiceStore(state => state.activeSessionId);
+  const voiceServiceSessionId = voiceServiceActiveSessionId;
   const voiceServiceAgentId = useVoiceServiceStore(state => state.activeAgentId);
   const fallbackVoiceError =
     voiceServiceError &&
@@ -699,6 +704,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const [phase, setPhase] = useState<AvatarPhase>('entering');
   const [spokenDialogHold, setSpokenDialogHold] = useState<string | null>(null);
   const spokenDialogClearTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // When we receive `speak_text`, the server has dequeued text for TTS, but the client may not have
+  // started playback yet (no `tts_start`). During this window, other dialog updates (like tool
+  // approvals) can overwrite the spoken line, causing it to flash/disappear.
+  const [spokenDialogPendingPlayback, setSpokenDialogPendingPlayback] = useState(false);
+  const spokenDialogPendingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastDialogDebugRef = useRef<{
     sessionId: string | null;
     text: string;
@@ -779,9 +789,14 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
 
   useEffect(() => {
     setSpokenDialogHold(null);
+    setSpokenDialogPendingPlayback(false);
     if (spokenDialogClearTimeoutRef.current) {
       clearTimeout(spokenDialogClearTimeoutRef.current);
       spokenDialogClearTimeoutRef.current = null;
+    }
+    if (spokenDialogPendingTimeoutRef.current) {
+      clearTimeout(spokenDialogPendingTimeoutRef.current);
+      spokenDialogPendingTimeoutRef.current = null;
     }
   }, [resolvedSessionId]);
 
@@ -1432,10 +1447,34 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       return;
     }
     setSpokenDialogHold(trimmed);
-  }, [resolvedDialogKind, resolvedDialogText]);
+    // Pin spoken dialog briefly until playback starts so it can't be overwritten immediately.
+    if (!effectivelySpeaking) {
+      setSpokenDialogPendingPlayback(true);
+      if (spokenDialogPendingTimeoutRef.current) {
+        clearTimeout(spokenDialogPendingTimeoutRef.current);
+        spokenDialogPendingTimeoutRef.current = null;
+      }
+      // Safety valve: if playback never starts, allow the UI to move on.
+      spokenDialogPendingTimeoutRef.current = setTimeout(() => {
+        setSpokenDialogPendingPlayback(false);
+        spokenDialogPendingTimeoutRef.current = null;
+      }, 8000);
+    }
+  }, [effectivelySpeaking, resolvedDialogKind, resolvedDialogText]);
 
   useEffect(() => {
-    if (effectivelySpeaking) {
+    if (effectiveIsTTSPlaying && spokenDialogPendingPlayback) {
+      // Playback started; stop pinning.
+      if (spokenDialogPendingTimeoutRef.current) {
+        clearTimeout(spokenDialogPendingTimeoutRef.current);
+        spokenDialogPendingTimeoutRef.current = null;
+      }
+      setSpokenDialogPendingPlayback(false);
+    }
+  }, [effectiveIsTTSPlaying, spokenDialogPendingPlayback]);
+
+  useEffect(() => {
+    if (effectivelySpeaking || spokenDialogPendingPlayback) {
       if (spokenDialogClearTimeoutRef.current) {
         clearTimeout(spokenDialogClearTimeoutRef.current);
         spokenDialogClearTimeoutRef.current = null;
@@ -1448,19 +1487,20 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     spokenDialogClearTimeoutRef.current = setTimeout(() => {
       setSpokenDialogHold(null);
       spokenDialogClearTimeoutRef.current = null;
-    }, 500);
+    }, 1200);
     return () => {
       if (spokenDialogClearTimeoutRef.current) {
         clearTimeout(spokenDialogClearTimeoutRef.current);
         spokenDialogClearTimeoutRef.current = null;
       }
     };
-  }, [effectivelySpeaking, spokenDialogHold]);
+  }, [effectivelySpeaking, spokenDialogHold, spokenDialogPendingPlayback]);
 
   const errorDialogText = effectiveVoiceError ? `Error: ${effectiveVoiceError}` : '';
-  const dialogSourceText =
-    effectivelySpeaking && spokenDialogHold ? spokenDialogHold : resolvedDialogText;
-  const dialogSourceKind = effectivelySpeaking && spokenDialogHold ? 'spoken' : resolvedDialogKind;
+  const shouldHoldSpokenDialog =
+    Boolean(spokenDialogHold) && (effectivelySpeaking || spokenDialogPendingPlayback);
+  const dialogSourceText = shouldHoldSpokenDialog ? spokenDialogHold! : resolvedDialogText;
+  const dialogSourceKind = shouldHoldSpokenDialog ? 'spoken' : resolvedDialogKind;
   const displayDialogText = stripAllTTSFormatting(dialogSourceText, userInfoForSubstitution, {
     preserveWhitespace: true,
   });

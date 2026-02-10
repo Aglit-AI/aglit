@@ -104,6 +104,7 @@ type AudioJobStore = {
   installQueue: string[];
   installRunning: boolean;
   aceServer?: AceStepServerState;
+  mlxServer?: AceStepServerState;
 };
 
 type AceStepServerState = {
@@ -2781,20 +2782,20 @@ console.log(
     const outputsRoot = path.join(this.getAudioOutputsRoot(), sanitizeSegment(model));
     const existed = fs.existsSync(modelDir);
 
-    // If a warm ACE-Step server is running against this runtime, stop it before deleting files.
+    // If a warm server is running against this runtime, stop it before deleting files.
     // Otherwise we can end up with a stale server holding file handles and confusing later installs.
     try {
       const store = getAudioJobStore();
-      const srv = store.aceServer;
-      if (srv) {
-        const expectedPrefix = path.join(this.getModelDir(model), 'runtime') + path.sep;
-        if (
+      const expectedPrefix = path.join(this.getModelDir(model), 'runtime') + path.sep;
+      const shouldStop = (srv: AceStepServerState | undefined): boolean => {
+        if (!srv) return false;
+        return (
           srv.runtimePath.startsWith(expectedPrefix) ||
           srv.runtimePath === expectedPrefix.slice(0, -1)
-        ) {
-          this.stopAceServer();
-        }
-      }
+        );
+      };
+      if (shouldStop(store.aceServer)) this.stopAceServer();
+      if (shouldStop(store.mlxServer)) this.stopMlxServer();
     } catch {
       // ignore best-effort cleanup
     }
@@ -2849,7 +2850,8 @@ console.log(
           error: `job_id not found: ${jobId}`,
         });
       }
-      const srv = store.aceServer;
+      const srvAce = store.aceServer;
+      const srvMlx = store.mlxServer;
       return this.createSuccessResult({
         success: true,
         action: 'check_status',
@@ -2860,14 +2862,24 @@ console.log(
         error: found.error,
         // Keep runner details at the top level for easy telemetry/debugging in clients.
         details: found.runnerDetails,
-        ace_server: srv
+        ace_server: srvAce
           ? {
-              pid: srv.pid,
-              is_running: isPidRunning(srv.pid),
-              uptime_ms: Date.now() - srv.startedAt,
-              runtime_path: srv.runtimePath,
-              python_path: srv.pythonPath,
-              stderr_tail: trimLogs(srv.stderrTail || ''),
+              pid: srvAce.pid,
+              is_running: isPidRunning(srvAce.pid),
+              uptime_ms: Date.now() - srvAce.startedAt,
+              runtime_path: srvAce.runtimePath,
+              python_path: srvAce.pythonPath,
+              stderr_tail: trimLogs(srvAce.stderrTail || ''),
+            }
+          : null,
+        mlx_server: srvMlx
+          ? {
+              pid: srvMlx.pid,
+              is_running: isPidRunning(srvMlx.pid),
+              uptime_ms: Date.now() - srvMlx.startedAt,
+              runtime_path: srvMlx.runtimePath,
+              python_path: srvMlx.pythonPath,
+              stderr_tail: trimLogs(srvMlx.stderrTail || ''),
             }
           : null,
         ...(includeLogs ? { logs: found.logs } : {}),
@@ -3275,6 +3287,39 @@ console.log(
     return '';
   }
 
+  private resolveMlxServerScript(): string {
+    const appPath = PathManager.getAppInstallationPath();
+    const cwd = process.cwd();
+    const normalizedAppPath = appPath.replace(
+      /([\\/]+packages[\\/]+desktop-app)[\\/]+packages[\\/]+desktop-app/i,
+      '$1'
+    );
+    const candidates = [
+      path.resolve(cwd, 'packages', 'desktop-app', 'api', 'scripts', 'p1_music_mlx_server.py'),
+      path.resolve(cwd, 'api', 'scripts', 'p1_music_mlx_server.py'),
+      path.resolve(cwd, '..', 'api', 'scripts', 'p1_music_mlx_server.py'),
+      path.resolve(cwd, '..', '..', 'api', 'scripts', 'p1_music_mlx_server.py'),
+      path.join(
+        appPath,
+        'app.asar.unpacked',
+        'dist-electron',
+        'desktop-app',
+        'scripts',
+        'p1_music_mlx_server.py'
+      ),
+      path.join(appPath, 'dist-electron', 'desktop-app', 'scripts', 'p1_music_mlx_server.py'),
+      path.join(appPath, 'api', 'scripts', 'p1_music_mlx_server.py'),
+      path.join(normalizedAppPath, 'api', 'scripts', 'p1_music_mlx_server.py'),
+      path.resolve(__dirname, '../../../../../../scripts', 'p1_music_mlx_server.py'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return '';
+  }
+
   private resolveAceServerScript(): string {
     const appPath = PathManager.getAppInstallationPath();
     const cwd = process.cwd();
@@ -3313,6 +3358,25 @@ console.log(
     const srv = store.aceServer;
     if (!srv) return;
     store.aceServer = undefined;
+    try {
+      srv.rl.close();
+    } catch {
+      // ignore
+    }
+    try {
+      if (isPidRunning(srv.pid)) {
+        srv.child.kill('SIGTERM');
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private stopMlxServer(): void {
+    const store = getAudioJobStore();
+    const srv = store.mlxServer;
+    if (!srv) return;
+    store.mlxServer = undefined;
     try {
       srv.rl.close();
     } catch {
@@ -3461,6 +3525,130 @@ console.log(
     return JSON.parse(line);
   }
 
+  private getOrStartMlxServer(params: {
+    pythonPath: string;
+    runtimePath: string;
+    pythonEnv: NodeJS.ProcessEnv;
+  }): AceStepServerState {
+    const { pythonPath, runtimePath, pythonEnv } = params;
+    const store = getAudioJobStore();
+    const serverScript = this.resolveMlxServerScript();
+    if (!fileExists(serverScript)) {
+      throw new Error(
+        `MLX server script not found (cwd=${process.cwd()}, appPath=${PathManager.getAppInstallationPath()})`
+      );
+    }
+
+    let scriptMtimeMs = 0;
+    try {
+      scriptMtimeMs = fs.statSync(serverScript).mtimeMs;
+    } catch {
+      scriptMtimeMs = 0;
+    }
+
+    const key = `${pythonPath}::${runtimePath}::${serverScript}::${scriptMtimeMs}`;
+
+    const existing = store.mlxServer;
+    if (existing && existing.key === key && isPidRunning(existing.pid)) {
+      try {
+        if (fs.existsSync(runtimePath)) {
+          return existing;
+        }
+      } catch {
+        // fall through and restart
+      }
+    }
+
+    this.stopMlxServer();
+
+    const child = spawn(pythonPath, [serverScript, '--runtime-path', runtimePath], {
+      cwd: runtimePath,
+      env: { ...pythonEnv, PYTHONUNBUFFERED: '1' },
+      shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }) as any;
+
+    const rl = readline.createInterface({ input: child.stdout });
+    const srv: AceStepServerState = {
+      key,
+      pythonPath,
+      runtimePath,
+      pid: child.pid || -1,
+      child,
+      rl,
+      stderrTail: '',
+      startedAt: Date.now(),
+    };
+
+    const appendTail = (prev: string, next: string): string => {
+      const combined = prev + next;
+      if (combined.length <= MAX_JOB_LOG_CHARS) return combined;
+      return combined.slice(combined.length - MAX_JOB_LOG_CHARS);
+    };
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      srv.stderrTail = appendTail(srv.stderrTail, chunk.toString());
+    });
+
+    child.on('close', () => {
+      try {
+        srv.rl.close();
+      } catch {
+        // ignore
+      }
+      const store2 = getAudioJobStore();
+      if (store2.mlxServer && store2.mlxServer.key === key) {
+        store2.mlxServer = undefined;
+      }
+    });
+
+    store.mlxServer = srv;
+    return srv;
+  }
+
+  private async runRequestViaMlxServer(params: {
+    pythonPath: string;
+    runtimePath: string;
+    requestPath: string;
+    pythonEnv: NodeJS.ProcessEnv;
+    timeoutMs: number;
+  }): Promise<any> {
+    const { pythonPath, runtimePath, requestPath, pythonEnv, timeoutMs } = params;
+    const srv = this.getOrStartMlxServer({ pythonPath, runtimePath, pythonEnv });
+    const msg = JSON.stringify({ request: requestPath });
+
+    const linePromise = new Promise<string>((resolve, reject) => {
+      const onLine = (line: string) => {
+        cleanup();
+        resolve(line);
+      };
+      const onClose = () => {
+        cleanup();
+        reject(
+          new Error(`MLX server exited unexpectedly. stderr=${trimLogs(srv.stderrTail || '')}`)
+        );
+      };
+      const cleanup = () => {
+        srv.rl.off('line', onLine);
+        srv.rl.off('close', onClose);
+      };
+
+      srv.rl.once('line', onLine);
+      srv.rl.once('close', onClose);
+    });
+
+    (srv.child.stdin as any).write(msg + '\n');
+
+    const line = await Promise.race([
+      linePromise,
+      new Promise<string>((_resolve, reject) =>
+        setTimeout(() => reject(new Error(`MLX server timeout after ${timeoutMs}ms`)), timeoutMs)
+      ),
+    ]);
+
+    return JSON.parse(line);
+  }
+
   private async runJob(job: AudioJob): Promise<RunnerResult> {
     const state = this.readModelState(job.model);
     if (!state) {
@@ -3493,11 +3681,16 @@ console.log(
     const requestedBackend = String(configAny.backend || '')
       .trim()
       .toLowerCase();
+    const backendForcesTorch = requestedBackend === 'torch' || requestedBackend === 'pytorch';
     const useMlx =
       process.platform === 'darwin' &&
+      !backendForcesTorch &&
+      configAny.use_mlx !== false &&
       (process.env.P1_MUSIC_USE_MLX === '1' ||
         configAny.use_mlx === true ||
-        requestedBackend === 'mlx');
+        requestedBackend === 'mlx' ||
+        // Default legacy edit to MLX on macOS for speed unless explicitly forced to torch.
+        job.model === DEFAULT_MODEL);
 
     if (useMlx) {
       // Make MLX a best-effort dependency on macOS. (On other platforms MLX isn't supported.)
@@ -3561,23 +3754,34 @@ console.log(
       try {
         const pythonEnv = this.resolvePythonExecEnv(pythonPath);
 
+        const configUseServer =
+          job.config && typeof (job.config as any).use_server === 'boolean'
+            ? Boolean((job.config as any).use_server)
+            : null;
+        // Torch warm server is opt-in. MLX warm server is default-on because otherwise we pay the
+        // multi-GB load cost every call and won't hit the "< 1 minute" target in practice.
         const useServer =
-          !useMlx &&
           process.platform === 'darwin' &&
           (process.env.P1_MUSIC_USE_SERVER === '1' ||
-            (job.config && typeof (job.config as any).use_server === 'boolean'
-              ? Boolean((job.config as any).use_server)
-              : false));
+            (configUseServer !== null ? configUseServer : useMlx));
 
         if (useServer) {
           const startedAt = Date.now();
-          const parsedAny = await this.runRequestViaAceServer({
-            pythonPath,
-            runtimePath: state.runtimePath,
-            requestPath,
-            pythonEnv,
-            timeoutMs: 30 * 60 * 1000,
-          });
+          const parsedAny = useMlx
+            ? await this.runRequestViaMlxServer({
+                pythonPath,
+                runtimePath: state.runtimePath,
+                requestPath,
+                pythonEnv,
+                timeoutMs: 30 * 60 * 1000,
+              })
+            : await this.runRequestViaAceServer({
+                pythonPath,
+                runtimePath: state.runtimePath,
+                requestPath,
+                pythonEnv,
+                timeoutMs: 30 * 60 * 1000,
+              });
 
           const text = JSON.stringify(parsedAny);
           stdoutStream.write(text + '\n');
@@ -3587,17 +3791,19 @@ console.log(
           stderrStream.write('');
           stderrStream.end();
 
-          job.logs.push(`ace_server_wall_ms=${Date.now() - startedAt}`);
+          job.logs.push(`${useMlx ? 'mlx' : 'ace'}_server_wall_ms=${Date.now() - startedAt}`);
 
           if (!parsedAny || typeof parsedAny !== 'object') {
-            throw new Error(`ACE-Step server returned non-object: ${text}`);
+            throw new Error(`${useMlx ? 'MLX' : 'ACE-Step'} server returned non-object: ${text}`);
           }
           if (parsedAny.success === false) {
             const store = getAudioJobStore();
-            const srv = store.aceServer;
+            const srv = useMlx ? store.mlxServer : store.aceServer;
             const hint = srv?.stderrTail ? `\nserver_stderr_tail=${trimLogs(srv.stderrTail)}` : '';
             throw new Error(
-              trimLogs(`ACE-Step server error: ${parsedAny.error || 'unknown'}${hint}`)
+              trimLogs(
+                `${useMlx ? 'MLX' : 'ACE-Step'} server error: ${parsedAny.error || 'unknown'}${hint}`
+              )
             );
           }
 

@@ -109,7 +109,7 @@ def _maybe_autogain_audio(wav, *, max_gain_db: float = 24.0, target_peak: float 
 
 def _soundfile_write_wav(path: str, data, sample_rate: int):
     """
-    Write float WAV to avoid PCM16 quantization turning low-amplitude outputs into silence.
+    Write PCM16 WAV for maximum playback compatibility (QuickTime, browser audio tags, etc.).
     soundfile expects [T, C].
     """
     import numpy as np  # pylint: disable=import-outside-toplevel
@@ -122,7 +122,7 @@ def _soundfile_write_wav(path: str, data, sample_rate: int):
         arr = np.asarray(data, dtype=np.float32)
     if arr.ndim == 2 and arr.shape[0] <= 8:
         arr = arr.T
-    sf.write(str(path), arr.astype(np.float32, copy=False), int(sample_rate), subtype="FLOAT")
+    sf.write(str(path), arr.astype(np.float32, copy=False), int(sample_rate), subtype="PCM_16")
 
 
 def _as_list(value):
@@ -292,7 +292,7 @@ def _clip_audio_for_repaint(
     if seg.shape[0] < n:
         pad = np.zeros((n - seg.shape[0], seg.shape[1]), dtype=np.float32)
         seg = np.concatenate([seg, pad], axis=0)
-    sf.write(out_path, seg, int(sr), subtype="FLOAT")
+    sf.write(out_path, seg, int(sr), subtype="PCM_16")
     return out_path
 
 
@@ -361,8 +361,7 @@ def _splice_repaint_segment(
 
     out_path = str(Path(out_path).expanduser().resolve())
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    # Save as float to preserve small values and avoid silent segments.
-    sf.write(out_path, src, int(sr), subtype="FLOAT")
+    sf.write(out_path, src, int(sr), subtype="PCM_16")
     return {
         "out_path": out_path,
         "sample_rate": int(sr),
@@ -582,6 +581,103 @@ def _mlx_set_strict_gpu():
     if "gpu" not in dev.lower():
         raise SystemExit("mlx default device is not gpu: " + dev)
     return dev
+
+
+_MLX_WARM_DEVICE: str | None = None
+_MLX_WARM_CACHE: dict[tuple, dict] = {}
+
+
+def _mlx_get_warm_device() -> str:
+    global _MLX_WARM_DEVICE
+    if isinstance(_MLX_WARM_DEVICE, str) and _MLX_WARM_DEVICE:
+        return _MLX_WARM_DEVICE
+    _MLX_WARM_DEVICE = _mlx_set_strict_gpu()
+    return _MLX_WARM_DEVICE
+
+
+def _load_mlx_models_and_weights(params: dict) -> dict:
+    """
+    Heavy init for MLX backend. Kept in a helper so the warm server can cache it.
+    Returns a dict with decode weights + torch-side models and load timings.
+    """
+    import time  # pylint: disable=import-outside-toplevel
+
+    checkpoint_path = str(params["checkpoint_path"])
+    st_path = Path(str(params["st_path"]))
+    tcfg = params["tcfg"]
+    device = str(params["device"])
+    dtype = params["dtype"]
+    encoder_device = str(params["encoder_device"])
+
+    import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
+    import torch  # pylint: disable=import-error,import-outside-toplevel
+    from transformers import (  # pylint: disable=import-error,import-outside-toplevel
+        AutoTokenizer,
+        UMT5EncoderModel,
+    )
+
+    from acestep.music_dcae.music_dcae_pipeline import (  # pylint: disable=import-error,import-outside-toplevel
+        MusicDCAE,
+    )
+
+    from p1_music_mlx.mlx_weights_loader import (  # pylint: disable=import-error,import-outside-toplevel
+        SafeTensorsNumpyReader,
+        required_block_suffixes,
+    )
+    from p1_music_mlx.mlx_ace_step_decode import (  # pylint: disable=import-error,import-outside-toplevel
+        DecodeWeights,
+        FinalLayerWeights,
+        PatchEmbedWeights,
+        TimestepEmbedderWeights,
+    )
+    from p1_music_mlx.mlx_transformer_stack import (  # pylint: disable=import-error,import-outside-toplevel
+        TransformerStackWeights,
+    )
+    from p1_music_mlx.mlx_block import BlockWeights  # pylint: disable=import-error,import-outside-toplevel
+    from p1_music_mlx.mlx_lite_la_attention import LiteLAWeights  # pylint: disable=import-error,import-outside-toplevel
+    from p1_music_mlx.mlx_sdp_attention import SDPAWeights  # pylint: disable=import-error,import-outside-toplevel
+
+    cache_key = (checkpoint_path, str(st_path), device, str(dtype), encoder_device)
+    cached = _MLX_WARM_CACHE.get(cache_key)
+    if cached is None:
+        cached = _load_mlx_models_and_weights(
+            {
+                "checkpoint_path": checkpoint_path,
+                "st_path": str(st_path),
+                "tcfg": tcfg,
+                "device": device,
+                "dtype": dtype,
+                "encoder_device": encoder_device,
+            }
+        )
+        _MLX_WARM_CACHE[cache_key] = cached
+        ms_load_weights = int(cached.get("ms_load_weights") or 0)
+        ms_load_text = int(cached.get("ms_load_text") or 0)
+        ms_load_audio = int(cached.get("ms_load_audio") or 0)
+        ms_load_enc = int(cached.get("ms_load_enc") or 0)
+    else:
+        ms_load_weights = 0
+        ms_load_text = 0
+        ms_load_audio = 0
+        ms_load_enc = 0
+
+    decode_weights = cached["decode_weights"]
+    tokenizer = cached["tokenizer"]
+    text_model = cached["text_model"]
+    music_dcae = cached["music_dcae"]
+    enc_modules = cached["enc_modules"]
+
+    return {
+        "decode_weights": decode_weights,
+        "tokenizer": tokenizer,
+        "text_model": text_model,
+        "music_dcae": music_dcae,
+        "enc_modules": enc_modules,
+        "ms_load_weights": ms_load_weights,
+        "ms_load_text": ms_load_text,
+        "ms_load_audio": ms_load_audio,
+        "ms_load_enc": ms_load_enc,
+    }
 
 
 def _run_mlx_diffusion_repaint_or_create(
@@ -1015,16 +1111,7 @@ def _run_mlx_flowedit_masked_edit(
     return zt_edit if xt_tar is None else xt_tar
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Run ACE-Step with MLX diffusion backend (p1_music).")
-    parser.add_argument("--request", required=True, help="Path to request JSON file.")
-    args = parser.parse_args()
-
-    request_path = Path(args.request).expanduser().resolve()
-    if not request_path.exists():
-        raise FileNotFoundError(f"request file not found: {request_path}")
-
-    payload = json.loads(request_path.read_text(encoding="utf-8"))
+def run_payload(payload: dict) -> dict:
     config = payload.get("config") or {}
     action = str(payload.get("action", "create")).strip().lower()
     prompt = str(payload.get("prompt", "") or "").strip()
@@ -1061,7 +1148,7 @@ def main() -> None:
         sys.path.insert(0, mlx_pkg_dir)
 
     # MLX strict GPU device
-    mlx_dev = _mlx_set_strict_gpu()
+    mlx_dev = _mlx_get_warm_device()
 
     # Imports (torch side)
     import numpy as np  # pylint: disable=import-error,import-outside-toplevel
@@ -1075,6 +1162,24 @@ def main() -> None:
     from acestep.music_dcae.music_dcae_pipeline import (  # pylint: disable=import-error,import-outside-toplevel
         MusicDCAE,
     )
+
+    # Torch runs alongside MLX (Metal). In practice, keeping large torch models on MPS can starve
+    # MLX and make diffusion dramatically slower due to memory pressure. Default to CPU for all
+    # torch-side modules unless explicitly overridden.
+    torch_device = str(config.get("torch_device") or os.environ.get("AGLIT_MLX_TORCH_DEVICE") or "cpu").lower()
+    if torch_device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+        torch_device = "cpu"
+    device = torch_device
+    dtype = torch.float16 if device == "mps" else torch.float32
+
+    # Encoder device is independent from torch_device:
+    # - Keeping these modules on CPU avoids starving MLX for memory bandwidth.
+    # - float16 on CPU can materially degrade conditioning; the loader forces float32 on CPU.
+    encoder_device = str(
+        config.get("encoder_device") or os.environ.get("AGLIT_MLX_ENCODER_DEVICE") or "cpu"
+    ).lower()
+    if encoder_device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+        encoder_device = "cpu"
 
     # Locate transformer safetensors (for MLX weights + torch-side encoder modules).
     # We use the same convention as the torch pipeline: checkpoint_path contains ace_step_transformer/.
@@ -1222,15 +1327,6 @@ def main() -> None:
     if not os.path.exists(text_ckpt):
         raise FileNotFoundError(f"umt5-base folder not found under checkpoint_path: {checkpoint_path}")
 
-    # Torch runs alongside MLX (Metal). In practice, keeping large torch models on MPS
-    # can starve MLX and make diffusion dramatically slower due to memory pressure.
-    # Default to CPU for torch-side modules unless explicitly overridden.
-    torch_device = str(config.get("torch_device") or os.environ.get("AGLIT_MLX_TORCH_DEVICE") or "cpu").lower()
-    if torch_device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
-        torch_device = "cpu"
-    device = torch_device
-    dtype = torch.float16 if device == "mps" else torch.float32
-
     tok0 = time.time()
     tokenizer = AutoTokenizer.from_pretrained(text_ckpt)
     text_model = UMT5EncoderModel.from_pretrained(text_ckpt, torch_dtype=dtype).eval()
@@ -1256,14 +1352,6 @@ def main() -> None:
 
     # Torch-side lightweight encoder modules (speaker/genre/lyric encoder)
     enc0 = time.time()
-    # Encoder device is independent from torch_device:
-    # - Keeping these modules on CPU avoids starving MLX (Metal) for memory bandwidth.
-    # - However, float16 on CPU can materially degrade lyric conditioning; the loader forces float32 on CPU.
-    encoder_device = str(
-        config.get("encoder_device") or os.environ.get("AGLIT_MLX_ENCODER_DEVICE") or "cpu"
-    ).lower()
-    if encoder_device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
-        encoder_device = "cpu"
     enc_modules = _load_encoder_modules_torch(
         safetensors_path=str(st_path),
         device=encoder_device,
@@ -1646,16 +1734,24 @@ def main() -> None:
         },
     }
 
-    print(
-        json.dumps(
-            {
-                "success": True,
-                "output_path": _resolve_result_path(output_path, explicit_output_path),
-                "details": details,
-            }
-        ),
-        flush=True,
-    )
+    return {
+        "success": True,
+        "output_path": _resolve_result_path(output_path, explicit_output_path),
+        "details": details,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run ACE-Step with MLX diffusion backend (p1_music).")
+    parser.add_argument("--request", required=True, help="Path to request JSON file.")
+    args = parser.parse_args()
+
+    request_path = Path(args.request).expanduser().resolve()
+    if not request_path.exists():
+        raise FileNotFoundError(f"request file not found: {request_path}")
+
+    payload = json.loads(request_path.read_text(encoding="utf-8"))
+    print(json.dumps(run_payload(payload)), flush=True)
 
 
 if __name__ == "__main__":

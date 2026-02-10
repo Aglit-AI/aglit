@@ -18,6 +18,7 @@ import { create } from 'zustand';
 
 import { sseSubscriptionManager, ActiveSession } from '../hooks/internal/sseSubscriptionManager';
 import { crossWindowSync } from './crossWindowSync';
+import { useSessionConversationStore } from './sessionConversationStore';
 
 // ============================================================================
 // Types
@@ -133,6 +134,12 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (get().endedSessions[sessionId]) {
         return false;
       }
+      const sessionContext = useSessionConversationStore
+        .getState()
+        .getConversation(sessionId)?.sessionContext;
+      const isAwaitingUserMessage =
+        sessionContext?.awaitingUserMessage === true ||
+        sessionContext?.hiddenUntilUserMessage === true;
       const stopGraceMs = 8000;
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
@@ -140,7 +147,9 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (localSession.hasPendingApproval) {
           return true;
         }
-        if (localSession.status === 'active') {
+        // Treat "awaiting user message" as inactive for UI purposes (session isn't doing work).
+        // Still consider active if it's actually streaming or pending approval.
+        if (!isAwaitingUserMessage && localSession.status === 'active') {
           return true;
         }
         if (localSession.isStreaming === true) {
@@ -160,7 +169,7 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (session?.hasPendingApproval) {
         return true;
       }
-      if (session?.status === 'active') {
+      if (!isAwaitingUserMessage && session?.status === 'active') {
         return true;
       }
       if (session?.messageStreamActive === true) {

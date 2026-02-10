@@ -2110,14 +2110,44 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         }
 
         case 'transcription': {
+          // While awaiting the wake word, the backend may still emit "display-only" transcriptions
+          // for debugging/learning. These must NOT be routed into the active chat pipeline.
+          const isDisplayOnlyAwaitingWakeWord =
+            msg.intentResolved === true &&
+            (msg as { reason?: string }).reason === 'awaiting_wake_word';
+          if (isDisplayOnlyAwaitingWakeWord) {
+            state.subscriptions.get('wake-word-summon-listener')?.onEvent?.(msg);
+            break;
+          }
+
           // Route to active agent
           const activeAgent =
             state.subscriptions.get(state.activeAgentId || '') ??
             Array.from(state.subscriptions.values()).find(sub => sub.serverLoop);
           if (activeAgent) {
-            activeAgent.onTranscription?.(msg.text || '', msg.speakers);
+            // Fire onEvent first so consumers can see metadata (e.g. intentResolved) before deciding
+            // whether to send the transcription to the conversation pipeline.
             activeAgent.onEvent?.(msg);
+            activeAgent.onTranscription?.(msg.text || '', msg.speakers);
           }
+          break;
+        }
+
+        case 'transcription_partial': {
+          // Same as final transcription: if the backend marks this as display-only while awaiting
+          // a wake word, do not route into the active chat (avoids "early commit" sending).
+          const isDisplayOnlyAwaitingWakeWord =
+            msg.intentResolved === true &&
+            (msg as { reason?: string }).reason === 'awaiting_wake_word';
+          if (isDisplayOnlyAwaitingWakeWord) {
+            state.subscriptions.get('wake-word-summon-listener')?.onEvent?.(msg);
+            break;
+          }
+
+          const sub =
+            state.subscriptions.get(state.activeAgentId || '') ??
+            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          sub?.onEvent?.(msg);
           break;
         }
 

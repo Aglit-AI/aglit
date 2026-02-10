@@ -1583,7 +1583,10 @@ class VoiceWebSocketService {
             this.sendJson(session.ws, {
               type: 'llm_chunk',
               text: approvalMessage,
-              spoken: true,
+              // Not actually spoken yet: TTS playback may not start immediately, and marking this as
+              // spoken can preempt the currently-speaking dialog text and cause it to flash/disappear.
+              // The 1:1 spoken dialog update will come via `speak_text` from the TTS queue.
+              spoken: false,
               timestamp: Date.now(),
             });
             this.sendJson(session.ws, {
@@ -1745,15 +1748,17 @@ class VoiceWebSocketService {
             }
 
             if (isAvatarSpeak) {
+              const speakText = args?.text as string;
+              // Always record the last avatar speak text for `respond_to_user` dedupe, even when
+              // the active stream subscriber is handling UI updates.
+              session.lastAvatarSpeakText = typeof speakText === 'string' ? speakText : undefined;
+              session.lastAvatarSpeakAt = Date.now();
               if (streamActive) {
                 return;
               }
-              const speakText = args?.text as string;
               voiceLog(
                 `🗣️ [VoiceWS] Global: Avatar speak detected: "${speakText.slice(0, 50)}..."`
               );
-              session.lastAvatarSpeakText = typeof speakText === 'string' ? speakText : undefined;
-              session.lastAvatarSpeakAt = Date.now();
               if (!globalLlmStarted) {
                 globalLlmStarted = true;
                 this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
@@ -2705,12 +2710,19 @@ class VoiceWebSocketService {
       const wasFromInterrupt = session.isFromInterrupt;
       session.isFromInterrupt = false; // Reset flag
 
-      // If awaiting wake word, ignore transcriptions before any intent checks to avoid hidden LLM calls.
       const inGracePeriod = session.conversationGraceUntil > Date.now();
       if (session.awaitingWakeWord && !inGracePeriod) {
-        voiceConsoleLog(
-          `🎤 [VoiceWS] Awaiting wake word - skipping intent checks for: "${transcription.substring(0, 50)}..."`
-        );
+        // Display-only transcription: show the user what was heard while we're awaiting wake word,
+        // but do not run intent checks and do not invoke the chat session.
+        this.sendJson(session.ws, {
+          type: 'transcription',
+          text: effectiveTranscription,
+          originalText: effectiveTranscription !== transcription ? transcription : undefined,
+          speakerCount: 1,
+          intentResolved: true,
+          reason: 'awaiting_wake_word',
+          timestamp: Date.now(),
+        });
         session.isProcessing = false;
         return;
       }
@@ -3004,8 +3016,11 @@ class VoiceWebSocketService {
         chunkSizeMs: trimChunkSizeMs,
         minDurationMs: 500,
       });
-      const debugAudioPath = this.saveDebugAudioClip(session, trimmedAudio);
-      this.saveSessionAudioClip(session, trimmedAudio);
+      // Save exactly one persisted clip:
+      // - If session clip saving is enabled, use that as the canonical file path.
+      // - Otherwise (dev-only debugging), fall back to voice-debug.
+      const sessionAudioPath = this.saveSessionAudioClip(session, trimmedAudio);
+      const debugAudioPath = sessionAudioPath ?? this.saveDebugAudioClip(session, trimmedAudio);
 
       // Transcribe with Whisper (with or without diarization)
       this.sendJson(session.ws, { type: 'processing', stage: 'stt' });
@@ -3356,8 +3371,8 @@ class VoiceWebSocketService {
               speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
             });
           }
-          session.isProcessing = false;
-          return;
+          // Do not return early: we still want to buffer the utterance and emit transcription
+          // events so the UI can show what the user said (even though we won't invoke the LLM).
         }
       }
 
@@ -3396,11 +3411,19 @@ class VoiceWebSocketService {
       // Utterance appears incomplete - keep buffering
       // Send partial update to UI so user sees their speech accumulating
       const normalizedPartial = this.normalizeWakeWordText(session, combinedText);
+      const inGracePeriod = session.conversationGraceUntil > Date.now();
+      const displayOnlyWhileAwaitingWakeWord = session.awaitingWakeWord && !inGracePeriod;
       this.sendJson(session.ws, {
         type: 'transcription_partial',
         text: normalizedPartial,
         completeness,
         segmentCount: session.utteranceBuffer.length,
+        // While awaiting the wake word (outside the grace period), partials are display-only.
+        // The ChatDialog uses partials for "early commit" sending, so marking these as resolved
+        // (and having the client treat them as such) prevents background speech from being sent.
+        ...(displayOnlyWhileAwaitingWakeWord
+          ? { intentResolved: true, reason: 'awaiting_wake_word' }
+          : {}),
         timestamp: Date.now(),
       });
 
@@ -5148,42 +5171,8 @@ class VoiceWebSocketService {
         });
       }
 
-      // Also publish a single "latest voice clip" live stream so the stream dock shows
-      // a playable audio file without requiring end_audio_recording.
-      try {
-        const liveStreamController = container.resolve(LiveStreamControllerService);
-        const now = Date.now();
-        const streamId = `voice_clip_latest:${sanitizeStreamSegment(agentId)}:${sanitizeStreamSegment(
-          chatSessionId
-        )}`;
-        const frame: VisualFrame = { type: 'visual', path: sessionAssetPath, timestamp: now };
-        const snapshot: LiveStream = {
-          streamId,
-          sessionId: chatSessionId,
-          agentId,
-          appId: WELL_KNOWN_APP_IDS.FILE,
-          appName: 'Voice Clip',
-          windowId: 'voice-clip-latest',
-          windowName: 'Latest voice clip',
-          timestamp: now,
-          updatedAt: now,
-          status: 'ended',
-          frames: [frame],
-          annotations: [],
-        };
-        void liveStreamController.publishEvent(agentId, chatSessionId, snapshot);
-        void liveStreamController.persistStreamSnapshot({
-          agentId,
-          sessionId: chatSessionId,
-          streamId,
-          streamType: 'file',
-          snapshot,
-        });
-      } catch {
-        // best-effort; if livestream isn't available yet, the clip is still saved to session assets.
-      }
-
-      return sessionAssetPath;
+      // Return local filesystem path so local debugging/learning UIs can read the file directly.
+      return localPath;
     } catch (error) {
       console.warn('⚠️ [VoiceWS] Failed to save session audio clip:', error);
       return null;

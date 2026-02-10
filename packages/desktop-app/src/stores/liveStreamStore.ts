@@ -458,6 +458,10 @@ export const useLiveStreamStore = create<LiveStreamState>()(
       if (event.appId === 'session' || (event as any).type === 'session_stop') {
         return;
       }
+      // Voice clips are persisted for debugging, but should not pollute the stream dock UI.
+      if (typeof event.streamId === 'string' && event.streamId.startsWith('voice_clip_latest:')) {
+        return;
+      }
 
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
@@ -540,6 +544,12 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         const nextSessionStreams: SessionStreamMap = { ...currentSessionStreams };
 
         for (const event of events) {
+          if (
+            typeof event.streamId === 'string' &&
+            event.streamId.startsWith('voice_clip_latest:')
+          ) {
+            continue;
+          }
           const normalized: LiveStream = {
             ...event,
             sessionId,

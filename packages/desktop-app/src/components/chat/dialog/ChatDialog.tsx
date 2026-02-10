@@ -969,18 +969,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return trimmed;
   }, []);
 
+  // In voice mode, we may be operating on a prewarmed/adopted session that isn't yet reflected
+  // in the dialog props (e.g. `sessionId` can be null/hidden while the voice service already
+  // knows the active session). Use the voice service's active session ID as a first-class
+  // routing key to avoid blank voice dialogs and mis-keyed voice stores.
+  const voiceServiceActiveSessionId = useVoiceServiceStore(state => state.activeSessionId);
+
   const sessionIdForStreams = useMemo(() => {
     const normalizedSessionId = normalizeChatSessionId(sessionId);
     if (normalizedSessionId) {
       return normalizedSessionId;
     }
-    const normalizedInitial = normalizeChatSessionId(initialSession?.id);
-    // In voice mode, avoid showing a stale text-session while we create/adopt a voice session.
-    if (isVoiceMode) {
-      return normalizedInitial ?? null;
+    const normalizedVoiceActive = normalizeChatSessionId(voiceServiceActiveSessionId);
+    if (normalizedVoiceActive) {
+      return normalizedVoiceActive;
     }
-    return normalizeChatSessionId(currentSession?.id) ?? normalizedInitial ?? null;
-  }, [currentSession?.id, initialSession?.id, isVoiceMode, normalizeChatSessionId, sessionId]);
+    const normalizedCurrent = normalizeChatSessionId(currentSession?.id);
+    if (normalizedCurrent) {
+      return normalizedCurrent;
+    }
+    const normalizedInitial = normalizeChatSessionId(initialSession?.id);
+    return normalizedInitial ?? null;
+  }, [
+    currentSession?.id,
+    initialSession?.id,
+    normalizeChatSessionId,
+    sessionId,
+    voiceServiceActiveSessionId,
+  ]);
 
   // Select conversations map from store, then extract specific conversation in useMemo
   // This pattern ensures stable Zustand subscription while still being reactive to changes
@@ -5350,7 +5366,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     >
       <div
         className={`relative w-full overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl ${
-          windowed ? 'h-full max-h-full m-0 rounded-none' : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
+          windowed
+            ? 'h-full max-h-full m-0 rounded-none'
+            : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
         }`}
       >
         <LiveStreamWindow

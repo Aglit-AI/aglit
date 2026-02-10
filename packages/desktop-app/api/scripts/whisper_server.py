@@ -429,45 +429,63 @@ def main() -> int:
     else:
         log("Audio preprocessing: not available")
 
-    # Preload model with a dummy transcription
-    log("Preloading model...")
+    # Preload model with a dummy transcription.
+    # In smoke tests / fast startup modes, we allow skipping preload so we don't force a
+    # Hugging Face model download just to validate the server protocol.
+    skip_preload = os.environ.get("AGLIT_WHISPER_SKIP_PRELOAD", "").strip().lower() in ("1", "true", "yes")
     preload_start = time.time()
+    preload_time = None
 
-    # Create a tiny silent WAV for preloading
-    import struct
-    import tempfile
+    if skip_preload:
+        log("Skipping model preload (AGLIT_WHISPER_SKIP_PRELOAD=1)")
+    else:
+        log("Preloading model...")
 
-    preload_path = os.path.join(tempfile.gettempdir(), "whisper_preload.wav")
-    sample_rate = 16000
-    num_samples = int(sample_rate * 0.1)  # 0.1 seconds
+        # Create a tiny silent WAV for preloading
+        import struct
+        import tempfile
 
-    with wave.open(preload_path, 'w') as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
-        wf.writeframes(struct.pack('<' + 'h' * num_samples, *([0] * num_samples)))
+        preload_path = os.path.join(tempfile.gettempdir(), "whisper_preload.wav")
+        sample_rate = 16000
+        num_samples = int(sample_rate * 0.1)  # 0.1 seconds
 
-    # Preload the model specified by AGLIT_STT_MODEL env var (or "small" default)
-    # Only load ONE model to conserve memory on consumer hardware
-    preload_model = os.environ.get("AGLIT_STT_MODEL", "small")
-    try:
-        log(f"Preloading model: {preload_model}")
-        transcribe(preload_path, preload_model)
-        preload_elapsed = time.time() - preload_start
-        log(f"Model {preload_model} preloaded in {preload_elapsed:.2f}s")
-    except Exception as e:
-        log(f"Preload failed: {e}")
-        import traceback
-        traceback.print_exc(file=sys.stderr)
-    finally:
-        if os.path.exists(preload_path):
-            os.remove(preload_path)
+        with wave.open(preload_path, 'w') as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sample_rate)
+            wf.writeframes(struct.pack('<' + 'h' * num_samples, *([0] * num_samples)))
 
-    # Now enable offline mode to skip network checks on subsequent loads
-    os.environ['HF_HUB_OFFLINE'] = '1'
+        # Preload the model specified by AGLIT_STT_MODEL env var (or "small" default)
+        # Only load ONE model to conserve memory on consumer hardware
+        preload_model = os.environ.get("AGLIT_STT_MODEL", "small")
+        try:
+            log(f"Preloading model: {preload_model}")
+            transcribe(preload_path, preload_model)
+            preload_time = time.time() - preload_start
+            log(f"Model {preload_model} preloaded in {preload_time:.2f}s")
+        except Exception as e:
+            log(f"Preload failed: {e}")
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+        finally:
+            if os.path.exists(preload_path):
+                os.remove(preload_path)
 
-    # Signal ready
-    print(json.dumps({"ready": True, "preload_time": time.time() - preload_start}), flush=True)
+        # Now enable offline mode to skip network checks on subsequent loads
+        os.environ['HF_HUB_OFFLINE'] = '1'
+
+    # Signal ready (stdout is JSON protocol)
+    print(
+        json.dumps(
+            {
+                "ready": True,
+                "backend": BACKEND,
+                "preload_time": preload_time,
+                "skipped_preload": bool(skip_preload),
+            }
+        ),
+        flush=True,
+    )
 
     log("Ready for transcription requests")
 

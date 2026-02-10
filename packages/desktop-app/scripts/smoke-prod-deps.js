@@ -14,6 +14,11 @@ const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const { spawn } = require('child_process');
+const https = require('https');
+const http = require('http');
+const { fileURLToPath } = require('url');
+
+const MAX_REDIRECTS = 5;
 
 function fail(message) {
   console.error(`\n[smoke-prod-deps] FAIL: ${message}`);
@@ -41,12 +46,89 @@ function runNode({ nodePath, args, cwd }) {
   });
 }
 
+function ensureDir(dirPath) {
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function downloadFile(url, destination, depth = 0) {
+  return new Promise(resolve => {
+    if (url.startsWith('file://')) {
+      try {
+        const filePath = fileURLToPath(url);
+        ensureDir(path.dirname(destination));
+        fs.copyFileSync(filePath, destination);
+        return resolve(true);
+      } catch (error) {
+        console.warn(`[smoke-prod-deps] file:// copy failed: ${error.message}`);
+        return resolve(false);
+      }
+    }
+
+    if (depth > MAX_REDIRECTS) {
+      console.warn(`[smoke-prod-deps] download exceeded redirect limit for ${url}`);
+      return resolve(false);
+    }
+
+    ensureDir(path.dirname(destination));
+    const client = url.startsWith('https:') ? https : http;
+    const request = client.get(url, response => {
+      const status = response.statusCode || 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.resume();
+        const redirectUrl = new URL(response.headers.location, url).toString();
+        return resolve(downloadFile(redirectUrl, destination, depth + 1));
+      }
+
+      if (status >= 400) {
+        console.warn(`[smoke-prod-deps] download failed (${status}) for ${url}`);
+        response.resume();
+        return resolve(false);
+      }
+
+      const tempPath = `${destination}.download`;
+      const file = fs.createWriteStream(tempPath);
+      response.pipe(file);
+      file.on('finish', () => {
+        file.close(() => {
+          fs.rename(tempPath, destination, err => {
+            if (err) {
+              console.warn(`[smoke-prod-deps] download finalize failed for ${url}: ${err.message}`);
+              return resolve(false);
+            }
+            resolve(true);
+          });
+        });
+      });
+      file.on('error', err => {
+        console.warn(`[smoke-prod-deps] download file write error for ${url}: ${err.message}`);
+        response.destroy();
+        try {
+          fs.unlinkSync(tempPath);
+        } catch {}
+        resolve(false);
+      });
+      response.on('error', err => {
+        console.warn(`[smoke-prod-deps] download stream error for ${url}: ${err.message}`);
+        file.close(() => fs.unlink(tempPath, () => resolve(false)));
+      });
+    });
+
+    request.on('error', err => {
+      console.warn(`[smoke-prod-deps] download request error for ${url}: ${err.message}`);
+      resolve(false);
+    });
+  });
+}
+
 async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) {
   return new Promise(resolve => {
     const env = {
       ...process.env,
       AGLIT_STT_MODEL: process.env.AGLIT_STT_MODEL || 'small',
       AGLIT_STT_DEBUG: '',
+      // Avoid forcing a Hugging Face model download during smoke tests; we only need to validate
+      // that the server boots + speaks the JSON protocol.
+      AGLIT_WHISPER_SKIP_PRELOAD: process.env.AGLIT_WHISPER_SKIP_PRELOAD || '1',
     };
 
     const child = spawn(pythonPath, [scriptPath], {
@@ -163,10 +245,27 @@ async function waitForKokoroHelperReady({ helperPath, metalDir, modelDir, timeou
 async function main() {
   const desktopAppDir = path.resolve(__dirname, '..');
 
-  // 1) Build runtime emulation root and run Gemini CLI via bundled Node.
-  const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
-  const runtime = prepareDevRuntimeEmulationRoot();
-  const runtimeRoot = runtime.runtimeRoot;
+  // 1) Resolve a packaged-like runtime root and run Gemini CLI via the bundled Node runtime.
+  // In deploy validation we may point this at a real packaged app bundle (Contents/Resources).
+  let runtimeRoot;
+  let resourcesRoot;
+  const overrideResourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+  if (overrideResourcesRoot) {
+    resourcesRoot = path.resolve(overrideResourcesRoot);
+    runtimeRoot = path.join(resourcesRoot, 'app.asar.unpacked');
+  } else {
+    const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
+    const runtime = prepareDevRuntimeEmulationRoot();
+    runtimeRoot = runtime.runtimeRoot;
+    resourcesRoot = runtime.resourcesRoot;
+  }
+
+  if (!fileExists(runtimeRoot)) {
+    fail(`runtime root missing at ${runtimeRoot}`);
+  }
+  if (!fileExists(resourcesRoot)) {
+    fail(`resources root missing at ${resourcesRoot}`);
+  }
   const nodePath = path.join(
     runtimeRoot,
     'dist-electron',
@@ -235,12 +334,36 @@ async function main() {
 
   // 3) Kokoro helper artifacts exist and (if models are present) can reach ready.
   if (process.platform === 'darwin') {
-    // 3a) Whisper server can start (mlx-whisper venv).
+    // Use an isolated userData directory so this smoke test behaves like a fresh customer machine.
+    const smokeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-userdata-'));
+    process.env.AGLIT_USER_DATA_PATH = smokeUserData;
+    process.env.AGLIT_AI_PATH = resourcesRoot;
+
+    const extractScript = path.resolve(
+      runtimeRoot,
+      'dist-electron',
+      'desktop-app',
+      'scripts',
+      'extract-bundled-venvs.js'
+    );
+    if (!fileExists(extractScript)) {
+      fail(`extract-bundled-venvs missing at ${extractScript}`);
+    }
+
+    // 3a) Extract bundled/runtime-downloaded venvs, then boot the Whisper server.
+    try {
+      const extractVenvs = require(extractScript);
+      if (typeof extractVenvs.main !== 'function') {
+        fail(`extract-bundled-venvs does not export main(): ${extractScript}`);
+      }
+      await extractVenvs.main();
+      ok('bundled python venv extraction completed');
+    } catch (error) {
+      fail(`venv extraction failed: ${error && error.stack ? error.stack : String(error)}`);
+    }
+
     const whisperPython = path.join(
-      os.homedir(),
-      'Library',
-      'Application Support',
-      'Aglit AI',
+      smokeUserData,
       'python-venvs',
       'darwin',
       'whisper',
@@ -248,37 +371,42 @@ async function main() {
       'python3'
     );
     const whisperScript = path.resolve(
-      desktopAppDir,
+      runtimeRoot,
       'dist-electron',
       'desktop-app',
       'scripts',
       'whisper_server.py'
     );
-    if (fileExists(whisperPython) && fileExists(whisperScript)) {
-      const result = await waitForWhisperServerReady({
-        pythonPath: whisperPython,
-        scriptPath: whisperScript,
-        timeoutMs: 180000,
-      });
-      if (!result.ok) fail(`whisper server failed to become ready: ${result.error}`);
-      ok('whisper server reached ready');
-    } else {
-      console.log(
-        '[smoke-prod-deps] SKIP: whisper venv or script missing; whisper ready check skipped'
-      );
-      console.log(`[smoke-prod-deps] SKIP: expected ${whisperPython} and ${whisperScript}`);
+
+    if (!fileExists(whisperPython)) {
+      fail(`whisper python missing after extraction at ${whisperPython}`);
     }
+    if (!fileExists(whisperScript)) {
+      fail(`whisper_server.py missing at ${whisperScript}`);
+    }
+
+    // python-build-standalone needs PYTHONHOME so the stdlib can be found reliably.
+    const bundledPythonHome = path.join(resourcesRoot, 'python-standalone', 'python');
+    process.env.PYTHONHOME = bundledPythonHome;
+
+    const whisperResult = await waitForWhisperServerReady({
+      pythonPath: whisperPython,
+      scriptPath: whisperScript,
+      timeoutMs: 180000,
+    });
+    if (!whisperResult.ok) fail(`whisper server failed to become ready: ${whisperResult.error}`);
+    ok('whisper server reached ready');
 
     // 3b) Kokoro helper artifacts exist and can reach ready.
     const helperPath = path.resolve(
-      desktopAppDir,
+      runtimeRoot,
       'dist-electron',
       'desktop-app',
       'bin',
       'kokoro-tts-helper'
     );
     const metalDir = path.resolve(
-      desktopAppDir,
+      runtimeRoot,
       'dist-electron',
       'desktop-app',
       'bin',
@@ -302,7 +430,7 @@ async function main() {
     ];
     for (const bundleName of requiredBundles) {
       const bundlePath = path.resolve(
-        desktopAppDir,
+        runtimeRoot,
         'dist-electron',
         'desktop-app',
         'bin',
@@ -312,14 +440,32 @@ async function main() {
     }
     ok('kokoro SwiftPM resource bundles present');
 
-    const modelDir = path.join(
-      os.homedir(),
-      'Library',
-      'Application Support',
-      'Aglit AI',
-      'models',
-      'kokoro'
-    );
+    // Seed Kokoro models into the isolated userData dir when runtime assets are available.
+    // This keeps the smoke test deterministic and avoids relying on the developer machine state.
+    const modelDir = path.join(smokeUserData, 'models', 'kokoro');
+    ensureDir(modelDir);
+
+    const runtimeAssetBaseUrl = (
+      process.env.AGLIT_RUNTIME_ASSET_BASE_URL ||
+      process.env.AGLIT_RUNTIME_ASSETS_URL ||
+      ''
+    ).trim();
+    if (runtimeAssetBaseUrl) {
+      const base = runtimeAssetBaseUrl.replace(/\/+$/, '');
+      const modelUrl = `${base}/tts-model.safetensors`;
+      const voicesUrl = `${base}/tts-voices.npz`;
+      const modelDest = path.join(modelDir, 'kokoro-v1_0.safetensors');
+      const voicesDest = path.join(modelDir, 'voices.npz');
+      if (!fileExists(modelDest)) {
+        const okDownload = await downloadFile(modelUrl, modelDest);
+        if (!okDownload) fail(`failed to fetch kokoro model from ${modelUrl}`);
+      }
+      if (!fileExists(voicesDest)) {
+        const okDownload = await downloadFile(voicesUrl, voicesDest);
+        if (!okDownload) fail(`failed to fetch kokoro voices from ${voicesUrl}`);
+      }
+    }
+
     const modelFile = path.join(modelDir, 'kokoro-v1_0.safetensors');
     const voicesFile = path.join(modelDir, 'voices.npz');
     if (fileExists(modelFile) && fileExists(voicesFile)) {
@@ -372,7 +518,7 @@ async function main() {
       }
     } else {
       console.log(
-        '[smoke-prod-deps] SKIP: kokoro models not present in userData; helper ready check skipped'
+        '[smoke-prod-deps] SKIP: kokoro models not present in smoke userData; helper ready check skipped'
       );
       console.log(`[smoke-prod-deps] SKIP: expected ${modelFile} and ${voicesFile}`);
     }
