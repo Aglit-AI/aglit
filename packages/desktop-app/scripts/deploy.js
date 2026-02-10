@@ -233,18 +233,11 @@ function cleanupSparkleCache({ reason = '' } = {}) {
 }
 
 function clearXattrsRecursive(targetPath, { fatal = false } = {}) {
-  const primary = `xattr -cr ${quote(targetPath)}`;
-  if (tryRun(primary, { silent: true })) {
-    return;
-  }
-
-  // Fallback for macOS builds where xattr doesn't support -r.
-  const fallback = `find ${quote(targetPath)} -print0 | xargs -0 xattr -c`;
-  if (fatal) {
-    run(fallback);
-  } else {
-    tryRun(fallback, { silent: true });
-  }
+  // macOS xattr doesn't support recursive flags consistently across environments.
+  // Always do a recursive clear via find/xargs to avoid noisy failures.
+  const command = `find ${quote(targetPath)} -print0 | xargs -0 xattr -c`;
+  if (fatal) run(command);
+  else tryRun(command, { silent: true });
 }
 
 function tryRun(command, options = {}) {
