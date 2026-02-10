@@ -12,7 +12,9 @@ const DEFAULT_MAX_APPS = 10;
 const DEFAULT_CACHE_MS = 1200;
 const DEFAULT_WAIT_MS = 250;
 const FRONTMOST_SCREEN_HINT =
-  'Hint: to read on-screen text, use `p1_desktop_view` (returns screenshotPath). If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop_view` with windowId or `p1_desktop` action=view). Then OCR with `p1_file` (action=image_to_text).';
+  'Hint: to describe what you see on screen (a photo/UI), use `p1_desktop_view` (returns screenshotPath) and then use `p1_file` (action=image_analyze) with a query like "Describe this image". ' +
+  'If you only need to extract text, use OCR with `p1_file` (action=image_to_text). ' +
+  'If you need a specific window, first use `p1_desktop` (action=list) to get a real windowId, then screenshot it (`p1_desktop_view` with windowId or `p1_desktop` action=view).';
 
 const parseNumber = (value: string | undefined, fallback: number): number => {
   if (!value) return fallback;
