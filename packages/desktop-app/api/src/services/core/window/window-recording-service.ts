@@ -118,6 +118,7 @@ export interface CaptureFrame {
 export const shouldExcludeFromFrontmost = (win: FrontmostWindowSource): boolean => {
   const appIdLower = (win.appId ?? '').toLowerCase();
   const ownerLower = (win.ownerName ?? '').toLowerCase();
+  const titleLower = (win.title ?? '').toLowerCase();
 
   if (SYSTEM_UI_APPS.has(ownerLower) || SYSTEM_UI_APPS.has(ownerLower.replace(/\s+/g, ''))) {
     return true;
@@ -127,6 +128,21 @@ export const shouldExcludeFromFrontmost = (win: FrontmostWindowSource): boolean 
   if (DEV_APP_ID && appIdLower === DEV_APP_ID) return true;
   if (appIdLower === ELECTRON_DEV_APP_ID) return true;
   if (ownerLower === 'electron') return true;
+
+  // Windows packaged builds report appId as an executable path. Exclude Aglit windows so
+  // "frontmost" resolution prefers the user's actual foreground application.
+  if (process.platform === 'win32') {
+    const normalizedAppId = appIdLower.replace(/\//g, '\\');
+    if (normalizedAppId.includes('\\aglit ai.exe')) {
+      return true;
+    }
+    if (ownerLower === 'aglit ai' || ownerLower === 'aglit') {
+      return true;
+    }
+    if (titleLower.includes('aglit session')) {
+      return true;
+    }
+  }
 
   return false;
 };
@@ -2093,27 +2109,60 @@ export class WindowRecordingService {
     const targetAppId = (windowInfo.appId ?? '').toLowerCase();
     const appIdSuffix = targetAppId.split('.').filter(Boolean).pop() ?? '';
 
-    const match = sources.find(source => {
-      const sourceId = source.id ?? '';
-      const sourceName = (source.name ?? '').toLowerCase();
-      const sourceNumericId = parseWindowIdentifier(sourceId);
-      if (targetNumericId && sourceNumericId && sourceNumericId === targetNumericId) {
-        return true;
+    const match = (() => {
+      // Keep existing behavior on macOS/Linux (title/appName fallback is OK there).
+      if (process.platform !== 'win32') {
+        return sources.find(source => {
+          const sourceId = source.id ?? '';
+          const sourceName = (source.name ?? '').toLowerCase();
+          const sourceNumericId = parseWindowIdentifier(sourceId);
+          if (targetNumericId && sourceNumericId && sourceNumericId === targetNumericId) {
+            return true;
+          }
+          if (targetTitle && sourceName.includes(targetTitle)) {
+            return true;
+          }
+          if (targetAppName && sourceName.includes(targetAppName)) {
+            return true;
+          }
+          if (appIdSuffix && sourceName.includes(appIdSuffix)) {
+            return true;
+          }
+          return false;
+        });
       }
-      if (process.platform === 'win32' && targetNumericId) {
-        return false;
+
+      // Windows: window IDs can be HWND (enumeration) while desktopCapturer source IDs differ.
+      // Prefer numeric ID match when possible; otherwise only accept an unambiguous name match.
+      const infos = sources.map(source => {
+        const id = String(source.id ?? '');
+        const nameLower = String(source.name ?? '').toLowerCase();
+        return { source, id, nameLower, numericId: parseWindowIdentifier(id) };
+      });
+
+      if (targetNumericId) {
+        const byId = infos.find(info => info.numericId === targetNumericId);
+        if (byId) return byId.source;
       }
-      if (targetTitle && sourceName.includes(targetTitle)) {
-        return true;
+
+      const candidates = (pred: (nameLower: string) => boolean) =>
+        infos.filter(info => pred(info.nameLower));
+
+      const byTitle = targetTitle ? candidates(name => name.includes(targetTitle)) : [];
+      if (byTitle.length === 1) return byTitle[0].source;
+      if (byTitle.length > 1 && targetAppName) {
+        const refined = byTitle.filter(info => info.nameLower.includes(targetAppName));
+        if (refined.length === 1) return refined[0].source;
       }
-      if (targetAppName && sourceName.includes(targetAppName)) {
-        return true;
-      }
-      if (appIdSuffix && sourceName.includes(appIdSuffix)) {
-        return true;
-      }
-      return false;
-    });
+
+      const byAppName = targetAppName ? candidates(name => name.includes(targetAppName)) : [];
+      if (byAppName.length === 1) return byAppName[0].source;
+
+      const bySuffix = appIdSuffix ? candidates(name => name.includes(appIdSuffix)) : [];
+      if (bySuffix.length === 1) return bySuffix[0].source;
+
+      return undefined;
+    })();
 
     if (!match) {
       throw new Error(`Window not found in desktopCapturer sources (${windowInfo.title ?? ''})`);

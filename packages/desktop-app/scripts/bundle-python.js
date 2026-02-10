@@ -16,9 +16,14 @@ const path = require('path');
 const https = require('https');
 const { execSync, spawnSync } = require('child_process');
 
-// Python version to bundle - must match what venvs were created with
-const PYTHON_VERSION = '3.11.11';
-const STANDALONE_RELEASE = '20250106'; // Release date from python-build-standalone
+// Python version to bundle - must match what venvs were created with.
+//
+// Windows runtime venv archives (resources/python-venvs/win32/*.tar.gz) are currently built
+// against CPython 3.12.8, while macOS/Linux tooling still assumes 3.11 paths on *nix.
+// Keep this per-platform to avoid breaking non-Windows packaging.
+const PYTHON_VERSION = process.platform === 'win32' ? '3.12.8' : '3.11.11';
+// Release date tag from python-build-standalone (used in download URL + filename).
+const STANDALONE_RELEASE = process.platform === 'win32' ? '20241205' : '20250106';
 
 // Find the desktop-app package directory
 function findDesktopAppDir() {
@@ -161,11 +166,9 @@ function extractPython(archivePath, platformConfig) {
     // Extract to python-standalone directory
     // The archive contains a 'python' directory with the full installation
     if (process.platform === 'win32') {
-      // On Windows, use PowerShell's tar which handles Windows paths correctly
-      // Or convert to Unix-style paths for Git Bash's tar
-      const unixArchivePath = archivePath.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '/$1');
-      const unixPythonDir = PYTHON_DIR.replace(/\\/g, '/').replace(/^([A-Za-z]):/, '/$1');
-      execSync(`tar -xzf "${unixArchivePath}" -C "${unixPythonDir}"`, { stdio: 'inherit' });
+      // On Windows, prefer the built-in `tar` (bsdtar) which accepts Windows paths.
+      // Converting to MSYS-style paths (e.g. /c/...) is brittle across environments.
+      execSync(`tar -xzf "${archivePath}" -C "${PYTHON_DIR}"`, { stdio: 'inherit' });
     } else {
       execSync(`tar -xzf "${archivePath}" -C "${PYTHON_DIR}"`, { stdio: 'inherit' });
     }
