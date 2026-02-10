@@ -39,6 +39,15 @@ function log(message) {
   console.log(`[kokoro-tts-helper] ${message}`);
 }
 
+function listSwiftPmBundles(buildDir) {
+  try {
+    const entries = fs.readdirSync(buildDir, { withFileTypes: true });
+    return entries.filter(e => e.isDirectory() && e.name.endsWith('.bundle')).map(e => e.name);
+  } catch {
+    return [];
+  }
+}
+
 function resolveHomePath(input, homeDir) {
   if (!input) return input;
   if (input === '~') return homeDir;
@@ -221,6 +230,30 @@ function copyBinaryToDist() {
       fs.rmSync(outputMetallibPath, { recursive: true, force: true });
     }
     spawnSync('cp', ['-R', metallibBundlePath, outputMetallibPath]);
+  }
+
+  // SwiftPM resources are emitted as *.bundle directories next to the compiled binary.
+  //
+  // IMPORTANT: SwiftPM also hardcodes an absolute fallback path to the build machine's
+  // `.build/.../*.bundle` in the generated `resource_bundle_accessor.swift`. That can make
+  // local smoke tests pass even when the bundles are missing from the packaged app.
+  //
+  // Customer machines do not have our repo build output, so we must copy these bundles
+  // next to the packaged helper binary.
+  const buildDir = path.dirname(binaryPath);
+  const bundles = listSwiftPmBundles(buildDir).filter(name => name !== 'mlx-swift_Cmlx.bundle');
+  if (bundles.length === 0) {
+    log(`WARNING: No SwiftPM resource bundles found under ${buildDir}`);
+  } else {
+    for (const bundleName of bundles) {
+      const src = path.join(buildDir, bundleName);
+      const dest = path.join(outputDir, bundleName);
+      if (fs.existsSync(dest)) {
+        fs.rmSync(dest, { recursive: true, force: true });
+      }
+      spawnSync('cp', ['-R', src, dest]);
+    }
+    log(`Copied SwiftPM resource bundles: ${bundles.join(', ')}`);
   }
 
   const outputMetallibFile = path.join(

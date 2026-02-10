@@ -610,6 +610,19 @@ function validateKokoroMlxHelperArtifacts({ platform }) {
   if (!fs.existsSync(helperPath)) missing.push(helperPath);
   if (!fs.existsSync(metallibPath)) missing.push(metallibPath);
 
+  // SwiftPM resource bundles required by the helper at runtime (Bundle.module).
+  // If these are missing, the helper may work on the build machine (due to an absolute
+  // fallback path baked into the binary) but will crash on customer machines.
+  const requiredBundles = [
+    'KokoroSwift_KokoroSwift.bundle',
+    'MisakiSwift_MisakiSwift.bundle',
+    'ZIPFoundation_ZIPFoundation.bundle',
+  ];
+  for (const bundleName of requiredBundles) {
+    const bundlePath = path.join(packageRoot, 'dist-electron', 'desktop-app', 'bin', bundleName);
+    if (!fs.existsSync(bundlePath)) missing.push(bundlePath);
+  }
+
   // Some builds link Kokoro/Misaki statically (no dylibs). Only require the dylibs when the
   // helper actually depends on them via @rpath.
   const deps = (() => {
