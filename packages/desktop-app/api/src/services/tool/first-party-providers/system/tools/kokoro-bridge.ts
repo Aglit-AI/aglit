@@ -2029,15 +2029,26 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
       console.log(
         `🔊 [KokoroBridge] Attempting MLX TTS with voice=${voice}, speed=${speed}, lang=${lang}`
       );
-      const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      let mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      // On fresh installs, MLX can occasionally fail the first synthesis while background warmup
+      // (model download, Metal compilation, voice cache) is still settling. A single warmup+retry
+      // makes first-run voice chat much more reliable without enabling the ONNX stack on arm64.
+      if (!mlxResult && process.platform === 'darwin' && process.arch === 'arm64') {
+        console.warn('⚠️ [KokoroBridge] MLX synthesis failed; attempting warmup+retry once...');
+        try {
+          await warmupMLX(voice);
+        } catch (err) {
+          console.warn('⚠️ [KokoroBridge] MLX warmup retry failed:', err);
+        }
+        mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      }
       if (mlxResult) {
         console.log(
           `🔊 [KokoroBridge] MLX TTS: ${mlxResult.duration?.toFixed(2)}s audio in ${mlxResult.elapsed?.toFixed(2)}s`
         );
         return { outputPath: mlxResult.outputPath };
       }
-      console.log(`🔊 [KokoroBridge] MLX failed, falling back to Python/ONNX`);
-      // MLX failed, fall through to Python/ONNX
+      // MLX failed, fall through to Python/ONNX (if allowed).
     } else if (!mlxUnavailableLogged) {
       const availability = getMLXAvailabilityDetails();
       mlxUnavailableLogged = true;
@@ -2050,6 +2061,8 @@ export async function speak(options: SpeakOptions): Promise<SpeakResult> {
     if (!ALLOW_KOKORO_ONNX) {
       return { outputPath, error: 'Swift MLX TTS unavailable; Kokoro ONNX is disabled.' };
     }
+
+    console.log(`🔊 [KokoroBridge] MLX failed, falling back to Python/ONNX`);
 
     // Fall back to Python/ONNX persistent server
     if (USE_PERSISTENT_TTS_SERVER) {
@@ -2233,7 +2246,16 @@ export async function speakStreaming(
         os.tmpdir(),
         `kokoro-mlx-stream-${Date.now()}-${randomUUID()}.wav`
       );
-      const mlxResult = await synthesizeMLX(text, tempPath, { voice, speed, lang });
+      let mlxResult = await synthesizeMLX(text, tempPath, { voice, speed, lang });
+      if (!mlxResult && process.platform === 'darwin' && process.arch === 'arm64') {
+        console.warn('⚠️ [speakStreaming] MLX synthesis failed; attempting warmup+retry once...');
+        try {
+          await warmupMLX(voice);
+        } catch (err) {
+          console.warn('⚠️ [speakStreaming] MLX warmup retry failed:', err);
+        }
+        mlxResult = await synthesizeMLX(text, tempPath, { voice, speed, lang });
+      }
 
       if (mlxResult) {
         // Read the WAV file and stream in chunks
@@ -2581,7 +2603,16 @@ export async function synthesizeToFile(
     }
     if (isMLXAvailable()) {
       const mlxStart = Date.now();
-      const mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      let mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      if (!mlxResult && process.platform === 'darwin' && process.arch === 'arm64') {
+        console.warn('⚠️ [KokoroBridge] MLX synthesis failed; attempting warmup+retry once...');
+        try {
+          await warmupMLX(voice);
+        } catch (err) {
+          console.warn('⚠️ [KokoroBridge] MLX warmup retry failed:', err);
+        }
+        mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      }
       if (mlxResult) {
         console.log(
           `🔊 [KokoroBridge] MLX TTS: ${mlxResult.duration?.toFixed(2)}s audio in ${Date.now() - mlxStart}ms`
@@ -2589,9 +2620,11 @@ export async function synthesizeToFile(
         return { success: true };
       }
       // MLX failed, fall through to Python/ONNX
-      console.log(
-        `⚠️ [KokoroBridge] MLX TTS failed after ${Date.now() - mlxStart}ms, falling back to ONNX`
-      );
+      if (ALLOW_KOKORO_ONNX) {
+        console.log(
+          `⚠️ [KokoroBridge] MLX TTS failed after ${Date.now() - mlxStart}ms, falling back to ONNX`
+        );
+      }
     } else if (!mlxUnavailableLogged) {
       const availability = getMLXAvailabilityDetails();
       mlxUnavailableLogged = true;
