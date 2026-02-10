@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -32,6 +33,11 @@ def main() -> None:
     args = parser.parse_args()
 
     runtime_path = str(Path(args.runtime_path).expanduser().resolve())
+
+    # HuggingFace tokenizers + subprocess (ffmpeg/afconvert) in a long-lived server can
+    # deadlock unless parallelism is disabled. This server frequently spawns subprocesses
+    # for audio decode/clip while also using tokenizers for prompt embedding.
+    os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
     # Import runner from the app repo (this script sits next to it).
     # Runner handles sys.path injection for the ACE-Step runtime and MLX port modules.
@@ -69,4 +75,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

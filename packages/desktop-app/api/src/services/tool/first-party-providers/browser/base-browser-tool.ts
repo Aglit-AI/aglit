@@ -96,6 +96,17 @@ export abstract class BaseBrowserTool extends BaseTool {
     if (typeof tabId === 'number') {
       return String(tabId);
     }
+    // Prefer the session's tracked browser window/tab over any ambient/frontmost window hint.
+    // This prevents "tab drift" where the user focuses a different Chrome tab and subsequent
+    // tool calls accidentally target that tab instead of the session the agent created.
+    if (context?.sessionId) {
+      const sessionInfo = this.browserService.getSessionInfo(context.sessionId);
+      const resolvedWindowId =
+        typeof sessionInfo?.windowId === 'string' ? sessionInfo.windowId.trim() : '';
+      if (resolvedWindowId) {
+        return resolvedWindowId;
+      }
+    }
     if (context && typeof context.windowId === 'string' && context.windowId.trim().length > 0) {
       return context.windowId.trim();
     }

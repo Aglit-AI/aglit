@@ -1090,6 +1090,12 @@ function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
   if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
     return false;
   }
+  const maxDeltasRaw = (process.env.AGLIT_SPARKLE_MAX_DELTAS || DEFAULT_SPARKLE_MAX_DELTAS).trim();
+  const maxDeltas = Number.parseInt(maxDeltasRaw, 10);
+  if (Number.isFinite(maxDeltas) && maxDeltas <= 0) {
+    log(`Skipping previous Sparkle asset download (maximum deltas=${maxDeltasRaw}).`);
+    return false;
+  }
   if (process.env.AGLIT_SPARKLE_FETCH_PREVIOUS === '0') {
     log('Skipping previous Sparkle asset download (AGLIT_SPARKLE_FETCH_PREVIOUS=0).');
     return false;
@@ -1391,9 +1397,44 @@ function createSparkleZips(version, { releaseDir, sparkleDir }) {
     process.exit(1);
   }
 
+  const readPlistValue = (plistPath, key) => {
+    try {
+      const out = execSync(`/usr/libexec/PlistBuddy -c "Print :${key}" "${plistPath}"`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      return String(out || '').trim();
+    } catch {
+      return '';
+    }
+  };
+
   const sparkleZipPaths = [];
 
   for (const bundle of bundles) {
+    // Fail fast if the packaged app bundle doesn't match the version we're about to publish.
+    // If we proceed, Sparkle appcast generation can fail with "duplicate updates" (same bundle
+    // version across different archive filenames) or ship incorrect version metadata.
+    const infoPlistPath = path.join(bundle.appPath, 'Contents', 'Info.plist');
+    if (fs.existsSync(infoPlistPath)) {
+      const bundleShortVersion = readPlistValue(infoPlistPath, 'CFBundleShortVersionString');
+      const bundleVersion = readPlistValue(infoPlistPath, 'CFBundleVersion');
+      if (bundleShortVersion && bundleShortVersion !== version) {
+        error(
+          `Packaged app CFBundleShortVersionString (${bundleShortVersion}) does not match deploy version (${version}).`
+        );
+        error(`App bundle: ${bundle.appPath}`);
+        process.exit(1);
+      }
+      if (bundleVersion && bundleVersion !== version) {
+        error(
+          `Packaged app CFBundleVersion (${bundleVersion}) does not match deploy version (${version}).`
+        );
+        error(`App bundle: ${bundle.appPath}`);
+        process.exit(1);
+      }
+    }
+
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-'));
     const stagingAppPath = path.join(tempDir, bundle.appName);
 
@@ -1455,7 +1496,11 @@ function hasSparkleArtifacts(version, { previousVersion, releaseDir }) {
       file.includes(`${version}-`) && (lower.endsWith('.delta') || lower.endsWith('.delta.zip'))
     );
   });
-  const needsDelta = Boolean(previousVersion && previousVersion !== version);
+  const maxDeltasRaw = (process.env.AGLIT_SPARKLE_MAX_DELTAS || DEFAULT_SPARKLE_MAX_DELTAS).trim();
+  const maxDeltas = Number.parseInt(maxDeltasRaw, 10);
+  const needsDelta = Boolean(
+    Number.isFinite(maxDeltas) && maxDeltas > 0 && previousVersion && previousVersion !== version
+  );
 
   return hasAppcast && hasSparkleZip && (!needsDelta || hasDelta);
 }
@@ -1482,6 +1527,9 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   fs.rmSync(sparkleDir, { recursive: true, force: true });
   fs.mkdirSync(sparkleDir, { recursive: true });
 
+  // Only fetch previous Sparkle zips when delta generation is enabled.
+  // When deltas are disabled (max deltas=0), fetching previous assets just increases deploy time
+  // and can create confusing "duplicate update" failures if a stale app bundle is present.
   maybeFetchPreviousSparkleZip({ previousVersion, releaseDir: sparkleDir });
 
   const sparkleZips = createSparkleZips(version, { releaseDir, sparkleDir });

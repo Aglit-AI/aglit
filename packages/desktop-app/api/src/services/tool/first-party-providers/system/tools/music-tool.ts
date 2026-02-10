@@ -3037,12 +3037,13 @@ console.log(
     if (!has('mps_low_watermark_ratio') && process.platform === 'darwin')
       config.mps_low_watermark_ratio = 0.7;
 
-    // Legacy parity: Windows "ACE-Step 1.5 legacy edit" quality depends heavily on these
-    // defaults. Keep safe defaults for other models, but match the legacy recipe here so the
-    // only difference across platforms/backends is the runtime (MLX/MPS/CUDA), not the knobs.
+    // Legacy parity: the "good" Windows legacy edit recipe is fairly conservative. Using
+    // higher guidance/omega tends to over-edit (mangled vocals + less preservation).
+    // Keep safe defaults for other models, but match the legacy recipe here so the only
+    // difference across platforms/backends is the runtime (MLX/MPS/CUDA), not the knobs.
     if (!has('steps')) config.steps = isAceLegacy ? 28 : 2;
-    if (!has('guidance_scale')) config.guidance_scale = isAceLegacy ? 11.0 : 7.0;
-    if (!has('omega_scale')) config.omega_scale = isAceLegacy ? 10.0 : 8.0;
+    if (!has('guidance_scale')) config.guidance_scale = isAceLegacy ? 7.0 : 7.0;
+    if (!has('omega_scale')) config.omega_scale = isAceLegacy ? 8.0 : 8.0;
     if (!has('cfg_type')) config.cfg_type = 'apg';
     if (!has('scheduler_type')) config.scheduler_type = 'euler';
     if (!has('overlapped_decode')) config.overlapped_decode = true;

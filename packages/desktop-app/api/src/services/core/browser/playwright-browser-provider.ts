@@ -1622,6 +1622,34 @@ export class PlaywrightBrowserProvider {
     browserMap.set(normalizedBrowserId, sessionId);
   }
 
+  private findSessionBySessionIdForAgent(
+    sessionId: string,
+    agentId: string
+  ): BrowserSession | undefined {
+    if (!sessionId || !agentId) {
+      return undefined;
+    }
+
+    let latest: BrowserSession | undefined;
+    let latestTimestamp = -Infinity;
+
+    for (const session of this.sessions.values()) {
+      if (session.agentId !== agentId) {
+        continue;
+      }
+      if (session.sessionId !== sessionId) {
+        continue;
+      }
+      const timestamp = this.getSessionTimestamp(session);
+      if (timestamp >= latestTimestamp) {
+        latestTimestamp = timestamp;
+        latest = session;
+      }
+    }
+
+    return latest;
+  }
+
   private refreshAgentActiveSession(agentId: string): void {
     const browserMap = new Map<string, string>();
     for (const session of this.sessions.values()) {
@@ -1693,12 +1721,13 @@ export class PlaywrightBrowserProvider {
 
     if (requestedSessionId) {
       if (agentId) {
-        let map = this.agentActiveSessions.get(agentId);
-        if (!map) {
-          map = new Map();
-          this.agentActiveSessions.set(agentId, map);
+        // Never trust the caller-provided windowId when pinning a session to a "browser id".
+        // If the windowId comes from frontmost-window context, it may refer to the user's
+        // currently focused tab/window and would poison the mapping.
+        const session = this.findSessionBySessionIdForAgent(requestedSessionId, agentId);
+        if (session) {
+          this.updateAgentActiveSession(agentId, requestedSessionId, session.windowId);
         }
-        map.set(normalizedBrowserId, requestedSessionId);
       }
       return requestedSessionId;
     }
