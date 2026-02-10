@@ -20,6 +20,7 @@ import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { KeyValueGrid } from '../../browserPreviewUtils';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
+import { Model3DPreview } from './Model3DPreview';
 
 function formatPath(path: string | undefined): string {
   if (!path) return '';
@@ -70,6 +71,17 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
   const mimeType = output?.mimeType;
   const hasError = output?.success === false || output?.isError === true || isError;
   const success = !hasError;
+  const lowerPath = typeof filePath === 'string' ? filePath.toLowerCase() : '';
+  const show3dPreview =
+    Boolean(filePath) &&
+    (lowerPath.endsWith('.glb') ||
+      lowerPath.endsWith('.gltf') ||
+      lowerPath.endsWith('.stl') ||
+      lowerPath.endsWith('.fbx') ||
+      (typeof mimeType === 'string' &&
+        (mimeType.toLowerCase().includes('gltf') ||
+          mimeType.toLowerCase().includes('stl') ||
+          mimeType.toLowerCase().includes('fbx'))));
   return (
     <div className="space-y-1.5 rounded border border-slate-800/70 bg-slate-900/60 p-2">
       <div
@@ -94,6 +106,9 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
         <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[120px]">
           {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
         </pre>
+      )}
+      {show3dPreview && filePath && (
+        <Model3DPreview filePath={filePath} mimeType={mimeType} height={280} />
       )}
     </div>
   );

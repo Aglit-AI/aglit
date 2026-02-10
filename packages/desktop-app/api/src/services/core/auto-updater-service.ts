@@ -73,6 +73,9 @@ export class AutoUpdaterService extends EventEmitter {
   private sparkleFeedUrl: string | null = null;
   private sparkleAllowMajorUpgrades = false;
   private sparkleDeferredInstallPending = false;
+  private sparkleProgressTimer: NodeJS.Timeout | null = null;
+  private sparkleProgressLastBytes: number | null = null;
+  private sparkleProgressLastTs: number | null = null;
   private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
@@ -1668,6 +1671,136 @@ export class AutoUpdaterService extends EventEmitter {
     return fragments.join(' | ');
   }
 
+  private readMacBundleIdentifier(appBundlePath: string): string | null {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+    try {
+      const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+      if (!fs.existsSync(plistPath)) {
+        return null;
+      }
+      const raw = fs.readFileSync(plistPath, 'utf8');
+      const match = raw.match(
+        /<key>\s*CFBundleIdentifier\s*<\/key>\s*<string>\s*([^<\n]+)\s*<\/string>/i
+      );
+      return match?.[1]?.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private stopSparkleProgressMonitor(): void {
+    if (this.sparkleProgressTimer) {
+      clearInterval(this.sparkleProgressTimer);
+      this.sparkleProgressTimer = null;
+    }
+    this.sparkleProgressLastBytes = null;
+    this.sparkleProgressLastTs = null;
+  }
+
+  private startSparkleProgressMonitor(options: {
+    appBundlePath: string;
+    totalBytes: number | null;
+  }): void {
+    this.stopSparkleProgressMonitor();
+
+    const total = options.totalBytes && options.totalBytes > 0 ? options.totalBytes : 0;
+    const bundleId = this.readMacBundleIdentifier(options.appBundlePath);
+    if (!bundleId) {
+      // Still send a 0% progress event so the UI flips into a downloading state.
+      this.sendToRenderer('update-download-progress', {
+        bytesPerSecond: 0,
+        percent: 0,
+        transferred: 0,
+        total,
+      });
+      return;
+    }
+
+    const sparkleRoot = path.join(
+      os.homedir(),
+      'Library',
+      'Caches',
+      bundleId,
+      'org.sparkle-project.Sparkle'
+    );
+    const candidateDirs = [
+      path.join(sparkleRoot, 'PersistentDownloads'),
+      path.join(sparkleRoot, 'Installation'),
+    ];
+
+    const emitProgress = (transferred: number, now: number) => {
+      const lastBytes = this.sparkleProgressLastBytes;
+      const lastTs = this.sparkleProgressLastTs;
+      let bytesPerSecond = 0;
+      if (lastBytes != null && lastTs != null && now > lastTs) {
+        const deltaBytes = transferred - lastBytes;
+        const deltaS = (now - lastTs) / 1000;
+        if (deltaBytes > 0 && deltaS > 0) {
+          bytesPerSecond = deltaBytes / deltaS;
+        }
+      }
+      this.sparkleProgressLastBytes = transferred;
+      this.sparkleProgressLastTs = now;
+
+      const percent =
+        total > 0
+          ? Math.min(99, Math.max(0, (transferred / total) * 100))
+          : transferred > 0
+            ? 1
+            : 0;
+      const progress = {
+        bytesPerSecond,
+        percent,
+        transferred,
+        total,
+      };
+      this.emit('download-progress', progress);
+      this.sendToRenderer('update-download-progress', progress);
+    };
+
+    // Kick an initial signal to flip UI state immediately.
+    emitProgress(0, Date.now());
+
+    this.sparkleProgressTimer = setInterval(() => {
+      try {
+        let bestSize = 0;
+        let bestMtime = 0;
+
+        for (const dir of candidateDirs) {
+          if (!fs.existsSync(dir)) {
+            continue;
+          }
+          const entries = fs.readdirSync(dir, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.isFile()) continue;
+            const filePath = path.join(dir, entry.name);
+            try {
+              const stat = fs.statSync(filePath);
+              const size = stat.size || 0;
+              const mtime = stat.mtimeMs || 0;
+              // Prefer the most recently modified sizable file.
+              if (mtime > bestMtime || (mtime === bestMtime && size > bestSize)) {
+                bestMtime = mtime;
+                bestSize = size;
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+
+        // Only emit if we have movement or at least know total to keep UI live.
+        const now = Date.now();
+        emitProgress(bestSize, now);
+      } catch {
+        // Ignore monitor failures; Sparkle download may still complete.
+      }
+    }, 500);
+    this.sparkleProgressTimer.unref?.();
+  }
+
   private async downloadUpdateWithSparkle(): Promise<void> {
     const appBundlePath = this.resolveSparkleAppBundlePath();
     if (!appBundlePath) {
@@ -1676,9 +1809,17 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     this.sparkleDeferredInstallPending = false;
+    this.isDownloadingUpdate = true;
     console.log('📥 [AutoUpdater] Starting Sparkle update download...');
 
     try {
+      // Sparkle doesn't provide native progress callbacks to Node here; we approximate by
+      // monitoring Sparkle's on-disk cache so the UI can show download feedback.
+      this.startSparkleProgressMonitor({
+        appBundlePath,
+        totalBytes: this.availableUpdateSizeBytes,
+      });
+
       const args = this.buildSparkleArgs({
         appBundlePath,
         probe: false,
@@ -1686,6 +1827,7 @@ export class AutoUpdaterService extends EventEmitter {
         deferInstall: true,
       });
       const result = await this.sparkleCli.run(args, 15 * 60 * 1000);
+      this.stopSparkleProgressMonitor();
 
       if (result.status === 'update-available' || result.status === 'interaction-required') {
         const appcastXml = await this.fetchSparkleAppcast();
@@ -1704,6 +1846,7 @@ export class AutoUpdaterService extends EventEmitter {
         this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(this.availableUpdateInfo);
         this.updateDownloaded = true;
         this.sparkleDeferredInstallPending = true;
+        this.isDownloadingUpdate = false;
         this.emit('update-downloaded', this.availableUpdateInfo);
         this.sendToRenderer('update-downloaded', {
           version: this.availableUpdateInfo.version,
@@ -1722,6 +1865,7 @@ export class AutoUpdaterService extends EventEmitter {
       if (result.status === 'major-upgrade') {
         if (this.sparkleAllowMajorUpgrades) {
           this.updateDownloaded = true;
+          this.isDownloadingUpdate = false;
           this.emit('update-downloaded', this.availableUpdateInfo ?? { version: app.getVersion() });
           this.sendToRenderer('update-downloaded', {
             version: this.availableUpdateInfo?.version ?? app.getVersion(),
@@ -1733,6 +1877,7 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       if (result.status === 'permission-required') {
+        this.isDownloadingUpdate = false;
         this.emitUpdateError(
           new Error(result.stderr || 'Sparkle requires permission to download the update.')
         );
@@ -1740,17 +1885,20 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       if (result.status === 'permission-denied') {
+        this.isDownloadingUpdate = false;
         this.emitUpdateError(new Error(result.stderr || 'Sparkle permission denied for update.'));
         return;
       }
 
       if (result.status === 'cancelled') {
+        this.isDownloadingUpdate = false;
         const reason = result.stderr?.trim() || 'Sparkle update download was cancelled.';
         this.emitUpdateError(new Error(reason));
         return;
       }
 
       if (result.status === 'no-update') {
+        this.isDownloadingUpdate = false;
         this.emitUpdateError(
           new Error(
             'Sparkle reported no downloadable update. Please check for updates again and retry.'
@@ -1760,12 +1908,16 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       if (result.status === 'error') {
+        this.isDownloadingUpdate = false;
         this.emitUpdateError(new Error(result.stderr || 'Sparkle update download failed'));
         return;
       }
 
+      this.isDownloadingUpdate = false;
       this.emitUpdateError(new Error(this.formatSparkleFailureMessage('download', result)));
     } catch (error) {
+      this.stopSparkleProgressMonitor();
+      this.isDownloadingUpdate = false;
       this.emitUpdateError(error as Error);
     }
   }

@@ -76,6 +76,55 @@ def _resolve_result_path(result, explicit_output_path: str) -> str:
     return explicit_output_path
 
 
+def _maybe_autogain_audio(wav, *, max_gain_db: float = 24.0, target_peak: float = 0.95):
+    """
+    wav: torch tensor [C, T] float
+    If the peak is extremely low, apply a capped gain so the segment isn't "blank"
+    after saving/splicing.
+    """
+    import torch  # pylint: disable=import-error,import-outside-toplevel
+
+    if wav is None:
+        return wav, {"applied": False, "reason": "none"}
+    x = wav.detach().float()
+    if x.numel() == 0:
+        return wav, {"applied": False, "reason": "empty"}
+    # If NaNs/Infs slip through (typically from a bad diffusion step), don't attempt
+    # gain staging; report it so the caller can fail loudly.
+    if not torch.isfinite(x).all():
+        return wav, {"applied": False, "reason": "non_finite"}
+    peak = float(torch.max(torch.abs(x)).item())
+    if peak <= 0.0:
+        return wav, {"applied": False, "reason": "zero_peak"}
+    # If already audible enough, leave it alone.
+    if peak >= 0.02:
+        return wav, {"applied": False, "peak": peak}
+
+    desired_gain = float(target_peak) / peak
+    max_gain = 10.0 ** (float(max_gain_db) / 20.0)
+    gain = min(desired_gain, max_gain)
+    y = (x * gain).clamp(-1.0, 1.0)
+    return y.to(dtype=wav.dtype, device=wav.device), {"applied": True, "peak_before": peak, "gain": gain}
+
+
+def _soundfile_write_wav(path: str, data, sample_rate: int):
+    """
+    Write float WAV to avoid PCM16 quantization turning low-amplitude outputs into silence.
+    soundfile expects [T, C].
+    """
+    import numpy as np  # pylint: disable=import-outside-toplevel
+    import soundfile as sf  # pylint: disable=import-error,import-outside-toplevel
+    import torch  # pylint: disable=import-error,import-outside-toplevel
+
+    if isinstance(data, torch.Tensor):
+        arr = data.detach().cpu().float().numpy()
+    else:
+        arr = np.asarray(data, dtype=np.float32)
+    if arr.ndim == 2 and arr.shape[0] <= 8:
+        arr = arr.T
+    sf.write(str(path), arr.astype(np.float32, copy=False), int(sample_rate), subtype="FLOAT")
+
+
 def _as_list(value):
     if value is None:
         return None
@@ -88,38 +137,94 @@ def _which_ffmpeg() -> str:
     import shutil  # pylint: disable=import-outside-toplevel
 
     p = shutil.which("ffmpeg")
-    if not p:
-        raise FileNotFoundError(
-            "ffmpeg not found in PATH. Install ffmpeg (or ensure the bundled ffmpeg is on PATH) "
-            "to use the MLX repaint backend."
-        )
-    return p
+    return p or ""
+
+
+def _which_afconvert() -> str:
+    import shutil  # pylint: disable=import-outside-toplevel
+
+    return shutil.which("afconvert") or ""
+
+
+def _which_afinfo() -> str:
+    import shutil  # pylint: disable=import-outside-toplevel
+
+    return shutil.which("afinfo") or ""
+
+
+def _probe_duration_sec_via_afinfo(path: str) -> float | None:
+    """
+    Best-effort duration probe using macOS `afinfo` (no ffprobe dependency).
+    Returns seconds or None if unavailable/unparseable.
+    """
+    import subprocess  # pylint: disable=import-outside-toplevel
+
+    afinfo = _which_afinfo()
+    if not afinfo:
+        return None
+    try:
+        out = subprocess.check_output([afinfo, str(path)], stderr=subprocess.STDOUT, text=True)
+    except Exception:
+        return None
+    for line in out.splitlines():
+        # Example: "estimated duration: 14.628571 sec"
+        if "duration:" in line and (" sec" in line or " secs" in line):
+            try:
+                tail = line.split("duration:", 1)[1].strip()
+                val = tail.split(" ", 1)[0].strip()
+                return float(val)
+            except Exception:
+                continue
+    return None
 
 
 def _decode_to_wav_44100_stereo(src_path: str, *, out_path: str) -> str:
     """
     Decode any audio input (mp3/wav/etc) to 44.1kHz stereo WAV using ffmpeg.
     """
+    out_path = str(Path(out_path).expanduser().resolve())
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    src_path = str(Path(src_path).expanduser().resolve())
+
     import subprocess  # pylint: disable=import-outside-toplevel
 
     ffmpeg = _which_ffmpeg()
-    out_path = str(Path(out_path).expanduser().resolve())
-    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    cmd = [
-        ffmpeg,
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-i",
-        str(src_path),
-        "-ac",
-        "2",
-        "-ar",
-        "44100",
-        out_path,
-    ]
-    subprocess.check_call(cmd)
+    if ffmpeg:
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(src_path),
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+            out_path,
+        ]
+        subprocess.check_call(cmd)
+        return out_path
+
+    afconvert = _which_afconvert()
+    if not afconvert:
+        raise FileNotFoundError("Neither ffmpeg nor afconvert found in PATH; cannot decode audio inputs.")
+
+    # `F32@44100` emits float32 PCM at 44.1kHz. Force 2 channels for consistent downstream logic.
+    subprocess.check_call(
+        [
+            afconvert,
+            "-f",
+            "WAVE",
+            "-d",
+            "F32@44100",
+            "-c",
+            "2",
+            str(src_path),
+            str(out_path),
+        ]
+    )
     return out_path
 
 
@@ -135,38 +240,59 @@ def _clip_audio_for_repaint(
     - Works for MP3 inputs without torchaudio/torchcodec.
     - Ensures the output is exactly clip_duration_sec by padding then trimming.
     """
-    import subprocess  # pylint: disable=import-outside-toplevel
-
-    ffmpeg = _which_ffmpeg()
     out_path = str(Path(out_path).expanduser().resolve())
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
 
     start = max(0.0, float(clip_start_sec))
     dur = max(0.05, float(clip_duration_sec))
 
-    # apad ensures we always get enough samples; atrim enforces exact duration.
-    af = f"apad=pad_dur={dur+0.5},atrim=0:{dur}"
-    cmd = [
-        ffmpeg,
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-ss",
-        f"{start:.6f}",
-        "-i",
-        str(src_audio_path),
-        "-t",
-        f"{dur:.6f}",
-        "-ac",
-        "2",
-        "-ar",
-        "44100",
-        "-af",
-        af,
-        out_path,
-    ]
-    subprocess.check_call(cmd)
+    ffmpeg = _which_ffmpeg()
+    if ffmpeg:
+        import subprocess  # pylint: disable=import-outside-toplevel
+
+        # apad ensures we always get enough samples; atrim enforces exact duration.
+        af = f"apad=pad_dur={dur+0.5},atrim=0:{dur}"
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            f"{start:.6f}",
+            "-i",
+            str(src_audio_path),
+            "-t",
+            f"{dur:.6f}",
+            "-ac",
+            "2",
+            "-ar",
+            "44100",
+            "-af",
+            af,
+            out_path,
+        ]
+        subprocess.check_call(cmd)
+        return out_path
+
+    # Fallback: decode using afconvert then slice using numpy.
+    import numpy as np  # pylint: disable=import-outside-toplevel
+    import soundfile as sf  # pylint: disable=import-error,import-outside-toplevel
+
+    tmp_wav = str(Path(out_path).with_suffix("")) + "__full_decode.wav"
+    _decode_to_wav_44100_stereo(src_audio_path, out_path=tmp_wav)
+    x, sr = sf.read(tmp_wav, always_2d=True, dtype="float32")
+    if int(sr) != 44100:
+        raise ValueError(f"Unexpected sample rate after decode: {sr}")
+
+    s0 = int(round(start * sr))
+    n = int(round(dur * sr))
+    s1 = s0 + n
+    seg = x[s0:s1, :]
+    if seg.shape[0] < n:
+        pad = np.zeros((n - seg.shape[0], seg.shape[1]), dtype=np.float32)
+        seg = np.concatenate([seg, pad], axis=0)
+    sf.write(out_path, seg, int(sr), subtype="FLOAT")
     return out_path
 
 
@@ -235,7 +361,8 @@ def _splice_repaint_segment(
 
     out_path = str(Path(out_path).expanduser().resolve())
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    sf.write(out_path, src, int(sr))
+    # Save as float to preserve small values and avoid silent segments.
+    sf.write(out_path, src, int(sr), subtype="FLOAT")
     return {
         "out_path": out_path,
         "sample_rate": int(sr),
@@ -335,13 +462,21 @@ def _load_encoder_modules_torch(*, safetensors_path: str, device: str, dtype):
         strict=True,
     )
 
-    # Run encoders on CPU by default; text encoder output is moved to CPU once per request.
-    speaker = speaker.to("cpu").eval().to(dtype)
-    genre = genre.to("cpu").eval().to(dtype)
-    # Keep embeddings in the same dtype as the lyric encoder to avoid matmul dtype mismatch.
-    lyric_embs = lyric_embs.to("cpu").eval().to(dtype)
-    lyric_enc = lyric_enc.to("cpu").eval().to(dtype)
-    lyric_proj = lyric_proj.to("cpu").eval().to(dtype)
+    # IMPORTANT:
+    # - These encoder modules run once per request, but their outputs are *load-bearing* for lyric adherence.
+    # - float16 on CPU can materially degrade lyric conditioning (and sometimes produces near-identical edits).
+    #   If the main torch device is MPS we still default to CPU for these modules to avoid starving MLX,
+    #   but we force float32 on CPU for quality.
+    enc_device = str(device or "cpu").lower()
+    if enc_device not in ("cpu", "mps"):
+        enc_device = "cpu"
+    enc_dtype = torch.float32 if enc_device == "cpu" else dtype
+
+    speaker = speaker.to(enc_device).eval().to(enc_dtype)
+    genre = genre.to(enc_device).eval().to(enc_dtype)
+    lyric_embs = lyric_embs.to(enc_device).eval().to(enc_dtype)
+    lyric_enc = lyric_enc.to(enc_device).eval().to(enc_dtype)
+    lyric_proj = lyric_proj.to(enc_device).eval().to(enc_dtype)
 
     # Avoid autograd overhead.
     for m in (speaker, genre, lyric_embs, lyric_enc, lyric_proj):
@@ -349,6 +484,7 @@ def _load_encoder_modules_torch(*, safetensors_path: str, device: str, dtype):
 
     return {
         "inner_dim": inner_dim,
+        "enc_device": enc_device,
         "speaker": speaker,
         "genre": genre,
         "lyric_embs": lyric_embs,
@@ -373,6 +509,12 @@ def _encode_conditioning_torch(
     import torch  # pylint: disable=import-error,import-outside-toplevel
 
     bs = int(text_hidden_states.shape[0])
+    enc_device = str(enc_modules.get("enc_device") or "cpu")
+    # Keep input dtypes aligned with module weights to avoid CPU float16 pitfalls.
+    try:
+        enc_dtype = next(enc_modules["speaker"].parameters()).dtype
+    except Exception:
+        enc_dtype = None
     speaker = enc_modules["speaker"]
     genre = enc_modules["genre"]
     lyric_embs = enc_modules["lyric_embs"]
@@ -380,19 +522,28 @@ def _encode_conditioning_torch(
     lyric_proj = enc_modules["lyric_proj"]
 
     # Speaker: [B, 1, dim]
-    spk_h = speaker(speaker_embeds.to("cpu")).unsqueeze(1)
-    spk_mask = torch.ones((bs, 1), device="cpu", dtype=text_attention_mask.dtype)
+    spk_in = speaker_embeds.to(enc_device)
+    if enc_dtype is not None:
+        spk_in = spk_in.to(dtype=enc_dtype)
+    spk_h = speaker(spk_in).unsqueeze(1)
+    # Match ACE-Step: speaker_mask is float and concatenated with text/lyric masks.
+    spk_mask = torch.ones((bs, 1), device=enc_device)
 
     # Genre/text: [B, T, dim]
-    txt_h = genre(text_hidden_states.to("cpu"))
-    txt_mask = text_attention_mask.to("cpu")
+    txt_in = text_hidden_states.to(enc_device)
+    if enc_dtype is not None:
+        txt_in = txt_in.to(dtype=enc_dtype)
+    txt_h = genre(txt_in)
+    txt_mask = text_attention_mask.to(enc_device)
 
     # Lyric: [B, L, dim]
-    le = lyric_embs(lyric_token_ids.to("cpu"))
+    le = lyric_embs(lyric_token_ids.to(enc_device))
+    if enc_dtype is not None and le.dtype != enc_dtype:
+        le = le.to(dtype=enc_dtype)
     # ConformerEncoder returns (out, mask)
-    lyr_out, _mask = lyric_enc(le, lyric_mask.to("cpu"), decoding_chunk_size=1, num_decoding_left_chunks=-1)
+    lyr_out, _mask = lyric_enc(le, lyric_mask.to(enc_device), decoding_chunk_size=1, num_decoding_left_chunks=-1)
     lyr_h = lyric_proj(lyr_out)
-    lyr_mask2 = lyric_mask.to("cpu")
+    lyr_mask2 = lyric_mask.to(enc_device)
 
     enc_h = torch.cat([spk_h, txt_h, lyr_h], dim=1)
     enc_mask = torch.cat([spk_mask, txt_mask, lyr_mask2], dim=1)
@@ -437,6 +588,7 @@ def _run_mlx_diffusion_repaint_or_create(
     *,
     task: str,
     src_latents_torch,  # torch tensor or None
+    seed: int,
     duration_seconds: float,
     repaint_start: float,
     repaint_end: float,
@@ -457,6 +609,7 @@ def _run_mlx_diffusion_repaint_or_create(
     rope_theta: float,
     attention_head_dim: int,
     attn_fp32: bool,
+    parity_fp32: bool,
 ):
     import numpy as np  # pylint: disable=import-error,import-outside-toplevel
     import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
@@ -500,7 +653,7 @@ def _run_mlx_diffusion_repaint_or_create(
     )
 
     # Latents init
-    mx.random.seed(0)
+    mx.random.seed(int(seed))
     target_latents = mx.random.normal((bsz, 8, 16, frame_length), dtype=mx.float16)
 
     # Repaint init (subset: non-extend repaint)
@@ -579,7 +732,7 @@ def _run_mlx_diffusion_repaint_or_create(
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
-                parity_fp32=False,
+                parity_fp32=bool(parity_fp32),
             )
             noise_uncond = decode_forward(
                 latents,
@@ -588,7 +741,7 @@ def _run_mlx_diffusion_repaint_or_create(
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
-                parity_fp32=False,
+                parity_fp32=bool(parity_fp32),
             )
             if do_double:
                 noise_only_text = decode_forward(
@@ -598,7 +751,7 @@ def _run_mlx_diffusion_repaint_or_create(
                     output_length=int(latents.shape[-1]),
                     weights=decode_weights,
                     attn_fp32=bool(attn_fp32),
-                    parity_fp32=False,
+                    parity_fp32=bool(parity_fp32),
                 )
                 noise_pred = cfg_double_forward_mlx(
                     cond_output=noise_cond,
@@ -628,8 +781,12 @@ def _run_mlx_diffusion_repaint_or_create(
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
-                parity_fp32=False,
+                parity_fp32=bool(parity_fp32),
             )
+
+        # Fail fast on NaNs; writing NaN WAVs is misleading and hard to debug.
+        if bool(mx.any(mx.isnan(noise_pred))):
+            raise FloatingPointError(f"non-finite noise_pred at step {i}/{len(timesteps)} (t={t})")
 
         # Step update
         if is_repaint and i >= n_min:
@@ -647,9 +804,189 @@ def _run_mlx_diffusion_repaint_or_create(
                 model_output=noise_pred, timestep=np.float32(t), sample=target_latents, omega=np.float32(omega_scale), return_dict=True
             ).prev_sample
 
+        if bool(mx.any(mx.isnan(target_latents))):
+            raise FloatingPointError(f"non-finite latents at step {i}/{len(timesteps)} (t={t})")
+
         mx.eval(target_latents)
 
     return target_latents
+
+
+def _run_mlx_flowedit_masked_edit(
+    *,
+    src_latents_torch,  # torch tensor [1,8,16,W]
+    seed: int,
+    steps: int,
+    guidance_scale: float,
+    cfg_type: str,
+    edit_n_min: float,
+    edit_n_max: float,
+    edit_n_avg: int,
+    encoder_src_mx,
+    encoder_src_null_mx,
+    encoder_tar_mx,
+    encoder_tar_null_mx,
+    decode_weights,
+    attn_fp32: bool,
+    parity_fp32: bool,
+):
+    """
+    MLX port of `AceStepPipeline.flowedit_diffusion_process()` for masked edit.
+    This is the "preserve the song, change the lyrics" path used by ACE-Step's edit mode.
+    """
+    import numpy as np  # pylint: disable=import-error,import-outside-toplevel
+    import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
+
+    from p1_music_mlx.mlx_ace_step_decode import decode_forward  # pylint: disable=import-error,import-outside-toplevel
+    from p1_music_mlx.mlx_apg_guidance import (  # pylint: disable=import-error,import-outside-toplevel
+        MomentumBufferMLX,
+        apg_forward as apg_forward_mlx,
+        cfg_forward as cfg_forward_mlx,
+    )
+    from p1_music_mlx.mlx_scheduler_flow_match_euler_discrete import (  # pylint: disable=import-error,import-outside-toplevel
+        FlowMatchEulerDiscreteSchedulerMLX,
+    )
+
+    if src_latents_torch is None:
+        raise ValueError("edit requires src_latents")
+    x_src = mx.array(src_latents_torch.detach().cpu().numpy().astype(np.float16, copy=False))
+
+    bsz = int(x_src.shape[0])
+    if bsz != 1:
+        raise ValueError("flowedit currently assumes batch_size=1")
+
+    # Scheduler (match ACE-Step defaults: shift=3.0, 1000 steps)
+    scheduler = FlowMatchEulerDiscreteSchedulerMLX(num_train_timesteps=1000, shift=3.0)
+    scheduler.set_timesteps(num_inference_steps=int(steps))
+    timesteps = list(scheduler.timesteps_np.tolist())
+
+    do_cfg = not (float(guidance_scale) == 0.0 or float(guidance_scale) == 1.0)
+    n_min = int(int(steps) * float(edit_n_min))
+    n_max = int(int(steps) * float(edit_n_max))
+    if n_max < n_min:
+        n_max = n_min
+
+    # State
+    mx.random.seed(int(seed))
+    zt_edit = x_src  # clone not needed; we'll rebind
+    xt_tar = None
+    momentum_src = MomentumBufferMLX()
+    momentum_tar = MomentumBufferMLX()
+
+    def _predict_cfg(
+        latents: mx.array,
+        *,
+        encoder_cond: mx.array,
+        encoder_uncond: mx.array,
+        momentum: MomentumBufferMLX | None,
+    ):
+        t_val = np.float32(t)
+        if not do_cfg:
+            # decode_forward expects timestep batch to match latents batch, otherwise
+            # the timestep embedding will be computed for B=1 and then mis-reshaped.
+            b = int(latents.shape[0])
+            ts = mx.array(np.full((b,), t_val, dtype=np.float32))
+            return decode_forward(
+                latents,
+                timestep=ts,
+                encoder_hidden_states=encoder_cond,
+                output_length=int(latents.shape[-1]),
+                weights=decode_weights,
+                attn_fp32=bool(attn_fp32),
+                parity_fp32=bool(parity_fp32),
+            )
+
+        # Batch cond+uncond in one decode_forward call (closer to torch impl).
+        enc2 = mx.concatenate([encoder_cond, encoder_uncond], axis=0)
+        lat2 = mx.concatenate([latents, latents], axis=0)
+        ts2 = mx.array(np.full((int(lat2.shape[0]),), t_val, dtype=np.float32))
+        pred2 = decode_forward(
+            lat2,
+            timestep=ts2,
+            encoder_hidden_states=enc2,
+            output_length=int(lat2.shape[-1]),
+            weights=decode_weights,
+            attn_fp32=bool(attn_fp32),
+            parity_fp32=bool(parity_fp32),
+        )
+        pred_cond, pred_uncond = mx.split(pred2, 2, axis=0)
+        if str(cfg_type).lower() == "cfg":
+            return cfg_forward_mlx(cond_output=pred_cond, uncond_output=pred_uncond, cfg_strength=float(guidance_scale))
+        # Default to APG (matches ACE-Step flowedit default)
+        return apg_forward_mlx(
+            pred_cond=pred_cond,
+            pred_uncond=pred_uncond,
+            guidance_scale=float(guidance_scale),
+            momentum_buffer=momentum,
+        )
+
+    for i, t in enumerate(timesteps):
+        if i < n_min:
+            continue
+
+        t_i = float(t) / 1000.0
+        if i + 1 < len(timesteps):
+            t_im1 = float(timesteps[i + 1]) / 1000.0
+        else:
+            t_im1 = 0.0
+
+        if i < n_max:
+            # Average V deltas across n_avg fwd-noise samples (n_avg default 1).
+            V_delta_avg = mx.zeros_like(x_src).astype(mx.float32)
+            for _k in range(max(1, int(edit_n_avg))):
+                fwd_noise = mx.random.normal(x_src.shape, dtype=mx.float16)
+                zt_src = (1.0 - mx.array(t_i, dtype=mx.float32)) * x_src.astype(mx.float32) + mx.array(
+                    t_i, dtype=mx.float32
+                ) * fwd_noise.astype(mx.float32)
+                zt_src = zt_src.astype(mx.float16)
+
+                zt_tar = zt_edit + zt_src - x_src
+
+                Vt_src = _predict_cfg(
+                    zt_src,
+                    encoder_cond=encoder_src_mx,
+                    encoder_uncond=encoder_src_null_mx,
+                    momentum=momentum_src,
+                )
+                Vt_tar = _predict_cfg(
+                    zt_tar,
+                    encoder_cond=encoder_tar_mx,
+                    encoder_uncond=encoder_tar_null_mx,
+                    momentum=momentum_tar,
+                )
+                V_delta_avg = V_delta_avg + (Vt_tar.astype(mx.float32) - Vt_src.astype(mx.float32)) / float(
+                    max(1, int(edit_n_avg))
+                )
+
+            # Propagate ODE: zt_edit += (t_im1 - t_i) * V_delta_avg
+            zt_edit = zt_edit.astype(mx.float32) + mx.array((t_im1 - t_i), dtype=mx.float32) * V_delta_avg
+            zt_edit = zt_edit.astype(mx.float16)
+        else:
+            if i == n_max:
+                fwd_noise = mx.random.normal(x_src.shape, dtype=mx.float16)
+                scheduler._init_step_index(np.float32(t))
+                sigma = float(scheduler.sigmas_np[int(scheduler.step_index or 0)])
+                xt_src = mx.array(sigma, dtype=mx.float32) * fwd_noise.astype(mx.float32) + mx.array(
+                    (1.0 - sigma), dtype=mx.float32
+                ) * x_src.astype(mx.float32)
+                xt_src = xt_src.astype(mx.float16)
+                xt_tar = zt_edit + xt_src - x_src
+
+            assert xt_tar is not None
+            Vt_tar = _predict_cfg(
+                xt_tar,
+                encoder_cond=encoder_tar_mx,
+                encoder_uncond=encoder_tar_null_mx,
+                momentum=momentum_tar,
+            )
+            xt_tar = xt_tar.astype(mx.float32) + mx.array((t_im1 - t_i), dtype=mx.float32) * Vt_tar.astype(mx.float32)
+            xt_tar = xt_tar.astype(mx.float16)
+
+        mx.eval(zt_edit)
+        if xt_tar is not None:
+            mx.eval(xt_tar)
+
+    return zt_edit if xt_tar is None else xt_tar
 
 
 def main() -> None:
@@ -667,6 +1004,7 @@ def main() -> None:
     prompt = str(payload.get("prompt", "") or "").strip()
     lyrics = str(payload.get("lyrics", "") or "")
     duration_seconds = _number(payload.get("duration_seconds"), 30.0)
+    seed = _integer(payload.get("seed"), 1337)
     assets = payload.get("assets") or {}
 
     runtime_path = payload.get("runtime_path")
@@ -858,9 +1196,14 @@ def main() -> None:
     if not os.path.exists(text_ckpt):
         raise FileNotFoundError(f"umt5-base folder not found under checkpoint_path: {checkpoint_path}")
 
-    # MPS is available; use it for UMT5. Keep output in fp16 to reduce copy sizes.
-    device = "mps" if (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()) else "cpu"
-    dtype = torch.float16
+    # Torch runs alongside MLX (Metal). In practice, keeping large torch models on MPS
+    # can starve MLX and make diffusion dramatically slower due to memory pressure.
+    # Default to CPU for torch-side modules unless explicitly overridden.
+    torch_device = str(config.get("torch_device") or os.environ.get("AGLIT_MLX_TORCH_DEVICE") or "cpu").lower()
+    if torch_device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+        torch_device = "cpu"
+    device = torch_device
+    dtype = torch.float16 if device == "mps" else torch.float32
 
     tok0 = time.time()
     tokenizer = AutoTokenizer.from_pretrained(text_ckpt)
@@ -887,9 +1230,17 @@ def main() -> None:
 
     # Torch-side lightweight encoder modules (speaker/genre/lyric encoder)
     enc0 = time.time()
+    # Encoder device is independent from torch_device:
+    # - Keeping these modules on CPU avoids starving MLX (Metal) for memory bandwidth.
+    # - However, float16 on CPU can materially degrade lyric conditioning; the loader forces float32 on CPU.
+    encoder_device = str(
+        config.get("encoder_device") or os.environ.get("AGLIT_MLX_ENCODER_DEVICE") or "cpu"
+    ).lower()
+    if encoder_device == "mps" and not (hasattr(torch.backends, "mps") and torch.backends.mps.is_available()):
+        encoder_device = "cpu"
     enc_modules = _load_encoder_modules_torch(
         safetensors_path=str(st_path),
-        device=device,
+        device=encoder_device,
         dtype=dtype,
     )
     ms_load_enc = int((time.time() - enc0) * 1000)
@@ -914,11 +1265,17 @@ def main() -> None:
     min_guidance_scale = _number(config.get("min_guidance_scale"), 3.0)
     retake_variance = _number(config.get("retake_variance"), 0.9)
     attn_fp32 = _bool(config.get("attn_fp32"), False)
+    # Stability switch: when true, run most decode math in fp32 (closer to torch behavior).
+    # This is slower but prevents NaNs/static outputs.
+    parity_fp32 = _bool(config.get("parity_fp32"), False)
+    normalize_output = _bool(config.get("normalize_output"), True)
 
     # Determine whether we are doing repaint.
     src_audio_path = None
     repaint_start = 0.0
     repaint_end = 0.0
+    mask_mode = "repaint"
+    has_mask = False
     if action == "edit":
         src_audio_path = assets.get("source_audio_path")
         if not src_audio_path:
@@ -927,17 +1284,24 @@ def main() -> None:
         if not os.path.exists(src_audio_path):
             raise FileNotFoundError(f"source audio not found: {src_audio_path}")
         mask = assets.get("mask") or {}
-        repaint_start = _number(mask.get("start_sec"), 0.0)
-        repaint_end = _number(mask.get("end_sec"), max(0.1, duration_seconds))
-        mask_mode = str(config.get("mask_mode", "repaint") or "repaint").strip().lower()
-        if mask_mode != "repaint":
-            raise ValueError("MLX backend currently supports only masked repaint (config.mask_mode=repaint).")
-        task = "repaint"
+        repaint_start_raw = mask.get("start_sec")
+        repaint_end_raw = mask.get("end_sec")
+        has_mask = repaint_start_raw is not None and repaint_end_raw is not None
+        if not has_mask:
+            raise ValueError("MLX edit currently requires assets.mask.start_sec and assets.mask.end_sec")
+
+        repaint_start = _number(repaint_start_raw, 0.0)
+        repaint_end = _number(repaint_end_raw, max(0.1, duration_seconds))
+        # Match torch runner: default to FlowEdit (mask_mode=edit) for lyric replacement.
+        mask_mode = str(config.get("mask_mode", "edit") or "edit").strip().lower()
+        if mask_mode not in ("edit", "repaint"):
+            mask_mode = "edit"
+        task = "repaint" if mask_mode == "repaint" else "edit"
 
     # Build source clip for repaint (same logic as torch runner): clip around mask for speed and splice later.
     clip_src_path = None
     clip_duration = float(duration_seconds)
-    if task == "repaint":
+    if action == "edit" and has_mask:
         context = _number(config.get("repaint_clip_context_sec"), None)
         if context is None:
             context = _number(config.get("repaint_clip_margin_sec"), 1.0)
@@ -965,7 +1329,9 @@ def main() -> None:
         )
 
         # For the MLX diffusion backend we run on the clip, then splice back.
-        pipeline_save_path = str(Path(explicit_output_path).with_suffix("")) + "_repaint_clip.wav"
+        pipeline_save_path = str(Path(explicit_output_path).with_suffix("")) + (
+            "_repaint_clip.wav" if task == "repaint" else "_edit_clip.wav"
+        )
         repaint_clip_meta = {
             "clip_start_sec": float(clip_start),
             "clip_duration_sec": float(clip_duration),
@@ -973,12 +1339,12 @@ def main() -> None:
             "repaint_end_sec_in_clip": float(new_repaint_end),
             "pipeline_save_path": str(pipeline_save_path),
             "context_sec": float(context),
-            "mask_mode": "repaint",
+            "mask_mode": str(mask_mode),
         }
         repaint_start = float(new_repaint_start)
         repaint_end = float(new_repaint_end)
 
-    # 1) Text embeddings (UMT5)
+    # 1) Text embeddings (UMT5) for target prompt
     t0 = time.time()
     inputs = tokenizer([prompt], return_tensors="pt", padding=True, truncation=True, max_length=256)
     inputs = {k: v.to(device) for k, v in inputs.items()}
@@ -992,7 +1358,27 @@ def main() -> None:
     text_mask_cpu = text_mask.detach().to("cpu").long()
     ms_text = int((time.time() - t0) * 1000)
 
-    # 2) Lyrics tokens
+    # For FlowEdit we also need source text embeddings (often empty strings).
+    source_prompt = str(config.get("source_prompt", "") or "")
+    source_lyrics = str(config.get("source_lyrics", "") or "")
+    if task == "edit":
+        t0b = time.time()
+        src_inputs = tokenizer([source_prompt], return_tensors="pt", padding=True, truncation=True, max_length=256)
+        src_inputs = {k: v.to(device) for k, v in src_inputs.items()}
+        with torch.no_grad():
+            src_out = text_model(**src_inputs)
+            src_text_hidden = src_out.last_hidden_state
+        src_text_mask = src_inputs["attention_mask"]
+        src_text_hidden, src_text_mask = _trim_text_hidden_states(src_text_hidden, src_text_mask)
+        src_text_hidden_cpu = src_text_hidden.detach().to("cpu")
+        src_text_mask_cpu = src_text_mask.detach().to("cpu").long()
+        ms_text_src = int((time.time() - t0b) * 1000)
+    else:
+        src_text_hidden_cpu = None
+        src_text_mask_cpu = None
+        ms_text_src = 0
+
+    # 2) Lyrics tokens (target)
     lyric_token_idx = torch.tensor([0], dtype=torch.long).view(1, 1)
     lyric_mask = torch.tensor([0], dtype=torch.long).view(1, 1)
     if lyrics:
@@ -1013,34 +1399,91 @@ def main() -> None:
         lyric_mask=lyric_mask,
         enc_modules=enc_modules,
     )
-    # Null: zero speaker + zero text + zero lyric tokens (same lengths)
+    # MLX decode path currently ignores encoder masks. Emulate masking by zeroing masked positions
+    # in encoder_hidden_states so uncond / only-text / no-lyric paths work correctly.
+    try:
+        enc_full_t = enc_full_t * _enc_mask.unsqueeze(-1).to(dtype=enc_full_t.dtype)
+    except Exception:
+        pass
+    # Null: zero speaker + zero text + zero lyric tokens.
+    # IMPORTANT: match ACE-Step flowedit CFG behavior: lyric_mask is zeroed for uncond.
+    lyric_mask_zero = torch.zeros_like(lyric_mask)
     enc_null_t, _ = _encode_conditioning_torch(
         text_hidden_states=torch.zeros_like(text_hidden_cpu),
         text_attention_mask=text_mask_cpu,
         speaker_embeds=torch.zeros_like(speaker_embeds),
         lyric_token_ids=torch.zeros_like(lyric_token_idx),
-        lyric_mask=lyric_mask,
+        lyric_mask=lyric_mask_zero,
         enc_modules=enc_modules,
     )
+    try:
+        enc_null_t = enc_null_t * (_.unsqueeze(-1).to(dtype=enc_null_t.dtype))
+    except Exception:
+        pass
     # Only-text: zero lyric tokens, keep text
     enc_only_text_t, _ = _encode_conditioning_torch(
         text_hidden_states=text_hidden_cpu,
         text_attention_mask=text_mask_cpu,
         speaker_embeds=torch.zeros_like(speaker_embeds),
         lyric_token_ids=torch.zeros_like(lyric_token_idx),
-        lyric_mask=lyric_mask,
+        lyric_mask=lyric_mask_zero,
         enc_modules=enc_modules,
     )
+    try:
+        enc_only_text_t = enc_only_text_t * (_.unsqueeze(-1).to(dtype=enc_only_text_t.dtype))
+    except Exception:
+        pass
     ms_encode = int((time.time() - t1) * 1000)
+
+    # Source encodings for FlowEdit
+    if task == "edit":
+        src_lyric_token_idx = torch.tensor([0], dtype=torch.long).view(1, 1)
+        src_lyric_mask = torch.tensor([0], dtype=torch.long).view(1, 1)
+        if source_lyrics:
+            ids = _tokenize_lyrics_en(source_lyrics)
+            src_lyric_token_idx = torch.tensor(ids, dtype=torch.long).view(1, -1)
+            src_lyric_mask = torch.ones((1, int(src_lyric_token_idx.shape[1])), dtype=torch.long)
+        t1b = time.time()
+        enc_src_t, _ = _encode_conditioning_torch(
+            text_hidden_states=src_text_hidden_cpu,
+            text_attention_mask=src_text_mask_cpu,
+            speaker_embeds=speaker_embeds,
+            lyric_token_ids=src_lyric_token_idx,
+            lyric_mask=src_lyric_mask,
+            enc_modules=enc_modules,
+        )
+        try:
+            enc_src_t = enc_src_t * (_.unsqueeze(-1).to(dtype=enc_src_t.dtype))
+        except Exception:
+            pass
+        enc_src_null_t, _ = _encode_conditioning_torch(
+            text_hidden_states=torch.zeros_like(src_text_hidden_cpu),
+            text_attention_mask=src_text_mask_cpu,
+            speaker_embeds=torch.zeros_like(speaker_embeds),
+            lyric_token_ids=torch.zeros_like(src_lyric_token_idx),
+            lyric_mask=torch.zeros_like(src_lyric_mask),
+            enc_modules=enc_modules,
+        )
+        try:
+            enc_src_null_t = enc_src_null_t * (_.unsqueeze(-1).to(dtype=enc_src_null_t.dtype))
+        except Exception:
+            pass
+        ms_encode_src = int((time.time() - t1b) * 1000)
+        enc_src_mx = mx.array(enc_src_t.detach().cpu().numpy().astype(np.float16, copy=False))
+        enc_src_null_mx = mx.array(enc_src_null_t.detach().cpu().numpy().astype(np.float16, copy=False))
+    else:
+        ms_encode_src = 0
+        enc_src_mx = None
+        enc_src_null_mx = None
 
     # Convert to MLX arrays once.
     enc_full_mx = mx.array(enc_full_t.detach().cpu().numpy().astype(np.float16, copy=False))
     enc_null_mx = mx.array(enc_null_t.detach().cpu().numpy().astype(np.float16, copy=False))
     enc_only_text_mx = mx.array(enc_only_text_t.detach().cpu().numpy().astype(np.float16, copy=False))
 
-    # 4) Source latents (repaint only)
+    # 4) Source latents (repaint/edit only)
     src_latents = None
-    if task == "repaint":
+    if task in ("repaint", "edit"):
         t2 = time.time()
         if not clip_src_path:
             raise ValueError("internal: clip_src_path missing for repaint")
@@ -1054,30 +1497,51 @@ def main() -> None:
 
     # 5) Diffusion (MLX)
     t3 = time.time()
-    lat_mx = _run_mlx_diffusion_repaint_or_create(
-        task=task,
-        src_latents_torch=src_latents,
-        duration_seconds=float(clip_duration if task == "repaint" else duration_seconds),
-        repaint_start=float(repaint_start),
-        repaint_end=float(repaint_end),
-        steps=int(infer_steps),
-        guidance_scale=float(guidance_scale),
-        guidance_scale_text=_number(guidance_scale_text, None) if guidance_scale_text is not None else None,
-        guidance_scale_lyric=_number(guidance_scale_lyric, None) if guidance_scale_lyric is not None else None,
-        omega_scale=float(omega_scale),
-        cfg_type=str(cfg_type),
-        guidance_interval=float(guidance_interval),
-        guidance_interval_decay=float(guidance_interval_decay),
-        min_guidance_scale=float(min_guidance_scale),
-        retake_variance=float(retake_variance),
-        encoder_full_mx=enc_full_mx,
-        encoder_null_mx=enc_null_mx,
-        encoder_only_text_mx=enc_only_text_mx,
-        decode_weights=decode_weights,
-        rope_theta=float(tcfg.rope_theta),
-        attention_head_dim=int(tcfg.attention_head_dim),
-        attn_fp32=bool(attn_fp32),
-    )
+    if task == "edit":
+        lat_mx = _run_mlx_flowedit_masked_edit(
+            src_latents_torch=src_latents,
+            seed=int(seed),
+            steps=int(infer_steps),
+            guidance_scale=float(guidance_scale),
+            cfg_type=str(cfg_type),
+            edit_n_min=float(_number(config.get("edit_n_min"), 0.0)),
+            edit_n_max=float(_number(config.get("edit_n_max"), 1.0)),
+            edit_n_avg=int(_integer(config.get("edit_n_avg"), 1)),
+            encoder_src_mx=enc_src_mx,
+            encoder_src_null_mx=enc_src_null_mx,
+            encoder_tar_mx=enc_full_mx,
+            encoder_tar_null_mx=enc_null_mx,
+            decode_weights=decode_weights,
+            attn_fp32=bool(attn_fp32),
+            parity_fp32=bool(parity_fp32),
+        )
+    else:
+        lat_mx = _run_mlx_diffusion_repaint_or_create(
+            task=task,
+            src_latents_torch=src_latents,
+            seed=int(seed),
+            duration_seconds=float(clip_duration if task == "repaint" else duration_seconds),
+            repaint_start=float(repaint_start),
+            repaint_end=float(repaint_end),
+            steps=int(infer_steps),
+            guidance_scale=float(guidance_scale),
+            guidance_scale_text=_number(guidance_scale_text, None) if guidance_scale_text is not None else None,
+            guidance_scale_lyric=_number(guidance_scale_lyric, None) if guidance_scale_lyric is not None else None,
+            omega_scale=float(omega_scale),
+            cfg_type=str(cfg_type),
+            guidance_interval=float(guidance_interval),
+            guidance_interval_decay=float(guidance_interval_decay),
+            min_guidance_scale=float(min_guidance_scale),
+            retake_variance=float(retake_variance),
+            encoder_full_mx=enc_full_mx,
+            encoder_null_mx=enc_null_mx,
+            encoder_only_text_mx=enc_only_text_mx,
+            decode_weights=decode_weights,
+            rope_theta=float(tcfg.rope_theta),
+            attention_head_dim=int(tcfg.attention_head_dim),
+            attn_fp32=bool(attn_fp32),
+            parity_fp32=bool(parity_fp32),
+        )
     ms_diff = int((time.time() - t3) * 1000)
 
     # 6) Decode latents -> audio (torch MusicDCAE)
@@ -1089,22 +1553,21 @@ def main() -> None:
     out_wav = out_wavs[0]  # [2, T]
     ms_audio = int((time.time() - t4) * 1000)
 
+    gain_meta = None
+    if normalize_output:
+        out_wav, gain_meta = _maybe_autogain_audio(out_wav, max_gain_db=24.0, target_peak=0.95)
+
     # Save to pipeline_save_path
     out_path_clip = _resolve_output_path(pipeline_save_path)
     Path(out_path_clip).parent.mkdir(parents=True, exist_ok=True)
 
-    # Use soundfile to avoid torchaudio torchcodec issues.
+    # Prefer float WAV output to avoid silent segments from PCM16 quantization.
     try:
-        import soundfile as sf  # pylint: disable=import-error,import-outside-toplevel
-
-        data = out_wav.detach().cpu().float().numpy()
-        if data.ndim == 2 and data.shape[0] <= 8:
-            data = data.T
-        sf.write(out_path_clip, data, int(out_sr))
+        _soundfile_write_wav(out_path_clip, out_wav, int(out_sr))
     except Exception:
         import torchaudio  # pylint: disable=import-error,import-outside-toplevel
 
-        torchaudio.save(out_path_clip, out_wav.detach().cpu(), int(out_sr))
+        torchaudio.save(out_path_clip, out_wav.detach().cpu().float(), int(out_sr))
 
     output_path = out_path_clip
 
@@ -1134,14 +1597,18 @@ def main() -> None:
         "ms": {
             "load_weights": ms_load_weights,
             "load_text": ms_load_text,
+            "load_text_src": ms_text_src,
             "load_audio": ms_load_audio,
             "load_enc": ms_load_enc,
             "text_embed": ms_text,
+            "text_embed_src": ms_text_src,
             "encode": ms_encode,
+            "encode_src": ms_encode_src,
             "src_latents": ms_src_lat,
             "diffusion": ms_diff,
             "latents2audio": ms_audio,
         },
+        "output_gain": gain_meta,
         "config": {
             "steps": int(infer_steps),
             "guidance_scale": float(guidance_scale),

@@ -42,9 +42,20 @@ p1_system:
             description: Action to perform.
           seconds:
             type: number
-            description: "Seconds to wait (1-300)."
+            description: "Seconds to wait (1-300). Acts as the max wait time for tool_execution_id waits."
             minimum: 1
             maximum: 300
+          interrupt_on_user_message:
+            type: boolean
+            description: "Optional: If true, resolve early when a user follow-up message arrives."
+          tool_execution_id:
+            type: string
+            description: "Optional: Wait until the specified tool execution finishes (success or error). Intended for deferred/background tool executions that returned PENDING_EXECUTION/isExecuting=true."
+          poll_interval_ms:
+            type: number
+            description: "Optional: Polling interval in milliseconds when waiting for tool_execution_id (25-5000)."
+            minimum: 25
+            maximum: 5000
       - type: object
         additionalProperties: false
         required: [ action ]

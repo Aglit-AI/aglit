@@ -31,15 +31,15 @@ const DEFAULT_SERVER_DELAY_MS = 1000;
 const STRICT_SERVER_ENV = 'AGLIT_E2E_STRICT_SERVER';
 const IPC_HEALTH_ENV = 'AGLIT_E2E_IPC_HEALTH';
 
-const nodeRequire =
-  typeof (globalThis as { require?: NodeRequire }).require === 'function'
-    ? (globalThis as { require: NodeRequire }).require
-    : require;
+// Use the module-scoped require so resolution happens relative to this package, not the caller's cwd.
+// Some runtimes inject a global `require` that resolves relative to the current working directory,
+// which breaks workspace package resolution in monorepos.
+const nodeRequire: NodeRequire = require;
 const sdkModule = (() => {
   try {
     return nodeRequire('@aglit-ai/sdk');
   } catch {
-    return nodeRequire(path.join(process.cwd(), 'packages', 'sdk', 'src', 'index'));
+    return nodeRequire(path.join(__dirname, '..', '..', 'sdk', 'dist', 'index.js'));
   }
 })() as {
   executeTool: typeof import('@aglit-ai/sdk').executeTool;

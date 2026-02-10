@@ -136,6 +136,9 @@ type NormalizedInput = MeshyWebToolInput & {
   format: NonNullable<MeshyWebToolInput['format']>;
   mode: 'await' | 'start';
   openInAvatar: boolean;
+  limit?: number;
+  scrollPages?: number;
+  openCount?: number;
   timeoutMs?: number;
 };
 
@@ -150,6 +153,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'texture_with_images',
     'list_assets',
     'download_asset',
+    'download_all_assets',
     'rig_humanoid',
   ];
   if (!allowed.includes(action)) {
@@ -159,7 +163,9 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const waitMs = parseNumber(raw.waitMs);
   const maxWaitMs = parseNumber((raw as any).maxWaitMs);
   const pollIntervalMs = parseNumber((raw as any).pollIntervalMs);
-  const fmtRaw = (parseString((raw as any).format) || 'any').toLowerCase();
+  // Default to GLB so users get a textured/colored model when available.
+  // (STL is geometry-only and will always appear untextured.)
+  const fmtRaw = (parseString((raw as any).format) || 'glb').toLowerCase();
   const fmt =
     fmtRaw === 'glb' ||
     fmtRaw === 'fbx' ||
@@ -171,6 +177,9 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const modeRaw = (parseString((raw as any).mode) || 'await').toLowerCase();
   const mode = modeRaw === 'start' ? 'start' : 'await';
   const timeoutOverride = parseNumber((raw as any).timeoutMs);
+  const limit = parseNumber((raw as any).limit);
+  const scrollPages = parseNumber((raw as any).scrollPages);
+  const openCount = parseNumber((raw as any).openCount);
 
   return {
     ...(raw as any),
@@ -203,6 +212,16 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     format: fmt as any,
     mode,
     openInAvatar: parseBoolean((raw as any).openInAvatar) ?? false,
+    limit:
+      limit !== undefined && limit >= 1 ? Math.min(Math.max(1, Math.floor(limit)), 500) : undefined,
+    scrollPages:
+      scrollPages !== undefined && scrollPages >= 0
+        ? Math.min(Math.max(0, Math.floor(scrollPages)), 50)
+        : undefined,
+    openCount:
+      openCount !== undefined && openCount >= 0
+        ? Math.min(Math.max(0, Math.floor(openCount)), 20)
+        : undefined,
     timeoutMs:
       timeoutOverride && timeoutOverride >= 60000
         ? Math.min(Math.max(60000, Math.floor(timeoutOverride)), 30 * 60 * 1000)
@@ -1003,6 +1022,34 @@ const extractAssetsFromLibrary = async (windowId: string) => {
   return await runBrowserScript(windowId, script, 'List Meshy assets (scrape)');
 };
 
+const collectAssetsWithScrolling = async (
+  input: NormalizedInput,
+  windowId: string,
+  minCount: number,
+  maxScrollPages: number
+): Promise<{ count: number; assets: any[]; scrollPages: number }> => {
+  await ensureLibraryPage(input, windowId);
+  let last: any = null;
+  let pages = 0;
+  for (let i = 0; i <= maxScrollPages; i += 1) {
+    last = await extractAssetsFromLibrary(windowId).catch(() => null);
+    const assets = Array.isArray((last as any)?.assets) ? ((last as any).assets as any[]) : [];
+    if (assets.length >= minCount) {
+      pages = i;
+      break;
+    }
+    pages = i;
+    await runBrowserScript(
+      windowId,
+      'window.scrollTo(0, document.body.scrollHeight); true;',
+      'Scroll Meshy assets (download_all_assets)'
+    ).catch(() => null);
+    await sleep(650);
+  }
+  const assets = Array.isArray((last as any)?.assets) ? ((last as any).assets as any[]) : [];
+  return { count: assets.length, assets, scrollPages: pages };
+};
+
 const extractDownloadLinks = async (windowId: string) => {
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
@@ -1470,19 +1517,44 @@ const pickLinkByFormat = (links: Array<{ url: string; text?: string | null }>, f
     .filter(l => l.url)
     .filter(l => !isBadUrl(l.url));
 
+  const scoreUrl = (u: string) => {
+    const l = (u || '').toLowerCase();
+    let s = 0;
+    // Prefer canonical "model" outputs if present.
+    if (l.includes('/output/model.')) s += 40;
+    if (l.includes('/output/textured')) s += 25;
+    if (l.includes('textured')) s += 15;
+    // De-prioritize animation exports by default.
+    if (l.includes('animation_') || l.includes('/animation')) s -= 35;
+    if (l.includes('walking') || l.includes('run') || l.includes('idle')) s -= 10;
+    // "armature"/"withskin" can be useful for rigged models, but are often not the user's intent for a plain download.
+    if (l.includes('armature')) s -= 15;
+    if (l.includes('withskin')) s -= 5;
+    // Penalize gigantic signed URLs to reduce output size issues when multiple are available.
+    // (We still download with the full URL; this is only used for ordering.)
+    if (u.length > 600) s -= 3;
+    return s;
+  };
+
   if (fmt !== 'any') {
-    // Prefer exact extension matches (e.g., ".stl") first.
-    const byExt = cleaned.find(l => matchesExt(l.url, fmt));
-    if (byExt) return byExt;
-    const byQuery = cleaned.find(l => matchesFormatQuery(l.url, fmt));
-    if (byQuery) return byQuery;
+    const byExt = cleaned
+      .filter(l => matchesExt(l.url, fmt))
+      .sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
+    if (byExt[0]) return byExt[0];
+    const byQuery = cleaned
+      .filter(l => matchesFormatQuery(l.url, fmt))
+      .sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
+    if (byQuery[0]) return byQuery[0];
     // Do not guess; a random JSON "download" endpoint is often a status API.
     return null;
   }
 
   // fmt=any: prefer a real model export first.
-  const model = cleaned.find(l => isLikelyBinaryDownload(l.url));
-  return model || null;
+  const models = cleaned
+    .filter(l => isLikelyBinaryDownload(l.url))
+    .sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
+  if (models[0]) return models[0];
+  return null;
 };
 
 const ensureLibraryPage = async (input: NormalizedInput, windowId: string) => {
@@ -2131,7 +2203,10 @@ const run = async () => {
   let finalUrl = nav.url;
   let finalTitle = nav.title;
 
-  const downloadAssetFlow = async (assetUrl?: string) => {
+  const downloadAssetFlow = async (
+    assetUrl?: string,
+    overrides?: { maxWaitMs?: number; pollIntervalMs?: number; format?: NormalizedInput['format'] }
+  ) => {
     const taskId = extractTaskIdFromAnything(assetUrl);
     if (assetUrl) {
       if (taskId && !/^https?:\/\//i.test(assetUrl)) {
@@ -2185,16 +2260,18 @@ const run = async () => {
     // Try to trigger export/download UI first (best-effort; may no-op if already visible).
     await revealDownloadUi(nav.windowId).catch(() => null);
     await sleep(450);
-    await clickExportFormat(nav.windowId, input.format).catch(() => null);
+    const requestedFormat = overrides?.format ?? input.format;
+    await clickExportFormat(nav.windowId, requestedFormat).catch(() => null);
     await sleep(650);
     await clickPrimaryDownload(nav.windowId).catch(() => null);
     await sleep(900);
 
-    const requestedFormat = input.format;
     let usedFormat = requestedFormat;
     const pollMs = Math.max(750, input.pollIntervalMs);
     // Meshy sometimes queues exports (especially non-GLB). Allow a longer wait here, bounded by maxWaitMs.
-    const primaryDeadline = Date.now() + Math.min(10 * 60 * 1000, input.maxWaitMs);
+    const maxWaitMs = overrides?.maxWaitMs ?? input.maxWaitMs;
+    const pollIntervalMs = overrides?.pollIntervalMs ?? input.pollIntervalMs;
+    const primaryDeadline = Date.now() + Math.min(10 * 60 * 1000, maxWaitMs);
 
     let links: any = null;
     let picked: any = null;
@@ -2297,7 +2374,7 @@ const run = async () => {
         usedFormat = requestedFormat;
         break;
       }
-      await sleep(pollMs);
+      await sleep(Math.max(750, pollIntervalMs));
     }
 
     // Phase 2: if the requested format never surfaced, fall back to "any" (best-effort).
@@ -2331,13 +2408,24 @@ const run = async () => {
           usedFormat = 'any';
           break;
         }
-        await sleep(pollMs);
+        await sleep(Math.max(750, pollIntervalMs));
       }
     }
 
     if (!pickedUrl) {
       throw new Error('Could not find any download links on the Meshy page.');
     }
+
+    const stripUrlQuery = (u: string) => {
+      try {
+        const url = new URL(u);
+        url.search = '';
+        url.hash = '';
+        return url.toString();
+      } catch {
+        return u;
+      }
+    };
 
     const extGuess =
       (pickedUrl.toLowerCase().match(/\.(glb|fbx|obj|stl|usdz)(\\?|#|$)/i)?.[1] as
@@ -2350,12 +2438,13 @@ const run = async () => {
     return {
       taskId,
       links,
-      picked,
+      // Avoid returning huge signed URLs (tool output is size-limited; we already downloaded the file).
+      picked: picked?.url ? { ...picked, url: stripUrlQuery(String(picked.url)) } : picked,
       downloaded: {
         filePath,
         fileUrl: pathToFileURL(filePath).toString(),
         fileName,
-        url: pickedUrl,
+        url: stripUrlQuery(pickedUrl),
       },
       avatar,
       formatRequested: requestedFormat,
@@ -2880,6 +2969,78 @@ const run = async () => {
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
     data = { ...(dl as any) };
+    await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
+  } else if (input.action === 'download_all_assets') {
+    const limit = input.limit;
+    const scrollPages = input.scrollPages ?? 10;
+    const openCount = input.openCount ?? 1;
+
+    const collected = await collectAssetsWithScrolling(
+      input,
+      nav.windowId,
+      limit ?? 1,
+      scrollPages
+    );
+    const assetsRaw = Array.isArray(collected.assets) ? collected.assets : [];
+    const byTask = new Map<string, any>();
+    for (const a of assetsRaw) {
+      const taskId = typeof a?.taskId === 'string' ? a.taskId : extractTaskIdFromAnything(a?.url);
+      if (!taskId || byTask.has(taskId)) continue;
+      byTask.set(taskId, { ...a, taskId, url: `https://app.meshy.ai/task/${taskId}` });
+    }
+    const allAssets = Array.from(byTask.values());
+    const assets = limit ? allAssets.slice(0, limit) : allAssets;
+
+    const results: any[] = [];
+    const openedInAvatar: any[] = [];
+    let openedCount = 0;
+
+    for (const a of assets) {
+      const taskId = a.taskId;
+      try {
+        // Batch downloads should not block for many minutes on a single asset. For already-generated
+        // library items, export URLs typically surface quickly (performance entries / direct links).
+        const dl = await downloadAssetFlow(a.url, {
+          maxWaitMs: Math.min(input.maxWaitMs, 90_000),
+          pollIntervalMs: Math.min(input.pollIntervalMs, 1500),
+          format: input.format,
+        });
+        results.push({
+          taskId,
+          assetUrl: a.url,
+          downloaded: dl.downloaded,
+          formatRequested: dl.formatRequested,
+          formatUsed: dl.formatUsed,
+        });
+        if (input.openInAvatar && dl.avatar && openedCount < openCount) {
+          openedInAvatar.push({ taskId, avatar: dl.avatar });
+          openedCount += 1;
+        }
+      } catch (e) {
+        results.push({
+          taskId,
+          assetUrl: a.url,
+          error: e instanceof Error ? e.message : String(e),
+        });
+      }
+      // Keep the browser from accumulating stale tabs.
+      await closeExtraMeshyTabs(nav.windowId).catch(() => null);
+      await sleep(350);
+    }
+
+    const info = await getPageInfo(nav.windowId, 'Meshy download_all_assets page info');
+    finalUrl = info.url || finalUrl;
+    finalTitle = info.title || finalTitle;
+    data = {
+      discoveredAssets: {
+        total: allAssets.length,
+        returned: assets.length,
+        scrollPages: collected.scrollPages,
+      },
+      downloadedCount: results.filter(r => r?.downloaded?.filePath).length,
+      results,
+      openedInAvatar: openedInAvatar.length ? openedInAvatar : undefined,
+    };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'rig_humanoid') {
     // Capture a baseline library snapshot so we can identify the newly-created rigging task.

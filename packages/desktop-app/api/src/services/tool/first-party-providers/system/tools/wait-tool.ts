@@ -1,10 +1,76 @@
 import type { CallToolResult } from '@aglit-ai/types';
 
+import { container } from 'tsyringe';
+import * as fs from 'fs';
+import * as path from 'path';
+
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+import { PathManager } from '../../../../../utils/path-manager';
 
 const MAX_WAIT_SECONDS = 5 * 60; // 5 minutes max per invocation
 const DEFAULT_WAIT_SECONDS = 5;
+const DEFAULT_POLL_INTERVAL_MS = 250;
+const MIN_POLL_INTERVAL_MS = 25;
+const MAX_POLL_INTERVAL_MS = 5000;
+
+const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+function clampNumber(value: number, min: number, max: number): number {
+  if (Number.isNaN(value)) return min;
+  return Math.max(min, Math.min(max, value));
+}
+
+function formatUserInterruptNotice(message: string): string {
+  return [
+    '[INSTRUCTIONS] User follow-up received while waiting. Acknowledge within 1 second before any other tools or extended reasoning. Keep it to one short sentence, then continue.',
+    '',
+    '[USER MESSAGE] ' + message,
+  ].join('\n');
+}
+
+function summarizeToolResponse(response: unknown, maxChars: number = 2000): string {
+  if (!response) return '';
+  if (typeof response === 'string') return response.slice(0, maxChars);
+
+  if (typeof response === 'object') {
+    const content = (response as any).content;
+    if (Array.isArray(content)) {
+      const text = content
+        .map((item: any) => (item && typeof item === 'object' ? item.text : ''))
+        .filter((t: any) => typeof t === 'string' && t.trim().length > 0)
+        .join('\n');
+      if (text.trim()) {
+        return text.slice(0, maxChars);
+      }
+    }
+  }
+
+  try {
+    return JSON.stringify(response, null, 2).slice(0, maxChars);
+  } catch {
+    return String(response).slice(0, maxChars);
+  }
+}
+
+async function findToolUseFilePath(params: {
+  sessionPath: string;
+  toolExecutionId: string;
+}): Promise<string | null> {
+  const toolUseDir = path.join(params.sessionPath, 'tool-use');
+  try {
+    const entries = await fs.promises.readdir(toolUseDir);
+    const suffix = `_${params.toolExecutionId}.json`;
+    // Prefer the latest match if multiple exist.
+    const matches = entries.filter(name => name.endsWith(suffix)).sort();
+    if (matches.length === 0) return null;
+    return path.join(toolUseDir, matches[matches.length - 1]!);
+  } catch (error: any) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
 
 export class WaitTool extends BaseTool {
   get id(): string {
@@ -25,7 +91,7 @@ export class WaitTool extends BaseTool {
 
   async execute(
     args: Record<string, unknown>,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const requestedSeconds = Number(args.seconds);
     const hasExplicitSeconds = !isNaN(requestedSeconds);
@@ -46,6 +112,16 @@ export class WaitTool extends BaseTool {
       seconds = DEFAULT_WAIT_SECONDS;
     }
 
+    const interruptOnUserMessage = args.interrupt_on_user_message === true;
+    const toolExecutionId =
+      typeof args.tool_execution_id === 'string' ? args.tool_execution_id.trim() : '';
+    const pollIntervalCandidate = Number(args.poll_interval_ms);
+    const pollIntervalMs = clampNumber(
+      Number.isFinite(pollIntervalCandidate) ? pollIntervalCandidate : DEFAULT_POLL_INTERVAL_MS,
+      MIN_POLL_INTERVAL_MS,
+      MAX_POLL_INTERVAL_MS
+    );
+
     const reason =
       typeof args.x_aglit_ai_tool_reason === 'string'
         ? args.x_aglit_ai_tool_reason.trim()
@@ -53,8 +129,228 @@ export class WaitTool extends BaseTool {
 
     const startTime = Date.now();
 
+    const sessionId = (context?.sessionId ?? '').trim();
+    const agentId = (context?.agentId ?? '').trim();
+
+    // Mode 1: Wait for a specific tool execution to finish (success or error).
+    if (toolExecutionId) {
+      if (!sessionId || !agentId) {
+        return this.createErrorResult(
+          'wait with tool_execution_id requires an active sessionId and agentId in tool context.',
+          { windowId: 'system', toolExecutionId }
+        );
+      }
+
+      const sessionPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId
+      );
+      const pendingService = interruptOnUserMessage
+        ? container.resolve(PendingUserMessageService)
+        : null;
+      const deadline = Date.now() + seconds * 1000;
+
+      let toolUseFilePath: string | null = null;
+      let lastKnownIsExecuting: boolean | null = null;
+      let lastKnownIsError: boolean | null = null;
+      let lastKnownToolName: string | null = null;
+
+      while (Date.now() < deadline) {
+        if (!toolUseFilePath) {
+          try {
+            toolUseFilePath = await findToolUseFilePath({ sessionPath, toolExecutionId });
+          } catch (error: any) {
+            return this.createErrorResult(
+              `Failed to locate tool-use file for tool_execution_id ${toolExecutionId}: ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+              { windowId: 'system', toolExecutionId }
+            );
+          }
+        }
+
+        if (toolUseFilePath) {
+          try {
+            const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
+            const parsed = JSON.parse(raw) as any;
+            const metadata =
+              parsed?.metadata && typeof parsed.metadata === 'object' ? parsed.metadata : {};
+            const isExecuting = metadata?.isExecuting === true;
+            const isError = parsed?.isError === true || parsed?.response?.isError === true;
+            const resolvedToolName =
+              typeof parsed?.request?.toolName === 'string'
+                ? parsed.request.toolName
+                : typeof metadata?.resolvedToolId === 'string'
+                  ? metadata.resolvedToolId
+                  : null;
+
+            lastKnownIsExecuting = isExecuting;
+            lastKnownIsError = isError;
+            lastKnownToolName = resolvedToolName;
+
+            if (metadata?.isExecuting === false) {
+              const actualWaitMs = Date.now() - startTime;
+              const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
+
+              const responsePreview = summarizeToolResponse(parsed?.response, 2000);
+              const messageLines = [
+                `Tool execution finished after ${actualWaitSeconds}s.`,
+                `tool_execution_id: ${toolExecutionId}`,
+                resolvedToolName ? `tool: ${resolvedToolName}` : null,
+                `status: ${isError ? 'error' : 'completed'}`,
+                toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
+                responsePreview ? '' : null,
+                responsePreview ? '[TOOL RESULT PREVIEW]' : null,
+                responsePreview ? responsePreview : null,
+              ].filter(Boolean) as string[];
+
+              return {
+                content: [{ type: 'text', text: messageLines.join('\n') }],
+                isError: false,
+                _meta: {
+                  windowId: 'system',
+                  toolName: this.name,
+                  result: {
+                    action: 'wait',
+                    mode: 'tool_execution',
+                    toolExecutionId,
+                    toolName: resolvedToolName,
+                    toolUseFilePath,
+                    isExecuting: false,
+                    isError,
+                    waitedSeconds: parseFloat(actualWaitSeconds),
+                  },
+                },
+              };
+            }
+          } catch (error: any) {
+            // If the file is mid-write or temporarily invalid JSON, just retry.
+            if (
+              typeof error?.message === 'string' &&
+              error.message.includes('Unexpected end of JSON')
+            ) {
+              // fall through to polling delay
+            } else if (error?.code === 'ENOENT') {
+              toolUseFilePath = null;
+            } else {
+              return this.createErrorResult(
+                `Failed to read tool-use status for ${toolExecutionId}: ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+                { windowId: 'system', toolExecutionId, toolUseFilePath }
+              );
+            }
+          }
+        }
+
+        const remainingMs = deadline - Date.now();
+        const stepMs = Math.max(1, Math.min(pollIntervalMs, remainingMs));
+
+        if (pendingService) {
+          const nextMessage = await Promise.race([
+            pendingService.waitForMessage(sessionId, stepMs),
+            sleep(stepMs).then(() => null as string | null),
+          ]);
+          if (typeof nextMessage === 'string') {
+            if (nextMessage.length === 0) {
+              return this.createErrorResult('Wait interrupted (session cancelled).', {
+                windowId: 'system',
+                toolExecutionId,
+              });
+            }
+            return {
+              content: [{ type: 'text', text: formatUserInterruptNotice(nextMessage) }],
+              isError: false,
+              _meta: {
+                windowId: 'system',
+                toolName: this.name,
+                x_aglit_user_msg: nextMessage,
+                result: {
+                  action: 'wait',
+                  mode: 'tool_execution',
+                  toolExecutionId,
+                  interruptedByUserMessage: true,
+                },
+              },
+            };
+          }
+        } else {
+          await sleep(stepMs);
+        }
+      }
+
+      const timeoutMessageLines = [
+        `Timed out after ${seconds}s waiting for tool execution to finish.`,
+        `tool_execution_id: ${toolExecutionId}`,
+        lastKnownToolName ? `tool: ${lastKnownToolName}` : null,
+        `isExecuting: ${lastKnownIsExecuting === null ? 'unknown' : String(lastKnownIsExecuting)}`,
+        lastKnownIsError === null ? null : `lastKnownIsError: ${String(lastKnownIsError)}`,
+        toolUseFilePath ? `toolUseFile: ${toolUseFilePath}` : null,
+        `Call p1_system wait again (or use a larger seconds) to keep waiting.`,
+      ].filter(Boolean) as string[];
+
+      return this.createErrorResult(timeoutMessageLines.join('\n'), {
+        windowId: 'system',
+        toolExecutionId,
+        toolUseFilePath,
+        isExecuting: true,
+      });
+    }
+
+    // Mode 2: Resolve early on user follow-up message (otherwise acts like a sleep).
+    if (interruptOnUserMessage && sessionId) {
+      const pendingService = container.resolve(PendingUserMessageService);
+      const nextMessage = await pendingService.waitForMessage(sessionId, seconds * 1000);
+      if (typeof nextMessage === 'string' && nextMessage.length > 0) {
+        const actualWaitMs = Date.now() - startTime;
+        const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
+        return {
+          content: [{ type: 'text', text: formatUserInterruptNotice(nextMessage) }],
+          isError: false,
+          _meta: {
+            windowId: 'system',
+            toolName: this.name,
+            x_aglit_user_msg: nextMessage,
+            result: {
+              action: 'wait',
+              mode: 'user_message',
+              requestedSeconds: hasExplicitSeconds ? requestedSeconds : seconds,
+              effectiveSeconds: seconds,
+              actualSeconds: parseFloat(actualWaitSeconds),
+              interruptedByUserMessage: true,
+              reason: reason || null,
+            },
+          },
+        };
+      }
+      if (nextMessage === '') {
+        return this.createErrorResult('Wait interrupted (session cancelled).', {
+          windowId: 'system',
+        });
+      }
+      // If no message arrives within the timeout, treat as a normal wait completion (do not wait again).
+      const actualWaitMs = Date.now() - startTime;
+      const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);
+      const message = reason
+        ? `Waited ${actualWaitSeconds} seconds. Reason: ${reason}`
+        : `Waited ${actualWaitSeconds} seconds.`;
+      return this.createSuccessResult(
+        {
+          requestedSeconds: hasExplicitSeconds ? requestedSeconds : seconds,
+          effectiveSeconds: seconds,
+          actualSeconds: parseFloat(actualWaitSeconds),
+          reason: reason || null,
+        },
+        'system',
+        message
+      );
+    }
+
     // Perform the wait
-    await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+    await sleep(seconds * 1000);
 
     const actualWaitMs = Date.now() - startTime;
     const actualWaitSeconds = (actualWaitMs / 1000).toFixed(2);

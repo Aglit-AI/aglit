@@ -7,7 +7,13 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "test": "jest --config ./jest.config.cjs --runInBand"
+  },
   "devDependencies": {
-    "@aglit-ai/testing": "workspace:*"
+    "@types/jest": "^29.5.12",
+    "@aglit-ai/testing": "workspace:*",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.2"
   }
 }

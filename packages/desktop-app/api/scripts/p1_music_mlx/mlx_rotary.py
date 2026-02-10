@@ -34,6 +34,8 @@ def apply_rotary_emb(
     x: mx.array,
     cos: mx.array,
     sin: mx.array,
+    *,
+    parity_fp32: bool = True,
 ) -> mx.array:
     """
     Match `CustomLiteLAProcessor2_0.apply_rotary_emb()`:
@@ -44,16 +46,28 @@ def apply_rotary_emb(
     cos_b = mx.expand_dims(mx.expand_dims(cos, axis=0), axis=0)
     sin_b = mx.expand_dims(mx.expand_dims(sin, axis=0), axis=0)
 
-    # x_real/x_imag: [B, H, S, D/2]
-    x_ri = mx.reshape(x, (*x.shape[:-1], x.shape[-1] // 2, 2))
-    x_real = x_ri[..., 0]
-    x_imag = x_ri[..., 1]
+    # The original torch code does its internal math in fp32 a lot of the time (CPU),
+    # but for production MLX runs forcing fp32 here is extremely slow on Metal.
+    accum_dtype = mx.float32 if parity_fp32 else x.dtype
+    x_acc = x.astype(accum_dtype)
+    cos_acc = cos_b.astype(accum_dtype)
+    sin_acc = sin_b.astype(accum_dtype)
 
-    # [-imag, real] then flatten back to D
-    x_rot = mx.stack([-x_imag, x_real], axis=-1)
-    x_rot = mx.reshape(x_rot, x.shape)
-
-    # Accumulate in fp32 like the torch code's `.float()` path, then cast back.
-    out = x.astype(mx.float32) * cos_b.astype(mx.float32) + x_rot.astype(mx.float32) * sin_b.astype(mx.float32)
+    # Match ACE-Step's `CustomLiteLAProcessor2_0.apply_rotary_emb()` exactly:
+    # - treat the last dim as complex pairs via reshape(..., D/2, 2)
+    # - rotate each pair [-imag, real]
+    # - compute in fp32 (torch does `x.float()` / `x_rotated.float()`) then cast back.
+    #
+    # IMPORTANT: Avoid mx.stack(...)+reshape here; on Metal it can corrupt the
+    # interleaving for fp16 and break the diffusion model (audible static).
+    d = int(x.shape[-1])
+    x_pairs = mx.reshape(x_acc, (*x.shape[:-1], d // 2, 2))
+    x_real = x_pairs[..., 0]
+    x_imag = x_pairs[..., 1]
+    rotated_pairs = mx.concatenate(
+        [mx.expand_dims(-x_imag, axis=-1), mx.expand_dims(x_real, axis=-1)],
+        axis=-1,
+    )
+    x_rotated = mx.reshape(rotated_pairs, x.shape)
+    out = x_acc * cos_acc + x_rotated * sin_acc
     return out.astype(x.dtype)
-

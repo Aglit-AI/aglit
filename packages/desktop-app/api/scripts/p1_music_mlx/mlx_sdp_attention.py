@@ -92,16 +92,23 @@ def sdp_cross_attention_forward(
     v = mx.transpose(mx.reshape(v, (bsz, ctx_len, heads, head_dim)), (0, 2, 1, 3))
 
     # RoPE
-    q = apply_rotary_emb(q, cos, sin)
-    k = apply_rotary_emb(k, cos_cross, sin_cross)
+    q = apply_rotary_emb(q, cos, sin, parity_fp32=parity_fp32)
+    k = apply_rotary_emb(k, cos_cross, sin_cross, parity_fp32=parity_fp32)
 
     # Attention math.
     #
     # For parity we keep the explicit stable softmax; for performance we use MLX's
     # fused SDPA implementation which is dramatically faster on Metal.
-    q_attn = q.astype(attn_compute_dtype)
-    k_attn = k.astype(attn_compute_dtype)
-    v_attn = v.astype(attn_compute_dtype)
+    # For parity mode, keep attention math in fp32 to better match torch's SDPA behavior
+    # and to avoid fp16 overflow in deep stacks.
+    if parity_fp32:
+        q_attn = q.astype(mx.float32)
+        k_attn = k.astype(mx.float32)
+        v_attn = v.astype(mx.float32)
+    else:
+        q_attn = q.astype(attn_compute_dtype)
+        k_attn = k.astype(attn_compute_dtype)
+        v_attn = v.astype(attn_compute_dtype)
 
     if not parity_fp32 and hasattr(mx, "fast") and hasattr(mx.fast, "scaled_dot_product_attention"):
         out = mx.fast.scaled_dot_product_attention(q_attn, k_attn, v_attn, scale=scale, mask=None)

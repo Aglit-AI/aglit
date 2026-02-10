@@ -3240,6 +3240,41 @@ console.log(
     return '';
   }
 
+  private resolveMlxRunnerScript(): string {
+    const appPath = PathManager.getAppInstallationPath();
+    const cwd = process.cwd();
+    const normalizedAppPath = appPath.replace(
+      /([\\/]+packages[\\/]+desktop-app)[\\/]+packages[\\/]+desktop-app/i,
+      '$1'
+    );
+    const candidates = [
+      // Dev: prefer repo-local runner.
+      path.resolve(cwd, 'packages', 'desktop-app', 'api', 'scripts', 'p1_music_mlx_runner.py'),
+      path.resolve(cwd, 'api', 'scripts', 'p1_music_mlx_runner.py'),
+      path.resolve(cwd, '..', 'api', 'scripts', 'p1_music_mlx_runner.py'),
+      path.resolve(cwd, '..', '..', 'api', 'scripts', 'p1_music_mlx_runner.py'),
+
+      path.join(
+        appPath,
+        'app.asar.unpacked',
+        'dist-electron',
+        'desktop-app',
+        'scripts',
+        'p1_music_mlx_runner.py'
+      ),
+      path.join(appPath, 'dist-electron', 'desktop-app', 'scripts', 'p1_music_mlx_runner.py'),
+      path.join(appPath, 'api', 'scripts', 'p1_music_mlx_runner.py'),
+      path.join(normalizedAppPath, 'api', 'scripts', 'p1_music_mlx_runner.py'),
+      path.resolve(__dirname, '../../../../../../scripts', 'p1_music_mlx_runner.py'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return '';
+  }
+
   private resolveAceServerScript(): string {
     const appPath = PathManager.getAppInstallationPath();
     const cwd = process.cwd();
@@ -3453,7 +3488,25 @@ console.log(
       );
       pythonPath = await this.ensureRuntimeVenvPython(state.runtimePath, state.pythonPath);
     }
-    const runnerScript = this.resolveRunnerScript();
+
+    const configAny = (job.config as any) || {};
+    const requestedBackend = String(configAny.backend || '')
+      .trim()
+      .toLowerCase();
+    const useMlx =
+      process.platform === 'darwin' &&
+      (process.env.P1_MUSIC_USE_MLX === '1' ||
+        configAny.use_mlx === true ||
+        requestedBackend === 'mlx');
+
+    if (useMlx) {
+      // Make MLX a best-effort dependency on macOS. (On other platforms MLX isn't supported.)
+      await this.ensurePythonImports(pythonPath, [
+        { pip: 'mlx', importStmt: 'import mlx.core as mx' },
+      ]);
+    }
+
+    const runnerScript = useMlx ? this.resolveMlxRunnerScript() : this.resolveRunnerScript();
     if (!fileExists(runnerScript)) {
       throw new Error(
         `Audio runner script not found (cwd=${process.cwd()}, appPath=${PathManager.getAppInstallationPath()})`
@@ -3461,6 +3514,7 @@ console.log(
     }
     job.logs.push(`runner_script=${runnerScript}`);
     job.logs.push(`runner_python=${pythonPath}`);
+    job.logs.push(`runner_backend=${useMlx ? 'mlx' : 'torch'}`);
 
     const outputsDir = path.join(this.getAudioOutputsRoot(), sanitizeSegment(job.model));
     fs.mkdirSync(outputsDir, { recursive: true });
@@ -3508,6 +3562,7 @@ console.log(
         const pythonEnv = this.resolvePythonExecEnv(pythonPath);
 
         const useServer =
+          !useMlx &&
           process.platform === 'darwin' &&
           (process.env.P1_MUSIC_USE_SERVER === '1' ||
             (job.config && typeof (job.config as any).use_server === 'boolean'

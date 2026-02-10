@@ -319,11 +319,10 @@ async function main() {
           );
         };
 
+        const toStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
         existingAssetUrl =
-          typedAssets.find(
-            a => a?.kind === 'asset' && looksHumanoid(a?.title) && typeof a?.url === 'string'
-          )?.url ||
-          typedAssets.find(a => a?.kind === 'asset' && typeof a?.url === 'string')?.url ||
+          toStr(typedAssets.find(a => a?.kind === 'asset' && looksHumanoid(a?.title))?.url) ||
+          toStr(typedAssets.find(a => a?.kind === 'asset')?.url) ||
           urls.find(u => u.includes('meshy.ai/task/')) ||
           urls[0];
       }

@@ -1,0 +1,165 @@
+/// <reference types="jest" />
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import { container } from 'tsyringe';
+
+import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
+
+// Use an env var so tests can set a per-test temp userData root.
+jest.mock('../../../../../utils/path-manager.js', () => ({
+  PathManager: {
+    getUserDataPath: jest.fn(() => {
+      const path = require('path');
+      const os = require('os');
+      return (
+        process.env.AGLIT_TEST_USER_DATA_PATH || path.join(os.tmpdir(), 'aglit-test-user-data')
+      );
+    }),
+  },
+}));
+
+import { WaitTool } from './wait-tool';
+
+describe('WaitTool', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    // Avoid leaking messages across tests (service stores state on globalThis).
+    container.resolve(PendingUserMessageService).clearAll();
+  });
+
+  it('resolves early on user follow-up when interrupt_on_user_message is true', async () => {
+    const pending = container.resolve(PendingUserMessageService);
+    pending.queue('session-1', 'hello');
+
+    const tool = new WaitTool();
+    const start = Date.now();
+    const result = await tool.execute({ seconds: 30, interrupt_on_user_message: true }, {
+      sessionId: 'session-1',
+      agentId: 'agent-1',
+    } as any);
+
+    expect(Date.now() - start).toBeLessThan(500);
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.x_aglit_user_msg).toBe('hello');
+    const firstText = (result as any).content?.[0]?.text;
+    expect(typeof firstText).toBe('string');
+    expect(firstText).toContain('[USER MESSAGE] hello');
+  });
+
+  it('waits for tool_execution_id to finish and resolves on completion', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-1';
+    const toolExecutionId = '8c0f5614-3acf-4fea-9a8d-7b5bc2516ea2';
+
+    const toolUseDir = path.join(tmp, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+
+    const toolFilePath = path.join(toolUseDir, `2026-02-10T00-00-00Z_${toolExecutionId}.json`);
+    fs.writeFileSync(
+      toolFilePath,
+      JSON.stringify(
+        {
+          request: { toolName: 'p1_terminal', arguments: { action: 'run' } },
+          response: null,
+          isError: false,
+          timestamp: new Date().toISOString(),
+          metadata: { isExecuting: true },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    setTimeout(() => {
+      fs.writeFileSync(
+        toolFilePath,
+        JSON.stringify(
+          {
+            request: { toolName: 'p1_terminal', arguments: { action: 'run' } },
+            response: { content: [{ type: 'text', text: 'done' }], isError: false },
+            isError: false,
+            timestamp: new Date().toISOString(),
+            metadata: { isExecuting: false },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+    }, 50);
+
+    const tool = new WaitTool();
+    const result = await tool.execute(
+      { seconds: 2, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.toolExecutionId).toBe(toolExecutionId);
+    expect((result as any).content?.[0]?.text).toContain('status: completed');
+  });
+
+  it('waits for tool_execution_id to finish and resolves even if the tool errored', async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wait-tool-'));
+    process.env.AGLIT_TEST_USER_DATA_PATH = tmp;
+
+    const agentId = 'agent-1';
+    const sessionId = 'session-1';
+    const toolExecutionId = '49f33c5e-5dbf-4a76-9e11-2e6db8f5e2a4';
+
+    const toolUseDir = path.join(tmp, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    fs.mkdirSync(toolUseDir, { recursive: true });
+
+    const toolFilePath = path.join(toolUseDir, `2026-02-10T00-00-01Z_${toolExecutionId}.json`);
+    fs.writeFileSync(
+      toolFilePath,
+      JSON.stringify(
+        {
+          request: { toolName: 'p1_terminal', arguments: { action: 'run' } },
+          response: null,
+          isError: false,
+          timestamp: new Date().toISOString(),
+          metadata: { isExecuting: true },
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    setTimeout(() => {
+      fs.writeFileSync(
+        toolFilePath,
+        JSON.stringify(
+          {
+            request: { toolName: 'p1_terminal', arguments: { action: 'run' } },
+            response: { content: [{ type: 'text', text: 'boom' }], isError: true },
+            isError: true,
+            timestamp: new Date().toISOString(),
+            metadata: { isExecuting: false },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+    }, 50);
+
+    const tool = new WaitTool();
+    const result = await tool.execute(
+      { seconds: 2, tool_execution_id: toolExecutionId, poll_interval_ms: 25 },
+      { sessionId, agentId } as any
+    );
+
+    // Wait succeeded (it observed completion), even though the underlying tool failed.
+    expect(result.isError).toBe(false);
+    expect((result as any)._meta?.result?.toolExecutionId).toBe(toolExecutionId);
+    expect((result as any).content?.[0]?.text).toContain('status: error');
+  });
+});

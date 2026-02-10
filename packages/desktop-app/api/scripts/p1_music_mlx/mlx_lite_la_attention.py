@@ -69,12 +69,15 @@ def lite_la_attention_forward(
     dtype = hidden_states.dtype
     bsz, seq_len, inner_dim = hidden_states.shape
     head_dim = inner_dim // heads
-    accum_dtype = mx.float32 if parity_fp32 else mx.float16
+    # Torch implementation casts q/k/v to float() before the LiteLA matmuls and the
+    # normalization divide. Keeping those parts in fp32 is important for stability
+    # (fp16 underflows eps and can produce inf/NaN -> audible static).
+    proj_accum_dtype = mx.float32 if parity_fp32 else mx.float16
 
     # Projections: [B, S, inner_dim]
-    q = linear(hidden_states, weights.to_q_w, weights.to_q_b, accum_dtype=accum_dtype, quant=quant)
-    k = linear(hidden_states, weights.to_k_w, weights.to_k_b, accum_dtype=accum_dtype, quant=quant)
-    v = linear(hidden_states, weights.to_v_w, weights.to_v_b, accum_dtype=accum_dtype, quant=quant)
+    q = linear(hidden_states, weights.to_q_w, weights.to_q_b, accum_dtype=proj_accum_dtype, quant=quant)
+    k = linear(hidden_states, weights.to_k_w, weights.to_k_b, accum_dtype=proj_accum_dtype, quant=quant)
+    v = linear(hidden_states, weights.to_v_w, weights.to_v_b, accum_dtype=proj_accum_dtype, quant=quant)
 
     # Reshape per torch code:
     # q: [B, heads, D, S]
@@ -87,18 +90,18 @@ def lite_la_attention_forward(
 
     # RoPE expects [B, H, S, D]
     q_rope = mx.transpose(q, (0, 1, 3, 2))
-    q_rope = apply_rotary_emb(q_rope, cos, sin)
-    k = apply_rotary_emb(k, cos, sin)
+    q_rope = apply_rotary_emb(q_rope, cos, sin, parity_fp32=parity_fp32)
+    k = apply_rotary_emb(k, cos, sin, parity_fp32=parity_fp32)
     q = mx.transpose(q_rope, (0, 1, 3, 2))
 
     # Kernel func: ReLU
     q = mx.maximum(q, 0.0)
     k = mx.maximum(k, 0.0)
 
-    # Accumulate in fp32 for parity; fp16 for speed.
-    q32 = q.astype(accum_dtype)
-    k32 = k.astype(accum_dtype)
-    v32 = v.astype(accum_dtype)
+    # Attention math + normalization in fp32 (matches torch's `.float()` behavior).
+    q32 = q.astype(mx.float32)
+    k32 = k.astype(mx.float32)
+    v32 = v.astype(mx.float32)
 
     # Pad value along the "D" axis (axis=2) by 1 on the right.
     v_pad = mx.pad(v32, [(0, 0), (0, 0), (0, 1), (0, 0)], constant_values=pad_val)
@@ -117,5 +120,5 @@ def lite_la_attention_forward(
     hs = mx.transpose(hs, (0, 2, 1)).astype(dtype)
 
     # Output projection
-    out = linear(hs, weights.to_out_w, weights.to_out_b, accum_dtype=accum_dtype, quant=quant)
+    out = linear(hs, weights.to_out_w, weights.to_out_b, accum_dtype=proj_accum_dtype, quant=quant)
     return out
