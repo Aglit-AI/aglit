@@ -84,6 +84,24 @@ export const useAutoUpdater = () => {
     }
 
     setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
+    // Immediately flip any "available" notification into a "downloading" state so the UI shows
+    // a progress bar even if the backend takes a moment to emit progress events (Sparkle on macOS).
+    setNotifications(prev =>
+      prev.map(n =>
+        n.type === 'available'
+          ? {
+              ...n,
+              type: 'downloading',
+              progress: n.progress ?? {
+                bytesPerSecond: 0,
+                percent: 0,
+                transferred: 0,
+                total: 0,
+              },
+            }
+          : n
+      )
+    );
 
     try {
       return await window.electronAPI.updater.downloadUpdate();

@@ -1696,6 +1696,32 @@ function generateSparkleAppcast(version, { previousVersion } = {}) {
   log('Generating Sparkle appcast + delta updates...');
   run(args.join(' '), { stdio: 'inherit' });
 
+  // generate_appcast needs previous Sparkle zips present to compute delta metadata; that also causes it
+  // to emit additional <item> entries with URLs that incorrectly share the latest download prefix.
+  // Our release strategy is "each version has its own GitHub release asset folder", so older items
+  // would 404. Keep only the latest item in appcast.xml while preserving delta metadata inside it.
+  try {
+    const appcastPath = path.join(sparkleDir, 'appcast.xml');
+    if (fs.existsSync(appcastPath)) {
+      const xml = fs.readFileSync(appcastPath, 'utf8');
+      const firstItemStart = xml.indexOf('<item>');
+      const firstItemEnd = firstItemStart === -1 ? -1 : xml.indexOf('</item>', firstItemStart);
+      const channelCloseIdx = xml.lastIndexOf('</channel>');
+      if (firstItemStart !== -1 && firstItemEnd !== -1 && channelCloseIdx !== -1) {
+        const head = xml.slice(0, firstItemStart);
+        const firstItem = xml.slice(firstItemStart, firstItemEnd + '</item>'.length);
+        const tail = xml.slice(channelCloseIdx);
+        fs.writeFileSync(appcastPath, head + firstItem + '\n' + tail, 'utf8');
+      } else {
+        warn(
+          `⚠️  Sparkle appcast.xml did not match expected structure; leaving as-is: ${appcastPath}`
+        );
+      }
+    }
+  } catch (err) {
+    warn(`⚠️  Failed to normalize Sparkle appcast.xml: ${err.message || err}`);
+  }
+
   copySparkleArtifacts({ sparkleDir, releaseDir, version });
   cleanupSparkleCache({ reason: 'after generate_appcast' });
 
@@ -2484,8 +2510,11 @@ Automated release created from manual deployment.
     await uploadAssetsInParallel(tagName, appcastPaths, { concurrency: 1, label: 'appcast' });
   }
 
-  // Ensure releases remain drafts unless explicitly published.
-  run(`gh release edit ${tagName} --draft=true --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
+  // GitHub draft releases use an "untagged-..." download URL prefix, which breaks:
+  // 1) Sparkle appcast enclosure URLs (we publish /download/vX/)
+  // 2) runtime asset downloads that are version-addressed.
+  // So: always publish the release once assets/appcast are uploaded.
+  run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
 
   success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
 }
