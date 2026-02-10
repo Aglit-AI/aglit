@@ -618,6 +618,72 @@ function syncWithOrigin(branch) {
   }
 }
 
+function isLikelyGitLfsPointerFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return false;
+    const fd = fs.openSync(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(64);
+      const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+      const head = buf.slice(0, bytes).toString('utf8');
+      return head.startsWith('version https://git-lfs.github.com/spec/v1');
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+function ensureKokoroModelsAvailableViaGitLfs() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const relDir = 'packages/desktop-app/resources/kokoro-mlx/models';
+  const absDir = path.join(REPO_ROOT, relDir);
+  const modelFile = path.join(absDir, 'kokoro-v1_0.safetensors');
+  const voicesFile = path.join(absDir, 'voices.npz');
+
+  // If the files are missing or still LFS pointers, pull them. These are used to
+  // generate the runtime assets (tts-model.safetensors, tts-voices.npz) on deploy.
+  const needsPull =
+    !fs.existsSync(modelFile) ||
+    !fs.existsSync(voicesFile) ||
+    isLikelyGitLfsPointerFile(modelFile) ||
+    isLikelyGitLfsPointerFile(voicesFile);
+
+  if (!needsPull) {
+    return;
+  }
+
+  log('📥 Kokoro MLX models appear missing/unfetched; running git-lfs pull...');
+  try {
+    run('git lfs version', { silent: true });
+  } catch {
+    throw new Error(
+      'git-lfs is required to fetch Kokoro MLX models for deploy.\n' +
+        'Install: brew install git-lfs && git lfs install'
+    );
+  }
+
+  // Pull just the Kokoro model directory to keep this fast.
+  run(`git lfs pull --include=${quote(`${relDir}/*`)} --exclude=""`, { stdio: 'inherit' });
+
+  if (
+    !fs.existsSync(modelFile) ||
+    !fs.existsSync(voicesFile) ||
+    isLikelyGitLfsPointerFile(modelFile) ||
+    isLikelyGitLfsPointerFile(voicesFile)
+  ) {
+    throw new Error(
+      'Kokoro MLX models are still not available after git lfs pull.\n' +
+        `Expected real files at:\n  - ${modelFile}\n  - ${voicesFile}\n` +
+        'If these are tracked by LFS, ensure the remote has LFS objects and your token has access.'
+    );
+  }
+}
+
 function collectVenvManifestPaths() {
   const venvRoot = path.join(__dirname, '..', 'resources', 'python-venvs');
   if (!fs.existsSync(venvRoot)) {
@@ -2471,6 +2537,9 @@ async function main() {
     }
 
     // 1. Run lint and type checks first (fail fast before packaging)
+    // Ensure LFS-tracked Kokoro model files are actually present locally before we
+    // proceed. If these are just pointer files, runtime assets won't be uploaded.
+    ensureKokoroModelsAvailableViaGitLfs();
     await runChecks();
 
     // 2. Bump version
