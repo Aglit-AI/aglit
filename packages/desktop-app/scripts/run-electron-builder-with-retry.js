@@ -32,7 +32,7 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-function isTransientDmgError(output) {
+function isTransientBuilderError(output) {
   if (!output) {
     return false;
   }
@@ -40,7 +40,9 @@ function isTransientDmgError(output) {
   return (
     /hdiutil:\s+(resize|create|convert|attach|detach):\s+failed\..*(Resource temporarily unavailable\s+\(35\)|resource busy|device busy|Operation timed out|temporarily unavailable)/i.test(
       normalized
-    ) || /Resource temporarily unavailable\s+\(35\)/i.test(normalized)
+    ) ||
+    /Resource temporarily unavailable\s+\(35\)/i.test(normalized) ||
+    /The timestamp service is not available\./i.test(normalized)
   );
 }
 
@@ -154,7 +156,7 @@ async function main() {
       process.exit(0);
     }
 
-    const canRetry = attempt < maxRetries && isTransientDmgError(result.output);
+    const canRetry = attempt < maxRetries && isTransientBuilderError(result.output);
     if (!canRetry) {
       process.exit(result.code || 1);
     }
@@ -162,7 +164,7 @@ async function main() {
     cleanupTransientDmgState();
     const delay = retryDelayMs * attempt;
     console.warn(
-      `[builder-retry] Transient DMG build failure detected. Retrying in ${Math.round(delay / 1000)}s...`
+      `[builder-retry] Transient electron-builder failure detected. Retrying in ${Math.round(delay / 1000)}s...`
     );
     await sleep(delay);
   }
