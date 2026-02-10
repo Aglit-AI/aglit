@@ -90,6 +90,10 @@ function collectProviderRuntimeDependencyClosure({
   const queue = [];
   const visitedDirs = new Set();
   const packageNames = new Set();
+  // Map of the *requested* dependency name (package.json key) to the resolved directory.
+  // This preserves npm alias installs like `"ink": "npm:@jrichman/ink@..."` where the
+  // folder name (`node_modules/ink`) does not match package.json name (`@jrichman/ink`).
+  const resolvedByRequestName = new Map();
   const missing = [];
 
   for (const entryPackage of entryPackages) {
@@ -105,16 +109,11 @@ function collectProviderRuntimeDependencyClosure({
   while (queue.length > 0) {
     const { packageDir, requestedName } = queue.shift();
     const canonicalDir = fs.realpathSync.native(packageDir);
-    if (visitedDirs.has(canonicalDir)) {
-      if (requestedName) {
-        packageNames.add(requestedName);
-      }
-      continue;
+    const alreadyVisited = visitedDirs.has(canonicalDir);
+    if (!alreadyVisited) {
+      visitedDirs.add(canonicalDir);
     }
-    visitedDirs.add(canonicalDir);
-    if (requestedName) {
-      packageNames.add(requestedName);
-    }
+    if (requestedName) packageNames.add(requestedName);
 
     const packageJsonPath = getPackageJsonPath(canonicalDir);
     if (!fs.existsSync(packageJsonPath)) {
@@ -134,6 +133,26 @@ function collectProviderRuntimeDependencyClosure({
         : path.basename(canonicalDir);
     packageNames.add(currentPackageName);
 
+    if (requestedName && !resolvedByRequestName.has(requestedName)) {
+      resolvedByRequestName.set(requestedName, {
+        name: requestedName,
+        actualName: currentPackageName,
+        version: typeof packageJson.version === 'string' ? packageJson.version : null,
+        packageDir: canonicalDir,
+      });
+    } else if (!requestedName && !resolvedByRequestName.has(currentPackageName)) {
+      resolvedByRequestName.set(currentPackageName, {
+        name: currentPackageName,
+        actualName: currentPackageName,
+        version: typeof packageJson.version === 'string' ? packageJson.version : null,
+        packageDir: canonicalDir,
+      });
+    }
+
+    if (alreadyVisited) {
+      continue;
+    }
+
     const deps = collectRuntimeDependencyNames(packageJson);
     for (const depName of deps) {
       const resolvedDepDir = resolveInstalledPackageDir({
@@ -151,6 +170,9 @@ function collectProviderRuntimeDependencyClosure({
 
   return {
     packages: Array.from(packageNames).sort(),
+    resolved: Array.from(resolvedByRequestName.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    ),
     missing: Array.from(new Set(missing)).sort(),
   };
 }

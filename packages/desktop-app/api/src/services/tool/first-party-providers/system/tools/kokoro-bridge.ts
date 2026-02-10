@@ -2279,6 +2279,13 @@ export async function speakStreaming(
       // MLX failed, fall through to Python/ONNX
     }
 
+    if (!ALLOW_KOKORO_ONNX) {
+      const message =
+        'Swift/MLX Kokoro TTS failed to start; Python/ONNX fallback is disabled on Apple Silicon macOS.';
+      handlers.onError?.(message);
+      return { error: message };
+    }
+
     // Fall back to Python/ONNX persistent server
     if (USE_PERSISTENT_TTS_SERVER) {
       try {
@@ -2592,6 +2599,14 @@ export async function synthesizeToFile(
         `🔊 [KokoroBridge] Swift MLX unavailable (${availability.reason ?? 'unknown'})` +
           (availability.details ? ` ${JSON.stringify(availability.details)}` : '')
       );
+    }
+
+    if (!ALLOW_KOKORO_ONNX) {
+      return {
+        success: false,
+        error:
+          'Swift/MLX Kokoro TTS failed to start; Python/ONNX fallback is disabled on Apple Silicon macOS.',
+      };
     }
 
     // Fall back to Python/ONNX

@@ -3,12 +3,12 @@
 /**
  * Patch @google/gemini-cli-core to work under Node's ESM resolution rules.
  *
- * The Gemini CLI core currently imports `mime/lite` (no extension). Node's ESM
- * resolver does not perform extension lookups for package subpaths, so this
- * crashes under our bundled Node runtime (v22) with:
- *   ERR_MODULE_NOT_FOUND: .../node_modules/mime/lite
+ * Background:
+ * - mime@4.x defines an "exports" map that exposes `mime/lite` but NOT `mime/lite.js`.
+ * - Importing `mime/lite.js` crashes under Node ESM with:
+ *     ERR_PACKAGE_PATH_NOT_EXPORTED: Package subpath './lite.js' is not defined by "exports"
  *
- * Fix: rewrite `mime/lite` -> `mime/lite.js` in the shipped dist files.
+ * Fix: rewrite `mime/lite.js` -> `mime/lite` in the shipped dist files.
  *
  * We patch:
  * - the workspace node_modules copy (used by dev + packaging)
@@ -31,10 +31,9 @@ function patchFile(filePath) {
   }
 
   const contents = fs.readFileSync(filePath, 'utf8');
-  const updated = contents.replace(
-    /(['"])mime\/lite(?!\.js)\1/g,
-    (_match, quote) => `${quote}mime/lite.js${quote}`
-  );
+  const updated = contents.replace(/(['"])mime\/lite\.js\1/g, (_match, quote) => {
+    return `${quote}mime/lite${quote}`;
+  });
 
   if (updated === contents) {
     return { filePath, patched: false, reason: 'no-op' };

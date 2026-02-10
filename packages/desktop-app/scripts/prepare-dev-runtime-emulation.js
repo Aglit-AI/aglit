@@ -7,7 +7,8 @@ const PACKAGE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = path.join(PACKAGE_DIR, 'dist-electron');
-const RUNTIME_LAYOUT_VERSION = 4;
+// Bump to invalidate cached dev runtime roots when the assembly logic changes.
+const RUNTIME_LAYOUT_VERSION = 6;
 const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
 
 function getDefaultBaseDirectory() {
@@ -158,6 +159,10 @@ function shouldCopyPackageEntry(packageRoot, entryPath) {
   const normalizedRoot = packageRoot.replaceAll(path.sep, '/');
   const allowNestedNodeModules = [
     '/node_modules/@google/gemini-cli-core',
+    // npm-run-path@6 relies on unicorn-magic exports (e.g. traversePathUp) that are
+    // satisfied via its own nested dependency under pnpm. If we strip nested
+    // node_modules, gemini CLI can crash at startup under the bundled Node runtime.
+    '/node_modules/npm-run-path',
     '/node_modules/@joshua.litt/get-ripgrep',
   ];
   return allowNestedNodeModules.some(suffix => normalizedRoot.endsWith(suffix));
@@ -175,7 +180,6 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
     dereference: true,
     force: true,
     errorOnExist: false,
-    filter: entryPath => shouldCopyPackageEntry(sourcePath, entryPath),
   });
 }
 
@@ -336,7 +340,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
         runtimeRoot,
         resourcesRoot: runtimeResourcesRoot,
         reused: true,
-        packageCount: providerClosure.packages.length,
+        packageCount: providerClosure.resolved?.length || providerClosure.packages.length,
       };
     }
   }
@@ -355,6 +359,8 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     errorOnExist: false,
   });
 
+  // Copy full provider runtime dependency closure. This intentionally includes nested node_modules
+  // trees when present so the dev runtime behaves like the packaged app.
   for (const packageName of providerClosure.packages) {
     copyPackageIntoRuntime({
       packageName,
