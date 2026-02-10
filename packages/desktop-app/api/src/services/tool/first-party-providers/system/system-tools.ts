@@ -1847,256 +1847,47 @@ export class SystemToolsProvider {
         }
       }
 
-      // Wait for next user message to make session continuous
-      // Sessions never end - they wait for follow-up messages indefinitely
-      if (context?.sessionId !== undefined) {
-        const sessionId = (context.sessionId ?? '').trim();
-        if (!sessionId) {
-          return {
-            content: [],
-            isError: false,
-          };
-        }
-        const CONTINUOUS_SESSION_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
-        const KEEPALIVE_INTERVAL_MS = 15000;
-
-        const pendingService = container.resolve(PendingUserMessageService);
-        const waitPromise = pendingService.waitForMessage(sessionId, CONTINUOUS_SESSION_TIMEOUT_MS);
-
-        if (context?.sessionId) {
+      // Finalize immediately. Follow-ups should use p1_system wait_for_message.
+      if (context?.sessionId) {
+        const sessionId = context.sessionId;
+        if (sessionId && targetAgentId !== 'unknown') {
           try {
-            if (targetAgentId !== 'unknown') {
-              const sessionPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                targetAgentId,
-                'sessions',
-                context.sessionId
-              );
-              await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
-            }
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              targetAgentId,
+              'sessions',
+              sessionId
+            );
+            await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
+          } catch (error) {
+            console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
+          }
+        }
+
+        emitEventToSession(sessionId, {
+          type: 'session_paused',
+          reason: 'awaiting_user_message',
+          message: 'Session is ready and waiting for your message.',
+          timestamp: new Date().toISOString(),
+        });
+
+        // After respond_to_user, terminate the provider process so the UI stops streaming
+        // and any screen capture streams can be cleaned up.
+        setTimeout(() => {
+          try {
+            killProcessBySessionId(sessionId, 'SIGTERM', { markUserCancelled: false });
           } catch (error) {
             console.warn(
-              'âš ï¸ [SystemTools] Failed to mark session awaiting user message:',
+              '⚠️ [SystemTools] Failed to terminate provider after respond_to_user:',
               error
             );
           }
-
-          emitEventToSession(context.sessionId, {
-            type: 'session_paused',
-            reason: 'awaiting_user_message',
-            message: 'Session is ready and waiting for your message.',
-            timestamp: new Date().toISOString(),
-          });
-        }
-
-        console.log(
-          `ðŸ”„ [SystemTools] Session ${sessionId} responded, waiting for follow-up message...`
-        );
-
-        const keepAliveTimer = setInterval(() => {
-          emitEventToSession(sessionId, {
-            type: 'session_keepalive',
-            timestamp: new Date().toISOString(),
-          });
-        }, KEEPALIVE_INTERVAL_MS);
-
-        let nextMessage: string | null = null;
-        try {
-          nextMessage = await waitPromise;
-        } finally {
-          clearInterval(keepAliveTimer);
-        }
-        const waitResolvedAt = Date.now();
-        const queuedAt = pendingService.takeLastQueuedAt(sessionId);
-        const queuedDeltaMs = queuedAt ? waitResolvedAt - queuedAt : null;
-        console.log(
-          `â±ï¸ [WaitForMessage] Resolved session=${sessionId} messageChars=${nextMessage?.length ?? 0} queuedMs=${queuedDeltaMs ?? 'n/a'}`
-        );
-        pendingService.markDelivered(sessionId, waitResolvedAt, nextMessage?.length ?? 0);
-
-        // Empty string means session was cancelled/stopped - return cleanly
-        if (nextMessage === '' || nextMessage === null) {
-          console.log(
-            `ðŸ›‘ [SystemTools] Session ${context.sessionId} was cancelled, ending cleanly`
-          );
-          return {
-            content: [],
-            isError: false,
-            _meta: {
-              toolName: 'p1_system',
-              finalMessage: finalMessage.trim(),
-              suggestedPhrasesUpdated,
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-              sessionCancelled: true,
-            },
-          };
-        }
-
-        if (nextMessage) {
-          // Clear finalized flag so agent can respond again on next turn
-          clearFinalizedFlag(context.sessionId);
-          try {
-            if (targetAgentId !== 'unknown') {
-              const sessionPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                targetAgentId,
-                'sessions',
-                context.sessionId
-              );
-              await updateSessionPrewarmState(sessionPath, {
-                awaitingUserMessage: false,
-                hiddenUntilUserMessage: false,
-              });
-            }
-          } catch (error) {
-            console.warn('âš ï¸ [SystemTools] Failed to clear awaiting user state:', error);
-          }
-
-          emitEventToSession(context.sessionId, {
-            type: 'follow_up_received',
-            queuedAt: queuedAt ?? undefined,
-            timestamp: new Date().toISOString(),
-          });
-          // Signal the frontend that the session is active again â€” without this,
-          // the UI shows "inactive" between session_finalized and the next
-          // message_start / text_delta from the provider.
-          emitEventToSession(context.sessionId, {
-            type: 'session_resumed',
-            reason: 'follow_up',
-            sessionId: context.sessionId,
-            timestamp: new Date().toISOString(),
-          });
-
-          if (targetAgentId !== 'unknown') {
-            try {
-              const conversationLogPath = path.join(
-                PathManager.getUserDataPath(),
-                'agents',
-                targetAgentId,
-                'sessions',
-                context.sessionId,
-                'conversation.jsonl'
-              );
-              const pendingMeta = pendingService.takeLastDeliveredMeta(context.sessionId);
-              let displayMessage = pendingMeta?.displayMessage?.trim() ?? '';
-              let hiddenFromConversation = pendingMeta?.hiddenFromConversation ?? false;
-              if (!displayMessage) {
-                const extracted = extractUserMessageForConversation(nextMessage);
-                displayMessage = extracted.content;
-                hiddenFromConversation = hiddenFromConversation || extracted.hiddenFromConversation;
-              }
-              let alreadyLogged = false;
-              if (fs.existsSync(conversationLogPath)) {
-                const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
-                const lines = existingLog.trim().split('\n').filter(Boolean);
-                for (const line of lines.slice(-5)) {
-                  try {
-                    const entry = JSON.parse(line);
-                    if (entry?.role === 'user' && entry?.content === displayMessage) {
-                      alreadyLogged = true;
-                      break;
-                    }
-                  } catch {
-                    continue;
-                  }
-                }
-              }
-              if (!alreadyLogged && displayMessage) {
-                await this.chatHistoryService.logUserMessage(context.sessionId, targetAgentId, {
-                  content: displayMessage,
-                  timestamp: new Date(),
-                  metadata: {
-                    source: 'queued_user_message',
-                    sourceDetail: 'respond_to_user_followup',
-                    ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
-                  },
-                });
-              }
-            } catch (error) {
-              console.warn('[SystemTools] Failed to log follow-up user message:', error);
-            }
-          }
-
-          // Use short timeout for openApps to avoid blocking follow-up response.
-          const openAppsPromise =
-            targetAgentId !== 'unknown'
-              ? this.getOpenAppsSnapshot(targetAgentId, 1500)
-              : Promise.resolve<OpenAppInfo[]>([]);
-
-          // Get recommended tools based on the new message (timeboxed to keep warm follow-ups fast)
-          let recommendedTools: { id: string; name: string; description: string }[] = [];
-          if (this.toolsProviderService?.getRecommendedCustomTools) {
-            try {
-              const timeoutMs = 200;
-              recommendedTools = await Promise.race([
-                this.toolsProviderService.getRecommendedCustomTools(nextMessage, 5),
-                new Promise<typeof recommendedTools>(resolve =>
-                  setTimeout(() => resolve([]), timeoutMs)
-                ),
-              ]);
-              if (recommendedTools.length === 0) {
-                console.log(
-                  `â±ï¸ [SystemTools] Recommended tools timed out after ${timeoutMs}ms for ${context.sessionId}`
-                );
-              }
-            } catch {
-              // Ignore errors getting recommendations
-            }
-          }
-
-          let openApps: OpenAppInfo[] = [];
-          try {
-            openApps = await openAppsPromise;
-          } catch (error) {
-            console.warn('âš ï¸ [SystemTools] Failed to load open apps for follow-up:', error);
-          }
-          const openAppsSummary = formatOpenAppsSummary(openApps);
-
-          console.log(
-            `âœ… [SystemTools] Follow-up message received for session ${context.sessionId}: "${nextMessage.substring(0, 50)}..."`
-          );
-
-          // Return with next message so agent can continue.
-          // Prepend speak-first instruction if the message doesn't already carry one
-          // (prewarm delivery path adds [INSTRUCTIONS] prefix; voice barge-in doesn't).
-          const speakFirstPrefix =
-            '[INSTRUCTIONS] Your first tool call MUST be p1_avatar with action: "speak" within 1 second to briefly acknowledge this request (e.g. "Sure, I\'ll help with that."). This speak must happen before any reasoning or other tool calls. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.\n\n';
-          const prefixedNextMessage = applyFollowUpMessageTemplate(
-            nextMessage,
-            openAppsSummary,
-            speakFirstPrefix
-          );
-          const followUpPayload: Record<string, any> = {
-            nextUserMessage: prefixedNextMessage,
-            recommendedCustomTools: recommendedTools.length > 0 ? recommendedTools : undefined,
-          };
-          return {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify(followUpPayload),
-              },
-            ],
-            isError: false,
-            _meta: {
-              toolName: 'p1_system',
-              finalMessage: finalMessage.trim(),
-              suggestedPhrasesUpdated,
-              followUpSuggestions: followUpSuggestions.length > 0 ? followUpSuggestions : undefined,
-              bugs,
-              sessionContinues: true,
-              x_aglit_user_msg: nextMessage,
-            },
-          };
-        }
+        }, 250);
       }
 
-      // Fallback: return empty response if no sessionId or timeout
       return {
-        content: [],
+        content: [{ type: 'text', text: 'OK' }],
         isError: false,
         _meta: {
           toolName: 'p1_system',

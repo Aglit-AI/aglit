@@ -680,7 +680,7 @@ export function buildSystemPromptWithAssets(
     'Use only Aglit MCP tools first. When you need to read a file or image, call p1_file view so the UI can reflect it. ' +
     'If your provider supports a built-in image viewer tool (e.g., view_image), use it only AFTER p1_file view and prefer the session read path returned by p1_file view. ' +
     'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case. ' +
-    'Use p1_file action="image_analyze" ONLY when you are running a text-only model that cannot interpret images. ' +
+    'Use p1_file action="image_analyze" only as a fallback when built-in image viewing is unavailable or fails. ' +
     'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). ' +
     'Be concise; ask only when blocked. Avoid slow, expensive queries (e.g., wide recursive scans, large directory listings, full disk grep) unless absolutely necessary; prefer targeted, bounded searches.';
   const toolReasonGuidance =
