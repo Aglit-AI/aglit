@@ -1568,16 +1568,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
 
       const kokoroInstallResult = await runCommand(
         getVenvPython(),
-        [
-          '-m',
-          'pip',
-          'install',
-          '--quiet',
-          '--no-cache-dir',
-          '--upgrade',
-          '--no-deps',
-          'kokoro-onnx',
-        ],
+        ['-m', 'pip', 'install', '--quiet', '--no-cache-dir', '--upgrade', 'kokoro-onnx'],
         240000
       );
       if (!kokoroInstallResult.success) {
@@ -1593,6 +1584,7 @@ async function ensureKokoroEnvironment(): Promise<void> {
           '--quiet',
           '--no-cache-dir',
           '--upgrade',
+          'attrs',
           'soundfile',
           'espeakng-loader',
           'misaki[en]', // Misaki G2P with English support
@@ -1750,11 +1742,7 @@ async function downloadKokoroModels(): Promise<void> {
       // Ignore cleanup errors; we'll overwrite via curl.
     }
 
-    const downloadResult = await runCommand(
-      'curl',
-      ['-L', '-o', tempModelPath, modelUrl],
-      300000
-    );
+    const downloadResult = await runCommand('curl', ['-L', '-o', tempModelPath, modelUrl], 300000);
     if (!downloadResult.success || isFileTooSmall(tempModelPath, MIN_MODEL_BYTES)) {
       try {
         if (fs.existsSync(tempModelPath)) {
