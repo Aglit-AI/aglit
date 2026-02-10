@@ -1,4 +1,5 @@
 import { inject, singleton } from 'tsyringe';
+import * as path from 'path';
 import { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { ChromeExtensionService } from '../../../../core/browser/chrome-extension-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -53,9 +54,21 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
 
     const existingState = this.downloadManager.getDownloadState(streamId);
 
-    if (existingState?.downloadId && (existingState.browserType === 'chrome' || existingState.browserType === 'edge')) {
+    if (
+      existingState?.downloadId &&
+      (existingState.browserType === 'chrome' || existingState.browserType === 'edge')
+    ) {
       const progress = await this.extensionService.getDownloadProgress(existingState.downloadId);
       if (progress.success) {
+        // chrome.downloads returns an absolute filename; normalize so our filesystem probes work.
+        const absoluteFileName =
+          typeof progress.fileName === 'string' && progress.fileName.trim().length > 0
+            ? progress.fileName.trim()
+            : undefined;
+        const normalizedBaseName = absoluteFileName ? path.basename(absoluteFileName) : undefined;
+        const normalizedFilePath =
+          absoluteFileName && path.isAbsolute(absoluteFileName) ? absoluteFileName : undefined;
+
         if (typeof progress.totalBytes === 'number' && progress.totalBytes > 0) {
           this.downloadManager.updateExpectedSize(streamId, progress.totalBytes, 'inline');
         }
@@ -68,8 +81,9 @@ export class BrowserCheckDownloadProgressTool extends BaseBrowserTool {
               : progress.state === 'interrupted'
                 ? 'error'
                 : 'running',
-          fileName: progress.fileName || undefined,
-          expectedFileName: progress.fileName || undefined,
+          fileName: normalizedBaseName || undefined,
+          expectedFileName: normalizedBaseName || undefined,
+          filePath: normalizedFilePath || undefined,
           error: progress.state === 'interrupted' ? progress.error : undefined,
         });
       }

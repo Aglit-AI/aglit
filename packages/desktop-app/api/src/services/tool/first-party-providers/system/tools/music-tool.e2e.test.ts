@@ -17,6 +17,7 @@ const TEST_TIMEOUT_MS = 45 * 60 * 1000;
 const MAX_JOB_WAIT_MS = 35 * 60 * 1000;
 const POLL_INTERVAL_MS = 10_000;
 const TEST_AGENT_ID = 'test-p1-music-e2e';
+const EXPECT_PHRASE = 'brian mouse';
 
 function parseBoolEnv(name: string): boolean | null {
   const raw = String(process.env[name] || '')
@@ -84,15 +85,46 @@ describe('p1_music E2E (auto-install + edit)', () => {
       throw new Error(`Source audio path not found: ${sourceAudioPath}`);
     }
 
-    const agent = await harness.createTestAgent({
-      id: TEST_AGENT_ID,
-      name: 'P1 Music E2E Test Agent',
-      shortDescription: 'Validates p1_music auto-install and edit flow',
-      provider: 'claude',
-      toolIds: ['p1_music'],
-      systemPrompt: 'You are a test agent.',
-    });
-    agentId = agent.id;
+    // Avoid TestHarness.createTestAgent()'s 30s timeout; first IPC calls can be slow
+    // depending on desktop warm state (tool cache, pending approvals restore, etc.).
+    const toolIds = ['p1_music', 'p1_office'] as const;
+    const toolIdToAgentSpecificToolContext: Record<string, { requires_approval: boolean }> = {};
+    for (const toolId of toolIds) {
+      toolIdToAgentSpecificToolContext[toolId] = { requires_approval: false };
+    }
+
+    const createAgent = await harness.executeTool(
+      'p1_agent',
+      {
+        action: 'create',
+        id: TEST_AGENT_ID,
+        name: 'P1 Music E2E Test Agent',
+        shortDescription: 'Validates p1_music auto-install and edit flow',
+        providerSettings: { chatProvider: 'claude' },
+        toolIds: [...toolIds],
+        toolIdToAgentSpecificToolContext,
+        systemPrompt: 'You are a test agent.',
+        hidden: true,
+      } as any,
+      'root-agent',
+      { timeout: 120_000 }
+    );
+    expect(createAgent.success).toBe(true);
+
+    const createdAgentId =
+      createAgent.rawResult?._meta?.agentId ??
+      createAgent.rawResult?.agentId ??
+      (createAgent.rawResult as any)?._meta?.result?.agentId ??
+      TEST_AGENT_ID;
+
+    const verifyAgent = await harness.executeTool(
+      'p1_agent',
+      { action: 'get', agentId: createdAgentId } as any,
+      'root-agent',
+      { timeout: 30_000 }
+    );
+    expect(verifyAgent.success).toBe(true);
+    agentId = createdAgentId;
   }, 120_000);
 
   afterAll(async () => {
@@ -127,12 +159,12 @@ describe('p1_music E2E (auto-install + edit)', () => {
         : 20;
       const maskEnd = Number.isFinite(Number(process.env.P1_MUSIC_E2E_MASK_END_SECONDS))
         ? Number(process.env.P1_MUSIC_E2E_MASK_END_SECONDS)
-        : 5;
+        : 4;
       const steps = Number.isFinite(Number(process.env.P1_MUSIC_E2E_STEPS))
         ? Number(process.env.P1_MUSIC_E2E_STEPS)
         : isWin
           ? 28
-          : 28;
+          : 4;
 
       const sessionId = `p1-music-${Date.now().toString(36)}`;
 
@@ -158,6 +190,8 @@ describe('p1_music E2E (auto-install + edit)', () => {
               : {
                   ...(device ? { device } : {}),
                   strict_device: strictDevice,
+                  // Use the warm server so we can measure steady-state latency.
+                  use_server: true,
                   // MPS is typically fastest/stablest with fp16; bf16 often triggers slow paths.
                   ...(device === 'mps'
                     ? {
@@ -165,6 +199,8 @@ describe('p1_music E2E (auto-install + edit)', () => {
                         bf16: false,
                       }
                     : {}),
+                  // For repaint lyric edits, default repaint should start at step 0.
+                  retake_variance: 1.0,
                   // Reduce peak memory on macOS (unified memory + MPS can OOM and get SIGKILL/Jetsam'ed).
                   overlapped_decode: true,
                   ...(maskMode ? { mask_mode: maskMode } : {}),
@@ -277,6 +313,35 @@ describe('p1_music E2E (auto-install + edit)', () => {
         )}`
       );
       console.log(`p1_music stage_ms: ${JSON.stringify(stageMs, null, 2)}`);
+
+      // Whisper verification (MLX Whisper on Apple Silicon):
+      // Don’t rely on manual listening; assert the expected phrase appears in the transcript.
+      const transcriptResult = await harness.executeCustomTool(
+        'p1_office',
+        {
+          tool: 'transcribe',
+          action: 'file',
+          audio_path: outputPath,
+          model: 'turbo',
+          diarize: false,
+          live_stream: false,
+          write_to_file: false,
+          open_file: false,
+        },
+        agentId,
+        { sessionId, timeout: 10 * 60_000 }
+      );
+      expect(transcriptResult.success).toBe(true);
+      const transcriptData = extractToolData(harness, transcriptResult);
+      const transcriptText = String(transcriptData?.text || '').toLowerCase();
+      console.log(
+        `p1_music transcript contains "${EXPECT_PHRASE}": ${transcriptText.includes(EXPECT_PHRASE)}`
+      );
+      if (!transcriptText.includes(EXPECT_PHRASE)) {
+        throw new Error(
+          `Transcript missing expected phrase "${EXPECT_PHRASE}".\nTranscript:\n${transcriptText}`
+        );
+      }
     },
     TEST_TIMEOUT_MS
   );

@@ -181,16 +181,33 @@ function copyBinaryToDist() {
   fs.copyFileSync(binaryPath, outputBinaryPath);
   fs.chmodSync(outputBinaryPath, 0o755);
 
-  // Copy required dylibs next to the helper binary. The helper links to these via @rpath.
-  // If they are missing from the packaged bundle, Kokoro TTS fails to start with:
-  //   dyld: Library not loaded: @rpath/libKokoroSwift.dylib
-  const dylibsToCopy = [
-    { src: libKokoroSwiftPath, name: 'libKokoroSwift.dylib' },
-    { src: libMisakiSwiftPath, name: 'libMisakiSwift.dylib' },
-  ];
+  // Copy required dylibs next to the helper binary only when the helper depends on them via @rpath.
+  // Some builds link Kokoro/Misaki statically, in which case these dylibs won't exist.
+  const deps = (() => {
+    try {
+      const result = spawnSync('otool', ['-L', binaryPath], { encoding: 'utf8' });
+      const output = `${result.stdout || ''}\n${result.stderr || ''}`;
+      return {
+        needsKokoroSwift: /@rpath\/libKokoroSwift\.dylib/i.test(output),
+        needsMisakiSwift: /@rpath\/libMisakiSwift\.dylib/i.test(output),
+      };
+    } catch {
+      return { needsKokoroSwift: false, needsMisakiSwift: false };
+    }
+  })();
+
+  const dylibsToCopy = [];
+  if (deps.needsKokoroSwift)
+    dylibsToCopy.push({ src: libKokoroSwiftPath, name: 'libKokoroSwift.dylib' });
+  if (deps.needsMisakiSwift)
+    dylibsToCopy.push({ src: libMisakiSwiftPath, name: 'libMisakiSwift.dylib' });
+
   for (const { src, name } of dylibsToCopy) {
     if (!fs.existsSync(src)) {
-      throw new Error(`Kokoro TTS helper dylib not found after build: ${src}`);
+      throw new Error(
+        `Kokoro TTS helper depends on @rpath/${name} but it was not produced by the Swift build.\n` +
+          `Missing: ${src}`
+      );
     }
     const dest = path.join(outputDir, name);
     fs.copyFileSync(src, dest);

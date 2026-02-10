@@ -179,6 +179,13 @@ async function startDevServer() {
   // Initial load
   await loadApp(true);
 
+  const disableWatch = process.env.AGLIT_API_HMR_DISABLE_WATCH === '1';
+  if (disableWatch) {
+    console.log('[HMR Dev] File watching disabled (AGLIT_API_HMR_DISABLE_WATCH=1)');
+    console.log('[HMR Dev] ⚠️  Code changes will NOT hot-reload in this mode.');
+    return;
+  }
+
   // Watch for changes in API src and published-agents
   const isWindows = process.platform === 'win32';
   const watcher = chokidar.watch([API_SRC_DIR, PUBLISHED_AGENTS_SRC_DIR], {

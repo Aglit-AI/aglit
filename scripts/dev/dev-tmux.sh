@@ -163,14 +163,15 @@ else
   MOBILE_PLATFORM="android"
 fi
 
-# Enable logging for each pane (pipe-pane writes to file while showing in terminal)
-tmux pipe-pane -t "$SESSION_NAME:0.0" -o "cat >> '$LOG_DIR/dev-desktop.log'"
-tmux pipe-pane -t "$SESSION_NAME:0.1" -o "cat >> '$LOG_DIR/dev-public-api.log'"
-tmux pipe-pane -t "$SESSION_NAME:0.2" -o "cat >> '$LOG_DIR/dev-web.log'"
+# Enable logging for each pane with rotation to avoid unbounded log growth.
+PIPE_ROTATE="node '$PROJECT_ROOT/scripts/dev/pipe-with-rotation.js'"
+tmux pipe-pane -t "$SESSION_NAME:0.0" -o "$PIPE_ROTATE '$LOG_DIR/dev-desktop.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.1" -o "$PIPE_ROTATE '$LOG_DIR/dev-public-api.log'"
+tmux pipe-pane -t "$SESSION_NAME:0.2" -o "$PIPE_ROTATE '$LOG_DIR/dev-web.log'"
 if [[ "$MOBILE_PLATFORM" == "ios" ]]; then
-  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile.log'"
+  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "$PIPE_ROTATE '$LOG_DIR/dev-mobile.log'"
 else
-  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "cat >> '$LOG_DIR/dev-mobile-android.log'"
+  tmux pipe-pane -t "$SESSION_NAME:0.3" -o "$PIPE_ROTATE '$LOG_DIR/dev-mobile-android.log'"
 fi
 
 # Send commands to each pane

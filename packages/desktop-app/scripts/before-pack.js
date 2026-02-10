@@ -324,6 +324,35 @@ module.exports = async function beforePack(context) {
   }
 
   endTimer('bundle kokoro models');
+
+  startTimer('validate kokoro mlx models');
+  try {
+    validateBundledKokoroMlxModels({ platform });
+    endTimer('validate kokoro mlx models');
+  } catch (error) {
+    err('\n❌ PACKAGING ABORTED: Kokoro MLX model validation failed');
+    err(error.message || error);
+    process.exit(1);
+  }
+
+  // Bundle Kokoro ONNX voices into extraResources so packaged builds can run offline.
+  // (The ONNX model itself is still downloaded on demand; voices are ~27MB and stable.)
+  startTimer('bundle kokoro voices');
+  try {
+    const src = path.join(__dirname, '..', 'api', 'assets', 'kokoro', 'voices-v1.0.bin');
+    const dest = path.join(__dirname, '..', 'resources', 'assets', 'kokoro', 'voices-v1.0.bin');
+    if (!fs.existsSync(src)) {
+      warn(`⚠️  Kokoro voices not found at ${src} (will require runtime download)`);
+    } else {
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.copyFileSync(src, dest);
+      log('  ✅ Bundled Kokoro voices into resources/assets/kokoro/voices-v1.0.bin');
+    }
+  } catch (error) {
+    warn(`⚠️  Failed to bundle Kokoro voices: ${error.message}`);
+  }
+  endTimer('bundle kokoro voices');
+
   log('✅ beforePack completed');
   endTimer('beforePack');
 };
@@ -453,6 +482,7 @@ function validateBundledVenvs({ platform }) {
   const bundles = Array.isArray(manifest.bundles) ? manifest.bundles : [];
   const bundleMap = new Map(bundles.map(bundle => [bundle.name, bundle]));
   const requiredVenvs = ['whisper'];
+  const allowRuntimeDownload = process.env.AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD === '1';
 
   for (const name of requiredVenvs) {
     const entry = bundleMap.get(name);
@@ -461,17 +491,18 @@ function validateBundledVenvs({ platform }) {
     }
     const archivePath = path.join(venvRoot, entry.archive);
     if (!fs.existsSync(archivePath)) {
-      // We allow shipping without the archive bundled, as long as the manifest specifies
-      // a runtime-download asset (e.g. whisper -> stt.tar.gz). The runtime extractor
-      // will fetch it on first run from GitHub release assets.
-      if (entry.asset && String(entry.asset).trim()) {
+      if (allowRuntimeDownload && entry.asset && String(entry.asset).trim()) {
         warn(
           `⚠️  Required venv archive not bundled (${archivePath}). ` +
             `Will be downloaded at runtime as asset "${entry.asset}".`
         );
         continue;
       }
-      throw new Error(`Required venv archive missing: ${archivePath}`);
+      throw new Error(
+        `Required venv archive missing: ${archivePath}\n` +
+          `Run: node scripts/bundle-python-venvs.js --platform ${platform}\n` +
+          `Or set AGLIT_ALLOW_RUNTIME_VENV_DOWNLOAD=1 to allow runtime download (not recommended for releases).`
+      );
     }
     if (platform === 'darwin' && name === 'whisper') {
       validateWhisperArchive(archivePath);
@@ -490,7 +521,9 @@ function validateWhisperArchive(archivePath) {
 
   const entries = (result.stdout || '').split('\n');
   const hasPython = entries.some(entry => entry.startsWith('whisper/bin/python'));
-  const hasMlx = entries.some(entry => entry.includes('/site-packages/mlx_whisper'));
+  const hasMlx = entries.some(entry =>
+    /\/site-packages\/mlx_whisper\/__init__\.py$/i.test(entry.trim())
+  );
 
   if (!hasPython) {
     throw new Error(`Whisper archive missing python binary: ${archivePath}`);
@@ -513,20 +546,6 @@ function validateKokoroMlxHelperArtifacts({ platform }) {
     'bin',
     'kokoro-tts-helper'
   );
-  const kokoroSwiftLibPath = path.join(
-    packageRoot,
-    'dist-electron',
-    'desktop-app',
-    'bin',
-    'libKokoroSwift.dylib'
-  );
-  const misakiSwiftLibPath = path.join(
-    packageRoot,
-    'dist-electron',
-    'desktop-app',
-    'bin',
-    'libMisakiSwift.dylib'
-  );
   const metallibPath = path.join(
     packageRoot,
     'dist-electron',
@@ -540,9 +559,45 @@ function validateKokoroMlxHelperArtifacts({ platform }) {
 
   const missing = [];
   if (!fs.existsSync(helperPath)) missing.push(helperPath);
-  if (!fs.existsSync(kokoroSwiftLibPath)) missing.push(kokoroSwiftLibPath);
-  if (!fs.existsSync(misakiSwiftLibPath)) missing.push(misakiSwiftLibPath);
   if (!fs.existsSync(metallibPath)) missing.push(metallibPath);
+
+  // Some builds link Kokoro/Misaki statically (no dylibs). Only require the dylibs when the
+  // helper actually depends on them via @rpath.
+  const deps = (() => {
+    try {
+      const { spawnSync } = require('child_process');
+      const result = spawnSync('otool', ['-L', helperPath], { encoding: 'utf8' });
+      const output = `${result.stdout || ''}\n${result.stderr || ''}`;
+      return {
+        raw: output,
+        needsKokoroSwift: /@rpath\/libKokoroSwift\.dylib/i.test(output),
+        needsMisakiSwift: /@rpath\/libMisakiSwift\.dylib/i.test(output),
+      };
+    } catch {
+      return { raw: '', needsKokoroSwift: false, needsMisakiSwift: false };
+    }
+  })();
+
+  if (deps.needsKokoroSwift) {
+    const kokoroSwiftLibPath = path.join(
+      packageRoot,
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'libKokoroSwift.dylib'
+    );
+    if (!fs.existsSync(kokoroSwiftLibPath)) missing.push(kokoroSwiftLibPath);
+  }
+  if (deps.needsMisakiSwift) {
+    const misakiSwiftLibPath = path.join(
+      packageRoot,
+      'dist-electron',
+      'desktop-app',
+      'bin',
+      'libMisakiSwift.dylib'
+    );
+    if (!fs.existsSync(misakiSwiftLibPath)) missing.push(misakiSwiftLibPath);
+  }
 
   if (missing.length > 0) {
     throw new Error(
@@ -551,6 +606,70 @@ function validateKokoroMlxHelperArtifacts({ platform }) {
         'If you really need to bypass this locally, set AGLIT_ALLOW_MISSING_KOKORO_METALLIB=1.'
     );
   }
+}
+
+function validateBundledKokoroMlxModels({ platform }) {
+  if (platform !== 'darwin') return;
+  if (process.env.AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD === '1') {
+    return;
+  }
+
+  const packageRoot = path.join(__dirname, '..');
+  const modelDir = path.join(packageRoot, 'resources', 'kokoro-mlx', 'models');
+  const modelPath = path.join(modelDir, 'kokoro-v1_0.safetensors');
+  const voicesPath = path.join(modelDir, 'voices.npz');
+
+  const missing = [];
+  if (!fs.existsSync(modelPath)) missing.push(modelPath);
+  if (!fs.existsSync(voicesPath)) missing.push(voicesPath);
+
+  const isLikelyGitLfsPointer = filePath => {
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      try {
+        const buf = Buffer.alloc(64);
+        const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+        const head = buf.slice(0, bytes).toString('utf8');
+        return head.startsWith('version https://git-lfs.github.com/spec/v1');
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch {
+      return false;
+    }
+  };
+
+  const MIN_MODEL_BYTES = 50 * 1024 * 1024;
+  const MIN_VOICES_BYTES = 1 * 1024 * 1024;
+  const isTooSmall = (filePath, minBytes) => {
+    try {
+      return fs.statSync(filePath).size < minBytes;
+    } catch {
+      return true;
+    }
+  };
+
+  if (missing.length === 0) {
+    if (isLikelyGitLfsPointer(modelPath) || isTooSmall(modelPath, MIN_MODEL_BYTES)) {
+      throw new Error(
+        `Kokoro MLX model file is missing or invalid (likely LFS pointer): ${modelPath}\n` +
+          `Ensure Git LFS assets are fetched, or set AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD=1 to allow runtime download.`
+      );
+    }
+    if (isLikelyGitLfsPointer(voicesPath) || isTooSmall(voicesPath, MIN_VOICES_BYTES)) {
+      throw new Error(
+        `Kokoro MLX voices file is missing or invalid (likely LFS pointer): ${voicesPath}\n` +
+          `Ensure Git LFS assets are fetched, or set AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD=1 to allow runtime download.`
+      );
+    }
+    return;
+  }
+
+  throw new Error(
+    `Kokoro MLX model files missing:\n${missing.join('\n')}\n` +
+      `Ensure Git LFS assets are fetched (kokoro-v1_0.safetensors, voices.npz).\n` +
+      `Or set AGLIT_ALLOW_RUNTIME_KOKORO_MLX_DOWNLOAD=1 to allow runtime download (not recommended for releases).`
+  );
 }
 
 // Helper function to copy directories recursively with symlink support

@@ -2,10 +2,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import type { MeshyWebToolInput, MeshyWebToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult } from './shared/runtime';
+import {
+  resolveAgentId,
+  resolveSessionId,
+  runTool,
+  sleep,
+  unwrapToolResult,
+} from './shared/runtime';
 
 type MeshyAction = MeshyWebToolInput['action'];
 
@@ -26,10 +33,11 @@ type ViewSummary = {
 
 // Prefer the modern SPA entrypoint. Meshy will redirect as needed when logged out.
 const BASE_URLS = [
-  'https://www.meshy.ai/workspace',
-  'https://www.meshy.ai/discover',
+  'https://app.meshy.ai/assets',
   'https://app.meshy.ai',
   'https://meshy.ai',
+  'https://www.meshy.ai/workspace',
+  'https://www.meshy.ai/discover',
 ];
 const DEFAULT_WAIT_MS = 1200;
 const NAVIGATION_TIMEOUT_MS = 15000;
@@ -37,6 +45,12 @@ const TOOL_TIMEOUT_MS = 90000;
 
 const DEFAULT_MAX_WAIT_MS = 10 * 60 * 1000;
 const DEFAULT_POLL_MS = 2000;
+
+type MeshySessionState = {
+  version: 1;
+  updatedAt: string;
+  windowId?: string;
+};
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -59,14 +73,70 @@ const isTimeoutError = (error: unknown): boolean => {
   return message.toLowerCase().includes('timed out');
 };
 
+const getDefaultUserDataPath = (): string => {
+  if (process.env.AGLIT_USER_DATA_PATH && process.env.AGLIT_USER_DATA_PATH.trim()) {
+    return process.env.AGLIT_USER_DATA_PATH.trim();
+  }
+  const platform = process.platform;
+  if (platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+  }
+  if (platform === 'win32') {
+    return path.join(
+      process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+      'Aglit AI (Dev)'
+    );
+  }
+  return path.join(os.homedir(), '.config', 'aglit-ai-dev');
+};
+
+const getSessionStatePath = (agentId: string, sessionId: string): string => {
+  const userData = getDefaultUserDataPath();
+  return path.join(
+    userData,
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'tool-state',
+    'custom_meshy_ai.json'
+  );
+};
+
+const readSessionState = (agentId: string, sessionId: string): MeshySessionState | null => {
+  try {
+    const p = getSessionStatePath(agentId, sessionId);
+    if (!fs.existsSync(p)) return null;
+    const raw = fs.readFileSync(p, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if ((parsed as any).version !== 1) return null;
+    return parsed as MeshySessionState;
+  } catch {
+    return null;
+  }
+};
+
+const writeSessionState = (agentId: string, sessionId: string, state: MeshySessionState) => {
+  try {
+    const p = getSessionStatePath(agentId, sessionId);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, JSON.stringify(state, null, 2) + '\n', 'utf8');
+  } catch {
+    // ignore
+  }
+};
+
 type NormalizedInput = MeshyWebToolInput & {
   action: MeshyAction;
   waitMs: number;
   returnView: boolean;
-  waitForResult: boolean;
   maxWaitMs: number;
   pollIntervalMs: number;
   format: NonNullable<MeshyWebToolInput['format']>;
+  mode: 'await' | 'start';
+  openInAvatar: boolean;
+  timeoutMs?: number;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -86,16 +156,21 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     throw new Error(`Unsupported action "${action}".`);
   }
 
-  const waitForResultDefault =
-    action === 'create_3d_from_text' ||
-    action === 'create_3d_from_image' ||
-    action === 'texture_with_images';
   const waitMs = parseNumber(raw.waitMs);
   const maxWaitMs = parseNumber((raw as any).maxWaitMs);
   const pollIntervalMs = parseNumber((raw as any).pollIntervalMs);
   const fmtRaw = (parseString((raw as any).format) || 'any').toLowerCase();
   const fmt =
-    fmtRaw === 'glb' || fmtRaw === 'fbx' || fmtRaw === 'obj' || fmtRaw === 'usdz' ? fmtRaw : 'any';
+    fmtRaw === 'glb' ||
+    fmtRaw === 'fbx' ||
+    fmtRaw === 'obj' ||
+    fmtRaw === 'stl' ||
+    fmtRaw === 'usdz'
+      ? fmtRaw
+      : 'any';
+  const modeRaw = (parseString((raw as any).mode) || 'await').toLowerCase();
+  const mode = modeRaw === 'start' ? 'start' : 'await';
+  const timeoutOverride = parseNumber((raw as any).timeoutMs);
 
   return {
     ...(raw as any),
@@ -111,7 +186,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       : undefined,
     assetUrl: parseString((raw as any).assetUrl),
     downloadTextures: parseBoolean((raw as any).downloadTextures),
-    waitForResult: parseBoolean((raw as any).waitForResult) ?? waitForResultDefault,
     maxWaitMs:
       maxWaitMs && maxWaitMs >= 1000
         ? Math.min(Math.max(1000, Math.floor(maxWaitMs)), 30 * 60 * 1000)
@@ -120,7 +194,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       pollIntervalMs && pollIntervalMs >= 250
         ? Math.min(Math.max(250, Math.floor(pollIntervalMs)), 10000)
         : DEFAULT_POLL_MS,
-    downloadResult: parseBoolean((raw as any).downloadResult),
     windowId: parseString((raw as any).windowId),
     browserType: parseString((raw as any).browserType) as any,
     displayNumber: parseNumber((raw as any).displayNumber),
@@ -128,6 +201,12 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     waitMs: waitMs !== undefined && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
     returnView: parseBoolean((raw as any).returnView) ?? false,
     format: fmt as any,
+    mode,
+    openInAvatar: parseBoolean((raw as any).openInAvatar) ?? false,
+    timeoutMs:
+      timeoutOverride && timeoutOverride >= 60000
+        ? Math.min(Math.max(60000, Math.floor(timeoutOverride)), 30 * 60 * 1000)
+        : undefined,
   };
 };
 
@@ -263,24 +342,51 @@ const captureScreenshot = async (
 
 const getOrigin = (maybeUrl: string | undefined): string => {
   try {
-    if (!maybeUrl) return 'https://www.meshy.ai';
-    return new URL(maybeUrl).origin;
+    if (!maybeUrl) return 'https://app.meshy.ai';
+    const u = new URL(maybeUrl);
+    // Meshy SPA deep links are most reliable on app.meshy.ai. The www host often 404s for /task/:id.
+    if (/meshy\.ai$/i.test(u.hostname) && u.hostname !== 'app.meshy.ai') {
+      return 'https://app.meshy.ai';
+    }
+    return u.origin;
   } catch {
-    return 'https://www.meshy.ai';
+    return 'https://app.meshy.ai';
   }
 };
 
 const normalizeToMeshyTaskUrl = (origin: string, url: string | undefined): string | undefined => {
   if (!url) return undefined;
   const raw = String(url);
-  // Already a task page.
-  if (/\/task\/[0-9a-f-]{36}/i.test(raw) || /\/tasks\/[0-9a-f-]{36}$/i.test(raw)) {
-    return raw;
+  // Already a task page. Ensure host uses app.meshy.ai to avoid 404s on www/meshy.ai.
+  const directTask = raw.match(
+    /\/(?:task|tasks)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
+  );
+  if (directTask?.[1]) {
+    try {
+      const u = new URL(raw);
+      if (/meshy\.ai$/i.test(u.hostname) && u.hostname !== 'app.meshy.ai') {
+        u.hostname = 'app.meshy.ai';
+        u.protocol = 'https:';
+      }
+      u.pathname = `/task/${directTask[1]}`;
+      return u.toString();
+    } catch {
+      return `https://app.meshy.ai/task/${directTask[1]}`;
+    }
   }
   // Preview resources often include /tasks/<uuid>/... on api/cdn hosts.
   const m = raw.match(/\/tasks\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\//i);
   if (m?.[1]) {
-    return new URL(`/task/${m[1]}`, origin).toString();
+    try {
+      const u = new URL(`/task/${m[1]}`, origin || 'https://app.meshy.ai');
+      if (/meshy\.ai$/i.test(u.hostname) && u.hostname !== 'app.meshy.ai') {
+        u.hostname = 'app.meshy.ai';
+        u.protocol = 'https:';
+      }
+      return u.toString();
+    } catch {
+      return `https://app.meshy.ai/task/${m[1]}`;
+    }
   }
   return raw;
 };
@@ -289,6 +395,12 @@ const workspaceUrl = (origin: string, fragment?: string): string => {
   const u = new URL('/workspace', origin);
   if (fragment) u.hash = fragment;
   return u.toString();
+};
+
+const assetsUrl = (origin: string): string => {
+  // Meshy’s SPA has multiple entrypoints; /assets tends to be the most reliable “non-blank” page
+  // (and is where the user can confirm login status quickly).
+  return new URL('/assets', origin).toString();
 };
 
 const workspaceQueryUrl = (origin: string, query: string): string => {
@@ -389,10 +501,20 @@ const openAssetByTaskIdViaLibrary = async (
   await ensureLibraryPage(input, windowId);
   await setLibrarySearchQuery(windowId, taskId);
   await sleep(650);
-  const clicked = await clickAssetByTaskId(windowId, taskId).catch(() => null);
+  const clickedRaw = await clickAssetByTaskId(windowId, taskId).catch(() => null);
+  let clicked: any = clickedRaw;
+  // Some providers return JSON as a string; normalize it.
+  if (typeof clickedRaw === 'string') {
+    try {
+      clicked = JSON.parse(clickedRaw);
+    } catch {
+      clicked = { clicked: false, raw: clickedRaw };
+    }
+  }
   await sleep(1200);
   const url = await getCurrentUrl(windowId);
-  return { opened: Boolean((clicked as any)?.clicked), clicked, url };
+  const opened = Boolean((clicked as any)?.clicked);
+  return { opened, clicked, url };
 };
 
 const pickBaseUrl = async (input: NormalizedInput): Promise<NavigationResult> => {
@@ -403,7 +525,13 @@ const pickBaseUrl = async (input: NormalizedInput): Promise<NavigationResult> =>
       const nav = await navigateTo(base, input, 'Open Meshy', true);
       last = nav;
       const info = await getPageInfo(nav.windowId, 'Confirm Meshy base URL');
-      if (info.url && /meshy\.ai/i.test(info.url) && (await pageLooksNonEmpty(nav.windowId))) {
+      const notFound = await pageLooksNotFound(nav.windowId).catch(() => false);
+      if (
+        info.url &&
+        /meshy\.ai/i.test(info.url) &&
+        (await pageLooksNonEmpty(nav.windowId)) &&
+        !notFound
+      ) {
         return { ...nav, url: info.url, title: info.title ?? nav.title };
       }
     } catch {
@@ -420,7 +548,22 @@ const ensureLoggedInOrExplain = async (
   const script = `(() => {
   const text = (el) => (el && el.textContent ? el.textContent : '').trim();
   const lower = (s) => (s || '').toLowerCase();
-  const bodyText = lower(document.body?.innerText || '');
+  const rawBody = String(document.body?.innerText || '');
+  const bodyText = lower(rawBody);
+  const title = lower(document.title || '');
+
+  // Treat obvious 404/blank states as not-ready so callers can recover by navigating to a stable page.
+  const looksNotFound =
+    bodyText.includes('page not found') ||
+    bodyText.includes('oops') ||
+    title.includes('404') ||
+    (bodyText.trim().length < 20 && (title.includes('not found') || title.includes('404')));
+  if (looksNotFound) {
+    return { ok: false, reason: 'bad_page' };
+  }
+  if (rawBody.trim().length < 40) {
+    return { ok: false, reason: 'empty_page' };
+  }
   const looksLoggedOut =
     bodyText.includes('sign in') ||
     bodyText.includes('log in') ||
@@ -577,22 +720,36 @@ const downloadUrlToSessionFile = async (
     timeoutMs: TOOL_TIMEOUT_MS,
   });
   const meta = unwrapToolResult(started) || {};
-  const streamId = typeof (meta as any).streamId === 'string' ? (meta as any).streamId : null;
   const immediatePath = typeof (meta as any).filePath === 'string' ? (meta as any).filePath : null;
-  if (!streamId && immediatePath) {
-    return immediatePath;
-  }
-  if (!streamId) {
-    throw new Error('Download did not return streamId/filePath.');
+  if (immediatePath && immediatePath.trim()) return immediatePath.trim();
+
+  // BaseBrowserTool overwrites `_meta.streamId` with the browser live-stream identity (windowId /
+  // browser-tab:*). The actual download tracking ID is preserved as `downloadStreamId`.
+  const streamIdRaw =
+    typeof (meta as any).downloadStreamId === 'string'
+      ? (meta as any).downloadStreamId
+      : typeof (meta as any).streamId === 'string'
+        ? (meta as any).streamId
+        : null;
+
+  const streamId =
+    streamIdRaw && /^browser-tab:/i.test(streamIdRaw)
+      ? (meta as any).downloadStreamId
+      : streamIdRaw;
+
+  if (!streamId || typeof streamId !== 'string') {
+    throw new Error('Download did not return downloadStreamId/filePath.');
   }
 
-  const deadline = Date.now() + 4 * 60 * 1000;
+  // Meshy exports can be slow (queue + large files). The custom tool timeout for Meshy is
+  // elevated by the backend, so we can safely wait longer here.
+  const deadline = Date.now() + 10 * 60 * 1000;
   while (Date.now() < deadline) {
     const progress = await runTool({
       toolName: 'p1_browser',
       args: { action: 'check_download_progress', streamId },
       reason: 'Wait for Meshy download',
-      timeoutMs: 60000,
+      timeoutMs: 30000,
     });
     const pmeta = unwrapToolResult(progress) || {};
     const status = typeof (pmeta as any).status === 'string' ? (pmeta as any).status : null;
@@ -602,12 +759,16 @@ const downloadUrlToSessionFile = async (
       throw new Error('Meshy download completed but filePath missing.');
     }
     if (status === 'failed' || status === 'error') {
+      const contentText =
+        Array.isArray((pmeta as any).content) && (pmeta as any).content.length > 0
+          ? String((pmeta as any).content?.[0]?.text || '').trim()
+          : '';
       const errorText =
         typeof (pmeta as any).error === 'string'
           ? (pmeta as any).error
           : typeof (pmeta as any).message === 'string'
             ? (pmeta as any).message
-            : 'unknown_error';
+            : contentText || 'unknown_error';
       throw new Error(`Meshy download failed (${errorText}).`);
     }
     await sleep(1200);
@@ -714,6 +875,30 @@ const uploadFileToInput = async (
   return unwrapToolResult(response) || {};
 };
 
+const summarizeBrowserFileSelectResult = (result: unknown) => {
+  if (!result || typeof result !== 'object') return null;
+  const r = result as any;
+  const isError = Boolean(r.isError);
+  return {
+    ok: !isError,
+    action: typeof r.action === 'string' ? r.action : undefined,
+    selector: typeof r.selector === 'string' ? r.selector : undefined,
+    filePath: typeof r.filePath === 'string' ? r.filePath : undefined,
+    fileName: typeof r.fileName === 'string' ? r.fileName : undefined,
+    fileSize: typeof r.fileSize === 'number' ? r.fileSize : undefined,
+    fileType: typeof r.fileType === 'string' ? r.fileType : undefined,
+    backend: typeof r.backend === 'string' ? r.backend : undefined,
+    executionId: typeof r.executionId === 'string' ? r.executionId : undefined,
+    error: isError
+      ? typeof r.error === 'string'
+        ? r.error
+        : typeof r.message === 'string'
+          ? r.message
+          : 'unknown_error'
+      : undefined,
+  };
+};
+
 const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined) => {
   const script = `(() => {
   const prompt = ${JSON.stringify(prompt || '')};
@@ -770,7 +955,7 @@ const extractAssetsFromLibrary = async (windowId: string) => {
   // Keep this snippet short: the macOS browser provider executes JS via AppleScript and can return
   // "missing value" if the script payload is too large.
   const script = `(() => {
-  const origin = location.origin;
+  const origin = location.origin.includes('app.meshy.ai') ? location.origin : 'https://app.meshy.ai';
   const out = [];
   const seen = new Set();
   const isVisible = (el) => {
@@ -829,7 +1014,7 @@ const extractDownloadLinks = async (windowId: string) => {
     const href = a.href || '';
     if (!href) continue;
     const l = href.toLowerCase();
-    if (l.includes('download') || l.endsWith('.glb') || l.endsWith('.fbx') || l.endsWith('.obj') || l.endsWith('.usdz') || l.includes('.glb?') || l.includes('.fbx?') || l.includes('.obj?') || l.includes('.usdz?')) {
+    if (l.includes('download') || l.endsWith('.glb') || l.endsWith('.fbx') || l.endsWith('.obj') || l.endsWith('.stl') || l.endsWith('.usdz') || l.includes('.glb?') || l.includes('.fbx?') || l.includes('.obj?') || l.includes('.stl?') || l.includes('.usdz?')) {
       const text = ((a.textContent || '') + ' ' + (a.getAttribute('aria-label') || '')).trim().slice(0, 120);
       links.push({ url: href, text: text || null });
     }
@@ -840,7 +1025,7 @@ const extractDownloadLinks = async (windowId: string) => {
     const attrs = ['data-href', 'data-url', 'href'].map(k => b.getAttribute?.(k)).filter(Boolean);
     for (const href of attrs) {
       const l = String(href).toLowerCase();
-      if (l.includes('download') || l.includes('.glb') || l.includes('.fbx') || l.includes('.obj') || l.includes('.usdz')) {
+      if (l.includes('download') || l.includes('.glb') || l.includes('.fbx') || l.includes('.obj') || l.includes('.stl') || l.includes('.usdz')) {
         links.push({ url: String(href), text: ((b.textContent || '') + ' ' + (b.getAttribute?.('aria-label') || '')).trim().slice(0, 120) || null });
       }
     }
@@ -881,7 +1066,7 @@ const revealDownloadUi = async (windowId: string) => {
     let s = 0;
     if (combined.includes('download')) s += 6;
     if (combined.includes('export')) s += 5;
-    if (combined.includes('glb') || combined.includes('fbx') || combined.includes('obj') || combined.includes('usdz')) s += 2;
+    if (combined.includes('glb') || combined.includes('fbx') || combined.includes('obj') || combined.includes('stl') || combined.includes('usdz')) s += 2;
     if (combined.includes('...') || combined.includes('more') || combined.includes('menu')) s += 1;
     return s;
   };
@@ -996,7 +1181,8 @@ const getRecentDownloadCandidates = async (windowId: string) => {
       const name = (e && e.name) ? String(e.name) : '';
       if (!name) continue;
       const l = name.toLowerCase();
-      if (l.includes('download') || l.includes('.glb') || l.includes('.fbx') || l.includes('.obj') || l.includes('.usdz')) {
+      if (l.includes('downloadable-status')) continue;
+      if (l.includes('download') || l.includes('.glb') || l.includes('.fbx') || l.includes('.obj') || l.includes('.stl') || l.includes('.usdz')) {
         out.push(name);
       }
     }
@@ -1013,6 +1199,44 @@ const getRecentDownloadCandidates = async (windowId: string) => {
   return { count: uniq.length, urls: uniq.slice(-60) };
 })()`;
   return await runBrowserScript(windowId, script, 'Find recent Meshy download URLs');
+};
+
+const fetchDownloadableStatusExportUrls = async (
+  windowId: string,
+  taskId: string
+): Promise<{ ok: boolean; urls: string[]; sample?: any }> => {
+  const script = `(() => {
+  const taskId = ${JSON.stringify(taskId)};
+  const statusUrl = 'https://api.meshy.ai/web/v2/tasks/' + encodeURIComponent(taskId) + '/downloadable-status?type=Task';
+  const urlRe = /(https?:\\/\\/[^\\s\"']+\\.(?:glb|fbx|obj|stl|usdz|zip)(?:\\?[^\\s\"']*)?)/gi;
+  const clean = (u) => {
+    try { return String(u || '').trim(); } catch { return ''; }
+  };
+
+  return (async () => {
+    try {
+      const res = await fetch(statusUrl, { credentials: 'include' });
+      const text = await res.text();
+      const urls = [];
+      let m = null;
+      let count = 0;
+      while ((m = urlRe.exec(text)) && count < 40) {
+        urls.push(clean(m[1]));
+        count += 1;
+      }
+      const uniq = Array.from(new Set(urls.filter(Boolean)));
+      return { ok: true, urls: uniq.slice(0, 40), status: res.status, statusUrl };
+    } catch (e) {
+      return { ok: false, urls: [], error: String(e && e.message ? e.message : e), statusUrl };
+    }
+  })();
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Fetch Meshy downloadable-status JSON');
+  if (!result || typeof result !== 'object') return { ok: false, urls: [] };
+  const urls = Array.isArray((result as any).urls)
+    ? ((result as any).urls as any[]).map((u: any) => String(u || '')).filter(Boolean)
+    : [];
+  return { ok: Boolean((result as any).ok), urls, sample: result };
 };
 
 const listBrowserTabs = async (windowId: string, timeoutMs: number = 15000) => {
@@ -1056,8 +1280,23 @@ const closeExtraMeshyTabs = async (windowId: string, keepUrl?: string) => {
     t => typeof t?.url === 'string' && /meshy\.ai/i.test(String(t.url))
   );
 
-  // If we can’t tell which is active (provider-dependent), close nothing.
-  const active = candidates.find(t => t.active);
+  // If we can’t tell which is active (provider-dependent), try to match by current URL.
+  let active = candidates.find(t => t.active);
+  if (!active) {
+    const currentUrl = await runBrowserScript(
+      windowId,
+      'String(location.href || \"\")',
+      'Get current Meshy tab URL (tab cleanup)'
+    ).catch(() => null);
+    if (typeof currentUrl === 'string' && currentUrl) {
+      active = candidates.find(t => String(t.url) === currentUrl);
+    }
+  }
+  // Some providers don't reliably mark active tabs. If we still can't determine an active tab,
+  // keep the first Meshy tab to prevent tab explosions across repeated runs.
+  if (!active) {
+    active = candidates[0];
+  }
   if (!active) return { closed: 0 };
 
   let closed = 0;
@@ -1069,6 +1308,34 @@ const closeExtraMeshyTabs = async (windowId: string, keepUrl?: string) => {
     closed += 1;
   }
   return { closed };
+};
+
+const summarizeUrls = (urls: Array<string | undefined | null>, limit: number) => {
+  const uniq: string[] = [];
+  const seen = new Set<string>();
+  for (const u of urls) {
+    const s = typeof u === 'string' ? u.trim() : '';
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    uniq.push(s);
+    if (uniq.length >= limit) break;
+  }
+  return uniq;
+};
+
+const summarizeTabsForOutput = (
+  tabs: Array<{ url?: string; title?: string; active?: boolean }>
+) => {
+  const activeUrl = tabs.find(t => t.active && typeof t.url === 'string')?.url;
+  const urls = summarizeUrls(
+    tabs.map(t => t.url),
+    8
+  );
+  return {
+    count: tabs.length,
+    activeUrl: typeof activeUrl === 'string' ? activeUrl : null,
+    urls,
+  };
 };
 
 const clickRigUi = async (windowId: string) => {
@@ -1163,17 +1430,59 @@ const clickRigConfirm = async (windowId: string) => {
 
 const pickLinkByFormat = (links: Array<{ url: string; text?: string | null }>, format: string) => {
   const fmt = (format || 'any').toLowerCase();
-  const wantExt = fmt === 'any' ? null : `.${fmt}`;
-  if (wantExt) {
-    const byExt = links.find(l => l.url.toLowerCase().includes(wantExt));
+  const isBadUrl = (u: string) => {
+    const l = (u || '').toLowerCase();
+    if (/\.(json|js|css|map|txt)(\\?|#|$)/i.test(u)) return true;
+    // Meshy uses "downloadable-status" JSON endpoints; don't mistake them for binary downloads.
+    if (l.includes('downloadable-status')) return true;
+    if (l.includes('/graphql') || l.includes('/trpc/')) return true;
+    if (l.includes('metrics') || l.includes('analytics')) return true;
+    return false;
+  };
+
+  const matchesExt = (u: string, ext: string) => new RegExp(`\\.${ext}(\\\\?|#|$)`, 'i').test(u);
+  const matchesFormatQuery = (u: string, ext: string) =>
+    new RegExp(
+      `(?:[?&](?:format|ext|type|fileType|file_format|fileFormat|model_format|modelFormat)=${ext})(?:[&#]|$)`,
+      'i'
+    ).test(u);
+  const isKnownModelUrl = (u: string) => /\.(glb|fbx|obj|stl|usdz|zip)(\\?|#|$)/i.test(u);
+  const isLikelyBinaryDownload = (u: string) => {
+    const l = (u || '').toLowerCase();
+    if (l.includes('downloadable-status')) return false;
+    if (isKnownModelUrl(u)) return true;
+    // Some Meshy exports are served from API endpoints without an extension, but include a format query.
+    if (
+      l.includes('download') &&
+      (matchesFormatQuery(u, 'glb') ||
+        matchesFormatQuery(u, 'fbx') ||
+        matchesFormatQuery(u, 'obj') ||
+        matchesFormatQuery(u, 'stl') ||
+        matchesFormatQuery(u, 'usdz'))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const cleaned = (links || [])
+    .map(l => ({ url: String(l.url || ''), text: l.text ?? null }))
+    .filter(l => l.url)
+    .filter(l => !isBadUrl(l.url));
+
+  if (fmt !== 'any') {
+    // Prefer exact extension matches (e.g., ".stl") first.
+    const byExt = cleaned.find(l => matchesExt(l.url, fmt));
     if (byExt) return byExt;
+    const byQuery = cleaned.find(l => matchesFormatQuery(l.url, fmt));
+    if (byQuery) return byQuery;
+    // Do not guess; a random JSON "download" endpoint is often a status API.
+    return null;
   }
-  // Fallback: prefer common formats.
-  for (const ext of ['.glb', '.fbx', '.obj', '.usdz']) {
-    const found = links.find(l => l.url.toLowerCase().includes(ext));
-    if (found) return found;
-  }
-  return links[0] || null;
+
+  // fmt=any: prefer a real model export first.
+  const model = cleaned.find(l => isLikelyBinaryDownload(l.url));
+  return model || null;
 };
 
 const ensureLibraryPage = async (input: NormalizedInput, windowId: string) => {
@@ -1288,62 +1597,55 @@ const extractTaskIdFromUrl = (url: string | undefined): string | undefined => {
 };
 
 const clickAssetByTaskId = async (windowId: string, taskId: string) => {
+  // Keep scripts short; some providers return "missing value" if the JS payload/result is too large.
   const script = `(() => {
-  const taskId = ${JSON.stringify(taskId)};
-  const lower = (s) => (s || '').toLowerCase();
-  const isVisible = (el) => {
+  const id = ${JSON.stringify(taskId)};
+  const isVis = (el) => {
     try {
       const r = el.getBoundingClientRect();
-      const style = window.getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+      const s = getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
     } catch { return false; }
   };
 
-  const anchors = Array.from(document.querySelectorAll('a[href]')).filter(a => a instanceof HTMLAnchorElement);
-  const direct = anchors.find(a => isVisible(a) && String(a.href || '').includes(taskId));
-  if (direct) {
-    // Avoid target=_blank causing tab explosion.
-    try { direct.target = '_self'; } catch {}
-    try { direct.rel = 'noopener'; } catch {}
-    try { direct.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-    try { direct.click(); } catch {}
-    return { clicked: true, method: 'anchor', href: direct.href };
-  }
-
-  // Many grids use images whose src contains /tasks/<id>/... and a parent clickable div/button.
-  const imgs = Array.from(document.querySelectorAll('img'))
-    .filter(img => isVisible(img) && String((img as HTMLImageElement).src || '').includes('/tasks/' + taskId + '/'));
-  const img = imgs[0];
-  if (img) {
-    const clickable = img.closest('a,button,[role=\"button\"],[role=\"link\"],div') as HTMLElement | null;
-    if (clickable) {
-      // If the parent is an <a>, force same-tab open.
-      try {
-        if (clickable instanceof HTMLAnchorElement) {
-          clickable.target = '_self';
-          clickable.rel = 'noopener';
-        }
-      } catch {}
-      try { clickable.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-      try { clickable.click(); } catch {}
-      return { clicked: true, method: 'img_parent', src: (img as HTMLImageElement).src };
+  // Prefer direct anchors if present.
+  try {
+    const a = Array.from(document.querySelectorAll('a[href]')).find(x => isVis(x) && String(x.href||'').includes(id));
+    if (a) {
+      try { a.target = '_self'; a.rel = 'noopener'; } catch {}
+      try { a.scrollIntoView({ block: 'center' }); } catch {}
+      try { a.click(); } catch {}
+      return JSON.stringify({ clicked: true, method: 'anchor' });
     }
+  } catch {}
+
+  // Otherwise find the preview image URL, then click a nearby clickable ancestor.
+  const imgs = Array.from(document.querySelectorAll('img')).slice(0, 2500);
+  const img = imgs.find(x => isVis(x) && String(x.currentSrc || x.src || '').includes('/tasks/' + id + '/'));
+  if (!img) return JSON.stringify({ clicked: false, method: 'no_img' });
+
+  let el = img;
+  for (let i = 0; i < 7; i += 1) {
+    const p = el && el.parentElement ? el.parentElement : null;
+    if (!p) break;
+    const tag = String(p.tagName || '').toUpperCase();
+    const role = String(p.getAttribute && p.getAttribute('role') || '').toLowerCase();
+    let clickable = tag === 'A' || tag === 'BUTTON' || role === 'button' || role === 'link';
+    try { if (!clickable && typeof p.onclick === 'function') clickable = true; } catch {}
+    try { if (!clickable && getComputedStyle(p).cursor === 'pointer') clickable = true; } catch {}
+    if (clickable) { el = p; break; }
+    el = p;
   }
 
-  // Fallback: click the first visible card/button that contains the taskId in any attribute.
-  const nodes = Array.from(document.querySelectorAll('a,button,[role=\"button\"],[role=\"link\"],div')).slice(0, 4000);
-  const pick = nodes.find(el => {
-    if (!isVisible(el as any)) return false;
-    const html = (el as HTMLElement).outerHTML || '';
-    return html.includes(taskId);
-  }) as HTMLElement | undefined;
-  if (pick) {
-    try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-    try { pick.click(); } catch {}
-    return { clicked: true, method: 'attr_fallback' };
-  }
-
-  return { clicked: false };
+  try {
+    if (el && el.tagName && String(el.tagName).toUpperCase() === 'A') {
+      el.target = '_self';
+      el.rel = 'noopener';
+    }
+  } catch {}
+  try { el.scrollIntoView({ block: 'center' }); } catch {}
+  try { el.click(); } catch {}
+  return JSON.stringify({ clicked: true, method: 'img_ancestor' });
 })()`;
   return await runBrowserScript(windowId, script, 'Select Meshy asset by taskId');
 };
@@ -1406,6 +1708,14 @@ const waitForNewLibraryAssetUrl = async (
   }
   const current = await getLibraryAssetUrls(input, windowId).catch(() => []);
   return current.find(u => !baselineSet.has(u));
+};
+
+const getTopLibraryAssetUrl = async (
+  input: NormalizedInput,
+  windowId: string
+): Promise<string | undefined> => {
+  const urls = await getLibraryAssetUrls(input, windowId).catch(() => []);
+  return urls && urls.length > 0 ? urls[0] : undefined;
 };
 
 const getCurrentUrl = async (windowId: string): Promise<string | undefined> => {
@@ -1521,12 +1831,14 @@ const waitForLinks = async (windowId: string, maxWaitMs: number, pollMs: number)
 };
 
 const safeNavigate = async (windowId: string, url: string, reason: string) => {
+  const origin = getOrigin(await getCurrentUrl(windowId));
+  const normalized = normalizeToMeshyTaskUrl(origin, url) || url;
   await runTool({
     toolName: 'p1_browser',
     args: {
       action: 'navigate',
       windowId,
-      url,
+      url: normalized,
       timeout_ms: NAVIGATION_TIMEOUT_MS,
     },
     reason,
@@ -1539,6 +1851,7 @@ const installDownloadNetworkRecorder = async (windowId: string) => {
   const lower = (s) => (s || '').toLowerCase();
   const looksLikeDownload = (u) => {
     const l = lower(u);
+    if (l.includes('downloadable-status')) return false;
     return (
       l.includes('download') ||
       l.includes('export') ||
@@ -1548,6 +1861,7 @@ const installDownloadNetworkRecorder = async (windowId: string) => {
       l.includes('.glb') ||
       l.includes('.fbx') ||
       l.includes('.obj') ||
+      l.includes('.stl') ||
       l.includes('.usdz') ||
       l.includes('.zip')
     );
@@ -1594,7 +1908,7 @@ const installDownloadNetworkRecorder = async (windowId: string) => {
           const text = await cloned.text().catch(() => '');
           if (text && text.length < 400_000) {
             // Look for obvious download URL fields in JSON-ish payloads.
-            const urlRe = /(https?:\\/\\/[^\\s\"']+\\.(?:glb|fbx|obj|usdz|zip)(?:\\?[^\\s\"']*)?)/gi;
+            const urlRe = /(https?:\\/\\/[^\\s\"']+\\.(?:glb|fbx|obj|stl|usdz|zip)(?:\\?[^\\s\"']*)?)/gi;
             let m = null;
             let count = 0;
             while ((m = urlRe.exec(text)) && count < 30) {
@@ -1731,12 +2045,81 @@ const resolveToLocalPath = async (
 const run = async () => {
   const raw = resolveToolInput();
   const input = normalizeInput(raw);
+  const awaitMode = input.mode === 'await';
+
+  const agentId = resolveAgentId();
+  const sessionId = resolveSessionId('web-tools');
+  const sessionState = readSessionState(agentId, sessionId);
+  if (!input.windowId && sessionState?.windowId) {
+    // Reuse the last Meshy window for this chat session to avoid spawning dozens of tabs/windows.
+    (input as any).windowId = sessionState.windowId;
+  }
+
+  const buildChatDeepLink = () => {
+    const scheme =
+      (process.env.AGLIT_APP_SCHEME && process.env.AGLIT_APP_SCHEME.trim()) ||
+      (process.env.NODE_ENV === 'production' ? 'aglit-ai' : 'aglit-ai-dev');
+    const deepLink = `${scheme}://chats/${encodeURIComponent(sessionId)}?agentId=${encodeURIComponent(agentId)}&mode=chat`;
+    return { agentId, sessionId, scheme, deepLink };
+  };
+
+  const spawnModelInAvatarIfRequested = async (modelUrl: string, downloadedFilePath?: string) => {
+    if (!input.openInAvatar) return null;
+    const preferredUrl =
+      downloadedFilePath && fs.existsSync(downloadedFilePath)
+        ? pathToFileURL(downloadedFilePath).toString()
+        : modelUrl;
+    // Avoid regex literals containing `//` here: our action-tool TS->JS transpiler does a
+    // simplistic `//` comment strip and can corrupt such regexes.
+    const isSupportedUrl =
+      typeof preferredUrl === 'string' &&
+      (preferredUrl.startsWith('http://') ||
+        preferredUrl.startsWith('https://') ||
+        preferredUrl.startsWith('file://'));
+    if (!isSupportedUrl) return null;
+
+    const link = buildChatDeepLink();
+    const result = await runTool({
+      toolName: 'p1_avatar',
+      args: {
+        action: 'spawn_object',
+        object: { type: 'model', modelUrl: preferredUrl },
+      },
+      reason: 'Spawn Meshy model in avatar scene',
+      timeoutMs: TOOL_TIMEOUT_MS,
+    }).catch(() => null);
+
+    const meta = unwrapToolResult(result) || {};
+    const objectId =
+      typeof (meta as any).objectId === 'string'
+        ? (meta as any).objectId
+        : typeof (meta as any).id === 'string'
+          ? (meta as any).id
+          : null;
+    return { ...link, objectId, modelUrl: preferredUrl };
+  };
 
   const nav = await pickBaseUrl(input);
+  if (nav.windowId) {
+    writeSessionState(agentId, sessionId, {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      windowId: nav.windowId,
+    });
+  }
   if (input.waitMs) await sleep(input.waitMs);
 
   if (input.action !== 'open' && input.action !== 'login') {
-    const auth = await ensureLoggedInOrExplain(nav.windowId);
+    let auth = await ensureLoggedInOrExplain(nav.windowId);
+    // Recover from blank/404 pages by navigating to a stable entrypoint and re-checking.
+    if (!auth.ok && (auth.reason === 'bad_page' || auth.reason === 'empty_page')) {
+      const origin = getOrigin(nav.url);
+      await navigateTo(assetsUrl(origin), input, 'Recover Meshy page (assets)', true).catch(
+        () => null
+      );
+      await sleep(750);
+      auth = await ensureLoggedInOrExplain(nav.windowId);
+    }
     if (!auth.ok) {
       throw new Error(
         'Meshy login required. Please log in to meshy.ai in the opened browser window, then rerun this tool.'
@@ -1748,10 +2131,242 @@ const run = async () => {
   let finalUrl = nav.url;
   let finalTitle = nav.title;
 
+  const downloadAssetFlow = async (assetUrl?: string) => {
+    const taskId = extractTaskIdFromAnything(assetUrl);
+    if (assetUrl) {
+      if (taskId && !/^https?:\/\//i.test(assetUrl)) {
+        const opened = await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId).catch(
+          () => null
+        );
+        if (!opened?.opened) {
+          await safeNavigate(
+            nav.windowId,
+            `https://app.meshy.ai/task/${taskId}`,
+            'Open Meshy task (download fallback)'
+          );
+        }
+      } else {
+        // Meshy "task" links frequently redirect or 404 depending on host/session state.
+        // Prefer opening via the library grid if we have a taskId.
+        if (taskId) {
+          const opened = await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId).catch(
+            () => null
+          );
+          if (!opened?.opened) {
+            await safeNavigate(
+              nav.windowId,
+              `https://app.meshy.ai/task/${taskId}`,
+              'Open Meshy task (download fallback)'
+            );
+          }
+        } else {
+          await safeNavigate(nav.windowId, assetUrl, 'Open Meshy asset for download');
+        }
+        await sleep(Math.min(Math.max(250, input.waitMs), 2000));
+        const bad = await pageLooksNotFound(nav.windowId).catch(() => false);
+        if (bad && taskId) {
+          await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId);
+        }
+      }
+      // Give the viewer a moment to load the GLB so performance/resource hints work.
+      await sleep(1500);
+    } else {
+      // No assetUrl: assume an asset is already open in this tab.
+      await sleep(500);
+    }
+
+    // Some Meshy pages hide export links behind a button/menu, or start downloads via JS.
+    const baselineUrl = await getCurrentUrl(nav.windowId);
+    const tabsBefore = await listBrowserTabs(nav.windowId).catch(() => []);
+
+    // Install a network recorder so we can catch export URLs that are only visible in fetch/XHR.
+    await installDownloadNetworkRecorder(nav.windowId).catch(() => null);
+
+    // Try to trigger export/download UI first (best-effort; may no-op if already visible).
+    await revealDownloadUi(nav.windowId).catch(() => null);
+    await sleep(450);
+    await clickExportFormat(nav.windowId, input.format).catch(() => null);
+    await sleep(650);
+    await clickPrimaryDownload(nav.windowId).catch(() => null);
+    await sleep(900);
+
+    const requestedFormat = input.format;
+    let usedFormat = requestedFormat;
+    const pollMs = Math.max(750, input.pollIntervalMs);
+    // Meshy sometimes queues exports (especially non-GLB). Allow a longer wait here, bounded by maxWaitMs.
+    const primaryDeadline = Date.now() + Math.min(10 * 60 * 1000, input.maxWaitMs);
+
+    let links: any = null;
+    let picked: any = null;
+    let pickedUrl: string | null = null;
+
+    const tryPickOnce = async (formatToUse: string) => {
+      const outLinks = await extractDownloadLinks(nav.windowId).catch(() => null);
+      const linkList = Array.isArray(outLinks?.links)
+        ? (outLinks.links as Array<{ url: string; text?: string | null }>)
+        : [];
+
+      const tabsAfter = await listBrowserTabs(nav.windowId).catch(() => []);
+      const beforeSet = new Set(tabsBefore.map(t => t.url).filter(Boolean) as string[]);
+      const newTabUrls = tabsAfter
+        .map(t => t.url)
+        .filter(Boolean)
+        .filter(u => !beforeSet.has(u));
+      const currentUrl = await getCurrentUrl(nav.windowId).catch(() => undefined);
+      const tabCandidates = [
+        ...(newTabUrls as string[]),
+        ...(currentUrl && currentUrl !== baselineUrl ? [currentUrl] : []),
+      ]
+        .filter(Boolean)
+        .map(u => ({ url: String(u), text: 'tab_or_nav' }));
+
+      const recorded = await readDownloadNetworkRecorder(nav.windowId).catch(() => null);
+      const recordedUrls = Array.isArray((recorded as any)?.urls)
+        ? ((recorded as any).urls as any[]).map(e => ({
+            url: String(e.url || ''),
+            text: (e.kind || null) as any,
+          }))
+        : [];
+
+      const recent = await getRecentDownloadCandidates(nav.windowId).catch(() => null);
+      const recentList = Array.isArray((recent as any)?.urls)
+        ? ((recent as any).urls as string[]).map(u => ({ url: u, text: 'performance' }))
+        : [];
+
+      const statusFetched =
+        taskId && looksLikeUuid(taskId)
+          ? await fetchDownloadableStatusExportUrls(nav.windowId, taskId).catch(() => null)
+          : null;
+      const statusFetchedList = Array.isArray((statusFetched as any)?.urls)
+        ? ((statusFetched as any).urls as string[]).map(u => ({
+            url: String(u),
+            text: 'downloadable_status_json',
+          }))
+        : [];
+
+      const candidates = [
+        ...linkList,
+        ...tabCandidates,
+        ...recordedUrls,
+        ...recentList,
+        ...statusFetchedList,
+      ].filter(c => c && typeof (c as any).url === 'string' && String((c as any).url).trim());
+
+      const pick = candidates.length > 0 ? pickLinkByFormat(candidates as any, formatToUse) : null;
+      const url = pick?.url ? String(pick.url) : null;
+
+      return {
+        outLinks,
+        linkList,
+        tabsAfter,
+        recorded,
+        recent,
+        statusFetched,
+        candidatesCount: candidates.length,
+        pick,
+        url,
+      };
+    };
+
+    // Phase 1: wait for an export URL that matches the requested format.
+    while (!pickedUrl && Date.now() < primaryDeadline) {
+      const snap = await tryPickOnce(requestedFormat);
+      const recorderUrls = Array.isArray((snap as any)?.recorded?.urls)
+        ? ((snap as any).recorded.urls as any[]).map((e: any) =>
+            typeof e?.url === 'string' ? e.url : ''
+          )
+        : [];
+      const perfUrls = Array.isArray((snap as any)?.recent?.urls)
+        ? ((snap as any).recent.urls as any[] as any[]).map((u: any) => String(u || ''))
+        : [];
+      const statusUrls = Array.isArray((snap as any)?.statusFetched?.urls)
+        ? ((snap as any).statusFetched.urls as any[] as any[]).map((u: any) => String(u || ''))
+        : [];
+      links = {
+        ...(snap.outLinks || {}),
+        tabsBefore: summarizeTabsForOutput(tabsBefore as any),
+        tabsAfter: summarizeTabsForOutput((snap.tabsAfter || []) as any),
+        recorder: { count: recorderUrls.length, urls: summarizeUrls(recorderUrls, 8) },
+        performance: { count: perfUrls.length, urls: summarizeUrls(perfUrls, 8) },
+        downloadableStatus: { count: statusUrls.length, urls: summarizeUrls(statusUrls, 8) },
+        candidatesCount: snap.candidatesCount,
+      };
+      if (snap.url) {
+        pickedUrl = snap.url;
+        picked = snap.pick;
+        usedFormat = requestedFormat;
+        break;
+      }
+      await sleep(pollMs);
+    }
+
+    // Phase 2: if the requested format never surfaced, fall back to "any" (best-effort).
+    if (!pickedUrl && requestedFormat !== 'any') {
+      const fallbackDeadline = Date.now() + 30000;
+      while (!pickedUrl && Date.now() < fallbackDeadline) {
+        const snap = await tryPickOnce('any');
+        const recorderUrls = Array.isArray((snap as any)?.recorded?.urls)
+          ? ((snap as any).recorded.urls as any[]).map((e: any) =>
+              typeof e?.url === 'string' ? e.url : ''
+            )
+          : [];
+        const perfUrls = Array.isArray((snap as any)?.recent?.urls)
+          ? ((snap as any).recent.urls as any[] as any[]).map((u: any) => String(u || ''))
+          : [];
+        const statusUrls = Array.isArray((snap as any)?.statusFetched?.urls)
+          ? ((snap as any).statusFetched.urls as any[] as any[]).map((u: any) => String(u || ''))
+          : [];
+        links = {
+          ...(snap.outLinks || {}),
+          tabsBefore: summarizeTabsForOutput(tabsBefore as any),
+          tabsAfter: summarizeTabsForOutput((snap.tabsAfter || []) as any),
+          recorder: { count: recorderUrls.length, urls: summarizeUrls(recorderUrls, 8) },
+          performance: { count: perfUrls.length, urls: summarizeUrls(perfUrls, 8) },
+          downloadableStatus: { count: statusUrls.length, urls: summarizeUrls(statusUrls, 8) },
+          candidatesCount: snap.candidatesCount,
+        };
+        if (snap.url) {
+          pickedUrl = snap.url;
+          picked = snap.pick;
+          usedFormat = 'any';
+          break;
+        }
+        await sleep(pollMs);
+      }
+    }
+
+    if (!pickedUrl) {
+      throw new Error('Could not find any download links on the Meshy page.');
+    }
+
+    const extGuess =
+      (pickedUrl.toLowerCase().match(/\.(glb|fbx|obj|stl|usdz)(\\?|#|$)/i)?.[1] as
+        | string
+        | undefined) || (usedFormat !== 'any' ? usedFormat : 'glb');
+    const fileName = `meshy-asset-${Date.now()}.${extGuess}`;
+    const filePath = await downloadUrlToSessionFile(nav.windowId, pickedUrl, fileName);
+    const avatar = await spawnModelInAvatarIfRequested(pickedUrl, filePath).catch(() => null);
+
+    return {
+      taskId,
+      links,
+      picked,
+      downloaded: {
+        filePath,
+        fileUrl: pathToFileURL(filePath).toString(),
+        fileName,
+        url: pickedUrl,
+      },
+      avatar,
+      formatRequested: requestedFormat,
+      formatUsed: usedFormat,
+    };
+  };
+
   if (input.action === 'open') {
     // Navigate to a stable page within the same origin as the selected base URL.
     const origin = getOrigin(nav.url);
-    const opened = await navigateTo(workspaceUrl(origin), input, 'Open Meshy workspace', true);
+    const opened = await navigateTo(assetsUrl(origin), input, 'Open Meshy assets', true);
     finalUrl = opened.url || finalUrl;
     finalTitle = opened.title || finalTitle;
     // Debug helpers for "blank page" reports.
@@ -1760,6 +2375,17 @@ const run = async () => {
       '({ bodyLen: (document.body?.innerText || \"\").trim().length })',
       'Measure Meshy page body text'
     ).catch(() => null);
+    const badPage =
+      (await pageLooksNotFound(opened.windowId).catch(() => false)) ||
+      (typeof (bodyStats as any)?.bodyLen === 'number' && (bodyStats as any).bodyLen < 40);
+    if (badPage) {
+      // /assets can intermittently 404 depending on host redirects and login state. Fall back to the
+      // workspace/library page which tends to be more stable.
+      await ensureLibraryPage(input, opened.windowId);
+      const info = await getPageInfo(opened.windowId, 'Meshy open: library fallback info');
+      finalUrl = info.url || finalUrl;
+      finalTitle = info.title || finalTitle;
+    }
     const auth = await ensureLoggedInOrExplain(opened.windowId).catch(() => ({ ok: true }));
     const shot = await captureScreenshot(
       opened.appId || nav.appId,
@@ -1779,20 +2405,45 @@ const run = async () => {
     (nav as any).appId = opened.appId ?? nav.appId;
     (nav as any).capturePath = opened.capturePath ?? nav.capturePath;
     (nav as any).screenshotPath = (opened as any).screenshotPath ?? nav.screenshotPath;
+    if (opened.windowId) {
+      writeSessionState(agentId, sessionId, {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        windowId: opened.windowId,
+      });
+    }
+    // Cleanup duplicates (Meshy can spawn many SPA tabs over repeated runs).
+    data = {
+      ...(data || {}),
+      tabCleanup: await closeExtraMeshyTabs(opened.windowId, finalUrl).catch(() => undefined),
+    };
   } else if (input.action === 'login') {
     // Best-effort login initiation. We can click through to Google OAuth, but user may still need
     // to complete the flow (account selection, 2FA) in the browser.
     const origin = getOrigin(nav.url);
-    const opened = await navigateTo(
-      workspaceUrl(origin),
-      input,
-      'Open Meshy workspace for login',
-      true
-    );
+    const opened = await navigateTo(assetsUrl(origin), input, 'Open Meshy assets for login', true);
     finalUrl = opened.url || finalUrl;
     finalTitle = opened.title || finalTitle;
     (nav as any).windowId = opened.windowId;
     (nav as any).appId = opened.appId ?? nav.appId;
+    if (opened.windowId) {
+      writeSessionState(agentId, sessionId, {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        windowId: opened.windowId,
+      });
+    }
+
+    // If we landed on a 404/blank, recover to the workspace/library view before attempting clicks.
+    const preBad =
+      (await pageLooksNotFound(opened.windowId).catch(() => false)) ||
+      !(await pageLooksNonEmpty(opened.windowId).catch(() => true));
+    if (preBad) {
+      await ensureLibraryPage(input, opened.windowId);
+      const info = await getPageInfo(opened.windowId, 'Meshy login: library fallback info');
+      finalUrl = info.url || finalUrl;
+      finalTitle = info.title || finalTitle;
+    }
 
     const before = await ensureLoggedInOrExplain(opened.windowId).catch(() => ({ ok: true }));
     // If already logged in, do not click anything (and avoid tab enumeration).
@@ -1818,7 +2469,7 @@ const run = async () => {
       const after = await ensureLoggedInOrExplain(opened.windowId).catch(() => ({ ok: true }));
 
       let waited: any = null;
-      if (input.waitForResult) {
+      if (awaitMode) {
         waited = await waitForLoggedIn(
           opened.windowId,
           input.maxWaitMs,
@@ -1847,11 +2498,16 @@ const run = async () => {
         beforeLoginOk: Boolean((before as any)?.ok),
         clickedLogin,
         clickedGoogle,
-        tabsBefore,
-        tabsAfter,
+        tabsBefore: summarizeTabsForOutput(tabsBefore as any),
+        tabsAfter: summarizeTabsForOutput(tabsAfter as any),
         oauthUrl,
         waited,
         needsUserAction: Boolean(oauthUrl) || Boolean(!(after as any)?.ok),
+      };
+      // Cleanup extra Meshy tabs created by the OAuth flow (best-effort; keep the active tab).
+      data = {
+        ...(data || {}),
+        tabCleanup: await closeExtraMeshyTabs(opened.windowId, finalUrl).catch(() => undefined),
       };
     }
   } else if (input.action === 'open_asset') {
@@ -1862,20 +2518,18 @@ const run = async () => {
 
     // Prefer library-card open for task IDs (direct /task/:id deep links can 404 in some sessions).
     let opened: any = null;
-    if (taskId && !/^https?:\/\//i.test(input.assetUrl)) {
-      opened = await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId);
+    if (taskId) {
+      // Try library first even when the user passes a full task URL, to avoid opening a 404 tab.
+      opened = await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId).catch(() => null);
+      if (!opened?.opened) {
+        await safeNavigate(nav.windowId, input.assetUrl, 'Open Meshy asset (navigate fallback)');
+        await sleep(Math.min(Math.max(200, input.waitMs), 2000));
+        opened = { opened: true, url: await getCurrentUrl(nav.windowId) };
+      }
     } else {
       await safeNavigate(nav.windowId, input.assetUrl, 'Open Meshy asset (navigate)');
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
-
-      const bad =
-        (await pageLooksNotFound(nav.windowId).catch(() => false)) ||
-        !(await pageLooksNonEmpty(nav.windowId).catch(() => true));
-      if (bad && taskId) {
-        opened = await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId);
-      } else {
-        opened = { opened: true, url: await getCurrentUrl(nav.windowId) };
-      }
+      opened = { opened: true, url: await getCurrentUrl(nav.windowId) };
     }
 
     const info = await getPageInfo(nav.windowId, 'Meshy asset page info');
@@ -1909,14 +2563,14 @@ const run = async () => {
       if (newLink) createdUrl = newLink;
     }
     if (
-      input.waitForResult &&
+      awaitMode &&
       (!createdUrl || createdUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(createdUrl))
     ) {
       const fromLibrary = await waitForNewLibraryAssetUrl(
         input,
         nav.windowId,
         baselineLibraryUrls,
-        3 * 60 * 1000,
+        input.maxWaitMs,
         input.pollIntervalMs
       ).catch(() => undefined);
       if (fromLibrary) createdUrl = fromLibrary;
@@ -1937,37 +2591,23 @@ const run = async () => {
       }
     }
 
-    // Download/export links can be slow to appear and are not required to return createdUrl.
-    // Only block on link discovery when the caller actually requested a download.
     let links: any = null;
-    if (input.downloadResult) {
-      if (input.waitForResult) {
-        links = await waitForLinks(nav.windowId, input.maxWaitMs, input.pollIntervalMs);
-      } else {
-        links = await extractDownloadLinks(nav.windowId);
-      }
+    let downloaded: any = null;
+    let avatar: any = null;
+    if (awaitMode) {
+      // Only resolve when an actual export has been downloaded.
+      const dl = await downloadAssetFlow(createdUrl);
+      links = dl.links;
+      downloaded = dl.downloaded;
+      avatar = dl.avatar;
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
-    }
-
-    let downloaded: any = null;
-    if (input.downloadResult && links && Array.isArray(links.links) && links.links.length > 0) {
-      const pick = pickLinkByFormat(links.links, input.format);
-      if (pick?.url) {
-        const extGuess =
-          (pick.url.toLowerCase().match(/\\.(glb|fbx|obj|usdz)(\\?|#|$)/i)?.[1] as
-            | string
-            | undefined) || (input.format !== 'any' ? input.format : 'glb');
-        const fileName = `meshy-model-${Date.now()}.${extGuess}`;
-        const filePath = await downloadUrlToSessionFile(nav.windowId, pick.url, fileName);
-        downloaded = { url: pick.url, filePath, fileName };
-      }
     }
 
     const info = await getPageInfo(nav.windowId, 'Meshy text-to-3d page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { submit, links, downloaded, createdUrl };
+    data = { submit, links, downloaded, avatar, createdUrl };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'list_assets') {
     await ensureLibraryPage(input, nav.windowId);
@@ -2011,12 +2651,13 @@ const run = async () => {
         'Could not find an <input type="file"> on the Meshy page to upload the source image.'
       );
     }
-    const selectResult = await uploadFileToInput(
+    const selectResultRaw = await uploadFileToInput(
       nav.windowId,
       fileInput.selector,
       localImagePath,
       'Upload source image to Meshy'
     );
+    const selectResult = summarizeBrowserFileSelectResult(selectResultRaw);
     await sleep(600);
 
     const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
@@ -2031,14 +2672,14 @@ const run = async () => {
       if (newLink) createdUrl = newLink;
     }
     if (
-      input.waitForResult &&
+      awaitMode &&
       (!createdUrl || createdUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(createdUrl))
     ) {
       const fromLibrary = await waitForNewLibraryAssetUrl(
         input,
         nav.windowId,
         baselineLibraryUrls,
-        3 * 60 * 1000,
+        input.maxWaitMs,
         input.pollIntervalMs
       ).catch(() => undefined);
       if (fromLibrary) createdUrl = fromLibrary;
@@ -2060,28 +2701,15 @@ const run = async () => {
     }
 
     let links: any = null;
-    if (input.downloadResult) {
-      if (input.waitForResult) {
-        links = await waitForLinks(nav.windowId, input.maxWaitMs, input.pollIntervalMs);
-      } else {
-        links = await extractDownloadLinks(nav.windowId);
-      }
+    let downloaded: any = null;
+    let avatar: any = null;
+    if (awaitMode) {
+      const dl = await downloadAssetFlow(createdUrl);
+      links = dl.links;
+      downloaded = dl.downloaded;
+      avatar = dl.avatar;
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
-    }
-
-    let downloaded: any = null;
-    if (input.downloadResult && links && Array.isArray(links.links) && links.links.length > 0) {
-      const pick = pickLinkByFormat(links.links, input.format);
-      if (pick?.url) {
-        const extGuess =
-          (pick.url.toLowerCase().match(/\.(glb|fbx|obj|usdz)(\\?|#|$)/i)?.[1] as
-            | string
-            | undefined) || (input.format !== 'any' ? input.format : 'glb');
-        const fileName = `meshy-model-${Date.now()}.${extGuess}`;
-        const filePath = await downloadUrlToSessionFile(nav.windowId, pick.url, fileName);
-        downloaded = { url: pick.url, filePath, fileName };
-      }
     }
 
     const info = await getPageInfo(nav.windowId, 'Meshy create page info');
@@ -2093,6 +2721,7 @@ const run = async () => {
       submit,
       links,
       downloaded,
+      avatar,
       localImagePath,
       createdUrl,
     };
@@ -2169,12 +2798,13 @@ const run = async () => {
           error: 'texture_file_input_not_found',
         };
       } else {
-        const selectResult = await uploadFileToInput(
+        const selectResultRaw = await uploadFileToInput(
           nav.windowId,
           inputEl.selector,
           localPaths[0]!,
           'Upload texture/style image to Meshy'
         );
+        const selectResult = summarizeBrowserFileSelectResult(selectResultRaw);
         uploadResult = { inputEl, selectResult, uploaded: localPaths[0] };
         await sleep(600);
       }
@@ -2194,17 +2824,20 @@ const run = async () => {
       if (newLink) createdUrl = newLink;
     }
     // Texturing often does NOT navigate to a task page; the result appears in "My Assets".
-    // Always do a short library-delta lookup to return a task URL, even when waitForResult=false.
     if (!createdUrl || createdUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(createdUrl)) {
-      const timeoutMs = input.waitForResult ? 3 * 60 * 1000 : Math.min(60_000, input.maxWaitMs);
-      const fromLibrary = await waitForNewLibraryAssetUrl(
-        input,
-        nav.windowId,
-        baselineLibraryUrls,
-        timeoutMs,
-        input.pollIntervalMs
-      ).catch(() => undefined);
-      if (fromLibrary) createdUrl = fromLibrary;
+      if (awaitMode) {
+        const fromLibrary = await waitForNewLibraryAssetUrl(
+          input,
+          nav.windowId,
+          baselineLibraryUrls,
+          input.maxWaitMs,
+          input.pollIntervalMs
+        ).catch(() => undefined);
+        if (fromLibrary) createdUrl = fromLibrary;
+      } else {
+        const top = await getTopLibraryAssetUrl(input, nav.windowId).catch(() => undefined);
+        if (top) createdUrl = top;
+      }
     }
     createdUrl = normalizeToMeshyTaskUrl(getOrigin(nav.url), createdUrl) || createdUrl;
 
@@ -2224,150 +2857,35 @@ const run = async () => {
     }
 
     let links: any = null;
-    if (input.downloadResult) {
-      if (input.waitForResult) {
-        links = await waitForLinks(nav.windowId, input.maxWaitMs, input.pollIntervalMs);
-      } else {
-        links = await extractDownloadLinks(nav.windowId);
-      }
+    let downloaded: any = null;
+    let avatar: any = null;
+    if (awaitMode) {
+      const dl = await downloadAssetFlow(createdUrl);
+      links = dl.links;
+      downloaded = dl.downloaded;
+      avatar = dl.avatar;
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
-    }
-
-    let downloaded: any = null;
-    if (input.downloadResult && links && Array.isArray(links.links) && links.links.length > 0) {
-      const pick = pickLinkByFormat(links.links, input.format);
-      if (pick?.url) {
-        const extGuess =
-          (pick.url.toLowerCase().match(/\.(glb|fbx|obj|usdz)(\\?|#|$)/i)?.[1] as
-            | string
-            | undefined) || (input.format !== 'any' ? input.format : 'glb');
-        const fileName = `meshy-model-${Date.now()}.${extGuess}`;
-        const filePath = await downloadUrlToSessionFile(nav.windowId, pick.url, fileName);
-        downloaded = { url: pick.url, filePath, fileName };
-      }
     }
 
     const info = await getPageInfo(nav.windowId, 'Meshy texture page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { uploadResult, submit, links, downloaded, localPaths, createdUrl };
+    data = { uploadResult, submit, links, downloaded, avatar, localPaths, createdUrl };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'download_asset') {
-    const taskId = extractTaskIdFromAnything(input.assetUrl);
-    if (input.assetUrl) {
-      if (taskId && !/^https?:\/\//i.test(input.assetUrl)) {
-        await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId);
-      } else {
-        await safeNavigate(nav.windowId, input.assetUrl, 'Open Meshy asset for download');
-        await sleep(Math.min(Math.max(200, input.waitMs), 2000));
-        const bad = await pageLooksNotFound(nav.windowId).catch(() => false);
-        if (bad && taskId) {
-          await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId);
-        }
-      }
-      // Give the viewer a moment to load the GLB so performance/resource hints work.
-      await sleep(1500);
-    } else {
-      // No assetUrl: assume an asset is already open in this tab.
-      await sleep(500);
-    }
-
-    // Some Meshy pages hide export links behind a button/menu, or start downloads via JS.
-    const baselineUrl = await getCurrentUrl(nav.windowId);
-    const tabsBefore = await listBrowserTabs(nav.windowId).catch(() => []);
-
-    // Install a network recorder so we can catch export URLs that are only visible in fetch/XHR.
-    await installDownloadNetworkRecorder(nav.windowId).catch(() => null);
-
-    let links = await extractDownloadLinks(nav.windowId);
-    if (!Array.isArray((links as any)?.links) || (links as any).links.length === 0) {
-      await revealDownloadUi(nav.windowId).catch(() => null);
-      await sleep(450);
-      await clickExportFormat(nav.windowId, input.format).catch(() => null);
-      await sleep(650);
-      await clickPrimaryDownload(nav.windowId).catch(() => null);
-      await sleep(900);
-      links = await extractDownloadLinks(nav.windowId);
-    }
-    const list = Array.isArray(links?.links)
-      ? (links.links as Array<{ url: string; text?: string | null }>)
-      : [];
-
-    let picked = list.length > 0 ? pickLinkByFormat(list, input.format) : null;
-    let pickedUrl = picked?.url || null;
-    if (!pickedUrl) {
-      const tabsAfter = await listBrowserTabs(nav.windowId).catch(() => []);
-      const beforeSet = new Set(tabsBefore.map(t => t.url).filter(Boolean) as string[]);
-      const newTabUrls = tabsAfter
-        .map(t => t.url)
-        .filter(Boolean)
-        .filter(u => !beforeSet.has(u));
-      const currentUrl = await getCurrentUrl(nav.windowId).catch(() => undefined);
-      const tabCandidates = [
-        ...(newTabUrls as string[]),
-        ...(currentUrl && currentUrl !== baselineUrl ? [currentUrl] : []),
-      ]
-        .filter(Boolean)
-        .map(u => ({ url: String(u), text: 'tab_or_nav' }));
-      const fromTabs =
-        tabCandidates.length > 0 ? pickLinkByFormat(tabCandidates, input.format) : null;
-      if (fromTabs?.url) {
-        pickedUrl = fromTabs.url;
-        picked = { url: pickedUrl, text: 'tab_or_nav' };
-        links = { ...(links as any), tabsAfter, tabsBefore };
-      }
-    }
-    if (!pickedUrl) {
-      const recorded = await readDownloadNetworkRecorder(nav.windowId).catch(() => null);
-      const recordedUrls = Array.isArray((recorded as any)?.urls)
-        ? ((recorded as any).urls as any[]).map(e => ({
-            url: String(e.url || ''),
-            text: (e.kind || null) as any,
-          }))
-        : [];
-      const fromRecorder =
-        recordedUrls.length > 0 ? pickLinkByFormat(recordedUrls, input.format) : null;
-      if (fromRecorder?.url) {
-        pickedUrl = fromRecorder.url;
-        picked = { url: pickedUrl, text: 'recorder' };
-        links = { ...(links as any), recorder: recorded };
-      } else {
-        const recent = await getRecentDownloadCandidates(nav.windowId).catch(() => null);
-        const recentList = Array.isArray((recent as any)?.urls)
-          ? ((recent as any).urls as string[]).map(u => ({ url: u, text: null }))
-          : [];
-        const fromPerf = recentList.length > 0 ? pickLinkByFormat(recentList, input.format) : null;
-        if (fromPerf?.url) {
-          pickedUrl = fromPerf.url;
-          picked = { url: pickedUrl, text: 'performance' };
-          links = { ...(links as any), performance: recent, recorder: recorded };
-        } else {
-          links = { ...(links as any), recorder: recorded, performance: recent };
-        }
-      }
-    }
-
-    if (!pickedUrl) {
-      throw new Error('Could not find any download links on the Meshy page.');
-    }
-
-    const extGuess =
-      (pickedUrl.toLowerCase().match(/\\.(glb|fbx|obj|usdz)(\\?|#|$)/i)?.[1] as
-        | string
-        | undefined) || (input.format !== 'any' ? input.format : 'glb');
-    const fileName = `meshy-asset-${Date.now()}.${extGuess}`;
-    const filePath = await downloadUrlToSessionFile(nav.windowId, pickedUrl, fileName);
-    data = { links, picked, downloaded: { filePath, fileName, url: pickedUrl } };
+    const dl = await downloadAssetFlow(input.assetUrl);
 
     const info = await getPageInfo(nav.windowId, 'Meshy download page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { ...(data || {}), taskId };
+    data = { ...(dl as any) };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'rig_humanoid') {
     // Capture a baseline library snapshot so we can identify the newly-created rigging task.
-    const baselineLibraryUrls = await getLibraryAssetUrls(input, nav.windowId).catch(() => []);
+    const baselineLibraryUrls = awaitMode
+      ? await getLibraryAssetUrls(input, nav.windowId).catch(() => [])
+      : [];
 
     // Best-effort: Meshy UI changes frequently; we use broad heuristics to locate "Rig/Auto Rig" actions.
     if (input.assetUrl) {
@@ -2389,7 +2907,8 @@ const run = async () => {
 
     // Try a few passes: open rig UI, then confirm/start.
     const clicks: any[] = [];
-    for (let i = 0; i < 3; i += 1) {
+    const passes = awaitMode ? 3 : 1;
+    for (let i = 0; i < passes; i += 1) {
       const rig = await clickRigUi(nav.windowId).catch(() => null);
       if (rig) clicks.push({ step: 'open_rig_ui', ...rig });
       await sleep(650);
@@ -2398,8 +2917,8 @@ const run = async () => {
       await sleep(950);
     }
 
-    let riggedUrl = await waitForUrlChange(nav.windowId, baselineUrl, 10000);
-    if (riggedUrl === baselineUrl) {
+    let riggedUrl = await waitForUrlChange(nav.windowId, baselineUrl, awaitMode ? 10000 : 8000);
+    if (riggedUrl === baselineUrl && awaitMode) {
       const newLink = await waitForNewAssetLink(
         nav.windowId,
         baselineLinks,
@@ -2409,14 +2928,14 @@ const run = async () => {
       if (newLink) riggedUrl = newLink;
     }
     if (
-      input.waitForResult &&
+      awaitMode &&
       (!riggedUrl || riggedUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(riggedUrl))
     ) {
       const fromLibrary = await waitForNewLibraryAssetUrl(
         input,
         nav.windowId,
         baselineLibraryUrls,
-        3 * 60 * 1000,
+        input.maxWaitMs,
         input.pollIntervalMs
       ).catch(() => undefined);
       if (fromLibrary) riggedUrl = fromLibrary;
@@ -2436,14 +2955,14 @@ const run = async () => {
       }
     }
 
-    // Export/download links are optional; only block when caller wants to download.
     let links: any = null;
-    if (input.downloadResult) {
-      if (input.waitForResult) {
-        links = await waitForLinks(nav.windowId, input.maxWaitMs, input.pollIntervalMs);
-      } else {
-        links = await extractDownloadLinks(nav.windowId);
-      }
+    let downloaded: any = null;
+    let avatar: any = null;
+    if (awaitMode) {
+      const dl = await downloadAssetFlow(riggedUrl);
+      links = dl.links;
+      downloaded = dl.downloaded;
+      avatar = dl.avatar;
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
     }
@@ -2451,7 +2970,7 @@ const run = async () => {
     const info = await getPageInfo(nav.windowId, 'Meshy rig page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { clicks, links, riggedUrl };
+    data = { clicks, links, downloaded, avatar, riggedUrl };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   }
 

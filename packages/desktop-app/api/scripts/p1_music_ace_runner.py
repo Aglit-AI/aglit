@@ -805,6 +805,33 @@ def main():
 
     infer_step = _integer(config.get("steps"), 40)
     guidance_scale = _number(config.get("guidance_scale"), 12.0)
+    # ACE-Step supports "double condition guidance" where prompt and lyrics have their own
+    # guidance scales. If both are > 1.0, the pipeline enables a stronger conditioning path
+    # that tends to improve lyric adherence. If lyrics are provided but no explicit scales are
+    # configured, default both to guidance_scale so lyrics aren't silently ignored.
+    #
+    # Callers can disable this by explicitly setting either scale to 0/1.
+    guidance_scale_text = config.get("guidance_scale_text", None)
+    guidance_scale_lyric = config.get("guidance_scale_lyric", None)
+    try:
+        guidance_scale_text = (
+            _number(guidance_scale_text, None) if guidance_scale_text is not None else None
+        )
+    except Exception:
+        guidance_scale_text = None
+    try:
+        guidance_scale_lyric = (
+            _number(guidance_scale_lyric, None) if guidance_scale_lyric is not None else None
+        )
+    except Exception:
+        guidance_scale_lyric = None
+    if (guidance_scale_text is None and guidance_scale_lyric is None) and lyrics:
+        guidance_scale_text = float(guidance_scale)
+        guidance_scale_lyric = float(guidance_scale)
+    elif guidance_scale_text is None and guidance_scale_lyric is not None:
+        guidance_scale_text = float(guidance_scale_lyric)
+    elif guidance_scale_lyric is None and guidance_scale_text is not None:
+        guidance_scale_lyric = float(guidance_scale_text)
     scheduler_type = str(config.get("scheduler_type", "euler"))
     cfg_type = str(config.get("cfg_type", "apg"))
     omega_scale = _number(config.get("omega_scale"), 10.0)
@@ -822,6 +849,8 @@ def main():
         "scheduler_type": scheduler_type,
         "cfg_type": cfg_type,
         "omega_scale": omega_scale,
+        "guidance_scale_text": guidance_scale_text,
+        "guidance_scale_lyric": guidance_scale_lyric,
         "manual_seeds": manual_seeds,
         "save_path": explicit_output_path,
         "batch_size": 1,
@@ -939,6 +968,11 @@ def main():
                         "src_audio_path": clipped_src_path,
                         "repaint_start": new_repaint_start,
                         "repaint_end": new_repaint_end,
+                        # ACE-Step repaint defaults to retake_variance=0.5, which starts repainting
+                        # halfway through the diffusion steps (n_min = steps * (1 - retake_variance)).
+                        # For lyric replacement, that often preserves the original vocals. Default
+                        # to a stronger rewrite unless explicitly overridden.
+                        "retake_variance": _number(config.get("retake_variance"), 0.9),
                     }
                 )
             else:
@@ -955,7 +989,10 @@ def main():
                         "src_audio_path": clipped_src_path,
                         "edit_target_prompt": prompt,
                         "edit_target_lyrics": lyrics,
-                        "edit_n_min": _number(config.get("edit_n_min"), 0.7),
+                        # Default to applying FlowEdit across the whole diffusion trajectory.
+                        # Upstream defaults bias toward the final chunk of steps, which tends
+                        # to preserve the original vocals and makes lyric replacement subtle.
+                        "edit_n_min": _number(config.get("edit_n_min"), 0.0),
                         "edit_n_max": _number(config.get("edit_n_max"), 1.0),
                         "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
                     }
@@ -974,7 +1011,7 @@ def main():
                     "src_audio_path": source_audio_path,
                     "edit_target_prompt": prompt,
                     "edit_target_lyrics": lyrics,
-                    "edit_n_min": _number(config.get("edit_n_min"), 0.7),
+                    "edit_n_min": _number(config.get("edit_n_min"), 0.0),
                     "edit_n_max": _number(config.get("edit_n_max"), 1.0),
                     "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
                 }
@@ -1073,6 +1110,8 @@ def main():
                     },
                     "mps_sdpa_impl": mps_sdpa_impl,
                     "flowedit_fastpath": bool(flowedit_fastpath_active),
+                    "guidance_scale_text": guidance_scale_text,
+                    "guidance_scale_lyric": guidance_scale_lyric,
                     # NOTE: Do NOT call torch.mps.* here. On some macOS/toolchain
                     # combos, torch's MPS bindings can segfault even if MPS is
                     # effectively unavailable (we saw crashes inside

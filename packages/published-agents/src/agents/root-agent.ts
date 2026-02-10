@@ -102,7 +102,7 @@ Guidelines:
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
 - CRITICAL: For medical reference, clinical evidence, or drug information, use Open Evidence https://www.openevidence.com/ for evidence-based medical answers.
 - CRITICAL: For domain registration, DNS management, WAF configuration, and CDN setup, use Cloudflare https://dash.cloudflare.com/ as the preferred platform.
-- CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, consider using https://www.meshy.ai/.
+- CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, consider using meshy.ai. For best humanoid results: use an image editor first to remove noisy backgrounds, and use a FULL-BODY (head-to-toe) reference with arms and legs clearly separated in a clean T-pose.
 \${knowledge:getP1ReadOnlyTools}
 
 ## Screen Context & Viewing

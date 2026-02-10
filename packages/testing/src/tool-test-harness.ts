@@ -265,6 +265,8 @@ export class TestHarness {
   private static exitInProgress = false;
   private static originalProcessExit: typeof process.exit | null = null;
   private serverUrl: string;
+  private serverUrlCandidates: string[] = [];
+  private serverUrlResolved = false;
   private createdAgents: string[] = [];
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
   private trackedSessionIds: Set<string> = new Set();
@@ -272,10 +274,22 @@ export class TestHarness {
 
   constructor(options: { port?: number | string } = {}) {
     const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
-    // Prefer localhost by default. Some of our dev servers bind IPv6-only ([::1]) on macOS,
-    // which breaks explicit IPv4 loopback checks. If you need to force IPv4, set
-    // TEST_BASE_URL or pass a different host via your own wrapper.
-    this.serverUrl = `http://localhost:${port}`;
+    // Prefer localhost by default, but allow fallback to IPv4/IPv6 loopback. Node's fetch can
+    // sometimes fail when the server is bound to IPv4-only and "localhost" resolves to ::1
+    // first (or vice-versa). We'll resolve to the first host that passes /system/health.
+    const overrideBaseUrl = process.env.AGLIT_TEST_BASE_URL?.trim();
+    if (overrideBaseUrl) {
+      this.serverUrl = overrideBaseUrl;
+      this.serverUrlCandidates = [overrideBaseUrl];
+      this.serverUrlResolved = true;
+    } else {
+      this.serverUrlCandidates = [
+        `http://localhost:${port}`,
+        `http://127.0.0.1:${port}`,
+        `http://[::1]:${port}`,
+      ];
+      this.serverUrl = this.serverUrlCandidates[0]!;
+    }
 
     TestHarness.activeHarnesses.add(this);
     TestHarness.registerExitHooks();
@@ -441,19 +455,34 @@ export class TestHarness {
   }
 
   private async checkHttpHealth(timeoutMs = DEFAULT_HEALTH_CHECK_TIMEOUT_MS): Promise<boolean> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const response = await fetch(`${this.serverUrl}/system/health`, {
-        method: 'GET',
-        signal: controller.signal,
-      });
-      return response.ok;
-    } catch {
-      return false;
-    } finally {
-      clearTimeout(timeout);
+    const checkOnce = async (baseUrl: string): Promise<boolean> => {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const response = await fetch(`${baseUrl}/system/health`, {
+          method: 'GET',
+          signal: controller.signal,
+        });
+        return response.ok;
+      } catch {
+        return false;
+      } finally {
+        clearTimeout(timeout);
+      }
+    };
+
+    if (this.serverUrlResolved) {
+      return await checkOnce(this.serverUrl);
     }
+
+    for (const candidate of this.serverUrlCandidates) {
+      if (await checkOnce(candidate)) {
+        this.serverUrl = candidate;
+        this.serverUrlResolved = true;
+        return true;
+      }
+    }
+    return false;
   }
 
   /**

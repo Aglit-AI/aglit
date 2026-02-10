@@ -626,6 +626,34 @@ function verifyVenvDependencies(venvName, venvPath) {
     return true;
   }
 
+  // Prefer a filesystem check over running Python. Running the venv python can be slow on first
+  // launch (codesign/quarantine checks, cold start), and a short spawnSync timeout can produce
+  // flaky false negatives.
+  try {
+    const sitePackagesCandidates = [];
+    if (process.platform === 'win32') {
+      sitePackagesCandidates.push(path.join(venvPath, 'Lib', 'site-packages'));
+    } else {
+      const libDir = path.join(venvPath, 'lib');
+      if (fs.existsSync(libDir)) {
+        const pythonDirs = fs
+          .readdirSync(libDir, { withFileTypes: true })
+          .filter(ent => ent.isDirectory() && ent.name.startsWith('python'))
+          .map(ent => path.join(libDir, ent.name, 'site-packages'));
+        sitePackagesCandidates.push(...pythonDirs);
+      }
+    }
+
+    for (const sitePackages of sitePackagesCandidates) {
+      const initPath = path.join(sitePackages, requiredModule, '__init__.py');
+      if (fs.existsSync(initPath)) {
+        return true;
+      }
+    }
+  } catch {
+    // Fall through to Python-based check.
+  }
+
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   const pythonBinary = process.platform === 'win32' ? 'python.exe' : 'python3';
   const pythonPath = path.join(venvPath, binDir, pythonBinary);
@@ -639,7 +667,12 @@ function verifyVenvDependencies(venvName, venvPath) {
       '-c',
       `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`,
     ],
-    { encoding: 'utf8', timeout: 15000, windowsHide: true, env: getBundledPythonEnv() }
+    {
+      encoding: 'utf8',
+      timeout: requiredModule === 'mlx_whisper' ? 60000 : 15000,
+      windowsHide: true,
+      env: getBundledPythonEnv(),
+    }
   );
 
   if (result.status === 0) {

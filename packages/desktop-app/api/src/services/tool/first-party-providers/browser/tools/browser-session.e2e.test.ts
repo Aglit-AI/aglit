@@ -817,6 +817,7 @@ describe('Browser Session Tool - Exhaustive E2E Tests', () => {
       }
 
       const streamId: string | undefined =
+        (downloadResult.rawResult?._meta?.downloadStreamId as string | undefined) ??
         (downloadResult.rawResult?._meta?.streamId as string | undefined) ??
         (downloadResult.rawResult?.streamId as string | undefined);
 

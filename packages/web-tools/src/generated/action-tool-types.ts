@@ -995,18 +995,20 @@ export interface MeshyWebToolInput {
   textureImageUrls?: string[];
   /** For open_asset/texture_with_images/download_asset/rig_humanoid: Meshy asset/task URL to open first. If omitted (where allowed), the tool operates on the currently-open Meshy tab/windowId. */
   assetUrl?: string;
-  /** For download_asset: preferred format to download. */
-  format?: 'glb' | 'fbx' | 'obj' | 'usdz' | 'any';
+  /** For download_asset: preferred format to download. Note: STL is geometry-only (no textures). Prefer GLB for colored/textured models. */
+  format?: 'glb' | 'fbx' | 'obj' | 'stl' | 'usdz' | 'any';
   /** For download_asset: also try to download texture image files when links are discoverable in the UI. */
   downloadTextures?: boolean;
-  /** For create_3d_from_text/create_3d_from_image/texture_with_images: wait until download links appear. */
-  waitForResult?: boolean;
+  /** For create/texture/rig actions: 'await' waits for the task to finish and exports to be available, then downloads the result. 'start' only kicks off the job and returns quickly with a task URL. */
+  mode?: 'await' | 'start';
   /** For create_3d_from_text/create_3d_from_image/texture_with_images: max wait for result. */
   maxWaitMs?: number;
   /** For create_3d_from_text/create_3d_from_image/texture_with_images: polling interval. */
   pollIntervalMs?: number;
-  /** For create_3d_from_text/create_3d_from_image/texture_with_images: if true, automatically download the generated model. */
-  downloadResult?: boolean;
+  /** If true: after obtaining an export URL, spawn the model in the in-app Avatar scene (best effort). */
+  openInAvatar?: boolean;
+  /** Custom tool execution timeout override (ms). Use when you want to await long Meshy generations. */
+  timeoutMs?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */

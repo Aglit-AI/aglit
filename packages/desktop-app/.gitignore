@@ -1,9 +1,13 @@
 
-# Bundled Python venvs - hash files are local cache, extracted venvs are ephemeral
-resources/python-venvs/*.hash
-resources/python-venvs/darwin/*
-!resources/python-venvs/darwin/manifest.json
+# Bundled Python venvs - archives are generated build artifacts, but manifests are tracked.
+resources/python-venvs/**/*
+!resources/python-venvs/**/
+!resources/python-venvs/**/manifest.json
+resources/python-venvs/**/*.hash
 /python-venvs/
 python-standalone-packaged
 native/**/obj/
 tmp/
+
+# Generated during packaging (copied from api/assets/kokoro/voices-v1.0.bin)
+resources/assets/kokoro/voices-v1.0.bin

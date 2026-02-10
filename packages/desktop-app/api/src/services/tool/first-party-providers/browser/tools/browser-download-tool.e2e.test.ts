@@ -85,6 +85,7 @@ describe('Browser download file E2E', () => {
     }
 
     const streamId: string | undefined =
+      (download.rawResult?._meta?.downloadStreamId as string | undefined) ??
       (download.rawResult?._meta?.streamId as string | undefined) ??
       (download.rawResult?.streamId as string | undefined);
 

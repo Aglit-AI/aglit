@@ -1180,7 +1180,9 @@ let mlxUnavailableLogged = false;
 // Kokoro ONNX (Python) is a fallback for non-mac platforms.
 // On macOS we always prefer the bundled Swift/MLX helper; allowing ONNX fallback
 // masks MLX packaging/runtime failures and leads to confusing "venv missing" errors.
-const ALLOW_KOKORO_ONNX = process.platform !== 'darwin';
+// ONNX fallback is useful on non-Apple Silicon machines. On Apple Silicon macOS,
+// we prefer to rely on the Swift/MLX pipeline (and keep the Python/ONNX path out).
+const ALLOW_KOKORO_ONNX = !(process.platform === 'darwin' && process.arch === 'arm64');
 
 interface PythonCommand {
   executable: string;
@@ -1716,10 +1718,19 @@ async function downloadKokoroModels(): Promise<void> {
   const voicesPath = path.join(getModelDir(), 'voices-v1.0.bin');
   const legacyVoicesJson = path.join(getModelDir(), 'voices.json');
   const legacyVoicesNpy = path.join(getModelDir(), 'voices.npy');
-  const bundledVoicesPath = path.resolve(
-    __dirname,
-    '../../../../../../assets/kokoro/voices-v1.0.bin'
-  );
+  const bundledVoicesCandidates: string[] = [
+    path.resolve(__dirname, '../../../../../../assets/kokoro/voices-v1.0.bin'),
+  ];
+  // Packaged builds: prefer extraResources (process.resourcesPath/assets/...)
+  try {
+    bundledVoicesCandidates.push(
+      PathManager.getDesktopResourcesPath('assets', 'kokoro', 'voices-v1.0.bin')
+    );
+  } catch {
+    // Ignore: desktop resources may not be available in some dev/test contexts.
+  }
+  const bundledVoicesPath =
+    bundledVoicesCandidates.find(p => fs.existsSync(p) && isVoicesBinaryValid(p)) || null;
 
   // Download model if missing or incomplete
   if (isFileTooSmall(modelPath, MIN_MODEL_BYTES)) {
@@ -1755,7 +1766,7 @@ async function downloadKokoroModels(): Promise<void> {
         // Ignore unlink errors; we'll attempt overwrite via download.
       }
     }
-    if (fs.existsSync(bundledVoicesPath) && isVoicesBinaryValid(bundledVoicesPath)) {
+    if (bundledVoicesPath) {
       console.log('📦 Using bundled Kokoro voices (voices-v1.0.bin)...');
       await fs.promises.mkdir(path.dirname(voicesPath), { recursive: true });
       await fs.promises.copyFile(bundledVoicesPath, voicesPath);

@@ -1191,7 +1191,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         timeoutMs: (() => {
           const DEFAULT_CUSTOM_TOOL_TIMEOUT_MS = 300000; // 5 minutes
           const MIN_CUSTOM_TOOL_TIMEOUT_MS = 60000; // 1 minute (align with TerminalService default)
-          const MAX_CUSTOM_TOOL_TIMEOUT_MS = 600000; // 10 minutes
+          // Some web-automation tools legitimately need longer (generation queues, large downloads).
+          // Keep this tightly scoped: longer timeouts increase the cost of stuck scripts.
+          const MAX_CUSTOM_TOOL_TIMEOUT_MS =
+            execution.name === 'custom_meshy_ai' ? 30 * 60 * 1000 : 600000; // 30 min for Meshy, else 10 min
 
           const parseTimeout = (value: unknown): number | null => {
             if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
@@ -1213,7 +1216,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               ? (parseTimeout(payload?.generationTimeoutMs) as number) + 60000
               : null);
 
-          const resolved = explicit ?? DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
+          // Meshy web automation often needs to wait on generation queues. Derive a sane timeout
+          // from maxWaitMs when the caller didn't explicitly override.
+          const meshyDerived =
+            execution.name === 'custom_meshy_ai' && explicit === null
+              ? (() => {
+                  const mw = parseTimeout(payload?.maxWaitMs);
+                  if (mw === null) return null;
+                  // Add headroom for navigation + export/download UI.
+                  return mw + 2 * 60 * 1000;
+                })()
+              : null;
+
+          const defaultForTool =
+            execution.name === 'custom_meshy_ai' ? 10 * 60 * 1000 : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
+          const resolved = explicit ?? meshyDerived ?? defaultForTool;
           return Math.max(
             MIN_CUSTOM_TOOL_TIMEOUT_MS,
             Math.min(resolved, MAX_CUSTOM_TOOL_TIMEOUT_MS)

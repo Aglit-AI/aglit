@@ -4,6 +4,7 @@ import * as http from 'http';
 import * as https from 'https';
 import * as os from 'os';
 import * as path from 'path';
+import * as readline from 'readline';
 import { spawn, spawnSync } from 'child_process';
 
 import type { CallToolResult, LiveStream, VisualFrame } from '@aglit-ai/types';
@@ -102,6 +103,22 @@ type AudioJobStore = {
   installJobs: Map<string, AudioInstallJob>;
   installQueue: string[];
   installRunning: boolean;
+  aceServer?: AceStepServerState;
+};
+
+type AceStepServerState = {
+  key: string;
+  pythonPath: string;
+  runtimePath: string;
+  pid: number;
+  child: ReturnType<typeof spawn> & {
+    stdin: NodeJS.WritableStream;
+    stdout: NodeJS.ReadableStream;
+    stderr: NodeJS.ReadableStream;
+  };
+  rl: readline.Interface;
+  stderrTail: string;
+  startedAt: number;
 };
 
 type BundledAudioManifest = {
@@ -134,15 +151,122 @@ const INSTALL_QUEUE_WAIT_MS = 1500;
 const MAX_GITHUB_REDIRECTS = 5;
 const REQUIREMENTS_MARKER_FILE = '.aglit_requirements.json';
 const MLX_BENCH_DIR = '__mlx_bench';
+const MAX_PIP_OUTPUT_CHARS = 20_000;
 
 const AUDIO_JOB_STORE_KEY = '__p1AudioJobStore';
+const AUDIO_JOB_SNAPSHOT_FILE = '__p1_music_job_store.json';
+const AUDIO_JOB_SNAPSHOT_VERSION = 1;
+
+type PersistedAudioJobStore = {
+  version: number;
+  savedAt: string;
+  jobs: Array<AudioJob>;
+  installJobs: Array<AudioInstallJob>;
+};
+
+function getAudioJobSnapshotPath(): string {
+  return path.join(PathManager.getUserDataPath(), 'audio-models', AUDIO_JOB_SNAPSHOT_FILE);
+}
+
+function sanitizeJobForSnapshot(job: AudioJob): AudioJob {
+  const logs = Array.isArray(job.logs) ? job.logs : [];
+  const trimmedLogs = logs
+    .slice(Math.max(0, logs.length - 200))
+    .map(line => trimLogs(String(line || '')))
+    .filter(Boolean);
+  // Store only fields we already have; avoid accidentally serializing huge transient objects.
+  return {
+    ...job,
+    logs: trimmedLogs,
+    // Queue/runtime state is ephemeral; don't keep restart-sensitive values.
+    // If we restart while queued/running, we will surface as interrupted.
+  };
+}
+
+function persistAudioJobStoreSnapshot(store: AudioJobStore): void {
+  try {
+    const snapshotDir = path.dirname(getAudioJobSnapshotPath());
+    fs.mkdirSync(snapshotDir, { recursive: true });
+    const jobs = Array.from(store.jobs.values())
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, MAX_STATUS_JOBS)
+      .map(j => sanitizeJobForSnapshot(j));
+    const installJobs = Array.from(store.installJobs.values()).map(j => ({ ...j }));
+    const snapshot: PersistedAudioJobStore = {
+      version: AUDIO_JOB_SNAPSHOT_VERSION,
+      savedAt: new Date().toISOString(),
+      jobs,
+      installJobs,
+    };
+    const outPath = getAudioJobSnapshotPath();
+    const tmpPath = `${outPath}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(snapshot, null, 2), 'utf8');
+    fs.renameSync(tmpPath, outPath);
+  } catch {
+    // Best-effort only. Never break tool execution due to snapshot failure.
+  }
+}
+
+function restoreAudioJobStoreSnapshot(store: AudioJobStore): void {
+  try {
+    const snapshotPath = getAudioJobSnapshotPath();
+    if (!fs.existsSync(snapshotPath)) {
+      return;
+    }
+    const parsed = JSON.parse(fs.readFileSync(snapshotPath, 'utf8')) as PersistedAudioJobStore;
+    if (!parsed || parsed.version !== AUDIO_JOB_SNAPSHOT_VERSION) {
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    let mutated = false;
+    for (const job of Array.isArray(parsed.jobs) ? parsed.jobs : []) {
+      if (!job?.id) continue;
+      // If we restarted mid-job, mark it as interrupted; callers should re-run.
+      if (job.status === 'queued' || job.status === 'running') {
+        store.jobs.set(job.id, {
+          ...job,
+          status: 'failed',
+          completedAt: job.completedAt || nowIso,
+          error: job.error || 'Job was interrupted by a server restart (state restored from disk).',
+        });
+        mutated = true;
+      } else {
+        store.jobs.set(job.id, job);
+      }
+    }
+    for (const installJob of Array.isArray(parsed.installJobs) ? parsed.installJobs : []) {
+      if (!installJob?.model) continue;
+      if (installJob.status === 'queued' || installJob.status === 'running') {
+        store.installJobs.set(installJob.model, {
+          ...installJob,
+          status: 'failed',
+          completedAt: installJob.completedAt || nowIso,
+          error:
+            installJob.error ||
+            'Install was interrupted by a server restart (state restored from disk).',
+        });
+        mutated = true;
+      } else {
+        store.installJobs.set(installJob.model, installJob);
+      }
+    }
+
+    // Keep the on-disk snapshot consistent with in-memory state so external tooling
+    // (and humans tailing the JSON) don't see stale "running" statuses forever.
+    if (mutated) {
+      persistAudioJobStoreSnapshot(store);
+    }
+  } catch {
+    // Ignore corrupt snapshots.
+  }
+}
 
 function getAudioJobStore(): AudioJobStore {
   const globalObj = globalThis as typeof globalThis & {
     [AUDIO_JOB_STORE_KEY]?: AudioJobStore;
   };
   if (!globalObj[AUDIO_JOB_STORE_KEY]) {
-    globalObj[AUDIO_JOB_STORE_KEY] = {
+    const store: AudioJobStore = {
       jobs: new Map<string, AudioJob>(),
       queue: [],
       running: false,
@@ -150,6 +274,8 @@ function getAudioJobStore(): AudioJobStore {
       installQueue: [],
       installRunning: false,
     };
+    restoreAudioJobStoreSnapshot(store);
+    globalObj[AUDIO_JOB_STORE_KEY] = store;
   }
   return globalObj[AUDIO_JOB_STORE_KEY] as AudioJobStore;
 }
@@ -168,6 +294,12 @@ function trimLogs(text: string): string {
     return text;
   }
   return text.slice(text.length - MAX_JOB_LOG_CHARS);
+}
+
+function appendTail(current: string, chunk: string, maxChars: number): string {
+  const next = current + chunk;
+  if (next.length <= maxChars) return next;
+  return next.slice(next.length - maxChars);
 }
 
 function fileExists(filePath: string | undefined): boolean {
@@ -1927,7 +2059,23 @@ console.log(
 
   private resolvePythonExecEnv(pythonPath: string): NodeJS.ProcessEnv {
     const mode = this.resolvePythonEnvMode(pythonPath);
-    return this.getPythonEnv(mode);
+    const env = this.getPythonEnv(mode);
+
+    // Keep heavyweight model caches under userData by default to avoid silently
+    // filling up ~/.cache across multiple tools.
+    // Respect explicit user overrides if they set HF_* already.
+    try {
+      const hfRoot = path.join(PathManager.getUserDataPath(), 'hf-cache');
+      fs.mkdirSync(hfRoot, { recursive: true });
+      env.HF_HOME = env.HF_HOME || hfRoot;
+      env.XDG_CACHE_HOME = env.XDG_CACHE_HOME || hfRoot;
+      env.HUGGINGFACE_HUB_CACHE = env.HUGGINGFACE_HUB_CACHE || path.join(hfRoot, 'hub');
+      env.TRANSFORMERS_CACHE = env.TRANSFORMERS_CACHE || path.join(hfRoot, 'transformers');
+    } catch {
+      // best-effort
+    }
+
+    return env;
   }
 
   private async ensureRuntimeVenvPython(
@@ -2070,10 +2218,10 @@ console.log(
       let stderr = '';
       let stdout = '';
       child.stderr?.on('data', chunk => {
-        stderr += chunk.toString();
+        stderr = appendTail(stderr, chunk.toString(), MAX_PIP_OUTPUT_CHARS);
       });
       child.stdout?.on('data', chunk => {
-        stdout += chunk.toString();
+        stdout = appendTail(stdout, chunk.toString(), MAX_PIP_OUTPUT_CHARS);
       });
       child.on('close', code => {
         if (code === 0) {
@@ -2131,10 +2279,10 @@ console.log(
         let stderr = '';
         let stdout = '';
         child.stderr?.on('data', chunk => {
-          stderr += chunk.toString();
+          stderr = appendTail(stderr, chunk.toString(), MAX_PIP_OUTPUT_CHARS);
         });
         child.stdout?.on('data', chunk => {
-          stdout += chunk.toString();
+          stdout = appendTail(stdout, chunk.toString(), MAX_PIP_OUTPUT_CHARS);
         });
         child.on('close', code => {
           if (code === 0) {
@@ -2262,8 +2410,12 @@ console.log(
       });
       let stderr = '';
       let stdout = '';
-      child.stderr?.on('data', chunk => (stderr += chunk.toString()));
-      child.stdout?.on('data', chunk => (stdout += chunk.toString()));
+      child.stderr?.on('data', chunk => {
+        stderr = appendTail(stderr, chunk.toString(), MAX_PIP_OUTPUT_CHARS);
+      });
+      child.stdout?.on('data', chunk => {
+        stdout = appendTail(stdout, chunk.toString(), MAX_PIP_OUTPUT_CHARS);
+      });
       child.on('close', code => {
         if (code === 0) {
           resolve();
@@ -2549,6 +2701,7 @@ console.log(
         },
       };
       store.installJobs.set(normalizedModel, completed);
+      persistAudioJobStoreSnapshot(store);
       return completed;
     }
 
@@ -2558,6 +2711,7 @@ console.log(
     }
     if (current?.status === 'queued') {
       current.options = { ...(current.options || {}), ...(options || {}) };
+      persistAudioJobStoreSnapshot(store);
       return current;
     }
 
@@ -2571,6 +2725,7 @@ console.log(
     if (!store.installQueue.includes(normalizedModel)) {
       store.installQueue.push(normalizedModel);
     }
+    persistAudioJobStoreSnapshot(store);
     void this.processInstallQueue();
     return queued;
   }
@@ -2594,6 +2749,7 @@ console.log(
         installJob.status = 'running';
         installJob.startedAt = new Date().toISOString();
         installJob.error = undefined;
+        persistAudioJobStoreSnapshot(store);
         try {
           const state = await this.installModelInternal(model, installJob.options);
           installJob.status = 'completed';
@@ -2605,14 +2761,17 @@ console.log(
             runtime_version: state.runtimeVersion,
             source: state.source,
           };
+          persistAudioJobStoreSnapshot(store);
         } catch (error) {
           installJob.status = 'failed';
           installJob.completedAt = new Date().toISOString();
           installJob.error = error instanceof Error ? error.message : String(error);
+          persistAudioJobStoreSnapshot(store);
         }
       }
     } finally {
       store.installRunning = false;
+      persistAudioJobStoreSnapshot(store);
     }
   }
 
@@ -2621,12 +2780,43 @@ console.log(
     const modelDir = this.getModelDir(model);
     const outputsRoot = path.join(this.getAudioOutputsRoot(), sanitizeSegment(model));
     const existed = fs.existsSync(modelDir);
+
+    // If a warm ACE-Step server is running against this runtime, stop it before deleting files.
+    // Otherwise we can end up with a stale server holding file handles and confusing later installs.
+    try {
+      const store = getAudioJobStore();
+      const srv = store.aceServer;
+      if (srv) {
+        const expectedPrefix = path.join(this.getModelDir(model), 'runtime') + path.sep;
+        if (
+          srv.runtimePath.startsWith(expectedPrefix) ||
+          srv.runtimePath === expectedPrefix.slice(0, -1)
+        ) {
+          this.stopAceServer();
+        }
+      }
+    } catch {
+      // ignore best-effort cleanup
+    }
+
     if (existed) {
       fs.rmSync(modelDir, { recursive: true, force: true });
     }
     if (args.remove_outputs === true && fs.existsSync(outputsRoot)) {
       fs.rmSync(outputsRoot, { recursive: true, force: true });
     }
+
+    // Also clear in-memory job/install state for this model so check_status doesn't resurrect it.
+    const store = getAudioJobStore();
+    store.installJobs.delete(model);
+    store.installQueue = store.installQueue.filter(m => m !== model);
+    for (const [id, job] of store.jobs.entries()) {
+      if (job.model === model) {
+        store.jobs.delete(id);
+      }
+    }
+    store.queue = store.queue.filter(id => store.jobs.has(id));
+    persistAudioJobStoreSnapshot(store);
 
     return this.createSuccessResult({
       success: true,
@@ -2659,6 +2849,7 @@ console.log(
           error: `job_id not found: ${jobId}`,
         });
       }
+      const srv = store.aceServer;
       return this.createSuccessResult({
         success: true,
         action: 'check_status',
@@ -2669,6 +2860,16 @@ console.log(
         error: found.error,
         // Keep runner details at the top level for easy telemetry/debugging in clients.
         details: found.runnerDetails,
+        ace_server: srv
+          ? {
+              pid: srv.pid,
+              is_running: isPidRunning(srv.pid),
+              uptime_ms: Date.now() - srv.startedAt,
+              runtime_path: srv.runtimePath,
+              python_path: srv.pythonPath,
+              stderr_tail: trimLogs(srv.stderrTail || ''),
+            }
+          : null,
         ...(includeLogs ? { logs: found.logs } : {}),
       });
     }
@@ -2765,6 +2966,16 @@ console.log(
   private queueJob(action: AudioJobAction, args: Record<string, any>): CallToolResult {
     const model = String(args.model || DEFAULT_MODEL).trim();
     const install = this.normalizeInstallOptions(args.install);
+    // `install.force` should mean "force reinstall once before this job runs", not "reinstall on every
+    // queue retry". We keep `force` for the install job, but strip it from the job's own install
+    // options so the job can proceed once the model is installed.
+    const jobInstall =
+      install?.force === true
+        ? ({
+            ...install,
+            force: false,
+          } satisfies AudioInstallOptions)
+        : install;
 
     const prompt = String(args.prompt || '').trim();
     if (!prompt) {
@@ -2800,10 +3011,9 @@ console.log(
     // can be extremely slow or unstable on some macOS + PyTorch builds. Default to false so jobs
     // reliably complete; callers can opt-in per request.
     if (!has('torch_compile') && process.platform === 'darwin') config.torch_compile = false;
-    // Some Torch builds have a pathological MPS SDPA implementation. We support a matmul-based
-    // SDPA fallback in the runner, but default to native SDPA (when available) since the matmul
-    // path can be significantly slower on large sequence lengths.
-    if (!has('mps_sdpa') && process.platform === 'darwin') config.mps_sdpa = 'sdpa';
+    // Some Torch builds have a pathological MPS SDPA implementation (minutes per step).
+    // Default to "auto" so the runner/server can switch to a matmul fallback when needed.
+    if (!has('mps_sdpa') && process.platform === 'darwin') config.mps_sdpa = 'auto';
     // Prefer fp16 on MPS (bf16 frequently triggers slow paths on macOS).
     if (!has('fp16') && process.platform === 'darwin') config.fp16 = true;
     if (!has('bf16') && process.platform === 'darwin') config.bf16 = false;
@@ -2836,7 +3046,7 @@ console.log(
       status: 'queued',
       createdAt: new Date().toISOString(),
       logs: [],
-      install,
+      install: jobInstall,
     };
 
     const store = getAudioJobStore();
@@ -2846,6 +3056,7 @@ console.log(
       installState = this.ensureInstallQueued(model, install);
     }
     store.jobs.set(job.id, job);
+    persistAudioJobStoreSnapshot(store);
     store.queue.push(job.id);
     void this.processQueue();
 
@@ -2955,6 +3166,7 @@ console.log(
             job.completedAt = new Date().toISOString();
             job.error =
               ensuredInstall.error || `Model install failed for "${job.model}" before job run`;
+            persistAudioJobStoreSnapshot(store);
             continue;
           }
           store.queue.push(job.id);
@@ -2966,6 +3178,7 @@ console.log(
 
         job.status = 'running';
         job.startedAt = new Date().toISOString();
+        persistAudioJobStoreSnapshot(store);
         try {
           const result = await this.runJob(job);
           job.status = 'completed';
@@ -2975,14 +3188,17 @@ console.log(
           if (result.details) {
             job.logs.push(`details: ${JSON.stringify(result.details)}`);
           }
+          persistAudioJobStoreSnapshot(store);
         } catch (error) {
           job.status = 'failed';
           job.completedAt = new Date().toISOString();
           job.error = error instanceof Error ? error.message : String(error);
+          persistAudioJobStoreSnapshot(store);
         }
       }
     } finally {
       store.running = false;
+      persistAudioJobStoreSnapshot(store);
     }
   }
 
@@ -3022,6 +3238,192 @@ console.log(
       }
     }
     return '';
+  }
+
+  private resolveAceServerScript(): string {
+    const appPath = PathManager.getAppInstallationPath();
+    const cwd = process.cwd();
+    const normalizedAppPath = appPath.replace(
+      /([\\/]+packages[\\/]+desktop-app)[\\/]+packages[\\/]+desktop-app/i,
+      '$1'
+    );
+    const candidates = [
+      path.resolve(cwd, 'packages', 'desktop-app', 'api', 'scripts', 'p1_music_ace_server.py'),
+      path.resolve(cwd, 'api', 'scripts', 'p1_music_ace_server.py'),
+      path.resolve(cwd, '..', 'api', 'scripts', 'p1_music_ace_server.py'),
+      path.resolve(cwd, '..', '..', 'api', 'scripts', 'p1_music_ace_server.py'),
+      path.join(
+        appPath,
+        'app.asar.unpacked',
+        'dist-electron',
+        'desktop-app',
+        'scripts',
+        'p1_music_ace_server.py'
+      ),
+      path.join(appPath, 'dist-electron', 'desktop-app', 'scripts', 'p1_music_ace_server.py'),
+      path.join(appPath, 'api', 'scripts', 'p1_music_ace_server.py'),
+      path.join(normalizedAppPath, 'api', 'scripts', 'p1_music_ace_server.py'),
+      path.resolve(__dirname, '../../../../../../scripts', 'p1_music_ace_server.py'),
+    ];
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+    return '';
+  }
+
+  private stopAceServer(): void {
+    const store = getAudioJobStore();
+    const srv = store.aceServer;
+    if (!srv) return;
+    store.aceServer = undefined;
+    try {
+      srv.rl.close();
+    } catch {
+      // ignore
+    }
+    try {
+      if (isPidRunning(srv.pid)) {
+        srv.child.kill('SIGTERM');
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private getOrStartAceServer(params: {
+    pythonPath: string;
+    runtimePath: string;
+    pythonEnv: NodeJS.ProcessEnv;
+  }): AceStepServerState {
+    const { pythonPath, runtimePath, pythonEnv } = params;
+    const store = getAudioJobStore();
+    const serverScript = this.resolveAceServerScript();
+    if (!fileExists(serverScript)) {
+      throw new Error(
+        `ACE-Step server script not found (cwd=${process.cwd()}, appPath=${PathManager.getAppInstallationPath()})`
+      );
+    }
+
+    // Include script mtime in the server key so dev edits restart the warm server automatically.
+    let scriptMtimeMs = 0;
+    try {
+      scriptMtimeMs = fs.statSync(serverScript).mtimeMs;
+    } catch {
+      scriptMtimeMs = 0;
+    }
+
+    const key = `${pythonPath}::${runtimePath}::${serverScript}::${scriptMtimeMs}`;
+
+    const existing = store.aceServer;
+    if (existing && existing.key === key && isPidRunning(existing.pid)) {
+      // If the runtime folder was deleted/reinstalled, do not reuse a stale warm server.
+      try {
+        if (fs.existsSync(runtimePath)) {
+          return existing;
+        }
+      } catch {
+        // fall through and restart
+      }
+    }
+
+    this.stopAceServer();
+
+    const child = spawn(pythonPath, [serverScript, '--runtime-path', runtimePath], {
+      cwd: runtimePath,
+      env: { ...pythonEnv, PYTHONUNBUFFERED: '1' },
+      shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }) as any;
+
+    const rl = readline.createInterface({ input: child.stdout });
+    const srv: AceStepServerState = {
+      key,
+      pythonPath,
+      runtimePath,
+      pid: child.pid || -1,
+      child,
+      rl,
+      stderrTail: '',
+      startedAt: Date.now(),
+    };
+
+    const appendTail = (prev: string, next: string): string => {
+      const combined = prev + next;
+      if (combined.length <= MAX_JOB_LOG_CHARS) return combined;
+      return combined.slice(combined.length - MAX_JOB_LOG_CHARS);
+    };
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      srv.stderrTail = appendTail(srv.stderrTail, chunk.toString());
+    });
+
+    child.on('close', () => {
+      // Ensure pending `runRequestViaAceServer()` calls see a close signal.
+      // On some Node/readline combinations, we don't always get a readline "close"
+      // when the underlying stream ends unless we close the interface explicitly.
+      try {
+        srv.rl.close();
+      } catch {
+        // ignore
+      }
+
+      // Mark dead so next call restarts.
+      const store2 = getAudioJobStore();
+      if (store2.aceServer && store2.aceServer.key === key) {
+        store2.aceServer = undefined;
+      }
+    });
+
+    store.aceServer = srv;
+    return srv;
+  }
+
+  private async runRequestViaAceServer(params: {
+    pythonPath: string;
+    runtimePath: string;
+    requestPath: string;
+    pythonEnv: NodeJS.ProcessEnv;
+    timeoutMs: number;
+  }): Promise<any> {
+    const { pythonPath, runtimePath, requestPath, pythonEnv, timeoutMs } = params;
+    const srv = this.getOrStartAceServer({ pythonPath, runtimePath, pythonEnv });
+    const msg = JSON.stringify({ request: requestPath });
+
+    const linePromise = new Promise<string>((resolve, reject) => {
+      const onLine = (line: string) => {
+        cleanup();
+        resolve(line);
+      };
+      const onClose = () => {
+        cleanup();
+        reject(
+          new Error(`ACE-Step server exited unexpectedly. stderr=${trimLogs(srv.stderrTail || '')}`)
+        );
+      };
+      const cleanup = () => {
+        srv.rl.off('line', onLine);
+        srv.rl.off('close', onClose);
+      };
+
+      srv.rl.once('line', onLine);
+      srv.rl.once('close', onClose);
+    });
+
+    (srv.child.stdin as any).write(msg + '\n');
+
+    const line = await Promise.race([
+      linePromise,
+      new Promise<string>((_resolve, reject) =>
+        setTimeout(
+          () => reject(new Error(`ACE-Step server timeout after ${timeoutMs}ms`)),
+          timeoutMs
+        )
+      ),
+    ]);
+
+    return JSON.parse(line);
   }
 
   private async runJob(job: AudioJob): Promise<RunnerResult> {
@@ -3104,53 +3506,98 @@ console.log(
     try {
       try {
         const pythonEnv = this.resolvePythonExecEnv(pythonPath);
-        await new Promise<void>((resolve, reject) => {
-          const child = spawn(pythonPath, args, {
-            cwd: state.runtimePath,
-            env: { ...pythonEnv, PYTHONUNBUFFERED: '1' },
-            shell: process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+
+        const useServer =
+          process.platform === 'darwin' &&
+          (process.env.P1_MUSIC_USE_SERVER === '1' ||
+            (job.config && typeof (job.config as any).use_server === 'boolean'
+              ? Boolean((job.config as any).use_server)
+              : false));
+
+        if (useServer) {
+          const startedAt = Date.now();
+          const parsedAny = await this.runRequestViaAceServer({
+            pythonPath,
+            runtimePath: state.runtimePath,
+            requestPath,
+            pythonEnv,
+            timeoutMs: 30 * 60 * 1000,
           });
 
-          child.stdout?.on('data', chunk => {
-            const text = chunk.toString();
-            stdoutStream.write(text);
-            stdoutTail = appendTail(stdoutTail, text);
-          });
-          child.stderr?.on('data', chunk => {
-            const text = chunk.toString();
-            stderrStream.write(text);
-            stderrTail = appendTail(stderrTail, text);
-          });
-          child.on('error', err => reject(err));
-          child.on('close', (code, signal) => {
-            exitCode = typeof code === 'number' ? code : null;
-            exitSignal = signal || null;
-            stdoutStream.end();
-            stderrStream.end();
-            if (code === 0) {
-              resolve();
-              return;
-            }
-            const exitLabel =
-              signal && signal !== 'SIGTERM'
-                ? `signal ${signal}`
-                : typeof code === 'number'
-                  ? `code ${code}`
-                  : 'unknown exit';
-            const likelyOom =
-              signal === 'SIGKILL' || code === 137 || /killed\s*:\s*9/i.test(stderrTail);
-            const oomHint = likelyOom
-              ? '\nThis looks like the OS killed the Python process (often out-of-memory / Jetsam on macOS). Try fewer steps/duration, enable config.overlapped_decode, or close other memory-heavy apps.'
-              : '';
-            reject(
-              new Error(
-                trimLogs(
-                  `Audio job failed (${exitLabel}).\n${stderrTail || stdoutTail || 'No logs.'}${oomHint}\nstdout_log=${stdoutPath}\nstderr_log=${stderrPath}`
-                )
-              )
+          const text = JSON.stringify(parsedAny);
+          stdoutStream.write(text + '\n');
+          stdoutTail = appendTail(stdoutTail, text + '\n');
+          stdoutStream.end();
+
+          stderrStream.write('');
+          stderrStream.end();
+
+          job.logs.push(`ace_server_wall_ms=${Date.now() - startedAt}`);
+
+          if (!parsedAny || typeof parsedAny !== 'object') {
+            throw new Error(`ACE-Step server returned non-object: ${text}`);
+          }
+          if (parsedAny.success === false) {
+            const store = getAudioJobStore();
+            const srv = store.aceServer;
+            const hint = srv?.stderrTail ? `\nserver_stderr_tail=${trimLogs(srv.stderrTail)}` : '';
+            throw new Error(
+              trimLogs(`ACE-Step server error: ${parsedAny.error || 'unknown'}${hint}`)
             );
+          }
+
+          exitCode = 0;
+          exitSignal = null;
+        } else {
+          await new Promise<void>((resolve, reject) => {
+            const child = spawn(pythonPath, args, {
+              cwd: state.runtimePath,
+              env: { ...pythonEnv, PYTHONUNBUFFERED: '1' },
+              shell:
+                process.platform === 'win32' && (pythonPath === 'python' || pythonPath === 'py'),
+            });
+
+            child.stdout?.on('data', chunk => {
+              const text = chunk.toString();
+              stdoutStream.write(text);
+              stdoutTail = appendTail(stdoutTail, text);
+            });
+            child.stderr?.on('data', chunk => {
+              const text = chunk.toString();
+              stderrStream.write(text);
+              stderrTail = appendTail(stderrTail, text);
+            });
+            child.on('error', err => reject(err));
+            child.on('close', (code, signal) => {
+              exitCode = typeof code === 'number' ? code : null;
+              exitSignal = signal || null;
+              stdoutStream.end();
+              stderrStream.end();
+              if (code === 0) {
+                resolve();
+                return;
+              }
+              const exitLabel =
+                signal && signal !== 'SIGTERM'
+                  ? `signal ${signal}`
+                  : typeof code === 'number'
+                    ? `code ${code}`
+                    : 'unknown exit';
+              const likelyOom =
+                signal === 'SIGKILL' || code === 137 || /killed\\s*:\\s*9/i.test(stderrTail);
+              const oomHint = likelyOom
+                ? '\\nThis looks like the OS killed the Python process (often out-of-memory / Jetsam on macOS). Try fewer steps/duration, enable config.overlapped_decode, or close other memory-heavy apps.'
+                : '';
+              reject(
+                new Error(
+                  trimLogs(
+                    `Audio job failed (${exitLabel}).\\n${stderrTail || stdoutTail || 'No logs.'}${oomHint}\\nstdout_log=${stdoutPath}\\nstderr_log=${stderrPath}`
+                  )
+                )
+              );
+            });
           });
-        });
+        }
       } catch (err) {
         job.logs = [
           stdoutTail ? trimLogs(stdoutTail) : '',

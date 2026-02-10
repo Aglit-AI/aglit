@@ -33,6 +33,14 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'p1_music_ace_runner.py'),
   },
   {
+    source: path.join(packageDir, 'api', 'scripts', 'p1_music_ace_server.py'),
+    target: path.join(runtimeScriptsDir, 'p1_music_ace_server.py'),
+  },
+  {
+    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx_runner.py'),
+    target: path.join(runtimeScriptsDir, 'p1_music_mlx_runner.py'),
+  },
+  {
     source: path.join(packageDir, 'api', 'scripts', 'home_assistant_provision.py'),
     target: path.join(runtimeScriptsDir, 'home_assistant_provision.py'),
   },
@@ -96,6 +104,11 @@ const directoriesToCopy = [
     source: path.join(projectRoot, 'node_modules', '@ffmpeg-installer'),
     // Runtime scripts treat vendor/ as an offline/packaged node_modules subset.
     target: path.join(runtimeScriptsDir, 'vendor', '@ffmpeg-installer'),
+  },
+  // MLX ACE-Step dev harness + runtime helpers (used by p1_music_mlx_runner.py).
+  {
+    source: path.join(packageDir, 'api', 'scripts', 'p1_music_mlx'),
+    target: path.join(runtimeScriptsDir, 'p1_music_mlx'),
   },
 ];
 

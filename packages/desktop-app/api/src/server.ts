@@ -47,6 +47,7 @@ import { createPerformanceMetricsRouter } from './routers/performance-metrics-ro
 // Use stdio-based MCP server instead (mcp-stdio-server.ts)
 
 import { voiceWebSocketService } from './services/voice/voice-websocket-service';
+import { startDevLogJanitor } from './services/dev/dev-log-janitor';
 import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
@@ -347,6 +348,9 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
     });
     httpServer.on('error', reject);
   });
+
+  // Dev-only: prevent local dev log folders from growing without bound.
+  startDevLogJanitor();
 
   if (!skipWarmup) {
     // Prewarm only agents that opt-in via config (prewarmOnStartup).
