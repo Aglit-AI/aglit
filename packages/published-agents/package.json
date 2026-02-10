@@ -11,7 +11,8 @@
     "deploy": "node --experimental-strip-types scripts/deploy.ts",
     "deploy:dev": "AGLIT_ENV=development node --experimental-strip-types scripts/deploy.ts",
     "deploy:prod": "AGLIT_ENV=production node --experimental-strip-types scripts/deploy.ts",
-    "dev": "node --experimental-strip-types scripts/watch.ts"
+    "dev": "node --experimental-strip-types scripts/watch.ts",
+    "prepack": "pnpm run build"
   },
   "dependencies": {
     "@aglit-ai/types": "workspace:*",
