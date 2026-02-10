@@ -461,6 +461,16 @@ function validateBundledVenvs({ platform }) {
     }
     const archivePath = path.join(venvRoot, entry.archive);
     if (!fs.existsSync(archivePath)) {
+      // We allow shipping without the archive bundled, as long as the manifest specifies
+      // a runtime-download asset (e.g. whisper -> stt.tar.gz). The runtime extractor
+      // will fetch it on first run from GitHub release assets.
+      if (entry.asset && String(entry.asset).trim()) {
+        warn(
+          `⚠️  Required venv archive not bundled (${archivePath}). ` +
+            `Will be downloaded at runtime as asset "${entry.asset}".`
+        );
+        continue;
+      }
       throw new Error(`Required venv archive missing: ${archivePath}`);
     }
     if (platform === 'darwin' && name === 'whisper') {
