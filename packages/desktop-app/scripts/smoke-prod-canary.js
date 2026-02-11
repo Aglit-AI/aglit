@@ -5,6 +5,8 @@
  * - SDK IPC is available
  * - Kokoro TTS via p1_avatar action=speak (file output)
  * - Whisper STT via p1_office tool=transcribe (file mode)
+ * - Voice websocket Whisper path (direct /voice/ws audio streaming -> transcription)
+ * - Wake-word smart summon path (direct /voice/ws -> wake_word_detected)
  * - JS custom tools execute in production and can call nested tools via @aglit-ai/sdk
  *
  * This is intentionally E2E: it talks to the running app via @aglit-ai/sdk IPC, not via repo internals.
@@ -217,6 +219,8 @@ async function main() {
         AGLIT_SDK_IPC_DIR: ipcDir,
         AGLIT_USER_DATA_PATH: smokeUserData,
         AGLIT_SMOKE_USER_DATA_PATH: smokeUserData,
+        AGLIT_SMOKE_APP_RESOURCES_ROOT: resolvedResourcesRoot,
+        AGLIT_SMOKE_SERVER_PORT: String(serverPort),
         AGLIT_SDK_XPC_ONLY: '0',
         AGLIT_SDK_BYPASS_XPC: '1',
       },

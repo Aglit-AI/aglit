@@ -31,8 +31,34 @@ const serverPort =
 const apiBaseUrl =
   resolveRuntimeEnvValue('VITE_API_BASE_URL') ?? `http://${serverHost}:${serverPort}`;
 
+const parseDebugFlag = (value: string | undefined): boolean => {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+};
+
+const runtimeDebugFlags = {
+  // TEMP: default to enabled while diagnosing packaged voice issues.
+  voiceDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_VOICE_DEBUG', '1')),
+  wakeWordDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_WAKEWORD_DEBUG', '1')),
+  sessionDebugLogs: parseDebugFlag(
+    resolveRuntimeEnvValue(
+      'AGLIT_SESSION_DEBUG_LOGS',
+      resolveRuntimeEnvValue('VITE_SESSION_DEBUG_LOGS', '1')
+    )
+  ),
+  providerAuthDebugLogs: parseDebugFlag(
+    resolveRuntimeEnvValue(
+      'AGLIT_PROVIDER_AUTH_DEBUG_LOGS',
+      resolveRuntimeEnvValue('VITE_PROVIDER_AUTH_DEBUG_LOGS', '1')
+    )
+  ),
+};
+
 // Ensure the renderer always has the correct API base regardless of build-time values
 (window as any).__API_BASE_URL__ = apiBaseUrl;
+(window as any).__AGLIT_DEBUG_FLAGS__ = runtimeDebugFlags;
+(window as any).AGLIT_VOICE_DEBUG = runtimeDebugFlags.voiceDebug;
 
 // Debug: Always log incoming user-message IPC events
 ipcRenderer.on('session-overlay:user-message', (_event, data) => {

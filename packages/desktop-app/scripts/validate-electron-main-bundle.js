@@ -65,6 +65,39 @@ function getAsarEntryCandidates(asarEntryPath) {
   return Array.from(new Set(candidates));
 }
 
+function validateMainFromExtractAll(asar, resolvedAsar, asarEntryPath) {
+  if (typeof asar.extractAll !== 'function') {
+    throw new Error(`asar entry ${asarEntryPath} not found`);
+  }
+
+  const os = require('os');
+  const crypto = require('crypto');
+  const tmpDir = path.join(os.tmpdir(), `aglit-asar-${crypto.randomBytes(6).toString('hex')}`);
+  fs.mkdirSync(tmpDir, { recursive: true });
+  try {
+    asar.extractAll(resolvedAsar, tmpDir);
+    const candidates = getAsarEntryCandidates(asarEntryPath).map(candidate =>
+      candidate.replace(/^[/\\]+/, '')
+    );
+    let sourcePath = null;
+    for (const candidate of candidates) {
+      const filePath = path.join(tmpDir, candidate);
+      if (fs.existsSync(filePath)) {
+        sourcePath = filePath;
+        break;
+      }
+    }
+    if (!sourcePath) {
+      throw new Error(`asar entry ${asarEntryPath} not found after extraction`);
+    }
+    const source = fs.readFileSync(sourcePath);
+    assertNonEmpty(source, `asar entry ${asarEntryPath}`);
+    parseSource(source, `${resolvedAsar}:${asarEntryPath}`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 function validateMainFromAsar(
   asarPath,
   asarEntryPath = 'dist-electron/desktop-app/electron/main.js'
@@ -87,7 +120,14 @@ function validateMainFromAsar(
       ((archive, file) => asar.extractFileFromArchive(archive, file)));
 
   if (extractor) {
-    const candidates = getAsarEntryCandidates(asarEntryPath);
+    const candidates = new Set(getAsarEntryCandidates(asarEntryPath));
+    const addCandidateVariants = value => {
+      for (const candidate of getAsarEntryCandidates(value)) {
+        candidates.add(candidate);
+      }
+    };
+
+    let firstError = null;
     let lastError = null;
     for (const candidate of candidates) {
       try {
@@ -96,6 +136,9 @@ function validateMainFromAsar(
         parseSource(source, `${resolvedAsar}:${candidate}`);
         return;
       } catch (error) {
+        if (!firstError) {
+          firstError = error;
+        }
         lastError = error;
       }
     }
@@ -106,51 +149,52 @@ function validateMainFromAsar(
       try {
         const entries = asar.listPackage(resolvedAsar);
         const normalizedTarget = asarEntryPath.replace(/\\/g, '/').toLowerCase();
-        const match = entries.find(entry => {
+        const matches = entries.filter(entry => {
           const normalizedEntry = entry.replace(/\\/g, '/').toLowerCase();
           return normalizedEntry.endsWith(normalizedTarget);
         });
-        if (match) {
-          const source = extractor(resolvedAsar, match);
-          assertNonEmpty(source, `asar entry ${match}`);
-          parseSource(source, `${resolvedAsar}:${match}`);
-          return;
+        for (const match of matches) {
+          addCandidateVariants(match);
+        }
+
+        for (const candidate of candidates) {
+          try {
+            const source = extractor(resolvedAsar, candidate);
+            assertNonEmpty(source, `asar entry ${candidate}`);
+            parseSource(source, `${resolvedAsar}:${candidate}`);
+            return;
+          } catch (error) {
+            if (!firstError) {
+              firstError = error;
+            }
+            lastError = error;
+          }
         }
       } catch (error) {
+        if (!firstError) {
+          firstError = error;
+        }
         lastError = error;
       }
     }
 
-    throw lastError || new Error(`asar entry ${asarEntryPath} not found`);
+    try {
+      validateMainFromExtractAll(asar, resolvedAsar, asarEntryPath);
+      return;
+    } catch (error) {
+      if (firstError && error && firstError !== error) {
+        const combined = new Error(
+          `${error.message} (earlier extractor error: ${firstError.message})`
+        );
+        combined.cause = error;
+        throw combined;
+      }
+      throw error || firstError || lastError;
+    }
   }
 
   if (typeof asar.extractAll === 'function') {
-    const os = require('os');
-    const crypto = require('crypto');
-    const tmpDir = path.join(os.tmpdir(), `aglit-asar-${crypto.randomBytes(6).toString('hex')}`);
-    fs.mkdirSync(tmpDir, { recursive: true });
-    try {
-      asar.extractAll(resolvedAsar, tmpDir);
-      const candidates = getAsarEntryCandidates(asarEntryPath).map(candidate =>
-        candidate.replace(/^[/\\]+/, '')
-      );
-      let sourcePath = null;
-      for (const candidate of candidates) {
-        const filePath = path.join(tmpDir, candidate);
-        if (fs.existsSync(filePath)) {
-          sourcePath = filePath;
-          break;
-        }
-      }
-      if (!sourcePath) {
-        throw new Error(`asar entry ${asarEntryPath} not found after extraction`);
-      }
-      const source = fs.readFileSync(sourcePath);
-      assertNonEmpty(source, `asar entry ${asarEntryPath}`);
-      parseSource(source, `${resolvedAsar}:${asarEntryPath}`);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
+    validateMainFromExtractAll(asar, resolvedAsar, asarEntryPath);
     return;
   }
 

@@ -7,12 +7,15 @@
  * Required env:
  * - AGLIT_SDK_IPC_CONFIG_PATH
  * - AGLIT_SMOKE_USER_DATA_PATH (or AGLIT_USER_DATA_PATH)
+ * - AGLIT_SMOKE_SERVER_PORT
  */
 
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
+const net = require('net');
 const { spawn } = require('child_process');
+const WebSocket = require('ws');
 const { createLocalClient, executeTool, closeLocalSdkIpcConnections } = require('@aglit-ai/sdk');
 
 function fail(message) {
@@ -45,6 +48,401 @@ function extractJsonText(result) {
     .filter(c => c && c.type === 'text' && typeof c.text === 'string')
     .map(c => c.text)
     .join('\n');
+}
+
+function extractToolIdsFromListPayload(payload) {
+  const candidates = [];
+  if (Array.isArray(payload)) {
+    candidates.push(...payload);
+  } else if (payload && typeof payload === 'object') {
+    if (Array.isArray(payload.tools)) candidates.push(...payload.tools);
+    if (Array.isArray(payload.customTools)) candidates.push(...payload.customTools);
+    if (payload.data && typeof payload.data === 'object' && Array.isArray(payload.data.tools)) {
+      candidates.push(...payload.data.tools);
+    }
+    if (
+      payload.data &&
+      typeof payload.data === 'object' &&
+      Array.isArray(payload.data.customTools)
+    ) {
+      candidates.push(...payload.data.customTools);
+    }
+    if (Array.isArray(payload.items)) candidates.push(...payload.items);
+  }
+
+  const ids = new Set();
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (typeof candidate === 'string') {
+      ids.add(candidate);
+      continue;
+    }
+    if (typeof candidate.id === 'string') {
+      ids.add(candidate.id);
+      continue;
+    }
+    if (candidate.tool && typeof candidate.tool.id === 'string') {
+      ids.add(candidate.tool.id);
+      continue;
+    }
+    if (typeof candidate.toolId === 'string') {
+      ids.add(candidate.toolId);
+      continue;
+    }
+  }
+  return ids;
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function readWavPcm(filePath) {
+  const wavData = fs.readFileSync(filePath);
+  if (wavData.length < 44) {
+    throw new Error(`WAV file too short: ${filePath}`);
+  }
+  if (wavData.toString('ascii', 0, 4) !== 'RIFF' || wavData.toString('ascii', 8, 12) !== 'WAVE') {
+    throw new Error(`Invalid WAV file format: ${filePath}`);
+  }
+
+  let offset = 12;
+  let dataOffset = 0;
+  let dataSize = 0;
+  let sampleRate = 16_000;
+
+  while (offset + 8 <= wavData.length) {
+    const chunkId = wavData.toString('ascii', offset, offset + 4);
+    const chunkSize = wavData.readUInt32LE(offset + 4);
+    if (chunkId === 'fmt ') {
+      sampleRate = wavData.readUInt32LE(offset + 12);
+    } else if (chunkId === 'data') {
+      dataOffset = offset + 8;
+      dataSize = chunkSize;
+      break;
+    }
+    offset += 8 + chunkSize + (chunkSize % 2);
+  }
+
+  if (!dataOffset || !dataSize) {
+    throw new Error(`Could not find WAV data chunk: ${filePath}`);
+  }
+  return {
+    pcm: wavData.subarray(dataOffset, dataOffset + dataSize),
+    sampleRate,
+  };
+}
+
+async function streamPcmToWebSocket(
+  ws,
+  pcm,
+  sampleRate,
+  trailingSilenceMs = 1200,
+  realtimeFactor = 1
+) {
+  const samplesPerFrame = 4096;
+  const frameBytes = samplesPerFrame * 2;
+  const frameDurationMs = (samplesPerFrame / sampleRate) * 1000;
+  const paceMs = Math.max(5, Math.round(frameDurationMs * Math.max(0.1, realtimeFactor)));
+  for (let offset = 0; offset + frameBytes <= pcm.length; offset += frameBytes) {
+    ws.send(pcm.subarray(offset, offset + frameBytes));
+    await sleep(paceMs);
+  }
+
+  if (trailingSilenceMs > 0) {
+    const silenceSamples = Math.ceil((trailingSilenceMs / 1000) * sampleRate);
+    const silenceFrames = Math.ceil(silenceSamples / samplesPerFrame);
+    const silenceFrame = Buffer.alloc(frameBytes);
+    for (let i = 0; i < silenceFrames; i += 1) {
+      ws.send(silenceFrame);
+      await sleep(paceMs);
+    }
+  }
+}
+
+function summarizeVoiceEvents(events) {
+  return events
+    .slice(-6)
+    .map(e => {
+      const suffix = [];
+      if (typeof e.wakeWord === 'string' && e.wakeWord) suffix.push(`wakeWord=${e.wakeWord}`);
+      if (typeof e.text === 'string' && e.text) suffix.push(`text="${e.text.slice(0, 60)}"`);
+      if (typeof e.reason === 'string' && e.reason) suffix.push(`reason=${e.reason}`);
+      return suffix.length > 0 ? `${e.type} (${suffix.join(', ')})` : e.type;
+    })
+    .join(' | ');
+}
+
+async function canConnectTcp({ host, port, timeoutMs = 1500 }) {
+  if (!host || !Number.isInteger(port) || port <= 0) {
+    return false;
+  }
+  return await new Promise(resolve => {
+    const socket = net.createConnection({ host, port });
+    const done = ok => {
+      socket.removeAllListeners();
+      try {
+        socket.destroy();
+      } catch {}
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), timeoutMs);
+    socket.once('connect', () => {
+      clearTimeout(timer);
+      done(true);
+    });
+    socket.once('error', () => {
+      clearTimeout(timer);
+      done(false);
+    });
+    socket.once('timeout', () => {
+      clearTimeout(timer);
+      done(false);
+    });
+  });
+}
+
+function parseStartupProfilePort(smokeUserData) {
+  if (!smokeUserData) return null;
+  const profilePath = path.join(smokeUserData, 'logs', 'startup-profile.jsonl');
+  if (!fileExists(profilePath)) return null;
+  const raw = fs.readFileSync(profilePath, 'utf8');
+  const lines = raw.split('\n').filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    try {
+      const event = JSON.parse(lines[i]);
+      if (
+        event &&
+        event.event === 'express_listen_end' &&
+        Number.isInteger(event.port) &&
+        event.port > 0
+      ) {
+        return event.port;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function discoverServerEndpoint({ preferredPort, smokeUserData, timeoutMs = 45_000 }) {
+  const rawCandidates = [
+    parseStartupProfilePort(smokeUserData),
+    preferredPort,
+    Number(process.env.SERVER_PORT || 0),
+    Number(process.env.PORT || 0),
+    49117,
+    49217,
+  ];
+  const candidates = Array.from(
+    new Set(rawCandidates.filter(port => Number.isInteger(port) && port > 0))
+  );
+  const hostCandidates = ['localhost', '127.0.0.1'];
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    for (const port of candidates) {
+      for (const host of hostCandidates) {
+        if (await canConnectTcp({ host, port, timeoutMs: 1200 })) {
+          return { host, port };
+        }
+      }
+    }
+    await sleep(500);
+  }
+  return null;
+}
+
+async function runVoiceWebSocketProbe({
+  wsUrl,
+  audioPath,
+  config,
+  timeoutMs = 45_000,
+  realtimeFactor = 1,
+  configHeartbeatMs = 0,
+  configHeartbeatCount = 0,
+  successPredicate,
+}) {
+  const { pcm, sampleRate } = readWavPcm(audioPath);
+  const events = [];
+  let configAck = false;
+
+  return await new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    let finished = false;
+    let streamStarted = false;
+    let configHeartbeatTimer = null;
+    let sentHeartbeatCount = 0;
+
+    const finish = result => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      if (configHeartbeatTimer) {
+        clearInterval(configHeartbeatTimer);
+        configHeartbeatTimer = null;
+      }
+      try {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
+      } catch {}
+      resolve(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        timeout: true,
+        configAck,
+        events,
+      });
+    }, timeoutMs);
+
+    ws.on('open', async () => {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'config',
+            sampleRate,
+            ...config,
+          })
+        );
+      } catch (error) {
+        clearTimeout(timer);
+        reject(error);
+      }
+    });
+
+    ws.on('message', async (data, isBinary) => {
+      if (isBinary) {
+        return;
+      }
+      const text =
+        typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : '';
+      if (!text) {
+        return;
+      }
+      let msg;
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') {
+        return;
+      }
+
+      const event = {
+        type: msg.type,
+        wakeWord: typeof msg.wakeWord === 'string' ? msg.wakeWord : null,
+        text: typeof msg.text === 'string' ? msg.text : null,
+        reason: typeof msg.reason === 'string' ? msg.reason : null,
+      };
+      events.push(event);
+
+      if (msg.type === 'config_ack' && !streamStarted) {
+        configAck = true;
+        streamStarted = true;
+        if (configHeartbeatMs > 0) {
+          configHeartbeatTimer = setInterval(() => {
+            if (ws.readyState !== WebSocket.OPEN) {
+              return;
+            }
+            if (configHeartbeatCount > 0 && sentHeartbeatCount >= configHeartbeatCount) {
+              if (configHeartbeatTimer) {
+                clearInterval(configHeartbeatTimer);
+                configHeartbeatTimer = null;
+              }
+              return;
+            }
+            sentHeartbeatCount += 1;
+            ws.send(
+              JSON.stringify({
+                type: 'config',
+                sampleRate,
+                ...config,
+              })
+            );
+          }, configHeartbeatMs);
+        }
+        try {
+          await streamPcmToWebSocket(ws, pcm, sampleRate, 1400, realtimeFactor);
+        } catch (error) {
+          clearTimeout(timer);
+          reject(error);
+        }
+      }
+
+      if (successPredicate(msg, events)) {
+        finish({
+          ok: true,
+          timeout: false,
+          configAck,
+          events,
+        });
+      }
+    });
+
+    ws.on('error', error => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+async function generateSpeechAudio({
+  resourcesRoot,
+  modelDir,
+  outputPath,
+  text,
+  agentId,
+  sessionId,
+  reason,
+}) {
+  let speakResult = null;
+  let generatedByHelper = false;
+  if (resourcesRoot) {
+    generatedByHelper = await tryGenerateKokoroAudio({
+      resourcesRoot,
+      modelDir,
+      outputPath,
+      text,
+    });
+  }
+
+  if (!generatedByHelper) {
+    const speak = await executeTool({
+      agentId,
+      timeoutMs: 600_000,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-avatar-speak-${Date.now()}`,
+        params: {
+          name: 'p1_avatar',
+          arguments: {
+            action: 'speak',
+            text,
+            force_file: true,
+            output_path: outputPath,
+            x_aglit_ai_tool_reason: reason,
+          },
+        },
+        context: { agentId, sessionId },
+      },
+    });
+    speakResult = speak.data && speak.data.result ? speak.data.result : null;
+    if (!speakResult || speakResult.isError) {
+      const detail = speakResult ? extractJsonText(speakResult) : '';
+      throw new Error(`p1_avatar speak failed${detail ? `: ${detail.slice(0, 400)}` : ''}`);
+    }
+  }
+
+  if (!fileExists(outputPath)) {
+    const preview = speakResult ? extractJsonText(speakResult).slice(0, 400) : '';
+    throw new Error(
+      `speech synthesis did not produce output file at ${outputPath}${preview ? `: ${preview}` : ''}`
+    );
+  }
 }
 
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
@@ -169,6 +567,11 @@ async function main() {
   if (!smokeUserData) {
     fail('AGLIT_SMOKE_USER_DATA_PATH or AGLIT_USER_DATA_PATH is required');
   }
+  const serverPortRaw = (process.env.AGLIT_SMOKE_SERVER_PORT || '').trim();
+  const serverPort = Number(serverPortRaw);
+  if (!Number.isInteger(serverPort) || serverPort <= 0) {
+    fail('AGLIT_SMOKE_SERVER_PORT is required for websocket canary checks');
+  }
 
   // Ensure SDK client uses the same IPC socket config produced by the packaged app.
   process.env.AGLIT_SDK_IPC_CONFIG_PATH = ipcConfigPath;
@@ -180,65 +583,121 @@ async function main() {
   // Health check over IPC (verifies request routing without relying on loopback ports).
   await local.GET('/system/health');
   ok('IPC GET /system/health ok');
+  const discoveredEndpoint = await discoverServerEndpoint({
+    preferredPort: serverPort,
+    smokeUserData,
+    timeoutMs: 45_000,
+  });
+  if (!discoveredEndpoint) {
+    const startupPort = parseStartupProfilePort(smokeUserData);
+    fail(
+      `could not connect to packaged app HTTP endpoint (preferred=${serverPort}, startupProfilePort=${startupPort || 'none'}, env_SERVER_PORT=${process.env.SERVER_PORT || ''}, env_PORT=${process.env.PORT || ''})`
+    );
+  }
+  if (discoveredEndpoint.port !== serverPort) {
+    ok(
+      `discovered active server endpoint ${discoveredEndpoint.host}:${discoveredEndpoint.port} (preferred port ${serverPort})`
+    );
+  } else {
+    ok(`verified active server endpoint ${discoveredEndpoint.host}:${discoveredEndpoint.port}`);
+  }
+  const wsUrl = `ws://${discoveredEndpoint.host}:${discoveredEndpoint.port}/voice/ws`;
 
   const sessionId = `smoke-prod-canary-${Date.now()}`;
   const agentId = 'root-agent';
+  const skipCustomCanary = (process.env.AGLIT_SMOKE_SKIP_CUSTOM_CANARY || '').trim() === '1';
+
+  // 0) Validate packaged custom-tool catalog includes key tools from bundles.
+  if (!skipCustomCanary) {
+    const requiredBundledCustomTools = ['custom_chatgpt', 'custom_gemini', 'custom_foxnews'];
+    const userToolsResponse = await local.GET('/user/tools');
+    const discoveredToolIds = extractToolIdsFromListPayload(
+      (userToolsResponse && userToolsResponse.data) || userToolsResponse
+    );
+    for (const toolId of requiredBundledCustomTools) {
+      if (!discoveredToolIds.has(toolId)) {
+        fail(
+          `required packaged custom tool missing from /user/tools: ${toolId} (found ${discoveredToolIds.size} tools)`
+        );
+      }
+    }
+    ok(
+      `packaged custom tools are discoverable: ${requiredBundledCustomTools
+        .map(id => `${id}`)
+        .join(', ')}`
+    );
+    for (const toolId of requiredBundledCustomTools) {
+      const described = await executeTool({
+        agentId,
+        timeoutMs: 120_000,
+        request: {
+          jsonrpc: '2.0',
+          id: `smoke-custom-describe-${toolId}-${Date.now()}`,
+          params: {
+            name: 'p1_custom',
+            arguments: {
+              action: 'describe',
+              query: toolId,
+              x_aglit_ai_tool_reason: `Smoke: verify packaged custom tool metadata for ${toolId}`,
+            },
+          },
+          context: { agentId, sessionId },
+        },
+      });
+      const describedResult =
+        described.data && described.data.result ? described.data.result : null;
+      if (!describedResult || describedResult.isError) {
+        const detail = describedResult ? extractJsonText(describedResult) : '';
+        fail(`p1_custom describe failed for ${toolId}${detail ? `: ${detail.slice(0, 400)}` : ''}`);
+      }
+      const describeText = extractJsonText(describedResult).toLowerCase();
+      if (!describeText.includes(toolId.toLowerCase())) {
+        fail(
+          `p1_custom describe output for ${toolId} did not include tool id. output="${describeText.slice(
+            0,
+            400
+          )}"`
+        );
+      }
+    }
+    ok('p1_custom describe resolves required packaged custom tools');
+  } else {
+    ok('skipping packaged custom-tool assertions (AGLIT_SMOKE_SKIP_CUSTOM_CANARY=1)');
+  }
 
   // 1) Generate speech audio for STT validation.
   const speakText = `hello from smoke test ${Date.now()}`;
+  const wakeWordText = 'hey lucas can you hear me';
   const ttsOutDir = path.join(smokeUserData, 'smoke-artifacts');
   ensureDir(ttsOutDir);
   const ttsOutPath = path.join(ttsOutDir, `tts-${Date.now()}.wav`);
+  const wakeWordOutPath = path.join(ttsOutDir, `wake-word-${Date.now()}.wav`);
   const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
-  let generatedByHelper = false;
-  if (resourcesRoot) {
-    ok(`starting Kokoro helper synthesis -> ${ttsOutPath}`);
-    generatedByHelper = await tryGenerateKokoroAudio({
-      resourcesRoot,
-      modelDir: path.join(smokeUserData, 'models', 'kokoro'),
-      outputPath: ttsOutPath,
-      text: speakText,
-    });
-  }
+  const modelDir = path.join(smokeUserData, 'models', 'kokoro');
 
-  if (!generatedByHelper) {
-    ok(`kokoro helper synthesis unavailable; falling back to p1_avatar speak -> ${ttsOutPath}`);
-    const speak = await executeTool({
-      agentId,
-      timeoutMs: 600_000,
-      request: {
-        jsonrpc: '2.0',
-        id: `smoke-avatar-speak-${Date.now()}`,
-        params: {
-          name: 'p1_avatar',
-          arguments: {
-            action: 'speak',
-            text: speakText,
-            force_file: true,
-            output_path: ttsOutPath,
-            x_aglit_ai_tool_reason: 'Smoke: validate TTS via p1_avatar speak (force_file)',
-          },
-        },
-        context: { agentId, sessionId },
-      },
-    });
-    const speakResult = speak.data && speak.data.result ? speak.data.result : null;
-    if (!speakResult || speakResult.isError) {
-      const text = speakResult ? extractJsonText(speakResult) : '';
-      fail(`p1_avatar speak failed${text ? `: ${text.slice(0, 400)}` : ''}`);
-    }
-    ok('p1_avatar speak succeeded');
-  } else {
-    ok('kokoro helper synthesis succeeded');
-  }
+  ok(`starting speech synthesis for websocket/STT canaries -> ${ttsOutPath}`);
+  await generateSpeechAudio({
+    resourcesRoot,
+    modelDir,
+    outputPath: ttsOutPath,
+    text: speakText,
+    agentId,
+    sessionId,
+    reason: 'Smoke: validate TTS via p1_avatar speak (force_file)',
+  });
+  ok(`speech audio file exists: ${ttsOutPath}`);
 
-  if (!fileExists(ttsOutPath)) {
-    const preview = extractJsonText(speakResult).slice(0, 400);
-    fail(
-      `p1_avatar speak did not produce expected output file at ${ttsOutPath}. output=${preview}`
-    );
-  }
-  ok(`TTS audio file exists: ${ttsOutPath}`);
+  ok(`starting wake-word audio synthesis -> ${wakeWordOutPath}`);
+  await generateSpeechAudio({
+    resourcesRoot,
+    modelDir,
+    outputPath: wakeWordOutPath,
+    text: wakeWordText,
+    agentId,
+    sessionId,
+    reason: 'Smoke: generate wake-word audio for websocket probe',
+  });
+  ok(`wake-word audio file exists: ${wakeWordOutPath}`);
 
   // 2) STT via packaged app (Whisper) by transcribing the generated TTS audio.
   ok(`starting STT (p1_office transcribe) <- ${ttsOutPath}`);
@@ -287,42 +746,111 @@ async function main() {
   }
   ok('STT transcription returned text (contains "hello")');
 
-  // 3) Custom tools: create a JS custom tool and execute it.
-  ok('starting JS custom tool canary (create -> write files -> execute)');
-  const nonce = `${Date.now()}_${Math.random().toString(16).slice(2)}`
-    .replace(/[^a-z0-9_]/gi, '')
-    .toLowerCase();
-  const toolId = `custom_prod_canary_js_${nonce}`;
-
-  await local.POST('/user/tools', {
-    body: {
-      tool: {
-        id: toolId,
-        name: `Prod Canary JS ${new Date().toISOString()}`,
-        description:
-          'Smoke canary tool (JS) - validates prod custom tool runner + nested SDK tool calls.',
-        categories: ['Shell'],
-        type: 'script',
-        providerId: 'custom',
-        body: {
-          kind: 'code',
-          filePath: 'main.js',
-          language: 'javascript',
-          documentation: 'Created by smoke-prod-canary-worker.js',
-        },
-        inputSchema: { type: 'object', properties: {} },
-        outputSchema: { type: 'object', properties: {} },
-      },
-      testCases: [],
+  // 3) Voice websocket + Whisper path: stream audio directly to /voice/ws and verify transcription.
+  ok(`starting voice websocket + Whisper probe on ${wsUrl}`);
+  const whisperProbe = await runVoiceWebSocketProbe({
+    wsUrl,
+    audioPath: ttsOutPath,
+    config: {
+      sessionId: 'smoke-voice-websocket',
+      agentId: agentId,
+      agentName: 'Lucas',
+      serverLoop: false,
+      disableWakeWord: true,
+      wakeWords: [],
+    },
+    timeoutMs: 45_000,
+    realtimeFactor: 0.35,
+    successPredicate: (msg, events) => {
+      if (msg.type === 'transcription' && typeof msg.text === 'string') {
+        return msg.text.toLowerCase().includes('hello');
+      }
+      // Some builds emit transcription_partial first; accept it if final follows quickly.
+      const hasFull = events.some(
+        e =>
+          e.type === 'transcription' &&
+          typeof e.text === 'string' &&
+          e.text.toLowerCase().includes('hello')
+      );
+      return hasFull;
     },
   });
-  ok(`created custom tool: ${toolId}`);
+  if (!whisperProbe.ok) {
+    fail(
+      `voice websocket Whisper probe failed (configAck=${whisperProbe.configAck}, timeout=${whisperProbe.timeout}). events=${summarizeVoiceEvents(
+        whisperProbe.events
+      )}`
+    );
+  }
+  ok('voice websocket Whisper probe passed (transcription contains "hello")');
 
-  const toolMetadata = {
-    entryPoint: 'main.js',
-    language: 'javascript',
-  };
-  const toolScript = `const { createLocalClient } = require('@aglit-ai/sdk');
+  // 4) Wake-word smart summon path: stream wake-word audio and require wake_word_detected.
+  ok(`starting wake-word smart summon probe on ${wsUrl}`);
+  const wakeWordProbe = await runVoiceWebSocketProbe({
+    wsUrl,
+    audioPath: wakeWordOutPath,
+    config: {
+      sessionId: 'wake-word-summon-listener',
+      agentId: agentId,
+      agentName: 'Lucas',
+      serverLoop: false,
+      disableWakeWord: false,
+      wakeWords: ['lucas', 'hey lucas'],
+    },
+    timeoutMs: 60_000,
+    realtimeFactor: 1,
+    // Keep sending duplicate config updates while streaming audio. This catches
+    // regressions where config refreshes reset wake-word capture state mid-utterance.
+    configHeartbeatMs: 90,
+    configHeartbeatCount: 80,
+    successPredicate: msg => msg.type === 'wake_word_detected',
+  });
+  if (!wakeWordProbe.ok) {
+    fail(
+      `wake-word smart summon probe failed (configAck=${wakeWordProbe.configAck}, timeout=${wakeWordProbe.timeout}). events=${summarizeVoiceEvents(
+        wakeWordProbe.events
+      )}`
+    );
+  }
+  ok('wake-word smart summon probe passed (wake_word_detected observed)');
+
+  if (!skipCustomCanary) {
+    // 5) Custom tools: create a JS custom tool and execute it.
+    ok('starting JS custom tool canary (create -> write files -> execute)');
+    const nonce = `${Date.now()}_${Math.random().toString(16).slice(2)}`
+      .replace(/[^a-z0-9_]/gi, '')
+      .toLowerCase();
+    const toolId = `custom_prod_canary_js_${nonce}`;
+
+    await local.POST('/user/tools', {
+      body: {
+        tool: {
+          id: toolId,
+          name: `Prod Canary JS ${new Date().toISOString()}`,
+          description:
+            'Smoke canary tool (JS) - validates prod custom tool runner + nested SDK tool calls.',
+          categories: ['Shell'],
+          type: 'script',
+          providerId: 'custom',
+          body: {
+            kind: 'code',
+            filePath: 'main.js',
+            language: 'javascript',
+            documentation: 'Created by smoke-prod-canary-worker.js',
+          },
+          inputSchema: { type: 'object', properties: {} },
+          outputSchema: { type: 'object', properties: {} },
+        },
+        testCases: [],
+      },
+    });
+    ok(`created custom tool: ${toolId}`);
+
+    const toolMetadata = {
+      entryPoint: 'main.js',
+      language: 'javascript',
+    };
+    const toolScript = `const { createLocalClient } = require('@aglit-ai/sdk');
 
 (async () => {
   process.env.AGLIT_SDK_BYPASS_XPC = '1';
@@ -340,58 +868,61 @@ async function main() {
   process.exit(1);
 });`;
 
-  await local.POST('/system/write-tool-file', {
-    body: {
-      toolId,
-      filePath: 'metadata.json',
-      content: JSON.stringify(toolMetadata, null, 2),
-      makeExecutable: false,
-    },
-  });
-  await local.POST('/system/write-tool-file', {
-    body: {
-      toolId,
-      filePath: 'main.js',
-      content: toolScript,
-      makeExecutable: true,
-    },
-  });
-  ok('wrote JS custom tool files');
-
-  const execToolRes = await executeTool({
-    agentId,
-    timeoutMs: 300_000,
-    request: {
-      jsonrpc: '2.0',
-      id: `smoke-exec-custom-${Date.now()}`,
-      params: {
-        name: toolId,
-        arguments: {
-          x_aglit_ai_tool_reason: 'Smoke: execute JS custom tool (prod canary)',
-        },
+    await local.POST('/system/write-tool-file', {
+      body: {
+        toolId,
+        filePath: 'metadata.json',
+        content: JSON.stringify(toolMetadata, null, 2),
+        makeExecutable: false,
       },
-      context: { agentId, sessionId },
-    },
-  });
-  const execResult = execToolRes.data && execToolRes.data.result ? execToolRes.data.result : null;
-  if (!execResult || execResult.isError) {
-    const text = execResult ? extractJsonText(execResult) : '';
-    fail(`custom tool execution failed${text ? `: ${text.slice(0, 400)}` : ''}`);
-  }
-  const execText = extractJsonText(execResult);
-  if (!execText.includes('CANARY_CUSTOM_TOOL_OK')) {
-    fail(`custom tool output missing sentinel. output="${execText.slice(0, 400)}"`);
-  }
-  ok('JS custom tool executed and nested SDK tool call succeeded');
+    });
+    await local.POST('/system/write-tool-file', {
+      body: {
+        toolId,
+        filePath: 'main.js',
+        content: toolScript,
+        makeExecutable: true,
+      },
+    });
+    ok('wrote JS custom tool files');
 
-  // Cleanup custom tool (best-effort).
-  try {
-    await local.DELETE('/user/tools/{toolId}', { params: { path: { toolId } } });
-    ok(`deleted custom tool: ${toolId}`);
-  } catch (error) {
-    console.warn(
-      `[smoke-prod-canary-worker] WARN: failed to delete tool ${toolId}: ${error?.message || error}`
-    );
+    const execToolRes = await executeTool({
+      agentId,
+      timeoutMs: 300_000,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-exec-custom-${Date.now()}`,
+        params: {
+          name: toolId,
+          arguments: {
+            x_aglit_ai_tool_reason: 'Smoke: execute JS custom tool (prod canary)',
+          },
+        },
+        context: { agentId, sessionId },
+      },
+    });
+    const execResult = execToolRes.data && execToolRes.data.result ? execToolRes.data.result : null;
+    if (!execResult || execResult.isError) {
+      const text = execResult ? extractJsonText(execResult) : '';
+      fail(`custom tool execution failed${text ? `: ${text.slice(0, 400)}` : ''}`);
+    }
+    const execText = extractJsonText(execResult);
+    if (!execText.includes('CANARY_CUSTOM_TOOL_OK')) {
+      fail(`custom tool output missing sentinel. output="${execText.slice(0, 400)}"`);
+    }
+    ok('JS custom tool executed and nested SDK tool call succeeded');
+
+    // Cleanup custom tool (best-effort).
+    try {
+      await local.DELETE('/user/tools/{toolId}', { params: { path: { toolId } } });
+      ok(`deleted custom tool: ${toolId}`);
+    } catch (error) {
+      console.warn(
+        `[smoke-prod-canary-worker] WARN: failed to delete tool ${toolId}: ${error?.message || error}`
+      );
+    }
+  } else {
+    ok('skipping JS custom tool create/execute canary (AGLIT_SMOKE_SKIP_CUSTOM_CANARY=1)');
   }
 
   ok('PASS');

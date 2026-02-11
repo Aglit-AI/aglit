@@ -1293,6 +1293,9 @@ class VoiceWebSocketService {
           }
         }
 
+        const previousSessionId = session.config.sessionId;
+        const previousAgentId = session.config.agentId;
+        const previousServerLoop = session.config.serverLoop === true;
         const previousSummon =
           session.config.sessionId === newSessionId && session.config.summonedViaWakeWord === true;
         const summonedViaWakeWord = msg.summonedViaWakeWord === true || previousSummon;
@@ -1419,26 +1422,50 @@ class VoiceWebSocketService {
                 session.config.language
               )
             : this.buildDefaultWakeWords(session.config.agentName, session.config.language);
-          const wakeWordsChanged =
-            JSON.stringify(session.wakeWords) !== JSON.stringify(newWakeWords);
+          const wakeWordsChanged = !this.areWakeWordsEqual(session.wakeWords, newWakeWords);
+          const wakeWordContextChanged =
+            previousSessionId !== session.config.sessionId ||
+            previousServerLoop !== (session.config.serverLoop === true) ||
+            previousAgentId !== session.config.agentId;
+          const shouldResetWakeWordState =
+            !session.wakeWordEnabled || wakeWordsChanged || wakeWordContextChanged;
           voiceLog(
             `🎤 [VoiceWS] Config: disableWakeWord=false, sessionId=${session.config.sessionId}, wsSession=${session.id}, agentName="${session.config.agentName ?? ''}", wakeWords=${newWakeWords.join(', ')}`
           );
           session.wakeWordEnabled = true; // Always enabled for voice mode
           session.wakeWords = newWakeWords;
-          session.awaitingWakeWord = true; // Start awaiting wake word - ignore speech until wake word detected
+          if (shouldResetWakeWordState) {
+            // Start awaiting wake word after initial enable or when wake words change.
+            // Keep current state for no-op config refreshes to avoid dropping in-flight audio.
+            session.awaitingWakeWord = true;
+          }
 
-          if (wakeWordsChanged || !session.wakeWordTranscribeInterval) {
+          if (shouldResetWakeWordState) {
             // Start/restart wake word listening
             voiceLog(
               `👂 [VoiceWS] Voice mode active - sessionId=${session.config.sessionId}, wsSession=${session.id}, awaitingWakeWord=${session.awaitingWakeWord}, agentName="${session.config.agentName}", wakeWords=${session.wakeWords.join(', ')}`
             );
+            if (wakeWordContextChanged) {
+              // Reset frame diagnostics and give newly-activated sessions a short no-wake-word
+              // grace period so the first user utterance is not silently dropped.
+              session.frameCount = 0;
+              if (
+                session.config.serverLoop &&
+                session.config.sessionId !== 'wake-word-summon-listener'
+              ) {
+                this.startConversationGracePeriod(session, 15000);
+              }
+            }
             this.startWakeWordListening(session);
             this.sendJson(session.ws, {
               type: 'wake_word_listening',
               active: true,
               wakeWords: session.wakeWords,
             });
+          } else {
+            voiceLog(
+              `👂 [VoiceWS] Wake-word config unchanged - keeping current listener state for wsSession=${session.id}`
+            );
           }
         }
 
@@ -4501,6 +4528,33 @@ class VoiceWebSocketService {
    */
   private buildDefaultWakeWords(agentName?: string, language?: string): string[] {
     return voiceWakeWordService.buildDefaultWakeWords(agentName, language);
+  }
+
+  private areWakeWordsEqual(previous: string[] | undefined, next: string[] | undefined): boolean {
+    const normalize = (value: string[] | undefined): string[] => {
+      if (!Array.isArray(value) || value.length === 0) {
+        return [];
+      }
+      const unique = new Set<string>();
+      for (const word of value) {
+        const normalized = word.trim().toLowerCase();
+        if (!normalized) continue;
+        unique.add(normalized);
+      }
+      return Array.from(unique).sort();
+    };
+
+    const left = normalize(previous);
+    const right = normalize(next);
+    if (left.length !== right.length) {
+      return false;
+    }
+    for (let i = 0; i < left.length; i += 1) {
+      if (left[i] !== right[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

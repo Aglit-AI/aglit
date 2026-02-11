@@ -18,6 +18,13 @@ const MAX_JOB_WAIT_MS = 35 * 60 * 1000;
 const POLL_INTERVAL_MS = 10_000;
 const TEST_AGENT_ID = 'test-p1-music-e2e';
 const EXPECT_PHRASE = 'brian mouse';
+const CREATE_EXPECT_PHRASE = 'lucas can do anything';
+const CREATE_LYRICS = `Aglit AI, we’re live, we’re sky-high,
+And Lucas can do anything, anytime, anywhere.
+Need an answer, need a builder, need a fire in the wire,
+Lucas is already there.
+Aglit AI, no limits in sight,
+Any dream, any road, we can take it tonight.`;
 
 function parseBoolEnv(name: string): boolean | null {
   const raw = String(process.env[name] || '')
@@ -351,6 +358,156 @@ describe('p1_music E2E (auto-install + edit)', () => {
       if (!transcriptText.includes(EXPECT_PHRASE)) {
         throw new Error(
           `Transcript missing expected phrase "${EXPECT_PHRASE}".\nTranscript:\n${transcriptText}`
+        );
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'creates an e2e song from full Aglit/Lucas lyrics',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const isWin = process.platform === 'win32';
+      const envDevice = String(process.env.P1_MUSIC_E2E_DEVICE || '')
+        .trim()
+        .toLowerCase();
+      const device = envDevice || (isWin ? '' : 'mps');
+      const strictDeviceEnv = parseBoolEnv('P1_MUSIC_E2E_STRICT_DEVICE');
+      const strictDevice =
+        strictDeviceEnv !== null ? strictDeviceEnv : !isWin && device !== 'cpu' && !!device;
+
+      const durationSeconds = Number.isFinite(
+        Number(process.env.P1_MUSIC_E2E_CREATE_DURATION_SECONDS)
+      )
+        ? Number(process.env.P1_MUSIC_E2E_CREATE_DURATION_SECONDS)
+        : 60;
+      const steps = Number.isFinite(Number(process.env.P1_MUSIC_E2E_CREATE_STEPS))
+        ? Number(process.env.P1_MUSIC_E2E_CREATE_STEPS)
+        : 20;
+
+      const sessionId = `p1-music-create-${Date.now().toString(36)}`;
+
+      const createResult = await harness.executeCustomTool(
+        'p1_music',
+        {
+          action: 'create',
+          model: 'ace_step_legacy_edit',
+          prompt: 'anthem chant, uplifting pop, clean lead vocals, modern production',
+          lyrics: CREATE_LYRICS,
+          duration_seconds: durationSeconds,
+          config: {
+            ...(isWin
+              ? {}
+              : {
+                  ...(device ? { device } : {}),
+                  strict_device: strictDevice,
+                  use_server: true,
+                  ...(device === 'mps'
+                    ? {
+                        fp16: true,
+                        bf16: false,
+                      }
+                    : {}),
+                  overlapped_decode: true,
+                }),
+            steps,
+            guidance_scale: isWin ? 11 : 12,
+            scheduler_type: 'euler',
+            cfg_type: 'apg',
+            omega_scale: isWin ? 10 : 8,
+          },
+          install: {
+            source: 'local_path',
+            runtime_path: runtimePath,
+            checkpoint_path: checkpointPath,
+            ...(fs.existsSync(pythonPath) ? { python_path: pythonPath } : {}),
+            install_deps: false,
+            force: false,
+          },
+        },
+        agentId,
+        { sessionId, timeout: 120_000 }
+      );
+
+      expect(createResult.success).toBe(true);
+      const createData = extractToolData(harness, createResult);
+      const jobId = createData?.job_id;
+      expect(typeof jobId).toBe('string');
+
+      const startedAt = Date.now();
+      let outputPath: string | null = null;
+      while (Date.now() - startedAt < MAX_JOB_WAIT_MS) {
+        const statusResult = await harness.executeCustomTool(
+          'p1_music',
+          {
+            action: 'check_status',
+            job_id: jobId,
+            include_logs: true,
+          },
+          agentId,
+          { sessionId, timeout: 120_000 }
+        );
+
+        if (!statusResult.success) {
+          throw new Error(
+            `check_status tool call failed.\nerror=${statusResult.error || '(none)'}\nresponse=${JSON.stringify(
+              statusResult.response,
+              null,
+              2
+            )}`
+          );
+        }
+        const statusData = extractToolData(harness, statusResult);
+        const status = statusData?.status;
+
+        if (status === 'completed') {
+          outputPath = statusData?.output_path || null;
+          break;
+        }
+
+        if (status === 'failed') {
+          const details = JSON.stringify(statusData?.details || {}, null, 2);
+          throw new Error(
+            `p1_music create job failed: ${statusData?.error || 'unknown error'}\n${details}`
+          );
+        }
+
+        await sleep(POLL_INTERVAL_MS);
+      }
+
+      expect(outputPath).toBeTruthy();
+      expect(fs.existsSync(outputPath as string)).toBe(true);
+      const stat = fs.statSync(outputPath as string);
+      expect(stat.size).toBeGreaterThan(1024);
+      console.log(`p1_music create output path: ${outputPath}`);
+      console.log(`p1_music create wall time: ${((Date.now() - startedAt) / 1000).toFixed(1)}s`);
+
+      const transcriptResult = await harness.executeCustomTool(
+        'p1_office',
+        {
+          tool: 'transcribe',
+          action: 'file',
+          audio_path: outputPath,
+          model: 'turbo',
+          diarize: false,
+          live_stream: false,
+          write_to_file: false,
+          open_file: false,
+        },
+        agentId,
+        { sessionId, timeout: 10 * 60_000 }
+      );
+      expect(transcriptResult.success).toBe(true);
+      const transcriptData = extractToolData(harness, transcriptResult);
+      const transcriptText = String(transcriptData?.text || '').toLowerCase();
+      console.log(
+        `p1_music create transcript contains "${CREATE_EXPECT_PHRASE}": ${transcriptText.includes(CREATE_EXPECT_PHRASE)}`
+      );
+      if (!transcriptText.includes(CREATE_EXPECT_PHRASE)) {
+        throw new Error(
+          `Create transcript missing expected phrase "${CREATE_EXPECT_PHRASE}".\nTranscript:\n${transcriptText}`
         );
       }
     },

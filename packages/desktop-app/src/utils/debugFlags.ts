@@ -1,4 +1,34 @@
+const resolveWindowDebugFlag = (key: string): string | undefined => {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+  const flags = (window as any).__AGLIT_DEBUG_FLAGS__;
+  if (!flags || typeof flags !== 'object') {
+    return undefined;
+  }
+  if (key === 'VITE_SESSION_DEBUG_LOGS') {
+    return flags.sessionDebugLogs === true
+      ? '1'
+      : flags.sessionDebugLogs === false
+        ? '0'
+        : undefined;
+  }
+  if (key === 'VITE_PROVIDER_AUTH_DEBUG_LOGS') {
+    return flags.providerAuthDebugLogs === true
+      ? '1'
+      : flags.providerAuthDebugLogs === false
+        ? '0'
+        : undefined;
+  }
+  return undefined;
+};
+
 const resolveEnvFlag = (key: string): string | undefined => {
+  const windowValue = resolveWindowDebugFlag(key);
+  if (typeof windowValue === 'string') {
+    return windowValue;
+  }
+
   try {
     const metaEnv = (import.meta as any)?.env;
     if (metaEnv && typeof metaEnv[key] === 'string') {

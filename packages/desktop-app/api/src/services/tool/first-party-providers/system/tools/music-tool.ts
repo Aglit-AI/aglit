@@ -3520,15 +3520,24 @@ console.log(
 
     (srv.child.stdin as any).write(msg + '\n');
 
-    const line = await Promise.race([
-      linePromise,
-      new Promise<string>((_resolve, reject) =>
-        setTimeout(
-          () => reject(new Error(`ACE-Step server timeout after ${timeoutMs}ms`)),
-          timeoutMs
-        )
-      ),
-    ]);
+    let timeoutHandle: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<string>((_resolve, reject) => {
+      timeoutHandle = setTimeout(() => {
+        // A hung warm server blocks the whole queue. Restart it on timeout so
+        // follow-up jobs can make progress immediately.
+        this.stopAceServer();
+        reject(new Error(`ACE-Step server timeout after ${timeoutMs}ms (server restarted)`));
+      }, timeoutMs);
+    });
+
+    let line: string;
+    try {
+      line = await Promise.race([linePromise, timeoutPromise]);
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    }
 
     return JSON.parse(line);
   }
@@ -3647,12 +3656,24 @@ console.log(
 
     (srv.child.stdin as any).write(msg + '\n');
 
-    const line = await Promise.race([
-      linePromise,
-      new Promise<string>((_resolve, reject) =>
-        setTimeout(() => reject(new Error(`MLX server timeout after ${timeoutMs}ms`)), timeoutMs)
-      ),
-    ]);
+    let timeoutHandle: NodeJS.Timeout | null = null;
+    const timeoutPromise = new Promise<string>((_resolve, reject) => {
+      timeoutHandle = setTimeout(() => {
+        // A hung warm server blocks the whole queue. Restart it on timeout so
+        // follow-up jobs can make progress immediately.
+        this.stopMlxServer();
+        reject(new Error(`MLX server timeout after ${timeoutMs}ms (server restarted)`));
+      }, timeoutMs);
+    });
+
+    let line: string;
+    try {
+      line = await Promise.race([linePromise, timeoutPromise]);
+    } finally {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle);
+      }
+    }
 
     return JSON.parse(line);
   }
@@ -3690,7 +3711,7 @@ console.log(
       .trim()
       .toLowerCase();
     const backendForcesTorch = requestedBackend === 'torch' || requestedBackend === 'pytorch';
-    const useMlx =
+    let useMlx =
       process.platform === 'darwin' &&
       !backendForcesTorch &&
       configAny.use_mlx !== false &&
@@ -3699,6 +3720,59 @@ console.log(
         requestedBackend === 'mlx' ||
         // Default legacy edit to MLX on macOS for speed unless explicitly forced to torch.
         job.model === DEFAULT_MODEL);
+
+    const mlxUnsupportedReasons: string[] = [];
+    const referenceAudioPath =
+      job.assets && typeof (job.assets as any).reference_audio_path === 'string'
+        ? String((job.assets as any).reference_audio_path || '').trim()
+        : '';
+    const refAudioInput = String(configAny.ref_audio_input || '').trim();
+    const loraPath = String(configAny.lora_name_or_path || '').trim();
+
+    if (job.action !== 'edit') {
+      if (referenceAudioPath) mlxUnsupportedReasons.push('assets.reference_audio_path');
+      if (configAny.audio2audio_enable === true)
+        mlxUnsupportedReasons.push('config.audio2audio_enable');
+      if (refAudioInput) mlxUnsupportedReasons.push('config.ref_audio_input');
+      if (Object.prototype.hasOwnProperty.call(configAny, 'ref_audio_strength')) {
+        mlxUnsupportedReasons.push('config.ref_audio_strength');
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(configAny, 'use_erg_tag') &&
+        configAny.use_erg_tag !== true
+      ) {
+        mlxUnsupportedReasons.push('config.use_erg_tag');
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(configAny, 'use_erg_lyric') &&
+        configAny.use_erg_lyric !== true
+      ) {
+        mlxUnsupportedReasons.push('config.use_erg_lyric');
+      }
+      if (
+        Object.prototype.hasOwnProperty.call(configAny, 'use_erg_diffusion') &&
+        configAny.use_erg_diffusion !== true
+      ) {
+        mlxUnsupportedReasons.push('config.use_erg_diffusion');
+      }
+      const ossSteps = configAny.oss_steps;
+      if (typeof ossSteps === 'string' ? ossSteps.trim().length > 0 : Array.isArray(ossSteps)) {
+        mlxUnsupportedReasons.push('config.oss_steps');
+      }
+      if (loraPath && loraPath.toLowerCase() !== 'none') {
+        mlxUnsupportedReasons.push('config.lora_name_or_path');
+      }
+      if (Object.prototype.hasOwnProperty.call(configAny, 'retake_seeds')) {
+        mlxUnsupportedReasons.push('config.retake_seeds');
+      }
+    }
+
+    if (useMlx && mlxUnsupportedReasons.length > 0) {
+      useMlx = false;
+      job.logs.push(
+        `runner_backend_fallback=torch reason=mlx_missing_feature(${mlxUnsupportedReasons.join(',')})`
+      );
+    }
 
     if (useMlx) {
       // Make MLX a best-effort dependency on macOS. (On other platforms MLX isn't supported.)
@@ -3772,6 +3846,12 @@ console.log(
           process.platform === 'darwin' &&
           (process.env.P1_MUSIC_USE_SERVER === '1' ||
             (configUseServer !== null ? configUseServer : useMlx));
+        const requestedTimeoutMs = Number((job.config as any)?.timeout_ms);
+        const timeoutMs = Number.isFinite(requestedTimeoutMs)
+          ? Math.min(30 * 60 * 1000, Math.max(30 * 1000, requestedTimeoutMs))
+          : useMlx
+            ? 12 * 60 * 1000
+            : 30 * 60 * 1000;
 
         if (useServer) {
           const startedAt = Date.now();
@@ -3781,14 +3861,14 @@ console.log(
                 runtimePath: state.runtimePath,
                 requestPath,
                 pythonEnv,
-                timeoutMs: 30 * 60 * 1000,
+                timeoutMs,
               })
             : await this.runRequestViaAceServer({
                 pythonPath,
                 runtimePath: state.runtimePath,
                 requestPath,
                 pythonEnv,
-                timeoutMs: 30 * 60 * 1000,
+                timeoutMs,
               });
 
           const text = JSON.stringify(parsedAny);

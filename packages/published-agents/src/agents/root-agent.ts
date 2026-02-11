@@ -94,7 +94,7 @@ Guidelines:
   - Video: \`custom_grok\` (use imagine with \`imagineType: "video"\`)
   - Images: \`custom_chatgpt\` (image generation and image editing)
   - Music: \`custom_suno\` (music generation and music editing/remix/extend)
-  Use \`p1_video\` / \`p1_image\` / \`p1_music\` only as fallbacks for local/offline workflows or when the user explicitly asks for local GPU execution.
+- CRITICAL: \`p1_video\` / \`p1_image\` / \`p1_music\` are local GPU tools that are slower and often lower quality than the custom web tools. DO NOT use them unless the user explicitly asks for local/offline generation.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 - CRITICAL: For coding tasks for projects, read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)

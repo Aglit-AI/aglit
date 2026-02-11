@@ -353,16 +353,9 @@ function copyOutputs() {
     copyFile(faviconSource, path.join(chatDistDir, 'favicon.png'));
   }
 
-  // Create tray icon (inverted: black frame with transparent A cutout)
-  const trayTemp = path.join(generatedDir, 'tray-temp.png');
-  // Resize mark to fit in tray size with padding
+  // Create tray icon as a template glyph (transparent background with A silhouette).
   run(
-    `magick "${markIcon}" -resize 22x22 -gravity center -background none -extent ${traySize}x${traySize} "${trayTemp}"`
-  );
-  // Extract alpha and invert it, then apply to black background
-  run(`magick "${trayTemp}" -alpha extract -negate "${trayTemp}"`);
-  run(
-    `magick -size ${traySize}x${traySize} xc:black "${trayTemp}" -compose copy_opacity -composite "${trayTarget}"`
+    `magick "${markIcon}" -resize 22x22 -gravity center -background none -extent ${traySize}x${traySize} "${trayTarget}"`
   );
 
   // Create logo-icon.png (black silhouette for startup screen on light backgrounds)

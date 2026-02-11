@@ -185,6 +185,21 @@ interface PendingTextMessage {
 const DEFAULT_TTS_VOICE = 'am_adam:0.6+af_nicole:0.4';
 const DEFAULT_TTS_SPEED = 1.2;
 
+const canonicalizeWakeWords = (wakeWords: string[]): string[] => {
+  const seen = new Set<string>();
+  const canonical: string[] = [];
+  for (const wakeWord of wakeWords) {
+    const normalized = normalizeWakeWord(wakeWord);
+    if (!normalized || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    canonical.push(normalized);
+  }
+  canonical.sort();
+  return canonical;
+};
+
 const buildConfigPayload = (
   state: VoiceServiceState,
   primarySub: AgentSubscription,
@@ -201,7 +216,7 @@ const buildConfigPayload = (
   sessionId: primarySub.sessionId,
   agentId: primarySub.agentId,
   agentName: primarySub.agentName,
-  wakeWords,
+  wakeWords: canonicalizeWakeWords(wakeWords),
   serverLoop: primarySub.serverLoop,
   summonedViaWakeWord: primarySub.summonedViaWakeWord === true,
   interactiveLearningEnabled: state.interactiveLearningEnabled,
@@ -316,6 +331,7 @@ interface VoiceServiceState {
   _handleVoiceEvent: (msg: VoiceEvent) => void;
   _pendingTextMessages: PendingTextMessage[];
   _hasConfigAck: boolean;
+  _lastSentConfigPayload: string | null;
   _lastWakeWordEvent: { text: string; timestamp: number } | null;
   _ipcUnsubscribe: (() => void) | null; // IPC event listener cleanup for overlay mode
   _overlayCapturePending: boolean;
@@ -398,6 +414,28 @@ function flushPendingTextMessages(
   }
 
   return remaining;
+}
+
+function sendConfigPayloadIfChanged({
+  ws,
+  payload,
+  reason,
+  set,
+  get,
+}: {
+  ws: WebSocket;
+  payload: string;
+  reason: string;
+  set: (partial: Partial<VoiceServiceState>) => void;
+  get: () => VoiceServiceState;
+}): void {
+  const currentState = get();
+  if (currentState._lastSentConfigPayload === payload) {
+    console.log(`🎤 [VoiceService] Skipping duplicate config payload (${reason})`);
+    return;
+  }
+  ws.send(payload);
+  set({ _lastSentConfigPayload: payload });
 }
 
 // Audio worklet processor code
@@ -694,6 +732,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     _vadStartTimestamp: null,
     _pendingTextMessages: [],
     _hasConfigAck: false,
+    _lastSentConfigPayload: null,
     _lastWakeWordEvent: null,
     _ipcUnsubscribe: null,
     _overlayCapturePending: false,
@@ -922,11 +961,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 agentId: primarySub.agentId,
                 serverLoop: primarySub.serverLoop,
               });
-              ws.send(
-                JSON.stringify(
+              sendConfigPayloadIfChanged({
+                ws,
+                payload: JSON.stringify(
                   buildConfigPayload(latestState, prepared.subscription, uniqueWakeWords)
-                )
-              );
+                ),
+                reason: 'connect',
+                set,
+                get,
+              });
             }
           }
         }
@@ -1013,7 +1056,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           if (currentState._ws !== ws) {
             return;
           }
-          set({ connectionState: 'disconnected', _ws: null, _connectionInProgress: false });
+          set({
+            connectionState: 'disconnected',
+            _ws: null,
+            _connectionInProgress: false,
+            _lastSentConfigPayload: null,
+          });
 
           if (event.code === 4402) {
             const context = chatAPI.getContext();
@@ -1095,6 +1143,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           _closedAt4000Timestamp: null, // Clear cooldown on successful connection
           _connectionInProgress: false, // Clear in-progress flag on success
           _hasConfigAck: false,
+          _lastSentConfigPayload: null,
         });
 
         console.log('🎤 [VoiceService] Connected');
@@ -1150,6 +1199,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           _ipcUnsubscribe: null,
           connectionState: 'disconnected',
           _hasConfigAck: false,
+          _lastSentConfigPayload: null,
         });
         console.log('🎤 [VoiceService] IPC bridge disconnected');
         return;
@@ -1168,6 +1218,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         connectionState: 'disconnected',
         _reconnectTimeout: null,
         _hasConfigAck: false,
+        _lastSentConfigPayload: null,
         _pendingTextMessages: [],
       });
     },
@@ -1618,9 +1669,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             allSubscriptions: Array.from(newSubs.keys()),
           });
 
-          ws.send(
-            JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords))
-          );
+          sendConfigPayloadIfChanged({
+            ws,
+            payload: JSON.stringify(
+              buildConfigPayload(state, prepared.subscription, uniqueWakeWords)
+            ),
+            reason: 'subscribe',
+            set,
+            get,
+          });
         }
       }
 
@@ -1676,9 +1733,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               }
             );
           } else {
-            ws.send(
-              JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords))
-            );
+            sendConfigPayloadIfChanged({
+              ws,
+              payload: JSON.stringify(
+                buildConfigPayload(state, prepared.subscription, uniqueWakeWords)
+              ),
+              reason: 'unsubscribe',
+              set,
+              get,
+            });
           }
         }
       }
@@ -1729,9 +1792,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               primarySubSessionId: prepared.sessionId || '(init)',
               activeSessionId: state.activeSessionId,
             });
-            ws.send(
-              JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords))
-            );
+            sendConfigPayloadIfChanged({
+              ws,
+              payload: JSON.stringify(
+                buildConfigPayload(state, prepared.subscription, uniqueWakeWords)
+              ),
+              reason: 'setActiveAgent',
+              set,
+              get,
+            });
           }
         }
       }
@@ -1855,19 +1924,25 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         return;
       }
 
-      ws.send(
-        JSON.stringify({
-          type: 'config',
-          sessionId: primarySub.sessionId,
-          agentId: primarySub.agentId,
-          agentName: primarySub.agentName,
-          wakeWords: uniqueWakeWords,
-          serverLoop: primarySub.serverLoop,
-          interactiveLearningEnabled: state.interactiveLearningEnabled,
-          diarize: enabled,
-          sampleRate: state.sampleRate,
-        })
-      );
+      const prepared = prepareConfigSubscription(primarySub);
+      if (!prepared.sessionId && !prepared.shouldRequestInit) {
+        console.warn(
+          '🎤 [VoiceService] Skipping config after setInteractiveLearningDiarizationEnabled (missing sessionId)',
+          {
+            primarySubId: primarySub.agentId,
+            primarySubServerLoop: primarySub.serverLoop,
+          }
+        );
+        return;
+      }
+
+      sendConfigPayloadIfChanged({
+        ws,
+        payload: JSON.stringify(buildConfigPayload(state, prepared.subscription, uniqueWakeWords)),
+        reason: 'setInteractiveLearningDiarizationEnabled',
+        set,
+        get,
+      });
     },
 
     clearActiveAgent: () => {
@@ -1888,7 +1963,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             primarySubId: primarySub.agentId,
             activeSessionId: state.activeSessionId,
           });
-          ws.send(JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)));
+          sendConfigPayloadIfChanged({
+            ws,
+            payload: JSON.stringify(buildConfigPayload(state, primarySub, uniqueWakeWords)),
+            reason: 'clearActiveAgent',
+            set,
+            get,
+          });
         }
       }
     },

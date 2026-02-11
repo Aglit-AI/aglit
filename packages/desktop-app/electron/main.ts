@@ -1329,7 +1329,7 @@ import { PausedToolService } from '../api/src/services/agent/paused-tool-service
 import { AgentManagementService } from '../api/src/services/agent/agent-management-service';
 
 // Live stream orchestration
-import type { ActiveSessionSnapshot, LiveStream } from '@aglit-ai/types';
+import type { ActiveSessionSnapshot, AgentConfig, LiveStream } from '@aglit-ai/types';
 import {
   emitEventToSession,
   getActiveProviderInvocations,
@@ -1935,6 +1935,16 @@ let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let stopAllSessionsInFlight = false;
 const TRAY_REFRESH_INTERVAL_MS = 15000;
 const MAX_TRAY_SESSION_MENU_ITEMS = 6;
+const TRAY_VISIBLE_AGENT_CACHE_TTL_MS = 30000;
+const ESC_FORCE_QUIT_PRESS_COUNT = 10;
+const ESC_FORCE_QUIT_RESET_MS = 10000;
+const ROOT_AGENT_ID = 'root-agent';
+let trayVisibleAgentCache: {
+  fetchedAt: number;
+  agents: Array<{ id: string; name: string }>;
+} | null = null;
+let escForceQuitPressCount = 0;
+let escForceQuitLastPressAt = 0;
 
 /**
  * Prevent display from sleeping when Anywhere Access is active.
@@ -2056,6 +2066,167 @@ const buildTraySessionLabel = (session: ActiveSessionSnapshot, index: number): s
   return `${index + 1}. ${sessionTitle} • ${agentLabel}`;
 };
 
+const getVisibleAgentsForTray = async (): Promise<Array<{ id: string; name: string }>> => {
+  if (!servicesInitialized) {
+    return [];
+  }
+
+  const now = Date.now();
+  if (
+    trayVisibleAgentCache &&
+    now - trayVisibleAgentCache.fetchedAt < TRAY_VISIBLE_AGENT_CACHE_TTL_MS
+  ) {
+    return trayVisibleAgentCache.agents;
+  }
+
+  try {
+    const agentManagementService = container.resolve(AgentManagementService);
+    const agents = await agentManagementService.getAllAgents(false);
+    const visibleAgents = agents
+      .filter((agent: AgentConfig) => {
+        if (agent.hidden === true || agent.disabled === true) {
+          return false;
+        }
+        if (agent.id !== ROOT_AGENT_ID && Array.isArray(agent.categories)) {
+          return !agent.categories.includes('System');
+        }
+        return true;
+      })
+      .map(agent => ({
+        id: agent.id,
+        name:
+          typeof agent.name === 'string' && agent.name.trim().length > 0
+            ? agent.name.trim()
+            : agent.id,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    trayVisibleAgentCache = { fetchedAt: now, agents: visibleAgents };
+    return visibleAgents;
+  } catch (error) {
+    console.warn('⚠️ [Tray] Failed to resolve visible agents:', error);
+    return trayVisibleAgentCache?.agents ?? [];
+  }
+};
+
+const openNewChatFromTray = async (
+  agent: { id: string; name: string },
+  mode: 'text' | 'voice'
+): Promise<void> => {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      if (isMCPOnly) {
+        showTrayNotification('Aglit AI', 'Chat UI is unavailable in MCP-only mode.');
+        return;
+      }
+      await createWindow({ mode: 'local' });
+    }
+
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      throw new Error('Main window unavailable');
+    }
+
+    const result = await enableSessionOverlay(
+      mainWindow,
+      agent.id,
+      null,
+      mode,
+      agent.name,
+      undefined,
+      undefined,
+      undefined,
+      false,
+      undefined,
+      false
+    );
+    if (!result?.success) {
+      throw new Error(result?.error || 'Failed to launch chat');
+    }
+  } catch (error) {
+    console.error(`❌ [Tray] Failed to open ${mode} chat for ${agent.id}:`, error);
+    showTrayNotification('Aglit AI', `Could not open ${mode} chat for ${agent.name}.`);
+  }
+};
+
+const openActiveSessionFromTray = async (session: ActiveSessionSnapshot): Promise<void> => {
+  const sessionId =
+    typeof session.sessionId === 'string' && session.sessionId.trim().length > 0
+      ? session.sessionId.trim()
+      : '';
+  if (!sessionId) {
+    showTrayNotification('Aglit AI', 'This session cannot be opened from the tray.');
+    return;
+  }
+
+  const params = new URLSearchParams();
+  if (typeof session.agentId === 'string' && session.agentId.trim().length > 0) {
+    params.set('agentId', session.agentId.trim());
+  }
+  params.set('mode', 'text');
+  const query = params.toString();
+  const deepLinkUrl = `${APP_SCHEME}://chats/${encodeURIComponent(sessionId)}${query ? `?${query}` : ''}`;
+
+  try {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      if (isMCPOnly) {
+        showTrayNotification('Aglit AI', 'Chat UI is unavailable in MCP-only mode.');
+        return;
+      }
+      await createWindow({ mode: 'local' });
+    }
+    await handleDeepLink(deepLinkUrl);
+  } catch (error) {
+    console.error('❌ [Tray] Failed to open active session from tray:', error);
+    showTrayNotification('Aglit AI', 'Could not open the selected session.');
+  }
+};
+
+const forceQuitAglitAiFromEscape = (): void => {
+  console.warn('🛑 [Safety] Escape key pressed 10 times. Forcing app shutdown.');
+  (app as any).isQuitting = true;
+  try {
+    destroyStatusTray();
+  } catch {
+    // Best effort.
+  }
+  try {
+    app?.quit?.();
+  } catch {
+    // Fall back to hard exit below.
+  }
+  setTimeout(() => {
+    try {
+      app?.exit?.(0);
+    } catch {
+      process.exit(0);
+    }
+  }, 500);
+};
+
+const trackEscapeForceQuitSequence = (input: any): void => {
+  const inputType = String(input?.type ?? '').toLowerCase();
+  if (inputType !== 'keydown') {
+    return;
+  }
+  const key = String(input?.key ?? '').toLowerCase();
+  if (key !== 'escape' || Boolean(input?.isAutoRepeat)) {
+    return;
+  }
+
+  const now = Date.now();
+  if (now - escForceQuitLastPressAt > ESC_FORCE_QUIT_RESET_MS) {
+    escForceQuitPressCount = 0;
+  }
+  escForceQuitLastPressAt = now;
+  escForceQuitPressCount += 1;
+
+  if (escForceQuitPressCount >= ESC_FORCE_QUIT_PRESS_COUNT) {
+    escForceQuitPressCount = 0;
+    escForceQuitLastPressAt = 0;
+    forceQuitAglitAiFromEscape();
+  }
+};
+
 const scheduleTrayMenuRefresh = () => {
   if (trayMenuUpdateTimer) {
     clearTimeout(trayMenuUpdateTimer);
@@ -2072,15 +2243,51 @@ const refreshStatusTrayMenu = async () => {
   }
 
   const activeSessions = getActiveSessionsForTray();
-  const template: any[] = [{ label: 'Aglit AI', enabled: false }, { type: 'separator' }];
+  const visibleAgents = await getVisibleAgentsForTray();
+  const template: any[] = [];
+
+  template.push({
+    label: 'New Text Chat',
+    submenu:
+      visibleAgents.length > 0
+        ? visibleAgents.map(agent => ({
+            label: agent.name,
+            click: () => {
+              void openNewChatFromTray(agent, 'text');
+            },
+          }))
+        : [{ label: 'No visible agents', enabled: false }],
+  });
+
+  template.push({
+    label: 'New Voice Chat',
+    submenu:
+      visibleAgents.length > 0
+        ? visibleAgents.map(agent => ({
+            label: agent.name,
+            click: () => {
+              void openNewChatFromTray(agent, 'voice');
+            },
+          }))
+        : [{ label: 'No visible agents', enabled: false }],
+  });
+
+  template.push({ type: 'separator' });
 
   if (activeSessions.length === 0) {
     template.push({ label: 'No active sessions', enabled: false });
   } else {
     activeSessions.slice(0, MAX_TRAY_SESSION_MENU_ITEMS).forEach((session, index) => {
+      const canOpenSession =
+        typeof session.sessionId === 'string' && session.sessionId.trim().length > 0;
       template.push({
         label: buildTraySessionLabel(session, index),
-        enabled: false,
+        enabled: canOpenSession,
+        click: canOpenSession
+          ? () => {
+              void openActiveSessionFromTray(session);
+            }
+          : undefined,
       });
     });
     if (activeSessions.length > MAX_TRAY_SESSION_MENU_ITEMS) {
@@ -2093,19 +2300,17 @@ const refreshStatusTrayMenu = async () => {
 
   template.push({ type: 'separator' });
 
-  template.push({
-    label: stopAllSessionsInFlight
-      ? 'Stopping sessions...'
-      : activeSessions.length > 0
-        ? 'Stop All Sessions'
-        : 'No sessions to stop',
-    enabled: activeSessions.length > 0 && !stopAllSessionsInFlight,
-    click: () => {
-      void stopAllSessionsFromTray();
-    },
-  });
+  if (activeSessions.length > 0 || stopAllSessionsInFlight) {
+    template.push({
+      label: stopAllSessionsInFlight ? 'Stopping sessions...' : 'Stop All Sessions',
+      enabled: !stopAllSessionsInFlight,
+      click: () => {
+        void stopAllSessionsFromTray();
+      },
+    });
 
-  template.push({ type: 'separator' });
+    template.push({ type: 'separator' });
+  }
 
   template.push({
     label: 'Show Aglit AI',
@@ -2117,22 +2322,6 @@ const refreshStatusTrayMenu = async () => {
       focusMainApplicationWindow();
     },
   });
-
-  // Launch at Login toggle (macOS and Windows)
-  if (process.platform === 'darwin' || process.platform === 'win32') {
-    const loginItemSettings = app.getLoginItemSettings();
-    template.push({
-      label: 'Launch at Login',
-      type: 'checkbox',
-      checked: loginItemSettings.openAtLogin,
-      click: (menuItem: any) => {
-        app.setLoginItemSettings({
-          openAtLogin: menuItem.checked,
-          openAsHidden: true, // Start hidden/minimized
-        });
-      },
-    });
-  }
 
   template.push({ type: 'separator' });
   template.push({
@@ -5351,7 +5540,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     mainWindow.setTitle(applyDevTitle(mainWindow.getTitle()));
   }
 
-  const disableDevtoolsInProduction = !isDev;
+  const allowProdDevtools = process.env.AGLIT_OPEN_DEVTOOLS === '1';
+  const disableDevtoolsInProduction = !isDev && !allowProdDevtools;
   if (disableDevtoolsInProduction) {
     // Prevent opening DevTools/inspect shortcuts in production builds.
     mainWindow.webContents.on('before-input-event', (event: Event, input: any) => {
@@ -5605,6 +5795,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       mainWindow.webContents.openDevTools({ mode: 'detach' });
     }
   } else {
+    if (allowProdDevtools) {
+      console.log('🛠️ [DevTools] Production devtools enabled via AGLIT_OPEN_DEVTOOLS=1');
+    }
     // Load from Express server (avoids file:// protocol CSP issues)
     const serverPort = parseInt(process.env.SERVER_PORT || '49117');
     const productionURL = `http://localhost:${serverPort}`;
@@ -5646,6 +5839,9 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     };
 
     await waitForServer(productionURL);
+    if (allowProdDevtools) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
   }
 
   // Configure external link handling - open all links in native browser
@@ -6331,6 +6527,15 @@ async function handleDeepLink(url: string): Promise<void> {
 
 // Electron-specific event handlers (only when running in Electron context)
 if (shouldStartElectronApp) {
+  app.on('web-contents-created', (_event: Electron.Event, contents: any) => {
+    if (!contents || typeof contents.on !== 'function') {
+      return;
+    }
+    contents.on('before-input-event', (_inputEvent: Event, input: any) => {
+      trackEscapeForceQuitSequence(input);
+    });
+  });
+
   // Register as default protocol handler for the app scheme
   // Dev uses aglit-ai-dev://, production uses aglit-ai://
   // IMPORTANT: our local dev "bundle" is a renamed Electron.app; it only runs the real app when

@@ -835,9 +835,69 @@ def main():
     scheduler_type = str(config.get("scheduler_type", "euler"))
     cfg_type = str(config.get("cfg_type", "apg"))
     omega_scale = _number(config.get("omega_scale"), 10.0)
+    guidance_interval = _number(config.get("guidance_interval"), 0.5)
+    guidance_interval_decay = _number(config.get("guidance_interval_decay"), 0.0)
+    min_guidance_scale = _number(config.get("min_guidance_scale"), 3.0)
+    use_erg_tag = _bool(config.get("use_erg_tag"), True)
+    use_erg_lyric = _bool(config.get("use_erg_lyric"), True)
+    use_erg_diffusion = _bool(config.get("use_erg_diffusion"), True)
     output_format = str(config.get("output_format", "wav")).lower()
     seed = config.get("seed")
     manual_seeds = _as_list(seed) if seed is not None else None
+    retake_seed = config.get("retake_seeds")
+    retake_seeds = _as_list(retake_seed) if retake_seed is not None else None
+    lora_name_or_path = str(config.get("lora_name_or_path", "none") or "none")
+    lora_weight = _number(config.get("lora_weight"), 1.0)
+
+    oss_steps_raw = config.get("oss_steps")
+    oss_steps = None
+    if isinstance(oss_steps_raw, str):
+        oss_steps = oss_steps_raw.strip() or None
+    elif isinstance(oss_steps_raw, (list, tuple)):
+        tmp = []
+        for item in oss_steps_raw:
+            try:
+                tmp.append(str(int(item)))
+            except Exception:
+                continue
+        if tmp:
+            oss_steps = ",".join(tmp)
+
+    # Create/audio2audio support:
+    # - assets.reference_audio_path maps to ACE-Step ref_audio_input.
+    # - If a reference is provided and audio2audio_enable wasn't explicitly set, enable it.
+    reference_audio_path = assets.get("reference_audio_path")
+    if isinstance(reference_audio_path, str):
+        reference_audio_path = reference_audio_path.strip()
+    else:
+        reference_audio_path = None
+    if reference_audio_path:
+        reference_audio_path = str(Path(reference_audio_path).expanduser().resolve())
+        if not os.path.exists(reference_audio_path):
+            raise FileNotFoundError(f"reference audio not found: {reference_audio_path}")
+
+    ref_audio_input = config.get("ref_audio_input")
+    if isinstance(ref_audio_input, str):
+        ref_audio_input = ref_audio_input.strip()
+    else:
+        ref_audio_input = None
+    if ref_audio_input:
+        ref_audio_input = str(Path(ref_audio_input).expanduser().resolve())
+        if not os.path.exists(ref_audio_input):
+            raise FileNotFoundError(f"ref_audio_input not found: {ref_audio_input}")
+
+    if not ref_audio_input and reference_audio_path:
+        ref_audio_input = reference_audio_path
+
+    audio2audio_explicit = "audio2audio_enable" in config
+    audio2audio_enable = _bool(config.get("audio2audio_enable"), False)
+    if ref_audio_input and not audio2audio_explicit:
+        audio2audio_enable = True
+    if audio2audio_enable and not ref_audio_input and action != "edit":
+        raise ValueError(
+            "audio2audio_enable=true requires assets.reference_audio_path or config.ref_audio_input"
+        )
+    ref_audio_strength = _number(config.get("ref_audio_strength"), 0.5)
 
     call_kwargs = {
         "format": output_format,
@@ -849,13 +909,29 @@ def main():
         "scheduler_type": scheduler_type,
         "cfg_type": cfg_type,
         "omega_scale": omega_scale,
+        "guidance_interval": guidance_interval,
+        "guidance_interval_decay": guidance_interval_decay,
+        "min_guidance_scale": min_guidance_scale,
+        "use_erg_tag": use_erg_tag,
+        "use_erg_lyric": use_erg_lyric,
+        "use_erg_diffusion": use_erg_diffusion,
+        "oss_steps": oss_steps,
         "guidance_scale_text": guidance_scale_text,
         "guidance_scale_lyric": guidance_scale_lyric,
         "manual_seeds": manual_seeds,
+        "retake_seeds": retake_seeds,
+        "lora_name_or_path": lora_name_or_path,
+        "lora_weight": lora_weight,
         "save_path": explicit_output_path,
         "batch_size": 1,
         "debug": False,
     }
+    if "retake_variance" in config:
+        call_kwargs["retake_variance"] = _number(config.get("retake_variance"), 0.5)
+    if action != "edit":
+        call_kwargs["audio2audio_enable"] = bool(audio2audio_enable)
+        call_kwargs["ref_audio_strength"] = float(ref_audio_strength)
+        call_kwargs["ref_audio_input"] = ref_audio_input
 
     task = "text2music"
     repaint_clip_meta = None

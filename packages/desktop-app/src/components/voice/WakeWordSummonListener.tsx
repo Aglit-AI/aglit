@@ -16,6 +16,8 @@ import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { resolveWakeWordWindowContext } from './wakeWordWindowContext';
+
 const SUMMON_COOLDOWN_MS = 8000;
 
 const LUCAS_FUZZY_PATTERNS = new Set([
@@ -93,20 +95,32 @@ export function WakeWordSummonListener() {
   const interactiveLearningDiarizationEnabled = useProviderSettingsStore(
     state => state.interactiveLearningDiarizationEnabled
   );
-  const debugEnabled = import.meta.env.DEV;
+  const runtimeDebugFlags =
+    typeof window !== 'undefined'
+      ? (window as { __AGLIT_DEBUG_FLAGS__?: any }).__AGLIT_DEBUG_FLAGS__
+      : undefined;
+  const debugEnabled = import.meta.env.DEV || runtimeDebugFlags?.wakeWordDebug === true;
 
-  // Cache window type detection at mount time - these values never change during component lifetime
-  // Using useState initializer ensures stable values even if window APIs are set up late
-  const [isDesktop] = useState(
-    () =>
-      typeof window !== 'undefined' && Boolean((window as { electronAPI?: unknown }).electronAPI)
-  );
-  const [isOverlayWindow] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI)
-  );
+  const {
+    isDesktop,
+    isOverlayWindow,
+    role: windowRole,
+  } = resolveWakeWordWindowContext(typeof window === 'undefined' ? undefined : (window as any));
   const [overlayVoiceActive, setOverlayVoiceActive] = useState(false);
+
+  useEffect(() => {
+    if (!isDesktop && wakeWordSummonEnabled) {
+      console.warn('[WakeWordSummon] Listener disabled: not in desktop context', {
+        windowRole,
+        hasElectronApi:
+          typeof window !== 'undefined' &&
+          Boolean((window as { electronAPI?: unknown }).electronAPI),
+        hasOverlayApi:
+          typeof window !== 'undefined' &&
+          Boolean((window as { avatarOverlayAPI?: unknown }).avatarOverlayAPI),
+      });
+    }
+  }, [isDesktop, wakeWordSummonEnabled, windowRole]);
 
   // Voice service store - get state values
   const connectionState = useVoiceServiceStore(state => state.connectionState);
@@ -189,23 +203,26 @@ export function WakeWordSummonListener() {
   // Keep a ref to the stable wake words for use in effects without causing re-runs
   const stableWakeWordsRef = useRef(stableWakeWords);
   stableWakeWordsRef.current = stableWakeWords;
+  const wakeWordDataRef = useRef(wakeWordData);
+  wakeWordDataRef.current = wakeWordData;
 
   const resolveAgentForWakeWord = useCallback(
     (wakeWord: string | undefined): WakeWordAgent | null => {
       if (!wakeWord) {
         return null;
       }
+      const wakeWordDataSnapshot = wakeWordDataRef.current;
       const normalized = normalizeWakeWord(wakeWord);
-      const directMatches = wakeWordData.wakeWordToAgents.get(normalized);
+      const directMatches = wakeWordDataSnapshot.wakeWordToAgents.get(normalized);
       if (directMatches && directMatches.length > 0) {
         return directMatches[0];
       }
-      if (wakeWordData.lucasAgents.length > 0 && LUCAS_FUZZY_PATTERNS.has(normalized)) {
-        return wakeWordData.lucasAgents[0];
+      if (wakeWordDataSnapshot.lucasAgents.length > 0 && LUCAS_FUZZY_PATTERNS.has(normalized)) {
+        return wakeWordDataSnapshot.lucasAgents[0];
       }
       return null;
     },
-    [wakeWordData]
+    []
   );
 
   const pendingAgentsRef = useRef<Set<string>>(new Set());
@@ -345,6 +362,10 @@ export function WakeWordSummonListener() {
       wakeWordSummonMode,
     ]
   );
+  const handleWakeWordDetectedRef = useRef(handleWakeWordDetected);
+  useEffect(() => {
+    handleWakeWordDetectedRef.current = handleWakeWordDetected;
+  }, [handleWakeWordDetected]);
 
   useEffect(() => {
     const api = (window as { electronAPI?: { onSystemSuspend?: (cb: () => void) => () => void } })
@@ -492,7 +513,7 @@ export function WakeWordSummonListener() {
             wakeWord: event.wakeWord,
             text: event.text?.slice(0, 50),
           });
-          void handleWakeWordDetected(event.wakeWord, event.text);
+          void handleWakeWordDetectedRef.current(event.wakeWord, event.text);
         } else if (event.type === 'wake_word_listening' && debugEnabled) {
           console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);
         }
@@ -508,7 +529,6 @@ export function WakeWordSummonListener() {
     isOverlayWindow,
     // Use stable wake words key instead of array to prevent spurious re-runs
     wakeWordsKey,
-    handleWakeWordDetected,
     debugEnabled,
   ]);
 

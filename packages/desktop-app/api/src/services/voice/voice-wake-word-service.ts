@@ -74,7 +74,8 @@ const LUCAS_LOCALIZED_VARIANTS: Record<PrimaryLanguageCode, string[]> = {
   yue: ['盧卡斯', '羅卡斯', '盧卡士'],
 };
 
-const CJK_SCRIPT_PATTERN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const CJK_SCRIPT_PATTERN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -153,25 +154,32 @@ class VoiceWakeWordService {
     return this.expandWakeWordsForLocale([firstName], agentName, language);
   }
 
-  expandWakeWordsForLocale(
-    wakeWords: string[],
-    agentName?: string,
-    language?: string
-  ): string[] {
-    const normalized = wakeWords
-      .map(word => word.trim())
-      .filter(Boolean);
+  expandWakeWordsForLocale(wakeWords: string[], agentName?: string, language?: string): string[] {
+    const normalized = wakeWords.map(word => word.trim()).filter(Boolean);
     const baseName = agentName?.trim() || '';
     const isLucas =
       normalized.some(word => word.toLowerCase().includes('lucas')) ||
       baseName.toLowerCase().includes('lucas');
+    const dedupeCaseInsensitive = (values: string[]): string[] => {
+      const unique = new Map<string, string>();
+      for (const value of values) {
+        const trimmed = value.trim();
+        if (!trimmed) continue;
+        const key = trimmed.toLocaleLowerCase();
+        if (!unique.has(key)) {
+          unique.set(key, trimmed);
+        }
+      }
+      return Array.from(unique.values());
+    };
+
     if (!isLucas) {
-      return Array.from(new Set(normalized));
+      return dedupeCaseInsensitive(normalized);
     }
     const lang = normalizeLanguageCode(language);
     const localized = LUCAS_LOCALIZED_VARIANTS[lang] ?? [];
     const combined = [...normalized, ...localized];
-    return Array.from(new Set(combined.filter(Boolean)));
+    return dedupeCaseInsensitive(combined);
   }
 
   /**
