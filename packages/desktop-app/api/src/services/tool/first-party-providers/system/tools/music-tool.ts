@@ -1976,37 +1976,60 @@ console.log(
   }
 
   private resolvePythonBinary(runtimePath: string, explicitPythonPath?: string): string {
-    // IMPORTANT: do not fall back to unrelated tool venvs (e.g. whisper) or to system python.
-    // p1_music must use a predictable base interpreter to create a runtime-local venv.
-    const candidates: string[] = [];
-
-    if (explicitPythonPath) {
-      candidates.push(explicitPythonPath);
-    }
-
-    const bundledPython = this.getBundledPythonExecutable();
-    if (bundledPython) {
-      candidates.push(bundledPython);
-    }
-
-    if (process.platform === 'win32') {
-      candidates.push(path.join(runtimePath, 'python_embeded', 'python.exe'));
-    } else {
-      candidates.push(path.join(runtimePath, 'python_embeded', 'python', 'bin', 'python3.11'));
-    }
-
-    for (const candidate of candidates) {
-      if (!candidate) continue;
-      if (!fs.existsSync(candidate)) continue;
-      const probe = this.probePythonBinaryAuto(candidate, ['-c', 'import encodings, sys']);
-      if (probe.ok) {
-        return candidate;
-      }
+    const candidates = this.resolvePythonBinaryCandidates(runtimePath, explicitPythonPath);
+    if (candidates.length > 0) {
+      return candidates[0];
     }
 
     throw new Error(
       'No usable base Python found for p1_music. Provide install.python_path, or ensure bundled Python is present.'
     );
+  }
+
+  private resolvePythonBinaryCandidates(
+    runtimePath: string,
+    explicitPythonPath?: string
+  ): string[] {
+    // IMPORTANT: do not fall back to unrelated tool venvs (e.g. whisper) or to system python.
+    // p1_music must use a predictable base interpreter to create a runtime-local venv.
+    const candidates: string[] = [];
+    const seen = new Set<string>();
+
+    const addCandidate = (candidate?: string): void => {
+      if (!candidate) return;
+      const normalized =
+        process.platform === 'win32' ? path.normalize(candidate).toLowerCase() : candidate;
+      if (seen.has(normalized)) return;
+      seen.add(normalized);
+      candidates.push(candidate);
+    };
+
+    if (explicitPythonPath) {
+      addCandidate(explicitPythonPath);
+    }
+
+    const bundledPython = this.getBundledPythonExecutable();
+    if (bundledPython) {
+      addCandidate(bundledPython);
+    }
+
+    if (process.platform === 'win32') {
+      addCandidate(path.join(runtimePath, 'python_embeded', 'python.exe'));
+    } else {
+      addCandidate(path.join(runtimePath, 'python_embeded', 'python', 'bin', 'python3.11'));
+    }
+
+    const usable: string[] = [];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      if (!fs.existsSync(candidate)) continue;
+      const probe = this.probePythonBinaryAuto(candidate, ['-c', 'import encodings, sys']);
+      if (probe.ok) {
+        usable.push(candidate);
+      }
+    }
+
+    return usable;
   }
 
   private getRuntimeVenvPython(runtimePath: string): string {
@@ -2093,53 +2116,90 @@ console.log(
       }
     }
 
-    // (Re)create runtime-local venv. Use explicitPythonPath if provided, otherwise resolve a base python.
-    const basePython = explicitPythonPath
-      ? explicitPythonPath
-      : this.resolvePythonBinary(runtimePath, undefined);
+    const baseCandidates: string[] = [];
+    const seen = new Set<string>();
+    const addCandidate = (candidate?: string): void => {
+      if (!candidate) return;
+      const normalized =
+        process.platform === 'win32' ? path.normalize(candidate).toLowerCase() : candidate;
+      if (seen.has(normalized)) return;
+      seen.add(normalized);
+      baseCandidates.push(candidate);
+    };
 
+    if (explicitPythonPath && fs.existsSync(explicitPythonPath)) {
+      addCandidate(explicitPythonPath);
+    }
+    for (const candidate of this.resolvePythonBinaryCandidates(runtimePath, undefined)) {
+      addCandidate(candidate);
+    }
+    if (baseCandidates.length === 0) {
+      // Preserve current behavior/error text when no candidate is usable.
+      this.resolvePythonBinary(runtimePath, explicitPythonPath);
+    }
+
+    const attemptErrors: string[] = [];
     const venvDir = path.join(runtimePath, '.venv');
-    try {
-      if (fs.existsSync(venvDir)) {
-        fs.rmSync(venvDir, { recursive: true, force: true });
+    for (const basePython of baseCandidates) {
+      const venvProbe = this.probePythonBinaryAuto(basePython, ['-c', 'import encodings, venv']);
+      if (!venvProbe.ok) {
+        attemptErrors.push(
+          `${basePython}: interpreter cannot create venv (${venvProbe.error || 'unknown error'})`
+        );
+        continue;
       }
-    } catch {
-      // Ignore; venv creation will fail loudly if we can't remove it.
+
+      try {
+        if (fs.existsSync(venvDir)) {
+          fs.rmSync(venvDir, { recursive: true, force: true });
+        }
+      } catch {
+        // Ignore; venv creation will fail loudly if we can't remove it.
+      }
+
+      // In dev, bundled Python can live under a temp "runtime emulation" directory. If a venv
+      // is created with symlinks to that ephemeral interpreter, the venv will break after restart.
+      // Prefer copying the interpreter when the base Python path looks transient.
+      const shouldCopyInterpreter =
+        process.platform !== 'win32' &&
+        (basePython.startsWith(os.tmpdir()) ||
+          basePython.includes(`${path.sep}var${path.sep}folders${path.sep}`) ||
+          basePython.toLowerCase().includes('runtime-emulation'));
+
+      const venvArgs = ['-m', 'venv', ...(shouldCopyInterpreter ? ['--copies'] : []), venvDir];
+      const baseEnvMode = this.resolvePythonEnvMode(basePython);
+      const create = spawnSync(basePython, venvArgs, {
+        encoding: 'utf8',
+        timeout: 5 * 60 * 1000,
+        cwd: runtimePath,
+        env: this.getPythonEnv(baseEnvMode),
+        shell: process.platform === 'win32' && (basePython === 'python' || basePython === 'py'),
+      });
+      if (create.status !== 0) {
+        const errText = (create.stderr || create.stdout || '').trim();
+        attemptErrors.push(
+          `${basePython}: ${errText || `Failed to create venv (exit ${create.status})`}`
+        );
+        continue;
+      }
+
+      if (!fs.existsSync(venvPython)) {
+        attemptErrors.push(`${basePython}: Venv python not found after creation: ${venvPython}`);
+        continue;
+      }
+
+      const probe = this.probePythonBinaryAuto(venvPython, ['-c', 'import encodings, sys']);
+      if (!probe.ok) {
+        attemptErrors.push(`${basePython}: Venv python probe failed: ${probe.error}`);
+        continue;
+      }
+
+      return venvPython;
     }
 
-    // In dev, bundled Python can live under a temp "runtime emulation" directory. If a venv
-    // is created with symlinks to that ephemeral interpreter, the venv will break after restart.
-    // Prefer copying the interpreter when the base Python path looks transient.
-    const shouldCopyInterpreter =
-      process.platform !== 'win32' &&
-      (basePython.startsWith(os.tmpdir()) ||
-        basePython.includes(`${path.sep}var${path.sep}folders${path.sep}`) ||
-        basePython.toLowerCase().includes('runtime-emulation'));
-
-    const venvArgs = ['-m', 'venv', ...(shouldCopyInterpreter ? ['--copies'] : []), venvDir];
-    const baseEnvMode = this.resolvePythonEnvMode(basePython);
-    const create = spawnSync(basePython, venvArgs, {
-      encoding: 'utf8',
-      timeout: 5 * 60 * 1000,
-      cwd: runtimePath,
-      env: this.getPythonEnv(baseEnvMode),
-      shell: process.platform === 'win32' && (basePython === 'python' || basePython === 'py'),
-    });
-    if (create.status !== 0) {
-      const errText = (create.stderr || create.stdout || '').trim();
-      throw new Error(errText || `Failed to create venv (exit ${create.status})`);
-    }
-
-    if (!fs.existsSync(venvPython)) {
-      throw new Error(`Venv python not found after creation: ${venvPython}`);
-    }
-
-    const probe = this.probePythonBinaryAuto(venvPython, ['-c', 'import encodings, sys']);
-    if (!probe.ok) {
-      throw new Error(`Venv python probe failed: ${probe.error}`);
-    }
-
-    return venvPython;
+    throw new Error(
+      `Failed to create runtime venv for p1_music. Tried: ${attemptErrors.join(' | ') || 'none'}`
+    );
   }
 
   private getPythonEnv(mode: 'with_home' | 'no_home' = 'no_home'): NodeJS.ProcessEnv {
@@ -3180,6 +3240,14 @@ console.log(
         const installState = store.installJobs.get(job.model);
         const shouldWaitForInstall = !modelState || Boolean(job.install?.force);
         if (shouldWaitForInstall) {
+          if (installState?.status === 'failed') {
+            job.status = 'failed';
+            job.completedAt = new Date().toISOString();
+            job.error =
+              installState.error || `Model install failed for "${job.model}" before job run`;
+            persistAudioJobStoreSnapshot(store);
+            continue;
+          }
           const ensuredInstall = this.ensureInstallQueued(job.model, job.install);
           if (ensuredInstall.status === 'failed') {
             job.status = 'failed';

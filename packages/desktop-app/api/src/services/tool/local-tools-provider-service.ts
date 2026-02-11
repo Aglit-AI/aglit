@@ -1321,6 +1321,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
   private escapeShellArg(value: string): string {
     const sanitized = this.sanitizeCliValue(value);
+    if (process.platform === 'win32') {
+      // Custom tools execute through cmd.exe on Windows (via TerminalService), where
+      // single quotes are not valid argument quoting.
+      const escaped = sanitized.replace(/"/g, '""');
+      return `"${escaped}"`;
+    }
     const escaped = sanitized.replace(/'/g, "'\\''");
     return `'${escaped}'`;
   }
@@ -1434,7 +1440,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       };
     }
 
-    const escapeArg = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+    const escapeArg = (value: string) => this.escapeShellArg(value);
 
     const candidateEntries = [
       typeof toolMetadata.entryPoint === 'string' ? toolMetadata.entryPoint.trim() : '',

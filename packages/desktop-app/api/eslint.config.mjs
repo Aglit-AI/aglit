@@ -108,6 +108,18 @@ export default [
           message:
             'Use PathManager.getAppInstallationPath() instead of hardcoded dist-electron paths for Electron compatibility',
         },
+        {
+          selector:
+            "MethodDefinition[key.name='escapeShellArg'] > FunctionExpression > BlockStatement > ReturnStatement:first-child > TemplateLiteral[quasis.length=2][quasis.0.value.raw=\"'\"][quasis.1.value.raw=\"'\"]",
+          message:
+            'Avoid single-quote shell wrapping in cross-platform helpers. Use platform-aware quoting (double quotes on Windows cmd/PowerShell).',
+        },
+        {
+          selector:
+            "VariableDeclarator[id.name='escapeShellArg'] > ArrowFunctionExpression > TemplateLiteral[quasis.length=2][quasis.0.value.raw=\"'\"][quasis.1.value.raw=\"'\"]",
+          message:
+            'Avoid single-quote shell wrapping in cross-platform helpers. Use platform-aware quoting (double quotes on Windows cmd/PowerShell).',
+        },
       ],
     },
   },

@@ -3966,6 +3966,9 @@ export class ChatOrchestratorService {
   }
 
   private escapeShellArg(value: string): string {
+    if (process.platform === 'win32') {
+      return `"${value.replace(/"/g, '""')}"`;
+    }
     return `'${value.replace(/'/g, "'\\''")}'`;
   }
 
