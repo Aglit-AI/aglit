@@ -1206,6 +1206,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         executionMode: 'unrestricted' as const,
         enableNetworking: options.enableNetworking ?? true,
         environmentVariables: sanitizedEnv,
+        abortSignal: execution.context?.abortSignal,
         // Custom tools can legitimately take minutes (web automation, image/video generation).
         // Keep this reasonably bounded so a stuck script doesn't hang forever.
         timeoutMs: (() => {

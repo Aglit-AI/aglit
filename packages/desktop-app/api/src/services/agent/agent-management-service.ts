@@ -4539,23 +4539,29 @@ export class AgentManagementService {
 
   public cancelActiveToolExecutions(
     sessionId: string,
-    reason = 'Tool execution cancelled'
+    reason = 'Tool execution cancelled',
+    excludeToolExecutionId?: string
   ): number {
     const sessionMap = this.activeToolExecutions.get(sessionId);
     if (!sessionMap) {
       return 0;
     }
     let cancelled = 0;
-    for (const controller of sessionMap.values()) {
+    for (const [toolExecutionId, controller] of sessionMap.entries()) {
+      if (excludeToolExecutionId && toolExecutionId === excludeToolExecutionId) {
+        continue;
+      }
       try {
         controller.abort(new ToolExecutionCancelledError(reason));
+        sessionMap.delete(toolExecutionId);
         cancelled += 1;
       } catch (error) {
         console.warn('⚠️ [AgentManagementService] Failed to abort tool execution:', error);
       }
     }
-    sessionMap.clear();
-    this.activeToolExecutions.delete(sessionId);
+    if (sessionMap.size === 0) {
+      this.activeToolExecutions.delete(sessionId);
+    }
     return cancelled;
   }
 

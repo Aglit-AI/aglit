@@ -5051,6 +5051,24 @@ export function useChatDialogController({
         const isTerminalCapacity =
           (typeof messageTextRaw === 'string' && isTerminalCapacityMessage(messageTextRaw)) ||
           (typeof detailText === 'string' && isTerminalCapacityMessage(detailText));
+        const rawMessage =
+          typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
+            ? messageTextRaw.trim()
+            : null;
+        const quotaTextForHeuristics = `${rawMessage ?? ''}\n${detailText ?? ''}`.trim();
+        const quotaTextLower = quotaTextForHeuristics.toLowerCase();
+        // Distinguish "hard quota" (upgrade/swap) from transient capacity/rate-limit issues.
+        // Some providers send provider_quota_exceeded for both, so we key off message content.
+        const shouldTreatQuotaAsCapacity =
+          isTerminalCapacity ||
+          (!isHardQuotaMessage(quotaTextForHeuristics) &&
+            (quotaTextLower.includes('rate limit') ||
+              quotaTextLower.includes('too many requests') ||
+              quotaTextLower.includes('http 429') ||
+              quotaTextLower.includes('status 429') ||
+              quotaTextLower.includes(' 429') ||
+              quotaTextLower.includes('resource exhausted')));
+        const shouldKeepSessionOpenOnProviderError = isQuotaExceeded && shouldTreatQuotaAsCapacity;
         const resolveModelLabel = (value: unknown): string | null => {
           if (typeof value !== 'string') {
             return null;
@@ -5062,10 +5080,6 @@ export function useChatDialogController({
           resolveModelLabel(eventRecord.model) ??
           resolveModelLabel(currentSession?.sessionContext?.providerSettings?.chatModel) ??
           resolveModelLabel(resolvedAgent?.providerSettings?.chatModel);
-        const rawMessage =
-          typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
-            ? messageTextRaw.trim()
-            : null;
         const errorSignature = [
           event.type,
           providerLabel,
@@ -5084,22 +5098,10 @@ export function useChatDialogController({
             }
           }
           setLoading(false);
-          sessionEndedRef.current = true;
+          sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
           return;
         }
         lastProviderErrorSignatureRef.current[trackedSessionId] = errorSignature;
-        // Distinguish "hard quota" (upgrade/swap) from transient capacity/rate-limit issues.
-        // Some providers send provider_quota_exceeded for both, so we key off message content.
-        const quotaTextForHeuristics = `${rawMessage ?? ''}\n${detailText ?? ''}`.trim();
-        const shouldTreatQuotaAsCapacity =
-          isTerminalCapacity ||
-          (!isHardQuotaMessage(quotaTextForHeuristics) &&
-            (quotaTextForHeuristics.toLowerCase().includes('rate limit') ||
-              quotaTextForHeuristics.toLowerCase().includes('too many requests') ||
-              quotaTextForHeuristics.toLowerCase().includes('http 429') ||
-              quotaTextForHeuristics.toLowerCase().includes('status 429') ||
-              quotaTextForHeuristics.toLowerCase().includes(' 429') ||
-              quotaTextForHeuristics.toLowerCase().includes('resource exhausted')));
 
         if (isQuotaExceeded && shouldTreatQuotaAsCapacity) {
           info(
@@ -5107,7 +5109,7 @@ export function useChatDialogController({
               'Please try again in a bit or switch providers.'
           );
           setLoading(false);
-          sessionEndedRef.current = true;
+          sessionEndedRef.current = false;
           return;
         }
         const quotaMessage = `You've used up your limits for ${providerLabel}${
@@ -5281,7 +5283,7 @@ export function useChatDialogController({
         }
 
         setLoading(false);
-        sessionEndedRef.current = true;
+        sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
         return;
       }
 

@@ -46,8 +46,21 @@ interface ActivePausedAction {
 }
 */
 
-const isSessionEntryActive = (session?: ActiveSessionEntry) =>
-  (session?.status ?? 'active') === 'active';
+const isSessionEntryActive = (session?: ActiveSessionEntry) => {
+  if (!session) {
+    return false;
+  }
+  if (session.hasPendingApproval) {
+    return true;
+  }
+  if (session.status === 'active') {
+    return true;
+  }
+  if (session.isStreaming) {
+    return true;
+  }
+  return false;
+};
 
 export type CustomConversationTag =
   | 'agent-test'
@@ -303,6 +316,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     [loadRecentConversations]
   );
   const activeSessionsMap = useSessionStreamingStore(state => state.activeSessions);
+  const isStoreSessionActive = useSessionStreamingStore(state => state.isActive);
   const conversations = useSessionConversationStore(state => state.conversations);
   const streamingSessionEntries = React.useMemo(
     () => Object.entries(activeSessionsMap),
@@ -343,8 +357,11 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   );
 
   const runningSessionEntries = React.useMemo(
-    () => visibleStreamingSessionEntries.filter(([, session]) => isSessionEntryActive(session)),
-    [visibleStreamingSessionEntries]
+    () =>
+      visibleStreamingSessionEntries.filter(([sessionId, session]) => {
+        return isStoreSessionActive(sessionId) || isSessionEntryActive(session);
+      }),
+    [visibleStreamingSessionEntries, isStoreSessionActive]
   );
   /*
   const cancelProviderSession = React.useCallback(
@@ -499,8 +516,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         // We'll get these from the existing summary if available
         const pausedAction = existing?.summary.pausedAction ?? undefined;
         const pendingFlag = Boolean(pausedAction && pausedAction.status === 'pending');
-        const status = activeEntry.status ?? 'active';
-        const isSessionActive = status === 'active';
+        const isSessionActive =
+          isStoreSessionActive(sessionId) || isSessionEntryActive(activeEntry);
 
         const syntheticSummary: P1ChatConversationSummary = existing?.summary ?? {
           id: sessionId,
@@ -583,6 +600,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     customEntries,
     includeActiveSessions,
     includeRecentHistory,
+    isStoreSessionActive,
     visibleStreamingSessionEntries,
     summaries,
   ]);

@@ -106,6 +106,8 @@ export interface TerminalSecurityOptions {
   shell?: string;
   /** Max execution time in ms for executeCommand/executeBasic */
   timeoutMs?: number;
+  /** Optional abort signal for cooperative cancellation */
+  abortSignal?: AbortSignal;
 }
 
 /**
@@ -577,7 +579,7 @@ export class TerminalService {
       AGLIT_SANDBOX_ALLOWED_COMMANDS: session.allowedCommands?.join(',') || '',
     };
 
-    return this.executeWithStreaming(commandToRun, session, timeoutMs, env);
+    return this.executeWithStreaming(commandToRun, session, timeoutMs, env, options.abortSignal);
   }
 
   /**
@@ -1585,8 +1587,16 @@ export class TerminalService {
 
     return new Promise(resolve => {
       const startTime = Date.now();
-
-      exec(command, execOptions, (error, stdout, stderr) => {
+      let settled = false;
+      let aborted = false;
+      const child = exec(command, execOptions, (error, stdout, stderr) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (abortListener && options.abortSignal) {
+          options.abortSignal.removeEventListener('abort', abortListener);
+        }
         const duration = Date.now() - startTime;
 
         console.log(`📊 [TerminalService] Command completed in ${duration}ms`);
@@ -1601,6 +1611,16 @@ export class TerminalService {
           );
         } else {
           console.log(`📤 [TerminalService] stdout full: ${String(stdout)}`);
+        }
+
+        if (aborted) {
+          resolve({
+            output: String(stdout || ''),
+            error: 'Command aborted',
+            exitCode: 130,
+            duration,
+          });
+          return;
         }
 
         if (error) {
@@ -1619,6 +1639,26 @@ export class TerminalService {
           });
         }
       });
+
+      const abortListener = () => {
+        if (settled) {
+          return;
+        }
+        aborted = true;
+        try {
+          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+        } catch {
+          // Best-effort.
+        }
+      };
+
+      if (options.abortSignal) {
+        if (options.abortSignal.aborted) {
+          abortListener();
+        } else {
+          options.abortSignal.addEventListener('abort', abortListener, { once: true });
+        }
+      }
     });
   }
 
@@ -1626,7 +1666,8 @@ export class TerminalService {
     command: string,
     session: TerminalSession,
     timeoutMs: number,
-    env: NodeJS.ProcessEnv
+    env: NodeJS.ProcessEnv,
+    abortSignal?: AbortSignal
   ): Promise<TerminalExecutionResult> {
     if (!session.streamSubscribers) {
       session.streamSubscribers = new Map();
@@ -1641,6 +1682,7 @@ export class TerminalService {
       let stdout = '';
       let stderr = '';
       let timedOut = false;
+      let aborted = false;
 
       const child = spawn(
         shellBinary,
@@ -1659,6 +1701,9 @@ export class TerminalService {
         child.removeListener('error', handleError);
         child.removeListener('close', handleClose);
         clearTimeout(timeoutHandle);
+        if (abortListener && abortSignal) {
+          abortSignal.removeEventListener('abort', abortListener);
+        }
       };
 
       const handleStdout = (data: Buffer) => {
@@ -1691,7 +1736,15 @@ export class TerminalService {
           }
         }
 
-        const exitCode = typeof code === 'number' ? code : timedOut ? 124 : signal ? 1 : 0;
+        const exitCode = aborted
+          ? 130
+          : typeof code === 'number'
+            ? code
+            : timedOut
+              ? 124
+              : signal
+                ? 1
+                : 0;
 
         if (!stdout && !stderr) {
           this.emitVirtualTerminalChunk(session, '\n');
@@ -1699,7 +1752,7 @@ export class TerminalService {
 
         resolve({
           output: stdout,
-          error: stderr ? stderr : undefined,
+          error: aborted ? 'Command aborted' : stderr ? stderr : undefined,
           exitCode,
           duration,
           timedOut,
@@ -1723,6 +1776,26 @@ export class TerminalService {
           });
         }
       }, timeoutMs);
+
+      const abortListener = () => {
+        if (child.killed) {
+          return;
+        }
+        aborted = true;
+        try {
+          child.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
+        } catch {
+          // Best-effort.
+        }
+      };
+
+      if (abortSignal) {
+        if (abortSignal.aborted) {
+          abortListener();
+        } else {
+          abortSignal.addEventListener('abort', abortListener, { once: true });
+        }
+      }
 
       child.stdout?.on('data', handleStdout);
       child.stderr?.on('data', handleStderr);

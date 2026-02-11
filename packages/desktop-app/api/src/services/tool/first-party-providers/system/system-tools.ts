@@ -3420,6 +3420,11 @@ export class SystemToolsProvider {
 
     try {
       pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
+      const cancelledToolExecutions = this.agentService.cancelActiveToolExecutions(
+        sessionId,
+        'Tool execution cancelled due to session stop',
+        context?.id
+      );
       // If a tool approval is pending, clear it so the UI can return to idle state.
       const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
       if (pendingApprovals.length > 0) {
@@ -3441,6 +3446,12 @@ export class SystemToolsProvider {
         setSessionPendingApproval(sessionId, false);
       }
       try {
+        const pendingService = container.resolve(PendingUserMessageService);
+        pendingService.cancelWaiters(sessionId);
+      } catch {
+        // Best-effort only.
+      }
+      try {
         const agentId = context?.agentId ?? 'root-agent';
         await stopRecordingForSessionFromRegistry(sessionId);
         await this.desktopService.stopRecordingForSession(sessionId);
@@ -3457,7 +3468,14 @@ export class SystemToolsProvider {
       return {
         content: [{ type: 'text', text: JSON.stringify({ success: true, sessionId }) }],
         isError: false,
-        _meta: { result: { success: true, sessionId, message: 'Session paused' } },
+        _meta: {
+          result: {
+            success: true,
+            sessionId,
+            message: 'Session paused',
+            cancelledToolExecutions,
+          },
+        },
       };
     } catch (error) {
       return {
