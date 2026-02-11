@@ -470,7 +470,7 @@ def _run_one(payload: dict, cache: _PipelineCache) -> dict:
                         "src_audio_path": clipped_src_path,
                         "edit_target_prompt": prompt,
                         "edit_target_lyrics": lyrics,
-                        "edit_n_min": _number(config.get("edit_n_min"), 0.0),
+                        "edit_n_min": _number(config.get("edit_n_min"), 0.7),
                         "edit_n_max": _number(config.get("edit_n_max"), 1.0),
                         "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
                     }
@@ -488,7 +488,7 @@ def _run_one(payload: dict, cache: _PipelineCache) -> dict:
                     "src_audio_path": source_audio_path,
                     "edit_target_prompt": prompt,
                     "edit_target_lyrics": lyrics,
-                    "edit_n_min": _number(config.get("edit_n_min"), 0.0),
+                    "edit_n_min": _number(config.get("edit_n_min"), 0.7),
                     "edit_n_max": _number(config.get("edit_n_max"), 1.0),
                     "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
                 }

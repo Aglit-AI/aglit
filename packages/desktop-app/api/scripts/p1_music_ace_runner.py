@@ -989,10 +989,8 @@ def main():
                         "src_audio_path": clipped_src_path,
                         "edit_target_prompt": prompt,
                         "edit_target_lyrics": lyrics,
-                        # Default to applying FlowEdit across the whole diffusion trajectory.
-                        # Upstream defaults bias toward the final chunk of steps, which tends
-                        # to preserve the original vocals and makes lyric replacement subtle.
-                        "edit_n_min": _number(config.get("edit_n_min"), 0.0),
+                        # Default back to legacy behavior (focus FlowEdit on later steps).
+                        "edit_n_min": _number(config.get("edit_n_min"), 0.7),
                         "edit_n_max": _number(config.get("edit_n_max"), 1.0),
                         "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
                     }
@@ -1011,7 +1009,7 @@ def main():
                     "src_audio_path": source_audio_path,
                     "edit_target_prompt": prompt,
                     "edit_target_lyrics": lyrics,
-                    "edit_n_min": _number(config.get("edit_n_min"), 0.0),
+                    "edit_n_min": _number(config.get("edit_n_min"), 0.7),
                     "edit_n_max": _number(config.get("edit_n_max"), 1.0),
                     "edit_n_avg": _integer(config.get("edit_n_avg"), 1),
                 }

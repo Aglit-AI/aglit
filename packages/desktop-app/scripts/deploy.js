@@ -2297,6 +2297,18 @@ function toFileUrlPath(targetPath) {
 async function runPackagedSmokeTests({ version }) {
   const releaseDir = getReleaseDir();
   const runtimeAssetsDir = path.join(releaseDir, 'runtime-assets');
+  // Smoke tests run before GitHub release upload. Stage runtime assets locally first
+  // so prod-deps can extract bundled venv archives from file:// paths instead of
+  // probing unpublished release URLs.
+  if (!fs.existsSync(runtimeAssetsDir)) {
+    const runtimeMappings = collectRuntimeAssetMappings();
+    const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
+    if (stagedRuntimeAssets.length > 0) {
+      log(
+        `Staged ${stagedRuntimeAssets.length} runtime assets for smoke tests: ${runtimeAssetsDir}`
+      );
+    }
+  }
   const runtimeAssetBaseUrl = fs.existsSync(runtimeAssetsDir)
     ? toFileUrlPath(runtimeAssetsDir)
     : '';

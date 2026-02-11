@@ -24,6 +24,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -395,10 +396,33 @@ def _load_audio_soundfile(path: str):
     return wav, int(sr)
 
 
-def _tokenize_lyrics_en(lyrics: str) -> list[int]:
+_SUPPORT_LANGUAGES = {
+    "en",
+    "de",
+    "fr",
+    "es",
+    "it",
+    "pt",
+    "pl",
+    "tr",
+    "ru",
+    "cs",
+    "nl",
+    "ar",
+    "zh",
+    "ja",
+    "hu",
+    "ko",
+    "hi",
+}
+_STRUCTURE_PATTERN = re.compile(r"\[.*?\]")
+
+
+def _tokenize_lyrics_runtime_compatible(lyrics: str) -> list[int]:
     """
-    Minimal lyric tokenization matching ACE-Step's pipeline defaults, but restricted to English.
-    We keep it simple for the "brian mouse" regression.
+    Match ACE-Step's runtime lyric tokenization:
+    - per-line language detection
+    - structure tags encoded as English
     """
     # Import from runtime (acestep) path; caller inserts runtime_path to sys.path.
     from acestep.models.lyrics_utils.lyric_tokenizer import (  # pylint: disable=import-error,import-outside-toplevel
@@ -406,6 +430,37 @@ def _tokenize_lyrics_en(lyrics: str) -> list[int]:
     )
 
     tok = VoiceBpeTokenizer()
+    lang_segment = None
+    try:
+        from acestep.language_segmentation import (  # pylint: disable=import-error,import-outside-toplevel
+            LangSegment,
+            language_filters,
+        )
+
+        lang_segment = LangSegment()
+        lang_segment.setfilters(language_filters.default)
+    except Exception:
+        lang_segment = None
+
+    def _detect_lang(text: str) -> str:
+        if lang_segment is None:
+            return "en"
+        try:
+            _ = lang_segment.getTexts(text)
+            counts = lang_segment.getCounts()
+            lang = str(counts[0][0]) if counts else "en"
+            if len(counts) > 1 and lang == "en":
+                lang = str(counts[1][0])
+        except Exception:
+            lang = "en"
+        if lang not in _SUPPORT_LANGUAGES:
+            lang = "en"
+        if "zh" in lang:
+            lang = "zh"
+        if "spa" in lang:
+            lang = "es"
+        return lang
+
     lines = str(lyrics or "").split("\n")
     lyric_token_idx: list[int] = [261]  # start token (matches pipeline_ace_step.py)
     for line in lines:
@@ -413,7 +468,14 @@ def _tokenize_lyrics_en(lyrics: str) -> list[int]:
         if not line:
             lyric_token_idx += [2]
             continue
-        token_idx = tok.encode(line, "en")
+        lang = _detect_lang(line)
+        try:
+            if _STRUCTURE_PATTERN.match(line):
+                token_idx = tok.encode(line, "en")
+            else:
+                token_idx = tok.encode(line, lang)
+        except Exception:
+            token_idx = tok.encode(line, "en")
         lyric_token_idx = lyric_token_idx + list(token_idx) + [2]
     return lyric_token_idx
 
@@ -1647,7 +1709,7 @@ def run_payload(payload: dict) -> dict:
     lyric_token_idx = torch.tensor([0], dtype=torch.long).view(1, 1)
     lyric_mask = torch.tensor([0], dtype=torch.long).view(1, 1)
     if lyrics:
-        ids = _tokenize_lyrics_en(lyrics)
+        ids = _tokenize_lyrics_runtime_compatible(lyrics)
         lyric_token_idx = torch.tensor(ids, dtype=torch.long).view(1, -1)
         lyric_mask = torch.ones((1, int(lyric_token_idx.shape[1])), dtype=torch.long)
 
@@ -1691,7 +1753,7 @@ def run_payload(payload: dict) -> dict:
         src_lyric_token_idx = torch.tensor([0], dtype=torch.long).view(1, 1)
         src_lyric_mask = torch.tensor([0], dtype=torch.long).view(1, 1)
         if source_lyrics:
-            ids = _tokenize_lyrics_en(source_lyrics)
+            ids = _tokenize_lyrics_runtime_compatible(source_lyrics)
             src_lyric_token_idx = torch.tensor(ids, dtype=torch.long).view(1, -1)
             src_lyric_mask = torch.ones((1, int(src_lyric_token_idx.shape[1])), dtype=torch.long)
         t1b = time.time()
@@ -1788,7 +1850,7 @@ def run_payload(payload: dict) -> dict:
             steps=int(infer_steps),
             guidance_scale=float(guidance_scale),
             cfg_type=str(cfg_type),
-            edit_n_min=float(_number(config.get("edit_n_min"), 0.0)),
+            edit_n_min=float(_number(config.get("edit_n_min"), 0.7)),
             edit_n_max=float(_number(config.get("edit_n_max"), 1.0)),
             edit_n_avg=int(_integer(config.get("edit_n_avg"), 1)),
             encoder_src_mx=enc_src_mx,
