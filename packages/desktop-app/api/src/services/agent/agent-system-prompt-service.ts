@@ -46,6 +46,9 @@ const USER_FOLLOWUP_GUIDANCE =
 const IMAGE_TO_3D_GUIDANCE =
   'IMAGE-TO-3D: For best results when turning an image into a 3D model, pre-edit the reference image to remove the background and increase subject contrast. Use a FULL-BODY image (head-to-toe) where BOTH ARMS and BOTH LEGS are clearly visible. For humanoids, prefer a clean T-pose with arms and legs separated.';
 
+const ARTIFACT_PREVIEW_GUIDANCE =
+  'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. If the output is shown in an app/web page, capture a final visible preview (desktop/browser view or screenshot). Include the final file path/URI in respond_to_user.';
+
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
     case 'darwin':
@@ -711,6 +714,7 @@ export function buildSystemPromptWithAssets(
   parts.push(USER_FOLLOWUP_GUIDANCE);
   if (isRootAgent) {
     parts.push(IMAGE_TO_3D_GUIDANCE);
+    parts.push(ARTIFACT_PREVIEW_GUIDANCE);
   }
   parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {
