@@ -308,45 +308,69 @@ const cleanupArchivedLogs = (
   }
 };
 
+const ORPHAN_PROCESS_PATTERNS = [
+  'mcp-stdio-server',
+  'standalone/mcp-stdio-server.js',
+  'node_modules/.bin/gemini',
+  '@google/gemini-cli/dist/index.js',
+  'node_modules/.bin/codex',
+  'screen-capture-helper',
+  'chrome-native-host.js',
+];
+
+const isLikelyAglitProcessCommand = (command: string): boolean => {
+  if (!command) return false;
+  const normalized = command.toLowerCase();
+  return (
+    normalized.includes('/aglit ai.app/contents/') ||
+    normalized.includes('/aglit ai (dev).app/contents/') ||
+    normalized.includes('/aglit-ai/') ||
+    normalized.includes('aglit-ai-dev-runtime-emulation') ||
+    normalized.includes('aglit-smoke-release-userdata')
+  );
+};
+
 /**
  * Kill orphan child processes that may have been left behind.
  * This includes mcp-stdio-server, gemini, codex, and screen-capture-helper processes.
  */
-const killOrphanChildProcesses = async (): Promise<void> => {
+const killOrphanChildProcesses = async (
+  phase: 'startup' | 'shutdown' = 'shutdown'
+): Promise<void> => {
   if (process.platform !== 'darwin' && process.platform !== 'linux') {
     // Skip on Windows for now - different process management
     return;
   }
 
   try {
-    const { stdout } = await execAsync('/bin/ps -ax -o pid=,stat=,command=');
+    const { stdout } = await execAsync('/bin/ps -ax -o pid=,ppid=,stat=,command=');
     const lines = (stdout || '')
       .split(/\r?\n/)
       .map(line => line.trim())
       .filter(Boolean);
 
-    const orphanPatterns = [
-      'mcp-stdio-server',
-      'node_modules/.bin/gemini',
-      'node_modules/.bin/codex',
-      'screen-capture-helper',
-    ];
-
     let killedCount = 0;
     for (const line of lines) {
-      // Parse: PID STAT COMMAND
-      const match = line.match(/^(\d+)\s+(\S+)\s+(.*)$/);
+      // Parse: PID PPID STAT COMMAND
+      const match = line.match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
       if (!match) continue;
 
-      const [, pidStr, stat, command] = match;
+      const [, pidStr, ppidStr, stat, command] = match;
       const pid = parseInt(pidStr, 10);
+      const ppid = parseInt(ppidStr, 10);
       if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) continue;
 
-      // Only kill stopped/suspended processes (T state) or processes matching our patterns
+      const normalizedCommand = command.toLowerCase();
       const isStopped = stat.includes('T');
-      const isOrphan = orphanPatterns.some(pattern => command.includes(pattern));
+      const isParentOrphaned = Number.isFinite(ppid) && ppid === 1;
+      const isPatternMatch = ORPHAN_PROCESS_PATTERNS.some(pattern =>
+        normalizedCommand.includes(pattern)
+      );
+      const isAglitProcess = isLikelyAglitProcessCommand(command);
+      const shouldKill =
+        isPatternMatch && isAglitProcess && (phase === 'shutdown' || isStopped || isParentOrphaned);
 
-      if (isOrphan && (isStopped || command.includes('aglit-ai'))) {
+      if (shouldKill) {
         try {
           process.kill(pid, 'SIGTERM');
           killedCount++;
@@ -365,7 +389,7 @@ const killOrphanChildProcesses = async (): Promise<void> => {
     }
 
     if (killedCount > 0) {
-      console.log(`🧹 [DesktopApp] Killed ${killedCount} orphan child processes on shutdown`);
+      console.log(`🧹 [DesktopApp] Killed ${killedCount} orphan child processes during ${phase}`);
     }
   } catch (error) {
     console.warn('⚠️ [DesktopApp] Failed to enumerate orphan processes:', error);
@@ -1491,13 +1515,52 @@ const resolveSdkXpcServiceName = (): string =>
 const resolveSdkXpcLaunchAgentLabel = (): string =>
   process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim() || `${getElectronAppId()}.sdk.broker`;
 
+const LEGACY_SDK_XPC_LAUNCH_AGENT_LABELS = [
+  'ai.aglit.sdk.broker',
+  'ai.aglit.desktop.sdk.broker',
+  'ai.aglit.desktop.dev.sdk.broker',
+];
+
+const resolveSdkXpcLaunchAgentPathForLabel = (label: string): string => {
+  return path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`);
+};
+
 const resolveSdkXpcLaunchAgentPath = (): string => {
-  return path.join(
-    os.homedir(),
-    'Library',
-    'LaunchAgents',
-    `${resolveSdkXpcLaunchAgentLabel()}.plist`
+  return resolveSdkXpcLaunchAgentPathForLabel(resolveSdkXpcLaunchAgentLabel());
+};
+
+const resolveKnownSdkXpcLaunchAgentLabels = (): string[] => {
+  const configured = process.env.AGLIT_SDK_XPC_SERVICE_NAME?.trim();
+  return Array.from(
+    new Set(
+      [resolveSdkXpcLaunchAgentLabel(), configured, ...LEGACY_SDK_XPC_LAUNCH_AGENT_LABELS].filter(
+        (value): value is string => Boolean(value)
+      )
+    )
   );
+};
+
+const bootoutKnownSdkXpcLaunchAgents = (): void => {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  try {
+    const uid = process.getuid?.();
+    if (uid == null) {
+      throw new Error('Unable to resolve current user id');
+    }
+    const domain = `gui/${uid}`;
+
+    for (const label of resolveKnownSdkXpcLaunchAgentLabels()) {
+      const plistPath = resolveSdkXpcLaunchAgentPathForLabel(label);
+      // Try both label and plist path to handle partially-loaded states.
+      spawnSync('launchctl', ['bootout', `${domain}/${label}`], { stdio: 'ignore' });
+      spawnSync('launchctl', ['bootout', domain, plistPath], { stdio: 'ignore' });
+    }
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to bootout SDK XPC launch agents:', error);
+  }
 };
 
 const resolveSdkXpcBrokerLogPath = (): string => {
@@ -1731,16 +1794,7 @@ const stopSdkXpcBroker = (): void => {
     sdkXpcBrokerProcess = null;
   }
   if (shouldUseXpcOnly()) {
-    try {
-      const uid = process.getuid?.();
-      if (uid != null) {
-        const domain = `gui/${uid}`;
-        const plistPath = resolveSdkXpcLaunchAgentPath();
-        spawnSync('launchctl', ['bootout', domain, plistPath], { stdio: 'ignore' });
-      }
-    } catch (error) {
-      console.warn('⚠️ [LocalSDK] Failed to stop SDK XPC launch agent:', error);
-    }
+    bootoutKnownSdkXpcLaunchAgents();
   }
   if (sdkXpcBrokerRestartTimer) {
     clearTimeout(sdkXpcBrokerRestartTimer);
@@ -6226,6 +6280,14 @@ if (shouldStartElectronApp) {
         appendStartupProfile('cleanupStaleStartupListeners_start');
         await cleanupStaleStartupListeners();
         appendStartupProfile('cleanupStaleStartupListeners_end', {
+          durationMs: Date.now() - start,
+        });
+      }
+      {
+        const start = Date.now();
+        appendStartupProfile('killOrphanChildProcesses_start');
+        await killOrphanChildProcesses('startup');
+        appendStartupProfile('killOrphanChildProcesses_end', {
           durationMs: Date.now() - start,
         });
       }

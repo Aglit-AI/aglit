@@ -18,6 +18,16 @@ interface UpdateStatus {
   isRequired?: boolean;
 }
 
+const createUpdateNotificationId = (): string =>
+  `update-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+const createInitialDownloadProgress = (): UpdateProgress => ({
+  bytesPerSecond: 0,
+  percent: 0,
+  transferred: 0,
+  total: 0,
+});
+
 const UPDATE_NOTIFICATION_DEDUPE_GROUPS: Record<
   UpdateNotification['type'],
   UpdateNotification['type'][]
@@ -41,7 +51,7 @@ export const useAutoUpdater = () => {
   const isElectron = typeof window !== 'undefined' && window.electronAPI;
 
   const addNotification = useCallback((notification: Omit<UpdateNotification, 'id'>) => {
-    const id = `update-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    const id = createUpdateNotificationId();
     setNotifications(prev => {
       const dedupeTypes = UPDATE_NOTIFICATION_DEDUPE_GROUPS[notification.type] ?? [];
       const filtered =
@@ -86,22 +96,33 @@ export const useAutoUpdater = () => {
     setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
     // Immediately flip any "available" notification into a "downloading" state so the UI shows
     // a progress bar even if the backend takes a moment to emit progress events (Sparkle on macOS).
-    setNotifications(prev =>
-      prev.map(n =>
-        n.type === 'available'
-          ? {
-              ...n,
-              type: 'downloading',
-              progress: n.progress ?? {
-                bytesPerSecond: 0,
-                percent: 0,
-                transferred: 0,
-                total: 0,
-              },
-            }
-          : n
-      )
-    );
+    setNotifications(prev => {
+      let convertedAvailable = false;
+      const updated = prev.map(n => {
+        if (n.type !== 'available') {
+          return n;
+        }
+        convertedAvailable = true;
+        return {
+          ...n,
+          type: 'downloading' as const,
+          progress: n.progress ?? createInitialDownloadProgress(),
+        };
+      });
+
+      if (convertedAvailable || updated.some(n => n.type === 'downloading')) {
+        return updated;
+      }
+
+      return [
+        ...updated,
+        {
+          id: createUpdateNotificationId(),
+          type: 'downloading',
+          progress: createInitialDownloadProgress(),
+        },
+      ];
+    });
 
     try {
       return await window.electronAPI.updater.downloadUpdate();
@@ -205,15 +226,33 @@ export const useAutoUpdater = () => {
 
     // Download progress
     updater.onDownloadProgress((progress: UpdateProgress) => {
-      setNotifications(prev =>
-        prev.map(n =>
-          n.type === 'downloading'
-            ? { ...n, progress }
-            : n.type === 'available'
-              ? { ...n, type: 'downloading', progress }
-              : n
-        )
-      );
+      setNotifications(prev => {
+        let updatedAny = false;
+        const updated = prev.map(n => {
+          if (n.type === 'downloading') {
+            updatedAny = true;
+            return { ...n, progress };
+          }
+          if (n.type === 'available') {
+            updatedAny = true;
+            return { ...n, type: 'downloading' as const, progress };
+          }
+          return n;
+        });
+
+        if (updatedAny) {
+          return updated;
+        }
+
+        return [
+          ...updated,
+          {
+            id: createUpdateNotificationId(),
+            type: 'downloading',
+            progress,
+          },
+        ];
+      });
       setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
     });
 
@@ -231,7 +270,7 @@ export const useAutoUpdater = () => {
           // No downloading notification (e.g., app restarted with cached update)
           // Remove any stale available notifications and add a fresh downloaded one
           const filtered = prev.filter(n => n.type !== 'available');
-          const id = `update-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+          const id = createUpdateNotificationId();
           return [...filtered, { id, type: 'downloaded' as const, updateInfo }];
         }
       });
@@ -268,9 +307,10 @@ export const useAutoUpdater = () => {
 
     getStatus().then(result => {
       if (result.success && result.data) {
+        const statusData = result.data as UpdateStatus & { isDownloading?: boolean };
         setUpdateStatus({
-          ...result.data,
-          isDownloading: false,
+          ...statusData,
+          isDownloading: Boolean(statusData.isDownloading),
         });
       }
     });
