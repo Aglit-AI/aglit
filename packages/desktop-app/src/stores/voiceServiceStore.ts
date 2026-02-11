@@ -238,7 +238,8 @@ const buildConfigPayload = (
 
 const normalizeVoiceSessionId = (sessionId?: string | null): string => {
   const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
-  if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+  const normalized = trimmed.toLowerCase();
+  if (!trimmed || normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
     return '';
   }
   return trimmed;
@@ -259,6 +260,63 @@ const prepareConfigSubscription = (
     sessionId,
     shouldRequestInit,
   };
+};
+
+const selectPrimaryConfigSubscription = (
+  state: Pick<VoiceServiceState, 'activeAgentId' | 'connectionReasons'>,
+  subscriptions: Map<string, AgentSubscription>,
+  preferredAgentId?: string | null
+): AgentSubscription | undefined => {
+  const preferredSub = preferredAgentId ? subscriptions.get(preferredAgentId) : undefined;
+
+  if (
+    preferredSub &&
+    preferredSub.agentId !== 'wake-word-summon-listener' &&
+    preferredSub.serverLoop
+  ) {
+    return preferredSub;
+  }
+
+  const voiceChatReasonActive = state.connectionReasons.has('voiceChat');
+  if (voiceChatReasonActive) {
+    const activeSub = state.activeAgentId ? subscriptions.get(state.activeAgentId) : undefined;
+    if (
+      activeSub &&
+      activeSub.agentId !== 'wake-word-summon-listener' &&
+      activeSub.serverLoop &&
+      normalizeVoiceSessionId(activeSub.sessionId)
+    ) {
+      return activeSub;
+    }
+
+    const anyActiveVoiceChatSub = Array.from(subscriptions.values()).find(
+      sub =>
+        sub.agentId !== 'wake-word-summon-listener' &&
+        sub.serverLoop &&
+        normalizeVoiceSessionId(sub.sessionId)
+    );
+    if (anyActiveVoiceChatSub) {
+      return anyActiveVoiceChatSub;
+    }
+  }
+
+  if (preferredSub) {
+    return preferredSub;
+  }
+
+  const serverLoopSub = Array.from(subscriptions.values()).find(
+    sub => sub.serverLoop && sub.agentId !== 'wake-word-summon-listener'
+  );
+  if (serverLoopSub) {
+    return serverLoopSub;
+  }
+
+  const summonSub = subscriptions.get('wake-word-summon-listener');
+  if (summonSub) {
+    return summonSub;
+  }
+
+  return subscriptions.values().next().value;
 };
 
 interface VoiceServiceState {
@@ -944,9 +1002,10 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const uniqueWakeWords = [...new Set(allWakeWords)];
 
           // Find the primary subscription (prefer serverLoop=true)
-          const primarySub =
-            Array.from(latestState.subscriptions.values()).find(s => s.serverLoop) ||
-            latestState.subscriptions.values().next().value;
+          const primarySub = selectPrimaryConfigSubscription(
+            latestState,
+            latestState.subscriptions
+          );
 
           if (primarySub) {
             const prepared = prepareConfigSubscription(primarySub);
@@ -1649,9 +1708,17 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const allWakeWords = Array.from(newSubs.values()).flatMap(sub => sub.wakeWords);
         const uniqueWakeWords = [...new Set(allWakeWords)];
 
-        const primarySub = subscription.serverLoop
-          ? subscription // Voice chat takes priority
-          : Array.from(newSubs.values()).find(s => s.serverLoop) || subscription;
+        const primarySub = selectPrimaryConfigSubscription(
+          state,
+          newSubs,
+          subscription.serverLoop ? subscription.agentId : null
+        );
+        if (!primarySub) {
+          console.warn(
+            '🎤 [VoiceService] Skipping config after subscribe (no primary subscription)'
+          );
+          return () => get().unsubscribe(subscription.agentId);
+        }
         const prepared = prepareConfigSubscription(primarySub);
         if (!prepared.sessionId && !prepared.shouldRequestInit) {
           console.warn('🎤 [VoiceService] Skipping config after subscribe (missing sessionId)', {
@@ -1720,8 +1787,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       if (ws?.readyState === WebSocket.OPEN && newSubs.size > 0) {
         const allWakeWords = Array.from(newSubs.values()).flatMap(sub => sub.wakeWords);
         const uniqueWakeWords = [...new Set(allWakeWords)];
-        const primarySub =
-          Array.from(newSubs.values()).find(s => s.serverLoop) || newSubs.values().next().value;
+        const primarySub = selectPrimaryConfigSubscription(state, newSubs);
         if (primarySub) {
           const prepared = prepareConfigSubscription(primarySub);
           if (!prepared.sessionId && !prepared.shouldRequestInit) {
@@ -1771,10 +1837,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         const uniqueWakeWords = [...new Set(allWakeWords)];
 
         // Prefer the subscription matching the active agent, then any serverLoop=true, then any
-        const primarySub =
-          state.subscriptions.get(agentId) ||
-          Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
-          state.subscriptions.values().next().value;
+        const primarySub = selectPrimaryConfigSubscription(state, state.subscriptions, agentId);
 
         if (primarySub) {
           const prepared = prepareConfigSubscription(primarySub);
@@ -1916,9 +1979,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
       const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
       const uniqueWakeWords = [...new Set(allWakeWords)];
-      const primarySub =
-        Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
-        state.subscriptions.values().next().value;
+      const primarySub = selectPrimaryConfigSubscription(state, state.subscriptions);
 
       if (!primarySub) {
         return;
@@ -1955,9 +2016,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
       if (ws?.readyState === WebSocket.OPEN && state.subscriptions.size > 0) {
         const allWakeWords = Array.from(state.subscriptions.values()).flatMap(sub => sub.wakeWords);
         const uniqueWakeWords = [...new Set(allWakeWords)];
-        const primarySub =
-          Array.from(state.subscriptions.values()).find(s => s.serverLoop) ||
-          state.subscriptions.values().next().value;
+        const primarySub = selectPrimaryConfigSubscription(state, state.subscriptions);
         if (primarySub) {
           console.log('🎤 [VoiceService] Sending config after clearActiveAgent:', {
             primarySubId: primarySub.agentId,
@@ -2058,7 +2117,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         if (!activeSessionId) {
           updates.activeSessionId = normalizedEventSessionId;
         }
-        if (!state.activeAgentId && normalizedEventAgentId) {
+        if (!state.activeAgentId && normalizedEventAgentId !== 'wake-word-summon-listener') {
           updates.activeAgentId = normalizedEventAgentId;
         }
         if (Object.keys(updates).length > 0) {
@@ -2131,27 +2190,27 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           const matchesWakeWord = (sub: AgentSubscription) =>
             matchWakeWord(wakeWord, sub.wakeWords) || matchWakeWord(text, sub.wakeWords);
 
+          const activeSessionId = normalizeVoiceSessionId(state.activeSessionId);
           const activeSub = state.activeAgentId
             ? state.subscriptions.get(state.activeAgentId)
             : null;
-          const activeMatches = Boolean(activeSub && matchesWakeWord(activeSub));
+          const activeSubSessionId = normalizeVoiceSessionId(activeSub?.sessionId);
+          const hasActiveVoiceChatSession = Boolean(
+            activeSub &&
+            activeSub.agentId !== 'wake-word-summon-listener' &&
+            activeSub.serverLoop &&
+            state.connectionReasons.has('voiceChat') &&
+            activeSessionId &&
+            activeSubSessionId &&
+            activeSubSessionId === activeSessionId
+          );
+          const activeMatches = Boolean(
+            activeSub && hasActiveVoiceChatSession && matchesWakeWord(activeSub)
+          );
           const summonSub = state.subscriptions.get('wake-word-summon-listener');
           const summonMatches = Boolean(summonSub && matchesWakeWord(summonSub));
 
-          // Debug wake word routing
-          console.log('🎤 [VoiceService] Wake word routing debug:', {
-            wakeWord,
-            textSnippet: text?.slice(0, 30),
-            subscriptionCount: state.subscriptions.size,
-            subscriptionIds: Array.from(state.subscriptions.keys()),
-            activeAgentId: state.activeAgentId,
-            hasSummonSub: Boolean(summonSub),
-            summonWakeWords: summonSub?.wakeWords?.slice(0, 5),
-            summonMatches,
-            activeMatches,
-          });
-
-          // Route wake word to the frontmost (active) chat if it matches.
+          // Only route to an active chat when a real voice-chat session is active.
           if (activeSub && activeMatches) {
             console.log('🎤 [VoiceService] Routing wake word to active agent:', activeSub.agentId);
             activeSub.onEvent?.(msg);
@@ -2165,11 +2224,25 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             return;
           }
 
-          // Last resort: pick a matching server-loop session (or any matching sub).
+          // Last resort: prefer non-summon voice-chat subscriptions, then summon listener.
+          const matchingSubs = Array.from(state.subscriptions.values()).filter(sub =>
+            matchesWakeWord(sub)
+          );
           const fallbackSub =
-            Array.from(state.subscriptions.values()).find(
-              sub => sub.serverLoop && matchesWakeWord(sub)
-            ) ?? Array.from(state.subscriptions.values()).find(sub => matchesWakeWord(sub));
+            matchingSubs.find(
+              sub =>
+                sub.agentId !== 'wake-word-summon-listener' &&
+                sub.serverLoop &&
+                state.connectionReasons.has('voiceChat') &&
+                normalizeVoiceSessionId(sub.sessionId)
+            ) ??
+            matchingSubs.find(
+              sub =>
+                sub.agentId !== 'wake-word-summon-listener' &&
+                normalizeVoiceSessionId(sub.sessionId)
+            ) ??
+            matchingSubs.find(sub => sub.agentId === 'wake-word-summon-listener') ??
+            matchingSubs[0];
 
           if (fallbackSub) {
             console.log('🎤 [VoiceService] Routing wake word to fallback subscription:', {

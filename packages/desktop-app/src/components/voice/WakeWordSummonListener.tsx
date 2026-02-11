@@ -8,6 +8,7 @@
  * create its own WebSocket connection.
  */
 import { typedApi } from '@/api/desktop-api';
+import { getStoredAudioDevice } from '@/components/chat/voice/VoiceWaveButton';
 import { useToast } from '@/hooks/useToast';
 import { type Agent, useAgentStore } from '@/stores/agentStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
@@ -126,6 +127,9 @@ export function WakeWordSummonListener() {
   const connectionState = useVoiceServiceStore(state => state.connectionState);
   const isCapturing = useVoiceServiceStore(state => state.isCapturing);
   const activeAgentId = useVoiceServiceStore(state => state.activeAgentId);
+  const voiceChatReasonActive = useVoiceServiceStore(state =>
+    state.connectionReasons.has('voiceChat')
+  );
 
   // Voice service store - get functions via refs to prevent effect re-runs
   // These functions are stable in zustand but using refs ensures they're never effect dependencies
@@ -146,7 +150,9 @@ export function WakeWordSummonListener() {
 
   // Check if a real voice session is active (not this listener)
   const hasActiveVoiceSession =
-    activeAgentId !== null && activeAgentId !== 'wake-word-summon-listener';
+    voiceChatReasonActive &&
+    activeAgentId !== null &&
+    activeAgentId !== 'wake-word-summon-listener';
 
   // Build wake word data from agents
   const wakeWordData = useMemo(() => {
@@ -543,23 +549,7 @@ export function WakeWordSummonListener() {
       (interactiveLearningEnabled || wakeWordsCount > 0) &&
       !isSystemSuspended;
 
-    // Debug logging for audio capture conditions
-    console.log('[WakeWordSummon] Capture effect running:', {
-      shouldListen,
-      wakeWordSummonEnabled,
-      interactiveLearningEnabled,
-      isDesktop,
-      isOverlayWindow,
-      wakeWordsCount,
-      connectionState,
-      isCapturing,
-      overlayVoiceActive,
-      hasActiveVoiceSession,
-      activeAgentId,
-    });
-
     if (!shouldListen) {
-      console.log('[WakeWordSummon] Not listening - conditions not met');
       return;
     }
 
@@ -567,24 +557,24 @@ export function WakeWordSummonListener() {
     // Don't check overlayVoiceActive alone - it can be stale when overlay closes
     // hasActiveVoiceSession is the source of truth from voiceServiceStore
     if (hasActiveVoiceSession) {
-      console.log('[WakeWordSummon] Yielding to active session:', {
-        overlayVoiceActive,
-        hasActiveVoiceSession,
-        activeAgentId,
-      });
       return;
     }
 
     // Start capture when connected (connection happens automatically via connection reasons)
     if (connectionState === 'connected' && !isCapturing) {
-      console.log('[WakeWordSummon] Starting capture - no active voice session');
-      startCaptureRef.current().catch(err => {
-        console.warn('[WakeWordSummon] Failed to start capture:', err);
+      const preferredDeviceId = getStoredAudioDevice() || undefined;
+      startCaptureRef.current(preferredDeviceId).catch(err => {
+        console.warn('[WakeWordSummon] Failed to start capture:', {
+          error: err,
+          preferredDeviceId: preferredDeviceId ?? '(default)',
+        });
+        if (preferredDeviceId) {
+          console.log('[WakeWordSummon] Retrying capture with default input device');
+          startCaptureRef.current().catch(fallbackErr => {
+            console.warn('[WakeWordSummon] Failed fallback capture start:', fallbackErr);
+          });
+        }
       });
-    } else if (connectionState !== 'connected') {
-      console.log('[WakeWordSummon] Not starting capture - not connected:', connectionState);
-    } else if (isCapturing) {
-      console.log('[WakeWordSummon] Not starting capture - already capturing');
     }
   }, [
     wakeWordSummonEnabled,
@@ -597,6 +587,7 @@ export function WakeWordSummonListener() {
     isCapturing,
     hasActiveVoiceSession,
     activeAgentId,
+    voiceChatReasonActive,
     overlayVoiceActive,
     isSystemSuspended,
   ]);
