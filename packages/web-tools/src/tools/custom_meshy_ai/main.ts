@@ -43,8 +43,13 @@ const DEFAULT_WAIT_MS = 1200;
 const NAVIGATION_TIMEOUT_MS = 15000;
 const TOOL_TIMEOUT_MS = 90000;
 
-const DEFAULT_MAX_WAIT_MS = 10 * 60 * 1000;
-const DEFAULT_POLL_MS = 2000;
+const DEFAULT_MAX_WAIT_MS = 3 * 60 * 1000;
+const DEFAULT_POLL_MS = 1000;
+const MAX_TOOL_WAIT_MS = 12 * 60 * 1000;
+const DOWNLOAD_PROGRESS_TIMEOUT_MS = 3 * 60 * 1000;
+const NEW_ASSET_DISCOVERY_TIMEOUT_MS = 25 * 1000;
+const ACCOUNT_COMPLETION_CLARIFICATION_HINT =
+  'Meshy is blocked on account completion/onboarding. Ask the user to finish Meshy account setup in the open browser tab, then continue. Use p1_system action="request_clarification" to ask for that confirmation.';
 
 type MeshySessionState = {
   version: 1;
@@ -197,7 +202,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     downloadTextures: parseBoolean((raw as any).downloadTextures),
     maxWaitMs:
       maxWaitMs && maxWaitMs >= 1000
-        ? Math.min(Math.max(1000, Math.floor(maxWaitMs)), 30 * 60 * 1000)
+        ? Math.min(Math.max(1000, Math.floor(maxWaitMs)), MAX_TOOL_WAIT_MS)
         : DEFAULT_MAX_WAIT_MS,
     pollIntervalMs:
       pollIntervalMs && pollIntervalMs >= 250
@@ -224,9 +229,14 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
         : undefined,
     timeoutMs:
       timeoutOverride && timeoutOverride >= 60000
-        ? Math.min(Math.max(60000, Math.floor(timeoutOverride)), 30 * 60 * 1000)
+        ? Math.min(Math.max(60000, Math.floor(timeoutOverride)), MAX_TOOL_WAIT_MS)
         : undefined,
   };
+};
+
+const buildAccountCompletionError = (detail?: string): Error => {
+  const reason = detail && detail.trim() ? ` (${detail.trim()})` : '';
+  return new Error(`${ACCOUNT_COMPLETION_CLARIFICATION_HINT}${reason}`);
 };
 
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
@@ -606,6 +616,22 @@ const ensureLoggedInOrExplain = async (
     return { ok: false, reason: 'not_logged_in' };
   }
 
+  const completionHints = [
+    'account completion',
+    'complete your account',
+    'complete account setup',
+    'finish account setup',
+    'complete your profile',
+    'finish setting up your profile',
+    'complete registration',
+    'finish onboarding',
+    'verify your email',
+  ];
+  const needsCompletion = completionHints.some(h => bodyText.includes(h));
+  if (needsCompletion) {
+    return { ok: false, reason: 'account_completion' };
+  }
+
   return { ok: true };
 })()`;
   const result = await runBrowserScript(windowId, script, 'Check Meshy login state');
@@ -716,10 +742,21 @@ const waitForLoggedIn = async (
     if (auth.ok) {
       return { ok: true, waitedMs: Date.now() - start };
     }
+    if (auth.reason === 'account_completion') {
+      return { ok: false, reason: auth.reason, waitedMs: Date.now() - start };
+    }
     await sleep(Math.max(250, pollMs));
   }
   const auth = await ensureLoggedInOrExplain(windowId).catch(() => ({ ok: true }));
   return { ok: auth.ok, reason: auth.reason, waitedMs: Date.now() - start };
+};
+
+const ensureMeshyReadyForGeneration = async (windowId: string) => {
+  const auth = await ensureLoggedInOrExplain(windowId).catch(() => ({ ok: true }));
+  if (auth.ok) return;
+  if (auth.reason === 'account_completion') {
+    throw buildAccountCompletionError();
+  }
 };
 
 const downloadUrlToSessionFile = async (
@@ -762,7 +799,7 @@ const downloadUrlToSessionFile = async (
 
   // Meshy exports can be slow (queue + large files). The custom tool timeout for Meshy is
   // elevated by the backend, so we can safely wait longer here.
-  const deadline = Date.now() + 10 * 60 * 1000;
+  const deadline = Date.now() + DOWNLOAD_PROGRESS_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const progress = await runTool({
       toolName: 'p1_browser',
@@ -790,7 +827,7 @@ const downloadUrlToSessionFile = async (
             : contentText || 'unknown_error';
       throw new Error(`Meshy download failed (${errorText}).`);
     }
-    await sleep(1200);
+    await sleep(900);
   }
   throw new Error('Timed out waiting for Meshy download.');
 };
@@ -2259,6 +2296,9 @@ const run = async () => {
       auth = await ensureLoggedInOrExplain(nav.windowId);
     }
     if (!auth.ok) {
+      if (auth.reason === 'account_completion') {
+        throw buildAccountCompletionError();
+      }
       throw new Error(
         'Meshy login required. Please log in to meshy.ai in the opened browser window, then rerun this tool.'
       );
@@ -2337,7 +2377,7 @@ const run = async () => {
     // Meshy sometimes queues exports (especially non-GLB). Allow a longer wait here, bounded by maxWaitMs.
     const maxWaitMs = overrides?.maxWaitMs ?? input.maxWaitMs;
     const pollIntervalMs = overrides?.pollIntervalMs ?? input.pollIntervalMs;
-    const primaryDeadline = Date.now() + Math.min(10 * 60 * 1000, maxWaitMs);
+    const primaryDeadline = Date.now() + Math.min(DOWNLOAD_PROGRESS_TIMEOUT_MS, maxWaitMs);
 
     let links: any = null;
     let picked: any = null;
@@ -2704,6 +2744,7 @@ const run = async () => {
 
     const baselineLibraryUrls = await getLibraryAssetUrls(input, nav.windowId).catch(() => []);
     await ensureTextTo3dPage(input, nav.windowId);
+    await ensureMeshyReadyForGeneration(nav.windowId);
     const baselineUrl = await getCurrentUrl(nav.windowId);
     const baselineLinks = await getAssetLikeLinks(nav.windowId).catch(() => []);
     const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
@@ -2721,7 +2762,7 @@ const run = async () => {
       const newLink = await waitForNewAssetLink(
         nav.windowId,
         baselineLinks,
-        60000,
+        NEW_ASSET_DISCOVERY_TIMEOUT_MS,
         Math.max(500, input.pollIntervalMs)
       );
       if (newLink) createdUrl = newLink;
@@ -2797,6 +2838,7 @@ const run = async () => {
     const baselineLibraryUrls = await getLibraryAssetUrls(input, nav.windowId).catch(() => []);
     // Navigate to the Image-to-3D UI first (discover/community pages won't have upload controls).
     await ensureImageTo3dPage(input, nav.windowId);
+    await ensureMeshyReadyForGeneration(nav.windowId);
     const baselineUrl = await getCurrentUrl(nav.windowId);
     const baselineLinks = await getAssetLikeLinks(nav.windowId).catch(() => []);
 
@@ -2839,7 +2881,7 @@ const run = async () => {
       const newLink = await waitForNewAssetLink(
         nav.windowId,
         baselineLinks,
-        60000,
+        NEW_ASSET_DISCOVERY_TIMEOUT_MS,
         Math.max(500, input.pollIntervalMs)
       );
       if (newLink) createdUrl = newLink;
@@ -2925,6 +2967,7 @@ const run = async () => {
     }));
     if (!(preProbe as any)?.selector) {
       await ensureTexturingPage(input, nav.windowId);
+      await ensureMeshyReadyForGeneration(nav.windowId);
       if (sourceTaskId) {
         await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(() => null);
         await sleep(900);
@@ -2983,6 +3026,7 @@ const run = async () => {
       }
     }
 
+    await ensureMeshyReadyForGeneration(nav.windowId);
     const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
     // Meshy will block texturing if the account is out of credits. Fail fast with a clear error.
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
@@ -3000,7 +3044,7 @@ const run = async () => {
       const newLink = await waitForNewAssetLink(
         nav.windowId,
         baselineLinks,
-        60000,
+        NEW_ASSET_DISCOVERY_TIMEOUT_MS,
         Math.max(500, input.pollIntervalMs)
       );
       if (newLink) createdUrl = newLink;
@@ -3158,6 +3202,7 @@ const run = async () => {
 
     const baselineUrl = await getCurrentUrl(nav.windowId);
     const baselineLinks = await getAssetLikeLinks(nav.windowId).catch(() => []);
+    await ensureMeshyReadyForGeneration(nav.windowId);
 
     // Try a few passes: open rig UI, then confirm/start.
     const clicks: any[] = [];
@@ -3176,7 +3221,7 @@ const run = async () => {
       const newLink = await waitForNewAssetLink(
         nav.windowId,
         baselineLinks,
-        60000,
+        NEW_ASSET_DISCOVERY_TIMEOUT_MS,
         Math.max(500, input.pollIntervalMs)
       );
       if (newLink) riggedUrl = newLink;

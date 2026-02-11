@@ -1215,7 +1215,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           // Some web-automation tools legitimately need longer (generation queues, large downloads).
           // Keep this tightly scoped: longer timeouts increase the cost of stuck scripts.
           const MAX_CUSTOM_TOOL_TIMEOUT_MS =
-            execution.name === 'custom_meshy_ai' ? 30 * 60 * 1000 : 600000; // 30 min for Meshy, else 10 min
+            execution.name === 'custom_meshy_ai' ? 12 * 60 * 1000 : 600000; // 12 min for Meshy, else 10 min
 
           const parseTimeout = (value: unknown): number | null => {
             if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
@@ -1244,13 +1244,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               ? (() => {
                   const mw = parseTimeout(payload?.maxWaitMs);
                   if (mw === null) return null;
-                  // Add headroom for navigation + export/download UI.
-                  return mw + 2 * 60 * 1000;
+                  // Add a small buffer for navigation + export/download UI.
+                  return mw + 60 * 1000;
                 })()
               : null;
 
           const defaultForTool =
-            execution.name === 'custom_meshy_ai' ? 10 * 60 * 1000 : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
+            execution.name === 'custom_meshy_ai' ? 4 * 60 * 1000 : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
           const resolved = explicit ?? meshyDerived ?? defaultForTool;
           return Math.max(
             MIN_CUSTOM_TOOL_TIMEOUT_MS,
