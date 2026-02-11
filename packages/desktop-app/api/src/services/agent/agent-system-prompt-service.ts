@@ -48,10 +48,6 @@ const IMAGE_TO_3D_GUIDANCE =
 
 const ARTIFACT_PREVIEW_GUIDANCE =
   'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, and code/text files. For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). 3D model files (.stl/.fbx/.obj/.glb/.gltf) do NOT have a dedicated 3D renderer stream yet; still call p1_file view and, when needed, open in a viewer app and capture a final screenshot/desktop view. Include the final file path/URI in respond_to_user.';
-const BROWSER_TOOL_DEBUG_GUIDANCE =
-  'BROWSER TOOL DEBUGGING: If a browser-based custom tool fails or behaves unexpectedly, debug with normal browser tools before retrying blindly. Use p1_browser (navigate/execute_javascript/list_tabs), p1_desktop view/screenshot, and p1_file view to inspect what is actually on page.';
-const MESHY_ACCOUNT_COMPLETION_GUIDANCE =
-  'MESHY RECOVERY: If Meshy is stuck on account completion/onboarding and generation cannot proceed, do not loop retries. Use p1_system action="request_clarification" and ask the user to complete Meshy account setup in the open browser window, then continue after they confirm.';
 
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
@@ -716,11 +712,9 @@ export function buildSystemPromptWithAssets(
   parts.push(chatTitleGuidance);
   parts.push(TOOL_REJECTION_GUIDANCE);
   parts.push(USER_FOLLOWUP_GUIDANCE);
-  parts.push(BROWSER_TOOL_DEBUG_GUIDANCE);
   if (isRootAgent) {
     parts.push(IMAGE_TO_3D_GUIDANCE);
     parts.push(ARTIFACT_PREVIEW_GUIDANCE);
-    parts.push(MESHY_ACCOUNT_COMPLETION_GUIDANCE);
   }
   parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {

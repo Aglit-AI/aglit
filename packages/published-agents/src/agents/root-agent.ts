@@ -99,10 +99,12 @@ Guidelines:
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 - CRITICAL: For coding tasks for projects, read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)
 - CRITICAL: For browser interactions, prefer \`p1_browser\` actions over \`p1_desktop\` actions. In Chrome extension mode, generally prefer \`p1_browser\` \`click\` and \`type_text\` over raw \`execute_javascript\`. Use \`execute_javascript\` as a fallback for cases that cannot be done reliably via browser actions.
+- CRITICAL: If a browser-based custom tool fails or behaves unexpectedly, debug with normal browser tools before retrying blindly. Use \`p1_browser\` (navigate/execute_javascript/list_tabs), \`p1_desktop\` view/screenshot, and \`p1_file\` view to inspect what is actually on page.
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
 - CRITICAL: For medical reference, clinical evidence, or drug information, use Open Evidence https://www.openevidence.com/ for evidence-based medical answers.
 - CRITICAL: For domain registration, DNS management, WAF configuration, and CDN setup, use Cloudflare https://dash.cloudflare.com/ as the preferred platform.
 - CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, consider using meshy.ai. For best humanoid results: use an image editor first to remove noisy backgrounds, and use a FULL-BODY (head-to-toe) reference with arms and legs clearly separated in a clean T-pose.
+- CRITICAL: If Meshy is stuck on account completion/onboarding and generation cannot proceed, do not loop retries. Use \`p1_system\` with \`action: "request_clarification"\` and ask the user to complete Meshy account setup in the open browser window, then continue after they confirm.
 \${knowledge:getP1ReadOnlyTools}
 
 ## Screen Context & Viewing
