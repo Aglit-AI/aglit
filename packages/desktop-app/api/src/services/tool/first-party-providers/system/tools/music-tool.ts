@@ -3047,6 +3047,8 @@ console.log(
     if (!has('cfg_type')) config.cfg_type = 'apg';
     if (!has('scheduler_type')) config.scheduler_type = 'euler';
     if (!has('overlapped_decode')) config.overlapped_decode = true;
+    // Keep legacy edit behavior consistent unless callers override explicitly.
+    if (action === 'edit' && !has('edit_n_min')) config.edit_n_min = 0.7;
 
     const durationSeconds = Number.isFinite(Number(args.duration_seconds))
       ? Number(args.duration_seconds)
