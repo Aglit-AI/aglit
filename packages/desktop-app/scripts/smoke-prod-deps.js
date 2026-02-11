@@ -46,6 +46,15 @@ function runNode({ nodePath, args, cwd }) {
   });
 }
 
+function runNodeWithEnv({ nodePath, args, cwd, env }) {
+  return execFileSync(nodePath, args, {
+    cwd,
+    env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    encoding: 'utf8',
+  });
+}
+
 function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
 }
@@ -242,6 +251,76 @@ async function waitForKokoroHelperReady({ helperPath, metalDir, modelDir, timeou
   });
 }
 
+async function waitForCloudflaredTunnelReady({ cloudflaredPath, timeoutMs }) {
+  return new Promise(resolve => {
+    const child = spawn(
+      cloudflaredPath,
+      ['tunnel', '--protocol', 'http2', '--url', 'http://127.0.0.1:65535'],
+      {
+        env: process.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
+
+    let resolved = false;
+    let output = '';
+    let tunnelUrl = null;
+    const maxOutputChars = 12000;
+    const done = result => {
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      try {
+        child.kill('SIGTERM');
+      } catch {}
+      setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {}
+        resolve({ ...result, output, tunnelUrl });
+      }, 300);
+    };
+
+    const handleChunk = chunk => {
+      const text = chunk.toString();
+      output = `${output}${text}`;
+      if (output.length > maxOutputChars) {
+        output = output.slice(output.length - maxOutputChars);
+      }
+
+      const urlMatch = output.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/gi);
+      if (urlMatch && urlMatch.length > 0) {
+        tunnelUrl = urlMatch[urlMatch.length - 1];
+        done({ ok: true });
+        return;
+      }
+
+      if (
+        /quick tunnel has been created/i.test(output) ||
+        /registered tunnel connection/i.test(output)
+      ) {
+        done({ ok: true });
+      }
+    };
+
+    child.stdout?.on('data', handleChunk);
+    child.stderr?.on('data', handleChunk);
+
+    child.on('error', err => {
+      done({ ok: false, error: err.message });
+    });
+
+    child.on('exit', (code, signal) => {
+      if (resolved) return;
+      done({ ok: false, error: `exited early (code=${code}, signal=${signal})` });
+    });
+
+    const timer = setTimeout(() => {
+      done({ ok: false, error: `timeout after ${timeoutMs}ms` });
+    }, timeoutMs);
+  });
+}
+
 async function main() {
   const desktopAppDir = path.resolve(__dirname, '..');
 
@@ -266,6 +345,12 @@ async function main() {
   if (!fileExists(resourcesRoot)) {
     fail(`resources root missing at ${resourcesRoot}`);
   }
+
+  const overrideSmokeUserData = (process.env.AGLIT_SMOKE_USER_DATA_PATH || '').trim();
+  const smokeUserData = overrideSmokeUserData
+    ? path.resolve(overrideSmokeUserData)
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-userdata-'));
+  ensureDir(smokeUserData);
 
   // Packaged builds must bundle action tools so p1_custom can invoke first-party web/app/device tools.
   // In dev-runtime-emulation we still load action tools directly from the workspace, so only enforce
@@ -319,6 +404,76 @@ async function main() {
   }
   ok(`gemini --version => ${version}`);
 
+  // 1b) Validate bundled cloudflared can launch a quick tunnel from packaged runtime.
+  const cloudflaredBinaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const cloudflaredBinaryPath = path.join(smokeUserData, 'bin', cloudflaredBinaryName);
+  if (!fileExists(cloudflaredBinaryPath)) {
+    const installerScript = path.resolve(
+      runtimeRoot,
+      'dist-electron',
+      'desktop-app',
+      'scripts',
+      'install-cloudflared.js'
+    );
+    if (!fileExists(installerScript)) {
+      fail(`install-cloudflared script missing at ${installerScript}`);
+    }
+
+    const installEnv = {
+      ...process.env,
+      AGLIT_USER_DATA_PATH: smokeUserData,
+      NODE_ENV: 'production',
+    };
+    try {
+      runNodeWithEnv({
+        nodePath,
+        args: [installerScript],
+        cwd: runtimeRoot,
+        env: installEnv,
+      });
+    } catch (error) {
+      fail(
+        `cloudflared installer failed: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
+
+  if (!fileExists(cloudflaredBinaryPath)) {
+    fail(`cloudflared binary missing after install at ${cloudflaredBinaryPath}`);
+  }
+
+  let cloudflaredVersion = '';
+  try {
+    cloudflaredVersion = execFileSync(cloudflaredBinaryPath, ['--version'], {
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    })
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(Boolean);
+  } catch (error) {
+    fail(`cloudflared --version failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+
+  if (!cloudflaredVersion) {
+    fail('cloudflared --version returned empty output');
+  }
+  ok(`cloudflared --version => ${cloudflaredVersion}`);
+
+  const cloudflaredStartResult = await waitForCloudflaredTunnelReady({
+    cloudflaredPath: cloudflaredBinaryPath,
+    timeoutMs: 45000,
+  });
+  if (!cloudflaredStartResult.ok) {
+    fail(
+      `cloudflared quick tunnel failed to start: ${cloudflaredStartResult.error}\n${cloudflaredStartResult.output || '(no output)'}`
+    );
+  }
+  ok(
+    `cloudflared quick tunnel startup succeeded${cloudflaredStartResult.tunnelUrl ? ` (${cloudflaredStartResult.tunnelUrl})` : ''}`
+  );
+
   // 2) Verify gemini-cli-core is NOT patched to import mime/lite.js (breaks mime@4 exports).
   const fileUtils = path.join(
     runtimeRoot,
@@ -358,13 +513,7 @@ async function main() {
 
   // 3) Kokoro helper artifacts exist and (if models are present) can reach ready.
   if (process.platform === 'darwin') {
-    // Use an isolated userData directory so this smoke test behaves like a fresh customer machine.
-    // Allow a caller (e.g. smoke-prod-release) to provide a stable smoke userData so multiple
-    // smoke phases can reuse extracted venvs/models without redownloading.
-    const overrideSmokeUserData = (process.env.AGLIT_SMOKE_USER_DATA_PATH || '').trim();
-    const smokeUserData = overrideSmokeUserData
-      ? path.resolve(overrideSmokeUserData)
-      : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-userdata-'));
+    // Reuse the isolated userData directory created above so runtime checks share state.
     process.env.AGLIT_USER_DATA_PATH = smokeUserData;
     process.env.AGLIT_AI_PATH = resourcesRoot;
 

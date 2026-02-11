@@ -4,7 +4,7 @@
  * Release smoke test runner for a packaged desktop build.
  *
  * Runs:
- * 1) scripts/smoke-prod-deps.js (Gemini CLI + Whisper server boot + Kokoro helper boot on macOS)
+ * 1) scripts/smoke-prod-deps.js (Gemini CLI + cloudflared quick tunnel startup + Whisper/Kokoro)
  * 2) scripts/smoke-prod-canary.js (launch packaged app + SDK IPC + TTS/STT + JS custom tool)
  *
  * Intended to be invoked by deploy scripts right after packaging.
