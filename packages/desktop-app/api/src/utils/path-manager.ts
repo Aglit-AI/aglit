@@ -1015,8 +1015,13 @@ export class PathManager {
     const candidates = new Set<string>();
     const resourceRoot = this.getCanonicalDesktopResourceRoot();
     const runtimeRoot = this.getCanonicalRuntimeRoot();
+    const userDataRoot = this.getUserDataPath();
 
     for (const name of names) {
+      if (userDataRoot) {
+        // install-cloudflared.js installs into userData/bin across platforms.
+        candidates.add(path.resolve(path.join(userDataRoot, 'bin', name)));
+      }
       if (resourceRoot) {
         candidates.add(path.resolve(path.join(resourceRoot, 'bin', name)));
       }

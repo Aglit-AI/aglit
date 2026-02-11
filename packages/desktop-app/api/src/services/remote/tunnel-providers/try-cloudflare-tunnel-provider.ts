@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'child_process';
-import { execSync, spawn } from 'child_process';
+import { execSync, spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import type { TunnelProviderId } from '../../../config/remote-config';
 import { PathManager } from '../../../utils/path-manager';
@@ -239,6 +239,22 @@ export class TryCloudflareTunnelProvider implements TunnelProvider {
         this.resolvedBinaryPath = candidate;
         return candidate;
       }
+    }
+
+    // Fallback to PATH resolution so previously-installed cloudflared binaries
+    // remain usable even if explicit candidate paths are missing.
+    try {
+      const probe = spawnSync(this.binaryName, ['--version'], {
+        stdio: 'ignore',
+        shell: false,
+        windowsHide: true,
+      });
+      if (probe.status === 0) {
+        this.resolvedBinaryPath = this.binaryName;
+        return this.binaryName;
+      }
+    } catch {
+      // Ignore and surface the standard error below.
     }
 
     if (!options.suppressErrors) {
