@@ -148,7 +148,7 @@ p1_office:
           tool:
             type: string
             const: transcribe
-            description: "Transcribe audio to text with multi-speaker diarization."
+            description: "Transcribe audio to text with multi-speaker diarization and optional word-boundary timestamps."
           action:
             type: string
             enum: [ file ]
@@ -168,6 +168,10 @@ p1_office:
             type: boolean
             default: true
             description: "Enable multi-speaker diarization (default: true). Set false for faster single-speaker transcription."
+          word_timestamps:
+            type: boolean
+            default: true
+            description: "When diarize=true, include word boundaries in segments[].words[] with start/end timestamps (useful for lyric editing)."
           num_speakers:
             type: integer
             minimum: 1

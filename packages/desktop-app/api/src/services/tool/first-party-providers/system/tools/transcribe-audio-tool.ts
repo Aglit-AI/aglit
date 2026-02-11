@@ -23,6 +23,13 @@ interface TranscriptionSegment {
   end: number;
   text: string;
   speaker?: string;
+  words?: Array<{
+    start: number;
+    end: number;
+    word: string;
+    speaker?: string;
+    probability?: number;
+  }>;
 }
 
 interface TranscriptionResult {
@@ -69,12 +76,13 @@ export class TranscribeAudioTool extends BaseTool {
 **Output:** Transcripts are written to a text file and opened by default; live streaming is on by default.
 **Labels:** If the filename contains "-mic" or "-system", the transcript is prefixed with "Microphone" or "Speaker".
 **Timestamps:** Enabled by default (set include_timestamps=false to disable).
+**Word Boundaries:** In diarization mode, each segment can include per-word timestamps in \`segments[].words[]\` (use \`word_timestamps=false\` to omit).
 
 Use the audio recording tools to capture microphone/speaker audio before transcribing.`;
   }
 
   get shortDescription(): string {
-    return 'Transcribe audio with multi-speaker diarization';
+    return 'Transcribe audio with diarization and word timestamps';
   }
 
   get categories(): string[] {
@@ -201,6 +209,7 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       live_stream = true,
       diarize,
       include_timestamps = true,
+      word_timestamps = true,
       source_label,
       write_to_file,
       transcript_path,
@@ -496,6 +505,10 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
 
     const transcription = diarizeResult.data as TranscriptionResult;
 
+    if (word_timestamps === false && Array.isArray(transcription.segments)) {
+      transcription.segments = transcription.segments.map(({ words, ...segment }) => segment);
+    }
+
     if (streamId && agentId && sessionId && transcription.segments) {
       const transcriptLines: TranscriptLine[] = transcription.segments.map(segment => ({
         speaker: segment.speaker || 'Speaker',
@@ -544,6 +557,9 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
       `- Language: ${transcription.language || 'auto-detected'}`,
       `- Duration: ${duration}`,
       `- Segments: ${transcription.segments?.length || 0}`,
+      `- Word boundaries: ${
+        word_timestamps === false ? 'disabled (segments[].words omitted)' : 'enabled'
+      }`,
       '',
       '**Text:**',
       '',

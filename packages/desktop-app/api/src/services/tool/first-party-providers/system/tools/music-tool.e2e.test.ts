@@ -146,8 +146,8 @@ describe('p1_music E2E (auto-install + edit)', () => {
       const envMaskMode = String(process.env.P1_MUSIC_E2E_MASK_MODE || '')
         .trim()
         .toLowerCase();
-      // FlowEdit ("edit") is extremely slow on macOS MPS today; prefer repaint for a practical E2E.
-      const maskMode = envMaskMode || (isWin ? 'edit' : 'repaint');
+      // Default to full-range FlowEdit route (best lyric replacement in current parity tuning).
+      const maskMode = envMaskMode || 'edit';
       const strictDeviceEnv = parseBoolEnv('P1_MUSIC_E2E_STRICT_DEVICE');
       const strictDevice =
         strictDeviceEnv !== null ? strictDeviceEnv : !isWin && device !== 'cpu' && !!device;
@@ -157,14 +157,21 @@ describe('p1_music E2E (auto-install + edit)', () => {
       const durationSeconds = Number.isFinite(Number(process.env.P1_MUSIC_E2E_DURATION_SECONDS))
         ? Number(process.env.P1_MUSIC_E2E_DURATION_SECONDS)
         : 20;
+      const maskStart = Number.isFinite(Number(process.env.P1_MUSIC_E2E_MASK_START_SECONDS))
+        ? Number(process.env.P1_MUSIC_E2E_MASK_START_SECONDS)
+        : 0;
       const maskEnd = Number.isFinite(Number(process.env.P1_MUSIC_E2E_MASK_END_SECONDS))
         ? Number(process.env.P1_MUSIC_E2E_MASK_END_SECONDS)
-        : 4;
+        : durationSeconds;
+      const clampedMaskEnd = Math.max(maskStart + 0.01, Math.min(maskEnd, durationSeconds));
       const steps = Number.isFinite(Number(process.env.P1_MUSIC_E2E_STEPS))
         ? Number(process.env.P1_MUSIC_E2E_STEPS)
         : isWin
           ? 28
-          : 4;
+          : 20;
+      const editNMin = Number.isFinite(Number(process.env.P1_MUSIC_E2E_EDIT_N_MIN))
+        ? Number(process.env.P1_MUSIC_E2E_EDIT_N_MIN)
+        : 0.6;
 
       const sessionId = `p1-music-${Date.now().toString(36)}`;
 
@@ -180,8 +187,8 @@ describe('p1_music E2E (auto-install + edit)', () => {
           assets: {
             source_audio_path: sourceAudioPath,
             mask: {
-              start_sec: 0,
-              end_sec: maskEnd,
+              start_sec: maskStart,
+              end_sec: clampedMaskEnd,
             },
           },
           config: {
@@ -199,14 +206,18 @@ describe('p1_music E2E (auto-install + edit)', () => {
                         bf16: false,
                       }
                     : {}),
-                  // For repaint lyric edits, default repaint should start at step 0.
-                  retake_variance: 1.0,
                   // Reduce peak memory on macOS (unified memory + MPS can OOM and get SIGKILL/Jetsam'ed).
                   overlapped_decode: true,
+                  // Full-range masked edit route:
+                  source_prompt: 'anthem chant, energetic, group vocal hook saying we are charlie',
+                  source_lyrics: '',
+                  repaint_clip_margin_sec: 0.0,
+                  repaint_splice_crossfade_sec: 0.0,
+                  edit_n_min: editNMin,
                   ...(maskMode ? { mask_mode: maskMode } : {}),
                 }),
             steps,
-            guidance_scale: isWin ? 11 : 7,
+            guidance_scale: isWin ? 11 : 12,
             scheduler_type: 'euler',
             cfg_type: 'apg',
             omega_scale: isWin ? 10 : 8,

@@ -418,6 +418,26 @@ _SUPPORT_LANGUAGES = {
 _STRUCTURE_PATTERN = re.compile(r"\[.*?\]")
 
 
+def _should_force_english_lyrics(line: str) -> bool:
+    """
+    Heuristic: keep short ASCII lyric lines in English to avoid unstable auto-language
+    detection on fragments like "we are brian mouse".
+    """
+    text = str(line or "").strip()
+    if not text:
+        return True
+    if _STRUCTURE_PATTERN.match(text):
+        return True
+    # Non-ASCII usually means multilingual lyrics where auto-detection is useful.
+    if any(ord(ch) > 127 for ch in text):
+        return False
+    letters = [ch for ch in text if ch.isalpha()]
+    if not letters:
+        return True
+    latin_letters = [ch for ch in letters if "a" <= ch.lower() <= "z"]
+    return (len(latin_letters) / max(1, len(letters))) >= 0.9
+
+
 def _tokenize_lyrics_runtime_compatible(lyrics: str) -> list[int]:
     """
     Match ACE-Step's runtime lyric tokenization:
@@ -468,7 +488,7 @@ def _tokenize_lyrics_runtime_compatible(lyrics: str) -> list[int]:
         if not line:
             lyric_token_idx += [2]
             continue
-        lang = _detect_lang(line)
+        lang = "en" if _should_force_english_lyrics(line) else _detect_lang(line)
         try:
             if _STRUCTURE_PATTERN.match(line):
                 token_idx = tok.encode(line, "en")
