@@ -33,14 +33,14 @@ const RUNTIME_DIR = path.join(DESKTOP_APP_DIR, 'dist-electron/runtime');
 
 // Platform-specific Node.js download URLs
 const PLATFORM_CONFIGS = {
-  darwin: (arch) => {
+  darwin: arch => {
     const normalizedArch = arch === 'arm64' ? 'arm64' : 'x64';
     const filename = `node-${NODE_VERSION}-darwin-${normalizedArch}.tar.gz`;
     return {
       arch: normalizedArch,
       filename,
       executable: 'node',
-      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`
+      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`,
     };
   },
   win32: () => {
@@ -49,19 +49,19 @@ const PLATFORM_CONFIGS = {
       arch: 'x64',
       filename,
       executable: 'node.exe',
-      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`
+      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`,
     };
   },
-  linux: (arch) => {
+  linux: arch => {
     const normalizedArch = arch === 'arm64' ? 'arm64' : 'x64';
     const filename = `node-${NODE_VERSION}-linux-${normalizedArch}.tar.xz`;
     return {
       arch: normalizedArch,
       filename,
       executable: 'node',
-      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`
+      url: `https://nodejs.org/dist/${NODE_VERSION}/${filename}`,
     };
-  }
+  },
 };
 
 function getCurrentPlatform() {
@@ -94,41 +94,45 @@ function downloadFile(url, outputPath) {
 
     const file = fs.createWriteStream(outputPath);
 
-    https.get(url, (response) => {
-      if (response.statusCode === 302 || response.statusCode === 301) {
-        // Handle redirects
-        return downloadFile(response.headers.location, outputPath).then(resolve).catch(reject);
-      }
-
-      if (response.statusCode !== 200) {
-        reject(new Error(`Download failed with status: ${response.statusCode}`));
-        return;
-      }
-
-      const totalSize = parseInt(response.headers['content-length'], 10);
-      let downloadedSize = 0;
-
-      response.on('data', (chunk) => {
-        downloadedSize += chunk.length;
-        if (totalSize) {
-          const percent = ((downloadedSize / totalSize) * 100).toFixed(1);
-          process.stdout.write(`\r⬇️  Downloaded: ${percent}% (${(downloadedSize / 1024 / 1024).toFixed(1)} MB)`);
+    https
+      .get(url, response => {
+        if (response.statusCode === 302 || response.statusCode === 301) {
+          // Handle redirects
+          return downloadFile(response.headers.location, outputPath).then(resolve).catch(reject);
         }
-      });
 
-      response.pipe(file);
+        if (response.statusCode !== 200) {
+          reject(new Error(`Download failed with status: ${response.statusCode}`));
+          return;
+        }
 
-      file.on('finish', () => {
-        file.close();
-        console.log('\n✅ Download completed');
-        resolve();
-      });
+        const totalSize = parseInt(response.headers['content-length'], 10);
+        let downloadedSize = 0;
 
-      file.on('error', (err) => {
-        fs.unlink(outputPath, () => {}); // Clean up failed download
-        reject(err);
-      });
-    }).on('error', reject);
+        response.on('data', chunk => {
+          downloadedSize += chunk.length;
+          if (totalSize) {
+            const percent = ((downloadedSize / totalSize) * 100).toFixed(1);
+            process.stdout.write(
+              `\r⬇️  Downloaded: ${percent}% (${(downloadedSize / 1024 / 1024).toFixed(1)} MB)`
+            );
+          }
+        });
+
+        response.pipe(file);
+
+        file.on('finish', () => {
+          file.close();
+          console.log('\n✅ Download completed');
+          resolve();
+        });
+
+        file.on('error', err => {
+          fs.unlink(outputPath, () => {}); // Clean up failed download
+          reject(err);
+        });
+      })
+      .on('error', reject);
   });
 }
 
@@ -144,20 +148,32 @@ function extractAndInstall(archivePath, platformConfig) {
     } else if (platformConfig.filename.endsWith('.tar.xz')) {
       execSync(`tar -xf "${archivePath}" -C "${extractDir}"`, { stdio: 'inherit' });
     } else if (platformConfig.filename.endsWith('.zip')) {
-      execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
+      // Windows environments often don't have `unzip` on PATH. Use PowerShell's Expand-Archive instead.
+      if (process.platform === 'win32') {
+        execSync(
+          `powershell -NoProfile -NonInteractive -Command "Expand-Archive -LiteralPath \\"${archivePath}\\" -DestinationPath \\"${extractDir}\\" -Force"`,
+          { stdio: 'inherit' }
+        );
+      } else {
+        execSync(`unzip -q "${archivePath}" -d "${extractDir}"`, { stdio: 'inherit' });
+      }
     }
 
     // Find the extracted node binary
     // Extract directory name from archive filename (e.g., node-v22.18.0-win-x64.zip -> node-v22.18.0-win-x64)
-    const archiveBasename = path.basename(platformConfig.filename, path.extname(platformConfig.filename));
+    const archiveBasename = path.basename(
+      platformConfig.filename,
+      path.extname(platformConfig.filename)
+    );
     // Handle .tar.gz double extension
     const dirName = archiveBasename.replace(/\.tar$/, '');
     const extractedDir = path.join(extractDir, dirName);
 
     // On Windows, node.exe is in root; on Unix it's in bin/
-    const sourceBinary = process.platform === 'win32'
-      ? path.join(extractedDir, platformConfig.executable)
-      : path.join(extractedDir, 'bin', platformConfig.executable);
+    const sourceBinary =
+      process.platform === 'win32'
+        ? path.join(extractedDir, platformConfig.executable)
+        : path.join(extractedDir, 'bin', platformConfig.executable);
 
     const targetBinary = path.join(RUNTIME_DIR, platformConfig.executable);
 
@@ -188,7 +204,6 @@ function extractAndInstall(archivePath, platformConfig) {
     // Clean up
     fs.rmSync(extractDir, { recursive: true, force: true });
     fs.unlinkSync(archivePath);
-
   } catch (error) {
     console.error(`❌ Extraction failed: ${error.message}`);
     throw error;
@@ -232,7 +247,7 @@ async function bundleNodejs() {
   try {
     const version = execSync(`"${targetBinary}" --version`, {
       encoding: 'utf8',
-      timeout: 5000  // 5 second timeout
+      timeout: 5000, // 5 second timeout
     }).trim();
     console.log(`✅ Successfully bundled Node.js ${version} at: ${targetBinary}`);
   } catch (error) {
@@ -243,7 +258,9 @@ async function bundleNodejs() {
     if (process.platform === 'darwin') {
       console.log(`ℹ️  macOS security may be blocking automated verification.`);
       console.log(`ℹ️  The binary has been installed and should work when Electron runs it.`);
-      console.log(`⚠️  If you encounter issues, you may need to allow the binary in System Settings.`);
+      console.log(
+        `⚠️  If you encounter issues, you may need to allow the binary in System Settings.`
+      );
     } else {
       // On non-macOS platforms, verification failure is a real problem
       throw new Error(`Failed to verify bundled Node.js: ${error.message}`);
@@ -253,7 +270,7 @@ async function bundleNodejs() {
 
 // Run the bundling process
 if (require.main === module) {
-  bundleNodejs().catch((error) => {
+  bundleNodejs().catch(error => {
     console.error(`❌ Node.js bundling failed: ${error.message}`);
     process.exit(1);
   });

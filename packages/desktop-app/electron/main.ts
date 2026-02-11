@@ -42,6 +42,12 @@ let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
 let prewarmRefreshInterval: NodeJS.Timeout | null = null;
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
+
+// -----------------------------------------------------------------------------
+// Startup profiling (writes to userData/logs/startup-profile.jsonl)
+// Goal: Provide timestamped evidence for slow Windows startup (no speculation).
+// -----------------------------------------------------------------------------
+const STARTUP_PROFILE_T0_MS = Date.now();
 // Get user data path with tilde expansion (env may not be loaded yet)
 // This constructs the expected Electron userData path before app is loaded
 function getUserDataPathEarly(): string {
@@ -61,6 +67,24 @@ function getUserDataPathEarly(): string {
     return path.join(appData, appName);
   } else {
     return path.join(os.homedir(), '.config', appName);
+  }
+}
+
+const STARTUP_PROFILE_PATH = path.join(getUserDataPathEarly(), 'logs', 'startup-profile.jsonl');
+
+function appendStartupProfile(event: string, extra?: Record<string, unknown>): void {
+  try {
+    fs.mkdirSync(path.dirname(STARTUP_PROFILE_PATH), { recursive: true });
+    const entry = {
+      t: new Date().toISOString(),
+      msSinceStart: Date.now() - STARTUP_PROFILE_T0_MS,
+      pid: process.pid,
+      event,
+      ...(extra ?? {}),
+    };
+    fs.appendFileSync(STARTUP_PROFILE_PATH, `${JSON.stringify(entry)}${os.EOL}`, 'utf8');
+  } catch {
+    // Never let profiling break startup.
   }
 }
 
@@ -85,6 +109,17 @@ function isBundledExecPath(execPathStr: string): boolean {
 
   return false;
 }
+
+appendStartupProfile('main_ts_loaded', {
+  platform: process.platform,
+  arch: process.arch,
+  execPath: process.execPath,
+  argv: process.argv.slice(0, 30),
+  node: process.versions.node,
+  electron: (process.versions as any).electron,
+  chrome: (process.versions as any).chrome,
+  isDevModeEarly: isDevModeEarly(),
+});
 
 // Early development mode detection for logging (before full isDev detection later in the file)
 // This mirrors the logic in the isDev const defined later, but is available at logging init time
@@ -2495,23 +2530,28 @@ async function ensureRuntime(stage: 'electron' | 'node') {
 
     const installers: InstallerEntry[] = [];
 
-    try {
-      const { ensureNodeRuntime } = require('../scripts/install-node-runtime.js') as {
-        ensureNodeRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
-      };
-      if (typeof ensureNodeRuntime === 'function') {
-        installers.push({
-          name: 'Node runtime',
-          installer: () => ensureNodeRuntime({ logPrefix: `[NodeRuntime:${stage}]` }),
-        });
-      } else {
-        console.warn(`⚠️  Node runtime installer export missing during ${stage} startup`);
+    // On Windows, copying a bundled Node runtime into userData can take tens of seconds and
+    // blocks the first window from opening. The app already resolves a usable bundled Node
+    // runtime via PathManager, so skip this installer on win32.
+    if (process.platform !== 'win32') {
+      try {
+        const { ensureNodeRuntime } = require('../scripts/install-node-runtime.js') as {
+          ensureNodeRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
+        };
+        if (typeof ensureNodeRuntime === 'function') {
+          installers.push({
+            name: 'Node runtime',
+            installer: () => ensureNodeRuntime({ logPrefix: `[NodeRuntime:${stage}]` }),
+          });
+        } else {
+          console.warn(`⚠️  Node runtime installer export missing during ${stage} startup`);
+        }
+      } catch (error) {
+        console.warn(
+          `⚠️  Failed to load Node runtime installer during ${stage} startup:`,
+          error instanceof Error ? error.message : error
+        );
       }
-    } catch (error) {
-      console.warn(
-        `⚠️  Failed to load Node runtime installer during ${stage} startup:`,
-        error instanceof Error ? error.message : error
-      );
     }
 
     if (installers.length === 0) {
@@ -2872,7 +2912,12 @@ async function initializeServices() {
         dynamicClientRegistry,
         storageManager
       );
-      await oauthProvider.initialize();
+      {
+        const start = Date.now();
+        appendStartupProfile('oauthProvider_initialize_start');
+        await oauthProvider.initialize();
+        appendStartupProfile('oauthProvider_initialize_end', { durationMs: Date.now() - start });
+      }
       container.registerInstance('ApiKeyOAuthProvider', oauthProvider);
       logTiming('OAuthProvider', oauthStart);
       console.log('✅ OAuth provider registered as singleton');
@@ -2909,7 +2954,14 @@ async function initializeServices() {
         sessionManager,
         systemSettingsService
       );
-      await agentManagementService.initializeAsync();
+      {
+        const start = Date.now();
+        appendStartupProfile('agentManagementService_initialize_start');
+        await agentManagementService.initializeAsync();
+        appendStartupProfile('agentManagementService_initialize_end', {
+          durationMs: Date.now() - start,
+        });
+      }
       container.registerInstance('AgentManagementService', agentManagementService);
       container.registerInstance(AgentManagementService, agentManagementService);
       logTiming('AgentManagementService', agentMgmtStart);
@@ -4184,900 +4236,919 @@ async function initializeServices() {
         }
       }
 
-      await new Promise<void>((resolve, reject) => {
-        httpServer = expressApp.listen(port, host, () => {
-          console.log(`🚀 Main Server (Local UI) running on http://${host}:${port}`);
-          console.log(`📊 Health check: http://${host}:${port}/health`);
-          console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
-          console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
-          console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
-          console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
-          console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
-          console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
-          console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
-          console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
-          console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
-          console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
+      {
+        const listenStart = Date.now();
+        appendStartupProfile('express_listen_start', { host, port });
+        await new Promise<void>((resolve, reject) => {
+          httpServer = expressApp.listen(port, host, () => {
+            console.log(`🚀 Main Server (Local UI) running on http://${host}:${port}`);
+            console.log(`📊 Health check: http://${host}:${port}/health`);
+            console.log(`🤖 Agent endpoints: http://${host}:${port}/agents/*`);
+            console.log(`👤 User endpoints: http://${host}:${port}/users/*`);
+            console.log(`💬 Chat endpoints: http://${host}:${port}/chats/*`);
+            console.log(`🧠 Model endpoints: http://${host}:${port}/models/*`);
+            console.log(`🌐 Proxy endpoints: http://${host}:${port}/proxy/*`);
+            console.log(`⚙️  System endpoints: http://${host}:${port}/system/*`);
+            console.log(`🔑 Domain verification: http://${host}:${port}/domains/*`);
+            console.log(`📊 Agent status: http://${host}:${port}/api/agent-status/:agentId`);
+            console.log(`🎤 Voice WebSocket: ws://${host}:${port}/voice/ws`);
+            console.log(`⚠️  This server is for LOCAL UI only - not exposed to internet`);
 
-          // Prewarm TTS on server start
-          try {
-            const {
-              warmupKokoroEnvironment,
-            } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
-            console.log('🔊 [Main] Starting Kokoro TTS warmup...');
-            warmupKokoroEnvironment();
-          } catch (kokoroErr) {
-            console.warn('⚠️ [Main] Kokoro warmup failed:', kokoroErr);
-          }
-
-          // Set up WebSocket server for voice streaming
-          try {
-            const { WebSocketServer } = require('ws');
-            const {
-              voiceWebSocketService,
-            } = require('../api/src/services/voice/voice-websocket-service');
-
-            const wss = new WebSocketServer({ noServer: true });
-            voiceWebSocketService.initialize(wss);
-
-            // Handle WebSocket upgrade requests
-            httpServer.on('upgrade', (request: any, socket: any, head: any) => {
-              const url = new URL(request.url || '', `http://${request.headers.host}`);
-              const pathname = url.pathname;
-
-              // Voice WebSocket endpoint
-              if (pathname === '/voice/ws') {
-                wss.handleUpgrade(request, socket, head, (ws: any) => {
-                  wss.emit('connection', ws, request);
-                });
-              } else {
-                // Not a recognized WebSocket endpoint
-                socket.destroy();
-              }
-            });
-
-            console.log('✅ Voice WebSocket server initialized');
-
-            // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
-          } catch (wsError) {
-            console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
-          }
-
-          // Prewarm sessions so smart summons can grab a ready, pending session.
-          try {
-            const {
-              prewarmAgentSessions,
-            } = require('../api/src/services/chat/prewarm-session-service');
-            prewarmAgentSessions({
-              agentManagementService,
-              storageManager,
-            }).catch((error: any) => {
-              console.warn('⚠️ [Main] Prewarm sessions failed:', error);
-            });
-
-            if (!prewarmRefreshInterval) {
-              const PREWARM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
-              prewarmRefreshInterval = setInterval(() => {
-                prewarmAgentSessions({
-                  agentManagementService,
-                  storageManager,
-                }).catch((error: any) => {
-                  console.warn('⚠️ [Main] Prewarm refresh failed:', error);
-                });
-              }, PREWARM_REFRESH_INTERVAL_MS);
-            }
-          } catch (prewarmError) {
-            console.warn('⚠️ [Main] Failed to start prewarm sessions:', prewarmError);
-          }
-
-          // Production startup validation
-          if (!isDev) {
-            console.log(`📦 [PRODUCTION] API routers initialized successfully`);
-            console.log(`📦 [PRODUCTION] Server startup validated - all endpoints active`);
-          }
-
-          // Create IPC handlers AFTER the server is listening
-          console.log('🔧 IPC handlers now provided by BaseRouter system');
-          // const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`); // Now using BaseRouter system
-          console.log('✅ IPC handlers available via BaseRouter');
-
-          // Add a simple test IPC handler to verify basic functionality
-          ipcMain.handle('testIPC', async (event: any, args: any) => {
-            return { success: true, message: 'IPC is working!', args };
-          });
-
-          // Add Node.js path handler
-          ipcMain.handle('getNodePath', async () => {
-            return {
-              success: true,
-              nodePath: process.execPath,
-              nodeVersion: process.version,
-              platform: process.platform,
-              arch: process.arch,
-            };
-          });
-
-          // Add notification handler
-          ipcMain.handle('showNotification', async (event: any, args: any) => {
+            // Prewarm TTS on server start
             try {
-              const { title, body, silent = false } = args;
-
-              // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
-              const normalizedTitle =
-                typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
-              const normalizedBody =
-                typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
-
-              // Check if notifications are supported
-              if (!Notification.isSupported()) {
-                console.warn('📢 [Main] Notifications not supported on this platform');
-                return { success: false, message: 'Notifications not supported' };
+              const {
+                warmupKokoroEnvironment,
+              } = require('../api/src/services/tool/first-party-providers/system/tools/kokoro-bridge');
+              console.log('🔊 [Main] Starting Kokoro TTS warmup...');
+              {
+                const start = Date.now();
+                appendStartupProfile('kokoro_warmup_start');
+                warmupKokoroEnvironment();
+                appendStartupProfile('kokoro_warmup_end', { durationMs: Date.now() - start });
               }
-
-              // On macOS, check if we have notification permission
-              if (process.platform === 'darwin' && systemPreferences) {
-                try {
-                  const notificationStatus =
-                    systemPreferences.getMediaAccessStatus('screen-recording');
-                  console.log(
-                    '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
-                    notificationStatus
-                  );
-                } catch (statusError) {
-                  // Older macOS builds may not support this media type; don't block notifications.
-                  console.warn(
-                    '⚠️ [Main] Unable to query macOS notification permission status:',
-                    statusError
-                  );
-                }
-              }
-
-              console.log('📢 [Main] Showing notification:', {
-                title: normalizedTitle,
-                body: normalizedBody,
-              });
-
-              const notification = new Notification({
-                title: normalizedTitle,
-                body: normalizedBody,
-                silent: silent,
-                timeoutType: 'default',
-              });
-
-              notification.show();
-
-              console.log('📢 [Main] Notification.show() called successfully');
-
-              // Focus the window when notification is clicked
-              notification.on('click', () => {
-                console.log('📢 [Main] Notification clicked');
-                if (mainWindow) {
-                  if (mainWindow.isMinimized()) mainWindow.restore();
-                  mainWindow.focus();
-                }
-              });
-
-              // Add event listeners to track notification lifecycle
-              notification.on('show', () => {
-                console.log('📢 [Main] Notification shown event fired');
-              });
-
-              notification.on('close', () => {
-                console.log('📢 [Main] Notification closed event fired');
-              });
-
-              return { success: true, message: 'Notification shown' };
-            } catch (error) {
-              console.error('❌ [Main] Failed to show notification:', error);
-              return {
-                success: false,
-                error: error instanceof Error ? error.message : 'Unknown error',
-              };
+            } catch (kokoroErr) {
+              console.warn('⚠️ [Main] Kokoro warmup failed:', kokoroErr);
             }
-          });
 
-          ipcMain.handle(
-            'context-menu:show-edit',
-            async (event: any, options: { readOnly?: boolean } = {}) => {
+            // Set up WebSocket server for voice streaming
+            try {
+              const { WebSocketServer } = require('ws');
+              const {
+                voiceWebSocketService,
+              } = require('../api/src/services/voice/voice-websocket-service');
+
+              const wss = new WebSocketServer({ noServer: true });
+              voiceWebSocketService.initialize(wss);
+
+              // Handle WebSocket upgrade requests
+              httpServer.on('upgrade', (request: any, socket: any, head: any) => {
+                const url = new URL(request.url || '', `http://${request.headers.host}`);
+                const pathname = url.pathname;
+
+                // Voice WebSocket endpoint
+                if (pathname === '/voice/ws') {
+                  wss.handleUpgrade(request, socket, head, (ws: any) => {
+                    wss.emit('connection', ws, request);
+                  });
+                } else {
+                  // Not a recognized WebSocket endpoint
+                  socket.destroy();
+                }
+              });
+
+              console.log('✅ Voice WebSocket server initialized');
+
+              // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
+            } catch (wsError) {
+              console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
+            }
+
+            // Prewarm sessions so smart summons can grab a ready, pending session.
+            try {
+              const {
+                prewarmAgentSessions,
+              } = require('../api/src/services/chat/prewarm-session-service');
+              prewarmAgentSessions({
+                agentManagementService,
+                storageManager,
+              }).catch((error: any) => {
+                console.warn('⚠️ [Main] Prewarm sessions failed:', error);
+              });
+
+              if (!prewarmRefreshInterval) {
+                const PREWARM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
+                prewarmRefreshInterval = setInterval(() => {
+                  prewarmAgentSessions({
+                    agentManagementService,
+                    storageManager,
+                  }).catch((error: any) => {
+                    console.warn('⚠️ [Main] Prewarm refresh failed:', error);
+                  });
+                }, PREWARM_REFRESH_INTERVAL_MS);
+              }
+            } catch (prewarmError) {
+              console.warn('⚠️ [Main] Failed to start prewarm sessions:', prewarmError);
+            }
+
+            // Production startup validation
+            if (!isDev) {
+              console.log(`📦 [PRODUCTION] API routers initialized successfully`);
+              console.log(`📦 [PRODUCTION] Server startup validated - all endpoints active`);
+            }
+
+            // Create IPC handlers AFTER the server is listening
+            console.log('🔧 IPC handlers now provided by BaseRouter system');
+            // const ipcAdapter = createCommonIPCHandlers(expressApp, `http://${host}:${port}`); // Now using BaseRouter system
+            console.log('✅ IPC handlers available via BaseRouter');
+
+            // Add a simple test IPC handler to verify basic functionality
+            ipcMain.handle('testIPC', async (event: any, args: any) => {
+              return { success: true, message: 'IPC is working!', args };
+            });
+
+            // Add Node.js path handler
+            ipcMain.handle('getNodePath', async () => {
+              return {
+                success: true,
+                nodePath: process.execPath,
+                nodeVersion: process.version,
+                platform: process.platform,
+                arch: process.arch,
+              };
+            });
+
+            // Add notification handler
+            ipcMain.handle('showNotification', async (event: any, args: any) => {
               try {
-                const browserWindow = BrowserWindow.fromWebContents(event.sender);
-                if (!browserWindow) {
-                  return { success: false, message: 'No window available' };
+                const { title, body, silent = false } = args;
+
+                // Normalize to strings to avoid invalid payloads (e.g., objects/buffers)
+                const normalizedTitle =
+                  typeof title === 'string' && title.trim().length > 0 ? title : 'Aglit AI';
+                const normalizedBody =
+                  typeof body === 'string' && body.trim().length > 0 ? body : 'Message completed';
+
+                // Check if notifications are supported
+                if (!Notification.isSupported()) {
+                  console.warn('📢 [Main] Notifications not supported on this platform');
+                  return { success: false, message: 'Notifications not supported' };
                 }
 
-                const isReadOnly = Boolean(options.readOnly);
-                const menuTemplate = [
-                  { role: 'undo', enabled: !isReadOnly },
-                  { role: 'redo', enabled: !isReadOnly },
-                  { type: 'separator' },
-                  { role: 'cut', enabled: !isReadOnly },
-                  { role: 'copy' },
-                  { role: 'paste', enabled: !isReadOnly },
-                  { type: 'separator' },
-                  { role: 'selectAll' },
-                ];
+                // On macOS, check if we have notification permission
+                if (process.platform === 'darwin' && systemPreferences) {
+                  try {
+                    const notificationStatus =
+                      systemPreferences.getMediaAccessStatus('screen-recording');
+                    console.log(
+                      '📢 [Main] macOS notification permission status (using screen-recording as proxy):',
+                      notificationStatus
+                    );
+                  } catch (statusError) {
+                    // Older macOS builds may not support this media type; don't block notifications.
+                    console.warn(
+                      '⚠️ [Main] Unable to query macOS notification permission status:',
+                      statusError
+                    );
+                  }
+                }
 
-                const menu = Menu.buildFromTemplate(menuTemplate);
-                menu.popup({ window: browserWindow });
-                return { success: true };
+                console.log('📢 [Main] Showing notification:', {
+                  title: normalizedTitle,
+                  body: normalizedBody,
+                });
+
+                const notification = new Notification({
+                  title: normalizedTitle,
+                  body: normalizedBody,
+                  silent: silent,
+                  timeoutType: 'default',
+                });
+
+                notification.show();
+
+                console.log('📢 [Main] Notification.show() called successfully');
+
+                // Focus the window when notification is clicked
+                notification.on('click', () => {
+                  console.log('📢 [Main] Notification clicked');
+                  if (mainWindow) {
+                    if (mainWindow.isMinimized()) mainWindow.restore();
+                    mainWindow.focus();
+                  }
+                });
+
+                // Add event listeners to track notification lifecycle
+                notification.on('show', () => {
+                  console.log('📢 [Main] Notification shown event fired');
+                });
+
+                notification.on('close', () => {
+                  console.log('📢 [Main] Notification closed event fired');
+                });
+
+                return { success: true, message: 'Notification shown' };
               } catch (error) {
-                console.error('⚠️ [Main] Failed to show edit context menu:', error);
+                console.error('❌ [Main] Failed to show notification:', error);
                 return {
                   success: false,
-                  error: error instanceof Error ? error.message : String(error),
+                  error: error instanceof Error ? error.message : 'Unknown error',
                 };
               }
-            }
-          );
+            });
 
-          // Enable provider invocation streaming over IPC
-          ipcMain.removeAllListeners('provider-invocations:stream:cancel');
-          ipcMain.on(
-            'provider-invocations:stream:cancel',
-            (_cancelEvent: any, payload: { streamId?: string }) => {
-              const streamId = payload?.streamId;
-              if (!streamId) {
-                return;
-              }
-
-              console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
-
-              // First, kill the CLI process in the backend
-              try {
-                const killed = killProviderInvocation(streamId);
-                if (killed) {
-                  console.log(`✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`);
-                }
-              } catch (killError) {
-                console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
-              }
-
-              // Then abort the stream to clean up frontend
-              const stream = activeProviderInvocationStreams.get(streamId);
-              if (stream) {
+            ipcMain.handle(
+              'context-menu:show-edit',
+              async (event: any, options: { readOnly?: boolean } = {}) => {
                 try {
-                  stream.abort();
-                } catch (abortError) {
-                  console.warn('⚠️ [IPC] Failed to abort provider invocation stream:', abortError);
-                }
-              }
-            }
-          );
-
-          ipcMain.removeHandler('provider-invocations:stream');
-          ipcMain.handle(
-            'provider-invocations:stream',
-            async (
-              ipcEvent: any,
-              args: {
-                agentId?: string;
-                query?: string;
-                attachments?: Array<{
-                  name: string;
-                  mimeType: string;
-                  size: number;
-                  base64: string;
-                }>;
-                sessionId?: string;
-                streamId?: string;
-                suppressUserMessageLog?: boolean;
-                reconnect?: boolean;
-                voiceMode?: boolean;
-                hidden?: boolean;
-              }
-            ) => {
-              const {
-                agentId,
-                query,
-                attachments,
-                sessionId,
-                streamId,
-                suppressUserMessageLog,
-                reconnect,
-                voiceMode,
-                hidden,
-              } = args || {};
-
-              // If reconnect is true with sessionId, skip query validation
-              if (reconnect && sessionId && agentId) {
-                // Allow reconnection without query
-              } else if (!agentId || !query) {
-                throw new Error('agentId and query are required');
-              }
-
-              const routePath = '/chats/stream';
-              const registry = RouteRegistry.getInstance();
-              const routeMatch = registry.getRouteWithParams('POST', routePath);
-
-              if (!routeMatch) {
-                throw new Error(`chat stream route not found for ${routePath}`);
-              }
-
-              const { route } = routeMatch;
-              const webContents = ipcEvent.sender;
-              const resolvedStreamId =
-                streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
-
-              const requestEmitter = new EventEmitter();
-              const responseEmitter = new EventEmitter();
-
-              let responsePayload: any = null;
-              let headersSent = false;
-              let writableEnded = false;
-              let streamBuffer = '';
-              let parsedCount = 0;
-
-              const sendToRenderer = (payload: any) => {
-                if (!resolvedStreamId) {
-                  return;
-                }
-
-                if (webContents?.isDestroyed?.()) {
-                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  existingStream?.abort();
-                  return;
-                }
-
-                const mainFrame = webContents?.mainFrame;
-                const frameDestroyed =
-                  !mainFrame ||
-                  (typeof (mainFrame as any).isDestroyed === 'function'
-                    ? (mainFrame as any).isDestroyed()
-                    : (mainFrame as any)?.destroyed === true);
-                if (frameDestroyed) {
-                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  existingStream?.abort();
-                  return;
-                }
-
-                try {
-                  webContents.send(resolvedStreamId, payload);
-                } catch (sendError) {
-                  console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
-                  const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
-                  existingStream?.abort();
-                }
-              };
-
-              const flushStreamBuffer = () => {
-                if (!streamBuffer) {
-                  return;
-                }
-
-                const segments = streamBuffer.split('\n\n');
-                streamBuffer = segments.pop() || '';
-
-                for (const segment of segments) {
-                  const trimmed = segment.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) {
-                    continue;
+                  const browserWindow = BrowserWindow.fromWebContents(event.sender);
+                  if (!browserWindow) {
+                    return { success: false, message: 'No window available' };
                   }
 
-                  const payload = trimmed.slice(6);
+                  const isReadOnly = Boolean(options.readOnly);
+                  const menuTemplate = [
+                    { role: 'undo', enabled: !isReadOnly },
+                    { role: 'redo', enabled: !isReadOnly },
+                    { type: 'separator' },
+                    { role: 'cut', enabled: !isReadOnly },
+                    { role: 'copy' },
+                    { role: 'paste', enabled: !isReadOnly },
+                    { type: 'separator' },
+                    { role: 'selectAll' },
+                  ];
 
-                  try {
-                    const parsedPayload = JSON.parse(payload);
-                    if (parsedCount < 5) {
-                      parsedCount += 1;
-                      console.log('📨 [IPC] Provider stream payload (local)', {
-                        streamId: resolvedStreamId,
-                        type:
-                          parsedPayload && typeof parsedPayload === 'object'
-                            ? (parsedPayload as { type?: string }).type
-                            : undefined,
-                      });
-                    }
-                    sendToRenderer(parsedPayload);
-                  } catch (parseError) {
-                    console.warn(
-                      '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
-                      parseError
-                    );
-                    sendToRenderer({ type: 'raw', data: payload });
-                  }
+                  const menu = Menu.buildFromTemplate(menuTemplate);
+                  menu.popup({ window: browserWindow });
+                  return { success: true };
+                } catch (error) {
+                  console.error('⚠️ [Main] Failed to show edit context menu:', error);
+                  return {
+                    success: false,
+                    error: error instanceof Error ? error.message : String(error),
+                  };
                 }
-              };
-
-              const destroyHandler = () => {
-                const stream = activeProviderInvocationStreams.get(resolvedStreamId);
-                if (stream) {
-                  stream.abort();
-                }
-              };
-
-              const cleanup = () => {
-                const existing = activeProviderInvocationStreams.get(resolvedStreamId);
-                if (!existing) {
-                  return;
-                }
-
-                activeProviderInvocationStreams.delete(resolvedStreamId);
-                if (webContents && !webContents.isDestroyed?.()) {
-                  webContents.removeListener('destroyed', destroyHandler);
-                }
-              };
-
-              const requestBody: Record<string, any> = {
-                query,
-                streamId: resolvedStreamId, // Pass streamId for process tracking
-              };
-
-              if (sessionId) {
-                requestBody.sessionId = sessionId;
               }
+            );
 
-              if (suppressUserMessageLog) {
-                requestBody.suppressUserMessageLog = suppressUserMessageLog;
-              }
-
-              if (reconnect) {
-                requestBody.reconnect = reconnect;
-              }
-
-              if (attachments && attachments.length > 0) {
-                requestBody.attachments = attachments;
-              }
-
-              if (typeof voiceMode === 'boolean') {
-                requestBody.voiceMode = voiceMode;
-              }
-
-              if (hidden) {
-                requestBody.hidden = hidden;
-              }
-
-              const req: any = Object.assign(requestEmitter, {
-                params: {},
-                body: requestBody,
-                method: 'POST',
-                path: routePath,
-                headers: {},
-                query: { agentId },
-              });
-
-              const res: any = Object.assign(responseEmitter, {
-                status: (_code: number) => res,
-                json: (data: any) => {
-                  headersSent = true;
-                  responsePayload = data;
-                  writableEnded = true;
-                  responseEmitter.emit('close');
-                  return res;
-                },
-                setHeader: () => res,
-                write: (chunk: any) => {
-                  if (route.streaming) {
-                    headersSent = true;
-                    const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
-                    streamBuffer += text;
-                    flushStreamBuffer();
-                  }
-                  return res;
-                },
-                end: () => {
-                  if (route.streaming && streamBuffer) {
-                    streamBuffer += '\n\n';
-                    flushStreamBuffer();
-                  }
-                  writableEnded = true;
-                  responseEmitter.emit('close');
-                  return res;
-                },
-              });
-
-              Object.defineProperty(res, 'headersSent', {
-                get: () => headersSent,
-              });
-
-              Object.defineProperty(res, 'writableEnded', {
-                get: () => writableEnded,
-              });
-
-              if (webContents && webContents.once) {
-                webContents.once('destroyed', destroyHandler);
-              }
-
-              activeProviderInvocationStreams.set(resolvedStreamId, {
-                abort: () => {
-                  try {
-                    requestEmitter.emit('aborted');
-                    if (!writableEnded) {
-                      responseEmitter.emit('close');
-                    }
-                  } finally {
-                    cleanup();
-                  }
-                },
-                cleanup,
-              });
-
-              try {
-                await route.handler(req, res);
-
-                if (route.streaming) {
-                  return { success: true, streamId: resolvedStreamId };
-                }
-
-                return responsePayload ?? { success: true };
-              } catch (handlerError) {
-                console.error('❌ [IPC] provider invocation handler failed:', handlerError);
-
-                if (route.streaming) {
-                  sendToRenderer({
-                    type: 'error',
-                    error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
-                  });
-                }
-
-                throw handlerError;
-              } finally {
-                cleanup();
-              }
-            }
-          );
-
-          // Add active sessions stream handler
-          ipcMain.removeHandler('provider-invocations:active-sessions-stream');
-          ipcMain.handle(
-            'provider-invocations:active-sessions-stream',
-            async (ipcEvent: any, args: { streamId: string }) => {
-              const { streamId } = args || {};
-              if (!streamId) {
-                throw new Error('streamId is required');
-              }
-
-              const routePath = '/chats/active';
-              const registry = RouteRegistry.getInstance();
-              const routeMatch = registry.getRouteWithParams('GET', routePath);
-
-              if (!routeMatch) {
-                throw new Error(`active sessions stream route not found for ${routePath}`);
-              }
-
-              const { route } = routeMatch;
-              const webContents = ipcEvent.sender;
-
-              const requestEmitter = new EventEmitter();
-              const responseEmitter = new EventEmitter();
-
-              let streamBuffer = '';
-              let writableEnded = false;
-
-              const sendToRenderer = (payload: any) => {
+            // Enable provider invocation streaming over IPC
+            ipcMain.removeAllListeners('provider-invocations:stream:cancel');
+            ipcMain.on(
+              'provider-invocations:stream:cancel',
+              (_cancelEvent: any, payload: { streamId?: string }) => {
+                const streamId = payload?.streamId;
                 if (!streamId) {
                   return;
                 }
 
-                if (webContents?.isDestroyed?.()) {
-                  return;
-                }
+                console.log(`🛑 [IPC] Cancelling provider invocation stream: ${streamId}`);
 
-                const mainFrame = webContents?.mainFrame;
-                const frameDestroyed =
-                  !mainFrame ||
-                  (typeof (mainFrame as any).isDestroyed === 'function'
-                    ? (mainFrame as any).isDestroyed()
-                    : (mainFrame as any)?.destroyed === true);
-                if (frameDestroyed) {
-                  return;
-                }
-
+                // First, kill the CLI process in the backend
                 try {
-                  webContents.send(streamId, payload);
-                } catch (sendError) {
-                  console.warn(
-                    '⚠️ [IPC] Failed to deliver active sessions stream payload:',
-                    sendError
-                  );
-                }
-              };
-
-              let sentDisconnect = false;
-              const sendDisconnect = (reason: string) => {
-                if (sentDisconnect) {
-                  return;
-                }
-                sentDisconnect = true;
-                sendToRenderer({ type: 'disconnect', reason });
-              };
-
-              const flushStreamBuffer = () => {
-                if (!streamBuffer) {
-                  return;
-                }
-
-                const segments = streamBuffer.split('\n\n');
-                streamBuffer = segments.pop() || '';
-
-                for (const segment of segments) {
-                  const trimmed = segment.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) {
-                    continue;
+                  const killed = killProviderInvocation(streamId);
+                  if (killed) {
+                    console.log(
+                      `✅ [IPC] Successfully killed CLI process for streamId: ${streamId}`
+                    );
                   }
+                } catch (killError) {
+                  console.warn('⚠️ [IPC] Failed to kill CLI process:', killError);
+                }
 
-                  const payload = trimmed.slice(6);
-
+                // Then abort the stream to clean up frontend
+                const stream = activeProviderInvocationStreams.get(streamId);
+                if (stream) {
                   try {
-                    sendToRenderer(JSON.parse(payload));
-                  } catch (parseError) {
+                    stream.abort();
+                  } catch (abortError) {
                     console.warn(
-                      '⚠️ [IPC] Failed to parse active sessions stream event:',
-                      parseError
+                      '⚠️ [IPC] Failed to abort provider invocation stream:',
+                      abortError
                     );
                   }
                 }
-              };
-
-              const mockRequest: any = {
-                ...requestEmitter,
-                method: 'GET',
-                url: routePath,
-                params: {},
-                query: {},
-                body: {},
-                headers: {},
-                get: (headerName: string) => '',
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  requestEmitter.on(event, handler);
-                  return mockRequest;
-                },
-              };
-
-              const mockResponse: any = {
-                ...responseEmitter,
-                statusCode: 200,
-                headersSent: false,
-                writableEnded: false,
-                setHeader: (name: string, value: string | number | readonly string[]) => {
-                  return mockResponse;
-                },
-                flushHeaders: () => {},
-                write: (chunk: string) => {
-                  if (writableEnded) {
-                    return false;
-                  }
-                  streamBuffer += chunk;
-                  flushStreamBuffer();
-                  return true;
-                },
-                end: (chunk?: string) => {
-                  writableEnded = true;
-                  if (chunk) {
-                    streamBuffer += chunk;
-                    flushStreamBuffer();
-                  }
-                  if (streamBuffer) {
-                    flushStreamBuffer();
-                  }
-                  mockResponse.emit('finish');
-                },
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  responseEmitter.on(event, handler);
-                  return mockResponse;
-                },
-                emit: (event: string, ...args: any[]) => {
-                  responseEmitter.emit(event, ...args);
-                },
-              };
-
-              responseEmitter.on('finish', () => sendDisconnect('stream_end'));
-              responseEmitter.on('close', () => sendDisconnect('stream_end'));
-              requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
-
-              try {
-                await route.handler(mockRequest, mockResponse);
-              } catch (error) {
-                console.error('❌ [IPC] Active sessions stream error:', error);
-                sendToRenderer({
-                  type: 'error',
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                });
               }
-            }
-          );
+            );
 
-          // Add session events stream handler
-          ipcMain.removeHandler('provider-invocations:session-events-stream');
-          ipcMain.handle(
-            'provider-invocations:session-events-stream',
-            async (ipcEvent: any, args: { sessionId: string }) => {
-              const { sessionId } = args || {};
-              if (!sessionId) {
-                throw new Error('sessionId is required');
-              }
+            ipcMain.removeHandler('provider-invocations:stream');
+            ipcMain.handle(
+              'provider-invocations:stream',
+              async (
+                ipcEvent: any,
+                args: {
+                  agentId?: string;
+                  query?: string;
+                  attachments?: Array<{
+                    name: string;
+                    mimeType: string;
+                    size: number;
+                    base64: string;
+                  }>;
+                  sessionId?: string;
+                  streamId?: string;
+                  suppressUserMessageLog?: boolean;
+                  reconnect?: boolean;
+                  voiceMode?: boolean;
+                  hidden?: boolean;
+                }
+              ) => {
+                const {
+                  agentId,
+                  query,
+                  attachments,
+                  sessionId,
+                  streamId,
+                  suppressUserMessageLog,
+                  reconnect,
+                  voiceMode,
+                  hidden,
+                } = args || {};
 
-              const routePath = `/chats/${encodeURIComponent(sessionId)}/events/stream`;
-              const registry = RouteRegistry.getInstance();
-              const routeMatch = registry.getRouteWithParams('GET', routePath);
-
-              if (!routeMatch) {
-                throw new Error(`session events stream route not found for ${routePath}`);
-              }
-
-              const { route, params } = routeMatch;
-              const webContents = ipcEvent.sender;
-
-              const requestEmitter = new EventEmitter();
-              const responseEmitter = new EventEmitter();
-
-              let streamBuffer = '';
-              let writableEnded = false;
-              let parsedCount = 0;
-
-              const sendToRenderer = (payload: any) => {
-                if (!sessionId) {
-                  return;
+                // If reconnect is true with sessionId, skip query validation
+                if (reconnect && sessionId && agentId) {
+                  // Allow reconnection without query
+                } else if (!agentId || !query) {
+                  throw new Error('agentId and query are required');
                 }
 
-                if (webContents?.isDestroyed?.()) {
-                  return;
+                const routePath = '/chats/stream';
+                const registry = RouteRegistry.getInstance();
+                const routeMatch = registry.getRouteWithParams('POST', routePath);
+
+                if (!routeMatch) {
+                  throw new Error(`chat stream route not found for ${routePath}`);
                 }
 
-                const mainFrame = webContents?.mainFrame;
-                const frameDestroyed =
-                  !mainFrame ||
-                  (typeof (mainFrame as any).isDestroyed === 'function'
-                    ? (mainFrame as any).isDestroyed()
-                    : (mainFrame as any)?.destroyed === true);
-                if (frameDestroyed) {
-                  return;
-                }
+                const { route } = routeMatch;
+                const webContents = ipcEvent.sender;
+                const resolvedStreamId =
+                  streamId || `provider-invocations:stream:${Date.now().toString(16)}`;
 
-                try {
-                  webContents.send(sessionId, payload);
-                } catch (sendError) {
-                  console.warn(
-                    '⚠️ [IPC] Failed to deliver session events stream payload:',
-                    sendError
-                  );
-                }
-              };
+                const requestEmitter = new EventEmitter();
+                const responseEmitter = new EventEmitter();
 
-              let sentDisconnect = false;
-              const sendDisconnect = (reason: string) => {
-                if (sentDisconnect) {
-                  return;
-                }
-                sentDisconnect = true;
-                sendToRenderer({ type: 'disconnect', reason });
-              };
+                let responsePayload: any = null;
+                let headersSent = false;
+                let writableEnded = false;
+                let streamBuffer = '';
+                let parsedCount = 0;
 
-              const flushStreamBuffer = () => {
-                if (!streamBuffer) {
-                  return;
-                }
-
-                const segments = streamBuffer.split('\n\n');
-                streamBuffer = segments.pop() || '';
-
-                for (const segment of segments) {
-                  const trimmed = segment.trim();
-                  if (!trimmed || !trimmed.startsWith('data: ')) {
-                    continue;
+                const sendToRenderer = (payload: any) => {
+                  if (!resolvedStreamId) {
+                    return;
                   }
 
-                  const payload = trimmed.slice(6);
+                  if (webContents?.isDestroyed?.()) {
+                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                    existingStream?.abort();
+                    return;
+                  }
+
+                  const mainFrame = webContents?.mainFrame;
+                  const frameDestroyed =
+                    !mainFrame ||
+                    (typeof (mainFrame as any).isDestroyed === 'function'
+                      ? (mainFrame as any).isDestroyed()
+                      : (mainFrame as any)?.destroyed === true);
+                  if (frameDestroyed) {
+                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                    existingStream?.abort();
+                    return;
+                  }
 
                   try {
-                    const parsedPayload = JSON.parse(payload);
-                    if (parsedCount < 5) {
-                      parsedCount += 1;
-                      console.log('📨 [IPC] Session events payload', {
-                        sessionId,
-                        type:
-                          parsedPayload && typeof parsedPayload === 'object'
-                            ? (parsedPayload as { type?: string }).type
-                            : undefined,
-                      });
+                    webContents.send(resolvedStreamId, payload);
+                  } catch (sendError) {
+                    console.warn('⚠️ [IPC] Failed to deliver one-shot stream payload:', sendError);
+                    const existingStream = activeProviderInvocationStreams.get(resolvedStreamId);
+                    existingStream?.abort();
+                  }
+                };
+
+                const flushStreamBuffer = () => {
+                  if (!streamBuffer) {
+                    return;
+                  }
+
+                  const segments = streamBuffer.split('\n\n');
+                  streamBuffer = segments.pop() || '';
+
+                  for (const segment of segments) {
+                    const trimmed = segment.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) {
+                      continue;
                     }
-                    sendToRenderer(parsedPayload);
-                  } catch (parseError) {
+
+                    const payload = trimmed.slice(6);
+
+                    try {
+                      const parsedPayload = JSON.parse(payload);
+                      if (parsedCount < 5) {
+                        parsedCount += 1;
+                        console.log('📨 [IPC] Provider stream payload (local)', {
+                          streamId: resolvedStreamId,
+                          type:
+                            parsedPayload && typeof parsedPayload === 'object'
+                              ? (parsedPayload as { type?: string }).type
+                              : undefined,
+                        });
+                      }
+                      sendToRenderer(parsedPayload);
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [IPC] Failed to parse SSE payload for provider invocation stream:',
+                        parseError
+                      );
+                      sendToRenderer({ type: 'raw', data: payload });
+                    }
+                  }
+                };
+
+                const destroyHandler = () => {
+                  const stream = activeProviderInvocationStreams.get(resolvedStreamId);
+                  if (stream) {
+                    stream.abort();
+                  }
+                };
+
+                const cleanup = () => {
+                  const existing = activeProviderInvocationStreams.get(resolvedStreamId);
+                  if (!existing) {
+                    return;
+                  }
+
+                  activeProviderInvocationStreams.delete(resolvedStreamId);
+                  if (webContents && !webContents.isDestroyed?.()) {
+                    webContents.removeListener('destroyed', destroyHandler);
+                  }
+                };
+
+                const requestBody: Record<string, any> = {
+                  query,
+                  streamId: resolvedStreamId, // Pass streamId for process tracking
+                };
+
+                if (sessionId) {
+                  requestBody.sessionId = sessionId;
+                }
+
+                if (suppressUserMessageLog) {
+                  requestBody.suppressUserMessageLog = suppressUserMessageLog;
+                }
+
+                if (reconnect) {
+                  requestBody.reconnect = reconnect;
+                }
+
+                if (attachments && attachments.length > 0) {
+                  requestBody.attachments = attachments;
+                }
+
+                if (typeof voiceMode === 'boolean') {
+                  requestBody.voiceMode = voiceMode;
+                }
+
+                if (hidden) {
+                  requestBody.hidden = hidden;
+                }
+
+                const req: any = Object.assign(requestEmitter, {
+                  params: {},
+                  body: requestBody,
+                  method: 'POST',
+                  path: routePath,
+                  headers: {},
+                  query: { agentId },
+                });
+
+                const res: any = Object.assign(responseEmitter, {
+                  status: (_code: number) => res,
+                  json: (data: any) => {
+                    headersSent = true;
+                    responsePayload = data;
+                    writableEnded = true;
+                    responseEmitter.emit('close');
+                    return res;
+                  },
+                  setHeader: () => res,
+                  write: (chunk: any) => {
+                    if (route.streaming) {
+                      headersSent = true;
+                      const text = typeof chunk === 'string' ? chunk : chunk?.toString?.() || '';
+                      streamBuffer += text;
+                      flushStreamBuffer();
+                    }
+                    return res;
+                  },
+                  end: () => {
+                    if (route.streaming && streamBuffer) {
+                      streamBuffer += '\n\n';
+                      flushStreamBuffer();
+                    }
+                    writableEnded = true;
+                    responseEmitter.emit('close');
+                    return res;
+                  },
+                });
+
+                Object.defineProperty(res, 'headersSent', {
+                  get: () => headersSent,
+                });
+
+                Object.defineProperty(res, 'writableEnded', {
+                  get: () => writableEnded,
+                });
+
+                if (webContents && webContents.once) {
+                  webContents.once('destroyed', destroyHandler);
+                }
+
+                activeProviderInvocationStreams.set(resolvedStreamId, {
+                  abort: () => {
+                    try {
+                      requestEmitter.emit('aborted');
+                      if (!writableEnded) {
+                        responseEmitter.emit('close');
+                      }
+                    } finally {
+                      cleanup();
+                    }
+                  },
+                  cleanup,
+                });
+
+                try {
+                  await route.handler(req, res);
+
+                  if (route.streaming) {
+                    return { success: true, streamId: resolvedStreamId };
+                  }
+
+                  return responsePayload ?? { success: true };
+                } catch (handlerError) {
+                  console.error('❌ [IPC] provider invocation handler failed:', handlerError);
+
+                  if (route.streaming) {
+                    sendToRenderer({
+                      type: 'error',
+                      error: handlerError instanceof Error ? handlerError.message : 'Unknown error',
+                    });
+                  }
+
+                  throw handlerError;
+                } finally {
+                  cleanup();
+                }
+              }
+            );
+
+            // Add active sessions stream handler
+            ipcMain.removeHandler('provider-invocations:active-sessions-stream');
+            ipcMain.handle(
+              'provider-invocations:active-sessions-stream',
+              async (ipcEvent: any, args: { streamId: string }) => {
+                const { streamId } = args || {};
+                if (!streamId) {
+                  throw new Error('streamId is required');
+                }
+
+                const routePath = '/chats/active';
+                const registry = RouteRegistry.getInstance();
+                const routeMatch = registry.getRouteWithParams('GET', routePath);
+
+                if (!routeMatch) {
+                  throw new Error(`active sessions stream route not found for ${routePath}`);
+                }
+
+                const { route } = routeMatch;
+                const webContents = ipcEvent.sender;
+
+                const requestEmitter = new EventEmitter();
+                const responseEmitter = new EventEmitter();
+
+                let streamBuffer = '';
+                let writableEnded = false;
+
+                const sendToRenderer = (payload: any) => {
+                  if (!streamId) {
+                    return;
+                  }
+
+                  if (webContents?.isDestroyed?.()) {
+                    return;
+                  }
+
+                  const mainFrame = webContents?.mainFrame;
+                  const frameDestroyed =
+                    !mainFrame ||
+                    (typeof (mainFrame as any).isDestroyed === 'function'
+                      ? (mainFrame as any).isDestroyed()
+                      : (mainFrame as any)?.destroyed === true);
+                  if (frameDestroyed) {
+                    return;
+                  }
+
+                  try {
+                    webContents.send(streamId, payload);
+                  } catch (sendError) {
                     console.warn(
-                      '⚠️ [IPC] Failed to parse session events stream event:',
-                      parseError
+                      '⚠️ [IPC] Failed to deliver active sessions stream payload:',
+                      sendError
                     );
                   }
-                }
-              };
+                };
 
-              const mockRequest: any = {
-                ...requestEmitter,
-                method: 'GET',
-                url: routePath,
-                params,
-                query: {},
-                body: {},
-                headers: {},
-                get: (headerName: string) => '',
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  requestEmitter.on(event, handler);
-                  return mockRequest;
-                },
-              };
-
-              const mockResponse: any = {
-                ...responseEmitter,
-                statusCode: 200,
-                headersSent: false,
-                writableEnded: false,
-                setHeader: (name: string, value: string | number | readonly string[]) => {
-                  return mockResponse;
-                },
-                flushHeaders: () => {},
-                write: (chunk: string) => {
-                  if (writableEnded) {
-                    return false;
+                let sentDisconnect = false;
+                const sendDisconnect = (reason: string) => {
+                  if (sentDisconnect) {
+                    return;
                   }
-                  streamBuffer += chunk;
-                  flushStreamBuffer();
-                  return true;
-                },
-                end: (chunk?: string) => {
-                  writableEnded = true;
-                  if (chunk) {
+                  sentDisconnect = true;
+                  sendToRenderer({ type: 'disconnect', reason });
+                };
+
+                const flushStreamBuffer = () => {
+                  if (!streamBuffer) {
+                    return;
+                  }
+
+                  const segments = streamBuffer.split('\n\n');
+                  streamBuffer = segments.pop() || '';
+
+                  for (const segment of segments) {
+                    const trimmed = segment.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) {
+                      continue;
+                    }
+
+                    const payload = trimmed.slice(6);
+
+                    try {
+                      sendToRenderer(JSON.parse(payload));
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [IPC] Failed to parse active sessions stream event:',
+                        parseError
+                      );
+                    }
+                  }
+                };
+
+                const mockRequest: any = {
+                  ...requestEmitter,
+                  method: 'GET',
+                  url: routePath,
+                  params: {},
+                  query: {},
+                  body: {},
+                  headers: {},
+                  get: (headerName: string) => '',
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    requestEmitter.on(event, handler);
+                    return mockRequest;
+                  },
+                };
+
+                const mockResponse: any = {
+                  ...responseEmitter,
+                  statusCode: 200,
+                  headersSent: false,
+                  writableEnded: false,
+                  setHeader: (name: string, value: string | number | readonly string[]) => {
+                    return mockResponse;
+                  },
+                  flushHeaders: () => {},
+                  write: (chunk: string) => {
+                    if (writableEnded) {
+                      return false;
+                    }
                     streamBuffer += chunk;
                     flushStreamBuffer();
-                  }
-                  if (streamBuffer) {
-                    flushStreamBuffer();
-                  }
-                  mockResponse.emit('finish');
-                },
-                on: (event: string, handler: (...args: any[]) => void) => {
-                  responseEmitter.on(event, handler);
-                  return mockResponse;
-                },
-                emit: (event: string, ...args: any[]) => {
-                  responseEmitter.emit(event, ...args);
-                },
-              };
+                    return true;
+                  },
+                  end: (chunk?: string) => {
+                    writableEnded = true;
+                    if (chunk) {
+                      streamBuffer += chunk;
+                      flushStreamBuffer();
+                    }
+                    if (streamBuffer) {
+                      flushStreamBuffer();
+                    }
+                    mockResponse.emit('finish');
+                  },
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    responseEmitter.on(event, handler);
+                    return mockResponse;
+                  },
+                  emit: (event: string, ...args: any[]) => {
+                    responseEmitter.emit(event, ...args);
+                  },
+                };
 
-              responseEmitter.on('finish', () => sendDisconnect('stream_end'));
-              responseEmitter.on('close', () => sendDisconnect('stream_end'));
-              requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
+                responseEmitter.on('finish', () => sendDisconnect('stream_end'));
+                responseEmitter.on('close', () => sendDisconnect('stream_end'));
+                requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
 
-              try {
-                await route.handler(mockRequest, mockResponse);
-              } catch (error) {
-                console.error('❌ [IPC] Session events stream error:', error);
-                sendToRenderer({
-                  type: 'error',
-                  error: error instanceof Error ? error.message : 'Unknown error',
-                });
+                try {
+                  await route.handler(mockRequest, mockResponse);
+                } catch (error) {
+                  console.error('❌ [IPC] Active sessions stream error:', error);
+                  sendToRenderer({
+                    type: 'error',
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                  });
+                }
               }
-            }
-          );
-          console.log('✅ [IPC] Session events stream handler registered (local API mode)');
+            );
 
-          // Register shared app-level handlers (version, focus, quit)
-          registerAppLevelIpcHandlers();
+            // Add session events stream handler
+            ipcMain.removeHandler('provider-invocations:session-events-stream');
+            ipcMain.handle(
+              'provider-invocations:session-events-stream',
+              async (ipcEvent: any, args: { sessionId: string }) => {
+                const { sessionId } = args || {};
+                if (!sessionId) {
+                  throw new Error('sessionId is required');
+                }
 
-          // Initialize BrowserView handlers
-          setupBrowserViewHandlers();
+                const routePath = `/chats/${encodeURIComponent(sessionId)}/events/stream`;
+                const registry = RouteRegistry.getInstance();
+                const routeMatch = registry.getRouteWithParams('GET', routePath);
 
-          // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
-          // to ensure they're available before the renderer tries to use them
+                if (!routeMatch) {
+                  throw new Error(`session events stream route not found for ${routePath}`);
+                }
 
-          // Initialize system auth IPC handlers (Touch ID, etc.)
-          setupSystemAuthHandlers();
+                const { route, params } = routeMatch;
+                const webContents = ipcEvent.sender;
 
-          // Initialize auto-updater IPC handlers
-          setupAutoUpdaterHandlers();
+                const requestEmitter = new EventEmitter();
+                const responseEmitter = new EventEmitter();
 
-          // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
-          console.log(
-            '✅ Executive Assistant agent initialized with default tools via agent service'
-          );
+                let streamBuffer = '';
+                let writableEnded = false;
+                let parsedCount = 0;
 
-          console.log('🎉 MCP Server and Express Server are now ready!');
-          resolve();
+                const sendToRenderer = (payload: any) => {
+                  if (!sessionId) {
+                    return;
+                  }
+
+                  if (webContents?.isDestroyed?.()) {
+                    return;
+                  }
+
+                  const mainFrame = webContents?.mainFrame;
+                  const frameDestroyed =
+                    !mainFrame ||
+                    (typeof (mainFrame as any).isDestroyed === 'function'
+                      ? (mainFrame as any).isDestroyed()
+                      : (mainFrame as any)?.destroyed === true);
+                  if (frameDestroyed) {
+                    return;
+                  }
+
+                  try {
+                    webContents.send(sessionId, payload);
+                  } catch (sendError) {
+                    console.warn(
+                      '⚠️ [IPC] Failed to deliver session events stream payload:',
+                      sendError
+                    );
+                  }
+                };
+
+                let sentDisconnect = false;
+                const sendDisconnect = (reason: string) => {
+                  if (sentDisconnect) {
+                    return;
+                  }
+                  sentDisconnect = true;
+                  sendToRenderer({ type: 'disconnect', reason });
+                };
+
+                const flushStreamBuffer = () => {
+                  if (!streamBuffer) {
+                    return;
+                  }
+
+                  const segments = streamBuffer.split('\n\n');
+                  streamBuffer = segments.pop() || '';
+
+                  for (const segment of segments) {
+                    const trimmed = segment.trim();
+                    if (!trimmed || !trimmed.startsWith('data: ')) {
+                      continue;
+                    }
+
+                    const payload = trimmed.slice(6);
+
+                    try {
+                      const parsedPayload = JSON.parse(payload);
+                      if (parsedCount < 5) {
+                        parsedCount += 1;
+                        console.log('📨 [IPC] Session events payload', {
+                          sessionId,
+                          type:
+                            parsedPayload && typeof parsedPayload === 'object'
+                              ? (parsedPayload as { type?: string }).type
+                              : undefined,
+                        });
+                      }
+                      sendToRenderer(parsedPayload);
+                    } catch (parseError) {
+                      console.warn(
+                        '⚠️ [IPC] Failed to parse session events stream event:',
+                        parseError
+                      );
+                    }
+                  }
+                };
+
+                const mockRequest: any = {
+                  ...requestEmitter,
+                  method: 'GET',
+                  url: routePath,
+                  params,
+                  query: {},
+                  body: {},
+                  headers: {},
+                  get: (headerName: string) => '',
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    requestEmitter.on(event, handler);
+                    return mockRequest;
+                  },
+                };
+
+                const mockResponse: any = {
+                  ...responseEmitter,
+                  statusCode: 200,
+                  headersSent: false,
+                  writableEnded: false,
+                  setHeader: (name: string, value: string | number | readonly string[]) => {
+                    return mockResponse;
+                  },
+                  flushHeaders: () => {},
+                  write: (chunk: string) => {
+                    if (writableEnded) {
+                      return false;
+                    }
+                    streamBuffer += chunk;
+                    flushStreamBuffer();
+                    return true;
+                  },
+                  end: (chunk?: string) => {
+                    writableEnded = true;
+                    if (chunk) {
+                      streamBuffer += chunk;
+                      flushStreamBuffer();
+                    }
+                    if (streamBuffer) {
+                      flushStreamBuffer();
+                    }
+                    mockResponse.emit('finish');
+                  },
+                  on: (event: string, handler: (...args: any[]) => void) => {
+                    responseEmitter.on(event, handler);
+                    return mockResponse;
+                  },
+                  emit: (event: string, ...args: any[]) => {
+                    responseEmitter.emit(event, ...args);
+                  },
+                };
+
+                responseEmitter.on('finish', () => sendDisconnect('stream_end'));
+                responseEmitter.on('close', () => sendDisconnect('stream_end'));
+                requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
+
+                try {
+                  await route.handler(mockRequest, mockResponse);
+                } catch (error) {
+                  console.error('❌ [IPC] Session events stream error:', error);
+                  sendToRenderer({
+                    type: 'error',
+                    error: error instanceof Error ? error.message : 'Unknown error',
+                  });
+                }
+              }
+            );
+            console.log('✅ [IPC] Session events stream handler registered (local API mode)');
+
+            // Register shared app-level handlers (version, focus, quit)
+            registerAppLevelIpcHandlers();
+
+            // Initialize BrowserView handlers
+            setupBrowserViewHandlers();
+
+            // Note: Avatar Overlay mode handlers are initialized earlier in createWindow()
+            // to ensure they're available before the renderer tries to use them
+
+            // Initialize system auth IPC handlers (Touch ID, etc.)
+            setupSystemAuthHandlers();
+
+            // Initialize auto-updater IPC handlers
+            setupAutoUpdaterHandlers();
+
+            // Default agents are now initialized automatically in agent-router.ts via DEFAULT_AGENTS config
+            console.log(
+              '✅ Executive Assistant agent initialized with default tools via agent service'
+            );
+
+            console.log('🎉 MCP Server and Express Server are now ready!');
+            resolve();
+          });
+
+          httpServer.on('error', (error: Error) => {
+            console.error('❌ Failed to start Express server:', error);
+            reject(error);
+          });
         });
-
-        httpServer.on('error', (error: Error) => {
-          console.error('❌ Failed to start Express server:', error);
-          reject(error);
+        appendStartupProfile('express_listen_end', {
+          host,
+          port,
+          durationMs: Date.now() - listenStart,
         });
-      });
+      }
 
       logTiming('ExpressServer', expressStart);
       console.log('✅ MCP Service and Express Server started successfully');
@@ -5087,7 +5158,15 @@ async function initializeServices() {
       console.log('\n🔧 Starting Remote Access Server...');
       try {
         const remoteAccessPort = parseInt(process.env.REMOTE_ACCESS_SERVER_PORT || '49118', 10);
-        await startRemoteAccessServer({ port: remoteAccessPort });
+        {
+          const start = Date.now();
+          appendStartupProfile('remoteAccessServer_start', { port: remoteAccessPort });
+          await startRemoteAccessServer({ port: remoteAccessPort });
+          appendStartupProfile('remoteAccessServer_end', {
+            port: remoteAccessPort,
+            durationMs: Date.now() - start,
+          });
+        }
         console.log('✅ Remote Access Server started successfully');
       } catch (remoteServerError) {
         console.error('❌ Failed to start Remote Access Server:', remoteServerError);
@@ -5098,7 +5177,15 @@ async function initializeServices() {
       console.log('\n🔧 Starting Remote Webhook Server...');
       try {
         const remoteWebhookPort = parseInt(process.env.REMOTE_WEBHOOK_PORT || '49120', 10);
-        await startRemoteWebhookServer({ port: remoteWebhookPort });
+        {
+          const start = Date.now();
+          appendStartupProfile('remoteWebhookServer_start', { port: remoteWebhookPort });
+          await startRemoteWebhookServer({ port: remoteWebhookPort });
+          appendStartupProfile('remoteWebhookServer_end', {
+            port: remoteWebhookPort,
+            durationMs: Date.now() - start,
+          });
+        }
         console.log('✅ Remote Webhook Server started successfully');
       } catch (remoteWebhookError) {
         console.error('❌ Failed to start Remote Webhook Server:', remoteWebhookError);
@@ -5115,6 +5202,10 @@ async function initializeServices() {
       }
 
       const totalTime = Date.now() - startTime;
+      appendStartupProfile('initializeServices_total', {
+        totalTimeMs: totalTime,
+        serviceTimings,
+      });
       console.log(`⏱️ [Startup] Total initializeServices: ${totalTime}ms`);
       console.log('✅ All services initialized successfully');
     } catch (err) {
@@ -5151,6 +5242,12 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   const mode = options?.mode ?? 'local';
   const preloadPath = mode === 'remote' ? undefined : path.join(__dirname, 'preload.js');
   const windowTitle = isDev ? 'Aglit AI (Dev)' : 'Aglit AI';
+
+  appendStartupProfile('createWindow_enter', {
+    mode,
+    isDev,
+    serverPort: process.env.SERVER_PORT,
+  });
 
   mainWindow = new BrowserWindow({
     width: 1400,
@@ -5198,6 +5295,23 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       // Add proper Content Security Policy
       additionalArguments: ['--enable-features=ElectronSerialChooser,ElectronWebUSB'],
     },
+  });
+
+  appendStartupProfile('browserWindow_created', {
+    mode,
+    bounds: mainWindow.getBounds(),
+  });
+
+  mainWindow.once('show', () => {
+    appendStartupProfile('browserWindow_show');
+  });
+
+  mainWindow.webContents.once('dom-ready', () => {
+    appendStartupProfile('webContents_dom_ready', { url: mainWindow?.webContents?.getURL() });
+  });
+
+  mainWindow.webContents.once('did-finish-load', () => {
+    appendStartupProfile('webContents_did_finish_load', { url: mainWindow?.webContents?.getURL() });
   });
 
   attachWebContentsConsoleLogging(mainWindow.webContents, 'main-window');
@@ -5439,8 +5553,15 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     // Wait for frontend server to be available
     const waitForFrontend = async (url: string, maxRetries = 30, retryDelay = 1000) => {
       for (let i = 0; i < maxRetries; i++) {
+        const attemptStart = Date.now();
+        appendStartupProfile('loadURL_attempt', { url, attempt: i + 1, maxRetries });
         try {
           await mainWindow!.loadURL(url);
+          appendStartupProfile('loadURL_success', {
+            url,
+            attempt: i + 1,
+            durationMs: Date.now() - attemptStart,
+          });
           console.log('✅ Frontend server connected successfully');
           return;
         } catch (error) {
@@ -5478,11 +5599,26 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     // Wait for Express server to be ready
     const waitForServer = async (url: string, maxRetries = 30, retryDelay = 500) => {
       for (let i = 0; i < maxRetries; i++) {
+        const attemptStart = Date.now();
+        appendStartupProfile('loadURL_attempt', { url, attempt: i + 1, maxRetries });
         try {
           await mainWindow!.loadURL(url);
+          appendStartupProfile('loadURL_success', {
+            url,
+            attempt: i + 1,
+            durationMs: Date.now() - attemptStart,
+          });
           console.log('✅ Frontend loaded from Express server successfully');
           return;
         } catch (error) {
+          if (i >= maxRetries - 1) {
+            appendStartupProfile('loadURL_error', {
+              url,
+              attempt: i + 1,
+              durationMs: Date.now() - attemptStart,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }
           if (i < maxRetries - 1) {
             console.log(`⏳ Waiting for Express server... (${i + 1}/${maxRetries})`);
             await new Promise(resolve => setTimeout(resolve, retryDelay));
@@ -5608,6 +5744,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
 if (shouldStartElectronApp) {
   // Electron application startup
   app.whenReady().then(async () => {
+    appendStartupProfile('electron_whenReady_enter', { isPackaged: app.isPackaged });
     try {
       // Configure Cloudflare Analytics header fix for Electron (must be before window loads)
       const { session } = require('electron');
@@ -5707,20 +5844,117 @@ if (shouldStartElectronApp) {
       });
 
       // Extract bundled Python venvs in background (don't block startup)
-      const extractVenvsPromise = (async () => {
+      // On Windows, extracting/downloading venv bundles can block the Electron main thread for tens
+      // of seconds before any window is created. Run extraction in a detached child Node process.
+      const spawnExtractBundledVenvs = () => {
+        const start = Date.now();
         try {
-          const extractVenvs = require('../scripts/extract-bundled-venvs');
-          const result = await extractVenvs.main();
-          if (result.extracted > 0) {
-            console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
+          const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+          const nodeCandidates = [
+            path.join(process.resourcesPath, 'runtime', executableName),
+            path.join(process.resourcesPath, 'app.asar.unpacked', 'runtime', executableName),
+            path.join(
+              process.resourcesPath,
+              'app.asar.unpacked',
+              'dist-electron',
+              'runtime',
+              executableName
+            ),
+            path.join(process.resourcesPath, 'app', 'dist-electron', 'runtime', executableName),
+          ];
+          const nodePath = nodeCandidates.find(candidate => {
+            try {
+              return fs.existsSync(candidate);
+            } catch {
+              return false;
+            }
+          });
+
+          const scriptCandidates = [
+            path.join(
+              process.resourcesPath,
+              'app.asar.unpacked',
+              'dist-electron',
+              'desktop-app',
+              'scripts',
+              'extract-bundled-venvs.js'
+            ),
+          ];
+          const scriptPath = scriptCandidates.find(candidate => {
+            try {
+              return fs.existsSync(candidate);
+            } catch {
+              return false;
+            }
+          });
+
+          if (!nodePath || !scriptPath) {
+            appendStartupProfile('extractBundledVenvs_spawn_skipped', {
+              durationMs: Date.now() - start,
+              nodePath: nodePath ?? null,
+              scriptPath: scriptPath ?? null,
+            });
+            return;
           }
-        } catch (extractError) {
-          console.log(
-            'ℹ️ [Startup] No bundled Python environments to extract:',
-            extractError instanceof Error ? extractError.message : extractError
-          );
+
+          appendStartupProfile('extractBundledVenvs_spawn_start', {
+            nodePath,
+            scriptPath,
+          });
+
+          const child = spawn(nodePath, [scriptPath], {
+            detached: true,
+            windowsHide: true,
+            stdio: 'ignore',
+            env: {
+              ...process.env,
+              // Ensure prod semantics inside the extractor regardless of how the parent was launched.
+              NODE_ENV: 'production',
+            },
+          });
+          child.unref();
+          appendStartupProfile('extractBundledVenvs_spawn_end', {
+            durationMs: Date.now() - start,
+            childPid: child.pid ?? null,
+          });
+        } catch (error) {
+          appendStartupProfile('extractBundledVenvs_spawn_end', {
+            durationMs: Date.now() - start,
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
-      })();
+      };
+
+      if (process.platform === 'win32') {
+        spawnExtractBundledVenvs();
+      } else {
+        void (async () => {
+          const extractStart = Date.now();
+          appendStartupProfile('extractBundledVenvs_start');
+          try {
+            const extractVenvs = require('../scripts/extract-bundled-venvs');
+            const result = await extractVenvs.main();
+            appendStartupProfile('extractBundledVenvs_end', {
+              durationMs: Date.now() - extractStart,
+              extracted: result?.extracted ?? null,
+            });
+            if (result.extracted > 0) {
+              console.log(
+                `📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`
+              );
+            }
+          } catch (extractError) {
+            appendStartupProfile('extractBundledVenvs_end', {
+              durationMs: Date.now() - extractStart,
+              error: extractError instanceof Error ? extractError.message : String(extractError),
+            });
+            console.log(
+              'ℹ️ [Startup] No bundled Python environments to extract:',
+              extractError instanceof Error ? extractError.message : extractError
+            );
+          }
+        })();
+      }
 
       // Run permission checks in background (non-blocking)
       if (process.platform === 'darwin' && systemPreferences) {
@@ -5767,16 +6001,41 @@ if (shouldStartElectronApp) {
 
       // Dependencies managed through Settings → Dependencies dialog
       setupExternalUrlHandlers();
-      await ensureRuntime('electron');
-      await cleanupStaleStartupListeners();
+      {
+        const start = Date.now();
+        appendStartupProfile('ensureRuntime_start', { stage: 'electron' });
+        await ensureRuntime('electron');
+        appendStartupProfile('ensureRuntime_end', {
+          stage: 'electron',
+          durationMs: Date.now() - start,
+        });
+      }
+      {
+        const start = Date.now();
+        appendStartupProfile('cleanupStaleStartupListeners_start');
+        await cleanupStaleStartupListeners();
+        appendStartupProfile('cleanupStaleStartupListeners_end', {
+          durationMs: Date.now() - start,
+        });
+      }
 
       // Initialize services (this starts Express server)
-      await initializeServices();
+      {
+        const start = Date.now();
+        appendStartupProfile('initializeServices_start');
+        await initializeServices();
+        appendStartupProfile('initializeServices_end', { durationMs: Date.now() - start });
+      }
       servicesInitialized = true;
 
       // Create window AFTER Express server is ready
       if (!isMCPOnly) {
-        await createWindow({ mode: 'local' });
+        {
+          const start = Date.now();
+          appendStartupProfile('createWindow_start', { mode: 'local' });
+          await createWindow({ mode: 'local' });
+          appendStartupProfile('createWindow_end', { durationMs: Date.now() - start });
+        }
         try {
           const { startElectronBridgeServer } = require('./electron-bridge-server');
           electronBridgeServer = await startElectronBridgeServer({
@@ -5795,9 +6054,6 @@ if (shouldStartElectronApp) {
       }
 
       await initializeStatusTray();
-
-      // Wait for venv extraction to complete in background
-      await extractVenvsPromise;
 
       const serverPort = parseInt(process.env.SERVER_PORT || '49117');
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);

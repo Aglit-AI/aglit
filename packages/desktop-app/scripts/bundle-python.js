@@ -17,10 +17,7 @@ const https = require('https');
 const { execSync, spawnSync } = require('child_process');
 
 // Python version to bundle - must match what venvs were created with.
-//
-// Windows runtime venv archives (resources/python-venvs/win32/*.tar.gz) are currently built
-// against CPython 3.12.8, while macOS/Linux tooling still assumes 3.11 paths on *nix.
-// Keep this per-platform to avoid breaking non-Windows packaging.
+// Windows runtime venv archives are currently built against CPython 3.12.8.
 const PYTHON_VERSION = process.platform === 'win32' ? '3.12.8' : '3.11.11';
 // Release date tag from python-build-standalone (used in download URL + filename).
 const STANDALONE_RELEASE = process.platform === 'win32' ? '20241205' : '20250106';
@@ -80,6 +77,39 @@ const PLATFORM_CONFIGS = {
 
 function log(msg) {
   console.log(`[bundle-python] ${msg}`);
+}
+
+function verifyBundledPython(pythonBinary, pythonDir) {
+  // `python --version` can succeed even when stdlib is missing (Python may exit early),
+  // so also run a small import check to ensure the distribution is actually usable.
+  //
+  // Keep this lightweight and deterministic: no network, no pip.
+  const versionResult = spawnSync(pythonBinary, ['--version'], { encoding: 'utf8', timeout: 5000 });
+  const version = (versionResult.stdout || versionResult.stderr || '').trim();
+  const wantPrefix = PYTHON_VERSION.split('.').slice(0, 2).join('.');
+  const versionOk = Boolean(version) && version.includes(wantPrefix);
+
+  // Fast filesystem sanity checks (especially useful on macOS where execution can be blocked).
+  const hasStdlib =
+    process.platform === 'win32'
+      ? fs.existsSync(path.join(pythonDir, 'Lib', 'encodings', '__init__.py')) ||
+        fs.existsSync(path.join(pythonDir, 'python312.zip'))
+      : fs.existsSync(path.join(pythonDir, 'lib'));
+
+  // On macOS, verification can be blocked by Gatekeeper/xattrs even if the files are fine.
+  // Avoid deleting/re-downloading in that case; before-pack clears xattrs anyway.
+  const shouldRunImportCheck = process.platform !== 'darwin';
+  let importOk = true;
+  if (shouldRunImportCheck) {
+    const importResult = spawnSync(
+      pythonBinary,
+      ['-c', 'import encodings, ssl, sqlite3; print("ok")'],
+      { encoding: 'utf8', timeout: 10000 }
+    );
+    importOk = importResult.status === 0;
+  }
+
+  return { versionOk, hasStdlib, importOk };
 }
 
 function getCurrentPlatform() {
@@ -217,13 +247,14 @@ async function bundlePython() {
   // Check if already installed
   if (fs.existsSync(pythonBinary)) {
     try {
-      const result = spawnSync(pythonBinary, ['--version'], { encoding: 'utf8', timeout: 5000 });
-      const version = result.stdout?.trim() || result.stderr?.trim();
-      if (version && version.includes(PYTHON_VERSION.split('.').slice(0, 2).join('.'))) {
+      const { versionOk, hasStdlib, importOk } = verifyBundledPython(pythonBinary, pythonDir);
+      if (versionOk && hasStdlib && importOk) {
         log(`✅ Python ${PYTHON_VERSION} already bundled at: ${pythonDir}`);
         return pythonDir;
       } else {
-        log(`🔄 Found different version (${version}), updating to ${PYTHON_VERSION}`);
+        log(
+          `🔄 Bundled Python failed verification (versionOk=${versionOk}, hasStdlib=${hasStdlib}, importOk=${importOk}); re-downloading ${PYTHON_VERSION}`
+        );
         fs.rmSync(pythonDir, { recursive: true, force: true });
       }
     } catch (error) {
@@ -278,8 +309,9 @@ function isBundledPythonAvailable() {
     return false;
   }
   try {
-    const result = spawnSync(pythonPath, ['--version'], { encoding: 'utf8', timeout: 5000 });
-    return result.status === 0;
+    const pythonDir = path.dirname(pythonPath);
+    const { versionOk, hasStdlib, importOk } = verifyBundledPython(pythonPath, pythonDir);
+    return versionOk && hasStdlib && importOk;
   } catch {
     return false;
   }
