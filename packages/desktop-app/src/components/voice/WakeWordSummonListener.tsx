@@ -465,23 +465,11 @@ export function WakeWordSummonListener() {
     };
   }, [wakeWordSummonEnabled, stableWakeWords.length, isDesktop, isOverlayWindow]);
 
-  // Register interactive learning connection reason separately
+  // Keep interactive-learning runtime flags in sync without driving mic capture/listening.
   useEffect(() => {
-    if (!isDesktop || isOverlayWindow) return;
-
-    // Keep registered even when overlay is active - we still need the connection
-    const shouldRegister = interactiveLearningEnabled;
-    if (shouldRegister) {
-      registerConnectionReasonRef.current('interactiveLearning');
-    }
-
-    return () => {
-      // Only unregister if we registered
-      if (shouldRegister) {
-        unregisterConnectionReasonRef.current('interactiveLearning');
-      }
-    };
-  }, [interactiveLearningEnabled, isDesktop, isOverlayWindow]);
+    setInteractiveLearningEnabledRef.current(interactiveLearningEnabled);
+    setInteractiveLearningDiarizationEnabledRef.current(interactiveLearningDiarizationEnabled);
+  }, [interactiveLearningDiarizationEnabled, interactiveLearningEnabled]);
 
   // Subscribe to voice service for wake word events
   // Keep subscription active even when overlay is active - we still want to detect OTHER agents' wake words
@@ -489,18 +477,11 @@ export function WakeWordSummonListener() {
   useEffect(() => {
     const wakeWords = stableWakeWordsRef.current;
     const shouldListen =
-      (wakeWordSummonEnabled || interactiveLearningEnabled) &&
-      isDesktop &&
-      !isOverlayWindow &&
-      (interactiveLearningEnabled || wakeWords.length > 0);
+      wakeWordSummonEnabled && isDesktop && !isOverlayWindow && wakeWords.length > 0;
 
     if (!shouldListen) {
       return;
     }
-
-    // Update interactive learning setting in voice service
-    setInteractiveLearningEnabledRef.current(interactiveLearningEnabled);
-    setInteractiveLearningDiarizationEnabledRef.current(interactiveLearningDiarizationEnabled);
 
     // Subscribe this component as a "summon listener" - not a full agent session
     // Wake words are aggregated from all agents
@@ -529,8 +510,6 @@ export function WakeWordSummonListener() {
     return unsubscribe;
   }, [
     wakeWordSummonEnabled,
-    interactiveLearningEnabled,
-    interactiveLearningDiarizationEnabled,
     isDesktop,
     isOverlayWindow,
     // Use stable wake words key instead of array to prevent spurious re-runs
@@ -543,10 +522,10 @@ export function WakeWordSummonListener() {
   useEffect(() => {
     const wakeWordsCount = stableWakeWordsRef.current.length;
     const shouldListen =
-      (wakeWordSummonEnabled || interactiveLearningEnabled) &&
+      wakeWordSummonEnabled &&
       isDesktop &&
       !isOverlayWindow &&
-      (interactiveLearningEnabled || wakeWordsCount > 0) &&
+      wakeWordsCount > 0 &&
       !isSystemSuspended;
 
     if (!shouldListen) {
@@ -578,7 +557,6 @@ export function WakeWordSummonListener() {
     }
   }, [
     wakeWordSummonEnabled,
-    interactiveLearningEnabled,
     isDesktop,
     isOverlayWindow,
     // Use stable wake words key instead of length to prevent spurious re-runs
@@ -595,7 +573,7 @@ export function WakeWordSummonListener() {
   // Show errors
   const error = useVoiceServiceStore(state => state.error);
   useEffect(() => {
-    if (!error || (!wakeWordSummonEnabled && !interactiveLearningEnabled)) {
+    if (!error || !wakeWordSummonEnabled) {
       return;
     }
     const normalized = error.trim().toLowerCase();
@@ -613,7 +591,7 @@ export function WakeWordSummonListener() {
     }
     lastErrorRef.current = error;
     showErrorToast(`Wake word summon error: ${error}`);
-  }, [error, interactiveLearningEnabled, showErrorToast, wakeWordSummonEnabled]);
+  }, [error, showErrorToast, wakeWordSummonEnabled]);
 
   return null;
 }
