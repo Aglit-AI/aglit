@@ -47,7 +47,7 @@ const IMAGE_TO_3D_GUIDANCE =
   'IMAGE-TO-3D: For best results when turning an image into a 3D model, pre-edit the reference image to remove the background and increase subject contrast. Use a FULL-BODY image (head-to-toe) where BOTH ARMS and BOTH LEGS are clearly visible. For humanoids, prefer a clean T-pose with arms and legs separated.';
 
 const ARTIFACT_PREVIEW_GUIDANCE =
-  'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. If the output is shown in an app/web page, capture a final visible preview (desktop/browser view or screenshot). Include the final file path/URI in respond_to_user.';
+  'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, and code/text files. For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). 3D model files (.stl/.fbx/.obj/.glb/.gltf) do NOT have a dedicated 3D renderer stream yet; still call p1_file view and, when needed, open in a viewer app and capture a final screenshot/desktop view. Include the final file path/URI in respond_to_user.';
 
 export const resolveOsLabel = (platform: NodeJS.Platform = process.platform): string => {
   switch (platform) {
