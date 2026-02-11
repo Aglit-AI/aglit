@@ -97,6 +97,14 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function getEnvTimeoutMs(name, fallbackMs) {
+  const raw = process.env[name];
+  if (!raw) return fallbackMs;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) return fallbackMs;
+  return Math.floor(parsed);
+}
+
 function readWavPcm(filePath) {
   const wavData = fs.readFileSync(filePath);
   if (wavData.length < 44) {
@@ -746,8 +754,14 @@ async function main() {
   }
   ok('STT transcription returned text (contains "hello")');
 
+  const whisperTimeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_VOICE_WS_WHISPER_TIMEOUT_MS',
+    process.platform === 'win32' ? 120_000 : 45_000
+  );
+  const wakeWordTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_VOICE_WS_WAKEWORD_TIMEOUT_MS', 60_000);
+
   // 3) Voice websocket + Whisper path: stream audio directly to /voice/ws and verify transcription.
-  ok(`starting voice websocket + Whisper probe on ${wsUrl}`);
+  ok(`starting voice websocket + Whisper probe on ${wsUrl} (timeout=${whisperTimeoutMs}ms)`);
   const whisperProbe = await runVoiceWebSocketProbe({
     wsUrl,
     audioPath: ttsOutPath,
@@ -759,7 +773,7 @@ async function main() {
       disableWakeWord: true,
       wakeWords: [],
     },
-    timeoutMs: 45_000,
+    timeoutMs: whisperTimeoutMs,
     realtimeFactor: 0.35,
     successPredicate: (msg, events) => {
       if (msg.type === 'transcription' && typeof msg.text === 'string') {
@@ -785,7 +799,7 @@ async function main() {
   ok('voice websocket Whisper probe passed (transcription contains "hello")');
 
   // 4) Wake-word smart summon path: stream wake-word audio and require wake_word_detected.
-  ok(`starting wake-word smart summon probe on ${wsUrl}`);
+  ok(`starting wake-word smart summon probe on ${wsUrl} (timeout=${wakeWordTimeoutMs}ms)`);
   const wakeWordProbe = await runVoiceWebSocketProbe({
     wsUrl,
     audioPath: wakeWordOutPath,
@@ -797,7 +811,7 @@ async function main() {
       disableWakeWord: false,
       wakeWords: ['lucas', 'hey lucas'],
     },
-    timeoutMs: 60_000,
+    timeoutMs: wakeWordTimeoutMs,
     realtimeFactor: 1,
     // Keep sending duplicate config updates while streaming audio. This catches
     // regressions where config refreshes reset wake-word capture state mid-utterance.
