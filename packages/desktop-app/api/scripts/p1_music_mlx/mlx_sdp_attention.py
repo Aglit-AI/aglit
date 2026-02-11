@@ -22,7 +22,7 @@ class SDPAWeights:
     to_out_b: mx.array
 
 
-_W_T_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
+_W_T_CACHE: dict[int, mx.array] = {}
 
 
 def linear(
@@ -42,15 +42,21 @@ def linear(
         y = quantized_linear(x_acc, w.astype(mx.float16), (b.astype(mx.float16) if b is not None else None), quant)
         return y.astype(x.dtype)
 
-    key = (id(w), accum_dtype)
+    # Cache transpose in the original weight dtype (typically fp16). We deliberately
+    # do not cache fp32-cast transposes to avoid ballooning memory.
+    key = id(w)
     w_t = _W_T_CACHE.get(key)
     if w_t is None:
-        w_t = mx.transpose(w.astype(accum_dtype))
+        w_t = mx.transpose(w)
         _W_T_CACHE[key] = w_t
     y = mx.matmul(x_acc, w_t)
     if b is not None:
         y = y + b.astype(accum_dtype)
     return y.astype(x.dtype)
+
+
+def clear_caches() -> None:
+    _W_T_CACHE.clear()
 
 
 def sdp_cross_attention_forward(
@@ -67,6 +73,8 @@ def sdp_cross_attention_forward(
     attn_compute_dtype: mx.Dtype = mx.float16,
     softmax_dtype: mx.Dtype = mx.float32,
     parity_fp32: bool = True,
+    accum_fp32: bool = False,
+    use_fast_sdp: bool = True,
     quant: Optional[QuantConfig] = None,
 ) -> mx.array:
     """
@@ -81,7 +89,7 @@ def sdp_cross_attention_forward(
     head_dim = dim // heads
     scale = 1.0 / math.sqrt(head_dim)
 
-    accum_dtype = mx.float32 if parity_fp32 else mx.float16
+    accum_dtype = mx.float32 if (parity_fp32 or accum_fp32) else mx.float16
 
     q = linear(hidden_states, weights.to_q_w, weights.to_q_b, accum_dtype=accum_dtype, quant=quant)
     k = linear(encoder_hidden_states, weights.to_k_w, weights.to_k_b, accum_dtype=accum_dtype, quant=quant)
@@ -98,13 +106,9 @@ def sdp_cross_attention_forward(
 
     # Attention math.
     #
-    # For parity we keep the explicit stable softmax; for performance we use MLX's
+    # For parity we keep the explicit stable softmax. For performance we use MLX's
     # fused SDPA implementation which is dramatically faster on Metal.
-    # For parity mode, keep attention math in fp32 to better match torch's SDPA behavior
-    # and to avoid fp16 overflow in deep stacks.
-    # With encoder masks enabled, keep attention math in fp32 for stability. The masked path
-    # adds large negative biases which are prone to fp16 underflow/NaNs in deep stacks.
-    if parity_fp32 or (encoder_attention_mask is not None):
+    if parity_fp32:
         q_attn = q.astype(mx.float32)
         k_attn = k.astype(mx.float32)
         v_attn = v.astype(mx.float32)
@@ -113,16 +117,18 @@ def sdp_cross_attention_forward(
         k_attn = k.astype(attn_compute_dtype)
         v_attn = v.astype(attn_compute_dtype)
 
-    # NOTE: We must support encoder attention masks for correct CFG/uncond behavior in ACE-Step.
-    # MLX's fused SDPA may or may not support additive masks consistently across versions, so
-    # fall back to the explicit path when a mask is provided.
-    if (
-        encoder_attention_mask is None
-        and (not parity_fp32)
-        and hasattr(mx, "fast")
-        and hasattr(mx.fast, "scaled_dot_product_attention")
-    ):
-        out = mx.fast.scaled_dot_product_attention(q_attn, k_attn, v_attn, scale=scale, mask=None)
+    if use_fast_sdp and (not parity_fp32) and hasattr(mx, "fast") and hasattr(mx.fast, "scaled_dot_product_attention"):
+        # mx.fast.scaled_dot_product_attention supports boolean and additive masks.
+        # Our encoder_attention_mask is [B, S2] with 1=keep, 0=mask; convert to broadcastable bool.
+        sdpa_mask = None
+        if encoder_attention_mask is not None:
+            m = encoder_attention_mask
+            if m.dtype != mx.bool_:
+                m = m.astype(mx.float32) > mx.array(0.5, dtype=mx.float32)
+            # [B, S2] -> [B, 1, 1, S2]
+            m = mx.reshape(m, (int(m.shape[0]), 1, 1, int(m.shape[1])))
+            sdpa_mask = m
+        out = mx.fast.scaled_dot_product_attention(q_attn, k_attn, v_attn, scale=scale, mask=sdpa_mask)
     else:
         scores = mx.matmul(q_attn, mx.transpose(k_attn, (0, 1, 3, 2))) * scale
         if encoder_attention_mask is not None:
@@ -149,7 +155,7 @@ def sdp_cross_attention_forward(
         out,
         weights.to_out_w,
         weights.to_out_b,
-        accum_dtype=(mx.float32 if parity_fp32 else mx.float16),
+        accum_dtype=accum_dtype,
         quant=quant,
     ).astype(dtype)
     return out

@@ -726,18 +726,43 @@ const run = async () => {
         throw new Error('Unable to resolve videoId for transcript fetch.');
       }
 
-      transcription = await fetchTranscriptViaPython(resolvedVideoId);
+      // Prefer extracting captions directly (no external python dependency).
+      const extracted = await extractTranscription(nav.windowId);
+      if (Array.isArray(extracted)) {
+        transcription = extracted;
+        debugInfo.stage = 'caption_extraction_completed';
+      } else {
+        debugInfo.stage = 'caption_extraction_failed';
+        debugInfo.captionExtractionDebug = extracted?._debug;
+      }
+
+      // Optional fallback to Python (explicitly configured only).
+      if (!transcription.length) {
+        const hasExplicitPython = Boolean(process.env.AGLIT_YOUTUBE_PYTHON);
+        if (!hasExplicitPython) {
+          throw new Error(
+            'No captions/transcript available via in-browser extraction. ' +
+              'If you want the python fallback, set AGLIT_YOUTUBE_PYTHON to a python3 with youtube-transcript-api installed.'
+          );
+        }
+
+        debugInfo.stage = 'python_fallback_starting';
+        transcription = await fetchTranscriptViaPython(resolvedVideoId);
+        debugInfo.stage = 'python_fallback_completed';
+      }
+
       transcription = transcription.map(entry => ({
         ...entry,
         text: sanitizeTranscriptText(entry.text),
       }));
+
       transcriptionTotal = transcription.length;
       if (transcriptionTotal > MAX_TRANSCRIPTION_ENTRIES) {
         transcriptionPath = tmpPath('youtube-transcription.json');
         fs.writeFileSync(transcriptionPath, safeStringify(transcription));
         transcription = transcription.slice(0, MAX_TRANSCRIPTION_ENTRIES);
       }
-      debugInfo.stage = 'transcript_api_completed';
+
       debugInfo.transcriptionCount = transcription.length;
       debugInfo.transcriptionTotal = transcriptionTotal;
 

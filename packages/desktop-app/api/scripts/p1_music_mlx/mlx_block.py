@@ -9,8 +9,8 @@ from mlx_lite_la_attention import LiteLAWeights, lite_la_attention_forward
 from mlx_quant import QuantConfig
 from mlx_sdp_attention import SDPAWeights, sdp_cross_attention_forward
 
-_CONV1D_W_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
-_CONV1D_K1_W_T_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
+_CONV1D_W_CACHE: dict[int, mx.array] = {}
+_CONV1D_K1_W_T_CACHE: dict[int, mx.array] = {}
 _CONV1D_K1_W2_CACHE: dict[int, mx.array] = {}
 
 
@@ -54,12 +54,11 @@ def conv1d_nlc(
         and int(padding) == 0
         and int(dilation) == 1
     ):
-        key = (id(w_torch), accum_dtype)
+        key = id(w_torch)
         w_t = _CONV1D_K1_W_T_CACHE.get(key)
         if w_t is None:
             # Torch: [Cout, Cin, 1] -> [Cin, Cout] for matmul with x:[N,L,Cin].
-            w2 = w_torch[:, :, 0].astype(accum_dtype)
-            w_t = mx.transpose(w2)
+            w_t = mx.transpose(w_torch[:, :, 0])
             _CONV1D_K1_W_T_CACHE[key] = w_t
         x_acc = x_nlc.astype(accum_dtype)
         # Prefer a 2D matmul; tends to map to faster GEMM kernels than a 3D batched matmul.
@@ -82,16 +81,22 @@ def conv1d_nlc(
         y = mx.reshape(y2, (n, l, int(y2.shape[-1])))
         return y.astype(x_nlc.dtype)
 
-    key = (id(w_torch), accum_dtype)
+    key = id(w_torch)
     w = _CONV1D_W_CACHE.get(key)
     if w is None:
-        w = mx.transpose(w_torch, (0, 2, 1)).astype(accum_dtype)
+        w = mx.transpose(w_torch, (0, 2, 1))
         _CONV1D_W_CACHE[key] = w
     x_acc = x_nlc.astype(accum_dtype)
     y = mx.conv1d(x_acc, w, stride=stride, padding=padding, dilation=dilation, groups=groups)
     if b is not None:
         y = y + b.astype(accum_dtype)
     return y.astype(x_nlc.dtype)
+
+
+def clear_caches() -> None:
+    _CONV1D_W_CACHE.clear()
+    _CONV1D_K1_W_T_CACHE.clear()
+    _CONV1D_K1_W2_CACHE.clear()
 
 
 @dataclass(frozen=True)
@@ -124,12 +129,17 @@ def block_forward(
     eps: float = 1e-6,
     attn_fp32: bool = True,
     parity_fp32: bool = True,
+    accum_fp32: bool = False,
+    cross_attn_accum_fp32: bool = False,
+    use_fast_sdp: bool = True,
     quant: Optional[QuantConfig] = None,
 ) -> mx.array:
     dim = hidden_states.shape[-1]
     head_dim = int(cos.shape[-1])
     heads = int(dim // head_dim)
-    accum_dtype = mx.float32 if parity_fp32 else mx.float16
+    norm_fp32 = bool(parity_fp32 or accum_fp32)
+    accum_dtype = mx.float32 if norm_fp32 else mx.float16
+    attn_proj_accum_fp32 = bool(parity_fp32 or accum_fp32 or cross_attn_accum_fp32)
 
     # AdaLN params
     N = hidden_states.shape[0]
@@ -137,7 +147,7 @@ def block_forward(
     shift_msa, scale_msa, gate_msa, shift_mlp, scale_mlp, gate_mlp = mx.split(adaln, 6, axis=1)
 
     # Norm1 + modulate
-    norm1_out = rms_norm(hidden_states, eps=eps, parity_fp32=parity_fp32)
+    norm1_out = rms_norm(hidden_states, eps=eps, parity_fp32=norm_fp32)
     norm1 = norm1_out * (1.0 + scale_msa) + shift_msa
 
     # Self-attn (LiteLA)
@@ -148,6 +158,7 @@ def block_forward(
         cos=cos,
         sin=sin,
         parity_fp32=parity_fp32,
+        accum_fp32=attn_proj_accum_fp32,
         quant=quant,
     )
     hs_after_self = hidden_states + (gate_msa * attn_out)
@@ -173,12 +184,14 @@ def block_forward(
         attn_compute_dtype=attn_compute_dtype,
         softmax_dtype=softmax_dtype,
         parity_fp32=parity_fp32,
+        accum_fp32=attn_proj_accum_fp32,
+        use_fast_sdp=bool(use_fast_sdp),
         quant=quant,
     )
     hs_after_cross = hs_after_self + cross_out
 
     # Norm2 + modulate
-    norm2_out = rms_norm(hs_after_cross, eps=eps, parity_fp32=parity_fp32)
+    norm2_out = rms_norm(hs_after_cross, eps=eps, parity_fp32=norm_fp32)
     norm2 = norm2_out * (1.0 + scale_mlp) + shift_mlp
 
     # FFN (GLUMBConv)

@@ -27,25 +27,21 @@ type IpcResponse =
 const HANDSHAKE_TYPE = 'handshake';
 
 const defaultUserDataPath = (): string => {
+  const isDevMode =
+    process.env.AGLIT_DEV_MODE === '1' ||
+    process.env.NODE_ENV === 'development' ||
+    process.env.AGLIT_ENV === 'development';
+
   if (process.platform === 'darwin') {
-    // Prefer dev when it exists, fallback to prod.
     const dev = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
     const prod = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
-    try {
-      const devConfig = path.join(dev, 'ipc', 'sdk-ipc.json');
-      if (fs.existsSync(devConfig)) return dev;
-    } catch {
-      // ignore
-    }
-    return prod;
+    return isDevMode ? dev : prod;
   }
   if (process.platform === 'win32') {
-    return path.join(
-      process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
-      'Aglit AI (Dev)'
-    );
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return path.join(appData, isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI');
   }
-  return path.join(os.homedir(), '.config', 'Aglit AI (Dev)');
+  return path.join(os.homedir(), '.config', isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI');
 };
 
 const resolveIpcConfigPath = (): string => {

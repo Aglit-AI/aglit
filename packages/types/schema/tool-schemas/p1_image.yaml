@@ -143,7 +143,11 @@ p1_image:
             type: string
           useFluxFill:
             type: boolean
-            description: ComfyUI only. Use FLUX Fill model/workflow when available.
+            description: >
+              ComfyUI only. Use the FLUX.1 Fill [dev] inpaint model/workflow when available.
+              WARNING: Extremely memory intensive (expect tens of GB). The FLUX.1 Fill [dev] weights are under
+              the FLUX.1 [dev] Non-Commercial License; commercial/production model use requires a separate license
+              from Black Forest Labs (see LICENSE.md in the model repo).
           maskFeatherPx:
             type: number
             description: mflux only. Gaussian blur radius applied to mask before compositing to reduce seams.

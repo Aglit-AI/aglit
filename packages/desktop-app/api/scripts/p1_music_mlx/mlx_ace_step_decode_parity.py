@@ -74,6 +74,22 @@ def main() -> None:
     parser.add_argument("--atol", type=float, default=0.08)
     parser.add_argument("--rtol", type=float, default=0.08)
     parser.add_argument("--attn-fp32", action="store_true", help="Compute MLX cross-attn matmuls in fp32.")
+    parser.add_argument(
+        "--mlx-fast",
+        action="store_true",
+        help="Use MLX fast path (fp16 accum + mx.fast.scaled_dot_product_attention).",
+    )
+    parser.add_argument(
+        "--accum-fp32",
+        action="store_true",
+        help="Keep linear/conv accumulations in fp32 while still using fast attention path.",
+    )
+    parser.add_argument(
+        "--mask-last",
+        type=int,
+        default=0,
+        help="Mask the last N encoder tokens (encoder_attention_mask=0).",
+    )
     parser.add_argument("--timestep", type=int, default=500)
     parser.add_argument("--runtime-path", default="", help="ACE-Step runtime path (contains acestep/).")
     parser.add_argument("--checkpoint-path", default="", help="ACE-Step checkpoints path.")
@@ -134,13 +150,21 @@ def main() -> None:
     rng = np.random.default_rng(args.seed)
     latent_np = rng.standard_normal((1, 8, int(args.height), int(args.width)), dtype=np.float32).astype(np.float16)
     enc_np = rng.standard_normal((1, int(args.ctx_len), dim), dtype=np.float32).astype(np.float16)
+    enc_mask_np = np.ones((1, int(args.ctx_len)), dtype=np.float32)
+    if int(args.mask_last) > 0:
+        n = min(int(args.mask_last), int(args.ctx_len))
+        enc_mask_np[:, -n:] = 0.0
 
     latent_t = torch.from_numpy(latent_np).to(device=torch_device, dtype=torch.float16)
     enc_t = torch.from_numpy(enc_np).to(device=torch_device, dtype=torch.float16)
+    enc_mask_t = torch.from_numpy(enc_mask_np).to(device=torch_device, dtype=torch.float16)
     timestep_t = torch.tensor([int(args.timestep)], device=torch_device, dtype=torch.int64)
+    # ACE-Step cross-attn path expects an attention_mask even when it is all-ones.
+    attn_mask_t = torch.ones((1, int(args.width)), device=torch_device, dtype=torch.float16)
 
     latent_mx = mx.array(latent_np)
     enc_mx = mx.array(enc_np)
+    enc_mask_mx = mx.array(enc_mask_np)
     timestep_mx = mx.array(np.array([int(args.timestep)], dtype=np.int64))
 
     # Rotary cos/sin via torch rotary (matches ACE-Step).
@@ -322,8 +346,8 @@ def main() -> None:
             out_t = blk(
                 hidden_states=out_t,
                 encoder_hidden_states=enc_t,
-                attention_mask=None,
-                encoder_attention_mask=None,
+                attention_mask=attn_mask_t,
+                encoder_attention_mask=enc_mask_t,
                 rotary_freqs_cis=freqs,
                 rotary_freqs_cis_cross=freqs_cross,
                 temb=temb,
@@ -397,7 +421,9 @@ def main() -> None:
         stages["embedded_timestep"] = _stage_stats(np.array(emb_mx), embedded_timestep.detach().to("cpu").numpy())
 
         # patch embed tokens
-        hs_mx2 = patch_embed_forward(latent_mx, weights=w_mlx.patch_embed)
+        hs_mx2 = patch_embed_forward(
+            latent_mx, weights=w_mlx.patch_embed, accum_fp32=(not bool(args.mlx_fast) or bool(args.accum_fp32))
+        )
         mx.eval(hs_mx2)
         stages["patch_embed"] = _stage_stats(np.array(hs_mx2), hs.detach().to("cpu").numpy())
     except Exception as err:
@@ -408,9 +434,12 @@ def main() -> None:
         latent_mx,
         timestep=timestep_mx,
         encoder_hidden_states=enc_mx,
+        encoder_attention_mask=enc_mask_mx,
         output_length=int(args.width),
         weights=w_mlx,
         attn_fp32=bool(args.attn_fp32),
+        parity_fp32=(not bool(args.mlx_fast)),
+        accum_fp32=bool(args.accum_fp32),
     )
     mx.eval(out_mx)
     ms_mlx = int((time.time() - t1) * 1000)

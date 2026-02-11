@@ -21,7 +21,7 @@ class LiteLAWeights:
     to_out_b: mx.array
 
 
-_W_T_CACHE: dict[tuple[int, mx.Dtype], mx.array] = {}
+_W_T_CACHE: dict[int, mx.array] = {}
 
 
 def linear(
@@ -39,15 +39,21 @@ def linear(
         y = quantized_linear(x_acc, w.astype(mx.float16), (b.astype(mx.float16) if b is not None else None), quant)
         return y.astype(x.dtype)
 
-    key = (id(w), accum_dtype)
+    # Cache transpose in the original weight dtype (typically fp16) to avoid
+    # ballooning memory when switching accumulation modes.
+    key = id(w)
     w_t = _W_T_CACHE.get(key)
     if w_t is None:
-        w_t = mx.transpose(w.astype(accum_dtype))
+        w_t = mx.transpose(w)
         _W_T_CACHE[key] = w_t
     y = mx.matmul(x_acc, w_t)
     if b is not None:
         y = y + b.astype(accum_dtype)
     return y.astype(x.dtype)
+
+
+def clear_caches() -> None:
+    _W_T_CACHE.clear()
 
 
 def lite_la_attention_forward(
@@ -60,6 +66,7 @@ def lite_la_attention_forward(
     eps: float = 1e-15,
     pad_val: float = 1.0,
     parity_fp32: bool = True,
+    accum_fp32: bool = False,
     quant: Optional[QuantConfig] = None,
 ) -> mx.array:
     """
@@ -72,7 +79,7 @@ def lite_la_attention_forward(
     # Torch implementation casts q/k/v to float() before the LiteLA matmuls and the
     # normalization divide. Keeping those parts in fp32 is important for stability
     # (fp16 underflows eps and can produce inf/NaN -> audible static).
-    proj_accum_dtype = mx.float32 if parity_fp32 else mx.float16
+    proj_accum_dtype = mx.float32 if (parity_fp32 or accum_fp32) else mx.float16
 
     # Projections: [B, S, inner_dim]
     q = linear(hidden_states, weights.to_q_w, weights.to_q_b, accum_dtype=proj_accum_dtype, quant=quant)

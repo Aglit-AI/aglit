@@ -359,7 +359,12 @@ async function main() {
   // 3) Kokoro helper artifacts exist and (if models are present) can reach ready.
   if (process.platform === 'darwin') {
     // Use an isolated userData directory so this smoke test behaves like a fresh customer machine.
-    const smokeUserData = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-userdata-'));
+    // Allow a caller (e.g. smoke-prod-release) to provide a stable smoke userData so multiple
+    // smoke phases can reuse extracted venvs/models without redownloading.
+    const overrideSmokeUserData = (process.env.AGLIT_SMOKE_USER_DATA_PATH || '').trim();
+    const smokeUserData = overrideSmokeUserData
+      ? path.resolve(overrideSmokeUserData)
+      : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-userdata-'));
     process.env.AGLIT_USER_DATA_PATH = smokeUserData;
     process.env.AGLIT_AI_PATH = resourcesRoot;
 

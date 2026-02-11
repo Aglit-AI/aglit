@@ -1,0 +1,235 @@
+#!/usr/bin/env node
+
+/**
+ * Production canary smoke test that launches the packaged app and validates:
+ * - SDK IPC is available
+ * - Kokoro TTS via p1_avatar action=speak (file output)
+ * - Whisper STT via p1_office tool=transcribe (file mode)
+ * - JS custom tools execute in production and can call nested tools via @aglit-ai/sdk
+ *
+ * This is intentionally E2E: it talks to the running app via @aglit-ai/sdk IPC, not via repo internals.
+ *
+ * Inputs:
+ * - AGLIT_SMOKE_APP_RESOURCES_ROOT: <App>.app/Contents/Resources (mac) or .../resources (win/linux unpacked)
+ * - AGLIT_SMOKE_APP_EXEC_PATH: Path to the packaged app executable (optional on mac if resources root is provided)
+ * - AGLIT_SMOKE_USER_DATA_PATH: UserData dir to use (optional; will be created if missing)
+ * - AGLIT_RUNTIME_ASSET_BASE_URL: file://.../runtime-assets (recommended to avoid network)
+ */
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const net = require('net');
+const { spawn } = require('child_process');
+
+function fail(message) {
+  console.error(`\n[smoke-prod-canary] FAIL: ${message}`);
+  process.exit(1);
+}
+
+function ok(message) {
+  console.log(`[smoke-prod-canary] OK: ${message}`);
+}
+
+function ensureDir(dirPath) {
+  fs.mkdirSync(dirPath, { recursive: true });
+}
+
+function fileExists(p) {
+  try {
+    return fs.existsSync(p);
+  } catch {
+    return false;
+  }
+}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function waitForFile(targetPath, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (fileExists(targetPath)) return true;
+    await sleep(200);
+  }
+  return false;
+}
+
+async function pickFreePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.unref();
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      const port = typeof addr === 'object' && addr ? addr.port : null;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function resolveMacAppExecFromResources(resourcesRoot) {
+  const appBundlePath = path.resolve(resourcesRoot, '..', '..'); // .../<App>.app
+  const execName = 'Aglit AI';
+  return path.join(appBundlePath, 'Contents', 'MacOS', execName);
+}
+
+function resolveWindowsExecFromResources(resourcesRoot) {
+  // resourcesRoot is typically .../win-unpacked/resources
+  const unpackedRoot = path.resolve(resourcesRoot, '..');
+  return path.join(unpackedRoot, 'Aglit AI.exe');
+}
+
+function resolveLinuxExecFromResources(resourcesRoot) {
+  // For linux-unpacked, executable is usually at .. (sibling of resources). Name varies by productName.
+  const unpackedRoot = path.resolve(resourcesRoot, '..');
+  const candidates = [
+    path.join(unpackedRoot, 'Aglit AI'),
+    path.join(unpackedRoot, 'aglit-ai'),
+    path.join(unpackedRoot, 'AglitAI'),
+  ];
+  for (const c of candidates) {
+    if (fileExists(c)) return c;
+  }
+  return null;
+}
+
+async function main() {
+  const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+  if (!resourcesRoot) {
+    fail(
+      'AGLIT_SMOKE_APP_RESOURCES_ROOT is required (e.g. /Applications/Aglit AI.app/Contents/Resources)'
+    );
+  }
+  const resolvedResourcesRoot = path.resolve(resourcesRoot);
+  if (!fileExists(resolvedResourcesRoot)) {
+    fail(`resources root not found at ${resolvedResourcesRoot}`);
+  }
+
+  const runtimeAssetBaseUrl = (process.env.AGLIT_RUNTIME_ASSET_BASE_URL || '').trim();
+  if (!runtimeAssetBaseUrl) {
+    console.warn(
+      '[smoke-prod-canary] WARN: AGLIT_RUNTIME_ASSET_BASE_URL is not set (may download runtime assets from network).'
+    );
+  }
+
+  const overrideUserData = (process.env.AGLIT_SMOKE_USER_DATA_PATH || '').trim();
+  const smokeUserData = overrideUserData
+    ? path.resolve(overrideUserData)
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-canary-userdata-'));
+  ensureDir(smokeUserData);
+
+  const ipcDir = path.join(smokeUserData, 'ipc');
+  ensureDir(ipcDir);
+  const ipcConfigPath = path.join(ipcDir, 'sdk-ipc.json');
+
+  const serverPort = await pickFreePort();
+  if (!serverPort) fail('failed to resolve a free SERVER_PORT');
+
+  let appExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
+  if (!appExecPath) {
+    if (process.platform === 'darwin') {
+      appExecPath = resolveMacAppExecFromResources(resolvedResourcesRoot);
+    } else if (process.platform === 'win32') {
+      appExecPath = resolveWindowsExecFromResources(resolvedResourcesRoot);
+    } else {
+      appExecPath = resolveLinuxExecFromResources(resolvedResourcesRoot) || '';
+    }
+  }
+  if (!appExecPath) {
+    fail('Could not resolve app exec path; set AGLIT_SMOKE_APP_EXEC_PATH explicitly.');
+  }
+  appExecPath = path.resolve(appExecPath);
+  if (!fileExists(appExecPath)) {
+    fail(`app executable not found at ${appExecPath}`);
+  }
+
+  const env = {
+    ...process.env,
+    NODE_ENV: 'production',
+    // Prevent single-instance enforcement from killing this smoke run if a user has the app open.
+    AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
+    // Avoid binding remote-access ports during smoke tests.
+    AGLIT_REMOTE_ACCESS_ENABLED: '0',
+    // Keep SDK IPC on socket/pipe for automated smoke runs (XPC may require interactive approval).
+    AGLIT_SDK_XPC_ONLY: '0',
+    AGLIT_SDK_ROTATE_TOKEN_ON_START: '1',
+    // Isolated state so smoke runs behave like a fresh customer machine.
+    AGLIT_USER_DATA_PATH: smokeUserData,
+    AGLIT_SDK_IPC_DIR: ipcDir,
+    AGLIT_SDK_IPC_CONFIG_PATH: ipcConfigPath,
+    // Ensure runtime asset downloads resolve to the staged release assets when provided.
+    ...(runtimeAssetBaseUrl ? { AGLIT_RUNTIME_ASSET_BASE_URL: runtimeAssetBaseUrl } : {}),
+    // First MLX boot can be slow on some machines (Metal compilation / model copy). Keep bounded but generous.
+    AGLIT_KOKORO_MLX_STARTUP_TIMEOUT_MS:
+      process.env.AGLIT_KOKORO_MLX_STARTUP_TIMEOUT_MS || '600000',
+    // Point app resource discovery at the packaged bundle resources.
+    AGLIT_AI_PATH: resolvedResourcesRoot,
+    // Avoid port conflicts with any other local instance.
+    SERVER_PORT: String(serverPort),
+    PORT: String(serverPort),
+  };
+
+  ok(`launching packaged app: ${appExecPath}`);
+  // IMPORTANT: run with a cwd that is NOT inside the repo. Many path resolvers include
+  // fallback probes like ./dist-electron which can cause the packaged app to accidentally
+  // use local dev artifacts and hide production packaging bugs.
+  const child = spawn(appExecPath, [`--user-data-dir=${smokeUserData}`], {
+    env,
+    cwd: os.tmpdir(),
+    stdio: ['ignore', 'ignore', 'ignore'],
+  });
+
+  const cleanup = async () => {
+    try {
+      if (child.exitCode !== null) return;
+      if (process.platform === 'win32') {
+        // Best-effort recursive kill on Windows.
+        const { execSync } = require('child_process');
+        execSync(`taskkill /F /PID ${child.pid} /T`, { stdio: 'ignore' });
+        return;
+      }
+      child.kill('SIGTERM');
+      await sleep(2000);
+      if (child.exitCode === null) {
+        child.kill('SIGKILL');
+      }
+    } catch {}
+  };
+
+  process.on('SIGINT', () => cleanup().finally(() => process.exit(1)));
+  process.on('SIGTERM', () => cleanup().finally(() => process.exit(1)));
+
+  try {
+    const gotConfig = await waitForFile(ipcConfigPath, 120_000);
+    if (!gotConfig) {
+      fail(`SDK IPC config did not appear after 120s at ${ipcConfigPath}`);
+    }
+    ok('SDK IPC config present');
+
+    // Run the canary checks from a separate Node process. In-process SDK IPC calls can wedge
+    // while this parent process is supervising Electron startup.
+    const { spawnSync } = require('child_process');
+    const workerPath = path.join(__dirname, 'smoke-prod-canary-worker.js');
+    const worker = spawnSync(process.execPath, [workerPath], {
+      env: {
+        ...process.env,
+        AGLIT_SDK_IPC_CONFIG_PATH: ipcConfigPath,
+        AGLIT_SDK_IPC_DIR: ipcDir,
+        AGLIT_USER_DATA_PATH: smokeUserData,
+        AGLIT_SMOKE_USER_DATA_PATH: smokeUserData,
+        AGLIT_SDK_XPC_ONLY: '0',
+        AGLIT_SDK_BYPASS_XPC: '1',
+      },
+      stdio: 'inherit',
+    });
+    if (worker.status !== 0) {
+      fail(`worker checks failed (exit=${worker.status ?? 'unknown'})`);
+    }
+
+    ok('PASS');
+  } finally {
+    await cleanup();
+  }
+}
+
+main().catch(err => fail(err && err.stack ? err.stack : String(err)));

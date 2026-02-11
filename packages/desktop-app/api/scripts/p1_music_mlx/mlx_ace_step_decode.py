@@ -45,10 +45,12 @@ def linear_nlc(
     x: [B, T, in]
     """
     x_acc = x.astype(accum_dtype)
-    key = (id(w_torch), accum_dtype)
+    # Cache transpose in the original weight dtype (typically fp16). We deliberately
+    # avoid caching fp32-cast transposes to keep memory bounded.
+    key = (id(w_torch), mx.float16)
     w_t = _W_T_CACHE.get(key)
     if w_t is None:
-        w_t = mx.transpose(w_torch.astype(accum_dtype))
+        w_t = mx.transpose(w_torch)
         _W_T_CACHE[key] = w_t
     y = mx.matmul(x_acc, w_t)
     if b_torch is not None:
@@ -73,15 +75,21 @@ def conv2d_nhwc(
       w: [Cout, kH, kW, Cin/groups]
     """
     x_acc = x_nhwc.astype(accum_dtype)
-    key = (id(w_torch), accum_dtype)
+    # Cache transposed weights in the original dtype (typically fp16).
+    key = (id(w_torch), mx.float16)
     w_acc = _CONV2D_W_CACHE.get(key)
     if w_acc is None:
-        w_acc = mx.transpose(w_torch, (0, 2, 3, 1)).astype(accum_dtype)
+        w_acc = mx.transpose(w_torch, (0, 2, 3, 1))
         _CONV2D_W_CACHE[key] = w_acc
     y = mx.conv2d(x_acc, w_acc, stride=stride, padding=padding, groups=groups)
     if b_torch is not None:
         y = y + b_torch.astype(accum_dtype)
     return y.astype(x_nhwc.dtype)
+
+
+def clear_caches() -> None:
+    _W_T_CACHE.clear()
+    _CONV2D_W_CACHE.clear()
 
 
 def group_norm_nhwc(
@@ -179,14 +187,14 @@ class PatchEmbedWeights:
     gn_eps: float = 1e-6
 
 
-def patch_embed_forward(latent_nchw: mx.array, *, weights: PatchEmbedWeights, parity_fp32: bool = True) -> mx.array:
+def patch_embed_forward(latent_nchw: mx.array, *, weights: PatchEmbedWeights, accum_fp32: bool = True) -> mx.array:
     """
     latent: [B, C, H, W] (Torch convention).
     Returns hidden_states: [B, T, dim] where T = (H/16 * W/1).
     """
     # Convert to NHWC for MLX conv2d.
     x = mx.transpose(latent_nchw, (0, 2, 3, 1))
-    accum_dtype = mx.float32 if parity_fp32 else mx.float16
+    accum_dtype = mx.float32 if accum_fp32 else mx.float16
 
     # Conv2d(kernel=(16,1), stride=(16,1))
     x = conv2d_nhwc(
@@ -238,7 +246,7 @@ def final_layer_forward(
     output_length: int,
     weights: FinalLayerWeights,
     eps: float = 1e-6,
-    parity_fp32: bool = True,
+    accum_fp32: bool = True,
 ) -> mx.array:
     bsz, t, dim = hidden_states.shape
 
@@ -247,12 +255,12 @@ def final_layer_forward(
     shift = ss[:, 0:1, :]
     scale = ss[:, 1:2, :]
 
-    x = t2i_modulate(rms_norm(hidden_states, eps=eps, parity_fp32=parity_fp32), shift, scale)
+    x = t2i_modulate(rms_norm(hidden_states, eps=eps, parity_fp32=bool(accum_fp32)), shift, scale)
     x = linear_nlc(
         x,
         weights.linear_w,
         weights.linear_b,
-        accum_dtype=(mx.float32 if parity_fp32 else mx.float16),
+        accum_dtype=(mx.float32 if accum_fp32 else mx.float16),
     )  # [B, T, patch*out_ch]
 
     # Unpatchify: [B, T, patch_h*patch_w*out_ch] -> [B, out_ch, patch_h, T]
@@ -296,15 +304,19 @@ def decode_forward(
     weights: DecodeWeights,
     attn_fp32: bool = True,
     parity_fp32: bool = True,
+    accum_fp32: bool = False,
+    cross_attn_accum_fp32: bool = False,
+    use_fast_sdp: bool = True,
     quant: QuantConfig | None = None,
 ) -> mx.array:
-    accum_dtype = mx.float32 if parity_fp32 else mx.float16
+    use_fp32 = bool(parity_fp32 or accum_fp32)
+    accum_dtype = mx.float32 if use_fp32 else mx.float16
     # Time embedding
     t_256 = timestep_embedding(timestep, dim=256, flip_sin_to_cos=True, downscale_freq_shift=0.0)
     embedded_timestep = timestep_embedder_forward(t_256, weights=weights.timestep_embedder).astype(mx.float16)
 
     # temb for AdaLN in blocks
-    temb_in = embedded_timestep.astype(mx.float32 if parity_fp32 else mx.float16)
+    temb_in = embedded_timestep.astype(mx.float32 if use_fp32 else mx.float16)
     temb = silu(temb_in).astype(mx.float16)
     temb = linear_nlc(
         mx.expand_dims(temb, axis=1),
@@ -314,7 +326,7 @@ def decode_forward(
     )[:, 0, :]
 
     # PatchEmbed -> [B, T, dim]
-    hidden_states = patch_embed_forward(latent_nchw, weights=weights.patch_embed, parity_fp32=parity_fp32)
+    hidden_states = patch_embed_forward(latent_nchw, weights=weights.patch_embed, accum_fp32=use_fp32)
 
     # Rotary cos/sin for token seq and encoder seq
     seq_len = int(hidden_states.shape[1])
@@ -340,6 +352,9 @@ def decode_forward(
         eps=float(weights.eps),
         attn_fp32=bool(attn_fp32),
         parity_fp32=parity_fp32,
+        accum_fp32=accum_fp32,
+        cross_attn_accum_fp32=cross_attn_accum_fp32,
+        use_fast_sdp=use_fast_sdp,
         quant=quant,
     )
 
@@ -350,6 +365,6 @@ def decode_forward(
         output_length=int(output_length),
         weights=weights.final_layer,
         eps=float(weights.eps),
-        parity_fp32=parity_fp32,
+        accum_fp32=use_fp32,
     )
     return out

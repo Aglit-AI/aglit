@@ -28,6 +28,9 @@ def stack_forward(
     eps: float = 1e-6,
     attn_fp32: bool = True,
     parity_fp32: bool = True,
+    accum_fp32: bool = False,
+    cross_attn_accum_fp32: bool = False,
+    use_fast_sdp: bool = True,
     quant: QuantConfig | None = None,
 ) -> mx.array:
     x = hidden_states
@@ -45,6 +48,9 @@ def stack_forward(
             eps=eps,
             attn_fp32=attn_fp32,
             parity_fp32=parity_fp32,
+            accum_fp32=accum_fp32,
+            cross_attn_accum_fp32=cross_attn_accum_fp32,
+            use_fast_sdp=use_fast_sdp,
             quant=quant,
         )
     return x

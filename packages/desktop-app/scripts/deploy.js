@@ -2289,6 +2289,72 @@ async function packageInstallers({ noSign = false, version = '', previousVersion
   }
 }
 
+function toFileUrlPath(targetPath) {
+  const { pathToFileURL } = require('url');
+  return pathToFileURL(path.resolve(targetPath)).toString();
+}
+
+async function runPackagedSmokeTests({ version }) {
+  const releaseDir = getReleaseDir();
+  const runtimeAssetsDir = path.join(releaseDir, 'runtime-assets');
+  const runtimeAssetBaseUrl = fs.existsSync(runtimeAssetsDir)
+    ? toFileUrlPath(runtimeAssetsDir)
+    : '';
+
+  const env = { ...process.env };
+  if (runtimeAssetBaseUrl) {
+    env.AGLIT_RUNTIME_ASSET_BASE_URL = runtimeAssetBaseUrl;
+  }
+
+  if (process.platform === 'darwin') {
+    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+    const resourcesRoot = path.join(appPath, 'Contents', 'Resources');
+    const execPath = path.join(appPath, 'Contents', 'MacOS', 'Aglit AI');
+
+    if (!fs.existsSync(resourcesRoot)) {
+      error(`Smoke tests: packaged resources missing at ${resourcesRoot}`);
+      process.exit(1);
+    }
+    if (!fs.existsSync(execPath)) {
+      error(`Smoke tests: packaged app executable missing at ${execPath}`);
+      process.exit(1);
+    }
+
+    env.AGLIT_SMOKE_APP_RESOURCES_ROOT = resourcesRoot;
+    env.AGLIT_SMOKE_APP_EXEC_PATH = execPath;
+  } else if (process.platform === 'win32') {
+    // Prefer the unpacked build directory that electron-builder uses to construct installers.
+    const unpackedDir = path.join(releaseDir, 'win-unpacked');
+    const resourcesRoot = path.join(unpackedDir, 'resources');
+    const execPath = path.join(unpackedDir, 'Aglit AI.exe');
+
+    if (!fs.existsSync(resourcesRoot) || !fs.existsSync(execPath)) {
+      error(`Smoke tests: expected win-unpacked artifacts missing at ${unpackedDir}`);
+      error(
+        'Ensure electron-builder produced win-unpacked; if not, build a dir target before deploy.'
+      );
+      process.exit(1);
+    }
+
+    env.AGLIT_SMOKE_APP_RESOURCES_ROOT = resourcesRoot;
+    env.AGLIT_SMOKE_APP_EXEC_PATH = execPath;
+  } else {
+    // Linux support can vary by target output; best-effort using linux-unpacked if present.
+    const unpackedDir = path.join(releaseDir, 'linux-unpacked');
+    const resourcesRoot = path.join(unpackedDir, 'resources');
+    if (!fs.existsSync(resourcesRoot)) {
+      error(`Smoke tests: expected linux-unpacked resources missing at ${resourcesRoot}`);
+      process.exit(1);
+    }
+    env.AGLIT_SMOKE_APP_RESOURCES_ROOT = resourcesRoot;
+  }
+
+  log('Running packaged production smoke tests (prod-deps + prod-canary)...');
+  run('pnpm run smoke:prod-release', { env, stdio: 'inherit' });
+  success('Packaged production smoke tests passed');
+}
+
 function resolveAppBuilderPath() {
   const appBuilderPath = path.join(
     REPO_ROOT,
@@ -2815,6 +2881,9 @@ async function main() {
 
     // 3. Package installers (this also builds the app via pnpm run package)
     await packageInstallers({ noSign, version: newVersion, previousVersion });
+
+    // 3c. Post-package production smoke tests (must pass before creating a GitHub release).
+    await runPackagedSmokeTests({ version: newVersion });
 
     // 3b. Generate Sparkle appcast + deltas (macOS only)
     // Build-only runs are intended for local packaging validation and should not

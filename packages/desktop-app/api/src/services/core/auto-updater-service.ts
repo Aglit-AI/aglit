@@ -1740,10 +1740,56 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     const sparkleRoot = path.join(appCacheRoot, 'org.sparkle-project.Sparkle');
-    const candidateDirs = [
-      path.join(sparkleRoot, 'PersistentDownloads'),
-      path.join(sparkleRoot, 'Installation'),
-    ];
+    // Sparkle commonly writes downloads somewhere under:
+    //   ~/Library/Caches/<bundleId>/org.sparkle-project.Sparkle/...
+    // but the exact subdirectory can vary (and may include nested folders). Monitor the
+    // whole subtree so we don't miss in-progress downloads.
+    const candidateDirs = [sparkleRoot];
+
+    const findLargestRecentFile = (
+      dir: string,
+      maxDepth: number
+    ): { size: number; mtime: number } => {
+      let bestSize = 0;
+      let bestMtime = 0;
+
+      const walk = (current: string, depth: number) => {
+        if (depth > maxDepth) {
+          return;
+        }
+        let entries: fs.Dirent[] = [];
+        try {
+          entries = fs.readdirSync(current, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          const filePath = path.join(current, entry.name);
+          try {
+            if (entry.isDirectory()) {
+              walk(filePath, depth + 1);
+              continue;
+            }
+            if (!entry.isFile()) {
+              continue;
+            }
+            const stat = fs.statSync(filePath);
+            const size = stat.size || 0;
+            const mtime = stat.mtimeMs || 0;
+            // Prefer the most recently modified sizable file.
+            if (mtime > bestMtime || (mtime === bestMtime && size > bestSize)) {
+              bestMtime = mtime;
+              bestSize = size;
+            }
+          } catch {
+            // ignore
+          }
+        }
+      };
+
+      walk(dir, 0);
+      return { size: bestSize, mtime: bestMtime };
+    };
 
     const emitProgress = (transferred: number, now: number) => {
       const lastBytes = this.sparkleProgressLastBytes;
@@ -1759,12 +1805,12 @@ export class AutoUpdaterService extends EventEmitter {
       this.sparkleProgressLastBytes = transferred;
       this.sparkleProgressLastTs = now;
 
-      const percent =
-        total > 0
-          ? Math.min(99, Math.max(0, (transferred / total) * 100))
-          : transferred > 0
-            ? 1
-            : 0;
+      const percent = (() => {
+        if (transferred <= 0) return 0;
+        if (total <= 0) return 1;
+        // Keep the UI from appearing "stuck" at 0% while bytes are flowing.
+        return Math.min(99, Math.max(1, (transferred / total) * 100));
+      })();
       const progress = {
         bytesPerSecond,
         percent,
@@ -1782,27 +1828,15 @@ export class AutoUpdaterService extends EventEmitter {
       try {
         let bestSize = 0;
         let bestMtime = 0;
-
         for (const dir of candidateDirs) {
-          if (!fs.existsSync(dir)) {
-            continue;
-          }
-          const entries = fs.readdirSync(dir, { withFileTypes: true });
-          for (const entry of entries) {
-            if (!entry.isFile()) continue;
-            const filePath = path.join(dir, entry.name);
-            try {
-              const stat = fs.statSync(filePath);
-              const size = stat.size || 0;
-              const mtime = stat.mtimeMs || 0;
-              // Prefer the most recently modified sizable file.
-              if (mtime > bestMtime || (mtime === bestMtime && size > bestSize)) {
-                bestMtime = mtime;
-                bestSize = size;
-              }
-            } catch {
-              // ignore
-            }
+          if (!fs.existsSync(dir)) continue;
+          const candidate = findLargestRecentFile(dir, 5);
+          if (
+            candidate.mtime > bestMtime ||
+            (candidate.mtime === bestMtime && candidate.size > bestSize)
+          ) {
+            bestMtime = candidate.mtime;
+            bestSize = candidate.size;
           }
         }
 

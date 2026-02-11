@@ -220,7 +220,7 @@ def main() -> None:
         ms_time = int((time.time() - t0) * 1000)
 
         t2 = time.time()
-        hidden_states = patch_embed_forward(latent_mx, weights=weights.patch_embed, parity_fp32=bool(args.parity_fp32))
+        hidden_states = patch_embed_forward(latent_mx, weights=weights.patch_embed, accum_fp32=bool(args.parity_fp32))
         mx.eval(hidden_states)
         mx.synchronize()
         ms_patch = int((time.time() - t2) * 1000)
@@ -297,7 +297,7 @@ def main() -> None:
             output_length=int(args.width),
             weights=weights.final_layer,
             eps=float(weights.eps),
-            parity_fp32=bool(args.parity_fp32),
+            accum_fp32=bool(args.parity_fp32),
         )
         mx.eval(y)
         mx.synchronize()

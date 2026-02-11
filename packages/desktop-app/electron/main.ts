@@ -633,6 +633,21 @@ try {
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   app.setName(`Aglit AI${appNameSuffix}`);
 
+  // Allow overriding Electron's userData directory for smoke tests and power users.
+  // This must be set before any app.getPath('userData') calls (and before Electron spawns
+  // Chromium helpers that inherit --user-data-dir).
+  const userDataOverride = (process.env.AGLIT_USER_DATA_PATH || '').trim();
+  if (userDataOverride) {
+    try {
+      const resolved = userDataOverride.startsWith('~/')
+        ? path.join(os.homedir(), userDataOverride.slice(2))
+        : userDataOverride;
+      app.setPath('userData', resolved);
+    } catch (error) {
+      console.warn('⚠️ [Startup] Failed to apply AGLIT_USER_DATA_PATH override:', error);
+    }
+  }
+
   process.env.AGLIT_IS_PACKAGED = app.isPackaged ? '1' : '0';
   process.env.AGLIT_DISABLE_STANDALONE_SERVER_AUTOSTART = '1';
 

@@ -28,6 +28,9 @@ import sys
 import time
 from pathlib import Path
 
+# Avoid tokenizer fork deadlocks when we spawn subprocesses (ffmpeg/afconvert).
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
 
 def _bool(value, default=False):
     if value is None:
@@ -848,6 +851,9 @@ def _run_mlx_diffusion_repaint_or_create(
     attention_head_dim: int,
     attn_fp32: bool,
     parity_fp32: bool,
+    accum_fp32: bool,
+    cross_attn_accum_fp32: bool,
+    use_fast_sdp: bool,
 ):
     import numpy as np  # pylint: disable=import-error,import-outside-toplevel
     import mlx.core as mx  # pylint: disable=import-error,import-outside-toplevel
@@ -972,6 +978,9 @@ def _run_mlx_diffusion_repaint_or_create(
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
                 parity_fp32=bool(parity_fp32),
+                accum_fp32=bool(accum_fp32),
+                cross_attn_accum_fp32=bool(cross_attn_accum_fp32),
+                use_fast_sdp=bool(use_fast_sdp),
             )
             noise_uncond = decode_forward(
                 latents,
@@ -982,6 +991,9 @@ def _run_mlx_diffusion_repaint_or_create(
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
                 parity_fp32=bool(parity_fp32),
+                accum_fp32=bool(accum_fp32),
+                cross_attn_accum_fp32=bool(cross_attn_accum_fp32),
+                use_fast_sdp=bool(use_fast_sdp),
             )
             if do_double:
                 noise_only_text = decode_forward(
@@ -993,6 +1005,9 @@ def _run_mlx_diffusion_repaint_or_create(
                     weights=decode_weights,
                     attn_fp32=bool(attn_fp32),
                     parity_fp32=bool(parity_fp32),
+                    accum_fp32=bool(accum_fp32),
+                    cross_attn_accum_fp32=bool(cross_attn_accum_fp32),
+                    use_fast_sdp=bool(use_fast_sdp),
                 )
                 noise_pred = cfg_double_forward_mlx(
                     cond_output=noise_cond,
@@ -1024,6 +1039,9 @@ def _run_mlx_diffusion_repaint_or_create(
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
                 parity_fp32=bool(parity_fp32),
+                accum_fp32=bool(accum_fp32),
+                cross_attn_accum_fp32=bool(cross_attn_accum_fp32),
+                use_fast_sdp=bool(use_fast_sdp),
             )
 
         # Fail fast on NaNs; writing NaN WAVs is misleading and hard to debug.
@@ -1075,6 +1093,12 @@ def _run_mlx_flowedit_masked_edit(
     decode_weights,
     attn_fp32: bool,
     parity_fp32: bool,
+    accum_fp32: bool,
+    cross_attn_accum_fp32: bool,
+    use_fast_sdp: bool,
+    auto_parity_fallback: bool,
+    guidance_collapse_eps: float,
+    debug_guidance_stats: bool = False,
 ):
     """
     MLX port of `AceStepPipeline.flowedit_diffusion_process()` for masked edit.
@@ -1108,12 +1132,11 @@ def _run_mlx_flowedit_masked_edit(
 
     do_cfg = not (float(guidance_scale) == 0.0 or float(guidance_scale) == 1.0)
     n_min = int(int(steps) * float(edit_n_min))
-    # Interpret edit_n_max as a fraction of the trajectory where 1.0 means "include the final step".
-    # Our loop indices are [0, steps-1], so clamp n_max accordingly.
+    # Match ACE-Step's reference implementation:
+    # n_max is computed as `int(infer_steps * edit_n_max)` and may equal `infer_steps`,
+    # which means the "final sampling" phase never runs and we return zt_edit directly.
     n_max = int(int(steps) * float(edit_n_max))
-    n_max = max(0, min(int(steps) - 1, n_max))
-    if n_max < n_min:
-        n_max = n_min
+    n_max = max(0, min(int(steps), n_max))
     if n_max < n_min:
         n_max = n_min
 
@@ -1126,6 +1149,21 @@ def _run_mlx_flowedit_masked_edit(
     # - During the final sampling phase (i >= n_max), APG momentum is applied to the *target* branch.
     momentum_src = MomentumBufferMLX()
     momentum_tar_last = MomentumBufferMLX()
+    runtime_precision = {
+        "parity_fp32": bool(parity_fp32),
+        "accum_fp32": bool(accum_fp32),
+        "cross_attn_accum_fp32": bool(cross_attn_accum_fp32),
+        "use_fast_sdp": bool(use_fast_sdp),
+    }
+    debug_stats = {
+        "enabled": bool(debug_guidance_stats),
+        "source_first": None,
+        "target_first": None,
+        "auto_fallback": None,
+    }
+
+    def _mean_abs(a: mx.array) -> float:
+        return float(np.array(mx.mean(mx.abs(a.astype(mx.float32)))))
 
     def _predict_cfg(
         latents: mx.array,
@@ -1135,6 +1173,7 @@ def _run_mlx_flowedit_masked_edit(
         encoder_cond_mask: mx.array,
         encoder_uncond_mask: mx.array,
         momentum: MomentumBufferMLX | None,
+        label: str,
     ):
         t_val = np.float32(t)
         if not do_cfg:
@@ -1150,7 +1189,10 @@ def _run_mlx_flowedit_masked_edit(
                 output_length=int(latents.shape[-1]),
                 weights=decode_weights,
                 attn_fp32=bool(attn_fp32),
-                parity_fp32=bool(parity_fp32),
+                parity_fp32=bool(runtime_precision["parity_fp32"]),
+                accum_fp32=bool(runtime_precision["accum_fp32"]),
+                cross_attn_accum_fp32=bool(runtime_precision["cross_attn_accum_fp32"]),
+                use_fast_sdp=bool(runtime_precision["use_fast_sdp"]),
             )
 
         # Batch cond+uncond in one decode_forward call (closer to torch impl).
@@ -1166,9 +1208,58 @@ def _run_mlx_flowedit_masked_edit(
             output_length=int(lat2.shape[-1]),
             weights=decode_weights,
             attn_fp32=bool(attn_fp32),
-            parity_fp32=bool(parity_fp32),
+            parity_fp32=bool(runtime_precision["parity_fp32"]),
+            accum_fp32=bool(runtime_precision["accum_fp32"]),
+            cross_attn_accum_fp32=bool(runtime_precision["cross_attn_accum_fp32"]),
+            use_fast_sdp=bool(runtime_precision["use_fast_sdp"]),
         )
         pred_cond, pred_uncond = mx.split(pred2, 2, axis=0)
+        delta_mean_abs = _mean_abs(pred_cond - pred_uncond)
+        if (
+            bool(auto_parity_fallback)
+            and (not bool(runtime_precision["parity_fp32"]))
+            and delta_mean_abs <= float(guidance_collapse_eps)
+        ):
+            # Fast path collapsed cond/uncond (guidance has no effect). Switch this run
+            # to parity decode so we return an actual edit instead of unchanged audio.
+            runtime_precision["parity_fp32"] = True
+            runtime_precision["accum_fp32"] = False
+            runtime_precision["cross_attn_accum_fp32"] = False
+            runtime_precision["use_fast_sdp"] = False
+            pred2 = decode_forward(
+                lat2,
+                timestep=ts2,
+                encoder_hidden_states=enc2,
+                encoder_attention_mask=mask2,
+                output_length=int(lat2.shape[-1]),
+                weights=decode_weights,
+                attn_fp32=True,
+                parity_fp32=True,
+                accum_fp32=False,
+                cross_attn_accum_fp32=False,
+                use_fast_sdp=False,
+            )
+            pred_cond, pred_uncond = mx.split(pred2, 2, axis=0)
+            delta_mean_abs = _mean_abs(pred_cond - pred_uncond)
+            debug_stats["auto_fallback"] = {
+                "triggered": True,
+                "label": label,
+                "delta_after_fallback": float(delta_mean_abs),
+                "guidance_collapse_eps": float(guidance_collapse_eps),
+                "runtime_precision": {
+                    "parity_fp32": bool(runtime_precision["parity_fp32"]),
+                    "accum_fp32": bool(runtime_precision["accum_fp32"]),
+                    "cross_attn_accum_fp32": bool(runtime_precision["cross_attn_accum_fp32"]),
+                    "use_fast_sdp": bool(runtime_precision["use_fast_sdp"]),
+                },
+            }
+        key = "source_first" if label == "source" else "target_first"
+        if bool(debug_guidance_stats) and debug_stats[key] is None:
+            debug_stats[key] = {
+                "pred_cond_minus_uncond_mean_abs": float(delta_mean_abs),
+                "pred_cond_mean_abs": _mean_abs(pred_cond),
+                "pred_uncond_mean_abs": _mean_abs(pred_uncond),
+            }
         if str(cfg_type).lower() == "cfg":
             return cfg_forward_mlx(cond_output=pred_cond, uncond_output=pred_uncond, cfg_strength=float(guidance_scale))
         # Default to APG (matches ACE-Step flowedit default)
@@ -1208,6 +1299,7 @@ def _run_mlx_flowedit_masked_edit(
                     encoder_cond_mask=encoder_src_mask_mx,
                     encoder_uncond_mask=encoder_src_null_mask_mx,
                     momentum=momentum_src,
+                    label="source",
                 )
                 # Important: no target momentum in phase 1 (closer to torch flowedit.calc_v()).
                 Vt_tar = _predict_cfg(
@@ -1217,6 +1309,7 @@ def _run_mlx_flowedit_masked_edit(
                     encoder_cond_mask=encoder_tar_mask_mx,
                     encoder_uncond_mask=encoder_tar_null_mask_mx,
                     momentum=None,
+                    label="target",
                 )
                 V_delta_avg = V_delta_avg + (Vt_tar.astype(mx.float32) - Vt_src.astype(mx.float32)) / float(
                     max(1, int(edit_n_avg))
@@ -1244,6 +1337,7 @@ def _run_mlx_flowedit_masked_edit(
                 encoder_cond_mask=encoder_tar_mask_mx,
                 encoder_uncond_mask=encoder_tar_null_mask_mx,
                 momentum=momentum_tar_last,
+                label="target",
             )
             xt_tar = xt_tar.astype(mx.float32) + mx.array((t_im1 - t_i), dtype=mx.float32) * Vt_tar.astype(mx.float32)
             xt_tar = xt_tar.astype(mx.float16)
@@ -1252,7 +1346,10 @@ def _run_mlx_flowedit_masked_edit(
         if xt_tar is not None:
             mx.eval(xt_tar)
 
-    return zt_edit if xt_tar is None else xt_tar
+    out = zt_edit if xt_tar is None else xt_tar
+    if bool(debug_guidance_stats):
+        return out, debug_stats
+    return out
 
 
 def run_payload(payload: dict) -> dict:
@@ -1424,7 +1521,19 @@ def run_payload(payload: dict) -> dict:
     # Stability switch: when true, run most decode math in fp32 (closer to torch behavior).
     # This is slower but prevents NaNs/static outputs.
     parity_fp32 = _bool(config.get("parity_fp32"), False)
+    # Quality/stability: keep large projection/FFN accumulations in fp32 even when using
+    # fast attention kernels. This preserves much more of torch behavior without the
+    # massive slowdown of full parity mode (explicit attention softmax).
+    accum_fp32 = _bool(config.get("accum_fp32"), True)
+    # Keep cross-attn projections in fp32 to prevent cond/uncond collapse in fast mode.
+    # This is much cheaper than full accum_fp32/parity_fp32.
+    cross_attn_accum_fp32 = _bool(config.get("cross_attn_accum_fp32"), action == "edit")
+    # Fused MLX SDPA is fastest and currently the most stable path in non-parity mode.
+    use_fast_sdp = _bool(config.get("use_fast_sdp"), True)
+    auto_parity_fallback = _bool(config.get("auto_parity_fallback"), action == "edit")
+    guidance_collapse_eps = _number(config.get("guidance_collapse_eps"), 1.0e-6)
     normalize_output = _bool(config.get("normalize_output"), True)
+    debug_guidance_stats = _bool(config.get("debug_guidance_stats"), False)
 
     # Determine whether we are doing repaint.
     src_audio_path = None
@@ -1622,6 +1731,39 @@ def run_payload(payload: dict) -> dict:
     enc_only_text_mx = mx.array(enc_only_text_t.detach().cpu().numpy().astype(np.float16, copy=False))
     enc_only_text_mask_mx = mx.array(enc_only_text_mask_t.detach().cpu().numpy().astype(np.float32, copy=False))
 
+    conditioning_debug = None
+    if bool(debug_guidance_stats):
+        def _mx_mean_abs(a):
+            return float(np.array(mx.mean(mx.abs(a.astype(mx.float32)))))
+
+        def _masked_mean_abs(a, b, mask):
+            m = (mask.astype(mx.float32) > mx.array(0.5, dtype=mx.float32)).astype(mx.float32)[:, :, None]
+            d = mx.abs((a.astype(mx.float32) - b.astype(mx.float32)) * m)
+            denom = mx.maximum(mx.sum(m), mx.array(1.0, dtype=mx.float32))
+            return float(np.array(mx.sum(d) / denom / mx.array(float(a.shape[-1]), dtype=mx.float32)))
+
+        conditioning_debug = {
+            "target_cond_minus_uncond_mean_abs": _mx_mean_abs(enc_full_mx - enc_null_mx),
+            "target_cond_minus_only_text_mean_abs": _mx_mean_abs(enc_full_mx - enc_only_text_mx),
+            "target_masks_sum": {
+                "cond": float(np.array(mx.sum(enc_full_mask_mx))),
+                "uncond": float(np.array(mx.sum(enc_null_mask_mx))),
+                "only_text": float(np.array(mx.sum(enc_only_text_mask_mx))),
+            },
+            "target_common_masked_cond_minus_uncond_mean_abs": _masked_mean_abs(
+                enc_full_mx, enc_null_mx, mx.minimum(enc_full_mask_mx, enc_null_mask_mx)
+            ),
+        }
+        if task == "edit" and enc_src_mx is not None and enc_src_null_mx is not None:
+            conditioning_debug["source_cond_minus_uncond_mean_abs"] = _mx_mean_abs(enc_src_mx - enc_src_null_mx)
+            conditioning_debug["source_masks_sum"] = {
+                "cond": float(np.array(mx.sum(enc_src_mask_mx))),
+                "uncond": float(np.array(mx.sum(enc_src_null_mask_mx))),
+            }
+            conditioning_debug["source_common_masked_cond_minus_uncond_mean_abs"] = _masked_mean_abs(
+                enc_src_mx, enc_src_null_mx, mx.minimum(enc_src_mask_mx, enc_src_null_mask_mx)
+            )
+
     # 4) Source latents (repaint/edit only)
     src_latents = None
     if task in ("repaint", "edit"):
@@ -1638,8 +1780,9 @@ def run_payload(payload: dict) -> dict:
 
     # 5) Diffusion (MLX)
     t3 = time.time()
+    flowedit_guidance_debug = None
     if task == "edit":
-        lat_mx = _run_mlx_flowedit_masked_edit(
+        flowedit_result = _run_mlx_flowedit_masked_edit(
             src_latents_torch=src_latents,
             seed=int(seed),
             steps=int(infer_steps),
@@ -1659,7 +1802,17 @@ def run_payload(payload: dict) -> dict:
             decode_weights=decode_weights,
             attn_fp32=bool(attn_fp32),
             parity_fp32=bool(parity_fp32),
+            accum_fp32=bool(accum_fp32),
+            cross_attn_accum_fp32=bool(cross_attn_accum_fp32),
+            use_fast_sdp=bool(use_fast_sdp),
+            auto_parity_fallback=bool(auto_parity_fallback),
+            guidance_collapse_eps=float(guidance_collapse_eps),
+            debug_guidance_stats=bool(debug_guidance_stats),
         )
+        if bool(debug_guidance_stats):
+            lat_mx, flowedit_guidance_debug = flowedit_result
+        else:
+            lat_mx = flowedit_result
     else:
         lat_mx = _run_mlx_diffusion_repaint_or_create(
             task=task,
@@ -1689,6 +1842,9 @@ def run_payload(payload: dict) -> dict:
             attention_head_dim=int(tcfg.attention_head_dim),
             attn_fp32=bool(attn_fp32),
             parity_fp32=bool(parity_fp32),
+            accum_fp32=bool(accum_fp32),
+            cross_attn_accum_fp32=bool(cross_attn_accum_fp32),
+            use_fast_sdp=bool(use_fast_sdp),
         )
     ms_diff = int((time.time() - t3) * 1000)
 
@@ -1767,6 +1923,10 @@ def run_payload(payload: dict) -> dict:
             "scheduler_type": str(scheduler_type),
             "retake_variance": float(retake_variance),
             "attn_fp32": bool(attn_fp32),
+            "cross_attn_accum_fp32": bool(cross_attn_accum_fp32),
+            "use_fast_sdp": bool(use_fast_sdp),
+            "auto_parity_fallback": bool(auto_parity_fallback),
+            "guidance_collapse_eps": float(guidance_collapse_eps),
         },
         "audio": {
             "duration_seconds": float(duration_seconds),
@@ -1775,6 +1935,19 @@ def run_payload(payload: dict) -> dict:
             "splice": repaint_splice_meta,
         },
     }
+    if conditioning_debug is not None:
+        details["conditioning_debug"] = conditioning_debug
+    if flowedit_guidance_debug is not None:
+        details["flowedit_guidance_debug"] = flowedit_guidance_debug
+
+    # Best-effort: free transient Metal allocations between runs.
+    try:
+        if hasattr(mx, "clear_cache"):
+            mx.clear_cache()
+        elif hasattr(mx, "metal") and hasattr(mx.metal, "clear_cache"):
+            mx.metal.clear_cache()
+    except Exception:
+        pass
 
     return {
         "success": True,

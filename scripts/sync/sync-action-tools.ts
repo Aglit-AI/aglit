@@ -83,6 +83,42 @@ const copyDir = (source: string, target: string) => {
   }
 };
 
+// Copy non-code support files shipped with a tool (python helpers, fixtures, etc.).
+// We intentionally do NOT copy tool-local shared/ because dist/shared is generated from shared-runtime.
+const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
+  if (!fs.existsSync(srcToolDir)) return;
+  const entries = fs.readdirSync(srcToolDir, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const name = entry.name;
+    if (
+      name === 'main.ts' ||
+      name === 'main.js' ||
+      name === 'spec.openapi.json' ||
+      name === 'metadata.json' ||
+      name === '.DS_Store' ||
+      name === '.npm' ||
+      name === 'shared'
+    ) {
+      continue;
+    }
+
+    // Never ship test artifacts.
+    if (/\.(e2e\.)?test\./.test(name)) continue;
+
+    const srcPath = path.join(srcToolDir, name);
+    const distPath = path.join(distToolDir, name);
+
+    if (entry.isDirectory()) {
+      copyDir(srcPath, distPath);
+      continue;
+    }
+    if (entry.isFile()) {
+      fs.copyFileSync(srcPath, distPath);
+    }
+  }
+};
+
 const readJson = (filePath: string) => {
   const raw = fs.readFileSync(filePath, 'utf-8');
   return JSON.parse(raw);
@@ -332,6 +368,10 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   const srcToolDir = path.join(toolPackage.toolsRoot, toolId);
   const distToolDir = path.join(toolPackage.distToolsRoot, toolId);
   ensureDir(distToolDir);
+
+  // Copy any extra support files alongside main.js/metadata.json (e.g. python helpers).
+  copyToolSupportFiles(srcToolDir, distToolDir);
+
   const toolSharedDir = path.join(distToolDir, 'shared');
   copySharedWithJs(toolSharedDir);
   copySdkDist(toolSharedDir);
