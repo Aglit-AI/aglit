@@ -50,6 +50,7 @@ const waitForFileReady = async (
       ? options.minMtimeMs
       : 0;
   let lastSize = -1;
+  let lastMtime = -1;
   let stableCount = 0;
   let firstNonTrivialAt = 0;
   while (Date.now() < deadline) {
@@ -66,17 +67,24 @@ const waitForFileReady = async (
       }
       const stat = await fs.stat(filePath);
       const size = stat.isFile() ? stat.size : -1;
+      const mtime = stat.isFile() ? stat.mtimeMs : -1;
       if (size >= minBytes && stat.mtimeMs >= minMtimeMs) {
         if (!firstNonTrivialAt) firstNonTrivialAt = Date.now();
-        if (size === lastSize) {
+        if (size === lastSize && mtime === lastMtime) {
           stableCount += 1;
         } else {
           stableCount = 0;
           lastSize = size;
+          lastMtime = mtime;
         }
         // Require stability across multiple polls and for a minimum wall time.
         // (A short pause during a long write can otherwise look "stable".)
-        if (stableCount >= 6 && Date.now() - firstNonTrivialAt >= 5000) return true;
+        if (
+          stableCount >= 8 &&
+          Date.now() - firstNonTrivialAt >= 7000 &&
+          Date.now() - mtime >= 2000
+        )
+          return true;
       }
     } catch {
       // ignore
@@ -93,7 +101,12 @@ const waitForFileReady = async (
       return false;
     }
     const stat = await fs.stat(filePath);
-    return stat.isFile() && stat.size >= minBytes && stat.mtimeMs >= minMtimeMs;
+    return (
+      stat.isFile() &&
+      stat.size >= minBytes &&
+      stat.mtimeMs >= minMtimeMs &&
+      Date.now() - stat.mtimeMs >= 1500
+    );
   } catch {
     return false;
   }
@@ -854,9 +867,7 @@ const extractLatestAssistantImageCandidate = async (
     const looksInProgress =
       /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(lowerText) ||
       /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(lowerText);
-    const looksComplete =
-      /\bimage\s+(created|generated|ready)\b/i.test(lowerText) ||
-      /\bdownload\b/i.test(lowerText);
+    const looksComplete = /\bimage\s+(created|generated|ready)\b/i.test(lowerText);
     return looksInProgress && !looksComplete;
   };
   const detectAssistantPending = (turn) => {
@@ -866,11 +877,9 @@ const extractLatestAssistantImageCandidate = async (
       /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(turnText) ||
       /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(turnText) ||
       /\bworking on\b/i.test(turnText);
-    const hasCompletedText =
-      /\bimage\s+(created|generated|ready)\b/i.test(turnText) ||
-      /\bdownload\b/i.test(turnText);
+    const hasCompletedText = /\bimage\s+(created|generated|ready)\b/i.test(turnText);
     const pendingNodes = turn.querySelector(
-      '[role="progressbar"], [aria-busy="true"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-testid*="status" i], [data-state="running" i]'
+      '[role="progressbar"], [aria-busy="true"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-state="running" i]'
     );
     if (hasCompletedText && !pendingNodes) return false;
     if (hasInProgressText && !hasCompletedText) return true;
@@ -1712,7 +1721,7 @@ const run = async () => {
       remainingForGeneration,
       waitedBaseline,
       input.action === 'edit_image'
-        ? { settleMs: 15000, idleMs: 4000, requireGenerationIdle: true }
+        ? { settleMs: 9000, idleMs: 2000, requireGenerationIdle: true }
         : { settleMs: 8000, idleMs: 3000, requireGenerationIdle: true }
     );
     imageUrls = waited.media.imageUrls;

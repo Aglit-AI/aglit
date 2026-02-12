@@ -8,6 +8,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import path from 'node:path';
 
 const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 360000;
@@ -47,9 +48,37 @@ function normalizeParsedResult(parsed: any): any {
   if (typeof parsed !== 'string') {
     return parsed;
   }
+  const clean = (text: string) => {
+    let out = stripExecutionIdSuffix(text);
+    const markers = ['\n\n📁 Full output:', '\n\n[Output truncated', '... [Output truncated'];
+    for (const m of markers) {
+      const idx = out.indexOf(m);
+      if (idx !== -1) out = out.slice(0, idx);
+    }
+    return out.trim();
+  };
+  const cleaned = clean(parsed);
   try {
-    return JSON.parse(parsed);
+    return JSON.parse(cleaned);
   } catch {
+    const firstObj = cleaned.indexOf('{');
+    const lastObj = cleaned.lastIndexOf('}');
+    if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
+      try {
+        return JSON.parse(cleaned.slice(firstObj, lastObj + 1));
+      } catch {
+        // ignore
+      }
+    }
+    const firstArr = cleaned.indexOf('[');
+    const lastArr = cleaned.lastIndexOf(']');
+    if (firstArr !== -1 && lastArr !== -1 && lastArr > firstArr) {
+      try {
+        return JSON.parse(cleaned.slice(firstArr, lastArr + 1));
+      } catch {
+        // ignore
+      }
+    }
     return parsed;
   }
 }
@@ -66,12 +95,13 @@ async function invokeTool(payload: Record<string, unknown>) {
     throw new Error(result.error || 'Invoke failed');
   }
 
-  const parsed = normalizeParsedResult(parseToolResultJson(result));
+  const outer = normalizeParsedResult(parseToolResultJson(result));
+  const parsed = normalizeParsedResult(outer?.result ?? outer);
   if (parsed?.success === false) {
     const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
     throw new Error(errorText);
   }
-  return parsed?.result ?? parsed;
+  return parsed;
 }
 
 let testAgentId = 'root-agent';
@@ -133,6 +163,7 @@ async function main() {
 
   let generatedPath: string | undefined;
   try {
+    const startedAt = Date.now();
     const result = await invokeTool({
       action: 'generate_image',
       prompt: 'Create an image: a potato jumping on a rainbow',
@@ -146,8 +177,18 @@ async function main() {
     const ok = !!filePath && (await waitForFile(filePath, 60000));
     results.push({ name: 'generate_image_download', passed: ok });
     console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
+    console.log('   elapsed_ms:', Date.now() - startedAt);
     if (!ok) {
       console.log('❌ generate_image result:', result);
+      console.log('❌ generate_image path:', JSON.stringify(filePath));
+      console.log('❌ generate_image exists_now:', filePath ? fs.existsSync(filePath) : false);
+      if (filePath) {
+        const dir = path.dirname(filePath);
+        console.log(
+          '❌ generate_image dir_files:',
+          fs.existsSync(dir) ? fs.readdirSync(dir).slice(0, 20) : []
+        );
+      }
     } else {
       generatedPath = filePath;
       console.log('   downloaded:', filePath);
@@ -158,6 +199,7 @@ async function main() {
   }
 
   try {
+    const startedAt = Date.now();
     if (!generatedPath) {
       throw new Error('Missing generatedPath from generate_image.');
     }
@@ -177,8 +219,18 @@ async function main() {
     const ok = !!filePath && (await waitForFile(filePath, 180000));
     results.push({ name: 'edit_image_download', passed: ok });
     console.log(ok ? '✅ edit_image_download' : '❌ edit_image_download');
+    console.log('   elapsed_ms:', Date.now() - startedAt);
     if (!ok) {
       console.log('❌ edit_image result:', result);
+      console.log('❌ edit_image path:', JSON.stringify(filePath));
+      console.log('❌ edit_image exists_now:', filePath ? fs.existsSync(filePath) : false);
+      if (filePath) {
+        const dir = path.dirname(filePath);
+        console.log(
+          '❌ edit_image dir_files:',
+          fs.existsSync(dir) ? fs.readdirSync(dir).slice(0, 20) : []
+        );
+      }
     } else {
       try {
         const genHash = sha256File(generatedPath);
