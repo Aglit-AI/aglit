@@ -128,6 +128,22 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
+    // If the extension/CDP path was attempted, surface the concrete backend error instead of
+    // silently falling back to JS injection. This keeps uploads "real" and avoids opaque E2BIG
+    // failures when large files are inlined into script payloads.
+    if (setResult.extensionAttempted || setResult.backend === 'extension') {
+      return this.errorResult(
+        `Path-based file upload failed via Chrome extension: ${setResult.error || 'Unknown error'}`
+      );
+    }
+
+    const maxJsFallbackBytes = 256 * 1024;
+    if (fileStats.size > maxJsFallbackBytes) {
+      return this.errorResult(
+        `Path-based upload failed and JS fallback is disabled for files larger than ${this.formatFileSize(maxJsFallbackBytes)}. Original error: ${setResult.error || 'Unknown error'}`
+      );
+    }
+
     // Fallback: read and inject bytes via JS (works in more places, but can hit size limits).
     let fileBuffer: Buffer;
     try {

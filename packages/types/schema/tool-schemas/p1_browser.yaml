@@ -158,6 +158,18 @@ p1_browser:
       tabIndex:
         type: integer
         description: "Tab index (0-based)."
+      active:
+        type: boolean
+        default: false
+        description: "For open_tab and extension flows: whether to activate the target tab. Default is false to avoid stealing focus."
+      background:
+        type: boolean
+        default: true
+        description: "For open_tab and extension-backed navigation: keep the current tab focused and open/navigate in the background."
+      openInBackground:
+        type: boolean
+        default: true
+        description: "For navigate in extension-backed sessions: keep navigation in a background tab and avoid stealing focus."
       # Click/scroll/type params
       x:
         type: number

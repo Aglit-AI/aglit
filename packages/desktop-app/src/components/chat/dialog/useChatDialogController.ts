@@ -5859,6 +5859,8 @@ export function useChatDialogController({
               ? (toolData.metadata as Record<string, unknown>)
               : {}) || {};
           metadata.isExecuting = true;
+          const hiddenFromConversation =
+            metadata.hiddenFromConversation === true || metadata.hidden_from_conversation === true;
           const toolNameWithFallback = resolvedToolName || previous?.toolName || 'tool';
           const displayNameWithFallback = previous?.displayName || resolvedDisplayName;
           return {
@@ -5879,6 +5881,8 @@ export function useChatDialogController({
               ...(previous?.toolExecutionContext ?? {}),
               status: 'executing' as const,
             },
+            hiddenFromConversation:
+              hiddenFromConversation || previous?.hiddenFromConversation === true,
             requiresApproval: requiresApprovalParam || previous?.requiresApproval === true,
             approvalStatus: requiresApprovalParam ? 'pending' : previous?.approvalStatus,
           };
@@ -5984,6 +5988,9 @@ export function useChatDialogController({
             }
           }
           mergedMetadata.isExecuting = false;
+          const hiddenFromConversation =
+            mergedMetadata.hiddenFromConversation === true ||
+            mergedMetadata.hidden_from_conversation === true;
 
           const reportedResult =
             toolData.result && typeof toolData.result === 'object'
@@ -6053,6 +6060,8 @@ export function useChatDialogController({
             isError: nextIsError,
             timestamp: eventTimestamp,
             metadata: mergedMetadata,
+            hiddenFromConversation:
+              hiddenFromConversation || baseRecord.hiddenFromConversation === true,
             // Set toolExecutionContext.status to 'completed' or 'error' so UI updates
             toolExecutionContext: {
               ...(baseRecord.toolExecutionContext ?? {}),

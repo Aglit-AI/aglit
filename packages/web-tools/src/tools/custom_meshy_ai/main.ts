@@ -132,6 +132,64 @@ const writeSessionState = (agentId: string, sessionId: string, state: MeshySessi
   }
 };
 
+const getSessionDebugArtifactsDir = (agentId: string, sessionId: string): string => {
+  const userData = getDefaultUserDataPath();
+  return path.join(
+    userData,
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'artifacts',
+    'custom_meshy_ai'
+  );
+};
+
+const writeSessionDebugArtifact = (
+  agentId: string,
+  sessionId: string,
+  label: string,
+  payload: unknown
+): string | null => {
+  try {
+    const dir = getSessionDebugArtifactsDir(agentId, sessionId);
+    fs.mkdirSync(dir, { recursive: true });
+    const safeLabel = String(label || 'debug')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const filePath = path.join(dir, `${stamp}_${safeLabel || 'debug'}.json`);
+    fs.writeFileSync(filePath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+    return filePath;
+  } catch {
+    return null;
+  }
+};
+
+const getBrowserCapturePaths = (
+  agentId: string,
+  sessionId: string,
+  windowId: string | undefined
+) => {
+  if (!windowId) return null;
+  const root = path.join(
+    getDefaultUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'browsers',
+    windowId
+  );
+  return {
+    browserCaptureDir: root,
+    pageHtmlPath: path.join(root, 'index.html'),
+    consoleLogsPath: path.join(root, 'console-logs.json'),
+    networkRequestsDir: path.join(root, 'network-requests'),
+  };
+};
+
 type NormalizedInput = MeshyWebToolInput & {
   action: MeshyAction;
   waitMs: number;
@@ -279,6 +337,76 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     }
   }
   return (result as any)?.result ?? result;
+};
+
+const installNoNewTabGuard = async (windowId: string) => {
+  const script = `(() => {
+  if ((window as any).__aglit_meshy_no_new_tab_guard_installed) {
+    return { installed: true, already: true };
+  }
+  (window as any).__aglit_meshy_no_new_tab_guard_installed = true;
+
+  const toAbs = (u) => {
+    try { return new URL(String(u || ''), location.href).href; } catch { return null; }
+  };
+
+  // Force all existing _blank anchors to same-tab navigation.
+  try {
+    const anchors = Array.from(document.querySelectorAll('a[target=\"_blank\"]'));
+    for (const a of anchors) {
+      try { (a as HTMLAnchorElement).target = '_self'; } catch {}
+      try { (a as HTMLAnchorElement).rel = 'noopener'; } catch {}
+    }
+  } catch {}
+
+  // Intercept future clicks that would open a new tab.
+  try {
+    document.addEventListener(
+      'click',
+      (ev) => {
+        try {
+          const target = ev.target as Element | null;
+          const anchor = target && typeof (target as any).closest === 'function'
+            ? (target.closest('a[href]') as HTMLAnchorElement | null)
+            : null;
+          if (!anchor) return;
+          const href = anchor.href || anchor.getAttribute('href') || '';
+          if (!href) return;
+          const wantsNewTab =
+            String(anchor.target || '').toLowerCase() === '_blank' ||
+            ev.metaKey ||
+            ev.ctrlKey ||
+            ev.shiftKey;
+          if (!wantsNewTab) return;
+          ev.preventDefault();
+          ev.stopPropagation();
+          const abs = toAbs(href);
+          if (abs) location.assign(abs);
+        } catch {}
+      },
+      true
+    );
+  } catch {}
+
+  // Override window.open so Meshy SPA calls do not steal focus to a new tab/window.
+  try {
+    const origOpen = window.open;
+    window.open = function(url, target, features) {
+      try {
+        const abs = toAbs(url);
+        if (abs) {
+          location.assign(abs);
+          return window;
+        }
+      } catch {}
+      // @ts-ignore
+      return origOpen.call(window, url, target, features);
+    };
+  } catch {}
+
+  return { installed: true, already: false };
+})()`;
+  return await runBrowserScript(windowId, script, 'Prevent Meshy from opening focused new tabs');
 };
 
 const getPageInfo = async (
@@ -1510,13 +1638,38 @@ const uploadFileToInput = async (
     reason,
     timeoutMs: TOOL_TIMEOUT_MS,
   });
-  return unwrapToolResult(response) || {};
+  const result = unwrapToolResult(response) || {};
+  const rawResult = (response as any)?.data?.result ?? (response as any)?.result ?? null;
+  const rawIsError =
+    rawResult?.isError === true ||
+    rawResult?.is_error === true ||
+    (typeof rawResult?.error === 'string' && rawResult.error.trim().length > 0);
+  const rawTextError =
+    typeof rawResult?.content?.[0]?.text === 'string' &&
+    String(rawResult.content[0].text).trim().length > 0
+      ? String(rawResult.content[0].text)
+          .replace(/^❌\s*Error:\s*/i, '')
+          .trim()
+      : undefined;
+  const mergedError =
+    (rawIsError && rawTextError) ||
+    (rawIsError && typeof rawResult?.error === 'string' ? rawResult.error : undefined) ||
+    (typeof (result as any)?.error === 'string' ? String((result as any).error) : undefined);
+
+  return {
+    ...(result as any),
+    isError: rawIsError || (result as any)?.isError === true,
+    is_error: rawIsError || (result as any)?.is_error === true,
+    rawIsError,
+    rawError: mergedError,
+    error: mergedError,
+  };
 };
 
 const summarizeBrowserFileSelectResult = (result: unknown) => {
   if (!result || typeof result !== 'object') return null;
   const r = result as any;
-  const isError = Boolean(r.isError);
+  const isError = Boolean(r.isError || r.is_error || r.rawIsError);
   return {
     ok: !isError,
     action: typeof r.action === 'string' ? r.action : undefined,
@@ -1530,9 +1683,11 @@ const summarizeBrowserFileSelectResult = (result: unknown) => {
     error: isError
       ? typeof r.error === 'string'
         ? r.error
-        : typeof r.message === 'string'
-          ? r.message
-          : 'unknown_error'
+        : typeof r.rawError === 'string'
+          ? r.rawError
+          : typeof r.message === 'string'
+            ? r.message
+            : 'unknown_error'
       : undefined,
   };
 };
@@ -1655,56 +1810,160 @@ const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined)
   return await runBrowserScript(windowId, script, 'Fill Meshy prompt and submit');
 };
 
+type LibraryAssetSnapshot = {
+  kind: 'asset';
+  taskId: string;
+  url: string;
+  title?: string | null;
+  previewImageUrl?: string | null;
+  status?: string | null;
+  isQueued?: boolean;
+};
+
 const extractAssetsFromLibrary = async (windowId: string) => {
-  // Keep this snippet short: the macOS browser provider executes JS via AppleScript and can return
-  // "missing value" if the script payload is too large.
+  // Keep this snippet reasonably small: the macOS browser provider executes JS via AppleScript and
+  // can return "missing value" if the payload grows too large.
   const script = `(() => {
   const origin = location.origin.includes('app.meshy.ai') ? location.origin : 'https://app.meshy.ai';
-  const out = [];
-  const seen = new Set();
-  const isVisible = (el) => {
-    try {
-      const r = el.getBoundingClientRect();
-      const s = getComputedStyle(el);
-      return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden';
-    } catch { return false; }
+  const out = new Map();
+  const QUEUED = new Set(['queued', 'pending', 'in_progress', 'processing', 'running']);
+  const TASK_RE = /(?:\\/tasks\\/|\\/(?:task|tasks)\\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/ig;
+
+  const normalizeStatus = (raw) => {
+    const s = String(raw || '').toLowerCase();
+    if (!s) return null;
+    if (/(^|\\b)(queued?|pending)(\\b|$)/.test(s)) return 'queued';
+    if (/(in[_ -]?progress|processing|running|generating|rendering)/.test(s)) return 'in_progress';
+    if (/(completed?|succeeded?|success|ready|done)/.test(s)) return 'completed';
+    if (/(failed?|error|cancelled?|canceled)/.test(s)) return 'failed';
+    return null;
   };
 
-  const addTask = (taskId, preview, title) => {
-    if (!taskId || seen.has(taskId)) return;
-    seen.add(taskId);
-    out.push({
+  const statusFromText = (text) => {
+    if (!text) return null;
+    return normalizeStatus(String(text).slice(0, 2000));
+  };
+
+  const mergeTask = (taskId, patch) => {
+    if (!taskId) return;
+    const id = String(taskId).toLowerCase();
+    if (!id) return;
+    const existing = out.get(id) || {
       kind: 'asset',
-      taskId,
-      url: origin + '/task/' + taskId,
-      title: (title || '').trim().slice(0, 160) || null,
-      previewImageUrl: preview || null,
-    });
+      taskId: id,
+      url: origin + '/task/' + id,
+      title: null,
+      previewImageUrl: null,
+      status: null,
+    };
+    const next = {
+      ...existing,
+      ...(patch || {}),
+      taskId: id,
+      url: origin + '/task/' + id,
+    };
+    // Prefer richer values.
+    if (!next.title && existing.title) next.title = existing.title;
+    if (!next.previewImageUrl && existing.previewImageUrl) next.previewImageUrl = existing.previewImageUrl;
+    next.status = normalizeStatus(next.status || existing.status);
+    out.set(id, next);
   };
 
-  const imgs = Array.from(document.querySelectorAll('img')).slice(0, 4000);
+  // 1) Regex-scan HTML/scripts for task IDs (captures queued tasks that may not have rendered cards yet).
+  try {
+    const html = String(document.documentElement?.innerHTML || '');
+    const slice = html.length > 1_500_000 ? html.slice(0, 1_500_000) : html;
+    let m = null;
+    let guard = 0;
+    while ((m = TASK_RE.exec(slice)) && guard < 2500) {
+      const id = m[1];
+      const idx = m.index || 0;
+      const snippet = slice.slice(Math.max(0, idx - 220), Math.min(slice.length, idx + 520));
+      mergeTask(id, { status: statusFromText(snippet) });
+      guard += 1;
+    }
+  } catch {
+    // ignore
+  }
+
+  // 2) Visible/near-visible preview images.
+  const imgs = Array.from(document.querySelectorAll('img')).slice(0, 3500);
   for (const img of imgs) {
-    if (!(img instanceof HTMLImageElement) || !isVisible(img)) continue;
+    if (!(img instanceof HTMLImageElement)) continue;
     const src = String(img.currentSrc || img.src || '');
     if (!src) continue;
     const m = src.match(/\\/tasks\\/([0-9a-f-]{36})\\//i);
     if (!m) continue;
-    addTask(m[1], src, img.getAttribute('alt') || '');
+    const card = img.closest('article, li, [role=\"listitem\"], [data-testid], [class*=\"card\"], [class*=\"item\"]');
+    const title = (img.getAttribute('alt') || card?.textContent || '').trim().slice(0, 160) || null;
+    const status = statusFromText(card?.textContent || '');
+    mergeTask(m[1], { previewImageUrl: src, title, status });
   }
 
-  // Also capture any direct /task/:id links visible on the page.
-  const anchors = Array.from(document.querySelectorAll('a[href]')).slice(0, 1500);
-  for (const a of anchors) {
-    if (!(a instanceof HTMLAnchorElement) || !isVisible(a)) continue;
-    const href = String(a.href || '');
+  // 3) Task links/cards.
+  const anchors = Array.from(document.querySelectorAll('a[href], [data-href], [data-url]')).slice(0, 2200);
+  for (const el of anchors) {
+    const href =
+      (el instanceof HTMLAnchorElement ? el.href : '') ||
+      String(el.getAttribute?.('href') || el.getAttribute?.('data-href') || el.getAttribute?.('data-url') || '');
+    if (!href) continue;
     const m = href.match(/\\/(?:task|tasks)\\/([0-9a-f-]{36})/i);
     if (!m) continue;
-    addTask(m[1], null, a.getAttribute('aria-label') || a.textContent || '');
+    const card = el.closest('article, li, [role=\"listitem\"], [data-testid], [class*=\"card\"], [class*=\"item\"]');
+    const title = (el.getAttribute?.('aria-label') || el.textContent || card?.textContent || '').trim().slice(0, 160) || null;
+    const status = statusFromText((el.textContent || '') + ' ' + (card?.textContent || ''));
+    mergeTask(m[1], { title, status });
   }
 
-  return { count: out.length, assets: out.slice(0, 200) };
+  const assets = Array.from(out.values())
+    .map(a => {
+      const status = normalizeStatus(a.status);
+      const isQueued = status ? QUEUED.has(status) : false;
+      return { ...a, status: status || null, isQueued };
+    })
+    .sort((a, b) => Number(Boolean(b.isQueued)) - Number(Boolean(a.isQueued)));
+  const queuedCount = assets.filter(a => a.isQueued).length;
+  return { count: assets.length, queuedCount, assets: assets.slice(0, 300) };
 })()`;
   return await runBrowserScript(windowId, script, 'List Meshy assets (scrape)');
+};
+
+const getLibraryAssetSnapshots = async (
+  input: NormalizedInput,
+  windowId: string
+): Promise<LibraryAssetSnapshot[]> => {
+  await ensureLibraryPage(input, windowId);
+  const scraped = await extractAssetsFromLibrary(windowId).catch(() => null);
+  const assets = Array.isArray((scraped as any)?.assets) ? ((scraped as any).assets as any[]) : [];
+  return assets
+    .filter(a => a && typeof a === 'object' && (a as any).kind === 'asset')
+    .map(a => {
+      const taskId =
+        typeof (a as any).taskId === 'string' ? String((a as any).taskId).toLowerCase() : '';
+      const status =
+        typeof (a as any).status === 'string' && (a as any).status.trim().length > 0
+          ? String((a as any).status)
+          : null;
+      const isQueued =
+        Boolean((a as any).isQueued) || status === 'queued' || status === 'in_progress';
+      return {
+        kind: 'asset' as const,
+        taskId,
+        url: taskId ? `https://app.meshy.ai/task/${taskId}` : String((a as any).url || ''),
+        title:
+          typeof (a as any).title === 'string' && (a as any).title.trim().length > 0
+            ? String((a as any).title)
+            : null,
+        previewImageUrl:
+          typeof (a as any).previewImageUrl === 'string' &&
+          (a as any).previewImageUrl.trim().length > 0
+            ? String((a as any).previewImageUrl)
+            : null,
+        status,
+        isQueued,
+      };
+    })
+    .filter(a => Boolean(a.taskId && a.url));
 };
 
 const collectAssetsWithScrolling = async (
@@ -2266,6 +2525,7 @@ const ensureLibraryPage = async (input: NormalizedInput, windowId: string) => {
         timeoutMs: TOOL_TIMEOUT_MS,
       });
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
+      await installNoNewTabGuard(windowId).catch(() => null);
       const info = await getPageInfo(windowId, 'Confirm Meshy assets page');
       const url = (info.url || '').toLowerCase();
       // Avoid accepting "discover/community" as the "assets/library" destination.
@@ -2298,6 +2558,7 @@ const ensureImageTo3dPage = async (input: NormalizedInput, windowId: string) => 
         timeoutMs: TOOL_TIMEOUT_MS,
       });
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
+      await installNoNewTabGuard(windowId).catch(() => null);
       const probe = await tagAndFindFileInputs(windowId, 'source');
       if (probe.selector) return;
     } catch {
@@ -2342,6 +2603,7 @@ const ensureTextTo3dPage = async (input: NormalizedInput, windowId: string) => {
         timeoutMs: TOOL_TIMEOUT_MS,
       });
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
+      await installNoNewTabGuard(windowId).catch(() => null);
       // Heuristic: if we can find any prompt-like field, assume we're on the right page.
       const probe = await probeForPromptField(windowId);
       if (probe.found) {
@@ -2430,6 +2692,7 @@ const ensureTexturingPage = async (input: NormalizedInput, windowId: string) => 
         timeoutMs: TOOL_TIMEOUT_MS,
       });
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
+      await installNoNewTabGuard(windowId).catch(() => null);
       // Heuristic: prompt-like field OR any file input indicates we reached a tool page.
       const promptProbe = await probeForPromptField(windowId).catch(() => ({ found: false }));
       const fileProbe = await tagAndFindFileInputs(windowId, 'texture').catch(() => ({
@@ -2445,32 +2708,27 @@ const ensureTexturingPage = async (input: NormalizedInput, windowId: string) => 
 };
 
 const getLibraryAssetUrls = async (input: NormalizedInput, windowId: string): Promise<string[]> => {
-  await ensureLibraryPage(input, windowId);
-  const scraped = await extractAssetsFromLibrary(windowId).catch(() => null);
-  const assets = Array.isArray((scraped as any)?.assets) ? ((scraped as any).assets as any[]) : [];
-  return assets
-    .filter(a => a && typeof a === 'object' && (a as any).kind === 'asset')
-    .map(a => (typeof (a as any).url === 'string' ? String((a as any).url) : ''))
-    .filter(u => u.includes('/task/') || u.includes('/tasks/'));
+  const assets = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
+  return assets.map(a => a.url).filter(Boolean);
 };
 
-const waitForNewLibraryAssetUrl = async (
+const waitForNewLibraryAssetSnapshot = async (
   input: NormalizedInput,
   windowId: string,
-  baseline: string[],
+  baseline: LibraryAssetSnapshot[],
   timeoutMs: number,
   pollMs: number
-): Promise<string | undefined> => {
-  const baselineSet = new Set((baseline || []).filter(Boolean));
+): Promise<LibraryAssetSnapshot | undefined> => {
+  const baselineIds = new Set((baseline || []).map(a => a.taskId).filter(Boolean));
   const deadline = Date.now() + Math.max(1000, timeoutMs);
   while (Date.now() < deadline) {
-    const current = await getLibraryAssetUrls(input, windowId).catch(() => []);
-    const found = current.find(u => !baselineSet.has(u));
+    const current = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
+    const found = current.find(a => a.taskId && !baselineIds.has(a.taskId));
     if (found) return found;
     await sleep(Math.max(500, pollMs));
   }
-  const current = await getLibraryAssetUrls(input, windowId).catch(() => []);
-  return current.find(u => !baselineSet.has(u));
+  const current = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
+  return current.find(a => a.taskId && !baselineIds.has(a.taskId));
 };
 
 const getTopLibraryAssetUrl = async (
@@ -2607,6 +2865,7 @@ const safeNavigate = async (windowId: string, url: string, reason: string) => {
     reason,
     timeoutMs: TOOL_TIMEOUT_MS,
   });
+  await installNoNewTabGuard(windowId).catch(() => null);
 };
 
 const installDownloadNetworkRecorder = async (windowId: string) => {
@@ -2703,8 +2962,12 @@ const installDownloadNetworkRecorder = async (windowId: string) => {
     window.open = function(url, target, features) {
       try {
         if (typeof url === 'string') {
-          pushUrl(url, 'window_open');
-          state.windowOpens.push({ url: new URL(url, location.href).href, ts: Date.now() });
+          const abs = new URL(url, location.href).href;
+          pushUrl(abs, 'window_open');
+          state.windowOpens.push({ url: abs, ts: Date.now() });
+          // Keep automation in a single tab to avoid stealing focus with popup/new-tab opens.
+          location.assign(abs);
+          return window;
         }
       } catch {}
       // @ts-ignore
@@ -2874,6 +3137,7 @@ const run = async () => {
       windowId: nav.windowId,
     });
   }
+  await installNoNewTabGuard(nav.windowId).catch(() => null);
   if (input.waitMs) await sleep(input.waitMs);
 
   if (input.action !== 'open' && input.action !== 'login') {
@@ -2909,9 +3173,27 @@ const run = async () => {
 
   const downloadAssetFlow = async (
     assetUrl?: string,
-    overrides?: { maxWaitMs?: number; pollIntervalMs?: number; format?: NormalizedInput['format'] }
+    overrides?: {
+      maxWaitMs?: number;
+      pollIntervalMs?: number;
+      format?: NormalizedInput['format'];
+      requireTaskId?: boolean;
+      enforceTaskMatch?: boolean;
+    }
   ) => {
     const taskId = extractTaskIdFromAnything(assetUrl);
+    const requireTaskId = overrides?.requireTaskId === true;
+    const enforceTaskMatch = overrides?.enforceTaskMatch === true || requireTaskId;
+    const urlMatchesTaskId = (candidateUrl: string): boolean => {
+      if (!taskId) return true;
+      const lowered = String(candidateUrl || '').toLowerCase();
+      return lowered.includes(String(taskId).toLowerCase());
+    };
+    if (requireTaskId && !taskId) {
+      throw new Error(
+        'Could not resolve a Meshy task ID for this download. Refusing to download an unrelated latest asset.'
+      );
+    }
     if (assetUrl) {
       if (taskId && !/^https?:\/\//i.test(assetUrl)) {
         const opened = await openAssetByTaskIdViaLibrary(input, nav.windowId, taskId).catch(
@@ -3033,7 +3315,12 @@ const run = async () => {
         ...statusFetchedList,
       ].filter(c => c && typeof (c as any).url === 'string' && String((c as any).url).trim());
 
-      const pick = candidates.length > 0 ? pickLinkByFormat(candidates as any, formatToUse) : null;
+      const scopedCandidates =
+        taskId && enforceTaskMatch
+          ? candidates.filter(c => urlMatchesTaskId(String((c as any).url || '')))
+          : candidates;
+      const pick =
+        scopedCandidates.length > 0 ? pickLinkByFormat(scopedCandidates as any, formatToUse) : null;
       const url = pick?.url ? String(pick.url) : null;
 
       return {
@@ -3044,6 +3331,7 @@ const run = async () => {
         recent,
         statusFetched,
         candidatesCount: candidates.length,
+        scopedCandidatesCount: scopedCandidates.length,
         pick,
         url,
       };
@@ -3071,6 +3359,7 @@ const run = async () => {
         performance: { count: perfUrls.length, urls: summarizeUrls(perfUrls, 8) },
         downloadableStatus: { count: statusUrls.length, urls: summarizeUrls(statusUrls, 8) },
         candidatesCount: snap.candidatesCount,
+        scopedCandidatesCount: (snap as any).scopedCandidatesCount,
       };
       if (snap.url) {
         pickedUrl = snap.url;
@@ -3105,6 +3394,7 @@ const run = async () => {
           performance: { count: perfUrls.length, urls: summarizeUrls(perfUrls, 8) },
           downloadableStatus: { count: statusUrls.length, urls: summarizeUrls(statusUrls, 8) },
           candidatesCount: snap.candidatesCount,
+          scopedCandidatesCount: (snap as any).scopedCandidatesCount,
         };
         if (snap.url) {
           pickedUrl = snap.url;
@@ -3118,6 +3408,11 @@ const run = async () => {
 
     if (!pickedUrl) {
       throw new Error('Could not find any download links on the Meshy page.');
+    }
+    if (taskId && enforceTaskMatch && !urlMatchesTaskId(pickedUrl)) {
+      throw new Error(
+        `Resolved download URL does not match created task ${taskId}. Refusing unrelated asset download.`
+      );
     }
 
     const stripUrlQuery = (u: string) => {
@@ -3340,7 +3635,9 @@ const run = async () => {
       throw new Error('prompt is required for create_3d_from_text.');
     }
 
-    const baselineLibraryUrls = await getLibraryAssetUrls(input, nav.windowId).catch(() => []);
+    const baselineLibraryAssets = await getLibraryAssetSnapshots(input, nav.windowId).catch(
+      () => []
+    );
     await ensureTextTo3dPage(input, nav.windowId);
     await ensureMeshyReadyForGeneration(nav.windowId);
     const baselineUrl = await getCurrentUrl(nav.windowId);
@@ -3366,20 +3663,30 @@ const run = async () => {
       );
       if (newLink) createdUrl = newLink;
     }
+    let createdSnapshot: LibraryAssetSnapshot | undefined;
     if (
       awaitMode &&
       (!createdUrl || createdUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(createdUrl))
     ) {
-      const fromLibrary = await waitForNewLibraryAssetUrl(
+      const fromLibrary = await waitForNewLibraryAssetSnapshot(
         input,
         nav.windowId,
-        baselineLibraryUrls,
+        baselineLibraryAssets,
         input.maxWaitMs,
         input.pollIntervalMs
       ).catch(() => undefined);
-      if (fromLibrary) createdUrl = fromLibrary;
+      if (fromLibrary?.url) {
+        createdUrl = fromLibrary.url;
+        createdSnapshot = fromLibrary;
+      }
     }
     createdUrl = normalizeToMeshyTaskUrl(getOrigin(nav.url), createdUrl) || createdUrl;
+    const createdTaskId = extractTaskIdFromAnything(createdUrl);
+    if (awaitMode && !createdTaskId) {
+      throw new Error(
+        'Could not resolve the created Meshy task ID for text-to-3D. Refusing to download an unrelated latest asset.'
+      );
+    }
 
     // For reliability, jump to the created task page before trying to detect downloads/exports.
     if (createdUrl && /meshy\.ai\/(task|tasks)\//i.test(createdUrl)) {
@@ -3400,7 +3707,10 @@ const run = async () => {
     let avatar: any = null;
     if (awaitMode) {
       // Only resolve when an actual export has been downloaded.
-      const dl = await downloadAssetFlow(createdUrl);
+      const dl = await downloadAssetFlow(createdUrl, {
+        requireTaskId: true,
+        enforceTaskMatch: true,
+      });
       links = dl.links;
       downloaded = dl.downloaded;
       avatar = dl.avatar;
@@ -3418,6 +3728,8 @@ const run = async () => {
       downloaded,
       avatar,
       createdUrl,
+      createdTaskId,
+      createdAssetSnapshot: createdSnapshot,
     };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'list_assets') {
@@ -3441,7 +3753,9 @@ const run = async () => {
       throw new Error('imageFilePath or imageUrl is required for create_3d_from_image.');
     }
 
-    const baselineLibraryUrls = await getLibraryAssetUrls(input, nav.windowId).catch(() => []);
+    const baselineLibraryAssets = await getLibraryAssetSnapshots(input, nav.windowId).catch(
+      () => []
+    );
     // Navigate to the Image-to-3D UI first (discover/community pages won't have upload controls).
     await ensureImageTo3dPage(input, nav.windowId);
     await ensureMeshyReadyForGeneration(nav.windowId);
@@ -3480,6 +3794,29 @@ const run = async () => {
       'Upload source image to Meshy'
     );
     const selectResult = summarizeBrowserFileSelectResult(selectResultRaw);
+    if (!selectResult || selectResult.ok !== true) {
+      const debugArtifactPath = writeSessionDebugArtifact(
+        agentId,
+        sessionId,
+        'image_upload_error',
+        {
+          action: input.action,
+          reason: 'select_file_failed',
+          localImagePath,
+          fileSelector: fileInput.selector,
+          windowId: nav.windowId,
+          browser: getBrowserCapturePaths(agentId, sessionId, nav.windowId),
+          selectResultRaw,
+          selectResult,
+          createdAt: new Date().toISOString(),
+        }
+      );
+      throw new Error(
+        `Meshy image upload failed: ${
+          selectResult?.error || 'browser select_file did not report success'
+        }${debugArtifactPath ? ` (debug artifact: ${debugArtifactPath})` : ''}`
+      );
+    }
     await sleep(600);
 
     const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt);
@@ -3503,20 +3840,30 @@ const run = async () => {
       );
       if (newLink) createdUrl = newLink;
     }
+    let createdSnapshot: LibraryAssetSnapshot | undefined;
     if (
       awaitMode &&
       (!createdUrl || createdUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(createdUrl))
     ) {
-      const fromLibrary = await waitForNewLibraryAssetUrl(
+      const fromLibrary = await waitForNewLibraryAssetSnapshot(
         input,
         nav.windowId,
-        baselineLibraryUrls,
+        baselineLibraryAssets,
         input.maxWaitMs,
         input.pollIntervalMs
       ).catch(() => undefined);
-      if (fromLibrary) createdUrl = fromLibrary;
+      if (fromLibrary?.url) {
+        createdUrl = fromLibrary.url;
+        createdSnapshot = fromLibrary;
+      }
     }
     createdUrl = normalizeToMeshyTaskUrl(getOrigin(nav.url), createdUrl) || createdUrl;
+    const createdTaskId = extractTaskIdFromAnything(createdUrl);
+    if (awaitMode && !createdTaskId) {
+      throw new Error(
+        'Could not resolve the created Meshy task ID for image-to-3D. Refusing to download an unrelated latest asset.'
+      );
+    }
     await sleep(500);
 
     if (createdUrl && /meshy\.ai\/(task|tasks)\//i.test(createdUrl)) {
@@ -3535,21 +3882,14 @@ const run = async () => {
     let links: any = null;
     let downloaded: any = null;
     let avatar: any = null;
-    let downloadError: string | null = null;
-    let downloadPending = false;
     if (awaitMode) {
-      try {
-        const dl = await downloadAssetFlow(createdUrl);
-        links = dl.links;
-        downloaded = dl.downloaded;
-        avatar = dl.avatar;
-      } catch (error) {
-        // Texturing can complete while Meshy's export links are still warming up.
-        // Return the textured task URL as success so callers can continue without re-consuming credits.
-        downloadError = error instanceof Error ? error.message : String(error);
-        downloadPending = true;
-        links = await extractDownloadLinks(nav.windowId).catch(() => null);
-      }
+      const dl = await downloadAssetFlow(createdUrl, {
+        requireTaskId: true,
+        enforceTaskMatch: true,
+      });
+      links = dl.links;
+      downloaded = dl.downloaded;
+      avatar = dl.avatar;
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
     }
@@ -3568,11 +3908,15 @@ const run = async () => {
       avatar,
       localImagePath,
       createdUrl,
+      createdTaskId,
+      createdAssetSnapshot: createdSnapshot,
     };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'texture_with_images') {
     // Capture a baseline library snapshot so we can identify the newly-created textured task.
-    const baselineLibraryUrls = await getLibraryAssetUrls(input, nav.windowId).catch(() => []);
+    const baselineLibraryAssets = await getLibraryAssetSnapshots(input, nav.windowId).catch(
+      () => []
+    );
 
     const sourceTaskId = extractTaskIdFromAnything(input.assetUrl);
     if (input.assetUrl) {
@@ -3659,23 +4003,54 @@ const run = async () => {
         inputEl = await tagAndFindFileInputs(nav.windowId, 'texture');
       }
       if (!inputEl.selector) {
-        // Meshy frequently changes its texturing UI. Some flows may be prompt-only and not expose a file input.
-        // Proceed with prompt-only texturing instead of hard-failing so the user still gets a textured result.
+        throw new Error(
+          'Could not find a Meshy texture upload input, so texture image assets could not be uploaded.'
+        );
+      } else {
+        const selectResults: ReturnType<typeof summarizeBrowserFileSelectResult>[] = [];
+        const uploadedPaths: string[] = [];
+        for (const localPath of localPaths) {
+          const selectResultRaw = await uploadFileToInput(
+            nav.windowId,
+            inputEl.selector,
+            localPath,
+            'Upload texture/style image to Meshy'
+          );
+          const selectResult = summarizeBrowserFileSelectResult(selectResultRaw);
+          selectResults.push(selectResult);
+          if (!selectResult || selectResult.ok !== true) {
+            const debugArtifactPath = writeSessionDebugArtifact(
+              agentId,
+              sessionId,
+              'texture_upload_error',
+              {
+                action: input.action,
+                reason: 'select_file_failed',
+                localPath,
+                fileSelector: inputEl.selector,
+                windowId: nav.windowId,
+                browser: getBrowserCapturePaths(agentId, sessionId, nav.windowId),
+                selectResultRaw,
+                selectResult,
+                createdAt: new Date().toISOString(),
+              }
+            );
+            throw new Error(
+              `Meshy texture upload failed for ${path.basename(localPath)}: ${
+                selectResult?.error || 'browser select_file did not report success'
+              }${debugArtifactPath ? ` (debug artifact: ${debugArtifactPath})` : ''}`
+            );
+          }
+          uploadedPaths.push(localPath);
+          await sleep(450);
+        }
         uploadResult = {
           inputEl,
-          uploaded: null,
-          error: 'texture_file_input_not_found',
+          selectResult: selectResults[selectResults.length - 1] ?? null,
+          selectResults,
+          uploaded: uploadedPaths,
         };
-      } else {
-        const selectResultRaw = await uploadFileToInput(
-          nav.windowId,
-          inputEl.selector,
-          localPaths[0]!,
-          'Upload texture/style image to Meshy'
-        );
-        const selectResult = summarizeBrowserFileSelectResult(selectResultRaw);
-        uploadResult = { inputEl, selectResult, uploaded: localPaths[0] };
-        await sleep(600);
+        await sleep(300);
       }
     }
 
@@ -3704,22 +4079,32 @@ const run = async () => {
       if (newLink) createdUrl = newLink;
     }
     // Texturing often does NOT navigate to a task page; the result appears in "My Assets".
+    let createdSnapshot: LibraryAssetSnapshot | undefined;
     if (!createdUrl || createdUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(createdUrl)) {
       if (awaitMode) {
-        const fromLibrary = await waitForNewLibraryAssetUrl(
+        const fromLibrary = await waitForNewLibraryAssetSnapshot(
           input,
           nav.windowId,
-          baselineLibraryUrls,
+          baselineLibraryAssets,
           input.maxWaitMs,
           input.pollIntervalMs
         ).catch(() => undefined);
-        if (fromLibrary) createdUrl = fromLibrary;
+        if (fromLibrary?.url) {
+          createdUrl = fromLibrary.url;
+          createdSnapshot = fromLibrary;
+        }
       } else {
         const top = await getTopLibraryAssetUrl(input, nav.windowId).catch(() => undefined);
         if (top) createdUrl = top;
       }
     }
     createdUrl = normalizeToMeshyTaskUrl(getOrigin(nav.url), createdUrl) || createdUrl;
+    const createdTaskId = extractTaskIdFromAnything(createdUrl);
+    if (awaitMode && !createdTaskId) {
+      throw new Error(
+        'Could not resolve the created Meshy task ID for texturing. Refusing to download an unrelated latest asset.'
+      );
+    }
 
     // Navigate to the new textured task page before checking exports/downloads. Otherwise we can
     // end up waiting on the texturing tool page while the actual task is elsewhere.
@@ -3740,7 +4125,10 @@ const run = async () => {
     let downloaded: any = null;
     let avatar: any = null;
     if (awaitMode) {
-      const dl = await downloadAssetFlow(createdUrl);
+      const dl = await downloadAssetFlow(createdUrl, {
+        requireTaskId: true,
+        enforceTaskMatch: true,
+      });
       links = dl.links;
       downloaded = dl.downloaded;
       avatar = dl.avatar;
@@ -3758,11 +4146,11 @@ const run = async () => {
       submitRecovery: submitAttempt.recovery,
       links,
       downloaded,
-      downloadPending,
-      downloadError,
       avatar,
       localPaths,
       createdUrl,
+      createdTaskId,
+      createdAssetSnapshot: createdSnapshot,
     };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'download_asset') {
@@ -3807,6 +4195,8 @@ const run = async () => {
           maxWaitMs: Math.min(input.maxWaitMs, 90_000),
           pollIntervalMs: Math.min(input.pollIntervalMs, 1500),
           format: input.format,
+          requireTaskId: true,
+          enforceTaskMatch: true,
         });
         results.push({
           taskId,
@@ -3847,8 +4237,8 @@ const run = async () => {
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'rig_humanoid') {
     // Capture a baseline library snapshot so we can identify the newly-created rigging task.
-    const baselineLibraryUrls = awaitMode
-      ? await getLibraryAssetUrls(input, nav.windowId).catch(() => [])
+    const baselineLibraryAssets = awaitMode
+      ? await getLibraryAssetSnapshots(input, nav.windowId).catch(() => [])
       : [];
 
     // Best-effort: Meshy UI changes frequently; we use broad heuristics to locate "Rig/Auto Rig" actions.
@@ -3892,20 +4282,30 @@ const run = async () => {
       );
       if (newLink) riggedUrl = newLink;
     }
+    let riggedSnapshot: LibraryAssetSnapshot | undefined;
     if (
       awaitMode &&
       (!riggedUrl || riggedUrl === baselineUrl || !/\/task\/|\/tasks\//i.test(riggedUrl))
     ) {
-      const fromLibrary = await waitForNewLibraryAssetUrl(
+      const fromLibrary = await waitForNewLibraryAssetSnapshot(
         input,
         nav.windowId,
-        baselineLibraryUrls,
+        baselineLibraryAssets,
         input.maxWaitMs,
         input.pollIntervalMs
       ).catch(() => undefined);
-      if (fromLibrary) riggedUrl = fromLibrary;
+      if (fromLibrary?.url) {
+        riggedUrl = fromLibrary.url;
+        riggedSnapshot = fromLibrary;
+      }
     }
     riggedUrl = normalizeToMeshyTaskUrl(getOrigin(nav.url), riggedUrl) || riggedUrl;
+    const riggedTaskId = extractTaskIdFromAnything(riggedUrl);
+    if (awaitMode && !riggedTaskId) {
+      throw new Error(
+        'Could not resolve the rigged Meshy task ID. Refusing to download an unrelated latest asset.'
+      );
+    }
 
     if (riggedUrl && /meshy\.ai\/(task|tasks)\//i.test(riggedUrl)) {
       await safeNavigate(nav.windowId, riggedUrl, 'Open Meshy created task (rigging)');
@@ -3924,7 +4324,10 @@ const run = async () => {
     let downloaded: any = null;
     let avatar: any = null;
     if (awaitMode) {
-      const dl = await downloadAssetFlow(riggedUrl);
+      const dl = await downloadAssetFlow(riggedUrl, {
+        requireTaskId: true,
+        enforceTaskMatch: true,
+      });
       links = dl.links;
       downloaded = dl.downloaded;
       avatar = dl.avatar;
@@ -3935,7 +4338,15 @@ const run = async () => {
     const info = await getPageInfo(nav.windowId, 'Meshy rig page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { clicks, links, downloaded, avatar, riggedUrl };
+    data = {
+      clicks,
+      links,
+      downloaded,
+      avatar,
+      riggedUrl,
+      riggedTaskId,
+      riggedAssetSnapshot: riggedSnapshot,
+    };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   }
 

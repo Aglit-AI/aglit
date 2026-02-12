@@ -56,7 +56,15 @@ export class OpenTabTool extends BaseBrowserTool {
         );
       }
 
-      const openInBackground = args.background === true || args.active === false;
+      const explicitBackgroundPreference =
+        args.openInBackground === true || args.background === true || args.active === false;
+      const explicitForegroundPreference =
+        args.openInBackground === false || args.background === false || args.active === true;
+      const openInBackground = explicitBackgroundPreference
+        ? true
+        : explicitForegroundPreference
+          ? false
+          : true;
       const result = await this.browserService.createNewPage(sessionId, args.url, {
         active: !openInBackground,
       });

@@ -32,9 +32,8 @@ const NAVIGATION_TIMEOUT_MS = 8000;
 const NAVIGATION_TOOL_TIMEOUT_MS = 60000;
 
 // select_file can be implemented via browser-extension native messaging, which may have small message limits.
-// Keep uploaded audio small by re-encoding/shortening when necessary.
+// Keep uploaded audio small by re-encoding when necessary.
 const MAX_SAFE_AUDIO_UPLOAD_BYTES = 600 * 1024;
-const DEFAULT_UPLOAD_CLIP_SECONDS = 15;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -50,6 +49,26 @@ const parseNumber = (value: unknown): number | undefined => {
 const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
+};
+
+const extractToolTextPayload = (value: unknown): string | null => {
+  if (!value) return null;
+  if (typeof value === 'string') return value;
+  if (typeof value === 'object') {
+    const record = value as any;
+    if (typeof record.text === 'string' && record.text.trim()) return record.text;
+    if (typeof record.content === 'string' && record.content.trim()) return record.content;
+    const content = record.content;
+    if (Array.isArray(content)) {
+      const textParts = content
+        .map(entry => (entry && typeof entry === 'object' ? (entry as any).text : null))
+        .filter((text): text is string => typeof text === 'string' && text.trim().length > 0);
+      if (textParts.length > 0) return textParts.join('\n');
+    }
+    if (typeof record.stdout === 'string' && record.stdout.trim()) return record.stdout;
+    if (typeof record.stderr === 'string' && record.stderr.trim()) return record.stderr;
+  }
+  return null;
 };
 
 const isTimeoutError = (error: unknown): boolean => {
@@ -123,6 +142,7 @@ const navigateTo = async (
         action: 'navigate',
         url,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
         ...(input.windowId ? { windowId: input.windowId } : {}),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -163,6 +183,7 @@ const navigateTo = async (
         action: 'navigate',
         url,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
         windowId,
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -254,21 +275,7 @@ const maybeCompressAudioForUpload = (
     }
 
     const outPath = path.join(os.tmpdir(), `aglit-suno-upload-${Date.now()}.mp3`);
-    const args = [
-      '-y',
-      '-i',
-      resolved,
-      '-t',
-      String(DEFAULT_UPLOAD_CLIP_SECONDS),
-      '-vn',
-      '-ac',
-      '1',
-      '-ar',
-      '44100',
-      '-b:a',
-      '96k',
-      outPath,
-    ];
+    const args = ['-y', '-i', resolved, '-vn', '-ac', '1', '-ar', '44100', '-b:a', '96k', outPath];
     const res = spawnSync('ffmpeg', args, { encoding: 'utf8' });
     if (res.status !== 0) {
       return {
@@ -286,7 +293,7 @@ const maybeCompressAudioForUpload = (
         changed: true,
         note:
           `Compressed upload audio from ${Math.round(stat.size / 1024)}KB -> ${Math.round(outStat.size / 1024)}KB ` +
-          `(${DEFAULT_UPLOAD_CLIP_SECONDS}s mp3 @ 96kbps).`,
+          '(mp3 @ 96kbps).',
       };
     }
   } catch {
@@ -370,6 +377,39 @@ const parseSongIdFromUrl = (url: string | undefined): string | undefined => {
   return match?.[1];
 };
 
+const collectVisibleSongIds = async (windowId: string): Promise<Set<string>> => {
+  const script = `(() => {
+  const abs = (href) => {
+    if (!href) return '';
+    try { return new URL(href, location.href).toString(); } catch { return href; }
+  };
+  const ids = new Set();
+  const push = (href) => {
+    const resolved = abs(href);
+    const match = resolved.match(/\\/song\\/([a-zA-Z0-9_-]+)/);
+    if (match && match[1]) ids.add(match[1]);
+  };
+  push(location.href || '');
+  const anchors = Array.from(document.querySelectorAll('a[href*="/song/"]'));
+  for (const anchor of anchors) {
+    const rawHref = anchor.getAttribute('href') || '';
+    push(rawHref || (anchor.href || ''));
+  }
+  return { ids: Array.from(ids) };
+})()`;
+
+  try {
+    const result = await runBrowserScript(windowId, script, 'Collect visible Suno song IDs');
+    const values = Array.isArray((result as any)?.ids) ? (result as any).ids : [];
+    const ids = values
+      .map((value: unknown) => parseString(value))
+      .filter((value): value is string => Boolean(value));
+    return new Set(ids);
+  } catch {
+    return new Set<string>();
+  }
+};
+
 const clickSongAction = async (windowId: string, action: SunoAction) => {
   const patterns =
     action === 'extend_song'
@@ -412,7 +452,11 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
     styleSet: false,
     titleSet: false,
     instrumentalToggled: false,
-    submitted: false
+    submitted: false,
+    submitCandidateCount: 0,
+    submitButtonText: null,
+    submitButtonDisabled: null,
+    submitButtonAriaDisabled: null
   };
 
   const setValue = (el, value) => {
@@ -454,10 +498,29 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
     }
   }
 
-  const submitButton = Array.from(document.querySelectorAll('button')).find(btn => {
+  const submitCandidates = Array.from(document.querySelectorAll('button, [role="button"]')).filter(btn => {
     const text = (btn.textContent || '').toLowerCase();
-    return !btn.disabled && (text.includes('create') || text.includes('generate'));
+    const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+    return text.includes('create') || text.includes('generate') || aria.includes('create') || aria.includes('generate');
   });
+  result.submitCandidateCount = submitCandidates.length;
+
+  const submitButton = submitCandidates.find(btn => {
+    const disabledByAttr = btn.hasAttribute('disabled');
+    const disabledByAria = (btn.getAttribute('aria-disabled') || '').toLowerCase() === 'true';
+    return !disabledByAttr && !disabledByAria;
+  });
+  const chosen = submitButton || submitCandidates[0] || null;
+  if (chosen) {
+    const label = ((chosen.textContent || '') + ' ' + (chosen.getAttribute('aria-label') || ''))
+      .trim()
+      .replace(/\\s+/g, ' ')
+      .slice(0, 120);
+    result.submitButtonText = label || null;
+    result.submitButtonDisabled = chosen.hasAttribute('disabled');
+    result.submitButtonAriaDisabled = chosen.getAttribute('aria-disabled');
+  }
+
   if (submitButton) {
     submitButton.click();
     result.submitted = true;
@@ -467,6 +530,41 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
 })()`;
 
   return runBrowserScript(windowId, script, 'Fill Suno song form');
+};
+
+const waitForSubmitReadyAndClick = async (
+  windowId: string,
+  input: NormalizedInput,
+  maxWaitMs: number
+): Promise<{ submitted: boolean; attempts: number; waitedMs: number; lastResult: any }> => {
+  const started = Date.now();
+  let attempts = 0;
+  let lastResult: any = null;
+
+  while (Date.now() - started < maxWaitMs) {
+    attempts += 1;
+    lastResult = await fillAndSubmitSongForm(windowId, input);
+    if (lastResult && typeof lastResult === 'object' && (lastResult as any).submitted === true) {
+      return {
+        submitted: true,
+        attempts,
+        waitedMs: Date.now() - started,
+        lastResult,
+      };
+    }
+    const hasCandidate =
+      typeof (lastResult as any)?.submitCandidateCount === 'number' &&
+      (lastResult as any).submitCandidateCount > 0;
+    const disabled = (lastResult as any)?.submitButtonDisabled === true;
+    await sleep(hasCandidate && disabled ? 1200 : 800);
+  }
+
+  return {
+    submitted: false,
+    attempts,
+    waitedMs: Date.now() - started,
+    lastResult,
+  };
 };
 
 const ensureAudioInputVisible = async (
@@ -532,12 +630,72 @@ const selectAudioInputFile = async (
         reason: `Select Suno audio input file (${selector})`,
         timeoutMs: 60000,
       });
+      const rawResult = (response as any)?.data?.result ?? (response as any)?.result ?? null;
       const result = unwrapToolResult(response) || {};
-      if (result && (result.success === true || result.selected === true)) {
+      const rawIsError =
+        rawResult?.isError === true ||
+        rawResult?.is_error === true ||
+        (typeof rawResult?.error === 'string' && rawResult.error.trim().length > 0);
+      const mergedIsError =
+        rawIsError || (result as any)?.isError === true || (result as any)?.is_error === true;
+      const errorText =
+        parseString((result as any)?.error) ||
+        extractToolTextPayload(rawResult) ||
+        extractToolTextPayload(result) ||
+        '';
+
+      if (mergedIsError || /^\s*❌/u.test(errorText)) {
+        lastError = errorText || 'select_file failed';
+        continue;
+      }
+
+      const verify = await runBrowserScript(
+        windowId,
+        `(() => {
+  const scoped = Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
+    .filter(el => el instanceof HTMLInputElement && (el as HTMLInputElement).type === 'file');
+  const all = Array.from(document.querySelectorAll('input[type="file"]'));
+  const countFiles = (els) =>
+    els.reduce((max, el) => {
+      try {
+        const files = (el as HTMLInputElement).files;
+        return Math.max(max, files ? files.length : 0);
+      } catch {
+        return max;
+      }
+    }, 0);
+  const scopedFiles = countFiles(scoped);
+  const allFiles = countFiles(all);
+  let firstName = '';
+  const pool = scoped.length > 0 ? scoped : all;
+  for (const el of pool) {
+    try {
+      const files = (el as HTMLInputElement).files;
+      if (files && files.length > 0) {
+        firstName = files[0]?.name || '';
+        break;
+      }
+    } catch {}
+  }
+  return {
+    selected: scopedFiles > 0 || allFiles > 0,
+    scopedInputs: scoped.length,
+    allInputs: all.length,
+    scopedFiles,
+    allFiles,
+    fileName: firstName || null
+  };
+})()`,
+        'Verify Suno upload input now has selected file'
+      );
+      if (verify && typeof verify === 'object' && (verify as any).selected === true) {
         return { selected: true, selector };
       }
-      // Some implementations might not return success; treat "no error thrown" as good enough.
-      return { selected: true, selector };
+
+      lastError =
+        `select_file did not attach a file for selector "${selector}"` +
+        ` (verification=${JSON.stringify(verify)})`;
+      continue;
     } catch (error) {
       lastError = error instanceof Error ? error.message : String(error);
       continue;
@@ -549,30 +707,39 @@ const selectAudioInputFile = async (
 
 const waitForSongResult = async (
   windowId: string,
-  maxWaitMs: number
+  maxWaitMs: number,
+  existingSongIds?: Set<string>
 ): Promise<{ songUrl?: string; songId?: string; url?: string; title?: string }> => {
   const started = Date.now();
   const pollMs = 2000;
+  const knownSongIds = existingSongIds ?? new Set<string>();
 
   const probeScript = `(() => {
   const abs = (href) => {
     if (!href) return '';
     try { return new URL(href, location.href).toString(); } catch { return href; }
   };
-  const current = location.href || '';
-  const songMatch = current.match(/\\/song\\/([a-zA-Z0-9_-]+)/);
-  if (songMatch && songMatch[1]) {
-    return { songUrl: current, songId: songMatch[1], url: current, title: document.title || '' };
-  }
+  const songs = [];
+  const seen = new Set();
+  const pushSong = (href) => {
+    const resolved = abs(href);
+    if (!resolved) return;
+    const match = resolved.match(/\\/song\\/([a-zA-Z0-9_-]+)/);
+    if (!match || !match[1]) return;
+    const songId = match[1];
+    if (seen.has(songId)) return;
+    seen.add(songId);
+    songs.push({ songUrl: resolved, songId });
+  };
+
+  pushSong(location.href || '');
   const anchors = Array.from(document.querySelectorAll('a[href*=\"/song/\"]'));
-  const visible = anchors.filter(a => {
-    const r = a.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  });
-  const pick = (visible[0] || anchors[0]);
-  const href = pick ? abs(pick.getAttribute('href') || pick.href || '') : '';
-  const m = href ? href.match(/\\/song\\/([a-zA-Z0-9_-]+)/) : null;
-  return { songUrl: href || '', songId: (m && m[1]) ? m[1] : '', url: current, title: document.title || '' };
+  for (const anchor of anchors) {
+    const href = anchor.getAttribute('href') || anchor.href || '';
+    pushSong(href);
+  }
+
+  return { songs, url: location.href || '', title: document.title || '' };
 })()`;
 
   while (Date.now() - started < maxWaitMs) {
@@ -580,12 +747,28 @@ const waitForSongResult = async (
       const result = await runBrowserScript(windowId, probeScript, 'Wait for Suno song result');
       if (result && typeof result === 'object') {
         const record = result as Record<string, unknown>;
-        const songUrl = parseString(record.songUrl);
-        const songId = parseString(record.songId);
         const url = parseString(record.url);
         const title = parseString(record.title);
-        if (songUrl && songId) {
-          return { songUrl, songId, url, title };
+        const songs = Array.isArray(record.songs) ? record.songs : [];
+        const normalizedSongs = songs
+          .map(value => {
+            if (!value || typeof value !== 'object') return null;
+            const songRecord = value as Record<string, unknown>;
+            const songUrl = parseString(songRecord.songUrl);
+            const songId = parseString(songRecord.songId);
+            if (!songUrl || !songId) return null;
+            return { songUrl, songId };
+          })
+          .filter((value): value is { songUrl: string; songId: string } => Boolean(value));
+
+        const newSong = normalizedSongs.find(song => !knownSongIds.has(song.songId));
+        if (newSong) {
+          return { songUrl: newSong.songUrl, songId: newSong.songId, url, title };
+        }
+
+        if (knownSongIds.size === 0 && normalizedSongs.length > 0) {
+          const firstSong = normalizedSongs[0];
+          return { songUrl: firstSong.songUrl, songId: firstSong.songId, url, title };
         }
       }
     } catch {
@@ -881,11 +1064,23 @@ const run = async () => {
   let downloadedFilePath: string | undefined;
 
   if (input.action === 'generate_song') {
-    data = await fillAndSubmitSongForm(nav.windowId, input);
+    const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 15000);
+    if (!submitAttempt.submitted) {
+      throw new Error(
+        `Suno submit button was not clickable for generate_song after ${submitAttempt.waitedMs}ms. ` +
+          `Last form state: ${JSON.stringify(submitAttempt.lastResult || {})}`
+      );
+    }
+    data = {
+      submitResult: JSON.stringify(submitAttempt.lastResult || {}),
+      submitAttempts: String(submitAttempt.attempts),
+      submitWaitedMs: String(submitAttempt.waitedMs),
+    } as any;
   } else if (input.action === 'generate_from_audio') {
     const originalAudioPath = input.audioPath || '';
     const prepared = maybeCompressAudioForUpload(originalAudioPath);
     const audioPath = prepared.path;
+    const baselineSongIds = await collectVisibleSongIds(nav.windowId);
 
     const selected = await selectAudioInputFile(nav.windowId, audioPath);
     if (!selected.selected) {
@@ -893,22 +1088,37 @@ const run = async () => {
         `Failed to select audio input file on Suno create page.\n` +
           `Tried generic selectors (input[type=file]).\n` +
           `Error: ${selected.lastError || 'unknown'}\n` +
-          `Hint: If you're uploading a large file, compress to a short mp3 first; Suno may also reject .mov files.`
+          `Hint: If you're uploading a large file, re-encode/compress it to mp3 first; Suno may also reject .mov files.`
       );
     }
 
     await sleep(800);
-    const formResult = await fillAndSubmitSongForm(nav.windowId, input);
+    const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 20000);
+    if (!submitAttempt.submitted) {
+      throw new Error(
+        `Suno submit button did not become clickable after upload (${submitAttempt.waitedMs}ms). ` +
+          `Last form state: ${JSON.stringify(submitAttempt.lastResult || {})}`
+      );
+    }
     await sleep(1200);
 
     const waitMs = input.maxWaitMs ?? 180000;
-    const song = await waitForSongResult(nav.windowId, waitMs);
+    const song = await waitForSongResult(nav.windowId, waitMs, baselineSongIds);
     resultSongUrl = song.songUrl || undefined;
     resultSongId = song.songId || parseSongIdFromUrl(resultSongUrl);
+    if (!resultSongUrl || !resultSongId) {
+      throw new Error(
+        'Suno did not surface a newly generated song link after upload. ' +
+          'The upload may still be processing or failed. Retry with a cropped music-only clip that excludes spoken commands.'
+      );
+    }
 
     data = {
       selectedInput: JSON.stringify(selected),
-      submitResult: JSON.stringify(formResult),
+      submitResult: JSON.stringify(submitAttempt.lastResult || {}),
+      submitAttempts: String(submitAttempt.attempts),
+      submitWaitedMs: String(submitAttempt.waitedMs),
+      baselineSongCount: String(baselineSongIds.size),
       uploadPrep: prepared.note
         ? prepared.note
         : prepared.changed

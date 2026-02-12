@@ -77,6 +77,20 @@ const isFinalizationSystemTool = (
   return action === 'respond_to_user' || action === 'request_clarification';
 };
 
+const isToolHiddenFromConversation = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  if (tool.hiddenFromConversation === true) {
+    return true;
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
+};
+
 // ==================== Message Sanitization Helpers ====================
 
 /**
@@ -599,7 +613,7 @@ export function buildTimelineItems(
   if (session.toolExecutions?.length) {
     const visibleTools = includeHiddenMessages
       ? session.toolExecutions
-      : session.toolExecutions.filter(tool => !tool.hiddenFromConversation);
+      : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool));
     const filteredTools = hidePrewarmGreeting
       ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))
       : visibleTools;
@@ -658,7 +672,7 @@ export function buildTimelineItems(
   const visibleTools = session.toolExecutions?.length
     ? includeHiddenMessages
       ? session.toolExecutions
-      : session.toolExecutions.filter(tool => !tool.hiddenFromConversation)
+      : session.toolExecutions.filter(tool => !isToolHiddenFromConversation(tool))
     : [];
   const filteredTools = hidePrewarmGreeting
     ? visibleTools.filter(tool => !shouldSuppressPrewarmTool(tool))

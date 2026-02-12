@@ -2709,7 +2709,13 @@ class VoiceWebSocketService {
       session.lastUserTranscription = normalizedTranscription;
       session.lastUserTranscriptionTimestamp = Date.now();
       const completeness = checkCompleteness(normalizedTranscription);
-      if (chatSessionId && reason !== 'complete' && completeness !== 'complete') {
+      const inGracePeriod = session.conversationGraceUntil > Date.now();
+      const shouldQueuePotentialContinuation =
+        chatSessionId &&
+        reason !== 'complete' &&
+        completeness !== 'complete' &&
+        (!session.awaitingWakeWord || inGracePeriod);
+      if (shouldQueuePotentialContinuation) {
         try {
           const pendingService = container.resolve(PendingUserMessageService);
           pendingService.queue(chatSessionId, normalizedTranscription);
@@ -2719,6 +2725,10 @@ class VoiceWebSocketService {
         } catch (error) {
           voiceLog('⚠️ [VoiceWS] Failed to queue continuation message:', error);
         }
+      } else if (chatSessionId && reason !== 'complete' && completeness !== 'complete') {
+        voiceLog(
+          `🧩 [VoiceWS] Skipped queuing continuation while awaiting wake word (reason=${reason}, completeness=${completeness})`
+        );
       }
 
       // If TTS is playing and the transcription already contains a wake word,
@@ -2754,7 +2764,6 @@ class VoiceWebSocketService {
       const wasFromInterrupt = session.isFromInterrupt;
       session.isFromInterrupt = false; // Reset flag
 
-      const inGracePeriod = session.conversationGraceUntil > Date.now();
       if (session.awaitingWakeWord && !inGracePeriod) {
         // While awaiting wake word, do not process or forward transcriptions.
         // Optional debug-only visibility can be enabled via env flag.

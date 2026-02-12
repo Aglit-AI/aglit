@@ -99,6 +99,15 @@ export class NavigateTool extends BaseBrowserTool {
       typeof args.timeout_ms === 'number'
         ? Math.max(1000, Math.min(args.timeout_ms, timeoutCap))
         : timeoutCap;
+    const explicitOpenInBackground =
+      args.openInBackground === true || args.background === true || args.active === false;
+    const explicitForegroundPreference =
+      args.openInBackground === false || args.background === false || args.active === true;
+    const openInBackground = explicitOpenInBackground
+      ? true
+      : explicitForegroundPreference
+        ? false
+        : true;
 
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
@@ -114,6 +123,7 @@ export class NavigateTool extends BaseBrowserTool {
         args.__aglitOpenInNewTab === true &&
         args.__aglitBrowserTargetProvided === false &&
         tabId === undefined,
+      openInBackground,
     };
 
     try {

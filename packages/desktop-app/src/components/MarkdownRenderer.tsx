@@ -27,6 +27,7 @@ interface MarkdownRendererProps {
 const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
+const EXTERNAL_MARKDOWN_LINK_PATTERN = /^(https?:\/\/|mailto:)/i;
 
 /**
  * Preprocess markdown content to convert bare session asset URIs to markdown image syntax.
@@ -524,15 +525,57 @@ const MarkdownRendererInner = ({
   components,
   enableBreaks = false,
 }: MarkdownRendererProps) => {
+  const openExternalLink = useCallback((href: string): boolean => {
+    if (!EXTERNAL_MARKDOWN_LINK_PATTERN.test(href)) {
+      return false;
+    }
+    const maybeOpenExternal =
+      typeof window !== 'undefined' ? (window as any).electronAPI?.openExternal : undefined;
+    if (typeof maybeOpenExternal !== 'function') {
+      return false;
+    }
+    void maybeOpenExternal(href);
+    return true;
+  }, []);
+
   // Preprocess content to convert bare session asset URIs to markdown image syntax
   const processedContent = useMemo(() => preprocessSessionAssetUris(content), [content]);
 
   const mergedComponents = useMemo<Components>(
     () => ({
       ...baseComponents,
+      a: ({ className, children, href, onClick, target, rel, ...props }) => {
+        const isExternalHref =
+          typeof href === 'string' && EXTERNAL_MARKDOWN_LINK_PATTERN.test(href);
+        return (
+          <a
+            href={href}
+            className={cn(
+              'text-sky-400 underline decoration-sky-400/50 underline-offset-2 transition-colors hover:text-sky-300 hover:decoration-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 rounded-sm px-0.5 py-0.5',
+              className
+            )}
+            target={isExternalHref ? '_blank' : target}
+            rel={isExternalHref ? 'noreferrer noopener' : rel}
+            onClick={(event: any) => {
+              if (typeof onClick === 'function') {
+                onClick(event);
+              }
+              if (event.defaultPrevented || typeof href !== 'string') {
+                return;
+              }
+              if (openExternalLink(href)) {
+                event.preventDefault();
+              }
+            }}
+            {...props}
+          >
+            {children}
+          </a>
+        );
+      },
       ...components,
     }),
-    [components]
+    [components, openExternalLink]
   );
 
   const remarkPlugins = useMemo(() => {

@@ -94,6 +94,12 @@ Guidelines:
   - Video: \`custom_grok\` (use imagine with \`imagineType: "video"\`)
   - Images: \`custom_chatgpt\` (image generation and image editing)
   - Music: \`custom_suno\` (music generation and music editing/remix/extend)
+- CRITICAL: For Suno \`generate_from_audio\` workflows, do prep explicitly:
+  1) Transcribe the source clip first with \`p1_office\` (\`tool: "transcribe"\`, \`action: "file"\`) to locate where actual music starts.
+  2) Crop to a music-only segment before upload.
+  3) Remove trailing spoken user commands from the upload segment (do not upload "make this into a song" tails).
+  4) Use \`custom_suno\` with \`action: "generate_from_audio"\` and wait for a NEW \`resultSongUrl/resultSongId\` before any download/play step.
+  5) After creating the song, proactively offer transcription outputs for the user (lyrics transcript via \`p1_office\` transcribe and/or MIDI via \`p1_music\` \`action: "transcribe"\`).
 - CRITICAL: \`p1_video\` / \`p1_image\` / \`p1_music\` are local GPU tools that are slower and often lower quality than the custom web tools. DO NOT use them unless the user explicitly asks for local/offline generation.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
@@ -672,7 +678,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 92, // Bump to trigger packaged provider settings refresh
+  version: 93, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

@@ -302,10 +302,28 @@ const buildRequestId = (prefix: string): string => {
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
+  const requestArgs: Record<string, unknown> = { ...request.args };
+
+  // Web/action tools should avoid stealing user focus by default.
+  // Callers can override by explicitly setting openInBackground/background/active.
+  if (request.toolName === 'p1_browser') {
+    const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
+    const hasExplicitFocusPreference =
+      Object.prototype.hasOwnProperty.call(requestArgs, 'openInBackground') ||
+      Object.prototype.hasOwnProperty.call(requestArgs, 'background') ||
+      Object.prototype.hasOwnProperty.call(requestArgs, 'active');
+
+    if (action === 'navigate' && !hasExplicitFocusPreference) {
+      requestArgs.openInBackground = true;
+    } else if (action === 'open_tab' && !hasExplicitFocusPreference) {
+      requestArgs.background = true;
+      requestArgs.active = false;
+    }
+  }
 
   // Build properly typed arguments with required x_aglit_ai_tool_reason
   const toolArgs: ToolArguments = {
-    ...request.args,
+    ...requestArgs,
     x_aglit_ai_tool_reason: request.reason,
   };
 

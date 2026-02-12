@@ -60,10 +60,36 @@ export const resolveToolExecutionKey = (
   if (execution && typeof execution.id === 'string' && execution.id.trim().length > 0) {
     return execution.id.trim();
   }
+  const toolUseId =
+    typeof (execution as any)?.toolUseId === 'string'
+      ? (execution as any).toolUseId.trim()
+      : typeof (execution as any)?.tool_use_id === 'string'
+        ? (execution as any).tool_use_id.trim()
+        : '';
+  if (toolUseId) {
+    return `tooluse:${toolUseId}`;
+  }
+  const metadata =
+    execution?.metadata && typeof execution.metadata === 'object'
+      ? (execution.metadata as Record<string, unknown>)
+      : null;
+  const metadataExecutionId =
+    typeof metadata?.executionId === 'string'
+      ? metadata.executionId.trim()
+      : typeof metadata?.toolUseId === 'string'
+        ? metadata.toolUseId.trim()
+        : typeof metadata?.tool_use_id === 'string'
+          ? metadata.tool_use_id.trim()
+          : '';
+  if (metadataExecutionId) {
+    return `meta:${metadataExecutionId}`;
+  }
   const timestampSource =
     typeof execution?.timestamp === 'string' || execution?.timestamp instanceof Date
       ? new Date(execution.timestamp).getTime()
-      : Date.now();
+      : typeof metadata?.startedAt === 'string' || metadata?.startedAt instanceof Date
+        ? new Date(metadata.startedAt as string | Date).getTime()
+        : 0;
   const toolName = execution?.toolName || 'tool';
   return `${fallback}-${toolName}-${timestampSource}`;
 };

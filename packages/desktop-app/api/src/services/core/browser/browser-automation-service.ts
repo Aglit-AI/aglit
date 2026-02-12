@@ -1980,6 +1980,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     backend?: BrowserRuntimeVariant;
     error?: string;
     tabId?: number;
+    extensionAttempted?: boolean;
   }> {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
     const normalizedSelector =
@@ -1992,13 +1993,21 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return { success: false, error: 'filePaths is required' };
     }
 
+    let extensionError: string | undefined;
+    let extensionAttempted = false;
+
     // 1) Try Chrome extension CDP path (best-effort; avoids large JS payloads).
     try {
       if (await this.shouldUseChromeExtension(trimmedWindowId)) {
+        extensionAttempted = true;
         const extensionSession = this.getExtensionSessionByWindowId(trimmedWindowId);
         const normalizedWindowId = this.normalizeExtensionWindowId(trimmedWindowId);
+        // Only trust windowId as tabId when it is clearly an extension window reference.
         const windowIdTabId =
-          normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
+          (extensionSession ||
+            trimmedWindowId.startsWith(BrowserAutomationService.EXTENSION_STREAM_PREFIX)) &&
+          normalizedWindowId &&
+          this.isNumericWindowId(normalizedWindowId)
             ? Number.parseInt(normalizedWindowId, 10)
             : undefined;
         let resolvedTabId =
@@ -2007,24 +2016,82 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             : typeof extensionSession?.tabId === 'number'
               ? extensionSession.tabId
               : windowIdTabId;
+        const explicitTargetRequested =
+          typeof options?.tabId === 'number' ||
+          typeof extensionSession?.tabId === 'number' ||
+          typeof windowIdTabId === 'number';
 
-        if (typeof resolvedTabId !== 'number') {
-          const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
-          resolvedTabId = tabs.find(tab => tab.active && typeof tab.id === 'number')?.id;
-          const preferredTab = tabs.find(
-            tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
-          );
-          if (preferredTab?.id) {
-            resolvedTabId = preferredTab.id;
+        let cachedTabs: Awaited<ReturnType<typeof this.chromeExtensionService.listTabs>> | null =
+          null;
+        const getTabs = async () => {
+          if (cachedTabs) return cachedTabs;
+          cachedTabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+          return cachedTabs;
+        };
+
+        // Validate explicit tab id candidates to avoid passing a desktop window id as tab id.
+        if (typeof resolvedTabId === 'number') {
+          try {
+            const tabs = await getTabs();
+            const matchingTab = tabs.find(
+              tab =>
+                typeof tab.id === 'number' &&
+                tab.id === resolvedTabId &&
+                !this.isExtensionRestrictedUrl(tab.url)
+            );
+            if (!matchingTab) {
+              resolvedTabId = undefined;
+            }
+          } catch {
+            // If tab listing fails, keep the existing candidate and let setFileInputFiles return a concrete error.
           }
         }
 
-        const result = await this.chromeExtensionService.setFileInputFiles({
-          tabId: resolvedTabId,
-          selector: normalizedSelector,
-          filePaths: normalizedPaths,
-          skipAvailabilityCheck: true,
-        });
+        if (typeof resolvedTabId !== 'number') {
+          const tabs = await getTabs();
+          const activeScriptableTab = tabs.find(
+            tab =>
+              tab.active === true &&
+              typeof tab.id === 'number' &&
+              !this.isExtensionRestrictedUrl(tab.url)
+          );
+          const firstScriptableTab = tabs.find(
+            tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
+          );
+          resolvedTabId = activeScriptableTab?.id ?? firstScriptableTab?.id;
+        }
+
+        const attemptSetOnTab = async (tabId: number | undefined) =>
+          this.chromeExtensionService.setFileInputFiles({
+            tabId,
+            selector: normalizedSelector,
+            filePaths: normalizedPaths,
+            skipAvailabilityCheck: true,
+          });
+
+        let result = await attemptSetOnTab(resolvedTabId);
+
+        // Retry once on another scriptable tab only when no tab target was explicitly pinned.
+        if (!result.success && !explicitTargetRequested) {
+          try {
+            const tabs = await getTabs();
+            const fallbackTab = tabs.find(
+              tab =>
+                typeof tab.id === 'number' &&
+                tab.id !== resolvedTabId &&
+                !this.isExtensionRestrictedUrl(tab.url)
+            );
+            if (fallbackTab?.id !== undefined) {
+              const retry = await attemptSetOnTab(fallbackTab.id);
+              if (retry.success) {
+                result = retry;
+                resolvedTabId = fallbackTab.id;
+              }
+            }
+          } catch {
+            // Ignore retry errors; extensionError below captures final failure.
+          }
+        }
 
         if (result.success) {
           if (extensionSession) {
@@ -2033,14 +2100,22 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               this.updateExtensionSessionTab(extensionSession.sessionId, updatedTabId);
             }
           }
-          return { success: true, backend: 'extension', tabId: result.tabId ?? resolvedTabId };
+          return {
+            success: true,
+            backend: 'extension',
+            tabId: result.tabId ?? resolvedTabId,
+            extensionAttempted: true,
+          };
         }
+
+        extensionError = result.error || 'Failed to set file input files via extension';
       }
     } catch (error) {
       // Best-effort only; fall through.
+      extensionError = error instanceof Error ? error.message : String(error);
       console.warn(
         '⚠️ [BrowserAutomationService] setFileInputFiles via extension failed; falling back:',
-        error instanceof Error ? error.message : String(error)
+        extensionError
       );
     }
 
@@ -2062,6 +2137,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
                   pages.length - 1,
                   0
                 )}`,
+                extensionAttempted,
               };
             }
             targetPage = pages[resolvedIndex];
@@ -2072,14 +2148,17 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           return { success: true, backend: 'playwright' };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          return { success: false, backend: 'playwright', error: message };
+          return { success: false, backend: 'playwright', error: message, extensionAttempted };
         }
       }
     }
 
+    const resolvedBackend = extensionAttempted ? ('extension' as BrowserRuntimeVariant) : undefined;
     return {
       success: false,
-      error: 'No available backend to set file inputs for this window/session.',
+      backend: resolvedBackend,
+      error: extensionError || 'No available backend to set file inputs for this window/session.',
+      extensionAttempted,
     };
   }
 

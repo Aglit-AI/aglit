@@ -650,6 +650,26 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     if (!latestPath) return null;
     return resolveSessionAssetSrc([latestPath]) ?? null;
   }, [visualFrames]);
+  const latestFileAssetSrc = useMemo(
+    () => resolveSessionAssetSrc([latestFramePreferredPath, filePath]) ?? null,
+    [latestFramePreferredPath, filePath]
+  );
+  const latestImageSrc = useMemo(
+    () => latestVisualSrc ?? latestFileAssetSrc,
+    [latestVisualSrc, latestFileAssetSrc]
+  );
+  const latestVideoSrc = useMemo(
+    () => latestVisualSrc ?? latestFileAssetSrc,
+    [latestVisualSrc, latestFileAssetSrc]
+  );
+  const latestAudioSrc = useMemo(
+    () => latestFileAssetSrc ?? latestVisualSrc,
+    [latestFileAssetSrc, latestVisualSrc]
+  );
+  const latestPdfSrc = useMemo(
+    () => latestFileAssetSrc ?? latestVisualSrc,
+    [latestFileAssetSrc, latestVisualSrc]
+  );
 
   const hasFileContent = useMemo(
     () => fileFrames.some(frame => (frame.after ?? '').trim().length > 0),
@@ -1143,26 +1163,26 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
         }
       >
         {/* Image files */}
-        {fileCategory === 'image' && latestVisualSrc ? (
+        {fileCategory === 'image' && latestImageSrc ? (
           <div
             className={`h-full flex items-start justify-start bg-slate-900/50 ${
               isPreview ? 'p-0' : 'p-2'
             }`}
           >
             <SecureImage
-              src={latestVisualSrc}
+              src={latestImageSrc}
               alt={windowName || 'Image preview'}
               className="max-h-full max-w-full object-contain object-left-top rounded"
             />
           </div>
-        ) : fileCategory === 'video' && latestVisualSrc ? (
+        ) : fileCategory === 'video' && latestVideoSrc ? (
           /* Video files */
           <div
             className={`h-full flex items-start justify-start bg-slate-900/50 ${
               isPreview ? 'p-0' : 'p-2'
             }`}
           >
-            <SecureVideo src={latestVisualSrc} controls className="max-h-full max-w-full rounded">
+            <SecureVideo src={latestVideoSrc} controls className="max-h-full max-w-full rounded">
               {(event.subtitleTracks ?? [])
                 .filter(track => track && typeof track.path === 'string' && track.path.trim())
                 .map((track, idx) => {
@@ -1184,7 +1204,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 })}
             </SecureVideo>
           </div>
-        ) : fileCategory === 'audio' && latestVisualSrc ? (
+        ) : fileCategory === 'audio' && latestAudioSrc ? (
           /* Audio files */
           <div
             className={`h-full flex items-start justify-start bg-slate-900/50 ${
@@ -1192,13 +1212,13 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
             }`}
           >
             <div className="w-full">
-              <SecureAudio src={latestVisualSrc} controls preload="metadata" className="w-full" />
+              <SecureAudio src={latestAudioSrc} controls preload="metadata" className="w-full" />
             </div>
           </div>
-        ) : fileCategory === 'pdf' && latestVisualSrc ? (
+        ) : fileCategory === 'pdf' && latestPdfSrc ? (
           /* PDF files */
           <iframe
-            src={latestVisualSrc}
+            src={latestPdfSrc}
             className="h-full w-full border-0"
             title={windowName || 'PDF preview'}
           />
@@ -1308,11 +1328,11 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               </div>
             )}
           </>
-        ) : latestVisualSrc ? (
+        ) : latestImageSrc ? (
           /* Fallback: if we have visual frames but unknown category, show as image */
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
             <SecureImage
-              src={latestVisualSrc}
+              src={latestImageSrc}
               alt={windowName || 'File preview'}
               className="max-h-full max-w-full object-contain object-left-top rounded"
             />
