@@ -649,16 +649,19 @@ export class ChatHistoryService {
 
     if (!options.includeMessages && !options.includeToolExecutions) {
       // Lightweight reconstruction path for summaries.
+      const logScan = await this.scanConversationLogLight(sessionPath);
+      const fallbackTitleFromFirstUserMessage = this.buildTitleFromUserMessage(
+        logScan.firstUserMessage
+      );
       const baseTitle =
         typeof extractedInfo.title === 'string' && extractedInfo.title.trim().length > 0
           ? extractedInfo.title.trim()
-          : `Session ${sessionId.split('-').pop()}`;
+          : fallbackTitleFromFirstUserMessage || `Session ${sessionId.split('-').pop()}`;
       const title =
         stripPastedTags(baseTitle).trim() ||
-        extractedInfo.title ||
+        fallbackTitleFromFirstUserMessage ||
         `Session ${sessionId.split('-').pop()}`;
       const agentName = await this.loadAgentName(sessionPath, agentId);
-      const logScan = await this.scanConversationLogLight(sessionPath);
       const awaitingUserMessage = extractedInfo.awaitingUserMessage === true;
       const hiddenUntilUserMessage =
         extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
@@ -1551,18 +1554,9 @@ ${toolsList}
     // Try to get title from first user message
     const firstUserMessage = messages.find(m => m.role === 'user');
     if (firstUserMessage) {
-      const askPrefixPattern = /^ask\s+[^,]+,\s*/i;
-      // Strip pasted content tags before processing
-      const originalContent = stripPastedTags(firstUserMessage.content?.trim() ?? '');
-      const contentWithoutPrefix = originalContent.replace(askPrefixPattern, '').trim();
-      const baseContent = contentWithoutPrefix || originalContent;
-      const tokens = baseContent.split(/\s+/).filter(token => token.length > 0);
-      if (tokens.length > 0) {
-        const words = tokens.slice(0, 6);
-        const preview = words.join(' ');
-        const capitalizedPreview = preview.charAt(0).toUpperCase() + preview.slice(1);
-        const title = tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
-        return { title, source: 'first_message' };
+      const inferredTitle = this.buildTitleFromUserMessage(firstUserMessage.content);
+      if (inferredTitle) {
+        return { title: inferredTitle, source: 'first_message' };
       }
     }
 
@@ -1589,6 +1583,28 @@ ${toolsList}
 
     // Final fallback: Use session ID
     return { title: `Session ${sessionId.split('-').pop()}`, source: 'session_id' };
+  }
+
+  private buildTitleFromUserMessage(content: string | null | undefined): string | null {
+    if (!content) {
+      return null;
+    }
+
+    const askPrefixPattern = /^ask\s+[^,]+,\s*/i;
+    // Strip pasted content tags before processing
+    const originalContent = stripPastedTags(content.trim());
+    const contentWithoutPrefix = originalContent.replace(askPrefixPattern, '').trim();
+    const baseContent = contentWithoutPrefix || originalContent;
+    const tokens = baseContent.split(/\s+/).filter(token => token.length > 0);
+
+    if (tokens.length === 0) {
+      return null;
+    }
+
+    const words = tokens.slice(0, 6);
+    const preview = words.join(' ');
+    const capitalizedPreview = preview.charAt(0).toUpperCase() + preview.slice(1);
+    return tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
   }
 
   /**
