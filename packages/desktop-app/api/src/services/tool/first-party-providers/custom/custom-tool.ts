@@ -66,7 +66,8 @@ export class CustomTool {
       },
       search: {
         type: 'string',
-        description: 'Search tools by name or description (for describe action)',
+        description:
+          'Search tools by keywords (space/comma separated) across tool id, name, description, categories, and sample utterances (for describe action)',
       },
       query: {
         type: 'string',
@@ -164,13 +165,38 @@ export class CustomTool {
         );
       }
 
-      // Filter by search term if specified (searches name and description)
+      // Filter by search terms if specified.
+      // Supports multi-term input like "custom_chatgpt custom_meshy_ai" by matching any term.
       if (search) {
-        const searchLower = search.toLowerCase();
+        const searchLower = search.toLowerCase().trim();
+        const searchTerms = searchLower
+          .split(/[\s,]+/)
+          .map(term => term.trim())
+          .filter(Boolean);
+
         filteredTools = filteredTools.filter(tool => {
+          const id = (tool.id || '').toLowerCase();
           const name = (tool.tool?.name || '').toLowerCase();
           const description = (tool.tool?.description || '').toLowerCase();
-          return name.includes(searchLower) || description.includes(searchLower);
+          const categories = (tool.tool?.categories || [])
+            .map(c => (c || '').toLowerCase())
+            .join(' ');
+          const sampleUtterances = (tool.tool?.sampleUtterances || [])
+            .map(u => (u?.utterance || '').toLowerCase())
+            .join(' ');
+
+          const haystack = `${id} ${name} ${description} ${categories} ${sampleUtterances}`.trim();
+          if (!haystack) {
+            return false;
+          }
+
+          // Keep backwards compatibility for single exact phrase searches.
+          if (haystack.includes(searchLower)) {
+            return true;
+          }
+
+          // For multi-term searches, match if any term is present.
+          return searchTerms.some(term => haystack.includes(term));
         });
       }
 
