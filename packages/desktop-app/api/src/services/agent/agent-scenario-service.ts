@@ -14,6 +14,7 @@ const DATABASE_NAME = 'agent-scenarios';
 const DEFAULT_SCENARIO_TOOL_IDS = [
   'custom_scenario_blockchain_walkthrough',
   'custom_scenario_lucas_intro_showcase',
+  'custom_scenario_lucas_pr_takeover',
   'custom_scenario_meridian_qa_test',
 ] as const;
 const DEFAULT_SCENARIO_TEMPLATE = '';

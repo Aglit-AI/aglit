@@ -141,6 +141,25 @@ function normalizeSessionId(value?: string | null): string | null {
   return trimmed;
 }
 
+function normalizeDialogTimestamp(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (value instanceof Date) {
+    const timestamp = value.getTime();
+    return Number.isFinite(timestamp) ? timestamp : 0;
+  }
+  if (typeof value === 'string') {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric)) {
+      return numeric;
+    }
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
 /** Check if there are multiple unique speakers */
 function hasMultipleSpeakers(segments: SpeakerSegment[]): boolean {
   if (segments.length === 0) return false;
@@ -391,10 +410,49 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     [conversations, resolvedSessionId]
   );
   const hasExistingMessages = useMemo(() => {
-    const msgs = conversation?.messages;
-    if (!msgs) return false;
-    // Treat any prior message (user or assistant) as existing history to avoid replaying intro
-    return msgs.length > 0;
+    const messages = conversation?.messages ?? [];
+    for (const message of messages) {
+      if (!message) {
+        continue;
+      }
+      const content = typeof message.content === 'string' ? message.content.trim() : '';
+      if (!content) {
+        continue;
+      }
+      if (message.role === 'user') {
+        return true;
+      }
+      if (message.role !== 'assistant') {
+        continue;
+      }
+      const metadata = message.metadata as
+        | {
+            isReasoning?: boolean;
+            fromVoiceReasoning?: boolean;
+            fromVoiceToolReason?: boolean;
+            providerEventType?: string;
+            messageType?: string;
+          }
+        | undefined;
+      const isProviderError =
+        metadata?.providerEventType === 'provider_error' ||
+        metadata?.providerEventType === 'provider_quota_exceeded';
+      if (message.hidden && !isProviderError) {
+        continue;
+      }
+      if (metadata?.isReasoning || metadata?.fromVoiceReasoning || metadata?.fromVoiceToolReason) {
+        continue;
+      }
+      const messageType =
+        (typeof (message as { messageType?: unknown }).messageType === 'string'
+          ? ((message as { messageType?: string }).messageType ?? '')
+          : metadata?.messageType) || 'message';
+      if (messageType !== 'message') {
+        continue;
+      }
+      return true;
+    }
+    return false;
   }, [conversation?.messages]);
   const initialSceneState = conversation?.sessionContext?.sceneState ?? null;
   const restoredDialogContent = useMemo(() => {
@@ -508,7 +566,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const effectivePhonemeSchedule = storeState.phonemeSchedule ?? [];
   const effectiveAudioStartTime = storeState.audioStartTime ?? null;
   const effectiveTTSAudioLevel = storeState.ttsAudioLevel;
-
   // Computed audio level (uses TTS when playing, otherwise mic)
   const effectiveAudioLevel = effectiveIsTTSPlaying
     ? effectiveTTSAudioLevel
@@ -1397,7 +1454,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
       const text = typeof args.finalMessage === 'string' ? args.finalMessage.trim() : '';
       if (text) {
-        return text;
+        return {
+          text,
+          timestamp: normalizeDialogTimestamp(execution.timestamp),
+        };
       }
     }
     return null;
@@ -1420,23 +1480,68 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       }
       const content = typeof message.content === 'string' ? message.content.trim() : '';
       if (content) {
-        return content;
+        return {
+          text: content,
+          timestamp: normalizeDialogTimestamp(message.timestamp),
+        };
       }
     }
     return null;
   }, [conversation?.messages]);
+  const sessionDialogText = conversation?.sessionContext?.lastDialogContent?.trim() ?? '';
+  const sessionDialogKind = conversation?.sessionContext?.lastDialogKind ?? null;
+  const sessionDialogUpdatedAt = normalizeDialogTimestamp(
+    conversation?.sessionContext?.lastDialogUpdatedAt
+  );
+  type DialogCandidate = { text: string; kind: DialogKind | null; timestamp: number };
+  const latestDialogCandidate = useMemo(() => {
+    const candidates: DialogCandidate[] = [];
+    if (sessionDialogText) {
+      candidates.push({
+        text: sessionDialogText,
+        kind: sessionDialogKind ?? fallbackDialog?.kind ?? null,
+        timestamp: sessionDialogUpdatedAt,
+      });
+    }
+    if (lastRespondToUser?.text) {
+      candidates.push({
+        text: lastRespondToUser.text,
+        kind: 'assistant',
+        timestamp: lastRespondToUser.timestamp,
+      });
+    }
+    if (lastFinalAssistantMessage?.text) {
+      candidates.push({
+        text: lastFinalAssistantMessage.text,
+        kind: 'assistant',
+        timestamp: lastFinalAssistantMessage.timestamp,
+      });
+    }
+    if (fallbackDialog?.text?.trim()) {
+      candidates.push({
+        text: fallbackDialog.text.trim(),
+        kind: fallbackDialog.kind ?? null,
+        timestamp: 0,
+      });
+    }
+    if (candidates.length === 0) {
+      return null;
+    }
+    return candidates.reduce((latest, candidate) =>
+      candidate.timestamp >= latest.timestamp ? candidate : latest
+    );
+  }, [
+    fallbackDialog?.kind,
+    fallbackDialog?.text,
+    lastFinalAssistantMessage,
+    lastRespondToUser,
+    sessionDialogKind,
+    sessionDialogText,
+    sessionDialogUpdatedAt,
+  ]);
 
-  const resolvedDialogText =
-    lastRespondToUser ??
-    lastFinalAssistantMessage ??
-    conversation?.sessionContext?.lastDialogContent ??
-    fallbackDialog?.text ??
-    '';
-  const resolvedDialogKind = lastRespondToUser
-    ? 'assistant'
-    : lastFinalAssistantMessage
-      ? 'assistant'
-      : (conversation?.sessionContext?.lastDialogKind ?? fallbackDialog?.kind ?? null);
+  const resolvedDialogText = latestDialogCandidate?.text ?? '';
+  const resolvedDialogKind = latestDialogCandidate?.kind ?? null;
 
   useEffect(() => {
     if (resolvedDialogKind !== 'spoken') {

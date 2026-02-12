@@ -1076,7 +1076,8 @@ export class AgentManagementService {
   }
 
   /**
-   * Ensure the packaged system agent (root-agent) is refreshed when its version increases.
+   * Ensure the packaged system agent (root-agent) is refreshed when its version increases
+   * or when its stored prompt drifts from packaged defaults.
    * This prevents stale local copies from ignoring prompt/example changes after app updates.
    */
   private async ensureSystemAgentUpToDate(forceRefresh: boolean = false): Promise<void> {
@@ -1097,8 +1098,13 @@ export class AgentManagementService {
 
     const storedVersion = storedRootAgent.version ?? 1;
     const packagedVersion = defaultRootAgent.version ?? 1;
+    const storedPrompt =
+      typeof storedRootAgent.systemPrompt === 'string' ? storedRootAgent.systemPrompt.trim() : '';
+    const packagedPrompt =
+      typeof defaultRootAgent.systemPrompt === 'string' ? defaultRootAgent.systemPrompt.trim() : '';
+    const hasPromptDrift = storedPrompt !== packagedPrompt;
 
-    if (storedVersion < packagedVersion || forceRefresh) {
+    if (storedVersion < packagedVersion || forceRefresh || hasPromptDrift) {
       // Preserve user overrides (remote access config, etc.)
       const preservedFields = {
         remoteMcpEnabled: storedRootAgent.remoteMcpEnabled,
@@ -1137,7 +1143,11 @@ export class AgentManagementService {
 
       this.userCreatedAgents.set(ROOT_AGENT_ID, mergedAgent);
       await this.saveAgentsToDisk();
-      const refreshReason = forceRefresh ? 'refresh' : `v${storedVersion} -> v${packagedVersion}`;
+      const refreshReason = forceRefresh
+        ? 'refresh'
+        : storedVersion < packagedVersion
+          ? `v${storedVersion} -> v${packagedVersion}`
+          : 'prompt drift';
       console.log(
         `🪄 [AgentManagement] Refreshed root-agent from packaged defaults (${refreshReason}), preserved user overrides`
       );

@@ -2130,7 +2130,7 @@ export function sendDesktopSessionCompletedNotification(
  * This ensures proper registration in activeProviderInvocations.
  *
  * Note: The provider is resolved by the handler from:
- * session-config > agent config > system default
+ * request body override > session-config > agent config > system default
  */
 export interface InvokeSessionOptions {
   agentId: string;
@@ -2334,6 +2334,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     sessionId,
     query,
     model = null,
+    provider,
     suppressUserMessageLog = false,
     recordUserMessage = true,
     isRecoverySession = false,
@@ -2361,6 +2362,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           sessionId,
           streamId,
           model,
+          provider,
           suppressUserMessageLog,
           recordUserMessage,
           isRecoverySession,
@@ -3348,6 +3350,7 @@ export class ChatOrchestratorService {
               sessionId,
               query: fullPrompt,
               model: request.model ?? null,
+              provider: request.provider,
               suppressUserMessageLog: true,
               recordUserMessage: false,
               isRecoverySession: true,

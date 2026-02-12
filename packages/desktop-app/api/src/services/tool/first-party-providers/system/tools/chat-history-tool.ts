@@ -281,18 +281,6 @@ export class ChatHistoryTool extends BaseTool {
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
     const includeHidden = args.includeHidden === true;
 
-    const shouldHidePrewarm = (conversation: SessionConversation): boolean => {
-      const hasUserMessage = (conversation.messages ?? []).some(message => message.role === 'user');
-      if (hasUserMessage) {
-        return false;
-      }
-      const sessionContext = conversation.sessionContext ?? {};
-      return (
-        sessionContext.hiddenUntilUserMessage === true ||
-        sessionContext.awaitingUserMessage === true
-      );
-    };
-
     const hasRealUserMessage = (conversation: SessionConversation): boolean => {
       if ((conversation.messages ?? []).some(message => message.role === 'user')) {
         return true;
@@ -393,9 +381,6 @@ export class ChatHistoryTool extends BaseTool {
           continue;
         }
 
-        if (shouldHidePrewarm(conversation as SessionConversation)) {
-          continue;
-        }
         if (!includeHidden && !hasRealUserMessage(conversation as SessionConversation)) {
           continue;
         }

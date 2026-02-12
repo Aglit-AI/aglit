@@ -263,9 +263,43 @@ export function useVoiceService(options: UseVoiceServiceOptions): UseVoiceServic
               break;
             case 'speak_text':
               // 1:1 sync: dispatch avatar event to show text being spoken
-              if (event.text && opts.sessionId) {
+              if (event.text) {
+                const normalizeSessionId = (value?: string | null): string => {
+                  const trimmed = typeof value === 'string' ? value.trim() : '';
+                  const normalized = trimmed.toLowerCase();
+                  if (
+                    !trimmed ||
+                    normalized === 'hidden' ||
+                    normalized === 'wake-word-summon-listener'
+                  ) {
+                    return '';
+                  }
+                  return trimmed;
+                };
+                const preferredSessionId = normalizeSessionId(opts.sessionId);
+                const eventPayloadSessionId = normalizeSessionId(
+                  typeof (event as { sessionId?: string }).sessionId === 'string'
+                    ? (event as { sessionId?: string }).sessionId
+                    : typeof (event as { data?: { sessionId?: string } }).data?.sessionId ===
+                        'string'
+                      ? (event as { data?: { sessionId?: string } }).data?.sessionId
+                      : undefined
+                );
+                // Avoid cross-session dialog bleed: when both IDs are present but differ,
+                // ignore this event for the current subscription.
+                if (
+                  preferredSessionId &&
+                  eventPayloadSessionId &&
+                  preferredSessionId !== eventPayloadSessionId
+                ) {
+                  break;
+                }
+                const eventSessionId = preferredSessionId || eventPayloadSessionId || undefined;
+                if (!eventSessionId) {
+                  break;
+                }
                 window.dispatchEvent(
-                  new CustomEvent(`aglit-session-event-${opts.sessionId}`, {
+                  new CustomEvent(`aglit-session-event-${eventSessionId}`, {
                     detail: {
                       type: 'avatar_action',
                       payload: {

@@ -1188,6 +1188,7 @@ export class ChromeExtensionService {
   async captureScreenshot(options?: {
     tabId?: number;
     skipAvailabilityCheck?: boolean;
+    allowFocus?: boolean;
   }): Promise<{ success: boolean; dataUrl?: string; error?: string }> {
     try {
       const available = await this.ensureAvailable(options);
@@ -1199,7 +1200,11 @@ export class ChromeExtensionService {
       }
 
       const response = await this.sendNativeMessage(
-        { type: 'captureScreenshot', tabId: options?.tabId },
+        {
+          type: 'captureScreenshot',
+          tabId: options?.tabId,
+          allowFocus: options?.allowFocus === true,
+        },
         5000
       );
       if (response.ok && response.dataUrl) {

@@ -2494,6 +2494,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const result = await this.chromeExtensionService.captureScreenshot({
         tabId: extensionSession?.tabId,
         skipAvailabilityCheck: true,
+        allowFocus: options?.allowFocus === true,
       });
       if (!result.success || !result.dataUrl) {
         return {

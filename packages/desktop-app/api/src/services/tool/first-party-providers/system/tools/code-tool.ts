@@ -40,6 +40,7 @@ const MANDATORY_CODE_AGENT_RULES: string[] = [
   'YOU MUST START OR FIX LOCAL DEV INFRASTRUCTURE WHEN TESTS DEPEND ON IT. DO NOT CLAIM YOU COULD NOT TEST JUST BECAUSE THE LOCAL DEV SERVER WAS NOT RUNNING.',
   'IF TESTING IS BLOCKED, YOU MUST DEBUG THE BLOCKER, APPLY A FIX, AND THEN RE-RUN THE TESTS UNTIL THEY PASS.',
   'ONCE YOU ARE ABSOLUTELY SURE YOU HAVE FINISHED, GIVE TEST INSTRUCTIONS ON HOW TO TEST THE FEATURE E2E.',
+  'FOR FILE READS/WRITES/LISTS IN THIS SESSION, PREFER p1_file ACTIONS (view/list/write/update/search) INSTEAD OF ASSUMING DIRECT HOST FILE ACCESS; USE SESSION READ PATHS RETURNED BY p1_file WHEN AVAILABLE.',
 ];
 
 export class CodeTool extends BaseTool {
@@ -179,7 +180,7 @@ export class CodeTool extends BaseTool {
           codeSessionId,
           oneshot,
           mode,
-          hint: 'Use p1_terminal action=list with terminalId to verify startup output and workingDirectory. If tests require local dev services, start/fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code.',
+          hint: 'Use p1_terminal action=list with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action=view/list/write/update/search and reuse session read paths when available. If tests require local dev services, start/fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code.',
           taskSubmitted,
         },
         'system',

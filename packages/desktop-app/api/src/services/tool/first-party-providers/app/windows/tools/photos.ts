@@ -1,9 +1,13 @@
 import { CallToolResult } from '@aglit-ai/types';
+import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { promisify } from 'util';
 import { BaseTool } from '../../../base-tool';
 import { ToolExecutionContext } from '../../../../tool-provider-types';
+
+const execFileAsync = promisify(execFile);
 
 const IMAGE_EXTENSIONS = new Set([
   '.jpg',
@@ -215,15 +219,41 @@ export class WindowsPhotosTool extends BaseTool {
 
     try {
       const root = await this.ensurePicturesRoot();
-      const photos = await this.collectPhotos(root, {
+      const fileMatchPhotos = await this.collectPhotos(root, {
         query: queryLower,
         dateRange,
       });
+      const indexedPhotos = await this.searchPhotosViaWindowsIndex(
+        root,
+        query,
+        safeLimit * 4,
+        dateRange
+      );
+
+      const mergedByPath = new Map<string, PhotoEntry>();
+      if (Array.isArray(indexedPhotos)) {
+        for (const photo of indexedPhotos) {
+          mergedByPath.set(photo.path.toLowerCase(), photo);
+        }
+      }
+      for (const photo of fileMatchPhotos) {
+        if (!mergedByPath.has(photo.path.toLowerCase())) {
+          mergedByPath.set(photo.path.toLowerCase(), photo);
+        }
+      }
+
+      const photos = Array.from(mergedByPath.values()).sort(
+        (a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime()
+      );
       const limited = photos.slice(0, safeLimit);
+      const searchSource =
+        Array.isArray(indexedPhotos) && indexedPhotos.length > 0
+          ? 'windows-index + filesystem'
+          : 'filesystem';
 
       const message =
         limited.length > 0
-          ? `🔎 Found ${limited.length} photos matching "${query}":\n${limited
+          ? `🔎 Found ${limited.length} photos matching "${query}" (${searchSource}):\n${limited
               .map(
                 (photo, index) =>
                   `${index + 1}. ${photo.name} — ${photo.modifiedAt.toLocaleString()}`
@@ -267,6 +297,149 @@ export class WindowsPhotosTool extends BaseTool {
     } catch (error) {
       return this.createErrorResult(error instanceof Error ? error.message : String(error));
     }
+  }
+
+  private async searchPhotosViaWindowsIndex(
+    picturesRoot: string,
+    query: string,
+    limit: number,
+    dateRange?: DateRange
+  ): Promise<PhotoEntry[] | null> {
+    const script = this.buildWindowsIndexSearchScript(picturesRoot, query, limit);
+
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
+        { maxBuffer: 5 * 1024 * 1024 }
+      );
+
+      const trimmed = (stdout ?? '').trim();
+      if (!trimmed) {
+        return [];
+      }
+
+      const parsed = JSON.parse(trimmed);
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      const dedupe = new Set<string>();
+      const results: PhotoEntry[] = [];
+
+      for (const row of rows) {
+        const filePath = typeof row?.path === 'string' ? row.path.trim() : '';
+        if (!filePath) {
+          continue;
+        }
+
+        const normalizedPath = path.normalize(filePath);
+        const key = normalizedPath.toLowerCase();
+        if (dedupe.has(key)) {
+          continue;
+        }
+
+        const extension = path.extname(normalizedPath).toLowerCase();
+        if (!IMAGE_EXTENSIONS.has(extension)) {
+          continue;
+        }
+
+        let stat: import('fs').Stats;
+        try {
+          stat = await fs.stat(normalizedPath);
+          if (!stat.isFile()) {
+            continue;
+          }
+        } catch {
+          continue;
+        }
+
+        const modifiedAtRaw = row?.modifiedAt;
+        const modifiedAtDate = new Date(modifiedAtRaw ?? stat.mtime);
+        const modifiedAt = isNaN(modifiedAtDate.getTime()) ? stat.mtime : modifiedAtDate;
+
+        if (dateRange && !this.matchesDateRange(modifiedAt, dateRange)) {
+          continue;
+        }
+
+        dedupe.add(key);
+        results.push({
+          name:
+            typeof row?.name === 'string' && row.name.trim().length > 0
+              ? row.name.trim()
+              : path.basename(normalizedPath),
+          path: normalizedPath,
+          size: stat.size,
+          modifiedAt,
+        });
+      }
+
+      results.sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime());
+      return results;
+    } catch {
+      // Windows Search is optional; silently fall back to filesystem scanning.
+      return null;
+    }
+  }
+
+  private buildWindowsIndexSearchScript(
+    picturesRoot: string,
+    query: string,
+    limit: number
+  ): string {
+    const safeLimit = Math.max(1, Math.min(Math.floor(limit), 1000));
+    const escapedRoot = this.escapePowerShellSingleQuotedString(picturesRoot);
+    const escapedQuery = this.escapePowerShellSingleQuotedString(query);
+    const extensionClause = Array.from(IMAGE_EXTENSIONS)
+      .map(ext => `'${this.escapePowerShellSingleQuotedString(ext)}'`)
+      .join(', ');
+
+    return `
+$ErrorActionPreference = 'Stop'
+$root = '${escapedRoot}'
+$query = '${escapedQuery}'
+$top = ${safeLimit}
+$scope = 'file:' + ($root -replace '\\\\', '/')
+$sqlQuery = $query.Replace("'", "''")
+$sqlLike = $sqlQuery.Replace('%', '[%]').Replace('_', '[_]').Replace('[', '[[]')
+$sql = @"
+SELECT TOP $top
+  System.ItemPathDisplay AS ItemPathDisplay,
+  System.ItemName AS ItemName,
+  System.DateModified AS DateModified
+FROM SYSTEMINDEX
+WHERE SCOPE = '$scope'
+  AND System.FileExtension IN (${extensionClause})
+  AND (
+    FREETEXT('$sqlQuery')
+    OR System.ItemName LIKE '%$sqlLike%'
+    OR System.Keywords LIKE '%$sqlLike%'
+    OR System.Subject LIKE '%$sqlLike%'
+    OR System.Comment LIKE '%$sqlLike%'
+  )
+ORDER BY System.DateModified DESC
+"@
+
+$connection = New-Object System.Data.OleDb.OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows'")
+$connection.Open()
+$command = $connection.CreateCommand()
+$command.CommandText = $sql
+$adapter = New-Object System.Data.OleDb.OleDbDataAdapter($command)
+$table = New-Object System.Data.DataTable
+[void]$adapter.Fill($table)
+$connection.Close()
+
+$rows = foreach ($row in $table.Rows) {
+  [PSCustomObject]@{
+    path = [string]$row.ItemPathDisplay
+    name = [string]$row.ItemName
+    modifiedAt = if ($row.DateModified) { [DateTime]$row.DateModified } else { $null }
+  }
+}
+
+$rows | ConvertTo-Json -Compress
+`.trim();
+  }
+
+  private escapePowerShellSingleQuotedString(value: string): string {
+    return value.replace(/'/g, "''");
   }
 
   private async exportPhoto(photoName?: string, exportPath?: string): Promise<CallToolResult> {

@@ -190,6 +190,7 @@ export async function initializeAgentSession(
 
     const expectedProvider = normalizedProvider;
     const expectedModel = normalizeModel(normalizedModel);
+    const expectedAgentVersion = typeof agentVersion === 'number' ? agentVersion : null;
 
     let prewarmedSessionId: string | null = null;
     let prewarmedConfig: {
@@ -223,6 +224,7 @@ export async function initializeAgentSession(
           noWaiter: 0,
           providerMismatch: 0,
           modelMismatch: 0,
+          versionMismatch: 0,
           inactiveInvocation: 0,
           eligible: 0,
         };
@@ -263,9 +265,13 @@ export async function initializeAgentSession(
               }
               const configProvider = normalizeProvider(parsed?.providerSettings?.chatProvider);
               const configModel = normalizeModel(parsed?.providerSettings?.chatModel ?? null);
+              const configVersion =
+                typeof parsed?.agentVersion === 'number' ? parsed.agentVersion : null;
               const providerMatches = configProvider === expectedProvider;
               const modelMatches = configModel === expectedModel;
-              if (!providerMatches || !modelMatches) {
+              const versionMatches =
+                expectedAgentVersion === null ? true : configVersion === expectedAgentVersion;
+              if (!providerMatches || !modelMatches || !versionMatches) {
                 clearKnownAwaiting(agentId, candidateId);
                 continue;
               }
@@ -370,12 +376,28 @@ export async function initializeAgentSession(
 
           const configProvider = normalizeProvider(config?.providerSettings?.chatProvider);
           const configModel = normalizeModel(config?.providerSettings?.chatModel ?? null);
-          if (configProvider !== expectedProvider) {
-            debugStats.providerMismatch += 1;
-            continue;
-          }
-          if (configModel !== expectedModel) {
-            debugStats.modelMismatch += 1;
+          const configVersion =
+            typeof config?.agentVersion === 'number' ? config.agentVersion : null;
+          const providerMatches = configProvider === expectedProvider;
+          const modelMatches = configModel === expectedModel;
+          const versionMatches =
+            expectedAgentVersion === null ? true : configVersion === expectedAgentVersion;
+          if (!providerMatches || !modelMatches || !versionMatches) {
+            const hasActiveInvocation = activeSessionIds.has(sessionId);
+            if (!providerMatches) {
+              debugStats.providerMismatch += 1;
+            }
+            if (!modelMatches) {
+              debugStats.modelMismatch += 1;
+            }
+            if (!versionMatches) {
+              debugStats.versionMismatch += 1;
+            }
+            if (!hasActiveInvocation) {
+              await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
+                hiddenUntilUserMessage: false,
+              });
+            }
             continue;
           }
 
@@ -447,7 +469,7 @@ export async function initializeAgentSession(
 
         if (!selectedCandidate) {
           perfLog(
-            `[PERF] Session init prewarm miss: scanned=${debugStats.scanned} missingConfig=${debugStats.missingConfig} notHidden=${debugStats.notHidden} claimed=${debugStats.claimed} notAwaiting=${debugStats.notAwaiting} inFlight=${debugStats.inFlight} inactiveInvocation=${debugStats.inactiveInvocation} noWaiter=${debugStats.noWaiter} providerMismatch=${debugStats.providerMismatch} modelMismatch=${debugStats.modelMismatch}`
+            `[PERF] Session init prewarm miss: scanned=${debugStats.scanned} missingConfig=${debugStats.missingConfig} notHidden=${debugStats.notHidden} claimed=${debugStats.claimed} notAwaiting=${debugStats.notAwaiting} inFlight=${debugStats.inFlight} inactiveInvocation=${debugStats.inactiveInvocation} noWaiter=${debugStats.noWaiter} providerMismatch=${debugStats.providerMismatch} modelMismatch=${debugStats.modelMismatch} versionMismatch=${debugStats.versionMismatch}`
           );
         }
         perfLog(

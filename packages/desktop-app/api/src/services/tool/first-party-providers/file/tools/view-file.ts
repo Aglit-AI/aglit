@@ -237,6 +237,8 @@ export class ViewFileTool {
               isBinary: true,
               is3DModel,
               mimeType,
+              sessionReadPath,
+              sessionReadLinkType,
             },
           });
 
@@ -265,6 +267,8 @@ export class ViewFileTool {
                 isImage: true,
                 imagePath: sessionAssetUri,
                 mimeType,
+                sessionReadPath,
+                sessionReadLinkType,
               },
             });
           } catch (error) {

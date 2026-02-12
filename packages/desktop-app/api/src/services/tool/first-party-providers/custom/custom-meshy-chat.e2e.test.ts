@@ -19,6 +19,21 @@ import { TestHarness } from '@aglit-ai/testing';
 
 const TEST_TIMEOUT_MS = 6 * 60 * 1000;
 const PROVIDER = (process.env.MESHY_CHAT_E2E_PROVIDER || 'codex').trim().toLowerCase();
+const TARGET_AGENT_ID = (process.env.MESHY_CHAT_E2E_AGENT_ID || '').trim();
+const REQUESTED_IMAGE_PATH_RAW = (process.env.MESHY_CHAT_E2E_IMAGE_PATH || '').trim();
+const IMAGE_PATH = REQUESTED_IMAGE_PATH_RAW ? path.resolve(REQUESTED_IMAGE_PATH_RAW) : '';
+const USER_REQUEST = (
+  process.env.MESHY_CHAT_E2E_USER_REQUEST || 'Turn this bear into a printable 3D model.'
+).trim();
+const RUN_GENERATION =
+  String(process.env.MESHY_CHAT_E2E_RUN_GENERATION || '')
+    .trim()
+    .toLowerCase() === '1' ||
+  String(process.env.MESHY_CHAT_E2E_RUN_GENERATION || '')
+    .trim()
+    .toLowerCase() === 'true';
+const INVOCATION_WAIT_MS = 2 * 60 * 1000;
+const INVOCATION_POLL_MS = 2500;
 
 type ChatToolExecution = {
   id?: string;
@@ -106,6 +121,7 @@ function looksLikeAssetsOrWorkspaceOnly(url: string): boolean {
 describe('Meshy chat create flow E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
+  let agentId = '';
   let testAgent: { id: string; name: string } | null = null;
 
   beforeAll(async () => {
@@ -117,12 +133,18 @@ describe('Meshy chat create flow E2E', () => {
       return;
     }
 
+    if (TARGET_AGENT_ID) {
+      agentId = TARGET_AGENT_ID;
+      return;
+    }
+
     testAgent = await harness.createTestAgent({
       name: 'meshy-chat-e2e-agent',
       provider: PROVIDER as any,
       toolIds: ['p1_chat', 'p1_custom', 'p1_browser', 'p1_desktop', 'p1_file', 'p1_system'],
       hidden: true,
     });
+    agentId = testAgent.id;
   }, 60000);
 
   afterAll(async () => {
@@ -134,21 +156,33 @@ describe('Meshy chat create flow E2E', () => {
   it(
     'routes chat to custom_meshy_ai create action and reports assets-page regressions',
     async () => {
-      if (!serverAvailable || !testAgent) {
+      if (!serverAvailable || !agentId) {
         return;
       }
 
-      const sessionId = `meshy-chat-e2e-${Date.now().toString(36)}`;
-      const imagePath = path.resolve('packages/types/assets/branding/icon-source.png');
+      if (!RUN_GENERATION) {
+        console.log(
+          '⚠️ Skipping Meshy generation E2E. Set MESHY_CHAT_E2E_RUN_GENERATION=1 to run the credit-consuming flow.'
+        );
+        return;
+      }
+      if (!IMAGE_PATH) {
+        throw new Error(
+          'MESHY_CHAT_E2E_IMAGE_PATH is required for generation runs (no default fallback).'
+        );
+      }
+
       const prompt = [
+        `User request: ${USER_REQUEST}`,
         'Use p1_custom to invoke custom_meshy_ai right now.',
         'Payload requirements:',
         '- action: create_3d_from_image',
-        `- imageFilePath: ${JSON.stringify(imagePath)}`,
+        `- imageFilePath: ${JSON.stringify(IMAGE_PATH)}`,
         '- mode: start',
         '- waitMs: 0',
         '- returnView: false',
         'Do not call list_assets as the primary action.',
+        'Execute it now.',
         'Return exactly what the tool returns.',
       ].join('\n');
 
@@ -157,16 +191,16 @@ describe('Meshy chat create flow E2E', () => {
         {
           action: 'send_message',
           message: prompt,
-          agent_id: testAgent.id,
-          session_id: sessionId,
+          agent_id: agentId,
+          provider: PROVIDER,
           enable_agent_mode: true,
           hidden: true,
-          await_response: true,
+          await_response: false,
         },
-        testAgent.id,
+        agentId,
         {
-          sessionId,
-          timeout: TEST_TIMEOUT_MS - 30000,
+          sessionId: null,
+          timeout: 30000,
           reason: 'Test: chat-driven Meshy create flow',
         }
       );
@@ -179,16 +213,48 @@ describe('Meshy chat create flow E2E', () => {
         throw new Error(sendResult.error || sendResult.response || 'p1_chat send_message failed');
       }
 
-      const chat = await harness.getChat(sessionId, { agentId: testAgent.id });
-      const executions = (chat.conversation.toolExecutions || []) as ChatToolExecution[];
+      const sessionId =
+        sendResult.sessionId ||
+        (sendResult.rawResult?._meta?.sessionId as string | undefined) ||
+        (sendResult.rawResult?._meta?.result?.sessionId as string | undefined);
+      if (!sessionId) {
+        throw new Error('p1_chat send_message succeeded but returned no sessionId.');
+      }
 
+      let chat = await harness.getChat(sessionId, { agentId });
+
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < INVOCATION_WAIT_MS) {
+        const executions = (chat.conversation.toolExecutions || []) as ChatToolExecution[];
+
+        const hasMeshyInvoke = executions.some(
+          exec =>
+            exec.toolName === 'p1_custom' &&
+            exec.arguments?.action === 'invoke' &&
+            exec.arguments?.x_aglit_tool_name === 'custom_meshy_ai'
+        );
+
+        if (hasMeshyInvoke) {
+          break;
+        }
+
+        await new Promise(resolve => setTimeout(resolve, INVOCATION_POLL_MS));
+        chat = await harness.getChat(sessionId, { agentId });
+      }
+
+      const executions = (chat.conversation.toolExecutions || []) as ChatToolExecution[];
       const meshyInvocations = executions.filter(
         exec =>
           exec.toolName === 'p1_custom' &&
           exec.arguments?.action === 'invoke' &&
           exec.arguments?.x_aglit_tool_name === 'custom_meshy_ai'
       );
-      expect(meshyInvocations.length).toBeGreaterThan(0);
+
+      if (meshyInvocations.length === 0) {
+        throw new Error(
+          `Timed out waiting for custom_meshy_ai invoke. toolExecutions=${executions.length}`
+        );
+      }
 
       const createInvocation = meshyInvocations.find(
         exec => exec.arguments?.payload?.action === 'create_3d_from_image'

@@ -6374,6 +6374,10 @@ export function useChatDialogController({
         }
         if (pauseReason === 'awaiting_user_message') {
           awaitingUserMessageRef.current[trackedSessionId] = true;
+          const hideConversation =
+            typeof (event as any)?.hideConversation === 'boolean'
+              ? Boolean((event as any).hideConversation)
+              : true;
           const rawGreeting =
             (event as any)?.greetingText ??
             (event as any)?.message ??
@@ -6394,7 +6398,7 @@ export function useChatDialogController({
           updateLocalSessionContext(trackedSessionId, {
             autoApproveTools: false,
             awaitingUserMessage: true,
-            hiddenUntilUserMessage: true,
+            hiddenUntilUserMessage: hideConversation,
             prewarmGreeting: greeting ?? null,
             prewarmExamplePhrases: examplePhrases.length > 0 ? examplePhrases : undefined,
           });

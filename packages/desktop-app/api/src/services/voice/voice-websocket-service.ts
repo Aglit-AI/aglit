@@ -131,6 +131,12 @@ import type {
 const VOICE_DEBUG_ENABLED = true;
 const VOICE_CONSOLE_ENABLED = true;
 const VOICE_LOG_INTENTS = process.env.AGLIT_VOICE_LOG_INTENTS === '1';
+// Strict mode: only process user speech after explicit wake-word detection.
+// Set AGLIT_STRICT_WAKE_WORD_ONLY=0 to restore legacy grace-period behavior.
+const STRICT_WAKE_WORD_ONLY = process.env.AGLIT_STRICT_WAKE_WORD_ONLY !== '0';
+// Debug mode only: surface display-only transcripts while awaiting wake word.
+const EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS =
+  process.env.AGLIT_EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS === '1';
 const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
 const APPROVAL_PROMPT_COOLDOWN_MS = 8000;
 
@@ -332,6 +338,8 @@ interface VoiceSession {
   id: string;
   ws: WebSocket;
   connectionKey?: string;
+  /** True after a valid config message is processed for this websocket session. */
+  isConfigured: boolean;
   config: VoiceWebSocketConfig;
   /** Track which chat session ID has been broadcast to the client */
   sessionCreatedNotifiedFor?: string;
@@ -947,6 +955,7 @@ class VoiceWebSocketService {
       id: sessionId,
       ws,
       connectionKey,
+      isConfigured: false,
       config: {
         sessionId: '',
         agentId: '',
@@ -1065,6 +1074,10 @@ class VoiceWebSocketService {
 
     // Binary message (audio data)
     if (Buffer.isBuffer(data)) {
+      if (!session.isConfigured) {
+        // Ignore audio until we receive a valid config payload.
+        return;
+      }
       const jsonMessage = this.tryParseBinaryJsonMessage(data);
       if (jsonMessage) {
         void this.handleJsonMessage(session, jsonMessage);
@@ -1882,8 +1895,11 @@ class VoiceWebSocketService {
                 );
                 void this.queueSpeech(chatSessionId, summary);
 
-                // Keep mic active - don't require wake word for response
-                session.awaitingWakeWord = false;
+                // In strict wake-word mode we keep gating enabled.
+                if (!STRICT_WAKE_WORD_ONLY) {
+                  // Keep mic active - don't require wake word for response
+                  session.awaitingWakeWord = false;
+                }
 
                 // Send as llm_chunk for dialog display
                 if (!globalLlmStarted) {
@@ -2000,6 +2016,7 @@ class VoiceWebSocketService {
         subscribeToGlobalSessionEvents(session.globalSessionSubscriber);
         voiceLog(`📡 [VoiceWS] Subscribed to global session events for ${chatSessionId}`);
 
+        session.isConfigured = true;
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
 
         // Check if this is a prewarmed session awaiting user message
@@ -2739,17 +2756,19 @@ class VoiceWebSocketService {
 
       const inGracePeriod = session.conversationGraceUntil > Date.now();
       if (session.awaitingWakeWord && !inGracePeriod) {
-        // Display-only transcription: show the user what was heard while we're awaiting wake word,
-        // but do not run intent checks and do not invoke the chat session.
-        this.sendJson(session.ws, {
-          type: 'transcription',
-          text: effectiveTranscription,
-          originalText: effectiveTranscription !== transcription ? transcription : undefined,
-          speakerCount: 1,
-          intentResolved: true,
-          reason: 'awaiting_wake_word',
-          timestamp: Date.now(),
-        });
+        // While awaiting wake word, do not process or forward transcriptions.
+        // Optional debug-only visibility can be enabled via env flag.
+        if (EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS) {
+          this.sendJson(session.ws, {
+            type: 'transcription',
+            text: effectiveTranscription,
+            originalText: effectiveTranscription !== transcription ? transcription : undefined,
+            speakerCount: 1,
+            intentResolved: true,
+            reason: 'awaiting_wake_word',
+            timestamp: Date.now(),
+          });
+        }
         session.isProcessing = false;
         return;
       }
@@ -3440,19 +3459,21 @@ class VoiceWebSocketService {
       const normalizedPartial = this.normalizeWakeWordText(session, combinedText);
       const inGracePeriod = session.conversationGraceUntil > Date.now();
       const displayOnlyWhileAwaitingWakeWord = session.awaitingWakeWord && !inGracePeriod;
-      this.sendJson(session.ws, {
-        type: 'transcription_partial',
-        text: normalizedPartial,
-        completeness,
-        segmentCount: session.utteranceBuffer.length,
-        // While awaiting the wake word (outside the grace period), partials are display-only.
-        // The ChatDialog uses partials for "early commit" sending, so marking these as resolved
-        // (and having the client treat them as such) prevents background speech from being sent.
-        ...(displayOnlyWhileAwaitingWakeWord
-          ? { intentResolved: true, reason: 'awaiting_wake_word' }
-          : {}),
-        timestamp: Date.now(),
-      });
+      if (!displayOnlyWhileAwaitingWakeWord || EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS) {
+        this.sendJson(session.ws, {
+          type: 'transcription_partial',
+          text: normalizedPartial,
+          completeness,
+          segmentCount: session.utteranceBuffer.length,
+          // While awaiting the wake word (outside the grace period), partials are display-only.
+          // The ChatDialog uses partials for "early commit" sending, so marking these as resolved
+          // (and having the client treat them as such) prevents background speech from being sent.
+          ...(displayOnlyWhileAwaitingWakeWord
+            ? { intentResolved: true, reason: 'awaiting_wake_word' }
+            : {}),
+          timestamp: Date.now(),
+        });
+      }
 
       voiceLog(`🎤 [VoiceWS] Incomplete utterance, waiting for more: "${combinedText}"`);
 
@@ -4403,6 +4424,15 @@ class VoiceWebSocketService {
    * During this period, user can speak without needing to say the wake word.
    */
   private startConversationGracePeriod(session: VoiceSession, durationMs: number = 3000): void {
+    if (
+      STRICT_WAKE_WORD_ONLY &&
+      session.wakeWordEnabled &&
+      session.config.disableWakeWord !== true
+    ) {
+      session.conversationGraceUntil = 0;
+      voiceLog('💬 [VoiceWS] Strict wake-word mode active - skipping grace period');
+      return;
+    }
     session.conversationGraceUntil = Date.now() + durationMs;
     voiceLog(
       `💬 [VoiceWS] Conversation grace period started - ${durationMs / 1000}s to respond without wake word`
@@ -5370,6 +5400,8 @@ class VoiceWebSocketService {
       type: 'wake_word_detected',
       wakeWord: matchedWord,
       text: fullText,
+      sessionId: session.config.sessionId,
+      agentId: session.config.agentId,
       timestamp: Date.now(),
     });
 
@@ -5481,6 +5513,8 @@ class VoiceWebSocketService {
       type: 'wake_word_detected',
       wakeWord: matchedWord,
       text: fullText,
+      sessionId: session.config.sessionId,
+      agentId: session.config.agentId,
       timestamp: Date.now(),
     });
 
@@ -5500,7 +5534,19 @@ class VoiceWebSocketService {
       suggestedAgentId?: string;
     }
   ): { sessionId: string; agentId?: string } | null {
-    const suggestedSessionId = opts?.suggestedSessionId?.trim();
+    const sanitizeSessionId = (value?: string | null): string | null => {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        return null;
+      }
+      const normalized = trimmed.toLowerCase();
+      if (normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
+        return null;
+      }
+      return trimmed;
+    };
+
+    const suggestedSessionId = sanitizeSessionId(opts?.suggestedSessionId);
     if (suggestedSessionId) {
       return {
         sessionId: suggestedSessionId,
@@ -5508,7 +5554,7 @@ class VoiceWebSocketService {
       };
     }
 
-    const activeSessionId = session.config.activeSessionId?.trim();
+    const activeSessionId = sanitizeSessionId(session.config.activeSessionId);
     if (activeSessionId) {
       return {
         sessionId: activeSessionId,
@@ -5516,7 +5562,7 @@ class VoiceWebSocketService {
       };
     }
 
-    const fallbackSessionId = session.config.sessionId?.trim();
+    const fallbackSessionId = sanitizeSessionId(session.config.sessionId);
     if (fallbackSessionId) {
       return { sessionId: fallbackSessionId, agentId: session.config.agentId };
     }

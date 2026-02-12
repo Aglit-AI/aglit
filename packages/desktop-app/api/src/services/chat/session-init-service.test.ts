@@ -110,7 +110,7 @@ describe('initializeAgentSession', () => {
       agentManagementService: {
         getAgent: jest.fn().mockResolvedValue({
           id: agentId,
-          version: 7,
+          version: 12,
           providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-sonnet' },
         }),
       },
@@ -141,6 +141,57 @@ describe('initializeAgentSession', () => {
     expect(result.body.provider).toBe('claude');
     expect(result.body.model).toBe('claude-3-sonnet');
     expect(result.body.agentVersion).toBe(12);
+  });
+
+  it('ignores prewarmed sessions created for an older agent version', async () => {
+    const agentId = 'agent-prewarm-version-mismatch';
+    const prewarmSessionId = 'prewarm-session-old-version';
+    const now = new Date('2000-01-01T00:00:00.000Z').toISOString();
+
+    await writeSessionConfig(root, agentId, prewarmSessionId, {
+      hiddenUntilUserMessage: true,
+      awaitingUserMessage: true,
+      createdAt: now,
+      updatedAt: now,
+      providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-sonnet' },
+      providerSource: 'agent',
+      agentVersion: 11,
+    });
+
+    const deps = {
+      agentManagementService: {
+        getAgent: jest.fn().mockResolvedValue({
+          id: agentId,
+          version: 12,
+          providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-sonnet' },
+          toolIds: ['p1_system'],
+        }),
+      },
+      storageManager: createStorageManager(root),
+      warmSessionManager: { reserveWarmSession: jest.fn().mockResolvedValue(null) },
+      systemSettingsService: { getSettings: jest.fn().mockResolvedValue(null) },
+      pendingUserMessageService: {
+        hasWaiter: jest.fn().mockImplementation((id: string) => id === prewarmSessionId),
+        ensureWaiter: jest.fn(),
+      },
+      agentLearningService: createAgentLearningService(),
+    };
+
+    getActiveProviderInvocations.mockReturnValue([
+      {
+        streamId: 'stream-prewarm-version-mismatch',
+        agentId,
+        sessionId: prewarmSessionId,
+        startTime: Date.now(),
+        status: 'active',
+      },
+    ]);
+
+    const result = await initializeAgentSession({ agentId, provider: 'claude' }, deps);
+
+    expect(result.status).toBe(200);
+    expect(result.body.sessionId).not.toBe(prewarmSessionId);
+    expect(result.body.prewarmed).toBeUndefined();
   });
 
   it('uses an in-flight prewarm even without an existing waiter', async () => {

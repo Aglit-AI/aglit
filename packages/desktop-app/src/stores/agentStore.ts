@@ -244,6 +244,11 @@ const isRemoteChatEnv = (): boolean => {
   }
   const pathname = window.location?.pathname ?? '';
   const host = window.location?.host ?? '';
+  const isAvatarTestMode =
+    pathname === '/avatar-test' || Boolean((window as any).__AGLIT_AVATAR_TEST_MODE__);
+  if (isAvatarTestMode) {
+    return true;
+  }
   return (
     /public-chats|remote-access\/user\/(chat|chats)|remote-access\/public/i.test(pathname) ||
     /trycloudflare\.com/i.test(host) ||

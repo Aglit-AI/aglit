@@ -1492,6 +1492,8 @@ const safeSendOverlayEvent = (
     windowState.window.webContents.send('session-overlay:session-event', {
       type: eventType,
       payload,
+      sessionId: windowState.sessionId,
+      agentId: windowState.agentId,
     });
     return true;
   } catch (error) {

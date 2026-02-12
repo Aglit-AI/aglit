@@ -2116,6 +2116,10 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               (te: any) => te.isError === true
             );
 
+            const hasRealUserMessage = (fullConv.messages ?? []).some(
+              (m: any) => m.role === 'user' && m.hidden !== true
+            );
+
             // Return summary data without the full message/tool arrays to keep response lean
             const status: 'active' | 'paused' | 'completed' = hasPendingApproval
               ? 'paused'
@@ -2133,15 +2137,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               hasPendingApproval,
               status,
               sessionContext: sanitizedSessionContext,
-              hiddenUntilUserMessage: sessionContext?.hiddenUntilUserMessage === true,
+              hasRealUserMessage,
               ...(preview ? { preview } : {}),
             };
           })
-          // Filter out empty sessions and prewarmed sessions (hidden until user message)
+          // Keep this simple: hide sessions until at least one real user message exists.
           .filter(
             summary =>
               (summary.messageCount > 0 || summary.toolExecutionCount > 0) &&
-              !summary.hiddenUntilUserMessage
+              summary.hasRealUserMessage === true
           );
 
         res.json({

@@ -245,7 +245,19 @@ const captureScreenshot = async (
     : undefined;
 };
 
-const sendPrompt = async (windowId: string, prompt: string) => {
+type ComposerState = {
+  hasInput: boolean;
+  inputText: string;
+  inputLength: number;
+  sendButtonFound: boolean;
+  sendButtonDisabled: boolean;
+  pendingUpload: boolean;
+  attachmentCount: number;
+  userTurnCount: number;
+  lastUserText: string;
+};
+
+const getComposerState = async (windowId: string): Promise<ComposerState> => {
   const script = `(() => {
   const findSendButton = () => {
     const selectors = [
@@ -254,44 +266,267 @@ const sendPrompt = async (windowId: string, prompt: string) => {
       'button[aria-label*="Send" i]',
       'button[aria-label*="Generate" i]',
       'button[aria-label*="Create" i]',
-      'button[type="submit"]',
+      'button[type="submit"]'
     ];
     for (const sel of selectors) {
       const el = document.querySelector(sel);
-      if (el && el instanceof HTMLButtonElement) return el;
+      if (el instanceof HTMLButtonElement) return el;
+    }
+    return null;
+  };
+
+  const findInput = (button) => {
+    const container =
+      (button && (button.closest('form') || button.closest('[role="form"]') || button.closest('main') || button.parentElement)) ||
+      document.body;
+    return (
+      (container && (container.querySelector('#prompt-textarea') || container.querySelector('textarea') || container.querySelector('div[contenteditable="true"][role="textbox"], [contenteditable="true"]'))) ||
+      document.getElementById('prompt-textarea') ||
+      document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]')
+    );
+  };
+
+  const button = findSendButton();
+  const input = findInput(button);
+  const inputText =
+    input instanceof HTMLTextAreaElement
+      ? input.value || ''
+      : ((input && input.textContent) || '');
+  const inputLength = (inputText || '').trim().length;
+
+  const pendingUploadSelectors = [
+    '[aria-busy="true"]',
+    '[role="progressbar"]',
+    '[data-testid*="upload-progress" i]',
+    '[data-testid*="uploading" i]',
+    '[aria-label*="uploading" i]',
+    '[aria-label*="preparing" i]'
+  ];
+  let pendingUpload = false;
+  for (const sel of pendingUploadSelectors) {
+    const el = document.querySelector(sel);
+    if (el) {
+      pendingUpload = true;
+      break;
+    }
+  }
+
+  const attachmentCount = document.querySelectorAll(
+    'button[aria-label*="Remove file" i], button[aria-label*="Remove image" i], [data-testid*="composer-attachment" i], [data-testid*="file-chip" i]'
+  ).length;
+
+  const userTurns = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
+  const lastUserText = (userTurns.length ? userTurns[userTurns.length - 1]?.textContent : '') || '';
+
+  return {
+    hasInput: !!input,
+    inputText,
+    inputLength,
+    sendButtonFound: !!button,
+    sendButtonDisabled: !!button?.disabled,
+    pendingUpload,
+    attachmentCount,
+    userTurnCount: userTurns.length,
+    lastUserText: (lastUserText || '').trim().slice(0, 4000),
+  };
+})()`;
+
+  const result = await runBrowserScript(windowId, script, 'Read ChatGPT composer state');
+  const record = result && typeof result === 'object' ? (result as Record<string, unknown>) : {};
+  return {
+    hasInput: !!record.hasInput,
+    inputText: typeof record.inputText === 'string' ? record.inputText : '',
+    inputLength: typeof record.inputLength === 'number' ? record.inputLength : 0,
+    sendButtonFound: !!record.sendButtonFound,
+    sendButtonDisabled: !!record.sendButtonDisabled,
+    pendingUpload: !!record.pendingUpload,
+    attachmentCount: typeof record.attachmentCount === 'number' ? record.attachmentCount : 0,
+    userTurnCount: typeof record.userTurnCount === 'number' ? record.userTurnCount : 0,
+    lastUserText: typeof record.lastUserText === 'string' ? record.lastUserText : '',
+  };
+};
+
+const setComposerPrompt = async (windowId: string, prompt: string) => {
+  const script = `(() => {
+  const findSendButton = () => {
+    const selectors = [
+      'button[data-testid="send-button"]',
+      'button[aria-label*="Send prompt" i]',
+      'button[aria-label*="Send" i]',
+      'button[aria-label*="Generate" i]',
+      'button[aria-label*="Create" i]',
+      'button[type="submit"]'
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el instanceof HTMLButtonElement) return el;
     }
     return null;
   };
 
   const button = findSendButton();
-  const container = (button && (button.closest('form') || button.closest('[role="form"]') || button.closest('main') || button.parentElement)) || document.body;
+  const container =
+    (button && (button.closest('form') || button.closest('[role="form"]') || button.closest('main') || button.parentElement)) ||
+    document.body;
   const input =
     (container && (container.querySelector('#prompt-textarea') || container.querySelector('textarea') || container.querySelector('div[contenteditable="true"][role="textbox"], [contenteditable="true"]'))) ||
     document.getElementById('prompt-textarea') ||
     document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
   if (!input) {
-    return { sent: false, error: 'Input not found' };
+    return { ok: false, error: 'input_not_found' };
   }
 
   input.focus();
   if (input instanceof HTMLTextAreaElement) {
-    input.value = ${JSON.stringify(prompt)};
+    const proto = Object.getPrototypeOf(input);
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (desc && typeof desc.set === 'function') {
+      desc.set.call(input, ${JSON.stringify(prompt)});
+    } else {
+      input.value = ${JSON.stringify(prompt)};
+    }
   } else {
     input.textContent = ${JSON.stringify(prompt)};
   }
-  input.dispatchEvent(new Event('input', { bubbles: true }));
+
+  input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(prompt)} }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
 
-  if (button && !button.disabled) {
-    button.click();
-    return { sent: true, method: 'button', selector: (button.outerHTML || '').substring(0, 100) };
-  }
-
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
-  return { sent: true, method: 'enter' };
+  const observed =
+    input instanceof HTMLTextAreaElement
+      ? (input.value || '')
+      : ((input.textContent || ''));
+  return { ok: true, observedText: (observed || '').trim().slice(0, 1200) };
 })()`;
 
-  return runBrowserScript(windowId, script, 'Send ChatGPT prompt');
+  return runBrowserScript(windowId, script, 'Set ChatGPT composer prompt');
+};
+
+const clickComposerSend = async (windowId: string) => {
+  const script = `(() => {
+  const findSendButton = () => {
+    const selectors = [
+      'button[data-testid="send-button"]',
+      'button[aria-label*="Send prompt" i]',
+      'button[aria-label*="Send" i]',
+      'button[aria-label*="Generate" i]',
+      'button[aria-label*="Create" i]',
+      'button[type="submit"]'
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el instanceof HTMLButtonElement) return el;
+    }
+    return null;
+  };
+
+  const button = findSendButton();
+  const input =
+    document.getElementById('prompt-textarea') ||
+    document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+  if (button && !button.disabled) {
+    button.click();
+    return { sent: true, method: 'button' };
+  }
+  if (input) {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
+    return { sent: true, method: 'enter' };
+  }
+  return { sent: false, error: 'send_unavailable' };
+})()`;
+  return runBrowserScript(windowId, script, 'Submit ChatGPT prompt');
+};
+
+const normalizeForMatch = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .trim();
+
+const didPromptSubmit = (
+  prompt: string,
+  baseline: ComposerState,
+  current: ComposerState
+): boolean => {
+  const expected = normalizeForMatch(prompt);
+  const currentLast = normalizeForMatch(current.lastUserText || '');
+  const baselineLast = normalizeForMatch(baseline.lastUserText || '');
+  if (current.userTurnCount > baseline.userTurnCount) {
+    if (!expected) return true;
+    if (currentLast.includes(expected.slice(0, Math.min(80, expected.length)))) return true;
+    if (currentLast && currentLast !== baselineLast) return true;
+  }
+  if (baseline.inputLength > 0 && current.inputLength === 0) {
+    return true;
+  }
+  return false;
+};
+
+const sendPrompt = async (windowId: string, prompt: string) => {
+  const attemptLimit = 4;
+  let lastState: ComposerState | null = null;
+
+  for (let attempt = 1; attempt <= attemptLimit; attempt += 1) {
+    const baseline = await getComposerState(windowId);
+    lastState = baseline;
+    if (!baseline.hasInput) {
+      await sleep(600);
+      continue;
+    }
+
+    await setComposerPrompt(windowId, prompt);
+    await sleep(200);
+
+    const readyDeadline = Date.now() + 25_000;
+    let readyState = await getComposerState(windowId);
+    while (Date.now() < readyDeadline) {
+      lastState = readyState;
+      const hasPrompt = normalizeForMatch(readyState.inputText).includes(
+        normalizeForMatch(prompt).slice(0, 32)
+      );
+      if (
+        hasPrompt &&
+        !readyState.pendingUpload &&
+        ((!readyState.sendButtonFound && readyState.inputLength > 0) ||
+          (readyState.sendButtonFound && !readyState.sendButtonDisabled))
+      ) {
+        break;
+      }
+      await sleep(700);
+      readyState = await getComposerState(windowId);
+    }
+
+    const sendResult = await clickComposerSend(windowId);
+    if (!(sendResult && typeof sendResult === 'object' && (sendResult as any).sent)) {
+      await sleep(700);
+      continue;
+    }
+
+    const verifyDeadline = Date.now() + 18_000;
+    while (Date.now() < verifyDeadline) {
+      const state = await getComposerState(windowId);
+      lastState = state;
+      if (didPromptSubmit(prompt, baseline, state)) {
+        return {
+          sent: true,
+          method: (sendResult as any).method || 'unknown',
+          attempts: attempt,
+          verified: true,
+          baselineUserTurnCount: baseline.userTurnCount,
+          finalUserTurnCount: state.userTurnCount,
+        };
+      }
+      await sleep(650);
+    }
+  }
+
+  return {
+    sent: false,
+    error: 'Prompt submission not confirmed in ChatGPT composer',
+    verified: false,
+    lastState,
+  };
 };
 
 const ensureFileInputVisible = async (windowId: string) => {
@@ -956,6 +1191,11 @@ const run = async () => {
       throw new Error('prompt is required for ask action.');
     }
     data = await sendPrompt(nav.windowId, input.prompt);
+    if (!data || typeof data !== 'object' || (data as any).sent !== true) {
+      throw new Error(
+        `Failed to submit prompt in ChatGPT ask flow: ${JSON.stringify(data || {}).slice(0, 500)}`
+      );
+    }
   } else if (input.action === 'generate_image' || input.action === 'edit_image') {
     if (!input.prompt) {
       throw new Error('prompt is required for generate_image/edit_image actions.');
@@ -1009,6 +1249,11 @@ const run = async () => {
     phase = 'send_prompt';
     const sendResult = await sendPrompt(nav.windowId, input.prompt);
     data = { ...(data || {}), sendResult: JSON.stringify(sendResult) };
+    if (!sendResult || typeof sendResult !== 'object' || (sendResult as any).sent !== true) {
+      throw new Error(
+        `Failed to submit prompt in ChatGPT ${input.action} flow: ${JSON.stringify(sendResult || {}).slice(0, 500)}`
+      );
+    }
 
     const remainingForGeneration = Math.max(0, overallDeadline - Date.now());
     phase = 'wait_for_generated_image';

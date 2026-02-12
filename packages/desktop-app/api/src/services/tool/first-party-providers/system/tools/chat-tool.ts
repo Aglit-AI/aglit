@@ -69,6 +69,7 @@ import { ToolExecutionContext } from '../../../tool-provider-types';
 import { AttachmentArg, ChatInvocationTool, ProcessedAttachment } from './chat-tool-base';
 import { inferMimeTypeFromPath, normalizeInputPath } from '../../file/file-tool-service';
 import {
+  readSessionConfig,
   updateSessionAgentMode,
   updateSessionPrewarmState,
   updateSessionProviderSettings,
@@ -213,12 +214,32 @@ export class ChatTool extends ChatInvocationTool {
           if (!hasRunningInvocation) {
             resumedInactiveSession = true;
             const agentConfig = await this.agentService.getAgent(agentId);
-            const model = agentConfig?.providerSettings?.chatModel ?? null;
+            const sessionPath = path.join(
+              PathManager.getUserDataPath(),
+              'agents',
+              agentId,
+              'sessions',
+              sessionId
+            );
+            const sessionConfig = readSessionConfig(sessionPath);
+            const sessionProvider = normalizeProviderInput(
+              sessionConfig?.providerSettings?.chatProvider
+            );
+            const provider =
+              sessionProvider ??
+              (agentConfig?.providerSettings?.chatProvider as Provider | undefined);
+            const model =
+              (typeof sessionConfig?.providerSettings?.chatModel === 'string'
+                ? sessionConfig.providerSettings.chatModel
+                : null) ??
+              agentConfig?.providerSettings?.chatModel ??
+              null;
             // Fire-and-forget: if a session is idle, treat queue_message as a follow-up trigger.
             void invokeSession({
               agentId,
               sessionId,
               query: message,
+              provider,
               model,
               suppressUserMessageLog: true,
               recordUserMessage: false,
@@ -566,6 +587,7 @@ export class ChatTool extends ChatInvocationTool {
             agentId,
             sessionId,
             query: prompt,
+            provider,
             model: agentConfig.providerSettings?.chatModel ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
@@ -602,6 +624,7 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         sessionPath,
         prompt,
+        provider,
         agentConfig,
       });
 
@@ -640,6 +663,7 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       sessionPath,
       prompt,
+      provider,
       agentConfig,
     });
 
@@ -737,6 +761,7 @@ export class ChatTool extends ChatInvocationTool {
             agentId,
             sessionId,
             query: prompt,
+            provider,
             model: agentConfig.providerSettings?.chatModel ?? null,
             suppressUserMessageLog: true,
             recordUserMessage: false,
@@ -772,6 +797,7 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       sessionPath,
       prompt,
+      provider,
       agentConfig,
       imageAttachment,
     });
@@ -1026,6 +1052,7 @@ export class ChatTool extends ChatInvocationTool {
             sessionId,
             sessionPath,
             prompt,
+            provider,
             agentConfig,
           });
 
@@ -1713,6 +1740,7 @@ export class ChatTool extends ChatInvocationTool {
     sessionId: string;
     sessionPath: string;
     prompt: string;
+    provider: Provider;
     agentConfig?: AgentConfig | null;
   }): void {
     void (async () => {
@@ -1721,6 +1749,7 @@ export class ChatTool extends ChatInvocationTool {
           agentId: params.agentId,
           sessionId: params.sessionId,
           query: params.prompt,
+          provider: params.provider,
           model: params.agentConfig?.providerSettings?.chatModel ?? null,
           suppressUserMessageLog: true,
           recordUserMessage: false,
@@ -1740,7 +1769,7 @@ export class ChatTool extends ChatInvocationTool {
             role: 'system',
             content: `Provider invocation failed: ${message}`,
             metadata: {
-              provider: params.agentConfig?.providerSettings?.chatProvider ?? 'unknown',
+              provider: params.provider ?? 'unknown',
               source: this.id,
               error: true,
             },

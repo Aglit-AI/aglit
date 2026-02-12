@@ -83,6 +83,10 @@ export class CodexAdapter implements ProviderAdapter {
     disableTools?: boolean;
   }): string | null {
     return [
+      'FILE READS:',
+      '- For local/workspace files, always use `p1_file` action="view" first instead of assuming direct filesystem reads.',
+      '- For directories, use `p1_file` action="list". For edits, use `p1_file` write/update tools.',
+      '- Prefer paths returned by `p1_file` (including session read paths) for follow-up reads so the UI and stream history stay in sync.',
       'VISION:',
       '- Codex supports the built-in `view_image` tool. Prefer it over `p1_file` action="image_analyze".',
       '- If you need to inspect a local image, first call `p1_file` action="view" on the path so the UI can mirror the read and you can obtain a session read path if provided.',

@@ -285,22 +285,27 @@ export function WakeWordSummonListener() {
           });
         }
 
-        const overlayState = await (window as any).electronAPI?.avatarMode?.getAgentState?.(
-          target.id
+        const avatarMode = (window as any).electronAPI?.avatarMode;
+        const overlayState = await avatarMode?.getAgentState?.(target.id);
+        const overlaySessionId =
+          typeof overlayState?.sessionId === 'string' ? overlayState.sessionId.trim() : '';
+        const hasUsableOverlaySession =
+          overlaySessionId.length > 0 && overlaySessionId !== 'wake-word-summon-listener';
+        const hasActiveVoiceOverlay = Boolean(
+          overlayState?.isActive && overlayState?.mode === 'voice'
         );
-        if (overlayState?.isActive && overlayState?.mode === 'voice') {
-          // Overlay already active - if we have a message, inject it into the existing session
-          if (summonMessage && overlayState.sessionId) {
+
+        if (hasActiveVoiceOverlay && hasUsableOverlaySession) {
+          // Overlay already active with a real session - inject wake-word text when present.
+          if (summonMessage) {
             if (debugEnabled) {
               console.log('[WakeWordSummon] Injecting message into existing session:', {
-                sessionId: overlayState.sessionId,
+                sessionId: overlaySessionId,
                 message: summonMessage,
               });
             }
-            // Forward the message to the overlay to inject into the voice session
-            const avatarMode = (window as any).electronAPI?.avatarMode;
             avatarMode?.forwardSessionEvent?.(
-              overlayState.sessionId,
+              overlaySessionId,
               'wake_word_text_inject',
               { text: summonMessage },
               false
@@ -329,24 +334,52 @@ export function WakeWordSummonListener() {
           voiceSessionStore.setWakeWordMessageDispatched(init.sessionId, true);
         }
 
-        const avatarMode = (window as any).electronAPI?.avatarMode;
         if (avatarMode?.enable) {
           // Use configured summon mode (voice or text)
           const openMode = wakeWordSummonMode || 'voice';
-          const result = await avatarMode.enable(target.id, init.sessionId, openMode, {
-            agentName: target.name ?? undefined,
-            skipIntroPhrase: Boolean(summonMessage),
-            summonMessage: summonMessage || undefined,
-            wakeWordDetected: true,
-            agentConfig: target,
-          });
-          if (result?.success !== true) {
-            const errorMessage =
-              typeof result?.error === 'string' && result.error.trim().length > 0
-                ? result.error
-                : 'Unknown error';
-            console.warn('[WakeWordSummon] Failed to open overlay:', errorMessage, result);
-            showErrorToast('Wake word summon failed to open the voice window.');
+
+          // Recover from "active voice overlay but no valid session" by binding this session to it.
+          let overlayReady = false;
+          if (hasActiveVoiceOverlay && !hasUsableOverlaySession && avatarMode.updateSession) {
+            const updateResult = await avatarMode.updateSession(target.id, init.sessionId);
+            overlayReady = updateResult?.success === true;
+            if (debugEnabled) {
+              console.log('[WakeWordSummon] Attempted pending-overlay session update:', {
+                agentId: target.id,
+                sessionId: init.sessionId,
+                success: overlayReady,
+              });
+            }
+          }
+
+          if (!overlayReady) {
+            const result = await avatarMode.enable(target.id, init.sessionId, openMode, {
+              agentName: target.name ?? undefined,
+              skipIntroPhrase: Boolean(summonMessage),
+              summonMessage: summonMessage || undefined,
+              wakeWordDetected: true,
+              agentConfig: target,
+            });
+            if (result?.success !== true) {
+              const errorMessage =
+                typeof result?.error === 'string' && result.error.trim().length > 0
+                  ? result.error
+                  : 'Unknown error';
+              console.warn('[WakeWordSummon] Failed to open overlay:', errorMessage, result);
+              showErrorToast('Wake word summon failed to open the voice window.');
+              return;
+            }
+            overlayReady = true;
+          }
+
+          // If we rebound a pending overlay, explicitly inject message payload.
+          if (overlayReady && summonMessage) {
+            avatarMode?.forwardSessionEvent?.(
+              init.sessionId,
+              'wake_word_text_inject',
+              { text: summonMessage },
+              false
+            );
           }
         } else {
           showErrorToast('Wake word summon unavailable: missing desktop overlay API.');

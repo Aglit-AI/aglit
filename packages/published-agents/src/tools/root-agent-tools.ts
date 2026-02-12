@@ -72,7 +72,93 @@ export const CUSTOM_SCENARIO_LUCAS_INTRO_SHOWCASE_TOOL: CustomToolRecord = {
   },
 };
 
+export const CUSTOM_SCENARIO_LUCAS_PR_TAKEOVER_TOOL: CustomToolRecord = {
+  id: 'custom_scenario_lucas_pr_takeover',
+  tool: {
+    id: 'custom_scenario_lucas_pr_takeover',
+    name: 'custom_scenario_lucas_pr_takeover',
+    normalizedName: 'custom_scenario_lucas_pr_takeover',
+    description:
+      'Lucas marketing skit where he takes over a PR, breaks apart a giant file, adds tests, and records the full flow with voice overlay.',
+    categories: ['Demo', 'marketing'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        introCritique: {
+          type: 'string',
+          description: 'Opening critique line Lucas should deliver',
+        },
+        userCutoffLine: {
+          type: 'string',
+          description: 'Line representing the user interruption',
+        },
+        takeoverLine: {
+          type: 'string',
+          description: 'Line Lucas speaks while taking over the task',
+        },
+        codexLine: {
+          type: 'string',
+          description: 'Line about using Codex for large refactors',
+        },
+        demoRoot: {
+          type: 'string',
+          description: 'Filesystem path for the temporary PR demo workspace',
+        },
+        recordDisplay: {
+          type: 'number',
+          description: 'Display index to record (1 = primary)',
+        },
+        overlayMode: {
+          type: 'string',
+          description: "Overlay mode: 'text' (scripted/no hot mic) or 'voice' (interactive)",
+        },
+        enableVoiceLoop: {
+          type: 'string',
+          description: "Set to 'true' to keep voice loop active during scenario (default false)",
+        },
+        speakWithPlayback: {
+          type: 'string',
+          description: "Set to 'false' to skip explicit audio playback after avatar speech",
+        },
+        captureSpeakerAudio: {
+          type: 'string',
+          description: "Set to 'true' to record system/speaker audio in the exported video",
+        },
+        captureMicrophoneAudio: {
+          type: 'string',
+          description: "Set to 'true' to include microphone capture in the exported video",
+        },
+        timelineSpeed: {
+          type: 'number',
+          description: 'Timeline playback speed multiplier (1 = normal, 0.5 = slower, 2 = faster)',
+        },
+        timelineOffsetMs: {
+          type: 'number',
+          description:
+            'Shift all timeline cue timestamps by this many milliseconds (positive delays, negative starts earlier)',
+        },
+        timelineLogDir: {
+          type: 'string',
+          description: 'Directory where timeline execution logs are written (defaults to /tmp)',
+        },
+      },
+    },
+    outputSchema: { type: 'object' },
+    type: 'script',
+  },
+  testCases: [],
+  createdAt: '2026-02-12T00:00:00.000Z',
+  updatedAt: '2026-02-12T00:00:00.000Z',
+  version: 0,
+  isLatest: true,
+  storage: {
+    sessionId: 'published-agents',
+    toolPath: 'published-agents/custom_scenario_lucas_pr_takeover',
+  },
+};
+
 export const ROOT_AGENT_CUSTOM_TOOLS: CustomToolRecord[] = [
   CUSTOM_SCENARIO_BLOCKCHAIN_WALKTHROUGH_TOOL,
   CUSTOM_SCENARIO_LUCAS_INTRO_SHOWCASE_TOOL,
+  CUSTOM_SCENARIO_LUCAS_PR_TAKEOVER_TOOL,
 ];

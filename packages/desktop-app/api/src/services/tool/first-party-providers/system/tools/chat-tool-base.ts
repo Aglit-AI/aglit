@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-import { AgentConfig, WELL_KNOWN_APP_IDS, type LiveStream } from '@aglit-ai/types';
+import { AgentConfig, WELL_KNOWN_APP_IDS, type LiveStream, type Provider } from '@aglit-ai/types';
 
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../../../../agent/agent-management-service';
@@ -270,7 +270,9 @@ export abstract class ChatInvocationTool extends BaseTool {
       | LiveStream
       | undefined;
     const resolvedAppName =
-      (existing?.appName && existing.appName.trim()) || agentName?.trim() || CHAT_STREAM_TITLE_FALLBACK;
+      (existing?.appName && existing.appName.trim()) ||
+      agentName?.trim() ||
+      CHAT_STREAM_TITLE_FALLBACK;
     const resolvedWindowName = this.normalizeChatTitle(existing?.windowName || windowTitle);
 
     const history = loadConversationHistory({
@@ -326,6 +328,7 @@ export abstract class ChatInvocationTool extends BaseTool {
     sessionId: string;
     sessionPath: string;
     prompt: string;
+    provider: Provider;
     agentConfig?: AgentConfig | null;
     imageAttachment?: {
       path: string;
@@ -338,6 +341,7 @@ export abstract class ChatInvocationTool extends BaseTool {
       agentId: params.agentId,
       sessionId: params.sessionId,
       query: params.prompt,
+      provider: params.provider,
       model: params.agentConfig?.providerSettings?.chatModel ?? null,
       suppressUserMessageLog: true,
       recordUserMessage: false,

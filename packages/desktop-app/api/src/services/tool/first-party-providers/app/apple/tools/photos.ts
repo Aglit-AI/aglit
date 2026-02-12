@@ -103,19 +103,17 @@ export class PhotosTool extends BaseAppleTool {
       tell application "Photos"
         ${dateFilter}
 
+        set matchedItems to search for "${escapedQuery}"
         set allPhotos to media items
         set searchResults to {}
+        set seenIds to {}
         set resultCount to 0
 
-        repeat with currentPhoto in allPhotos
+        repeat with currentPhoto in matchedItems
           if resultCount >= ${safeLimit} then exit repeat
 
           try
-            set photoName to name of currentPhoto
-            set photoKeywords to keywords of currentPhoto
-            set photoDescription to description of currentPhoto
             set photoDate to date of currentPhoto
-
             set matchesDate to true
             if ${useDateFilter} then
               if photoDate < startDate or photoDate > endDate then
@@ -124,27 +122,117 @@ export class PhotosTool extends BaseAppleTool {
             end if
 
             if matchesDate then
-              if (photoName contains "${escapedQuery}") or (photoDescription contains "${escapedQuery}") then
+              set photoId to id of currentPhoto
+              if seenIds does not contain photoId then
+                set end of seenIds to photoId
                 set resultCount to resultCount + 1
-                set photoInfo to photoName & " (" & (photoDate as string) & ")"
 
-                if photoKeywords is not {} then
-                  set photoInfo to photoInfo & " [Keywords: " & (photoKeywords as string) & "]"
+                set photoFilename to ""
+                try
+                  set photoFilename to filename of currentPhoto
+                end try
+
+                set photoName to ""
+                try
+                  set photoName to name of currentPhoto
+                end try
+
+                set displayName to photoName
+                if displayName is missing value or displayName is "" then
+                  if photoFilename is not missing value and photoFilename is not "" then
+                    set displayName to photoFilename
+                  else
+                    set displayName to "Untitled"
+                  end if
                 end if
 
-                set end of searchResults to photoInfo
+                set photoInfo to displayName & " (" & (photoDate as string) & ")"
+
+                try
+                  set photoKeywords to keywords of currentPhoto
+                  if photoKeywords is not {} then
+                    set photoInfo to photoInfo & " [Keywords: " & (photoKeywords as string) & "]"
+                  end if
+                end try
+
+                set end of searchResults to photoInfo & " [Match: native search]"
               end if
             end if
-
           on error
             -- Skip photos that can't be processed
           end try
         end repeat
 
+        if resultCount < ${safeLimit} then
+          repeat with currentPhoto in allPhotos
+            if resultCount >= ${safeLimit} then exit repeat
+
+            try
+              set photoDate to date of currentPhoto
+              set matchesDate to true
+              if ${useDateFilter} then
+                if photoDate < startDate or photoDate > endDate then
+                  set matchesDate to false
+                end if
+              end if
+
+              if matchesDate then
+                set photoName to ""
+                try
+                  set photoName to name of currentPhoto
+                end try
+
+                set photoFilename to ""
+                try
+                  set photoFilename to filename of currentPhoto
+                end try
+
+                set photoDescription to ""
+                try
+                  set photoDescription to description of currentPhoto
+                end try
+
+                set keywordText to ""
+                try
+                  set photoKeywords to keywords of currentPhoto
+                  if photoKeywords is not {} then
+                    set keywordText to (photoKeywords as string)
+                  end if
+                end try
+
+                if (photoName contains "${escapedQuery}") or (photoFilename contains "${escapedQuery}") or (photoDescription contains "${escapedQuery}") or (keywordText contains "${escapedQuery}") then
+                  set photoId to id of currentPhoto
+                  if seenIds does not contain photoId then
+                    set end of seenIds to photoId
+                    set resultCount to resultCount + 1
+
+                    set displayName to photoName
+                    if displayName is missing value or displayName is "" then
+                      if photoFilename is not missing value and photoFilename is not "" then
+                        set displayName to photoFilename
+                      else
+                        set displayName to "Untitled"
+                      end if
+                    end if
+
+                    set photoInfo to displayName & " (" & (photoDate as string) & ")"
+                    if keywordText is not "" then
+                      set photoInfo to photoInfo & " [Keywords: " & keywordText & "]"
+                    end if
+                    set end of searchResults to photoInfo & " [Match: filename/metadata]"
+                  end if
+                end if
+              end if
+            on error
+              -- Skip photos that can't be processed
+            end try
+          end repeat
+        end if
+
         if searchResults is {} then
           return "No photos found matching: ${escapedQuery}"
         else
-          return "Found " & (count of searchResults) & " photos matching '${escapedQuery}':" & return & (searchResults as string)
+          return "Found " & (count of searchResults) & " photos matching '${escapedQuery}' (native + filename/metadata):" & return & (searchResults as string)
         end if
       end tell
     `;
@@ -154,7 +242,6 @@ export class PhotosTool extends BaseAppleTool {
       returnType: 'string',
       timeout: EXECUTION_TIMEOUTS.GENERIC_SCRIPT * 2,
     };
-
     const result = await this.executeAppleScript(context);
 
     if (!result.success) {

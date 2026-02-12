@@ -10,6 +10,16 @@ import { buildSessionPath } from '../file-tool-service';
 
 const PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=';
+const SIMPLE_STL = `solid tiny
+  facet normal 0 0 1
+    outer loop
+      vertex 0 0 0
+      vertex 1 0 0
+      vertex 0 1 0
+    endloop
+  endfacet
+endsolid tiny
+`;
 
 describe('p1_file view session read link', () => {
   jest.setTimeout(120000);
@@ -87,6 +97,54 @@ describe('p1_file view session read link', () => {
 
         const linkedBuffer = fs.readFileSync(sessionReadPath);
         expect(Buffer.compare(linkedBuffer, imageBuffer)).toBe(0);
+      }
+    } finally {
+      if (fs.existsSync(tempPath)) {
+        fs.unlinkSync(tempPath);
+      }
+    }
+  });
+
+  it('preserves session read path metadata for STL previews', async () => {
+    if (!harness || !serverAvailable) {
+      return;
+    }
+
+    const sessionId = `test-file-view-stl-${Date.now().toString(36)}`;
+    const tempPath = path.join(os.tmpdir(), `aglit-file-view-${Date.now().toString(36)}.stl`);
+
+    fs.writeFileSync(tempPath, SIMPLE_STL, 'utf8');
+
+    try {
+      const result = await harness.executeTool(
+        'p1_file',
+        { action: 'view', file_path: tempPath },
+        agentId,
+        { sessionId, reason: 'Test: STL file session read metadata' }
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'p1_file view failed');
+      }
+
+      const meta = result.rawResult?._meta || {};
+      const sessionReadPath = meta.sessionReadPath as string | undefined;
+      const sessionReadLinkType = meta.sessionReadLinkType as string | undefined;
+      const assetEventMetadata = meta.assetEvent?.metadata as Record<string, unknown> | undefined;
+      const eventSessionReadPath =
+        typeof assetEventMetadata?.sessionReadPath === 'string'
+          ? assetEventMetadata.sessionReadPath
+          : undefined;
+
+      expect(typeof sessionReadPath).toBe('string');
+      expect(sessionReadPath?.length).toBeGreaterThan(0);
+      expect(sessionReadLinkType).toBeTruthy();
+      expect(eventSessionReadPath).toBe(sessionReadPath);
+
+      if (sessionReadPath) {
+        expect(fs.existsSync(sessionReadPath)).toBe(true);
+        const linkedContent = fs.readFileSync(sessionReadPath, 'utf8');
+        expect(linkedContent).toContain('facet normal 0 0 1');
       }
     } finally {
       if (fs.existsSync(tempPath)) {

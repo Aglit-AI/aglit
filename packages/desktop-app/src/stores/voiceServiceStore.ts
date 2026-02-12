@@ -252,11 +252,16 @@ const prepareConfigSubscription = (
   sessionId: string;
   shouldRequestInit: boolean;
 } => {
-  const sessionId = normalizeVoiceSessionId(subscription.sessionId);
-  const shouldRequestInit =
-    !sessionId && subscription.serverLoop && subscription.agentId !== 'wake-word-summon-listener';
+  const rawSessionId =
+    typeof subscription.sessionId === 'string' ? subscription.sessionId.trim() : '';
+  const isWakeWordSummonListener = subscription.agentId === 'wake-word-summon-listener';
+  // Preserve the wake-word listener sentinel session id for backend config/dedup.
+  const sessionId = isWakeWordSummonListener
+    ? rawSessionId || 'wake-word-summon-listener'
+    : normalizeVoiceSessionId(rawSessionId);
+  const shouldRequestInit = !sessionId && subscription.serverLoop && !isWakeWordSummonListener;
   return {
-    subscription: sessionId ? subscription : { ...subscription, sessionId: '' },
+    subscription: sessionId ? { ...subscription, sessionId } : { ...subscription, sessionId: '' },
     sessionId,
     shouldRequestInit,
   };
@@ -394,6 +399,124 @@ interface VoiceServiceState {
   _ipcUnsubscribe: (() => void) | null; // IPC event listener cleanup for overlay mode
   _overlayCapturePending: boolean;
   _overlayCaptureUnsubscribe: (() => void) | null;
+}
+
+type VoiceRoutingState = Pick<
+  VoiceServiceState,
+  'subscriptions' | 'activeAgentId' | 'activeSessionId' | 'connectionReasons'
+>;
+
+function findSubscriptionBySession(
+  subscriptions: Map<string, AgentSubscription>,
+  sessionId?: string | null
+): AgentSubscription | undefined {
+  const normalizedSessionId = normalizeVoiceSessionId(sessionId);
+  if (!normalizedSessionId) {
+    return undefined;
+  }
+  return Array.from(subscriptions.values()).find(
+    sub => normalizeVoiceSessionId(sub.sessionId) === normalizedSessionId
+  );
+}
+
+function resolveVoiceEventSubscription(
+  state: VoiceRoutingState,
+  eventSessionId?: string | null,
+  eventAgentId?: string | null
+): AgentSubscription | undefined {
+  const normalizedEventSessionId = normalizeVoiceSessionId(eventSessionId);
+  const normalizedEventAgentId = (eventAgentId ?? '').trim();
+
+  if (normalizedEventAgentId) {
+    const byAgent = state.subscriptions.get(normalizedEventAgentId);
+    if (byAgent) {
+      const byAgentSessionId = normalizeVoiceSessionId(byAgent.sessionId);
+      if (
+        !normalizedEventSessionId ||
+        !byAgentSessionId ||
+        byAgentSessionId === normalizedEventSessionId
+      ) {
+        return byAgent;
+      }
+    }
+  }
+
+  const byEventSession = findSubscriptionBySession(state.subscriptions, normalizedEventSessionId);
+  if (byEventSession) {
+    return byEventSession;
+  }
+
+  const activeByAgent = state.activeAgentId
+    ? state.subscriptions.get(state.activeAgentId)
+    : undefined;
+  if (activeByAgent) {
+    return activeByAgent;
+  }
+
+  const activeBySession = findSubscriptionBySession(state.subscriptions, state.activeSessionId);
+  if (activeBySession) {
+    return activeBySession;
+  }
+
+  const voiceChatSub = Array.from(state.subscriptions.values()).find(
+    sub =>
+      sub.agentId !== 'wake-word-summon-listener' &&
+      sub.serverLoop &&
+      state.connectionReasons.has('voiceChat') &&
+      normalizeVoiceSessionId(sub.sessionId)
+  );
+  if (voiceChatSub) {
+    return voiceChatSub;
+  }
+
+  const nonSummonServerLoopSub = Array.from(state.subscriptions.values()).find(
+    sub => sub.agentId !== 'wake-word-summon-listener' && sub.serverLoop
+  );
+  if (nonSummonServerLoopSub) {
+    return nonSummonServerLoopSub;
+  }
+
+  const nonSummonSub = Array.from(state.subscriptions.values()).find(
+    sub => sub.agentId !== 'wake-word-summon-listener'
+  );
+  if (nonSummonSub) {
+    return nonSummonSub;
+  }
+
+  return (
+    state.subscriptions.get('wake-word-summon-listener') ??
+    state.subscriptions.values().next().value
+  );
+}
+
+function resolveVoiceForwardSessionId(
+  state: VoiceRoutingState,
+  eventSessionId?: string | null
+): string {
+  const normalizedEventSessionId = normalizeVoiceSessionId(eventSessionId);
+  if (normalizedEventSessionId) {
+    return normalizedEventSessionId;
+  }
+
+  const activeSessionId = normalizeVoiceSessionId(state.activeSessionId);
+  if (activeSessionId) {
+    return activeSessionId;
+  }
+
+  const preferred = selectPrimaryConfigSubscription(
+    state,
+    state.subscriptions,
+    state.activeAgentId
+  );
+  const preferredSessionId = normalizeVoiceSessionId(preferred?.sessionId);
+  if (preferredSessionId) {
+    return preferredSessionId;
+  }
+
+  const anyTrackedSession = Array.from(state.subscriptions.values()).find(sub =>
+    normalizeVoiceSessionId(sub.sessionId)
+  );
+  return normalizeVoiceSessionId(anyTrackedSession?.sessionId);
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -837,9 +960,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               const audioData = bytes.buffer;
 
               const currentState = get();
-              const sub =
-                currentState.subscriptions.get(currentState.activeAgentId || '') ??
-                Array.from(currentState.subscriptions.values()).find(s => s.serverLoop);
+              const forwardSessionId = resolveVoiceForwardSessionId(currentState);
+              const sub = resolveVoiceEventSubscription(
+                currentState,
+                forwardSessionId,
+                currentState.activeAgentId
+              );
               sub?.onTTSAudio?.(audioData);
             } catch (err) {
               console.error('🎤 [VoiceService] Failed to decode TTS audio:', err);
@@ -1060,7 +1186,8 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
 
               // Forward TTS audio to overlay via IPC (main window only)
               const latestState = get();
-              if (!isInOverlayWindow() && latestState.activeSessionId) {
+              const forwardSessionId = resolveVoiceForwardSessionId(latestState);
+              if (!isInOverlayWindow() && forwardSessionId) {
                 const avatarModeAPI = getElectronAvatarModeAPI();
                 if (avatarModeAPI) {
                   // Convert ArrayBuffer to base64 for IPC transfer
@@ -1077,7 +1204,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                   }
                   base64 = btoa(base64);
                   avatarModeAPI.forwardSessionEvent(
-                    latestState.activeSessionId,
+                    forwardSessionId,
                     'voice-audio',
                     { base64, byteLength: audioData.byteLength },
                     false
@@ -1085,11 +1212,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
                 }
               }
 
-              // Route to active agent
-              if (currentState.activeAgentId) {
-                const sub = currentState.subscriptions.get(currentState.activeAgentId);
-                sub?.onTTSAudio?.(audioData);
-              }
+              const routingState = get();
+              const sub = resolveVoiceEventSubscription(
+                routingState,
+                forwardSessionId,
+                routingState.activeAgentId
+              );
+              sub?.onTTSAudio?.(audioData);
             };
 
             if (event.data instanceof Blob) {
@@ -2093,7 +2222,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
     // ─── Internal: Handle Voice Events ────────────────────────────────────────
 
     _handleVoiceEvent: (msg: VoiceEvent) => {
-      const state = get();
+      const initialState = get();
 
       const eventSessionId =
         typeof (msg as { sessionId?: string }).sessionId === 'string'
@@ -2108,25 +2237,28 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             ? (msg as { data?: { agentId?: string } }).data?.agentId
             : '';
       const normalizedEventAgentId = (eventAgentId ?? '').trim();
-      const normalizedEventSessionId =
-        msg.type === 'session_created' ? normalizeVoiceSessionId(eventSessionId) : '';
+      const normalizedEventSessionId = normalizeVoiceSessionId(eventSessionId);
 
       if (msg.type === 'session_created' && normalizedEventSessionId) {
-        const activeSessionId = normalizeVoiceSessionId(state.activeSessionId);
+        const activeSessionId = normalizeVoiceSessionId(initialState.activeSessionId);
         const updates: Partial<VoiceServiceState> = {};
         if (!activeSessionId) {
           updates.activeSessionId = normalizedEventSessionId;
         }
-        if (!state.activeAgentId && normalizedEventAgentId !== 'wake-word-summon-listener') {
+        if (
+          !initialState.activeAgentId &&
+          normalizedEventAgentId &&
+          normalizedEventAgentId !== 'wake-word-summon-listener'
+        ) {
           updates.activeAgentId = normalizedEventAgentId;
         }
         if (Object.keys(updates).length > 0) {
           set(updates);
         }
         if (normalizedEventAgentId) {
-          const existingSub = state.subscriptions.get(normalizedEventAgentId);
+          const existingSub = initialState.subscriptions.get(normalizedEventAgentId);
           if (existingSub && !normalizeVoiceSessionId(existingSub.sessionId)) {
-            const updatedSubs = new Map(state.subscriptions);
+            const updatedSubs = new Map(initialState.subscriptions);
             updatedSubs.set(normalizedEventAgentId, {
               ...existingSub,
               sessionId: normalizedEventSessionId,
@@ -2136,14 +2268,20 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         }
       }
 
+      const state = get();
+      const routedSub = resolveVoiceEventSubscription(
+        state,
+        normalizedEventSessionId,
+        normalizedEventAgentId
+      );
+
       // ─── Forward Voice Events to Overlay (Main Window Only) ─────────────────
       // When in main window, forward voice events to overlay via IPC.
       // This enables the overlay to receive transcriptions, VAD events, etc.
       if (!isInOverlayWindow()) {
         const avatarModeAPI = getElectronAvatarModeAPI();
         if (avatarModeAPI) {
-          const forwardSessionId =
-            normalizedEventSessionId || normalizeVoiceSessionId(state.activeSessionId);
+          const forwardSessionId = resolveVoiceForwardSessionId(state, normalizedEventSessionId);
           if (forwardSessionId) {
             avatarModeAPI.forwardSessionEvent(forwardSessionId, 'voice-event', msg, false);
           } else if (normalizedEventAgentId || state.activeAgentId) {
@@ -2173,6 +2311,11 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         case 'wake_word_detected': {
           const wakeWord = msg.wakeWord || '';
           const text = msg.text || '';
+          const sourceSessionIdRaw =
+            typeof (msg as { sessionId?: string | null }).sessionId === 'string'
+              ? (msg as { sessionId?: string }).sessionId!.trim()
+              : '';
+          const sourceAgentId = (msg as { agentId?: string | null }).agentId ?? null;
 
           console.log('🎤 [VoiceService] Wake word detected:', wakeWord, 'text:', text);
 
@@ -2209,6 +2352,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           );
           const summonSub = state.subscriptions.get('wake-word-summon-listener');
           const summonMatches = Boolean(summonSub && matchesWakeWord(summonSub));
+          const fromSummonListener =
+            sourceSessionIdRaw.toLowerCase() === 'wake-word-summon-listener' ||
+            sourceAgentId?.trim().toLowerCase() === 'wake-word-summon-listener';
+
+          if (fromSummonListener && summonSub) {
+            console.log('🎤 [VoiceService] Routing wake word from summon listener source');
+            summonSub.onEvent?.(msg);
+            return;
+          }
 
           // Only route to an active chat when a real voice-chat session is active.
           if (activeSub && activeMatches) {
@@ -2274,15 +2426,12 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             break;
           }
 
-          // Route to active agent
-          const activeAgent =
-            state.subscriptions.get(state.activeAgentId || '') ??
-            Array.from(state.subscriptions.values()).find(sub => sub.serverLoop);
-          if (activeAgent) {
+          const transcriptionSub = routedSub;
+          if (transcriptionSub) {
             // Fire onEvent first so consumers can see metadata (e.g. intentResolved) before deciding
             // whether to send the transcription to the conversation pipeline.
-            activeAgent.onEvent?.(msg);
-            activeAgent.onTranscription?.(msg.text || '', msg.speakers);
+            transcriptionSub.onEvent?.(msg);
+            transcriptionSub.onTranscription?.(msg.text || '', msg.speakers);
           }
           break;
         }
@@ -2298,9 +2447,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             break;
           }
 
-          const sub =
-            state.subscriptions.get(state.activeAgentId || '') ??
-            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          const sub = routedSub;
           sub?.onEvent?.(msg);
           break;
         }
@@ -2321,9 +2468,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               });
             }
           }
-          const sub =
-            state.subscriptions.get(state.activeAgentId || '') ??
-            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          const sub = routedSub;
           sub?.onEvent?.(msg);
           break;
         }
@@ -2344,9 +2489,7 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               });
             }
           }
-          const sub =
-            state.subscriptions.get(state.activeAgentId || '') ??
-            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          const sub = routedSub;
           sub?.onEvent?.(msg);
           break;
         }
@@ -2371,21 +2514,13 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             get().disconnect();
           }
 
-          const sub =
-            state.subscriptions.get(state.activeAgentId || '') ??
-            Array.from(state.subscriptions.values()).find(s => s.serverLoop);
+          const sub = routedSub;
           sub?.onEvent?.(msg);
           break;
         }
 
         default:
-          // Route other events to active agent
-          if (state.subscriptions.size > 0) {
-            const sub =
-              state.subscriptions.get(state.activeAgentId || '') ??
-              Array.from(state.subscriptions.values()).find(s => s.serverLoop);
-            sub?.onEvent?.(msg);
-          }
+          routedSub?.onEvent?.(msg);
           break;
       }
     },

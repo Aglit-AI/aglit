@@ -228,56 +228,68 @@ class SessionEventsManager {
 
     const overlayAPI = typeof window !== 'undefined' ? (window as any).avatarOverlayAPI : undefined;
     if (overlayAPI?.onSessionEvent) {
-      overlayAPI.onSessionEvent((incoming: { type: string; payload: unknown }) => {
-        const { type, payload } = incoming;
-        if (!payload || typeof payload !== 'object') {
-          return;
-        }
-
-        // Handle wake word text injection into existing voice session
-        if (type === 'wake_word_text_inject') {
-          const payloadRecord = payload as Record<string, unknown>;
-          const text = payloadRecord.text as string | undefined;
-          if (text && typeof text === 'string' && text.trim()) {
-            // Get the active subscription from voice service to find agentId
-            const voiceState = useVoiceServiceStore.getState();
-            const activeSub = Array.from(voiceState.subscriptions?.values() ?? []).find(
-              s => s.serverLoop
-            );
-            if (activeSub?.agentId && activeSub?.sessionId) {
-              console.log('[SessionEventsManager] Injecting wake word text into voice session:', {
-                sessionId: activeSub.sessionId,
-                agentId: activeSub.agentId,
-                text: text.slice(0, 50) + (text.length > 50 ? '...' : ''),
-              });
-              void this.wakeWordPipeline.sendUserText(text.trim(), {
-                source: 'wake-word-inject',
-                sessionId: activeSub.sessionId,
-                agentId: activeSub.agentId,
-              });
-            }
+      overlayAPI.onSessionEvent(
+        (incoming: {
+          type: string;
+          payload: unknown;
+          sessionId?: string | null;
+          agentId?: string | null;
+        }) => {
+          const { type, payload } = incoming;
+          if (!payload || typeof payload !== 'object') {
+            return;
           }
-          return;
+
+          // Handle wake word text injection into existing voice session
+          if (type === 'wake_word_text_inject') {
+            const payloadRecord = payload as Record<string, unknown>;
+            const text = payloadRecord.text as string | undefined;
+            if (text && typeof text === 'string' && text.trim()) {
+              // Get the active subscription from voice service to find agentId
+              const voiceState = useVoiceServiceStore.getState();
+              const activeSub = Array.from(voiceState.subscriptions?.values() ?? []).find(
+                s => s.serverLoop
+              );
+              if (activeSub?.agentId && activeSub?.sessionId) {
+                console.log('[SessionEventsManager] Injecting wake word text into voice session:', {
+                  sessionId: activeSub.sessionId,
+                  agentId: activeSub.agentId,
+                  text: text.slice(0, 50) + (text.length > 50 ? '...' : ''),
+                });
+                void this.wakeWordPipeline.sendUserText(text.trim(), {
+                  source: 'wake-word-inject',
+                  sessionId: activeSub.sessionId,
+                  agentId: activeSub.agentId,
+                });
+              }
+            }
+            return;
+          }
+
+          const payloadRecord = payload as Record<string, unknown>;
+          const forwardedEvent = payloadRecord.event as SessionEvent | undefined;
+          const incomingSessionId =
+            typeof incoming.sessionId === 'string' && incoming.sessionId.trim().length > 0
+              ? incoming.sessionId
+              : undefined;
+          const forwardedSessionId =
+            (payloadRecord.sessionId as string | undefined) ||
+            incomingSessionId ||
+            (forwardedEvent as { sessionId?: string } | undefined)?.sessionId;
+          const eventToInject: SessionEvent | undefined =
+            forwardedEvent ?? (payloadRecord as unknown as SessionEvent);
+
+          if (!forwardedSessionId || !eventToInject) {
+            return;
+          }
+
+          const normalizedEvent =
+            typeof (eventToInject as any).type === 'string'
+              ? eventToInject
+              : ({ ...eventToInject, type } as SessionEvent);
+          this.injectEvent(forwardedSessionId, normalizedEvent);
         }
-
-        const payloadRecord = payload as Record<string, unknown>;
-        const forwardedEvent = payloadRecord.event as SessionEvent | undefined;
-        const forwardedSessionId =
-          (payloadRecord.sessionId as string | undefined) ||
-          (forwardedEvent as { sessionId?: string } | undefined)?.sessionId;
-        const eventToInject: SessionEvent | undefined =
-          forwardedEvent ?? (payloadRecord as unknown as SessionEvent);
-
-        if (!forwardedSessionId || !eventToInject) {
-          return;
-        }
-
-        const normalizedEvent =
-          typeof (eventToInject as any).type === 'string'
-            ? eventToInject
-            : ({ ...eventToInject, type } as SessionEvent);
-        this.injectEvent(forwardedSessionId, normalizedEvent);
-      });
+      );
     }
   }
 

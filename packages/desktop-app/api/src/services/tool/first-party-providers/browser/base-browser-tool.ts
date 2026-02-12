@@ -1078,11 +1078,10 @@ export abstract class BaseBrowserTool extends BaseTool {
       const content = Array.isArray(result.content) ? [...result.content] : [];
       content.push({
         type: 'text',
-        text: '❌ Failed to capture a browser frame for this action. A screenshot is required.',
+        text: '⚠️ Browser frame unavailable for this step; continuing without preview frame.',
       });
       return {
         ...result,
-        isError: true,
         content,
         _meta: {
           ...meta,

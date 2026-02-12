@@ -11,7 +11,6 @@ import React, { memo } from 'react';
 import {
   Provider,
   SessionConversation,
-  User as UserType,
   normalizeProviderInput,
   normalizeSessionProvider,
 } from '@aglit-ai/types';
@@ -35,6 +34,7 @@ import {
 
 import { typedApi } from '../api/desktop-api';
 import { p1_chatTools } from '../generated/tool-client';
+import { useAuth } from '../hooks/useAuth';
 import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
@@ -77,7 +77,7 @@ export const Sidebar = memo(function Sidebar({
 
   const { agents } = useAgentStore();
   const { subscription } = useUserContext();
-  const [user, setUser] = React.useState<UserType | null>(null);
+  const { user } = useAuth();
 
   // Use store for centralized agent status management
   // Use a proper selector that returns a primitive boolean based on statuses
@@ -481,26 +481,6 @@ export const Sidebar = memo(function Sidebar({
       title: 'Managed terminal containers',
     },
   ];
-
-  // Check if user is already logged in on component mount
-  React.useEffect(() => {
-    const checkAuthStatus = async () => {
-      try {
-        // Check if user is authenticated via OAuth router
-        const response = await typedApi.get('/oauth/user');
-
-        if (response.user) {
-          // Cast to UserType since API types have the same structure
-          setUser(response.user as UserType);
-        }
-      } catch {
-        // User not authenticated, stay as guest
-        console.log('🔐 No existing user session found');
-      }
-    };
-
-    checkAuthStatus();
-  }, []);
 
   return (
     <>

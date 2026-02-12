@@ -1396,6 +1396,43 @@ export class SystemToolsProvider {
         suggestedExamplePhrases: suggestedExamplePhrasesInput,
         suggestedIntroductionPhrase: suggestedIntroductionPhraseInput,
       } = args;
+
+      // Guard against stale finalization: if the user sent a follow-up while tools were
+      // running, force the agent to handle that new message before finalizing.
+      if (sessionId) {
+        try {
+          const pendingService = container.resolve(PendingUserMessageService);
+          const pendingMessages = pendingService.consumeAll(sessionId);
+          if (pendingMessages.length > 0) {
+            const pendingMessageText = pendingMessages.join('\n\n').trim();
+            console.log(
+              `⏸️ [SystemTools] Blocking respond_to_user for ${sessionId}: pending follow-up (${pendingMessages.length})`
+            );
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: [
+                    '[INSTRUCTIONS] User follow-up arrived before finalization. Stop the previous wrap-up and handle this new message first.',
+                    'Acknowledge in one short sentence before any other tools or extended reasoning, then continue.',
+                    '',
+                    `[USER MESSAGE] ${pendingMessageText}`,
+                  ].join('\n'),
+                },
+              ],
+              isError: true,
+              _meta: {
+                x_aglit_user_msg: pendingMessageText,
+              },
+            };
+          }
+        } catch (pendingError) {
+          console.warn(
+            '⚠️ [SystemTools] Failed to check pending follow-up messages before respond_to_user:',
+            pendingError
+          );
+        }
+      }
       const followUpInput = camelFollowUpInput ?? (legacyFollowUpInput as unknown);
       const bugNormalization = sanitizeBugReports(bugsInput, { required: false });
       if (bugNormalization.error) {
@@ -4151,19 +4188,22 @@ export class SystemToolsProvider {
         );
         await updateSessionPrewarmState(sessionPath, {
           awaitingUserMessage: true,
-          hiddenUntilUserMessage: true,
+          // Clarification pauses should keep the conversation visible so users can
+          // immediately see what input is needed.
+          hiddenUntilUserMessage: false,
         });
       }
     } catch (error) {
       console.warn('âš ï¸ [SystemTools] Failed to mark session awaiting user message:', error);
     }
 
-    setSessionHiddenUntilUserMessage(sessionId, true);
+    setSessionHiddenUntilUserMessage(sessionId, false);
 
     emitEventToSession(sessionId, {
       type: 'session_paused',
       reason: 'awaiting_user_message',
       message: details || summary,
+      hideConversation: false,
       timestamp: new Date().toISOString(),
     });
 

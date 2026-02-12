@@ -870,15 +870,38 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     try {
       const agentConfig = await agentManagementService.getAgent(agentId).catch(() => null);
 
-      // Provider precedence: agentConfig.provider > systemDefaultProvider > error
-      // We deliberately ignore session-config.json provider because it contains stale values
-      // from when the session was initialized. The source of truth is always:
-      // 1. Agent-level config (for agent-specific provider overrides)
-      // 2. System settings (user's current provider preference)
+      const sessionPath = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId],
+        { ensureParent: false }
+      );
+      const sessionConfigPath = path.join(sessionPath, 'session-config.json');
+      let sessionConfigProvider: Provider | undefined;
+      let sessionConfigModel: string | undefined;
+      if (fs.existsSync(sessionConfigPath)) {
+        try {
+          const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
+          const parsed = JSON.parse(rawConfig) as {
+            providerSettings?: { chatProvider?: string; chatModel?: string };
+            providerSource?: string;
+          };
+          const providerSource =
+            typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
+          if (providerSource === 'session' && parsed.providerSettings?.chatProvider) {
+            sessionConfigProvider = normalizeProvider(parsed.providerSettings.chatProvider);
+            sessionConfigModel = parsed.providerSettings.chatModel || undefined;
+          }
+        } catch {
+          // Ignore malformed config and fall back to agent/system defaults.
+        }
+      }
+
+      // Provider precedence: session-config > agent config > system default > error
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       const providerFromConfig =
-        normalizeProvider(agentConfig?.providerSettings?.chatProvider) ?? systemDefaultProvider;
+        sessionConfigProvider ??
+        normalizeProvider(agentConfig?.providerSettings?.chatProvider) ??
+        systemDefaultProvider;
 
       if (!providerFromConfig) {
         verboseLog(`âŒ [ChatQueue] No provider configured for agent ${agentId}`);
@@ -887,9 +910,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
-      // Model precedence: agentConfig.model > systemDefaultModel
-      // We deliberately ignore session-config.json model because it may contain stale values
-      // from when the session was initialized. The source of truth is always system settings.
+      // Model precedence: session-config model (if compatible) > agent model > system default model
       const systemDefaultModel = await getSystemDefaultModel();
       const isModelCompatibleWithProvider = (
         model: string | undefined,
@@ -913,14 +934,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       };
 
-      const modelFromConfig =
+      let modelFromConfig: string | undefined;
+      if (
+        sessionConfigModel &&
+        isModelCompatibleWithProvider(sessionConfigModel, providerFromConfig)
+      ) {
+        modelFromConfig = sessionConfigModel;
+      } else if (
         typeof agentConfig?.providerSettings?.chatModel === 'string' &&
-        agentConfig.providerSettings.chatModel.trim().length > 0
-          ? agentConfig.providerSettings.chatModel.trim()
-          : systemDefaultModel &&
-              isModelCompatibleWithProvider(systemDefaultModel, providerFromConfig)
-            ? systemDefaultModel
-            : undefined;
+        agentConfig.providerSettings.chatModel.trim().length > 0 &&
+        isModelCompatibleWithProvider(
+          agentConfig.providerSettings.chatModel.trim(),
+          providerFromConfig
+        )
+      ) {
+        modelFromConfig = agentConfig.providerSettings.chatModel.trim();
+      } else if (
+        systemDefaultModel &&
+        isModelCompatibleWithProvider(systemDefaultModel, providerFromConfig)
+      ) {
+        modelFromConfig = systemDefaultModel;
+      }
 
       const queueResponse = await fetchImpl(
         `http://localhost:${internalPort}/chats/stream?agentId=${encodeURIComponent(agentId)}`,
@@ -1085,7 +1119,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
           `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
-          `4) The FINAL tool call MUST be p1_system respond_to_user. Use p1_system request_clarification ONLY when unresolved todos remain and user input is required.\n\n` +
+          `4) The FINAL tool call for each handled user message MUST be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). Use p1_system request_clarification ONLY when unresolved todos remain and user input is required.\n\n` +
           `[USER MESSAGE] ${userQuery}`;
         const sessionPath = storageManager.getFullFilePath(
           ['agents', agentId, 'sessions', targetSessionId],
@@ -1758,7 +1792,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             return true;
         }
       };
-      if (
+      if (providerSource === 'request' && requestBodyModel) {
+        if (isModelCompatibleWithProvider(requestBodyModel, effectiveProviderForAgent)) {
+          effectiveModelForAgent = requestBodyModel;
+          verboseLog(`ℹ️ [ProviderInvocationRouter] Using request body model: ${requestBodyModel}`);
+        } else {
+          verboseLog(
+            `ℹ️ [ProviderInvocationRouter] Request model ${requestBodyModel} is not compatible with provider ${effectiveProviderForAgent} - using provider default model`
+          );
+        }
+      } else if (
         providerSource === 'session' &&
         sessionConfigModel &&
         isModelCompatibleWithProvider(sessionConfigModel, effectiveProviderForAgent)
@@ -1985,7 +2028,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 Your task is simple: immediately call p1_system with action: "wait_for_message". Do not respond, greet, or call any other tools before that.
 When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
 For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
-Do NOT call respond_to_user unless you have completed the user's request.`;
+After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig

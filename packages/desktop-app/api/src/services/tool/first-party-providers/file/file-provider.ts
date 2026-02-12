@@ -174,47 +174,81 @@ export class FileProvider implements FirstPartyToolProvider {
           const fileName = (meta.filePath as string).split('/').pop() || 'File';
           const now = Date.now();
 
-          // Extract operation metadata from the asset event
-          const assetMetadata = meta.assetEvent.metadata as Record<string, unknown> | undefined;
-          const operation = assetMetadata?.operation as string | undefined;
-          const statusMessage = assetMetadata?.statusMessage as string | undefined;
+          const pickNonEmptyString = (value: unknown): string | undefined => {
+            if (typeof value !== 'string') {
+              return undefined;
+            }
+            const trimmed = value.trim();
+            return trimmed.length > 0 ? trimmed : undefined;
+          };
+
+          // Extract operation metadata from the asset event.
+          // Merge critical preview paths from top-level _meta to prevent missing-link regressions.
+          const rawAssetMetadata = meta.assetEvent.metadata as Record<string, unknown> | undefined;
+          const mergedAssetMetadata: Record<string, unknown> = {
+            ...(rawAssetMetadata ?? {}),
+          };
+          const topLevelSessionReadPath = pickNonEmptyString(meta.sessionReadPath);
+          const topLevelSharedPath = pickNonEmptyString(meta.sharedPath);
+          const topLevelSessionReadLinkType = pickNonEmptyString(meta.sessionReadLinkType);
+          const topLevelFilePath = pickNonEmptyString(meta.filePath);
+          if (topLevelSessionReadPath && !pickNonEmptyString(mergedAssetMetadata.sessionReadPath)) {
+            mergedAssetMetadata.sessionReadPath = topLevelSessionReadPath;
+          }
+          if (topLevelSharedPath && !pickNonEmptyString(mergedAssetMetadata.sharedPath)) {
+            mergedAssetMetadata.sharedPath = topLevelSharedPath;
+          }
+          if (
+            topLevelSessionReadLinkType &&
+            !pickNonEmptyString(mergedAssetMetadata.sessionReadLinkType)
+          ) {
+            mergedAssetMetadata.sessionReadLinkType = topLevelSessionReadLinkType;
+          }
+          if (topLevelFilePath && !pickNonEmptyString(mergedAssetMetadata.filePath)) {
+            mergedAssetMetadata.filePath = topLevelFilePath;
+          }
+
+          const operation = mergedAssetMetadata.operation as string | undefined;
+          const statusMessage = mergedAssetMetadata.statusMessage as string | undefined;
           const filePathForStream =
             typeof meta.filePath === 'string' ? meta.filePath : String(meta.filePath ?? 'file');
-          const rawSnapshotText = (assetMetadata?.snapshotText as string) ?? '';
+          const rawSnapshotText = (mergedAssetMetadata.snapshotText as string) ?? '';
           const snapshotText = sanitizeFileStreamText({
             filePath: filePathForStream,
             content: rawSnapshotText,
-            metadata: assetMetadata,
+            metadata: mergedAssetMetadata,
           });
-          const beforeSnapshotRaw = assetMetadata?.beforeSnapshot as string | undefined;
+          const beforeSnapshotRaw = mergedAssetMetadata.beforeSnapshot as string | undefined;
           const beforeSnapshot =
             typeof beforeSnapshotRaw === 'string'
               ? sanitizeFileStreamText({
                   filePath: filePathForStream,
                   content: beforeSnapshotRaw,
-                  metadata: assetMetadata,
+                  metadata: mergedAssetMetadata,
                 })
               : undefined;
-          const diffTextRaw = assetMetadata?.diffText as string | undefined;
+          const diffTextRaw = mergedAssetMetadata.diffText as string | undefined;
           const diffText =
             typeof diffTextRaw === 'string'
               ? sanitizeFileStreamText({
                   filePath: filePathForStream,
                   content: diffTextRaw,
-                  metadata: assetMetadata,
+                  metadata: mergedAssetMetadata,
                   maxChars: 200_000,
                 })
               : undefined;
-          const sanitizedAssetMetadata = assetMetadata
-            ? {
-                ...assetMetadata,
-                snapshotText,
-                beforeSnapshot: beforeSnapshot ?? null,
-                diffText: diffText ?? null,
-              }
-            : null;
-          const isImage = assetMetadata?.isImage as boolean | undefined;
-          const imagePath = assetMetadata?.imagePath as string | undefined;
+          const sanitizedAssetMetadata: Record<string, unknown> = {
+            ...mergedAssetMetadata,
+            snapshotText,
+            beforeSnapshot: beforeSnapshot ?? null,
+            diffText: diffText ?? null,
+          };
+          const isImage = mergedAssetMetadata.isImage as boolean | undefined;
+          const imagePath = mergedAssetMetadata.imagePath as string | undefined;
+          const preferredPreviewPath =
+            pickNonEmptyString(sanitizedAssetMetadata.sessionReadPath) ??
+            pickNonEmptyString(sanitizedAssetMetadata.sharedPath) ??
+            filePathForStream;
 
           // Build frames array based on content type
           let frames: Array<VisualFrame | FileFrame>;
@@ -229,7 +263,7 @@ export class FileProvider implements FirstPartyToolProvider {
             frames = [visualFrame];
           } else {
             // Map operation metadata to canonical FileFrame operation type
-            const fileOperation = this.mapFileOperation(operation, assetMetadata);
+            const fileOperation = this.mapFileOperation(operation, sanitizedAssetMetadata);
 
             const fileFrame: FileFrame = {
               type: 'file',
@@ -242,6 +276,14 @@ export class FileProvider implements FirstPartyToolProvider {
               timestamp: now,
             };
             frames = [fileFrame];
+          }
+
+          // Keep result metadata aligned with what we persist to the stream.
+          if (meta.assetEvent && typeof meta.assetEvent === 'object') {
+            meta.assetEvent = {
+              ...meta.assetEvent,
+              metadata: sanitizedAssetMetadata,
+            };
           }
 
           // Build annotation for the file operation
@@ -263,7 +305,7 @@ export class FileProvider implements FirstPartyToolProvider {
             agentId: context.agentId,
             appId: 'file',
             appName: 'File',
-            windowId: meta.filePath,
+            windowId: preferredPreviewPath,
             windowName: fileName,
             frames,
             annotations: [annotation],

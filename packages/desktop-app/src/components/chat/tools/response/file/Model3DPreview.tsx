@@ -10,6 +10,66 @@ import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 
 type ModelKind = 'gltf' | 'stl' | 'fbx';
 
+function normalizeErrorMessage(error: unknown): string {
+  if (!error) {
+    return 'Unknown error';
+  }
+  if (error instanceof Error) {
+    return error.message || error.name || 'Unknown error';
+  }
+  if (typeof error === 'string') {
+    return error;
+  }
+  return String(error);
+}
+
+function parseAsciiStlGeometry(text: string): THREE.BufferGeometry | null {
+  if (typeof text !== 'string' || text.trim().length === 0) {
+    return null;
+  }
+
+  // Require canonical ASCII STL markers to avoid false positives from binary payload decoding.
+  const trimmed = text.trimStart().toLowerCase();
+  if (!trimmed.startsWith('solid') || !/facet\s+normal/i.test(text) || !/vertex\s+/i.test(text)) {
+    return null;
+  }
+
+  const vertexPattern =
+    /vertex\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)/gi;
+  const positions: number[] = [];
+  let match: RegExpExecArray | null;
+
+  while ((match = vertexPattern.exec(text)) !== null) {
+    const x = Number.parseFloat(match[1] ?? '');
+    const y = Number.parseFloat(match[2] ?? '');
+    const z = Number.parseFloat(match[3] ?? '');
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      continue;
+    }
+    positions.push(x, y, z);
+  }
+
+  // Require at least one triangle and full triangle groups.
+  if (positions.length < 9 || positions.length % 9 !== 0) {
+    return null;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+function isLikelyHtmlPayload(text: string): boolean {
+  const trimmed = text.trimStart().slice(0, 256).toLowerCase();
+  return (
+    trimmed.startsWith('<!doctype html') ||
+    trimmed.startsWith('<html') ||
+    trimmed.includes('<head') ||
+    trimmed.includes('<body')
+  );
+}
+
 function getExtension(filePath: string): string | null {
   const clean = filePath.split('?')[0]?.split('#')[0] ?? filePath;
   const match = clean.toLowerCase().match(/\.([a-z0-9]+)$/i);
@@ -107,10 +167,14 @@ export function Model3DPreview({
   filePath,
   mimeType,
   height = 260,
+  viewResetKey,
+  showHeader = false,
 }: {
   filePath: string;
   mimeType?: string;
-  height?: number;
+  height?: number | string;
+  viewResetKey?: string | number;
+  showHeader?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -122,6 +186,7 @@ export function Model3DPreview({
   const rafRef = useRef<number | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
   const modelRootRef = useRef<THREE.Object3D | null>(null);
+  const frameModelRef = useRef<((root: THREE.Object3D) => void) | null>(null);
 
   const kind = useMemo(() => inferModelKind(filePath, mimeType), [filePath, mimeType]);
   const url = useMemo(() => toLoadableUrl(filePath), [filePath]);
@@ -159,12 +224,15 @@ export function Model3DPreview({
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
     rendererRef.current = renderer;
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
+    controls.enableDamping = false;
+    controls.enablePan = false;
     controlsRef.current = controls;
 
     // Lighting tuned to show materials well (GLB) while still showing STL/FBX geometry.
@@ -199,21 +267,36 @@ export function Model3DPreview({
     };
 
     const frameModel = (root: THREE.Object3D) => {
+      root.updateMatrixWorld(true);
+
       const box = new THREE.Box3().setFromObject(root);
-      const size = box.getSize(new THREE.Vector3());
+      if (box.isEmpty()) {
+        return;
+      }
+
       const center = box.getCenter(new THREE.Vector3());
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const radius = Math.max(sphere.radius, 0.1);
 
-      root.position.sub(center);
-      controls.target.set(0, 0, 0);
+      controls.target.copy(center);
 
-      const maxDim = Math.max(size.x, size.y, size.z) || 1;
-      const dist = maxDim * 1.8;
-      camera.position.set(dist * 0.6, dist * 0.45, dist);
-      camera.near = Math.max(0.01, dist / 100);
-      camera.far = Math.max(1000, dist * 10);
+      const vFovRad = THREE.MathUtils.degToRad(camera.fov);
+      const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * Math.max(camera.aspect, 0.1));
+      const fitFov = Math.max(0.001, Math.min(vFovRad, hFovRad));
+      const fitDist = radius / Math.sin(fitFov * 0.5);
+      const dist = fitDist * 1.15;
+      // Keep X at 0 to avoid introducing a right/left framing bias.
+      const cameraDir = new THREE.Vector3(0, 0.7, 1).normalize();
+      camera.position.copy(center).addScaledVector(cameraDir, dist);
+      camera.lookAt(center);
+      camera.near = Math.max(0.01, dist / 200);
+      camera.far = Math.max(1000, dist * 20);
       camera.updateProjectionMatrix();
+      controls.minDistance = Math.max(0.05, radius * 0.2);
+      controls.maxDistance = Math.max(50, dist * 10);
       controls.update();
     };
+    frameModelRef.current = frameModel;
 
     const manager = new THREE.LoadingManager();
     manager.onError = () => {
@@ -251,7 +334,7 @@ export function Model3DPreview({
     };
 
     const handleError = (err: unknown) => {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = normalizeErrorMessage(err);
       setLoadError(msg || 'Failed to load model');
       setIsLoading(false);
     };
@@ -269,19 +352,78 @@ export function Model3DPreview({
           handleError
         );
       } else if (kind === 'stl') {
-        const loader = new STLLoader(manager);
-        loader.load(
+        const stlLoader = new STLLoader(manager);
+        const finalizeGeometry = (geo: THREE.BufferGeometry) => {
+          geo.computeBoundingBox();
+          geo.center();
+          geo.computeVertexNormals();
+          const mat = new THREE.MeshStandardMaterial({
+            color: 0xe2e8f0,
+            roughness: 0.6,
+            metalness: 0.05,
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.rotateX(-Math.PI / 2);
+          handleLoaded(mesh);
+        };
+
+        const fileLoader = new THREE.FileLoader(manager);
+        fileLoader.setResponseType('arraybuffer');
+        fileLoader.load(
           url,
-          geo => {
-            geo.computeVertexNormals();
-            const mat = new THREE.MeshStandardMaterial({
-              color: 0xe2e8f0,
-              roughness: 0.6,
-              metalness: 0.05,
-            });
-            const mesh = new THREE.Mesh(geo, mat);
-            mesh.rotateX(-Math.PI / 2);
-            handleLoaded(mesh);
+          rawData => {
+            try {
+              const buffer =
+                rawData instanceof ArrayBuffer
+                  ? rawData
+                  : ArrayBuffer.isView(rawData)
+                    ? (() => {
+                        const sourceBuffer = rawData.buffer;
+                        if (sourceBuffer instanceof ArrayBuffer) {
+                          return sourceBuffer.slice(
+                            rawData.byteOffset,
+                            rawData.byteOffset + rawData.byteLength
+                          );
+                        }
+                        if (sourceBuffer instanceof SharedArrayBuffer) {
+                          const source = new Uint8Array(
+                            sourceBuffer,
+                            rawData.byteOffset,
+                            rawData.byteLength
+                          );
+                          const copy = new Uint8Array(rawData.byteLength);
+                          copy.set(source);
+                          return copy.buffer;
+                        }
+                        return null;
+                      })()
+                    : null;
+
+              if (!buffer) {
+                throw new Error('Unexpected STL payload type');
+              }
+
+              const text = new TextDecoder().decode(buffer);
+              if (isLikelyHtmlPayload(text)) {
+                throw new Error('Received HTML instead of STL data');
+              }
+
+              // Prefer three.js STL parser first; it handles standard binary and ASCII payloads.
+              try {
+                const geometry = stlLoader.parse(buffer);
+                finalizeGeometry(geometry);
+                return;
+              } catch (binaryOrAutoParseError) {
+                const asciiGeometry = parseAsciiStlGeometry(text);
+                if (asciiGeometry) {
+                  finalizeGeometry(asciiGeometry);
+                  return;
+                }
+                throw binaryOrAutoParseError;
+              }
+            } catch (error) {
+              handleError(error);
+            }
           },
           undefined,
           handleError
@@ -294,9 +436,12 @@ export function Model3DPreview({
     const resize = () => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
-      renderer.setSize(w, h, false);
+      renderer.setSize(w, h, true);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      if (modelRootRef.current && frameModelRef.current) {
+        frameModelRef.current(modelRootRef.current);
+      }
     };
 
     resizeObserverRef.current = new ResizeObserver(() => resize());
@@ -325,34 +470,46 @@ export function Model3DPreview({
       controlsRef.current = null;
       sceneRef.current = null;
       cameraRef.current = null;
+      frameModelRef.current = null;
     };
   }, [kind, url]);
+
+  useEffect(() => {
+    if (!modelRootRef.current || !frameModelRef.current) {
+      return;
+    }
+    frameModelRef.current(modelRootRef.current);
+  }, [viewResetKey]);
 
   if (!kind) return null;
 
   return (
-    <div className="rounded border border-slate-800/70 bg-slate-950/70 overflow-hidden">
-      <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-slate-800/70 bg-slate-900/50">
-        <div className="text-[10px] text-slate-300 font-mono truncate">
-          3D preview{ext ? ` (.${ext})` : ''}{' '}
-          {ext === 'stl' ? <span className="text-slate-400">(STL has no color)</span> : null}
+    <div className="rounded border border-slate-800/70 bg-slate-950/70 overflow-hidden h-full flex flex-col">
+      {showHeader ? (
+        <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-slate-800/70 bg-slate-900/50">
+          <div className="text-[10px] text-slate-300 font-mono truncate">
+            3D preview{ext ? ` (.${ext})` : ''}{' '}
+            {ext === 'stl' ? <span className="text-slate-400">(STL has no color)</span> : null}
+          </div>
+          <div className="flex items-center gap-1">
+            {hasAnimation ? (
+              <button
+                className="px-2 py-0.5 rounded border border-slate-700 text-[10px] text-slate-200 hover:bg-slate-800/60"
+                onClick={() => setIsPlaying(p => !p)}
+                type="button"
+              >
+                {isPlaying ? 'Pause' : 'Play'}
+              </button>
+            ) : null}
+          </div>
         </div>
-        <div className="flex items-center gap-1">
-          {hasAnimation ? (
-            <button
-              className="px-2 py-0.5 rounded border border-slate-700 text-[10px] text-slate-200 hover:bg-slate-800/60"
-              onClick={() => setIsPlaying(p => !p)}
-              type="button"
-            >
-              {isPlaying ? 'Pause' : 'Play'}
-            </button>
-          ) : null}
-        </div>
-      </div>
+      ) : null}
       <div
         ref={containerRef}
-        className="relative w-full"
-        style={{ height }}
+        className="relative w-full flex-1 min-h-0"
+        style={{
+          height: typeof height === 'number' || typeof height === 'string' ? height : undefined,
+        }}
         aria-label="3D model preview"
       >
         {isLoading ? (

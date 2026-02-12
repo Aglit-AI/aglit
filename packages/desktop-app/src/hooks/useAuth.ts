@@ -1,18 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect } from 'react';
+
+import { type User as UserType } from '@aglit-ai/types';
+import { create } from 'zustand';
 
 import { useSubscriptionClear } from './useUser';
 
-interface User {
-  id: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  profilePicture?: string;
-  plan?: string;
-}
-
 interface UseAuthResult {
-  user: User | null;
+  user: UserType | null;
   isSigningIn: boolean;
   isAuthenticated: boolean;
   isAuthResolved: boolean;
@@ -22,14 +16,38 @@ interface UseAuthResult {
   checkAuth: () => Promise<void>;
 }
 
+interface AuthState {
+  user: UserType | null;
+  isSigningIn: boolean;
+  isAuthResolved: boolean;
+  setUser: (user: UserType | null) => void;
+  setIsSigningIn: (isSigningIn: boolean) => void;
+  setIsAuthResolved: (isAuthResolved: boolean) => void;
+}
+
+const useAuthStore = create<AuthState>(set => ({
+  user: null,
+  isSigningIn: false,
+  isAuthResolved: false,
+  setUser: user => set({ user }),
+  setIsSigningIn: isSigningIn => set({ isSigningIn }),
+  setIsAuthResolved: isAuthResolved => set({ isAuthResolved }),
+}));
+
+let authCheckScheduled = false;
+let oauthListenersAttached = false;
+
 /**
  * Hook for managing user authentication state
  * Uses the OAuth endpoints for Google and Apple authentication
  */
 export function useAuth(): UseAuthResult {
-  const [user, setUser] = useState<User | null>(null);
-  const [isSigningIn, setIsSigningIn] = useState(false);
-  const [isAuthResolved, setIsAuthResolved] = useState(false);
+  const user = useAuthStore(state => state.user);
+  const isSigningIn = useAuthStore(state => state.isSigningIn);
+  const isAuthResolved = useAuthStore(state => state.isAuthResolved);
+  const setUser = useAuthStore(state => state.setUser);
+  const setIsSigningIn = useAuthStore(state => state.setIsSigningIn);
+  const setIsAuthResolved = useAuthStore(state => state.setIsAuthResolved);
   const clearSubscriptionData = useSubscriptionClear();
 
   const resolveElectronInvoke = useCallback(() => {
@@ -50,7 +68,7 @@ export function useAuth(): UseAuthResult {
         path: '/oauth/user',
       });
       if (response.user) {
-        setUser(response.user);
+        setUser(response.user as UserType);
       } else {
         setUser(null);
       }
@@ -95,7 +113,7 @@ export function useAuth(): UseAuthResult {
               path: '/oauth/user',
             });
             if (userResponse.user) {
-              const user = userResponse.user;
+              const user = userResponse.user as UserType;
               setUser(user);
               setIsAuthResolved(true);
               setIsSigningIn(false);
@@ -155,7 +173,7 @@ export function useAuth(): UseAuthResult {
               path: '/oauth/user',
             });
             if (userResponse.user) {
-              const user = userResponse.user;
+              const user = userResponse.user as UserType;
               setUser(user);
               setIsAuthResolved(true);
               setIsSigningIn(false);
@@ -203,10 +221,14 @@ export function useAuth(): UseAuthResult {
     }
   }, [clearSubscriptionData, resolveElectronInvoke]);
 
-  // Check authentication status on mount (deferred to not block initial render)
+  // Check authentication status once on mount (deferred to not block initial render)
   useEffect(() => {
+    if (authCheckScheduled) {
+      return;
+    }
+    authCheckScheduled = true;
     const authCheckTimer = setTimeout(() => {
-      checkAuth();
+      void checkAuth();
     }, 0);
 
     return () => {
@@ -225,13 +247,22 @@ export function useAuth(): UseAuthResult {
         }
       | undefined;
 
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    if (oauthListenersAttached) {
+      return;
+    }
+
     if (!electronAPI?.onOAuthComplete || !electronAPI?.onOAuthError) {
       return;
     }
 
+    oauthListenersAttached = true;
     const removeCompleteListener = electronAPI.onOAuthComplete(_data => {
       setIsSigningIn(false);
-      checkAuth(); // Refresh user data
+      void checkAuth(); // Refresh user data
     });
 
     const removeErrorListener = electronAPI.onOAuthError(data => {
@@ -243,6 +274,7 @@ export function useAuth(): UseAuthResult {
     return () => {
       removeCompleteListener();
       removeErrorListener();
+      oauthListenersAttached = false;
     };
   }, [checkAuth]);
 

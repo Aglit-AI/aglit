@@ -8,6 +8,7 @@ import { WakeWordSummonListener } from './components/voice/WakeWordSummonListene
 // Initialize i18n before rendering - must be imported early
 import './i18n';
 import './index.css';
+import { AvatarTestPage } from './pages/AvatarTestPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
@@ -26,9 +27,10 @@ const isRemoteChatMode =
   window.location.pathname.startsWith('/public-') ||
   window.location.pathname.includes('/remote-access') ||
   /^\/agents\/[^/]+\/chats/.test(window.location.pathname);
+const isAvatarTestMode = window.location.pathname === '/avatar-test';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS = isRemoteChatMode ? 0 : 3500;
+const MIN_STARTUP_SCREEN_MS = isRemoteChatMode || isAvatarTestMode ? 0 : 3500;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 console.log(
@@ -75,7 +77,7 @@ const scheduleInitialSplashHide = () => {
 };
 
 const scheduleDependencyStatusMessage = () => {
-  if (isRemoteChatMode || MIN_STARTUP_SCREEN_MS <= 0) {
+  if (isRemoteChatMode || isAvatarTestMode || MIN_STARTUP_SCREEN_MS <= 0) {
     return;
   }
 
@@ -132,6 +134,8 @@ root.render(
           <Route path="*" element={<RemoteChatPage />} />
         </Routes>
       </BrowserRouter>
+    ) : isAvatarTestMode ? (
+      <AvatarTestPage />
     ) : (
       <>
         <WakeWordSummonListener />
@@ -146,7 +150,7 @@ root.render(
 // For remote chat mode, hide splash immediately after React mounts
 // For desktop app, App.tsx controls when splash hides (after APIs load)
 scheduleDependencyStatusMessage();
-if (isRemoteChatMode) {
+if (isRemoteChatMode || isAvatarTestMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

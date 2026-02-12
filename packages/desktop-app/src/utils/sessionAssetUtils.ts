@@ -54,6 +54,37 @@ export const stripAnySessionAssetScheme = (uri: string): string | undefined => {
 
 const ensureLeadingSlash = (value: string) => (value.startsWith('/') ? value : `/${value}`);
 
+const absoluteSessionPathToSessionAssets = (value: string): string | undefined => {
+  const normalized = value.replace(/\\/g, '/');
+  const marker = '/agents/';
+  const markerIndex = normalized.indexOf(marker);
+  if (markerIndex < 0) {
+    return undefined;
+  }
+
+  const tail = normalized.slice(markerIndex + 1); // strip leading slash
+  const segments = tail.split('/').filter(Boolean);
+  // Expected: agents/{agentId}/sessions/{sessionId}/{...rest}
+  if (segments.length < 5) {
+    return undefined;
+  }
+  if (segments[0] !== 'agents' || segments[2] !== 'sessions') {
+    return undefined;
+  }
+
+  const [, agentId, , sessionId, ...rest] = segments;
+  if (!agentId || !sessionId || rest.length === 0) {
+    return undefined;
+  }
+
+  const encodedAgent = encodeURIComponent(agentId);
+  const encodedSession = encodeURIComponent(sessionId);
+  const encodedRest = rest.map(part => encodeURIComponent(part)).join('/');
+
+  const prefix = isRemoteChatMode() ? getRemoteChatAssetPrefix() : '';
+  return `${prefix}/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`;
+};
+
 const getRemoteChatMode = (): 'public' | 'user' | null => {
   if (typeof window === 'undefined') return null;
   const chatMode = (window as any).__CHAT_MODE__;
@@ -179,6 +210,12 @@ const normalizeCandidate = (candidate: string): string => {
   if (isAnySessionAssetUri(candidate)) {
     const parsed = parseSessionAssetUri(candidate);
     return parsed ?? candidate;
+  }
+
+  // Convert absolute local session paths into /session-assets URLs.
+  const parsedAbsoluteSessionPath = absoluteSessionPathToSessionAssets(candidate);
+  if (parsedAbsoluteSessionPath) {
+    return parsedAbsoluteSessionPath;
   }
 
   return candidate;

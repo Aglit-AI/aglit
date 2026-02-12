@@ -7,6 +7,7 @@ import { File, FileText, RotateCcw, Save } from 'lucide-react';
 import { p1_fileTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureAudio, SecureImage, SecureTrack, SecureVideo } from '../../shared/SecureMedia';
+import { Model3DPreview } from '../tools/response/file/Model3DPreview';
 import { CodePreview } from './CodePreview';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
@@ -21,7 +22,7 @@ import {
 } from './live-stream-props';
 
 /** File type categories for rendering */
-type FileCategory = 'image' | 'video' | 'audio' | 'pdf' | 'code' | 'unknown';
+type FileCategory = 'image' | 'video' | 'audio' | 'pdf' | 'model3d' | 'code' | 'unknown';
 
 type FileStreamIconPalette = {
   accent: string;
@@ -47,6 +48,7 @@ const FILE_STREAM_ICON_COLORS: Record<FileCategory, FileStreamIconPalette> = {
   image: { accent: '#f472b6', background: '#2b1034' },
   audio: { accent: '#34d399', background: '#062a1c' },
   pdf: { accent: '#fb7185', background: '#3b101c' },
+  model3d: { accent: '#60a5fa', background: '#0d1b34' },
   video: { accent: '#facc15', background: '#2a1f0a' },
   unknown: { accent: '#cbd5f5', background: '#1f2140' },
 };
@@ -217,7 +219,24 @@ function inferFormatFromPath(filePath?: string | null): string | null {
 /**
  * Determine the file category for rendering based on file path or window name.
  */
-function inferFileCategory(filePath?: string | null, windowName?: string | null): FileCategory {
+function is3DModelPath(pathToCheck?: string | null): boolean {
+  const lower = (pathToCheck || '').toLowerCase();
+  return /\.(glb|gltf|stl|fbx)$/.test(lower);
+}
+
+function is3DModelMimeType(mimeType?: string | null): boolean {
+  const lower = (mimeType || '').toLowerCase();
+  if (!lower) {
+    return false;
+  }
+  return lower.includes('gltf') || lower.includes('stl') || lower.includes('fbx');
+}
+
+function inferFileCategory(
+  filePath?: string | null,
+  windowName?: string | null,
+  mimeType?: string | null
+): FileCategory {
   const pathToCheck = filePath || windowName || '';
   const lower = pathToCheck.toLowerCase();
 
@@ -239,6 +258,11 @@ function inferFileCategory(filePath?: string | null, windowName?: string | null)
   // PDF
   if (lower.endsWith('.pdf')) {
     return 'pdf';
+  }
+
+  // 3D model extensions / mime
+  if (is3DModelPath(pathToCheck) || is3DModelMimeType(mimeType)) {
+    return 'model3d';
   }
 
   // Code/text files - check if we have a language format
@@ -289,6 +313,72 @@ function getFileFrames(frames: LiveStream['frames']): FileFrame[] {
     return [];
   }
   return frames.filter((frame): frame is FileFrame => frame.type === 'file');
+}
+
+function extractFrameMimeType(frame: FileFrame | null): string | null {
+  if (!frame?.metadata || typeof frame.metadata !== 'object') {
+    return null;
+  }
+  const metadata = frame.metadata as Record<string, unknown>;
+  if (typeof metadata.mimeType === 'string' && metadata.mimeType.trim()) {
+    return metadata.mimeType.trim();
+  }
+  const nestedMetadata = metadata.metadata;
+  if (nestedMetadata && typeof nestedMetadata === 'object') {
+    const nestedMimeType = (nestedMetadata as Record<string, unknown>).mimeType;
+    if (typeof nestedMimeType === 'string' && nestedMimeType.trim()) {
+      return nestedMimeType.trim();
+    }
+  }
+  return null;
+}
+
+function extractFramePreferredPath(frame: FileFrame | null): string | null {
+  if (!frame?.metadata || typeof frame.metadata !== 'object') {
+    return null;
+  }
+  const metadata = frame.metadata as Record<string, unknown>;
+
+  const pickString = (value: unknown): string | null => {
+    if (typeof value === 'string' && value.trim()) {
+      return value.trim();
+    }
+    return null;
+  };
+
+  const directSessionReadPath = pickString(metadata.sessionReadPath);
+  if (directSessionReadPath) {
+    return directSessionReadPath;
+  }
+
+  const directSharedPath = pickString(metadata.sharedPath);
+  if (directSharedPath) {
+    return directSharedPath;
+  }
+
+  const directFilePath = pickString(metadata.filePath);
+  if (directFilePath) {
+    return directFilePath;
+  }
+
+  const nestedMetadata = metadata.metadata;
+  if (nestedMetadata && typeof nestedMetadata === 'object') {
+    const nested = nestedMetadata as Record<string, unknown>;
+    const nestedSessionReadPath = pickString(nested.sessionReadPath);
+    if (nestedSessionReadPath) {
+      return nestedSessionReadPath;
+    }
+    const nestedSharedPath = pickString(nested.sharedPath);
+    if (nestedSharedPath) {
+      return nestedSharedPath;
+    }
+    const nestedFilePath = pickString(nested.filePath);
+    if (nestedFilePath) {
+      return nestedFilePath;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -511,10 +601,23 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // windowId is typically the file path for file streams
   const filePath = windowId;
 
+  // Get frames based on file category
+  const fileFrames = useMemo(() => getFileFrames(frames), [frames]);
+  const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
+
+  const latestFrameMimeType = useMemo(
+    () => extractFrameMimeType(fileFrames[fileFrames.length - 1] ?? null),
+    [fileFrames]
+  );
+  const latestFramePreferredPath = useMemo(
+    () => extractFramePreferredPath(fileFrames[fileFrames.length - 1] ?? null),
+    [fileFrames]
+  );
+
   // Determine file category for rendering
   const fileCategory = useMemo(
-    () => inferFileCategory(filePath, windowName),
-    [filePath, windowName]
+    () => inferFileCategory(filePath, windowName, latestFrameMimeType),
+    [filePath, windowName, latestFrameMimeType]
   );
 
   const resolvedAppIcon = useMemo(
@@ -539,10 +642,6 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       (event.streamId?.startsWith('transcript-') ?? false)
     );
   }, [windowName, appName, event.streamId]);
-
-  // Get frames based on file category
-  const fileFrames = useMemo(() => getFileFrames(frames), [frames]);
-  const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
 
   // Resolve the latest visual frame's path to a valid URL
   const latestVisualSrc = useMemo(() => {
@@ -978,10 +1077,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     : `flex flex-col overflow-hidden rounded-xl border border-slate-800/70 ${className ?? ''}`;
 
   const previewTextSize = isPreview ? 'xs' : 'xs';
-  const previewWidthStyle =
-    fitPreviewToContent && isPreview
-      ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
-      : { width: '100%' };
+  const shouldFitPreviewToContent = fitPreviewToContent && isPreview && fileCategory !== 'model3d';
+  const previewWidthStyle = shouldFitPreviewToContent
+    ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
+    : { width: '100%' };
 
   return (
     <div
@@ -1013,7 +1112,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           ...(isPreview
             ? { height: `${previewBodyHeight}px` }
             : { maxHeight: 'calc(85vh - 200px)' }),
-          ...(isPreview
+          ...(isPreview && fileCategory !== 'model3d'
             ? {
                 display: 'flex',
                 alignItems: 'flex-start',
@@ -1103,6 +1202,17 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
             className="h-full w-full border-0"
             title={windowName || 'PDF preview'}
           />
+        ) : fileCategory === 'model3d' && filePath ? (
+          /* 3D model files */
+          <div className={`h-full bg-slate-900/50 overflow-hidden ${isPreview ? 'p-0' : 'p-2'}`}>
+            <Model3DPreview
+              filePath={latestFramePreferredPath ?? filePath}
+              mimeType={latestFrameMimeType ?? undefined}
+              height="100%"
+              viewResetKey={`${event.streamId}:${variant}`}
+              showHeader={!isPreview}
+            />
+          </div>
         ) : shouldUseVisualFallback ? (
           /* Fallback to latest visual frame when file content is missing */
           <div

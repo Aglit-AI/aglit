@@ -1,3 +1,5 @@
+import { getAssetPath } from '@/utils/assets';
+
 import type React from 'react';
 import { memo, useMemo } from 'react';
 
@@ -65,6 +67,7 @@ export const PROTECTED_OBJECT_IDS = [
   'office-monitor',
   'office-monitor-screen',
   'office-keyboard',
+  'office-lucas-mascot',
 ];
 
 // Desk angle used for aligning walls
@@ -180,6 +183,15 @@ const OFFICE_OBJECTS: SpawnedObject[] = [
     rotation: { x: 0, y: DESK_ANGLE, z: 0 },
     scale: { x: 0.32, y: 0.015, z: 0.1 },
     color: '#F7F6F2',
+  },
+  // Lucas mascot on the desk (bundled VRM model rendered as a small figure)
+  {
+    id: 'office-lucas-mascot',
+    type: 'model',
+    modelUrl: getAssetPath('models/MINI.vrm'),
+    position: { x: -0.26, y: 0.73, z: -0.62 },
+    rotation: { x: 0, y: -0.5, z: 0 },
+    scale: { x: 0.18, y: 0.18, z: 0.18 },
   },
   // Decorations - positioned on angled desk
   {

@@ -1750,11 +1750,7 @@ async function downloadKokoroModels(): Promise<void> {
       // Ignore cleanup errors; we'll overwrite via curl.
     }
 
-    const downloadResult = await runCommand(
-      'curl',
-      ['-L', '-o', tempModelPath, modelUrl],
-      300000
-    );
+    const downloadResult = await runCommand('curl', ['-L', '-o', tempModelPath, modelUrl], 300000);
     if (!downloadResult.success || isFileTooSmall(tempModelPath, MIN_MODEL_BYTES)) {
       try {
         if (fs.existsSync(tempModelPath)) {
@@ -1898,6 +1894,11 @@ export function isLanguageSupported(langCode: string): boolean {
   const requiresEspeakNg = ['zh', 'ja', 'ko'];
 
   if (requiresEspeakNg.includes(normalized)) {
+    // On macOS arm64 we use the MLX helper path, which does not depend on the
+    // Python espeakng-loader runtime check used by ONNX fallback.
+    if (process.platform === 'darwin' && process.arch === 'arm64' && isMLXAvailable()) {
+      return true;
+    }
     return espeakNgAvailable === true;
   }
 

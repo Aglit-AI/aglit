@@ -31,6 +31,21 @@ const DEFAULT_SERVER_DELAY_MS = 1000;
 const STRICT_SERVER_ENV = 'AGLIT_E2E_STRICT_SERVER';
 const IPC_HEALTH_ENV = 'AGLIT_E2E_IPC_HEALTH';
 
+function readBooleanEnv(name: string, defaultValue: boolean): boolean {
+  const raw = process.env[name];
+  if (typeof raw !== 'string') {
+    return defaultValue;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on') {
+    return true;
+  }
+  if (normalized === '0' || normalized === 'false' || normalized === 'no' || normalized === 'off') {
+    return false;
+  }
+  return defaultValue;
+}
+
 // Use the module-scoped require so resolution happens relative to this package, not the caller's cwd.
 // Some runtimes inject a global `require` that resolves relative to the current working directory,
 // which breaks workspace package resolution in monorepos.
@@ -271,6 +286,8 @@ export class TestHarness {
   private createdCustomTools: Array<{ toolId: string; version?: number }> = [];
   private trackedSessionIds: Set<string> = new Set();
   private cleanupStarted = false;
+  private keepDebugChats: boolean;
+  private showDebugChats: boolean;
 
   constructor(options: { port?: number | string } = {}) {
     const port = options.port || process.env.SERVER_PORT || process.env.PORT || '49217';
@@ -290,6 +307,10 @@ export class TestHarness {
       ];
       this.serverUrl = this.serverUrlCandidates[0]!;
     }
+
+    // Local E2E runs are usually investigative/debugging. Keep chats by default outside CI.
+    this.keepDebugChats = readBooleanEnv('AGLIT_E2E_KEEP_DEBUG_CHATS', process.env.CI !== 'true');
+    this.showDebugChats = readBooleanEnv('AGLIT_E2E_SHOW_DEBUG_CHATS', this.keepDebugChats);
 
     TestHarness.activeHarnesses.add(this);
     TestHarness.registerExitHooks();
@@ -511,7 +532,7 @@ export class TestHarness {
       toolIds: config.toolIds,
       toolIdToAgentSpecificToolContext,
       systemPrompt: config.systemPrompt || 'You are a test agent. Keep responses concise.',
-      hidden: config.hidden ?? true,
+      hidden: this.showDebugChats ? false : (config.hidden ?? true),
       memoryEnabled: config.memoryEnabled,
       securityConfig: config.securityConfig,
     };
@@ -588,6 +609,20 @@ export class TestHarness {
 
     const sessionIds = Array.from(this.trackedSessionIds);
     this.trackedSessionIds.clear();
+
+    if (this.keepDebugChats) {
+      if (sessionIds.length > 0 || this.createdAgents.length > 0) {
+        console.log(
+          `[TestHarness] Preserving debug artifacts (sessions=${sessionIds.length}, agents=${this.createdAgents.length}). ` +
+            'Set AGLIT_E2E_KEEP_DEBUG_CHATS=0 to restore automatic cleanup.'
+        );
+      }
+      this.createdAgents = [];
+      this.createdCustomTools = [];
+      TestHarness.activeHarnesses.delete(this);
+      closeLocalSdkIpcConnections?.();
+      return;
+    }
 
     const serverHealthy = await this.checkServerHealth().catch(() => false);
     if (!serverHealthy) {
@@ -938,11 +973,17 @@ export class TestHarness {
     agentId: string,
     options?: ExecuteToolOptions
   ): Promise<ToolExecutionResult> {
+    const isChatTool = (toolName as string) === 'p1_chat';
     // Use 'hidden' session ID by default to prevent test tool calls from cluttering
     // the recent conversations list. Tests that need persistent sessions should
     // explicitly provide a sessionId.
     const sessionIdOption = options?.sessionId;
-    const sessionId = sessionIdOption === undefined ? 'hidden' : (sessionIdOption ?? undefined);
+    const sessionId =
+      sessionIdOption === undefined
+        ? this.showDebugChats && isChatTool
+          ? undefined
+          : 'hidden'
+        : (sessionIdOption ?? undefined);
     const shouldIncludeSessionId = sessionIdOption !== null;
     const timeout = options?.timeout ?? 60000;
     const shouldTrackSession = options?.trackSession !== false;
@@ -961,10 +1002,14 @@ export class TestHarness {
       });
 
       // Cast to Record to allow adding reason property (not in schema types)
-      const argsWithReason = {
+      const argsWithReason: { x_aglit_ai_tool_reason: string } & Record<string, unknown> = {
         ...(args as Record<string, unknown>),
         x_aglit_ai_tool_reason: options?.reason ?? `Test: ${toolName}`,
       };
+
+      if (this.showDebugChats && isChatTool && typeof argsWithReason['hidden'] === 'boolean') {
+        argsWithReason['hidden'] = false;
+      }
 
       const sdkResultPromise = sdkExecuteTool({
         agentId,

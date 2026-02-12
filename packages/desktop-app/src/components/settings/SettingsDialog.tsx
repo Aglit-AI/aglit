@@ -17,7 +17,6 @@ import {
   type AggregatedBugReport,
   ChatApiEndpoint,
   type Provider,
-  type User as UserType,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -46,6 +45,7 @@ import {
 import { typedApi } from '../../api/desktop-api';
 import { getApiUrl } from '../../config/api';
 import { p1_chatTools, p1_systemTools } from '../../generated/tool-client';
+import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useUserContext } from '../../hooks/useUser';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
@@ -74,6 +74,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { defaultTab } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
+  const { user, isSigningIn, signIn, signInWithApple, signOut } = useAuth();
   const {
     toolApprovalMode,
     setToolApprovalMode,
@@ -99,8 +100,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   } = useProviderSettingsStore();
 
   // Local state
-  const [user, setUser] = useState<UserType | null>(null);
-  const [isSigningIn, setIsSigningIn] = useState(false);
   const [isCheckingUpdates, setIsCheckingUpdates] = useState(false);
   const [appVersion, setAppVersion] = useState<string | null>(null);
   const [systemBugReports, setSystemBugReports] = useState<SystemBugReportRow[]>([]);
@@ -346,21 +345,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     };
   }, []);
 
-  // Fetch user on mount
-  useEffect(() => {
-    const fetchUser = async () => {
-      try {
-        const response = await typedApi.get('/oauth/user');
-        if (response.user) {
-          setUser(response.user as UserType);
-        }
-      } catch {
-        // No user signed in
-      }
-    };
-    fetchUser();
-  }, []);
-
   // Get app version
   useEffect(() => {
     const getVersion = async () => {
@@ -401,96 +385,26 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   };
 
-  const pollForAuthCompletion = useCallback(async () => {
-    const maxAttempts = 30;
-    let attempts = 0;
-
-    const poll = async () => {
-      if (attempts >= maxAttempts) {
-        setIsSigningIn(false);
-        return;
-      }
-
-      try {
-        const response = await typedApi.get('/oauth/user');
-        if (response.user) {
-          setUser(response.user as UserType);
-          setIsSigningIn(false);
-          return;
-        }
-      } catch {
-        // No user cookie found yet
-      }
-
-      attempts++;
-      setTimeout(poll, 3000);
-    };
-
-    poll();
-  }, []);
-
   const handleGoogleSignIn = async () => {
     if (isSigningIn) return;
-
-    setIsSigningIn(true);
     try {
-      const response = await typedApi.get('/oauth/google/auth-url');
-      if (!response.authUrl) {
-        throw new Error('Failed to get OAuth URL from server');
-      }
-
-      if (window.electronAPI?.openExternal) {
-        await window.electronAPI.openExternal(response.authUrl);
-      } else {
-        window.open(response.authUrl, '_blank');
-      }
-
-      pollForAuthCompletion();
+      await signIn();
     } catch (error) {
       console.error('Google sign-in failed:', error);
-      setIsSigningIn(false);
     }
   };
 
   const handleAppleSignIn = async () => {
     if (isSigningIn) return;
-
-    setIsSigningIn(true);
     try {
-      const response = await typedApi.get('/oauth/apple/auth-url');
-
-      if (response.error) {
-        console.warn('Apple Sign In not available:', response.message);
-        alert(response.message || 'Apple Sign In is not available.');
-        setIsSigningIn(false);
-        return;
-      }
-
-      if (!response.authUrl) {
-        throw new Error('Failed to get Apple OAuth URL from server');
-      }
-
-      if (window.electronAPI?.openExternal) {
-        await window.electronAPI.openExternal(response.authUrl);
-      } else {
-        window.open(response.authUrl, '_blank');
-      }
-
-      pollForAuthCompletion();
+      await signInWithApple();
     } catch (error) {
       console.error('Apple sign-in failed:', error);
-      setIsSigningIn(false);
     }
   };
 
   const handleSignOut = async () => {
-    try {
-      await typedApi.post('/oauth/logout', {});
-      setUser(null);
-    } catch (error) {
-      console.error('Sign out failed:', error);
-      setUser(null);
-    }
+    await signOut();
   };
 
   const handleDeleteAccount = async () => {
@@ -517,7 +431,7 @@ export const SettingsDialog = memo(function SettingsDialog({
           : 'Your account and published agents have been scheduled for deletion.';
       alert(message);
 
-      setUser(null);
+      await signOut();
       onClose();
     } catch (error) {
       console.error('Account deletion failed:', error);

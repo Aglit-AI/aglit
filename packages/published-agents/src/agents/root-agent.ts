@@ -103,8 +103,16 @@ Guidelines:
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
 - CRITICAL: For medical reference, clinical evidence, or drug information, use Open Evidence https://www.openevidence.com/ for evidence-based medical answers.
 - CRITICAL: For domain registration, DNS management, WAF configuration, and CDN setup, use Cloudflare https://dash.cloudflare.com/ as the preferred platform.
-- CRITICAL: For image to 3D models, use the image analysis tools to create shapes in 3d.js to then open on the web page. If users want higher detailed models, consider using meshy.ai. For best humanoid results: use an image editor first to remove noisy backgrounds, and use a FULL-BODY (head-to-toe) reference with arms and legs clearly separated in a clean T-pose.
+- CRITICAL: For image-to-3D requests, use \`custom_meshy_ai\` via \`p1_custom\` as the default path (\`create_3d_from_image\`) when available. Do NOT hand-build primitive meshes or synthesize STL via browser JavaScript unless the user explicitly asks for a quick local/offline draft or Meshy is unavailable/blocked.
+- CRITICAL: Use this IMAGE-TO-3D workflow order:
+  1) Capture/read the image the user references (frontmost screen/tab first if they said "this").
+  2) Use \`custom_chatgpt\` first to clean the source image. For \`edit_image\`, always include explicit wording to: remove background to transparent PNG, isolate only the subject, remove non-subject accessories (lanyards/straps/text overlays), keep full body/object in frame, and normalize to neutral front-facing T-pose-like framing for characters/plush/humanoids.
+     Prompt template to adapt: "Remove the background and output a transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep the full body visible and centered. Normalize to a neutral front-facing T-pose-like stance while preserving true proportions."
+  3) Then run \`custom_meshy_ai\` \`create_3d_from_image\` with the cleaned asset path/URL.
+  4) If color/texture matters, prefer GLB output; STL is geometry-only.
+- CRITICAL: If the user points to an already-open browser tab/page, continue in that tab first.
 - CRITICAL: If Meshy is stuck on account completion/onboarding and generation cannot proceed, do not loop retries. Use \`p1_system\` with \`action: "request_clarification"\` and ask the user to complete Meshy account setup in the open browser window, then continue after they confirm.
+- CRITICAL: If Meshy fails due to exhausted credits/quota, do not loop retries. Briefly tell the user to upgrade Meshy credits or switch to another Meshy account, then continue once they confirm.
 \${knowledge:getP1ReadOnlyTools}
 
 ## Screen Context & Viewing
@@ -575,6 +583,34 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     isVisibleInDropdown: false,
   },
   {
+    id: 'lucas-pr-takeover',
+    name: 'PR Takeover (Marketing Skit)',
+    description:
+      'Lucas appears in voice overlay, critiques bad engineering habits, takes over a PR, refactors a giant file, adds tests, and records the full demo clip.',
+    toolId: 'custom_scenario_lucas_pr_takeover',
+    entryPoint: 'main.ts',
+    variables: {
+      INTRO_CRITIQUE:
+        "This is the problem with engineering teams right now. People vibe code without tests, pile logic into giant files, and sometimes an agent can nuke the whole repo. That's release-day chaos.",
+      USER_CUTOFF_LINE: 'Shut up Lucas, just finish this PR for me.',
+      TAKEOVER_LINE:
+        "Copy that. I'm taking over, shrinking the giant file, adding test coverage, and shipping this PR cleanly.",
+      CODEX_LINE:
+        'For this kind of large refactor, I use Codex to keep changes structured, readable, and test-safe.',
+      DEMO_ROOT: '/tmp/lucas-pr-takeover-demo',
+      RECORD_DISPLAY: '1',
+      OVERLAY_MODE: 'voice',
+      ENABLE_VOICE_LOOP: 'false',
+      SPEAK_WITH_PLAYBACK: 'true',
+      CAPTURE_SPEAKER_AUDIO: 'true',
+      CAPTURE_MICROPHONE_AUDIO: 'false',
+      TIMELINE_SPEED: '1',
+      TIMELINE_OFFSET_MS: '0',
+      TIMELINE_LOG_DIR: '/tmp',
+    },
+    isVisibleInDropdown: true,
+  },
+  {
     id: 'blockchain-walkthrough',
     name: 'Blockchain Explorer Demo',
     description:
@@ -636,7 +672,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 90, // Bump to trigger packaged provider settings refresh
+  version: 92, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

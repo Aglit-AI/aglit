@@ -204,6 +204,10 @@ const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): s
     );
   }
 
+  parts.push(
+    'For ALL providers (Codex, Claude, Gemini, Qwen): after you complete the next user request, the final tool call MUST be p1_system action "respond_to_user". Use action "request_clarification" only when unresolved todos remain and user input is required.'
+  );
+
   parts.push('Do this immediately in the first turn. Do not call other tools or output text.');
 
   return parts.join(' ');
@@ -311,6 +315,7 @@ const resolveExpectedProviderSettings = async (
 ): Promise<{
   provider: Provider | null;
   model: string | null;
+  agentVersion: number | null;
 }> => {
   try {
     const agentManagementService = container.resolve(AgentManagementService);
@@ -326,10 +331,11 @@ const resolveExpectedProviderSettings = async (
     const model = normalizeModel(
       agent?.providerSettings?.chatModel ?? systemSettings?.providerSettings?.chatModel ?? null
     );
+    const agentVersion = typeof agent?.version === 'number' ? agent.version : null;
 
-    return { provider, model };
+    return { provider, model, agentVersion };
   } catch {
-    return { provider: null, model: null };
+    return { provider: null, model: null, agentVersion: null };
   }
 };
 
@@ -368,9 +374,17 @@ const countAwaitingPrewarmSessions = async (
           }
           const configProvider = resolveProvider(parsed?.providerSettings?.chatProvider);
           const configModel = normalizeModel(parsed?.providerSettings?.chatModel ?? null);
+          const configVersion =
+            typeof (parsed as { agentVersion?: unknown })?.agentVersion === 'number'
+              ? (parsed as { agentVersion: number }).agentVersion
+              : null;
           const providerMatches = configProvider === expectedSettings.provider;
           const modelMatches = configModel === expectedSettings.model;
-          if (!providerMatches || !modelMatches) {
+          const versionMatches =
+            expectedSettings.agentVersion === null
+              ? true
+              : configVersion === expectedSettings.agentVersion;
+          if (!providerMatches || !modelMatches || !versionMatches) {
             clearKnownAwaiting(agentId, sessionId);
             continue;
           }
@@ -410,15 +424,22 @@ const countAwaitingPrewarmSessions = async (
           updatedAt?: string;
           createdAt?: string;
           providerSettings?: { chatProvider?: string; chatModel?: string | null };
+          agentVersion?: number | null;
         };
         if (parsed.hiddenUntilUserMessage === true && !parsed.prewarmClaimedAt) {
           const isActiveInvocation = activeSessionIds.has(entry.name);
           const configProvider = resolveProvider(parsed?.providerSettings?.chatProvider);
           const configModel = normalizeModel(parsed?.providerSettings?.chatModel ?? null);
+          const configVersion =
+            typeof parsed?.agentVersion === 'number' ? parsed.agentVersion : null;
           const providerMatches = configProvider === expectedSettings.provider;
           const modelMatches = configModel === expectedSettings.model;
+          const versionMatches =
+            expectedSettings.agentVersion === null
+              ? true
+              : configVersion === expectedSettings.agentVersion;
 
-          if (!providerMatches || !modelMatches) {
+          if (!providerMatches || !modelMatches || !versionMatches) {
             if (!isActiveInvocation) {
               pendingUserMessageService.cancelWaiters(entry.name);
               void deleteStaleSession(agentId, sessionsRoot, entry.name);
@@ -538,6 +559,7 @@ const initSession = async (
       },
       providerSource,
       visionProviderSource: providerSource,
+      agentVersion: typeof agent.version === 'number' ? agent.version : null,
       createdAt: now,
       updatedAt: now,
       context: null,

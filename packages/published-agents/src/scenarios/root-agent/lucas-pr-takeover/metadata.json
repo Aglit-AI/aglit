@@ -1,0 +1,6 @@
+{
+  "id": "lucas-pr-takeover",
+  "description": "Marketing skit where Lucas takes over a PR: opens overlay, refactors a giant file, and proves tests are passing on camera.",
+  "toolId": "custom_scenario_lucas_pr_takeover",
+  "entryPoint": "main.ts"
+}

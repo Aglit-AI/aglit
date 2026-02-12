@@ -551,6 +551,7 @@ describe('ChatTool', () => {
         expect.objectContaining({
           agentId: 'test-agent',
           sessionId: 'followup-session',
+          provider: 'gemini',
           suppressUserMessageLog: true,
           recordUserMessage: false,
           isSubInvocation: true,
@@ -565,6 +566,7 @@ describe('ChatTool', () => {
 
   describe('send_message await_final_message', () => {
     it('should wait for session_finalized and return final message', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-123');
       const resultPromise = chatTool.execute(
         {
@@ -592,6 +594,15 @@ describe('ChatTool', () => {
 
       const result: CallToolResult = await resultPromise;
 
+      expect(invokeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'test-session-123',
+          provider: 'gemini',
+          suppressUserMessageLog: true,
+          recordUserMessage: false,
+        })
+      );
       expect(result.isError).toBe(false);
       expect(result.content).toEqual([{ type: 'text', text: 'All set.' }]);
       expect(result._meta?.awaitFinalMessage).toBe(true);
