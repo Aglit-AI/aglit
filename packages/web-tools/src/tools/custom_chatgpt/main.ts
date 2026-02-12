@@ -869,14 +869,17 @@ const extractLatestAssistantImageCandidate = async (
     const hasCompletedText =
       /\bimage\s+(created|generated|ready)\b/i.test(turnText) ||
       /\bdownload\b/i.test(turnText);
-    if (hasInProgressText && !hasCompletedText) return true;
     const pendingNodes = turn.querySelector(
       '[role="progressbar"], [aria-busy="true"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-testid*="status" i], [data-state="running" i]'
     );
+    if (hasCompletedText && !pendingNodes) return false;
+    if (hasInProgressText && !hasCompletedText) return true;
     if (pendingNodes) return true;
     const statusLike = Array.from(
-      turn.querySelectorAll('[role="status"], [aria-live], [data-testid*="tool" i], [class*="loading" i], [class*="spinner" i]')
+      turn.querySelectorAll('[class*="loading" i], [class*="spinner" i], [data-testid*="tool" i]')
     ).some(el => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (!isVisible(el)) return false;
       const text = (el.textContent || '').trim();
       if (!text) return false;
       return /\\b(analyzing|analysis|processing|generating|thinking|running|working|preparing)\\b/i.test(text);
