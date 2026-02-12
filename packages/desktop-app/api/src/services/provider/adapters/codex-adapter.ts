@@ -38,6 +38,16 @@ const shouldHideShellWarning = (): boolean => {
   return normalized === '1' || normalized === 'true';
 };
 
+type CodexReasoningEffort = 'low' | 'medium' | 'high';
+
+const normalizeCodexReasoningEffort = (raw?: string | null): CodexReasoningEffort => {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === 'low' || value === 'medium' || value === 'high') {
+    return value;
+  }
+  return 'medium';
+};
+
 export class CodexAdapter implements ProviderAdapter {
   readonly provider: ProviderIdentifier = 'codex';
   readonly displayName = 'Codex';
@@ -169,6 +179,15 @@ export class CodexAdapter implements ProviderAdapter {
     sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');
+    const hasReasoningEffortOverride = sanitizedProviderArgs.some(arg =>
+      /model_reasoning_effort\s*=/i.test(arg)
+    );
+    if (!hasReasoningEffortOverride) {
+      const defaultReasoningEffort = normalizeCodexReasoningEffort(
+        process.env.AGLIT_CODEX_REASONING_EFFORT
+      );
+      sanitizedProviderArgs.push('-c', `model_reasoning_effort="${defaultReasoningEffort}"`);
+    }
 
     const sandboxBehavior: 'bypass' | 'sandbox' = 'bypass';
     const isInteractive = typeof prompt === 'undefined';
@@ -230,6 +249,9 @@ export class CodexAdapter implements ProviderAdapter {
 
     // Build environment section including model if specified
     const envEntries: [string, string | undefined][] = Object.entries(params.env || {});
+    const defaultReasoningEffort = normalizeCodexReasoningEffort(
+      params.env?.AGLIT_CODEX_REASONING_EFFORT ?? process.env.AGLIT_CODEX_REASONING_EFFORT
+    );
 
     // Give Codex effectively infinite tool runtime by setting a huge timeout (≈100 years)
     // Codex CLI reads tool_timeout_sec from the MCP server entry in config.toml.
@@ -243,6 +265,7 @@ export class CodexAdapter implements ProviderAdapter {
 
     if (envSection) {
       return `${summaryComment}trust_level = "trusted"
+model_reasoning_effort = "${defaultReasoningEffort}"
 experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
 
@@ -281,6 +304,7 @@ trust_level = "trusted"
     }
 
     return `${summaryComment}trust_level = "trusted"
+model_reasoning_effort = "${defaultReasoningEffort}"
 experimental_use_exec_command_tool = false
 experimental_use_unified_exec_tool = false
 
