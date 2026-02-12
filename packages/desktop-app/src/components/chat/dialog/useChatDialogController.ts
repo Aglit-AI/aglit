@@ -72,6 +72,7 @@ import {
 } from '../../../stores/sessionConversationStore';
 import { useVoiceSessionStore } from '../../../stores/voiceSessionStore';
 import { ENABLE_SESSION_DEBUG_LOGS, sessionDebugLog } from '../../../utils/debugFlags';
+import { openExternalUrl } from '../../../utils/externalLinks';
 import { ensureAskPrefix } from '../../../utils/messagePrefix';
 import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
@@ -1264,7 +1265,9 @@ const buildConversationFromEvents = (
               : null;
 
           if (autoOpenUrl) {
-            window.open(autoOpenUrl, '_blank');
+            if (!openExternalUrl(autoOpenUrl)) {
+              window.open(autoOpenUrl, '_blank', 'noopener,noreferrer');
+            }
           } else {
             // Also check content array for resource items with autoOpen flag
             const content = Array.isArray(resultData?.content) ? resultData.content : [];
@@ -1288,7 +1291,9 @@ const buildConversationFromEvents = (
                   itemMeta && 'autoOpen' in itemMeta && itemMeta.autoOpen === true;
 
                 if (shouldAutoOpen) {
-                  window.open(item.resource.uri, '_blank');
+                  if (!openExternalUrl(item.resource.uri)) {
+                    window.open(item.resource.uri, '_blank', 'noopener,noreferrer');
+                  }
                 }
               }
             }
@@ -3776,12 +3781,11 @@ export function useChatDialogController({
                       // Merge frames
                       frames: mergedFrames,
                       // Merge annotations
-                      annotations: [
-                        ...(existing.annotations ?? []),
-                        ...(entry.annotations ?? []),
-                      ].filter(
-                        (a, i, arr) => arr.findIndex(x => x.timestamp === a.timestamp) === i
-                      ),
+                      annotations: [...(existing.annotations ?? []), ...(entry.annotations ?? [])]
+                        .filter(
+                          (a, i, arr) => arr.findIndex(x => x.timestamp === a.timestamp) === i
+                        )
+                        .sort((a, b) => a.timestamp - b.timestamp),
                     });
                   }
                 });

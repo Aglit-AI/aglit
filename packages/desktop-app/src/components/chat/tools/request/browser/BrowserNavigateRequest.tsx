@@ -2,6 +2,7 @@ import { memo } from 'react';
 
 import { ExternalLink, Globe } from 'lucide-react';
 
+import { openExternalUrl } from '../../../../../utils/externalLinks';
 import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_browser (action=navigate) */
@@ -22,6 +23,11 @@ export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
           target="_blank"
           rel="noopener noreferrer"
           className="font-mono text-blue-200 hover:text-blue-100 underline break-all truncate"
+          onClick={event => {
+            if (openExternalUrl(resolvedUrl)) {
+              event.preventDefault();
+            }
+          }}
         >
           {resolvedUrl}
         </a>

@@ -13,6 +13,12 @@ const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 360000;
 const IMAGE_WAIT_MS = 180000;
 
+function normalizeFilePath(value: string): string {
+  return String(value || '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200d\u2060\ufeff]/g, '')
+    .trim();
+}
+
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
 }
@@ -71,12 +77,13 @@ async function invokeTool(payload: Record<string, unknown>) {
 let testAgentId = 'root-agent';
 
 async function waitForFile(path: string, timeoutMs = 10000): Promise<boolean> {
+  const normalizedPath = normalizeFilePath(path);
   const deadline = Date.now() + Math.max(0, timeoutMs);
   while (Date.now() < deadline) {
-    if (fs.existsSync(path)) return true;
+    if (fs.existsSync(normalizedPath)) return true;
     await new Promise(resolve => setTimeout(resolve, 250));
   }
-  return fs.existsSync(path);
+  return fs.existsSync(normalizedPath);
 }
 
 function sha256File(filePath: string): string {
@@ -133,7 +140,9 @@ async function main() {
       waitMs: 0,
     });
     const filePath =
-      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath.trim() : '';
+      typeof result?.downloadedImagePath === 'string'
+        ? normalizeFilePath(result.downloadedImagePath)
+        : '';
     const ok = !!filePath && (await waitForFile(filePath, 60000));
     results.push({ name: 'generate_image_download', passed: ok });
     console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
@@ -161,7 +170,9 @@ async function main() {
       waitMs: 0,
     });
     const filePath =
-      typeof result?.downloadedImagePath === 'string' ? result.downloadedImagePath.trim() : '';
+      typeof result?.downloadedImagePath === 'string'
+        ? normalizeFilePath(result.downloadedImagePath)
+        : '';
     // Image-edit downloads can be slower (larger artifacts + auth-bound fetches). Give it more time.
     const ok = !!filePath && (await waitForFile(filePath, 180000));
     results.push({ name: 'edit_image_download', passed: ok });

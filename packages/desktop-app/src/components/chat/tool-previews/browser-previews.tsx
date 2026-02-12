@@ -15,6 +15,7 @@ import {
   XCircle,
 } from 'lucide-react';
 
+import { openExternalUrl } from '../../../utils/externalLinks';
 import { SecureImage } from '../../shared/SecureMedia';
 import { CodePreview } from '../live-stream/CodePreview';
 import { ScreenshotPreview } from './screenshot-preview';
@@ -43,6 +44,11 @@ export const BrowserNavigatePreview = memo(
             target="_blank"
             rel="noopener noreferrer"
             className="text-sm font-mono text-blue-200 hover:text-blue-100 underline break-all"
+            onClick={event => {
+              if (openExternalUrl(url)) {
+                event.preventDefault();
+              }
+            }}
           >
             {url}
           </a>
@@ -75,7 +81,9 @@ export const BrowserNavigateResponsePreview = memo(
 
     return (
       <div className="space-y-3">
-        <div className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+        <div
+          className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+        >
           {success ? <CheckCircle size={16} /> : <XCircle size={16} />}
           <span className="font-medium">{success ? 'Page Loaded' : 'Navigation Failed'}</span>
         </div>
@@ -87,6 +95,11 @@ export const BrowserNavigateResponsePreview = memo(
               target="_blank"
               rel="noopener noreferrer"
               className="font-mono text-blue-200 hover:text-blue-100 underline break-all text-xs"
+              onClick={event => {
+                if (openExternalUrl(url)) {
+                  event.preventDefault();
+                }
+              }}
             >
               {url}
             </a>
@@ -357,6 +370,11 @@ export const BrowserDownloadPreview = memo(
             target="_blank"
             rel="noopener noreferrer"
             className="font-mono text-blue-300 hover:text-blue-200 underline break-all"
+            onClick={event => {
+              if (openExternalUrl(url)) {
+                event.preventDefault();
+              }
+            }}
           >
             {url}
           </a>

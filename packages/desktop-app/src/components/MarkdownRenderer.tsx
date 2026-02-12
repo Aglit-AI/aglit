@@ -12,6 +12,7 @@ import remarkEmoji from 'remark-emoji';
 import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 
+import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../utils/sessionAssetUtils';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
@@ -27,7 +28,6 @@ interface MarkdownRendererProps {
 const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
-const EXTERNAL_MARKDOWN_LINK_PATTERN = /^(https?:\/\/|mailto:)/i;
 
 /**
  * Preprocess markdown content to convert bare session asset URIs to markdown image syntax.
@@ -526,16 +526,7 @@ const MarkdownRendererInner = ({
   enableBreaks = false,
 }: MarkdownRendererProps) => {
   const openExternalLink = useCallback((href: string): boolean => {
-    if (!EXTERNAL_MARKDOWN_LINK_PATTERN.test(href)) {
-      return false;
-    }
-    const maybeOpenExternal =
-      typeof window !== 'undefined' ? (window as any).electronAPI?.openExternal : undefined;
-    if (typeof maybeOpenExternal !== 'function') {
-      return false;
-    }
-    void maybeOpenExternal(href);
-    return true;
+    return openExternalUrl(href);
   }, []);
 
   // Preprocess content to convert bare session asset URIs to markdown image syntax
@@ -545,8 +536,7 @@ const MarkdownRendererInner = ({
     () => ({
       ...baseComponents,
       a: ({ className, children, href, onClick, target, rel, ...props }) => {
-        const isExternalHref =
-          typeof href === 'string' && EXTERNAL_MARKDOWN_LINK_PATTERN.test(href);
+        const isExternalHref = isExternalLink(href);
         return (
           <a
             href={href}

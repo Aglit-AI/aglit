@@ -9,6 +9,7 @@ import type {
 import { deriveToolIcon } from '@aglit-ai/types';
 import { Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
+import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { stripPastedTags } from '../PastedContentInput';
@@ -205,11 +206,15 @@ const AttachmentList = ({
               <a
                 key={key}
                 href={href}
-                target="_blank"
                 rel="noreferrer"
                 download
                 className={pillClass}
                 title={`Download ${displayName}`}
+                onClick={event => {
+                  if (openExternalUrl(href)) {
+                    event.preventDefault();
+                  }
+                }}
               >
                 {commonContent}
               </a>

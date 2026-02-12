@@ -1507,6 +1507,7 @@ async function handleSetFileInputFiles(message) {
     await withDebugger(tab.id, async () => {
       await sendDebuggerCommand(tab.id, 'DOM.enable');
       await sendDebuggerCommand(tab.id, 'Runtime.enable');
+      await sendDebuggerCommand(tab.id, 'Page.enable');
 
       const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
       const rootNodeId = doc?.root?.nodeId;
@@ -1523,10 +1524,157 @@ async function handleSetFileInputFiles(message) {
         throw new Error(`No element found for selector: ${selector}`);
       }
 
-      await sendDebuggerCommand(tab.id, 'DOM.setFileInputFiles', {
-        nodeId,
-        files: normalizedPaths,
-      });
+      const describe = await sendDebuggerCommand(tab.id, 'DOM.describeNode', { nodeId });
+      const describedNode = describe?.node || null;
+      const backendNodeId = describedNode?.backendNodeId;
+      const attributes = Array.isArray(describedNode?.attributes) ? describedNode.attributes : [];
+      const attrMap = {};
+      for (let i = 0; i < attributes.length; i += 2) {
+        const key = String(attributes[i] ?? '');
+        const value = String(attributes[i + 1] ?? '');
+        if (key) {
+          attrMap[key] = value;
+        }
+      }
+
+      const nodeName = String(describedNode?.nodeName || '').toLowerCase();
+      const typeAttr = String(attrMap.type || '').toLowerCase();
+      if (nodeName !== 'input' || typeAttr !== 'file') {
+        throw new Error(
+          `Resolved selector is not a file input (nodeName=${nodeName || 'unknown'}, type=${typeAttr || 'unknown'})`
+        );
+      }
+
+      const attempts = [];
+      const attemptSetFileInputFiles = async (mode, params) => {
+        try {
+          await sendDebuggerCommand(tab.id, 'DOM.setFileInputFiles', params);
+          attempts.push({ mode, ok: true });
+          return true;
+        } catch (error) {
+          attempts.push({
+            mode,
+            ok: false,
+            error: String(error?.message || error || 'unknown_error'),
+          });
+          return false;
+        }
+      };
+
+      let setSucceeded = false;
+      setSucceeded =
+        (await attemptSetFileInputFiles('nodeId', { nodeId, files: normalizedPaths })) ||
+        setSucceeded;
+
+      if (!setSucceeded && typeof backendNodeId === 'number') {
+        setSucceeded =
+          (await attemptSetFileInputFiles('backendNodeId', {
+            backendNodeId,
+            files: normalizedPaths,
+          })) || setSucceeded;
+      }
+
+      let objectId = null;
+      if (!setSucceeded) {
+        const evalResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+          expression: `(() => document.querySelector(${JSON.stringify(selector)}))()`,
+          awaitPromise: true,
+          returnByValue: false,
+        });
+        objectId = evalResult?.result?.objectId || null;
+        if (objectId) {
+          setSucceeded =
+            (await attemptSetFileInputFiles('objectId', {
+              objectId,
+              files: normalizedPaths,
+            })) || setSucceeded;
+        }
+      }
+
+      // Some pages only permit this after a chooser-initiating click path.
+      let clickProbe = null;
+      if (!setSucceeded) {
+        try {
+          await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
+            enabled: true,
+          });
+        } catch {}
+        try {
+          const clickResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
+            expression: `(() => {
+              const el = document.querySelector(${JSON.stringify(selector)});
+              if (!el) return { ok: false, reason: 'element_not_found' };
+              try {
+                el.click();
+                return { ok: true };
+              } catch (error) {
+                return { ok: false, reason: String(error?.message || error || 'click_failed') };
+              }
+            })()`,
+            awaitPromise: true,
+            returnByValue: true,
+          });
+          clickProbe = clickResult?.result?.value || null;
+        } catch (error) {
+          clickProbe = {
+            ok: false,
+            reason: String(error?.message || error || 'click_probe_failed'),
+          };
+        } finally {
+          try {
+            await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
+              enabled: false,
+            });
+          } catch {}
+        }
+
+        setSucceeded =
+          (await attemptSetFileInputFiles('nodeId_after_click', {
+            nodeId,
+            files: normalizedPaths,
+          })) || setSucceeded;
+
+        if (!setSucceeded && typeof backendNodeId === 'number') {
+          setSucceeded =
+            (await attemptSetFileInputFiles('backendNodeId_after_click', {
+              backendNodeId,
+              files: normalizedPaths,
+            })) || setSucceeded;
+        }
+
+        if (!setSucceeded && objectId) {
+          setSucceeded =
+            (await attemptSetFileInputFiles('objectId_after_click', {
+              objectId,
+              files: normalizedPaths,
+            })) || setSucceeded;
+        }
+      }
+
+      if (objectId) {
+        try {
+          await sendDebuggerCommand(tab.id, 'Runtime.releaseObject', { objectId });
+        } catch {}
+      }
+
+      if (!setSucceeded) {
+        throw new Error(
+          JSON.stringify({
+            code: 'cdp_set_file_input_failed',
+            selector,
+            tabId: tab.id,
+            url: String(tab.url || ''),
+            input: {
+              nodeId,
+              backendNodeId: typeof backendNodeId === 'number' ? backendNodeId : null,
+              nodeName,
+              type: typeAttr,
+            },
+            attempts,
+            clickProbe,
+          })
+        );
+      }
 
       // Some apps rely on events in addition to the file list being set.
       // This is small (no base64) and keeps behavior closer to a real picker.

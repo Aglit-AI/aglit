@@ -8,7 +8,7 @@ import type { SunoToolInput, SunoToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
-type SunoAction = SunoToolInput['action'];
+type SunoAction = SunoToolInput['action'] | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -83,6 +83,7 @@ type NormalizedInput = SunoToolInput & {
   downloadFileName?: string;
   audioPath?: string;
   maxWaitMs?: number;
+  continueUrl?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -97,6 +98,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'list_songs',
     'play_song',
     'download_audio',
+    'google_login_assist',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -114,6 +116,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     instrumental: parseBoolean(raw.instrumental),
     songUrl: parseString(raw.songUrl),
     songId: parseString(raw.songId),
+    continueUrl: parseString((raw as any).continueUrl),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as SunoToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -345,6 +348,192 @@ const getPageInfo = async (
   return {};
 };
 
+const listBrowserTabs = async (
+  windowId: string
+): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', windowId },
+      reason: 'List browser tabs for Suno login assist',
+      timeoutMs: 60000,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true,
+      }));
+  } catch {
+    return [];
+  }
+};
+
+const clickLoginButton = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined === 'log in' ||
+      combined === 'login' ||
+      combined === 'sign in' ||
+      combined.includes(' log in') ||
+      combined.includes(' login') ||
+      combined.includes(' sign in')
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Suno login assist: click sign in');
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const clickContinueWithGoogle = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined.includes('google') &&
+      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Suno login assist: click continue with Google'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const checkSunoLoginState = async (
+  windowId: string
+): Promise<{ loggedOut: boolean; reason?: string }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const body = lower(document.body?.innerText || '');
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const hasLoginButton = candidates.some((el) => {
+    const t = lower(el.textContent || '');
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const combined = [t, aria].join(' ');
+    return combined.includes('sign in') || combined.includes('log in') || combined.includes('login');
+  });
+  if (hasLoginButton) return { loggedOut: true, reason: 'login_button_visible' };
+  if (body.includes('sign in') && body.includes('google')) return { loggedOut: true, reason: 'signin_prompt' };
+  return { loggedOut: false };
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Suno login assist: check login state');
+  if (result && typeof result === 'object') {
+    return {
+      loggedOut: (result as any).loggedOut === true,
+      reason: parseString((result as any).reason),
+    };
+  }
+  return { loggedOut: false };
+};
+
+const runGoogleLoginAssist = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  const tabsBefore = await listBrowserTabs(windowId);
+  const clickedLogin = await clickLoginButton(windowId);
+  await sleep(700);
+  const clickedGoogle = await clickContinueWithGoogle(windowId);
+  await sleep(900);
+
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
+  const newTabUrls = tabsAfter
+    .map(tab => tab.url)
+    .filter((url): url is string => Boolean(url))
+    .filter(url => !beforeSet.has(url));
+  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+
+  if (!clickedGoogle.clicked && !oauthUrl) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
+      },
+      reason: 'Suno login assist: open Google Account Chooser',
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    }).catch(() => null);
+    await sleep(700);
+  }
+
+  const pageInfo = await getPageInfo(windowId, 'Suno login assist page info');
+  const loginState: { loggedOut: boolean; reason?: string } = await checkSunoLoginState(
+    windowId
+  ).catch(() => ({ loggedOut: false, reason: undefined }));
+
+  return {
+    clickedLogin: String(clickedLogin.clicked),
+    clickedLoginLabel: clickedLogin.label || '',
+    clickedGoogle: String(clickedGoogle.clicked),
+    clickedGoogleLabel: clickedGoogle.label || '',
+    oauthUrl,
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    loggedOut: String(loginState.loggedOut),
+    loginReason: loginState.reason || '',
+    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
+  };
+};
+
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
   if (!appId) return {};
   const response = await runTool({
@@ -400,7 +589,7 @@ const collectVisibleSongIds = async (windowId: string): Promise<Set<string>> => 
 
   try {
     const result = await runBrowserScript(windowId, script, 'Collect visible Suno song IDs');
-    const values = Array.isArray((result as any)?.ids) ? (result as any).ids : [];
+    const values: unknown[] = Array.isArray((result as any)?.ids) ? (result as any).ids : [];
     const ids = values
       .map((value: unknown) => parseString(value))
       .filter((value): value is string => Boolean(value));
@@ -609,6 +798,105 @@ const ensureAudioInputVisible = async (
   };
 };
 
+const forceForegroundForFileUploadRetry = async (windowId: string): Promise<void> => {
+  const info = await getPageInfo(windowId, 'Resolve Suno URL before upload retry');
+  const url = info.url && info.url.startsWith(BASE_URL) ? info.url : `${BASE_URL}/create`;
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'navigate',
+      windowId,
+      url,
+      timeout_ms: NAVIGATION_TIMEOUT_MS,
+      openInBackground: false,
+      background: false,
+      active: true,
+    },
+    reason: 'Temporarily activate Suno tab for file upload retry',
+    timeoutMs: 90000,
+  });
+  await sleep(500);
+};
+
+const guessUploadMimeType = (filePath: string): string => {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.m4a') return 'audio/mp4';
+  if (ext === '.mp4') return 'video/mp4';
+  if (ext === '.mov') return 'video/quicktime';
+  return 'application/octet-stream';
+};
+
+const injectFileToInputViaJavaScript = async (
+  windowId: string,
+  selector: string,
+  audioPath: string
+): Promise<{ selected: boolean; error?: string }> => {
+  try {
+    const fileBuffer = fs.readFileSync(audioPath);
+    const maxFallbackBytes = 220 * 1024;
+    if (fileBuffer.length > maxFallbackBytes) {
+      return {
+        selected: false,
+        error: `JS fallback skipped for ${Math.round(fileBuffer.length / 1024)}KB file (limit ${Math.round(maxFallbackBytes / 1024)}KB).`,
+      };
+    }
+
+    const fileBase64 = fileBuffer.toString('base64');
+    const fileName = path.basename(audioPath);
+    const mimeType = guessUploadMimeType(audioPath);
+    const script = `(() => {
+  try {
+    const selector = ${JSON.stringify(selector)};
+    const input = document.querySelector(selector);
+    if (!input) {
+      return { success: false, error: 'input_not_found' };
+    }
+    if (!(input instanceof HTMLInputElement) || input.type !== 'file') {
+      return { success: false, error: 'target_not_file_input' };
+    }
+    const base64 = ${JSON.stringify(fileBase64)};
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    const file = new File([bytes], ${JSON.stringify(fileName)}, { type: ${JSON.stringify(mimeType)} });
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return {
+      success: true,
+      fileCount: input.files ? input.files.length : 0,
+      fileName: input.files && input.files[0] ? input.files[0].name : null
+    };
+  } catch (error) {
+    return { success: false, error: String((error && error.message) || error || 'unknown') };
+  }
+})()`;
+
+    const result = await runBrowserScript(
+      windowId,
+      script,
+      'Inject Suno upload file via JS fallback'
+    );
+    if (result && typeof result === 'object' && (result as any).success === true) {
+      return { selected: true };
+    }
+    return {
+      selected: false,
+      error:
+        (result && typeof result === 'object' ? parseString((result as any).error) : undefined) ||
+        'js_injection_failed',
+    };
+  } catch (error) {
+    return { selected: false, error: error instanceof Error ? error.message : String(error) };
+  }
+};
+
 const selectAudioInputFile = async (
   windowId: string,
   audioPath: string
@@ -622,36 +910,33 @@ const selectAudioInputFile = async (
   ].filter(Boolean);
 
   let lastError = '';
-  for (const selector of selectors) {
-    try {
-      const response = await runTool({
-        toolName: 'p1_browser',
-        args: { action: 'select_file', windowId, selector, filePath: audioPath },
-        reason: `Select Suno audio input file (${selector})`,
-        timeoutMs: 60000,
-      });
-      const rawResult = (response as any)?.data?.result ?? (response as any)?.result ?? null;
-      const result = unwrapToolResult(response) || {};
-      const rawIsError =
-        rawResult?.isError === true ||
-        rawResult?.is_error === true ||
-        (typeof rawResult?.error === 'string' && rawResult.error.trim().length > 0);
-      const mergedIsError =
-        rawIsError || (result as any)?.isError === true || (result as any)?.is_error === true;
-      const errorText =
-        parseString((result as any)?.error) ||
-        extractToolTextPayload(rawResult) ||
-        extractToolTextPayload(result) ||
-        '';
+  const attemptSelectOnSelector = async (selector: string) => {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'select_file', windowId, selector, filePath: audioPath },
+      reason: `Select Suno audio input file (${selector})`,
+      timeoutMs: 60000,
+    });
+    const rawResult = (response as any)?.data?.result ?? (response as any)?.result ?? null;
+    const result = unwrapToolResult(response) || {};
+    const rawIsError =
+      rawResult?.isError === true ||
+      rawResult?.is_error === true ||
+      (typeof rawResult?.error === 'string' && rawResult.error.trim().length > 0);
+    const mergedIsError =
+      rawIsError || (result as any)?.isError === true || (result as any)?.is_error === true;
+    const errorText =
+      parseString((result as any)?.error) ||
+      extractToolTextPayload(rawResult) ||
+      extractToolTextPayload(result) ||
+      '';
+    if (mergedIsError || /^\s*❌/u.test(errorText)) {
+      return { selected: false, errorText: errorText || 'select_file failed', verify: null };
+    }
 
-      if (mergedIsError || /^\s*❌/u.test(errorText)) {
-        lastError = errorText || 'select_file failed';
-        continue;
-      }
-
-      const verify = await runBrowserScript(
-        windowId,
-        `(() => {
+    const verify = await runBrowserScript(
+      windowId,
+      `(() => {
   const scoped = Array.from(document.querySelectorAll(${JSON.stringify(selector)}))
     .filter(el => el instanceof HTMLInputElement && (el as HTMLInputElement).type === 'file');
   const all = Array.from(document.querySelectorAll('input[type="file"]'));
@@ -686,19 +971,66 @@ const selectAudioInputFile = async (
     fileName: firstName || null
   };
 })()`,
-        'Verify Suno upload input now has selected file'
-      );
-      if (verify && typeof verify === 'object' && (verify as any).selected === true) {
+      'Verify Suno upload input now has selected file'
+    );
+
+    if (verify && typeof verify === 'object' && (verify as any).selected === true) {
+      return { selected: true, errorText: '', verify };
+    }
+    return {
+      selected: false,
+      errorText:
+        `select_file did not attach a file for selector "${selector}"` +
+        ` (verification=${JSON.stringify(verify)})`,
+      verify,
+    };
+  };
+
+  let foregroundRecoveryUsed = false;
+  for (const selector of selectors) {
+    try {
+      let attempt = await attemptSelectOnSelector(selector);
+      if (!attempt.selected && /not allowed/i.test(attempt.errorText) && !foregroundRecoveryUsed) {
+        foregroundRecoveryUsed = true;
+        await forceForegroundForFileUploadRetry(windowId);
+        attempt = await attemptSelectOnSelector(selector);
+      }
+      if (attempt.selected) {
         return { selected: true, selector };
       }
-
-      lastError =
-        `select_file did not attach a file for selector "${selector}"` +
-        ` (verification=${JSON.stringify(verify)})`;
-      continue;
+      const jsFallback = await injectFileToInputViaJavaScript(windowId, selector, audioPath);
+      if (jsFallback.selected) {
+        return { selected: true, selector };
+      }
+      lastError = attempt.errorText || `select_file failed for selector "${selector}"`;
+      if (jsFallback.error) {
+        lastError = `${lastError}; js_fallback=${jsFallback.error}`;
+      }
     } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-      continue;
+      const message = error instanceof Error ? error.message : String(error);
+      if (/not allowed/i.test(message) && !foregroundRecoveryUsed) {
+        try {
+          foregroundRecoveryUsed = true;
+          await forceForegroundForFileUploadRetry(windowId);
+          const retry = await attemptSelectOnSelector(selector);
+          if (retry.selected) {
+            return { selected: true, selector };
+          }
+          const jsFallback = await injectFileToInputViaJavaScript(windowId, selector, audioPath);
+          if (jsFallback.selected) {
+            return { selected: true, selector };
+          }
+          lastError = retry.errorText || message;
+          if (jsFallback.error) {
+            lastError = `${lastError}; js_fallback=${jsFallback.error}`;
+          }
+          continue;
+        } catch (retryError) {
+          lastError = retryError instanceof Error ? retryError.message : String(retryError);
+          continue;
+        }
+      }
+      lastError = message;
     }
   }
 
@@ -1050,6 +1382,8 @@ const run = async () => {
       throw new Error('songUrl or songId is required for download_audio action.');
     }
     targetUrl = songUrl;
+  } else if (input.action === 'google_login_assist') {
+    targetUrl = BASE_URL;
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open Suno', false);
@@ -1161,6 +1495,8 @@ const run = async () => {
       ...(downloaded.message ? { message: downloaded.message } : {}),
     } as any;
     downloadedFilePath = downloaded.downloadedFilePath;
+  } else if (input.action === 'google_login_assist') {
+    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || `${BASE_URL}/create`);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Suno view') : undefined;

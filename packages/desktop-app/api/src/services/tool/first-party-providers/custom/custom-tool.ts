@@ -333,13 +333,31 @@ export class CustomTool {
         parsedResult = resultText;
       }
 
+      const metaRecord =
+        result._meta && typeof result._meta === 'object'
+          ? (result._meta as Record<string, unknown>)
+          : undefined;
+      const hasAgentToolError = metaRecord?.agentToolError === true;
+      const exitCode =
+        typeof metaRecord?.exitCode === 'number' && Number.isFinite(metaRecord.exitCode)
+          ? metaRecord.exitCode
+          : undefined;
+      const hasNonZeroExitCode = typeof exitCode === 'number' && exitCode !== 0;
+      const parsedSuccessFalse =
+        parsedResult &&
+        typeof parsedResult === 'object' &&
+        'success' in (parsedResult as Record<string, unknown>) &&
+        (parsedResult as Record<string, unknown>).success === false;
+      const invokeFailed =
+        result.isError === true || hasAgentToolError || hasNonZeroExitCode || parsedSuccessFalse;
+
       const invokeOutput: Record<string, unknown> = {
         action: 'invoke',
-        success: !result.isError,
+        success: !invokeFailed,
         toolId: toolName,
         result: parsedResult,
       };
-      if (result.isError) {
+      if (invokeFailed) {
         invokeOutput.error = resultText;
       }
 
@@ -350,7 +368,7 @@ export class CustomTool {
             text: JSON.stringify(invokeOutput, null, 2),
           },
         ],
-        isError: result.isError,
+        isError: invokeFailed,
         _meta: {
           ...result._meta,
           displayName: toolDisplayName,

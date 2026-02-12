@@ -2,6 +2,7 @@ import { memo } from 'react';
 
 import { CheckCircle, ExternalLink, XCircle } from 'lucide-react';
 
+import { openExternalUrl } from '../../../../../utils/externalLinks';
 import { resolveSessionAssetSrc } from '../../../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../../../shared/SecureMedia';
 import { ToolResponseProps, extractTypedOutput } from '../../shared';
@@ -32,7 +33,9 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
 
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {success ? <CheckCircle size={12} /> : <XCircle size={12} />}
         <span className="font-medium text-[11px]">
           {success ? 'Page Loaded' : 'Navigation Failed'}
@@ -45,13 +48,16 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
           target="_blank"
           rel="noopener noreferrer"
           className="font-mono text-blue-200 hover:text-blue-100 underline break-all truncate"
+          onClick={event => {
+            if (openExternalUrl(url)) {
+              event.preventDefault();
+            }
+          }}
         >
           {url}
         </a>
       </div>
-      {title && (
-        <div className="text-[10px] text-slate-400 truncate">{title}</div>
-      )}
+      {title && <div className="text-[10px] text-slate-400 truncate">{title}</div>}
       {screenshotUrl && (
         <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage

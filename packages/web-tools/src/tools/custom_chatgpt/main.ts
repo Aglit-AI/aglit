@@ -10,7 +10,7 @@ import * as os from 'os';
 
 const execFileAsync = promisify(execFile);
 
-type ChatgptAction = ChatgptToolInput['action'];
+type ChatgptAction = ChatgptToolInput['action'] | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -32,11 +32,23 @@ const DEFAULT_WAIT_MS = 1200;
 const DEFAULT_RESULT_WAIT_MS = 60000;
 const MAX_RESULT_WAIT_MS = 300000;
 
-const waitForFileReady = async (filePath: string, timeoutMs = 30000): Promise<boolean> => {
+const waitForFileReady = async (
+  filePath: string,
+  timeoutMs = 30000,
+  options?: { minMtimeMs?: number; minBytes?: number }
+): Promise<boolean> => {
   // Some download paths return a filePath before the file has finished writing.
   // Require the file to exist, be non-trivially sized, and have a stable size for long enough
   // to avoid false-positives during slow/chunked writes.
   const deadline = Date.now() + Math.max(0, timeoutMs);
+  const minBytes =
+    typeof options?.minBytes === 'number' && Number.isFinite(options.minBytes)
+      ? Math.max(1, Math.floor(options.minBytes))
+      : 1024;
+  const minMtimeMs =
+    typeof options?.minMtimeMs === 'number' && Number.isFinite(options.minMtimeMs)
+      ? options.minMtimeMs
+      : 0;
   let lastSize = -1;
   let stableCount = 0;
   let firstNonTrivialAt = 0;
@@ -54,7 +66,7 @@ const waitForFileReady = async (filePath: string, timeoutMs = 30000): Promise<bo
       }
       const stat = await fs.stat(filePath);
       const size = stat.isFile() ? stat.size : -1;
-      if (size > 1024) {
+      if (size >= minBytes && stat.mtimeMs >= minMtimeMs) {
         if (!firstNonTrivialAt) firstNonTrivialAt = Date.now();
         if (size === lastSize) {
           stableCount += 1;
@@ -81,7 +93,7 @@ const waitForFileReady = async (filePath: string, timeoutMs = 30000): Promise<bo
       return false;
     }
     const stat = await fs.stat(filePath);
-    return stat.isFile() && stat.size > 1024;
+    return stat.isFile() && stat.size >= minBytes && stat.mtimeMs >= minMtimeMs;
   } catch {
     return false;
   }
@@ -92,6 +104,11 @@ const parseString = (value: unknown): string | undefined => {
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;
 };
+
+const sanitizeFilePathString = (value: string): string =>
+  String(value || '')
+    .replace(/[\u0000-\u001f\u007f\u200b-\u200d\u2060\ufeff]/g, '')
+    .trim();
 
 const parseNumber = (value: unknown): number | undefined => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
@@ -109,6 +126,7 @@ type NormalizedInput = ChatgptToolInput & {
   resultWaitMs: number;
   returnView: boolean;
   openFirst: boolean;
+  continueUrl?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -121,6 +139,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'search_conversations',
     'new_chat',
     'open_settings',
+    'google_login_assist',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -134,6 +153,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     prompt: parseString(raw.prompt),
     imageFilePath: parseString(raw.imageFilePath),
     query: parseString(raw.query),
+    continueUrl: parseString((raw as any).continueUrl),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as ChatgptToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -658,10 +678,45 @@ const extractMedia = async (windowId: string): Promise<MediaExtraction> => {
   const main = document.querySelector('main') || document.body;
   const imageUrls = [];
   const seen = new Set();
+  const pickBestSrc = (img) => {
+    const candidates = [];
+    const srcset = String(img.getAttribute('srcset') || img.srcset || '').trim();
+    if (srcset) {
+      const entries = srcset
+        .split(',')
+        .map(part => part.trim())
+        .filter(Boolean)
+        .map(part => {
+          const pieces = part.split(/\\s+/).filter(Boolean);
+          const url = pieces[0] || '';
+          const descriptor = pieces[1] || '';
+          let score = 0;
+          if (/^\\d+w$/i.test(descriptor)) score = Number(descriptor.replace(/w$/i, ''));
+          else if (/^\\d+(\\.\\d+)?x$/i.test(descriptor)) {
+            score = Math.round(Number(descriptor.replace(/x$/i, '')) * 1000);
+          }
+          return { url, score: Number.isFinite(score) ? score : 0 };
+        })
+        .filter(entry => !!entry.url);
+      candidates.push(...entries);
+    }
+    const current = img.currentSrc || img.src || '';
+    if (current) candidates.push({ url: current, score: 1 });
+    if (!candidates.length) return '';
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates[0]?.url || '';
+  };
+  const assistantTurns = Array.from(
+    main.querySelectorAll('[data-message-author-role="assistant"], [data-testid*="assistant" i]')
+  );
 
-  const imgs = Array.from(main.querySelectorAll('img'));
+  const imgs = (
+    assistantTurns.length
+      ? assistantTurns.flatMap(turn => Array.from(turn.querySelectorAll('img')))
+      : Array.from(main.querySelectorAll('img'))
+  );
   for (const img of imgs) {
-    const src = img.currentSrc || img.src || '';
+    const src = pickBestSrc(img);
     if (!src) continue;
     // Skip placeholder / partially-loaded images.
     if (!img.complete) continue;
@@ -678,11 +733,8 @@ const extractMedia = async (windowId: string): Promise<MediaExtraction> => {
   }
 
   let assistantText = null;
-  const candidates = Array.from(
-    main.querySelectorAll('[data-message-author-role="assistant"], [data-testid*="assistant" i]')
-  );
-  if (candidates.length) {
-    const last = candidates[candidates.length - 1];
+  if (assistantTurns.length) {
+    const last = assistantTurns[assistantTurns.length - 1];
     const text = (last.textContent || '').trim();
     assistantText = text ? text.slice(0, 4000) : null;
   }
@@ -730,26 +782,114 @@ const ensureImagesMode = async (windowId: string) => {
 
 const extractLatestAssistantImageCandidate = async (
   windowId: string
-): Promise<{ candidate?: ImageCandidate; assistantText?: string }> => {
+): Promise<{
+  candidate?: ImageCandidate;
+  assistantText?: string;
+  generationActive?: boolean;
+  assistantPending?: boolean;
+}> => {
   const script = `(() => {
   const main = document.querySelector('main') || document.body;
+  const pickBestSrc = (img) => {
+    const candidates = [];
+    const srcset = String(img.getAttribute('srcset') || img.srcset || '').trim();
+    if (srcset) {
+      const entries = srcset
+        .split(',')
+        .map(part => part.trim())
+        .filter(Boolean)
+        .map(part => {
+          const pieces = part.split(/\\s+/).filter(Boolean);
+          const url = pieces[0] || '';
+          const descriptor = pieces[1] || '';
+          let score = 0;
+          if (/^\\d+w$/i.test(descriptor)) score = Number(descriptor.replace(/w$/i, ''));
+          else if (/^\\d+(\\.\\d+)?x$/i.test(descriptor)) {
+            score = Math.round(Number(descriptor.replace(/x$/i, '')) * 1000);
+          }
+          return { url, score: Number.isFinite(score) ? score : 0 };
+        })
+        .filter(entry => !!entry.url);
+      candidates.push(...entries);
+    }
+    const current = img.currentSrc || img.src || '';
+    if (current) candidates.push({ url: current, score: 1 });
+    if (!candidates.length) return '';
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates[0]?.url || '';
+  };
+  const isVisible = (el) => {
+    if (!(el instanceof HTMLElement)) return false;
+    if (el.hidden) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+    return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
+  };
+  const detectGenerationActive = () => {
+    const stopButtons = Array.from(
+      document.querySelectorAll('button, [role="button"]')
+    ).filter(el => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (!isVisible(el)) return false;
+      const label = (
+        el.getAttribute('aria-label') ||
+        el.getAttribute('title') ||
+        el.textContent ||
+        ''
+      ).trim();
+      if (!label) return false;
+      if (!/\\bstop(\\s+generating)?\\b/i.test(label)) return false;
+      const disabledAttr = el.getAttribute('aria-disabled');
+      return disabledAttr !== 'true';
+    });
+    if (stopButtons.length) return true;
+    const streaming = document.querySelector(
+      '[data-testid*="streaming" i], [data-testid*="typing" i], [aria-label*="generating" i], [aria-label*="thinking" i]'
+    );
+    return !!streaming;
+  };
+  const detectAssistantPending = (turn) => {
+    if (!turn) return true;
+    const pendingNodes = turn.querySelector(
+      '[role="progressbar"], [aria-busy="true"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-testid*="status" i], [data-state="running" i]'
+    );
+    if (pendingNodes) return true;
+    const statusLike = Array.from(
+      turn.querySelectorAll('[role="status"], [aria-live], [data-testid*="tool" i], [class*="loading" i], [class*="spinner" i]')
+    ).some(el => {
+      const text = (el.textContent || '').trim();
+      if (!text) return false;
+      return /\\b(analyzing|analysis|processing|generating|thinking|running|working|preparing)\\b/i.test(text);
+    });
+    return statusLike;
+  };
+  const generationActive = detectGenerationActive();
   const turns = Array.from(main.querySelectorAll('[data-message-author-role=\"assistant\"]'));
   const pickTurn = turns.length ? turns[turns.length - 1] : null;
-  if (!pickTurn) return { ok: false, reason: 'no_assistant_turn' };
+  const assistantPending = pickTurn ? detectAssistantPending(pickTurn) : generationActive;
 
-  const text = (pickTurn.textContent || '').trim();
+  const text = ((pickTurn || main).textContent || '').trim();
   const assistantText = text ? text.slice(0, 4000) : null;
 
-  const imgs = Array.from(pickTurn.querySelectorAll('img'));
-  if (!imgs.length) return { ok: false, reason: 'no_img_in_last_turn', assistantText };
+  const scope = pickTurn || main;
+  const imgs = Array.from(scope.querySelectorAll('img'));
+  if (!imgs.length) {
+    return {
+      ok: false,
+      reason: pickTurn ? 'no_img_in_last_turn' : 'no_img_in_scope',
+      assistantText,
+      generationActive,
+      assistantPending
+    };
+  }
 
   const scored = imgs
-    .map(img => {
-      const src = img.currentSrc || img.src || '';
+    .map((img, idx) => {
+      const src = pickBestSrc(img);
       const w = img.naturalWidth || img.width || 0;
       const h = img.naturalHeight || img.height || 0;
       const area = (w || 0) * (h || 0);
-      return { img, src, w, h, area };
+      return { img, src, w, h, area, idx };
     })
     .filter(entry => {
       if (!entry.src) return false;
@@ -761,16 +901,19 @@ const extractLatestAssistantImageCandidate = async (
       if (/favicon|logo|avatar|spinner|loading/i.test(entry.src)) return false;
       return true;
     })
-    .sort((a, b) => b.area - a.area);
+    // Prefer the most recent image in the assistant turn; break ties by resolution.
+    .sort((a, b) => (b.idx - a.idx) || (b.area - a.area));
 
   const best = scored[0];
-  if (!best) return { ok: false, reason: 'no_candidate', assistantText };
+  if (!best) return { ok: false, reason: 'no_candidate', assistantText, generationActive, assistantPending };
 
   const a = best.img.closest('a');
   const href = a && a instanceof HTMLAnchorElement ? a.href : null;
 
   return {
     ok: true,
+    generationActive,
+    assistantPending,
     assistantText,
     candidate: {
       src: best.src,
@@ -802,7 +945,11 @@ const extractLatestAssistantImageCandidate = async (
         }
       : undefined;
   const assistantText = typeof record.assistantText === 'string' ? record.assistantText : undefined;
-  return { candidate, assistantText };
+  const generationActive =
+    typeof record.generationActive === 'boolean' ? record.generationActive : undefined;
+  const assistantPending =
+    typeof record.assistantPending === 'boolean' ? record.assistantPending : undefined;
+  return { candidate, assistantText, generationActive, assistantPending };
 };
 
 const downloadFileToSession = async (params: {
@@ -870,7 +1017,7 @@ const downloadFileToSession = async (params: {
     if (status === 'completed') {
       const filePath = typeof (meta as any).filePath === 'string' ? (meta as any).filePath : null;
       if (filePath && filePath.trim().length > 0) {
-        return filePath.trim();
+        return sanitizeFilePathString(filePath);
       }
       throw new Error('ChatGPT image download completed but filePath missing.');
     }
@@ -952,8 +1099,8 @@ const downloadImageViaDataUrl = async (params: {
     const pick = imgs.find(img => {
       const s = img.currentSrc || img.src || '';
       return s === u;
-    }) || imgs[0];
-    if (!pick) throw new Error('no_img_element');
+    });
+    if (!pick) throw new Error('no_matching_img_element');
     const w = pick.naturalWidth || pick.width || 0;
     const h = pick.naturalHeight || pick.height || 0;
     if (!w || !h) throw new Error('no_dimensions');
@@ -1012,29 +1159,44 @@ const downloadImageViaDataUrl = async (params: {
     | { filePath?: string; fileName?: string; streamId?: string }
     | undefined;
   const filePath = typeof download?.filePath === 'string' ? download.filePath.trim() : '';
-  if (!filePath) {
+  const normalized = sanitizeFilePathString(filePath);
+  if (!normalized) {
     throw new Error('Failed to auto-save ChatGPT image data URL (missing download.filePath).');
   }
-  return filePath;
+  return normalized;
+};
+
+type WaitForGeneratedImageOptions = {
+  settleMs?: number;
+  idleMs?: number;
+  requireGenerationIdle?: boolean;
+  requireAssistantComplete?: boolean;
 };
 
 const waitForGeneratedImage = async (
   windowId: string,
   maxWaitMs: number,
-  baselineUrls?: string[]
+  baselineUrls?: string[],
+  options?: WaitForGeneratedImageOptions
 ): Promise<{ media: MediaExtraction; candidate?: ImageCandidate; assistantText?: string }> => {
   const deadline = Date.now() + Math.max(0, maxWaitMs);
+  const settleMs = Math.min(Math.max(options?.settleMs ?? 8000, 2000), 45000);
+  const idleMs = Math.min(Math.max(options?.idleMs ?? 3000, 0), 30000);
+  const requireGenerationIdle = options?.requireGenerationIdle !== false;
+  const requireAssistantComplete = options?.requireAssistantComplete !== false;
   const startedAt = Date.now();
   let lastLogAt = startedAt;
   let lastMedia: MediaExtraction = { imageUrls: [] };
   let lastAssistantText: string | undefined;
   let lastCandidate: ImageCandidate | undefined;
-  let lastCandidateSrc: string | null = null;
-  let candidateStableCount = 0;
-  let candidateFirstSeenAt = 0;
+  let lastCandidateSignature: string | null = null;
+  let candidateLastChangedAt = 0;
   let lastUrlsSignature: string | null = null;
-  let urlsStableCount = 0;
-  let urlsFirstSeenAt = 0;
+  let urlsLastChangedAt = 0;
+  let generationBecameIdleAt = 0;
+  let lastGenerationActive = false;
+  let assistantBecameIdleAt = 0;
+  let lastAssistantPending = true;
   const baseline = new Set((baselineUrls || []).filter(Boolean));
 
   while (Date.now() < deadline) {
@@ -1046,41 +1208,68 @@ const waitForGeneratedImage = async (
     const freshUrls = media.imageUrls.filter(u => !baseline.has(u));
     lastMedia = { imageUrls: freshUrls };
     lastAssistantText = candidateResult.assistantText || media.assistantText || lastAssistantText;
+    const now = Date.now();
+    const generationActive = !!candidateResult.generationActive;
+    const assistantPending =
+      candidateResult.assistantPending === undefined
+        ? generationActive
+        : !!candidateResult.assistantPending;
+    if (generationActive) {
+      generationBecameIdleAt = 0;
+    } else if (!generationBecameIdleAt || lastGenerationActive) {
+      generationBecameIdleAt = now;
+    }
+    lastGenerationActive = generationActive;
+    if (assistantPending) {
+      assistantBecameIdleAt = 0;
+    } else if (!assistantBecameIdleAt || lastAssistantPending) {
+      assistantBecameIdleAt = now;
+    }
+    lastAssistantPending = assistantPending;
+
     const nextCandidate = candidateResult.candidate;
     if (nextCandidate?.src && !baseline.has(nextCandidate.src)) {
       lastCandidate = nextCandidate;
-      const now = Date.now();
-      if (nextCandidate.src === lastCandidateSrc) {
-        candidateStableCount += 1;
-      } else {
-        lastCandidateSrc = nextCandidate.src;
-        candidateStableCount = 1;
-        candidateFirstSeenAt = now;
+      const signature = [
+        nextCandidate.src,
+        nextCandidate.href || '',
+        String(nextCandidate.width || ''),
+        String(nextCandidate.height || ''),
+      ].join('|');
+      if (signature !== lastCandidateSignature) {
+        lastCandidateSignature = signature;
+        candidateLastChangedAt = now;
       }
     }
 
-    const now = Date.now();
+    const generationIsIdle =
+      !requireGenerationIdle ||
+      (!generationActive && generationBecameIdleAt > 0 && now - generationBecameIdleAt >= idleMs);
+    const assistantIsComplete =
+      !requireAssistantComplete ||
+      (!assistantPending && assistantBecameIdleAt > 0 && now - assistantBecameIdleAt >= idleMs);
+    const readyForDownload = generationIsIdle && assistantIsComplete;
     const candidateIsStable =
-      !!lastCandidateSrc && candidateStableCount >= 2 && now - candidateFirstSeenAt >= 5000;
+      !!lastCandidateSignature &&
+      candidateLastChangedAt > 0 &&
+      now - candidateLastChangedAt >= settleMs;
 
-    const urlsSignature = freshUrls.length ? freshUrls.join('|') : '';
-    if (urlsSignature && urlsSignature === lastUrlsSignature) {
-      urlsStableCount += 1;
-    } else if (urlsSignature) {
+    const urlsSignature = freshUrls.length ? [...freshUrls].sort().join('|') : '';
+    if (urlsSignature && urlsSignature !== lastUrlsSignature) {
       lastUrlsSignature = urlsSignature;
-      urlsStableCount = 1;
-      urlsFirstSeenAt = now;
+      urlsLastChangedAt = now;
     }
-    const urlsAreStable = !!urlsSignature && urlsStableCount >= 2 && now - urlsFirstSeenAt >= 5000;
+    const urlsAreStable =
+      !!urlsSignature && urlsLastChangedAt > 0 && now - urlsLastChangedAt >= settleMs;
 
     // Prefer a candidate from the assistant turn.
-    if (lastCandidate?.src && candidateIsStable) {
+    if (lastCandidate?.src && candidateIsStable && readyForDownload) {
       return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
     }
 
     // Fall back to URL stability. Avoid returning immediately on the first sighting of a URL,
     // because the Images page can briefly surface thumbnails / placeholders.
-    if (urlsAreStable) {
+    if (urlsAreStable && readyForDownload) {
       return { media: lastMedia, candidate: lastCandidate, assistantText: lastAssistantText };
     }
 
@@ -1088,7 +1277,7 @@ const waitForGeneratedImage = async (
     if (now - lastLogAt > 12000) {
       lastLogAt = now;
       console.error(
-        `[custom_chatgpt] waiting_for_image elapsedMs=${now - startedAt} baseline=${baseline.size}`
+        `[custom_chatgpt] waiting_for_image elapsedMs=${now - startedAt} baseline=${baseline.size} candidateStable=${candidateIsStable} generationActive=${generationActive} assistantPending=${assistantPending}`
       );
     }
     await sleep(2000);
@@ -1159,6 +1348,219 @@ const openNewChat = async (windowId: string) => {
 })()`;
 
   return runBrowserScript(windowId, script, 'Open ChatGPT new chat');
+};
+
+const getPageInfo = async (
+  windowId: string,
+  reason: string
+): Promise<{ url?: string; title?: string }> => {
+  try {
+    const result = await runBrowserScript(
+      windowId,
+      '({ url: location.href, title: document.title })',
+      reason
+    );
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      return {
+        url: parseString(record.url),
+        title: parseString(record.title),
+      };
+    }
+  } catch {
+    // Ignore page info failures.
+  }
+  return {};
+};
+
+const listBrowserTabs = async (
+  windowId: string
+): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', windowId },
+      reason: 'List browser tabs for ChatGPT login assist',
+      timeoutMs: 60000,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true,
+      }));
+  } catch {
+    return [];
+  }
+};
+
+const clickLoginButton = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined === 'log in' ||
+      combined === 'login' ||
+      combined === 'sign in' ||
+      combined.includes(' log in') ||
+      combined.includes(' login') ||
+      combined.includes(' sign in')
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(windowId, script, 'ChatGPT login assist: click sign in');
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const clickContinueWithGoogle = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined.includes('google') &&
+      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'ChatGPT login assist: click continue with Google'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const checkChatgptLoginState = async (
+  windowId: string
+): Promise<{ loggedOut: boolean; reason?: string }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const body = lower(document.body?.innerText || '');
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const hasLoginButton = candidates.some((el) => {
+    const t = lower(el.textContent || '');
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const combined = [t, aria].join(' ');
+    return combined.includes('sign in') || combined.includes('log in') || combined.includes('login');
+  });
+  if (hasLoginButton) return { loggedOut: true, reason: 'login_button_visible' };
+  if (body.includes('sign in') && body.includes('google')) return { loggedOut: true, reason: 'signin_prompt' };
+  return { loggedOut: false };
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'ChatGPT login assist: check login state'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      loggedOut: (result as any).loggedOut === true,
+      reason: parseString((result as any).reason),
+    };
+  }
+  return { loggedOut: false };
+};
+
+const runGoogleLoginAssist = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  const tabsBefore = await listBrowserTabs(windowId);
+  const clickedLogin = await clickLoginButton(windowId);
+  await sleep(700);
+  const clickedGoogle = await clickContinueWithGoogle(windowId);
+  await sleep(900);
+
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
+  const newTabUrls = tabsAfter
+    .map(tab => tab.url)
+    .filter((url): url is string => Boolean(url))
+    .filter(url => !beforeSet.has(url));
+  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+
+  if (!clickedGoogle.clicked && !oauthUrl) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        openInBackground: true,
+      },
+      reason: 'ChatGPT login assist: open Google Account Chooser',
+      timeoutMs: 60000,
+    }).catch(() => null);
+    await sleep(700);
+  }
+
+  const pageInfo = await getPageInfo(windowId, 'ChatGPT login assist page info');
+  const loginState = await checkChatgptLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+
+  return {
+    clickedLogin: String(clickedLogin.clicked),
+    clickedLoginLabel: clickedLogin.label || '',
+    clickedGoogle: String(clickedGoogle.clicked),
+    clickedGoogleLabel: clickedGoogle.label || '',
+    oauthUrl,
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    loggedOut: String(loginState.loggedOut),
+    loginReason: loginState.reason || '',
+    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
+  };
 };
 
 const run = async () => {
@@ -1266,7 +1668,13 @@ const run = async () => {
       const warm = await waitForGeneratedImage(
         nav.windowId,
         Math.min(45_000, remainingForGeneration),
-        waitedBaseline
+        waitedBaseline,
+        {
+          settleMs: 3000,
+          idleMs: 0,
+          requireGenerationIdle: false,
+          requireAssistantComplete: false,
+        }
       );
       const extraBaseline: string[] = [];
       if (warm.candidate?.src) extraBaseline.push(warm.candidate.src);
@@ -1280,7 +1688,10 @@ const run = async () => {
     const waited = await waitForGeneratedImage(
       nav.windowId,
       remainingForGeneration,
-      waitedBaseline
+      waitedBaseline,
+      input.action === 'edit_image'
+        ? { settleMs: 15000, idleMs: 4000, requireGenerationIdle: true }
+        : { settleMs: 8000, idleMs: 3000, requireGenerationIdle: true }
     );
     imageUrls = waited.media.imageUrls;
     assistantText = waited.assistantText || waited.media.assistantText;
@@ -1298,7 +1709,7 @@ const run = async () => {
       // Instead, allocate a bounded chunk of the remaining hard timeout for downloading.
       const remainingHardMs = Math.max(1000, hardDeadline - Date.now() - 2000);
       const downloadBudgetMs = Math.min(90_000, remainingHardMs);
-      const urlToDownload = candidate.href || candidate.src;
+      let urlToDownload = candidate.href || candidate.src;
 
       // Re-check once shortly after generation to reduce the chance we grab an intermediate render.
       await sleep(2000);
@@ -1309,6 +1720,7 @@ const run = async () => {
           if (recheck.candidate.href) {
             (candidate as any).href = recheck.candidate.href;
           }
+          urlToDownload = (candidate as any).href || candidate.src;
         }
       } catch {
         // ignore
@@ -1318,6 +1730,7 @@ const run = async () => {
       // Prefer in-page conversion + auto-download first, then fall back to streaming download.
       try {
         phase = 'download_data_url';
+        const downloadStartedAt = Date.now();
         downloadedImagePath = await downloadImageViaDataUrl({
           windowId: nav.windowId,
           imageUrl: candidate.src,
@@ -1327,7 +1740,9 @@ const run = async () => {
         downloadedImageSource = 'data_url';
 
         if (downloadedImagePath) {
-          const ready = await waitForFileReady(downloadedImagePath, 45000);
+          const ready = await waitForFileReady(downloadedImagePath, 90000, {
+            minMtimeMs: downloadStartedAt,
+          });
           if (!ready) {
             throw new Error(
               `ChatGPT image download did not finish writing: ${downloadedImagePath}`
@@ -1341,6 +1756,7 @@ const run = async () => {
         );
         phase = 'download_file';
         if (urlToDownload && typeof urlToDownload === 'string' && urlToDownload.trim().length) {
+          const downloadStartedAt = Date.now();
           downloadedImagePath = await downloadFileToSession({
             windowId: nav.windowId,
             url: urlToDownload,
@@ -1350,7 +1766,9 @@ const run = async () => {
           downloadedImageSource = 'download_file';
 
           if (downloadedImagePath) {
-            const ready = await waitForFileReady(downloadedImagePath, 45000);
+            const ready = await waitForFileReady(downloadedImagePath, 90000, {
+              minMtimeMs: downloadStartedAt,
+            });
             if (!ready) {
               throw new Error(
                 `ChatGPT image download did not finish writing: ${downloadedImagePath}`
@@ -1375,6 +1793,8 @@ const run = async () => {
       throw new Error('query is required for search_conversations action.');
     }
     data = await searchConversations(nav.windowId, input.query, input.openFirst);
+  } else if (input.action === 'google_login_assist') {
+    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture ChatGPT view') : undefined;

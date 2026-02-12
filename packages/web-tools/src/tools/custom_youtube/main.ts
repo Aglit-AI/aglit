@@ -8,7 +8,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
 
-type YoutubeAction = YoutubeToolInput['action'];
+type YoutubeAction = YoutubeToolInput['action'] | 'google_login_assist';
 
 type CaptionEntry = {
   timestamp: string;
@@ -107,11 +107,18 @@ type NormalizedInput = YoutubeToolInput & {
   returnView: boolean;
   videoUrl?: string;
   videoId?: string;
+  continueUrl?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as YoutubeAction;
-  const allowed: YoutubeAction[] = ['open', 'search', 'play', 'get_transcription'];
+  const allowed: YoutubeAction[] = [
+    'open',
+    'search',
+    'play',
+    'get_transcription',
+    'google_login_assist',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -123,6 +130,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     query: parseString(raw.query),
     videoUrl: parseString(raw.videoUrl),
     videoId: parseString(raw.videoId),
+    continueUrl: parseString((raw as any).continueUrl),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as YoutubeToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -225,6 +233,219 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     indexPath: vision?.indexPath,
     indexUri: vision?.indexUri,
     windowId: window?.windowId || viewResult.windowId,
+  };
+};
+
+const getPageInfo = async (
+  windowId: string,
+  reason: string
+): Promise<{ url?: string; title?: string }> => {
+  try {
+    const result = await runBrowserScript(
+      windowId,
+      '({ url: location.href, title: document.title })',
+      reason
+    );
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      return {
+        url: parseString(record.url),
+        title: parseString(record.title),
+      };
+    }
+  } catch {
+    // Ignore page info failures.
+  }
+  return {};
+};
+
+const listBrowserTabs = async (
+  windowId: string
+): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', windowId },
+      reason: 'List browser tabs for YouTube login assist',
+      timeoutMs: 60000,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true,
+      }));
+  } catch {
+    return [];
+  }
+};
+
+const clickLoginButton = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined === 'log in' ||
+      combined === 'login' ||
+      combined === 'sign in' ||
+      combined.includes(' log in') ||
+      combined.includes(' login') ||
+      combined.includes(' sign in')
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(windowId, script, 'YouTube login assist: click sign in');
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const clickContinueWithGoogle = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined.includes('google') &&
+      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'YouTube login assist: click continue with Google'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const checkYoutubeLoginState = async (
+  windowId: string
+): Promise<{ loggedOut: boolean; reason?: string }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const body = lower(document.body?.innerText || '');
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const hasLoginButton = candidates.some((el) => {
+    const t = lower(el.textContent || '');
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const combined = [t, aria].join(' ');
+    return combined.includes('sign in') || combined.includes('log in') || combined.includes('login');
+  });
+  if (hasLoginButton) return { loggedOut: true, reason: 'login_button_visible' };
+  if (body.includes('sign in') && body.includes('youtube')) return { loggedOut: true, reason: 'signin_prompt' };
+  return { loggedOut: false };
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'YouTube login assist: check login state'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      loggedOut: (result as any).loggedOut === true,
+      reason: parseString((result as any).reason),
+    };
+  }
+  return { loggedOut: false };
+};
+
+const runGoogleLoginAssist = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  const tabsBefore = await listBrowserTabs(windowId);
+  const clickedLogin = await clickLoginButton(windowId);
+  await sleep(700);
+  const clickedGoogle = await clickContinueWithGoogle(windowId);
+  await sleep(900);
+
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
+  const newTabUrls = tabsAfter
+    .map(tab => tab.url)
+    .filter((url): url is string => Boolean(url))
+    .filter(url => !beforeSet.has(url));
+  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+
+  if (!clickedGoogle.clicked && !oauthUrl) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        openInBackground: true,
+      },
+      reason: 'YouTube login assist: open Google Account Chooser',
+      timeoutMs: 60000,
+    }).catch(() => null);
+    await sleep(700);
+  }
+
+  const pageInfo = await getPageInfo(windowId, 'YouTube login assist page info');
+  const loginState = await checkYoutubeLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+
+  return {
+    clickedLogin: String(clickedLogin.clicked),
+    clickedLoginLabel: clickedLogin.label || '',
+    clickedGoogle: String(clickedGoogle.clicked),
+    clickedGoogleLabel: clickedGoogle.label || '',
+    oauthUrl,
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    loggedOut: String(loginState.loggedOut),
+    loginReason: loginState.reason || '',
+    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
   };
 };
 
@@ -687,6 +908,8 @@ const run = async () => {
       throw new Error('query is required for search or play actions.');
     }
     targetUrl = buildSearchUrl(input.query);
+  } else if (input.action === 'google_login_assist') {
+    targetUrl = BASE_URL;
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open YouTube');
@@ -788,6 +1011,8 @@ const run = async () => {
         `Failed to extract transcription: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  } else if (input.action === 'google_login_assist') {
+    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture YouTube view') : undefined;

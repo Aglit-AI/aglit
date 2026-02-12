@@ -15,7 +15,7 @@ set -e
 #
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 EXTENSION_DIR="$PROJECT_ROOT/packages/chrome-extension"
 MANIFEST_PATH="$EXTENSION_DIR/manifest.json"
 VERSION="$(node -p "require('${MANIFEST_PATH}').version")"

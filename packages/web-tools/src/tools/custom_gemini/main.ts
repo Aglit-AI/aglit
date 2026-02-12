@@ -10,7 +10,8 @@ type GeminiAction =
   | 'generate_image'
   | 'attach_image'
   | 'check_status'
-  | 'cdp_click_demo';
+  | 'cdp_click_demo'
+  | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -98,6 +99,7 @@ type NormalizedInput = GeminiToolInput & {
   waitForResponse: boolean;
   responseTimeoutMs: number;
   imagePath?: string;
+  continueUrl?: string;
   useBrowserActions: boolean;
   // CDP click demo fast-path: allow the caller (E2E) to pre-install the DOM and
   // compute points so this action can stay within the custom tool runtime limit.
@@ -122,6 +124,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'new_chat',
     'open_settings',
     'cdp_click_demo',
+    'google_login_assist',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -187,6 +190,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     waitForResponse: waitForResponse ?? false,
     responseTimeoutMs: responseTimeoutMs ?? 30000,
     imagePath: parseString(raw.imagePath) ?? parseString(raw.image_path),
+    continueUrl: parseString((raw as any).continueUrl),
     useBrowserActions,
     demoSkipSetup,
     demoPoints,
@@ -419,6 +423,228 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
     indexPath: vision?.indexPath,
     indexUri: vision?.indexUri,
     windowId: window?.windowId || viewResult.windowId,
+  };
+};
+
+const getPageInfo = async (
+  windowId: string,
+  reason: string
+): Promise<{ url?: string; title?: string }> => {
+  try {
+    const result = await runBrowserScript(
+      windowId,
+      '({ url: location.href, title: document.title })',
+      reason,
+      5000
+    );
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      return {
+        url: parseString(record.url),
+        title: parseString(record.title),
+      };
+    }
+  } catch {
+    // Ignore page info failures.
+  }
+  return {};
+};
+
+const listBrowserTabs = async (
+  windowId: string
+): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', windowId },
+      reason: 'List browser tabs for Gemini login assist',
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true,
+      }));
+  } catch {
+    return [];
+  }
+};
+
+const clickLoginButton = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined === 'log in' ||
+      combined === 'login' ||
+      combined === 'sign in' ||
+      combined.includes(' log in') ||
+      combined.includes(' login') ||
+      combined.includes(' sign in')
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Gemini login assist: click sign in',
+    6000
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const clickContinueWithGoogle = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined.includes('google') &&
+      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Gemini login assist: click continue with Google',
+    6000
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const checkGeminiLoginState = async (
+  windowId: string
+): Promise<{ loggedOut: boolean; reason?: string }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const body = lower(document.body?.innerText || '');
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const hasLoginButton = candidates.some((el) => {
+    const t = lower(el.textContent || '');
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const combined = [t, aria].join(' ');
+    return combined.includes('sign in') || combined.includes('log in') || combined.includes('login');
+  });
+  if (hasLoginButton) return { loggedOut: true, reason: 'login_button_visible' };
+  if (body.includes('sign in') && body.includes('google')) return { loggedOut: true, reason: 'signin_prompt' };
+  return { loggedOut: false };
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Gemini login assist: check login state',
+    6000
+  );
+  if (result && typeof result === 'object') {
+    return {
+      loggedOut: (result as any).loggedOut === true,
+      reason: parseString((result as any).reason),
+    };
+  }
+  return { loggedOut: false };
+};
+
+const runGoogleLoginAssist = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  const tabsBefore = await listBrowserTabs(windowId);
+  const clickedLogin = await clickLoginButton(windowId);
+  await sleep(700);
+  const clickedGoogle = await clickContinueWithGoogle(windowId);
+  await sleep(900);
+
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
+  const newTabUrls = tabsAfter
+    .map(tab => tab.url)
+    .filter((url): url is string => Boolean(url))
+    .filter(url => !beforeSet.has(url));
+  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+
+  if (!clickedGoogle.clicked && !oauthUrl) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
+      },
+      reason: 'Gemini login assist: open Google Account Chooser',
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    }).catch(() => null);
+    await sleep(700);
+  }
+
+  const pageInfo = await getPageInfo(windowId, 'Gemini login assist page info');
+  const loginState = await checkGeminiLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+
+  return {
+    clickedLogin: String(clickedLogin.clicked),
+    clickedLoginLabel: clickedLogin.label || '',
+    clickedGoogle: String(clickedGoogle.clicked),
+    clickedGoogleLabel: clickedGoogle.label || '',
+    oauthUrl,
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    loggedOut: String(loginState.loggedOut),
+    loginReason: loginState.reason || '',
+    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
   };
 };
 
@@ -686,7 +912,10 @@ const run = async () => {
         ? 'about:blank'
         : BASE_URL;
   const shouldNavigate =
-    !navInput.windowId || navInput.action === 'open' || navInput.action === 'open_settings';
+    !navInput.windowId ||
+    navInput.action === 'open' ||
+    navInput.action === 'open_settings' ||
+    navInput.action === 'google_login_assist';
   const nav = shouldNavigate
     ? await navigateTo(targetUrl, navInput, 'Open Gemini', navInput.action === 'open')
     : { windowId: navInput.windowId, url: targetUrl };
@@ -831,6 +1060,8 @@ const run = async () => {
       throw new Error('query is required for search_conversations action.');
     }
     data = await searchConversations(nav.windowId, navInput.query, navInput.openFirst);
+  } else if (navInput.action === 'google_login_assist') {
+    data = await runGoogleLoginAssist(nav.windowId, navInput.continueUrl || BASE_URL);
   }
 
   const view = navInput.returnView

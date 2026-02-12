@@ -112,7 +112,7 @@ function mergeFrames(
   const currentFrames = existing || [];
   const existingTimestamps = new Set(currentFrames.map(f => f.timestamp));
   const uniqueNewFrames = incoming.filter(f => !existingTimestamps.has(f.timestamp));
-  return [...currentFrames, ...uniqueNewFrames];
+  return [...currentFrames, ...uniqueNewFrames].sort((a, b) => a.timestamp - b.timestamp);
 }
 
 /**
@@ -128,7 +128,7 @@ function mergeAnnotations(
   const currentAnnotations = existing || [];
   const existingTimestamps = new Set(currentAnnotations.map(a => a.timestamp));
   const uniqueNew = incoming.filter(a => !existingTimestamps.has(a.timestamp));
-  return [...currentAnnotations, ...uniqueNew];
+  return [...currentAnnotations, ...uniqueNew].sort((a, b) => a.timestamp - b.timestamp);
 }
 
 /**

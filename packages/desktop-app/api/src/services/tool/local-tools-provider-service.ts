@@ -1356,6 +1356,24 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return 'npx tsx';
   }
 
+  private shouldPreferTypeScriptCustomToolEntry(): boolean {
+    return process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV === 'development';
+  }
+
+  private getTypeScriptSiblingCandidates(entryPoint: string): string[] {
+    const trimmed = entryPoint.trim();
+    if (!trimmed) return [];
+    const parsed = path.parse(trimmed);
+    const ext = parsed.ext.toLowerCase();
+    if (!['.js', '.jsx', '.mjs', '.cjs'].includes(ext)) return [];
+    return [
+      path.join(parsed.dir, `${parsed.name}.ts`),
+      path.join(parsed.dir, `${parsed.name}.tsx`),
+      path.join(parsed.dir, `${parsed.name}.mts`),
+      path.join(parsed.dir, `${parsed.name}.cts`),
+    ];
+  }
+
   private buildNodePathEnv(): string | undefined {
     const candidates: string[] = [];
 
@@ -1443,13 +1461,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const escapeArg = (value: string) => this.escapeShellArg(value);
 
+    const metadataEntryPoint =
+      typeof toolMetadata.entryPoint === 'string' ? toolMetadata.entryPoint.trim() : '';
+    const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
+    const fallbackMainEntries = preferTypeScriptEntry
+      ? ['main.ts', 'main.js']
+      : ['main.js', 'main.ts'];
     const candidateEntries = [
-      typeof toolMetadata.entryPoint === 'string' ? toolMetadata.entryPoint.trim() : '',
+      ...(preferTypeScriptEntry ? this.getTypeScriptSiblingCandidates(metadataEntryPoint) : []),
+      metadataEntryPoint,
       'main.sh',
       'main.py',
-      'main.js',
-      'main.ts',
-    ].filter(entry => entry.length > 0);
+      ...fallbackMainEntries,
+    ].filter((entry, index, all) => entry.length > 0 && all.indexOf(entry) === index);
 
     let scriptAbsolute: string | undefined;
     for (const candidate of candidateEntries) {

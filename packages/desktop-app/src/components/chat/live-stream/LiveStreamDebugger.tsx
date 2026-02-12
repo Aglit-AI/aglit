@@ -7,6 +7,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from '
 
 import { p1_profileTools } from '../../../generated/tool-client';
 import { useToast } from '../../../hooks/useToast';
+import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
 
@@ -327,6 +328,11 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
             target="_blank"
             rel="noopener noreferrer"
             className="text-sm text-sky-400 hover:text-sky-300 font-mono break-all"
+            onClick={event => {
+              if (openExternalUrl(currentUrl)) {
+                event.preventDefault();
+              }
+            }}
           >
             {currentUrl}
           </a>

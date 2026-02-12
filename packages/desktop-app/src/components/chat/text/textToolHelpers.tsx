@@ -7,6 +7,7 @@ import {
   computeNormalizedAnnotationBox,
   extractAnnotationMetadata,
 } from '../../../utils/annotationMetadata';
+import { openExternalUrl } from '../../../utils/externalLinks';
 import MarkdownRenderer from '../../MarkdownRenderer';
 import { SecureImage } from '../../shared/SecureMedia';
 import { canonicalizeToolIdentifier, normalizeToolIdentifier } from '../toolIdentifiers';
@@ -17,10 +18,17 @@ import {
   resolveToolReason,
 } from '../utils/toolReason';
 
-export type RenderToolContentBlocks = (content: any[], fallbackText: string | null) => React.ReactNode;
+export type RenderToolContentBlocks = (
+  content: any[],
+  fallbackText: string | null
+) => React.ReactNode;
 export type GetToolResultText = (raw: any) => string | null;
 export type GetToolResultContentItems = (raw: any) => any[];
-export type GetToolExpandedPlainText = (items: any[], preview: string | null, raw: any) => string | null;
+export type GetToolExpandedPlainText = (
+  items: any[],
+  preview: string | null,
+  raw: any
+) => string | null;
 export type GetToolResultImages = (
   contentItems: any[],
   basePath: string | null,
@@ -187,7 +195,17 @@ export const renderToolContentBlocksDefault: RenderToolContentBlocks = (
       pushBlock(
         <div className="space-y-1 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
           <div className="text-[11px] uppercase tracking-wide text-slate-500">File</div>
-          <a className="text-sky-300 underline" href={url} target="_blank" rel="noreferrer">
+          <a
+            className="text-sky-300 underline"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+            onClick={event => {
+              if (openExternalUrl(url)) {
+                event.preventDefault();
+              }
+            }}
+          >
             {(contentItem as any).name || 'Download file'}
           </a>
         </div>

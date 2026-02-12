@@ -217,6 +217,60 @@ const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): nu
   return 0;
 };
 
+const resolveToolTieBreaker = (tool: ToolExecutionRecord | undefined): string => {
+  if (!tool) {
+    return '';
+  }
+  if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
+    return tool.id.trim();
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : undefined;
+  const candidates = [
+    metadata?.executionId,
+    metadata?.toolUseFileName,
+    metadata?.toolUseFilePath,
+    tool.filePath,
+    tool.toolName,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return '';
+};
+
+const compareToolsByTimelineAsc = (a: ToolExecutionRecord, b: ToolExecutionRecord): number => {
+  const timestampDiff = resolveToolTimelineTimestamp(a) - resolveToolTimelineTimestamp(b);
+  if (timestampDiff !== 0) {
+    return timestampDiff;
+  }
+  return resolveToolTieBreaker(a).localeCompare(resolveToolTieBreaker(b));
+};
+
+const compareToolsByTimelineDesc = (a: ToolExecutionRecord, b: ToolExecutionRecord): number => {
+  const timestampDiff = resolveToolTimelineTimestamp(b) - resolveToolTimelineTimestamp(a);
+  if (timestampDiff !== 0) {
+    return timestampDiff;
+  }
+  return resolveToolTieBreaker(b).localeCompare(resolveToolTieBreaker(a));
+};
+
+const isCustomToolExecution = (tool: ToolExecutionRecord): boolean =>
+  normalizeToolIdentifier(tool.toolId || tool.toolName || '') === 'p1_custom';
+
+const prioritizeFallbackTools = (sortedTools: ToolExecutionRecord[]): ToolExecutionRecord[] => {
+  if (!sortedTools.some(isCustomToolExecution)) {
+    return sortedTools;
+  }
+  const customTools = sortedTools.filter(isCustomToolExecution);
+  const otherTools = sortedTools.filter(tool => !isCustomToolExecution(tool));
+  return [...customTools, ...otherTools];
+};
+
 // ==================== Timeline Building ====================
 
 /**
@@ -395,9 +449,7 @@ export function buildTimelineItems(
     tools: ToolExecutionRecord[]
   ): { text: string; isReasoning: boolean } | null => {
     if (!tools.length) return null;
-    const sortedTools = [...tools].sort(
-      (a, b) => resolveToolTimestamp(b) - resolveToolTimestamp(a)
-    );
+    const sortedTools = prioritizeFallbackTools([...tools].sort(compareToolsByTimelineDesc));
     const latestTool = sortedTools[0];
     if (latestTool) {
       const speakText = resolveSpeakText(latestTool);
@@ -405,13 +457,6 @@ export function buildTimelineItems(
         return { text: speakText, isReasoning: false };
       }
     }
-    for (const tool of sortedTools) {
-      const reason = resolveToolReason(tool);
-      if (reason && !shouldSkipReason(tool, reason)) {
-        return { text: formatToolReasonText(reason) ?? reason, isReasoning: true };
-      }
-    }
-    // Fall back to any reason, but still skip "Wrapping up" and respond_to_user tools
     for (const tool of sortedTools) {
       const reason = resolveToolReason(tool);
       if (reason && !shouldSkipReason(tool, reason)) {
@@ -447,8 +492,8 @@ export function buildTimelineItems(
     if (fallback) {
       return fallback;
     }
-    const sortedTools = [...toolExecutions].sort(
-      (a, b) => resolveToolTimestamp(b) - resolveToolTimestamp(a)
+    const sortedTools = prioritizeFallbackTools(
+      [...toolExecutions].sort(compareToolsByTimelineDesc)
     );
     const primaryTool = sortedTools[0];
     if (!primaryTool) {
@@ -687,9 +732,7 @@ export function buildTimelineItems(
     (a, b) => a.timestamp.getTime() - b.timestamp.getTime()
   );
   if (!hasAssistantMessage && filteredTools.length > 0 && sortedUserItems.length > 0) {
-    const sortedTools = [...filteredTools].sort(
-      (a, b) => resolveToolTimestamp(a) - resolveToolTimestamp(b)
-    );
+    const sortedTools = [...filteredTools].sort(compareToolsByTimelineAsc);
     let toolCursor = 0;
     let lastAssistantMs = Number.NEGATIVE_INFINITY;
     let addedSynthetic = false;
@@ -1158,7 +1201,7 @@ const sanitizeAssistantToolAssignments = (
       }
       return true;
     });
-    return filtered.sort((a, b) => normalizeToolTimestamp(a) - normalizeToolTimestamp(b));
+    return filtered.sort(compareToolsByTimelineAsc);
   };
 
   groups.forEach(groupEntries => {

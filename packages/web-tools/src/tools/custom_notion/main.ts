@@ -3,7 +3,7 @@ import type { NotionToolInput, NotionToolOutput } from './shared/action-tool-typ
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
-type NotionAction = NotionToolInput['action'];
+type NotionAction = NotionToolInput['action'] | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -22,6 +22,7 @@ type ViewSummary = {
 
 const BASE_URL = 'https://www.notion.so';
 const DEFAULT_WAIT_MS = 1200;
+const LOGIN_URL = `${BASE_URL}/login`;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -43,11 +44,18 @@ type NormalizedInput = NotionToolInput & {
   action: NotionAction;
   waitMs: number;
   returnView: boolean;
+  continueUrl?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as NotionAction;
-  const allowed: NotionAction[] = ['open', 'search', 'open_page', 'new_page'];
+  const allowed: NotionAction[] = [
+    'open',
+    'search',
+    'open_page',
+    'new_page',
+    'google_login_assist',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -59,6 +67,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     query: parseString(raw.query),
     pageId: parseString(raw.pageId),
     pagePath: parseString(raw.pagePath),
+    continueUrl: parseString((raw as any).continueUrl),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as NotionToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -77,6 +86,8 @@ const navigateTo = async (
     args: {
       action: 'navigate',
       url,
+      openInBackground: true,
+      active: false,
       ...(input.windowId ? { windowId: input.windowId } : {}),
       ...(input.browserType ? { browserType: input.browserType } : {}),
       ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -117,6 +128,294 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
+const runBrowserScript = async (windowId: string, code: string, reason: string) => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      windowId,
+      code,
+      timeout: 20000,
+    },
+    reason,
+    timeoutMs: 60000,
+  });
+  const result = unwrapToolResult(response);
+  if (result && typeof result === 'object') {
+    const anyResult = result as any;
+    if (anyResult.returnValue !== undefined) return anyResult.returnValue;
+    if (anyResult.structuredResponse?.result !== undefined)
+      return anyResult.structuredResponse.result;
+  }
+  return (result as any)?.result ?? result;
+};
+
+const getPageInfo = async (
+  windowId: string,
+  reason: string
+): Promise<{ url?: string; title?: string }> => {
+  try {
+    const result = await runBrowserScript(
+      windowId,
+      '({ url: location.href, title: document.title })',
+      reason
+    );
+    if (result && typeof result === 'object') {
+      const record = result as Record<string, unknown>;
+      return {
+        url: parseString(record.url),
+        title: parseString(record.title),
+      };
+    }
+  } catch {
+    // Ignore page info failures.
+  }
+  return {};
+};
+
+const listBrowserTabs = async (
+  windowId: string
+): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', windowId },
+      reason: 'List browser tabs for Notion login assist',
+      timeoutMs: 60000,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true,
+      }));
+  } catch {
+    return [];
+  }
+};
+
+const clickLoginButton = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return (
+      combined === 'log in' ||
+      combined === 'login' ||
+      combined === 'sign in' ||
+      combined.includes(' log in') ||
+      combined.includes(' login') ||
+      combined.includes(' sign in')
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Notion login assist: click sign in');
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const clickContinueWithGoogle = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null; href?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const href = lower(el.getAttribute?.('href') || '');
+    const combined = [t, aria, title, href].join(' ');
+    return (
+      combined.includes('google') &&
+      (combined.includes('continue') ||
+        combined.includes('sign in') ||
+        combined.includes('login') ||
+        combined.includes('log in') ||
+        combined.includes('accounts.google.com') ||
+        combined.includes('oauth'))
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  const href = pick.getAttribute?.('href') || '';
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null, href: href || null };
+  } catch {
+    return { clicked: false, label: label || null, href: href || null };
+  }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Notion login assist: click continue with Google'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+      href: parseString((result as any).href) || null,
+    };
+  }
+  return { clicked: false };
+};
+
+const findGoogleLoginHref = async (windowId: string): Promise<string> => {
+  const script = `(() => {
+  const anchors = Array.from(document.querySelectorAll('a[href]'));
+  const normalize = (s) => String(s || '').toLowerCase();
+  const match = anchors.find((a) => {
+    const href = normalize(a.getAttribute('href') || a.href || '');
+    const label = normalize([a.textContent || '', a.getAttribute('aria-label') || '', a.getAttribute('title') || ''].join(' '));
+    return (
+      (href.includes('accounts.google.com') || href.includes('oauth') || href.includes('auth')) &&
+      (label.includes('google') || href.includes('google'))
+    );
+  });
+  if (!match) return { href: '' };
+  const raw = match.getAttribute('href') || match.href || '';
+  try { return { href: new URL(raw, location.href).toString() }; } catch { return { href: raw }; }
+})()`;
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Notion login assist: find Google auth href'
+  );
+  return result && typeof result === 'object' ? parseString((result as any).href) || '' : '';
+};
+
+const checkNotionLoginState = async (
+  windowId: string
+): Promise<{ loggedOut: boolean; reason?: string }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const href = lower(location.href || '');
+  if (
+    href.includes('/login') ||
+    href.includes('/signin') ||
+    href.includes('/auth') ||
+    href.includes('accounts.google.com')
+  ) {
+    return { loggedOut: true, reason: 'login_url' };
+  }
+  const body = lower(document.body?.innerText || '');
+  const hasCredentialInput = Boolean(
+    document.querySelector(
+      'input[type="email"], input[type="password"], input[name*="email" i], input[name*="password" i]'
+    )
+  );
+  if (hasCredentialInput) return { loggedOut: true, reason: 'credential_input_visible' };
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const hasLoginButton = candidates.some((el) => {
+    const t = lower(el.textContent || '');
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const combined = [t, aria].join(' ');
+    return combined.includes('sign in') || combined.includes('log in') || combined.includes('login');
+  });
+  if (hasLoginButton) return { loggedOut: true, reason: 'login_button_visible' };
+  if (body.includes('sign in') && body.includes('notion')) return { loggedOut: true, reason: 'signin_prompt' };
+  return { loggedOut: false };
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Notion login assist: check login state');
+  if (result && typeof result === 'object') {
+    return {
+      loggedOut: (result as any).loggedOut === true,
+      reason: parseString((result as any).reason),
+    };
+  }
+  return { loggedOut: false };
+};
+
+const runGoogleLoginAssist = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  const tabsBefore = await listBrowserTabs(windowId);
+  const clickedLogin = await clickLoginButton(windowId);
+  await sleep(700);
+  const clickedGoogle = await clickContinueWithGoogle(windowId);
+  await sleep(900);
+
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
+  const newTabUrls = tabsAfter
+    .map(tab => tab.url)
+    .filter((url): url is string => Boolean(url))
+    .filter(url => !beforeSet.has(url));
+  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+
+  const fallbackGoogleUrl = clickedGoogle.href || (await findGoogleLoginHref(windowId));
+  let openedGoogleUrl = '';
+  if (!oauthUrl && fallbackGoogleUrl) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: fallbackGoogleUrl,
+        openInBackground: true,
+        active: false,
+      },
+      reason: 'Notion login assist: open discovered Google auth URL',
+      timeoutMs: 60000,
+    }).catch(() => null);
+    openedGoogleUrl = fallbackGoogleUrl;
+    await sleep(700);
+  }
+
+  const pageInfo = await getPageInfo(windowId, 'Notion login assist page info');
+  const loginState = await checkNotionLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+
+  const onGoogleAuthPage = (pageInfo.url || '').includes('accounts.google.com');
+
+  return {
+    clickedLogin: String(clickedLogin.clicked),
+    clickedLoginLabel: clickedLogin.label || '',
+    clickedGoogle: String(clickedGoogle.clicked),
+    clickedGoogleLabel: clickedGoogle.label || '',
+    oauthUrl,
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    loggedOut: String(loginState.loggedOut),
+    loginReason: loginState.reason || '',
+    openedGoogleUrl,
+    requestedContinueUrl: continueUrl,
+    needsUserAction: String(
+      Boolean(oauthUrl) || onGoogleAuthPage || Boolean(openedGoogleUrl) || loginState.loggedOut
+    ),
+  };
+};
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
@@ -137,12 +436,19 @@ const run = async () => {
     }
   } else if (input.action === 'new_page') {
     targetUrl = `${BASE_URL}/new`;
+  } else if (input.action === 'google_login_assist') {
+    targetUrl = LOGIN_URL;
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open Notion');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
+  }
+
+  let data: Record<string, string> | undefined;
+  if (input.action === 'google_login_assist') {
+    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Notion view') : undefined;
@@ -160,6 +466,7 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
+    ...(data ? ({ data } as any) : {}),
   };
 
   console.log(JSON.stringify(output, null, 2));

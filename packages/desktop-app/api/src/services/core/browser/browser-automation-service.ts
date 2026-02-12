@@ -45,6 +45,15 @@ interface ExtensionSessionRecord {
   tabId?: number;
 }
 
+interface ExtensionTypingVariabilityConfig {
+  enabled: boolean;
+  minDelayMs: number;
+  maxDelayMs: number;
+  pauseChance: number;
+  pauseMinMs: number;
+  pauseMaxMs: number;
+}
+
 type BrowserRuntimeVariant = 'playwright' | 'desktop' | 'extension';
 
 interface BrowserAutomationHmrState {
@@ -275,6 +284,61 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       ...(options ?? ({} as T)),
       skipAvailabilityCheck: true,
     } as T & { skipAvailabilityCheck: true };
+  }
+
+  private parseBooleanEnv(value: string | undefined): boolean | undefined {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const normalized = value.trim().toLowerCase();
+    if (!normalized) {
+      return undefined;
+    }
+    if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+      return true;
+    }
+    if (['0', 'false', 'no', 'off'].includes(normalized)) {
+      return false;
+    }
+    return undefined;
+  }
+
+  private parseNonNegativeIntegerEnv(value: string | undefined): number | undefined {
+    if (typeof value !== 'string' || value.trim().length === 0) {
+      return undefined;
+    }
+    const parsed = Number(value.trim());
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      return undefined;
+    }
+    return Math.floor(parsed);
+  }
+
+  private resolveExtensionTypingVariability(): ExtensionTypingVariabilityConfig {
+    const enabled = this.parseBooleanEnv(process.env.AGLIT_EXTENSION_TYPING_VARIABILITY) ?? true;
+    const minDelayMs =
+      this.parseNonNegativeIntegerEnv(process.env.AGLIT_EXTENSION_TYPING_MIN_DELAY_MS) ?? 18;
+    const maxDelayCandidate =
+      this.parseNonNegativeIntegerEnv(process.env.AGLIT_EXTENSION_TYPING_MAX_DELAY_MS) ?? 72;
+    const maxDelayMs = Math.max(minDelayMs, maxDelayCandidate);
+    const pauseChanceRaw = Number(process.env.AGLIT_EXTENSION_TYPING_PAUSE_CHANCE ?? '');
+    const pauseChance = Number.isFinite(pauseChanceRaw)
+      ? Math.max(0, Math.min(1, pauseChanceRaw))
+      : 0.12;
+    const pauseMinMs =
+      this.parseNonNegativeIntegerEnv(process.env.AGLIT_EXTENSION_TYPING_PAUSE_MIN_MS) ?? 90;
+    const pauseMaxCandidate =
+      this.parseNonNegativeIntegerEnv(process.env.AGLIT_EXTENSION_TYPING_PAUSE_MAX_MS) ?? 240;
+    const pauseMaxMs = Math.max(pauseMinMs, pauseMaxCandidate);
+
+    return {
+      enabled,
+      minDelayMs,
+      maxDelayMs,
+      pauseChance,
+      pauseMinMs,
+      pauseMaxMs,
+    };
   }
 
   private findDesktopSession(
@@ -2002,24 +2066,22 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         extensionAttempted = true;
         const extensionSession = this.getExtensionSessionByWindowId(trimmedWindowId);
         const normalizedWindowId = this.normalizeExtensionWindowId(trimmedWindowId);
-        // Only trust windowId as tabId when it is clearly an extension window reference.
         const windowIdTabId =
-          (extensionSession ||
-            trimmedWindowId.startsWith(BrowserAutomationService.EXTENSION_STREAM_PREFIX)) &&
-          normalizedWindowId &&
-          this.isNumericWindowId(normalizedWindowId)
+          normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
             ? Number.parseInt(normalizedWindowId, 10)
             : undefined;
+        const explicitTabId = typeof options?.tabId === 'number' ? options.tabId : undefined;
+        const sessionTabId =
+          typeof extensionSession?.tabId === 'number' ? extensionSession.tabId : undefined;
         let resolvedTabId =
-          typeof options?.tabId === 'number'
-            ? options.tabId
-            : typeof extensionSession?.tabId === 'number'
-              ? extensionSession.tabId
+          explicitTabId !== undefined
+            ? explicitTabId
+            : sessionTabId !== undefined
+              ? sessionTabId
               : windowIdTabId;
-        const explicitTargetRequested =
-          typeof options?.tabId === 'number' ||
-          typeof extensionSession?.tabId === 'number' ||
-          typeof windowIdTabId === 'number';
+        // "Explicit" means the caller pinned a tab id or we already have one tracked for session.
+        // A numeric windowId is treated as a strong hint only when it resolves to a real scriptable tab.
+        let explicitTargetRequested = explicitTabId !== undefined || sessionTabId !== undefined;
 
         let cachedTabs: Awaited<ReturnType<typeof this.chromeExtensionService.listTabs>> | null =
           null;
@@ -2039,7 +2101,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
                 tab.id === resolvedTabId &&
                 !this.isExtensionRestrictedUrl(tab.url)
             );
-            if (!matchingTab) {
+            if (matchingTab) {
+              if (!explicitTargetRequested && resolvedTabId === windowIdTabId) {
+                explicitTargetRequested = true;
+              }
+            } else {
               resolvedTabId = undefined;
             }
           } catch {
@@ -2252,37 +2318,99 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const tabId = options.tabId;
       const shouldClear = options.clearBehavior === 'selectAllDelete';
       const shouldPressEnter = Boolean(options.pressEnter);
-      const code = `(() => {
+      const typingVariability = this.resolveExtensionTypingVariability();
+      const code = `(async () => {
         const value = ${JSON.stringify(text)};
         const clear = ${JSON.stringify(shouldClear)};
         const pressEnter = ${JSON.stringify(shouldPressEnter)};
+        const variability = ${JSON.stringify(typingVariability)};
+        const sleep = (ms) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+        const randomInt = (min, max) => {
+          const floorMin = Math.floor(Math.max(0, min));
+          const floorMax = Math.floor(Math.max(floorMin, max));
+          return floorMin + Math.floor(Math.random() * (floorMax - floorMin + 1));
+        };
+        const nextTypingDelay = () =>
+          variability.enabled ? randomInt(variability.minDelayMs, variability.maxDelayMs) : 0;
+        const maybePauseAfterChar = async char => {
+          if (!variability.enabled) return;
+          if (!/[\\s,.;:!?]/.test(char)) return;
+          if (Math.random() >= variability.pauseChance) return;
+          await sleep(randomInt(variability.pauseMinMs, variability.pauseMaxMs));
+        };
         const el = document.activeElement;
         if (!el) return { ok: false, error: 'No active element' };
         const isEditable = el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
         if (!isEditable) return { ok: false, error: 'Active element is not editable' };
-        const dispatchInput = () => {
-          el.dispatchEvent(new Event('input', { bubbles: true }));
+        const dispatchInput = char => {
+          try {
+            el.dispatchEvent(
+              new InputEvent('input', {
+                bubbles: true,
+                cancelable: false,
+                data: typeof char === 'string' ? char : null,
+                inputType: 'insertText',
+              })
+            );
+          } catch {
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        };
+        const dispatchChange = () => {
           el.dispatchEvent(new Event('change', { bubbles: true }));
         };
+        const setTypedValue = nextValue => {
+          if (el.isContentEditable) {
+            el.innerText = nextValue;
+            return;
+          }
+          el.value = nextValue;
+          if (typeof el.setSelectionRange === 'function') {
+            const caret = nextValue.length;
+            el.setSelectionRange(caret, caret);
+          }
+        };
+
         if (el.isContentEditable) {
           if (clear) {
             el.innerText = '';
           }
-          el.innerText = value;
-          dispatchInput();
-        } else {
-          if (clear) {
-            el.value = '';
+        } else if (clear) {
+          el.value = '';
+          if (typeof el.setSelectionRange === 'function') {
+            el.setSelectionRange(0, 0);
           }
-          el.value = value;
-          dispatchInput();
         }
+
+        let typedValue = '';
+        for (const char of value) {
+          typedValue += char;
+          setTypedValue(typedValue);
+          dispatchInput(char);
+          await sleep(nextTypingDelay());
+          await maybePauseAfterChar(char);
+        }
+
+        if (value.length === 0) {
+          setTypedValue('');
+        } else {
+          setTypedValue(typedValue);
+        }
+        dispatchChange();
+
         if (pressEnter) {
-          const evt = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true });
-          el.dispatchEvent(evt);
+          const eventInit = {
+            key: 'Enter',
+            code: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          };
+          el.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+          el.dispatchEvent(new KeyboardEvent('keypress', eventInit));
           el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+          await sleep(nextTypingDelay());
         }
-        return { ok: true };
+        return { ok: true, typedCharacters: value.length, variabilityEnabled: variability.enabled };
       })()`;
       const result = await this.chromeExtensionService.executeJavaScript(
         code,

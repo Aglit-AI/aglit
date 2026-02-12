@@ -86,8 +86,9 @@ export interface ChatgptToolInput {
     | 'edit_image'
     | 'search_conversations'
     | 'new_chat'
-    | 'open_settings';
-  /** Prompt to send for ask action. */
+    | 'open_settings'
+    | 'google_login_assist';
+  /** Prompt to send for ask/generate_image/edit_image actions. For image-to-3D prep with edit_image, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
   prompt?: string;
   /** Absolute file path to an image to upload for edit_image action. */
   imageFilePath?: string;
@@ -95,6 +96,8 @@ export interface ChatgptToolInput {
   query?: string;
   /** Open the first matching conversation after search. */
   openFirst?: boolean;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://chatgpt.com. */
+  continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -141,13 +144,21 @@ export interface ChatgptToolOutput {
 
 export interface ClaudeToolInput {
   /** Action to perform on Claude. */
-  action: 'open' | 'ask' | 'search_conversations' | 'new_chat' | 'open_settings';
+  action:
+    | 'open'
+    | 'ask'
+    | 'search_conversations'
+    | 'new_chat'
+    | 'open_settings'
+    | 'google_login_assist';
   /** Prompt to send for ask action. */
   prompt?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
   /** Open the first matching conversation after search. */
   openFirst?: boolean;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://claude.ai. */
+  continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -501,7 +512,8 @@ export interface GeminiToolInput {
     | 'check_status'
     | 'search_conversations'
     | 'new_chat'
-    | 'open_settings';
+    | 'open_settings'
+    | 'google_login_assist';
   /** Prompt to send for ask/send_chat/generate_image/attach_image actions. */
   prompt?: string;
   /** Path to image file to attach (for attach_image action). */
@@ -510,6 +522,8 @@ export interface GeminiToolInput {
   query?: string;
   /** Open the first matching conversation after search. */
   openFirst?: boolean;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://gemini.google.com/app. */
+  continueUrl?: string;
   /** Wait for and capture the AI response (for send_chat action). */
   waitForResponse?: boolean;
   /** When true, prefer p1_browser click/type_text (CDP/extension path) over execute_javascript for sending prompts. */
@@ -626,9 +640,12 @@ export interface GoogleToolInput {
     | 'search_maps'
     | 'open_gmail'
     | 'open_calendar'
-    | 'switch_account';
+    | 'switch_account'
+    | 'google_login_assist';
   /** Query string for search actions. */
   query?: string;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://www.google.com. */
+  continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -656,6 +673,7 @@ export interface GoogleToolOutput {
     indexUri?: string;
     windowId?: string;
   };
+  data?: Record<string, string>;
   error?: string;
 }
 
@@ -706,7 +724,14 @@ export interface GoogleCalendarToolOutput {
 
 export interface GrokToolInput {
   /** Action to perform on Grok. */
-  action: 'open' | 'ask' | 'imagine' | 'search_conversations' | 'new_chat' | 'open_settings';
+  action:
+    | 'open'
+    | 'ask'
+    | 'imagine'
+    | 'search_conversations'
+    | 'new_chat'
+    | 'open_settings'
+    | 'google_login_assist';
   /** Prompt to send for ask action. */
   prompt?: string;
   /** For action=imagine, which kind of media to generate. */
@@ -723,6 +748,8 @@ export interface GrokToolInput {
   startImageUrl?: string;
   /** For action=imagine, optional absolute file path to upload as the start image. */
   startImageFilePath?: string;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://grok.com. */
+  continueUrl?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
   /** Open the first matching conversation after search. */
@@ -862,7 +889,8 @@ export interface LinkedinToolInput {
     | 'make_post'
     | 'delete_post'
     | 'view_messages'
-    | 'send_message';
+    | 'send_message'
+    | 'google_login_assist';
   /** Query string for search actions. */
   query?: string;
   /** Text for new LinkedIn posts. */
@@ -879,6 +907,8 @@ export interface LinkedinToolInput {
   recipientProfileUrl?: string;
   /** LinkedIn messaging thread URL. */
   threadUrl?: string;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://www.linkedin.com. */
+  continueUrl?: string;
   /** Confirm deletion prompt when removing a post. */
   confirmDelete?: boolean;
   /** Reuse an existing browser window ID. */
@@ -976,12 +1006,14 @@ export interface MeshyWebToolInput {
   action:
     | 'open'
     | 'login'
+    | 'google_login_assist'
     | 'open_asset'
     | 'create_3d_from_text'
     | 'create_3d_from_image'
     | 'texture_with_images'
     | 'list_assets'
     | 'download_asset'
+    | 'download_all_assets'
     | 'rig_humanoid';
   /** Prompt/description for create_3d_from_text, create_3d_from_image, or texture_with_images. */
   prompt?: string;
@@ -995,10 +1027,16 @@ export interface MeshyWebToolInput {
   textureImageUrls?: string[];
   /** For open_asset/texture_with_images/download_asset/rig_humanoid: Meshy asset/task URL to open first. If omitted (where allowed), the tool operates on the currently-open Meshy tab/windowId. */
   assetUrl?: string;
-  /** For download_asset: preferred format to download. Note: STL is geometry-only (no textures). Prefer GLB for colored/textured models. */
+  /** Preferred format to download (default: glb). Note: STL is geometry-only (no textures). Prefer GLB for colored/textured models. */
   format?: 'glb' | 'fbx' | 'obj' | 'stl' | 'usdz' | 'any';
   /** For download_asset: also try to download texture image files when links are discoverable in the UI. */
   downloadTextures?: boolean;
+  /** For download_all_assets: max number of assets to download (from currently-visible library grid after scrolling). */
+  limit?: number;
+  /** For download_all_assets: how many times to scroll the assets page to load more items before downloading. */
+  scrollPages?: number;
+  /** For download_all_assets: if openInAvatar=true, spawn up to this many downloaded models into the Avatar scene. */
+  openCount?: number;
   /** For create/texture/rig actions: 'await' waits for the task to finish and exports to be available, then downloads the result. 'start' only kicks off the job and returns quickly with a task URL. */
   mode?: 'await' | 'start';
   /** For create_3d_from_text/create_3d_from_image/texture_with_images: max wait for result. */
@@ -1009,8 +1047,10 @@ export interface MeshyWebToolInput {
   openInAvatar?: boolean;
   /** Custom tool execution timeout override (ms). Use when you want to await long Meshy generations. */
   timeoutMs?: number;
-  /** Reuse an existing browser window ID. */
+  /** Explicit browser window ID override. If omitted, Meshy uses a dedicated automation window to avoid interfering with user browsing tabs. */
   windowId?: string;
+  /** If true (and windowId is omitted), reuse the previously saved Meshy window for this chat session. Default false keeps Meshy isolated from user tabs. */
+  reuseWindowId?: boolean;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1090,13 +1130,15 @@ export interface NetflixToolOutput {
 
 export interface NotionToolInput {
   /** Action to perform on Notion. */
-  action: 'open' | 'search' | 'open_page' | 'new_page';
+  action: 'open' | 'search' | 'open_page' | 'new_page' | 'google_login_assist';
   /** Search query for searching Notion content. */
   query?: string;
   /** Page ID for open_page action. */
   pageId?: string;
   /** Optional page path slug for open_page action. */
   pagePath?: string;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://www.notion.so. */
+  continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -1126,6 +1168,7 @@ export interface NotionToolOutput {
     indexUri?: string;
     windowId?: string;
   };
+  data?: Record<string, string>;
   error?: string;
 }
 
@@ -1264,8 +1307,9 @@ export interface SunoToolInput {
     | 'edit_song'
     | 'list_songs'
     | 'play_song'
-    | 'download_audio';
-  /** Local audio/video file path to upload as an Audio Input (generate_from_audio). */
+    | 'download_audio'
+    | 'google_login_assist';
+  /** Local audio/video file path to upload as an Audio Input (generate_from_audio). Prefer a cropped music-only segment with spoken commands removed. */
   audioPath?: string;
   /** Prompt or description for generating a song. */
   prompt?: string;
@@ -1281,6 +1325,8 @@ export interface SunoToolInput {
   songUrl?: string;
   /** Suno song ID for play actions. */
   songId?: string;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://suno.com/create. */
+  continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -1489,13 +1535,15 @@ export interface YahooToolOutput {
 
 export interface YoutubeToolInput {
   /** Action to perform on YouTube. */
-  action: 'open' | 'search' | 'play' | 'get_transcription';
+  action: 'open' | 'search' | 'play' | 'get_transcription' | 'google_login_assist';
   /** Query string for search/play actions. */
   query?: string;
   /** Direct YouTube URL for transcription. */
   videoUrl?: string;
   /** YouTube video ID for transcription. */
   videoId?: string;
+  /** For google_login_assist: where Google should return after account selection. Defaults to https://www.youtube.com. */
+  continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */

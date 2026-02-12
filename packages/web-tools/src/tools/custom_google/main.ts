@@ -3,7 +3,7 @@ import type { GoogleToolInput, GoogleToolOutput } from './shared/action-tool-typ
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
-type GoogleAction = GoogleToolInput['action'];
+type GoogleAction = GoogleToolInput['action'] | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -43,6 +43,7 @@ type NormalizedInput = GoogleToolInput & {
   action: GoogleAction;
   waitMs: number;
   returnView: boolean;
+  continueUrl?: string;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -56,6 +57,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'open_gmail',
     'open_calendar',
     'switch_account',
+    'google_login_assist',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -66,6 +68,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   return {
     action,
     query: parseString(raw.query),
+    continueUrl: parseString((raw as any).continueUrl),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as GoogleToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -178,6 +181,9 @@ const run = async () => {
     targetUrl = 'https://calendar.google.com';
   } else if (input.action === 'switch_account') {
     targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(BASE_URL)}`;
+  } else if (input.action === 'google_login_assist') {
+    const continueUrl = input.continueUrl || BASE_URL;
+    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`;
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open Google');
@@ -199,6 +205,15 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
+    ...(input.action === 'google_login_assist'
+      ? ({
+          data: {
+            loginAssist: 'google_account_chooser_opened',
+            continueUrl: input.continueUrl || BASE_URL,
+            needsUserAction: 'true',
+          },
+        } as any)
+      : {}),
   };
 
   console.log(JSON.stringify(output, null, 2));

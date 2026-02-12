@@ -14,7 +14,7 @@ import {
   unwrapToolResult,
 } from './shared/runtime';
 
-type MeshyAction = MeshyWebToolInput['action'];
+type MeshyAction = MeshyWebToolInput['action'] | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -211,6 +211,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const allowed: MeshyAction[] = [
     'open',
     'login',
+    'google_login_assist',
     'open_asset',
     'create_3d_from_text',
     'create_3d_from_image',
@@ -1640,10 +1641,19 @@ const uploadFileToInput = async (
   });
   const result = unwrapToolResult(response) || {};
   const rawResult = (response as any)?.data?.result ?? (response as any)?.result ?? null;
+  const rawMetaAgentToolError =
+    rawResult?._meta?.agentToolError === true || (response as any)?._meta?.agentToolError === true;
   const rawIsError =
     rawResult?.isError === true ||
     rawResult?.is_error === true ||
     (typeof rawResult?.error === 'string' && rawResult.error.trim().length > 0);
+  const rawText =
+    typeof rawResult?.content?.[0]?.text === 'string' ? String(rawResult.content[0].text) : '';
+  const rawTextLooksError =
+    rawText.trim().length > 0 &&
+    (/^❌\s*Error:/i.test(rawText) ||
+      /^Error:/i.test(rawText) ||
+      /failed via chrome extension/i.test(rawText));
   const rawTextError =
     typeof rawResult?.content?.[0]?.text === 'string' &&
     String(rawResult.content[0].text).trim().length > 0
@@ -1651,16 +1661,17 @@ const uploadFileToInput = async (
           .replace(/^❌\s*Error:\s*/i, '')
           .trim()
       : undefined;
+  const rawFailed = rawIsError || rawMetaAgentToolError || rawTextLooksError;
   const mergedError =
-    (rawIsError && rawTextError) ||
-    (rawIsError && typeof rawResult?.error === 'string' ? rawResult.error : undefined) ||
+    (rawFailed && rawTextError) ||
+    (rawFailed && typeof rawResult?.error === 'string' ? rawResult.error : undefined) ||
     (typeof (result as any)?.error === 'string' ? String((result as any).error) : undefined);
 
   return {
     ...(result as any),
-    isError: rawIsError || (result as any)?.isError === true,
-    is_error: rawIsError || (result as any)?.is_error === true,
-    rawIsError,
+    isError: rawFailed || (result as any)?.isError === true,
+    is_error: rawFailed || (result as any)?.is_error === true,
+    rawIsError: rawFailed,
     rawError: mergedError,
     error: mergedError,
   };
@@ -1690,6 +1701,184 @@ const summarizeBrowserFileSelectResult = (result: unknown) => {
             : 'unknown_error'
       : undefined,
   };
+};
+
+type UploadSurfaceSnapshot = {
+  targetFound: boolean;
+  targetFileCount: number;
+  targetFileNames: string[];
+  anyFileCount: number;
+  anyFileNames: string[];
+  matchedFileInTarget: boolean;
+  matchedFileInAnyInput: boolean;
+  textHasName: boolean;
+  textHasStem: boolean;
+  previewCount: number;
+  attachmentLikeCount: number;
+  progressVisible: boolean;
+};
+
+const collectUploadSurfaceSnapshot = async (
+  windowId: string,
+  selector: string,
+  filePath: string
+): Promise<UploadSurfaceSnapshot> => {
+  const fileName = path.basename(filePath);
+  const fileStem = fileName.replace(/\.[^.]+$/, '');
+  const script = `(() => {
+  const selector = ${JSON.stringify(selector)};
+  const fileName = ${JSON.stringify(fileName)};
+  const fileStem = ${JSON.stringify(fileStem)};
+  const lower = (v) => String(v || '').toLowerCase();
+  const norm = (v) => lower(v).replace(/\\s+/g, ' ').trim();
+  const eqName = (a, b) => norm(a) === norm(b);
+  const containsName = (arr, candidate) => arr.some(v => eqName(v, candidate));
+  const containsStem = (text, stem) => !!stem && norm(text).includes(norm(stem));
+
+  const allInputs = Array.from(document.querySelectorAll('input[type="file"]')).filter(
+    el => el instanceof HTMLInputElement
+  );
+  const target =
+    selector && document.querySelector(selector) instanceof HTMLInputElement
+      ? (document.querySelector(selector) as HTMLInputElement)
+      : null;
+
+  const namesFrom = (input) => {
+    try {
+      return Array.from(input.files || [])
+        .map(f => String(f?.name || '').trim())
+        .filter(Boolean)
+        .slice(0, 20);
+    } catch {
+      return [];
+    }
+  };
+
+  const targetFileNames = target ? namesFrom(target) : [];
+  const anyFileNames = allInputs
+    .flatMap(input => namesFrom(input))
+    .filter(Boolean)
+    .slice(0, 200);
+
+  const bodyText = norm(document.body?.innerText || document.body?.textContent || '');
+  const textHasName = !!fileName && bodyText.includes(norm(fileName));
+  const textHasStem = containsStem(bodyText, fileStem);
+
+  const scope = (target?.closest('form, section, article, main, div') || document.body) as ParentNode;
+  const previewCount = Array.from(scope.querySelectorAll('img'))
+    .filter(img => {
+      if (!(img instanceof HTMLImageElement)) return false;
+      const w = img.naturalWidth || img.width || 0;
+      const h = img.naturalHeight || img.height || 0;
+      return w >= 64 && h >= 64;
+    })
+    .length;
+
+  const attachmentLikeCount = document.querySelectorAll(
+    '[data-testid*="upload" i], [data-testid*="file" i], [data-testid*="attachment" i], [aria-label*="remove" i], [aria-label*="uploaded" i], [class*="upload" i], [class*="attachment" i]'
+  ).length;
+
+  const progressVisible = Boolean(
+    document.querySelector(
+      '[role="progressbar"], [aria-busy="true"], [data-testid*="upload-progress" i], [aria-label*="uploading" i], [aria-label*="processing" i]'
+    )
+  );
+
+  const matchedFileInTarget = containsName(targetFileNames, fileName);
+  const matchedFileInAnyInput =
+    containsName(anyFileNames, fileName) ||
+    (fileStem
+      ? anyFileNames.some(name => {
+          const stem = String(name || '').replace(/\\.[^.]+$/, '');
+          return eqName(stem, fileStem);
+        })
+      : false);
+
+  return {
+    targetFound: Boolean(target),
+    targetFileCount: targetFileNames.length,
+    targetFileNames,
+    anyFileCount: anyFileNames.length,
+    anyFileNames,
+    matchedFileInTarget,
+    matchedFileInAnyInput,
+    textHasName,
+    textHasStem,
+    previewCount,
+    attachmentLikeCount,
+    progressVisible
+  };
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Inspect Meshy upload surface');
+  if (!result || typeof result !== 'object') {
+    return {
+      targetFound: false,
+      targetFileCount: 0,
+      targetFileNames: [],
+      anyFileCount: 0,
+      anyFileNames: [],
+      matchedFileInTarget: false,
+      matchedFileInAnyInput: false,
+      textHasName: false,
+      textHasStem: false,
+      previewCount: 0,
+      attachmentLikeCount: 0,
+      progressVisible: false,
+    };
+  }
+  const r = result as Record<string, unknown>;
+  return {
+    targetFound: Boolean(r.targetFound),
+    targetFileCount: typeof r.targetFileCount === 'number' ? r.targetFileCount : 0,
+    targetFileNames: Array.isArray(r.targetFileNames)
+      ? r.targetFileNames.map(v => String(v || '')).filter(Boolean)
+      : [],
+    anyFileCount: typeof r.anyFileCount === 'number' ? r.anyFileCount : 0,
+    anyFileNames: Array.isArray(r.anyFileNames)
+      ? r.anyFileNames.map(v => String(v || '')).filter(Boolean)
+      : [],
+    matchedFileInTarget: Boolean(r.matchedFileInTarget),
+    matchedFileInAnyInput: Boolean(r.matchedFileInAnyInput),
+    textHasName: Boolean(r.textHasName),
+    textHasStem: Boolean(r.textHasStem),
+    previewCount: typeof r.previewCount === 'number' ? r.previewCount : 0,
+    attachmentLikeCount: typeof r.attachmentLikeCount === 'number' ? r.attachmentLikeCount : 0,
+    progressVisible: Boolean(r.progressVisible),
+  };
+};
+
+const uploadSurfaceLooksQueued = (
+  before: UploadSurfaceSnapshot,
+  after: UploadSurfaceSnapshot
+): boolean => {
+  if (after.matchedFileInTarget || after.matchedFileInAnyInput) return true;
+  if (!before.textHasName && after.textHasName) return true;
+  if (!before.textHasStem && after.textHasStem) return true;
+  if (after.anyFileCount > before.anyFileCount) return true;
+  if (after.targetFileCount > before.targetFileCount) return true;
+  if (after.attachmentLikeCount > before.attachmentLikeCount) return true;
+  if (after.previewCount > before.previewCount && (after.progressVisible || after.textHasStem))
+    return true;
+  return false;
+};
+
+const waitForUploadSurfaceQueueEvidence = async (
+  windowId: string,
+  selector: string,
+  filePath: string,
+  before: UploadSurfaceSnapshot,
+  timeoutMs: number
+): Promise<{ ok: boolean; before: UploadSurfaceSnapshot; after: UploadSurfaceSnapshot }> => {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let latest = before;
+  while (Date.now() < deadline) {
+    latest = await collectUploadSurfaceSnapshot(windowId, selector, filePath).catch(() => latest);
+    if (uploadSurfaceLooksQueued(before, latest)) {
+      return { ok: true, before, after: latest };
+    }
+    await sleep(500);
+  }
+  return { ok: uploadSurfaceLooksQueued(before, latest), before, after: latest };
 };
 
 const CREDITS_ERROR_RE =
@@ -3138,9 +3327,16 @@ const run = async () => {
     });
   }
   await installNoNewTabGuard(nav.windowId).catch(() => null);
+  // Keep Chrome memory stable across retries: collapse stale Meshy tabs early,
+  // not only at successful action completion.
+  await closeExtraMeshyTabs(nav.windowId, nav.url).catch(() => null);
   if (input.waitMs) await sleep(input.waitMs);
 
-  if (input.action !== 'open' && input.action !== 'login') {
+  if (
+    input.action !== 'open' &&
+    input.action !== 'login' &&
+    input.action !== 'google_login_assist'
+  ) {
     let auth = await ensureLoggedInOrExplain(nav.windowId);
     // Recover from blank/404 pages by navigating to a stable entrypoint and re-checking.
     if (!auth.ok && (auth.reason === 'bad_page' || auth.reason === 'empty_page')) {
@@ -3154,6 +3350,8 @@ const run = async () => {
     const resolvedAuth = await resolveMeshyAccountCompletionIfNeeded(nav.windowId, auth);
     auth = resolvedAuth.auth;
     if (!auth.ok) {
+      const keepUrl = (await getCurrentUrl(nav.windowId).catch(() => undefined)) || nav.url;
+      await closeExtraMeshyTabs(nav.windowId, keepUrl).catch(() => null);
       if (auth.reason === 'account_completion') {
         throw buildAccountCompletionError(
           typeof resolvedAuth.recovery?.detail === 'string'
@@ -3505,7 +3703,7 @@ const run = async () => {
       ...(data || {}),
       tabCleanup: await closeExtraMeshyTabs(opened.windowId, finalUrl).catch(() => undefined),
     };
-  } else if (input.action === 'login') {
+  } else if (input.action === 'login' || input.action === 'google_login_assist') {
     // Best-effort login initiation. We can click through to Google OAuth, but user may still need
     // to complete the flow (account selection, 2FA) in the browser.
     const origin = getOrigin(nav.url);
@@ -3787,6 +3985,11 @@ const run = async () => {
         'Could not find an <input type="file"> on the Meshy page to upload the source image.'
       );
     }
+    const uploadSurfaceBefore = await collectUploadSurfaceSnapshot(
+      nav.windowId,
+      fileInput.selector,
+      localImagePath
+    ).catch(() => null);
     const selectResultRaw = await uploadFileToInput(
       nav.windowId,
       fileInput.selector,
@@ -3815,6 +4018,37 @@ const run = async () => {
         `Meshy image upload failed: ${
           selectResult?.error || 'browser select_file did not report success'
         }${debugArtifactPath ? ` (debug artifact: ${debugArtifactPath})` : ''}`
+      );
+    }
+    const uploadQueueEvidence =
+      uploadSurfaceBefore &&
+      (await waitForUploadSurfaceQueueEvidence(
+        nav.windowId,
+        fileInput.selector,
+        localImagePath,
+        uploadSurfaceBefore,
+        9000
+      ));
+    if (uploadSurfaceBefore && (!uploadQueueEvidence || !uploadQueueEvidence.ok)) {
+      const debugArtifactPath = writeSessionDebugArtifact(
+        agentId,
+        sessionId,
+        'image_upload_error',
+        {
+          action: input.action,
+          reason: 'upload_not_queued',
+          localImagePath,
+          fileSelector: fileInput.selector,
+          windowId: nav.windowId,
+          browser: getBrowserCapturePaths(agentId, sessionId, nav.windowId),
+          selectResultRaw,
+          selectResult,
+          uploadQueueEvidence,
+          createdAt: new Date().toISOString(),
+        }
+      );
+      throw new Error(
+        `Meshy image upload did not appear in the UI queue after select_file${debugArtifactPath ? ` (debug artifact: ${debugArtifactPath})` : ''}`
       );
     }
     await sleep(600);
@@ -3901,6 +4135,7 @@ const run = async () => {
       upload: fileInput,
       uploadRecovery,
       selectResult,
+      uploadQueueEvidence: uploadQueueEvidence || null,
       submit,
       submitRecovery: submitAttempt.recovery,
       links,
@@ -4008,8 +4243,18 @@ const run = async () => {
         );
       } else {
         const selectResults: ReturnType<typeof summarizeBrowserFileSelectResult>[] = [];
+        const uploadQueueEvidence: Array<{
+          ok: boolean;
+          before: UploadSurfaceSnapshot;
+          after: UploadSurfaceSnapshot;
+        } | null> = [];
         const uploadedPaths: string[] = [];
         for (const localPath of localPaths) {
+          const uploadSurfaceBefore = await collectUploadSurfaceSnapshot(
+            nav.windowId,
+            inputEl.selector,
+            localPath
+          ).catch(() => null);
           const selectResultRaw = await uploadFileToInput(
             nav.windowId,
             inputEl.selector,
@@ -4041,6 +4286,38 @@ const run = async () => {
               }${debugArtifactPath ? ` (debug artifact: ${debugArtifactPath})` : ''}`
             );
           }
+          const queueEvidence =
+            uploadSurfaceBefore &&
+            (await waitForUploadSurfaceQueueEvidence(
+              nav.windowId,
+              inputEl.selector,
+              localPath,
+              uploadSurfaceBefore,
+              9000
+            ));
+          uploadQueueEvidence.push(queueEvidence || null);
+          if (uploadSurfaceBefore && (!queueEvidence || !queueEvidence.ok)) {
+            const debugArtifactPath = writeSessionDebugArtifact(
+              agentId,
+              sessionId,
+              'texture_upload_error',
+              {
+                action: input.action,
+                reason: 'upload_not_queued',
+                localPath,
+                fileSelector: inputEl.selector,
+                windowId: nav.windowId,
+                browser: getBrowserCapturePaths(agentId, sessionId, nav.windowId),
+                selectResultRaw,
+                selectResult,
+                queueEvidence,
+                createdAt: new Date().toISOString(),
+              }
+            );
+            throw new Error(
+              `Meshy texture upload did not appear in the UI queue for ${path.basename(localPath)}${debugArtifactPath ? ` (debug artifact: ${debugArtifactPath})` : ''}`
+            );
+          }
           uploadedPaths.push(localPath);
           await sleep(450);
         }
@@ -4048,6 +4325,7 @@ const run = async () => {
           inputEl,
           selectResult: selectResults[selectResults.length - 1] ?? null,
           selectResults,
+          uploadQueueEvidence,
           uploaded: uploadedPaths,
         };
         await sleep(300);
