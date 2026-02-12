@@ -21,8 +21,6 @@ import {
   resolveToolOperationLabel,
 } from '../utils/toolDisplay';
 
-// ==================== Inline Helpers ====================
-
 const toTimestampValue = (value: Date | string | number | undefined): number | null => {
   if (!value) return null;
   if (value instanceof Date) {
@@ -162,9 +160,7 @@ interface MessageItemProps {
   wasSessionManuallyStopped: boolean;
   truncateToOneLine?: boolean;
   agentName?: string | null;
-  /** Current pending tool approval (to show loading state on matching pill) */
   pendingToolApproval?: SessionPausedAction | null;
-  /** ID of tool currently being approved */
   approvingToolId?: string | null;
 }
 
@@ -277,7 +273,6 @@ export const MessageItem = memo(function MessageItem({
   const attachments: SessionMessageAttachment[] = Array.isArray(message.attachments)
     ? (message.attachments as SessionMessageAttachment[])
     : [];
-
   const containerClass =
     isAssistantMessage || isSystemMessage
       ? 'flex justify-start px-1 sm:px-3'
@@ -372,7 +367,6 @@ export const MessageItem = memo(function MessageItem({
       (isSessionActive && !isLatestAssistant) ||
       (!isSessionActive && !shouldGlow));
   const thoughtClampClass = isThought ? 'line-clamp-3' : '';
-
   const assistantTextBaseClass = isFinalMessage
     ? 'text-white text-sm'
     : showAssistantThinkingStyle
@@ -632,9 +626,7 @@ export const MessageItem = memo(function MessageItem({
 
           <AttachmentList session={session} attachments={attachments} />
 
-          {/* Check if we need to show a synthetic pending tool pill */}
           {(() => {
-            // Show synthetic pill when: latest assistant message + pending approval + no matching tool in list
             const hasPendingTool = Boolean(
               pendingToolApproval &&
               pendingToolApproval.status === 'pending' &&
@@ -672,12 +664,10 @@ export const MessageItem = memo(function MessageItem({
                   const normalizedToolId = tool.toolId || tool.toolName || 'unknown_tool';
                   const displayName = String(resolveToolDisplayName(tool) || normalizedToolId);
                   const operationLabel = resolveToolOperationLabel(tool);
-                  // Format as "DisplayName: Action" if action exists, otherwise just displayName
                   const toolLabel = operationLabel
                     ? `${displayName}: ${operationLabel}`
                     : displayName;
                   const toolIcon = resolveToolAppIcon(tool);
-                  // Check if this tool matches the pending approval or is currently being approved
                   const isPendingApproval = doesExecutionMatchPendingApproval(
                     tool,
                     pendingToolApproval
@@ -730,15 +720,12 @@ export const MessageItem = memo(function MessageItem({
                     </button>
                   );
                 })}
-                {/* Synthetic pill for pending tool approval */}
                 {showSyntheticPill && pendingToolApproval?.tool && (
                   <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-amber-500/60 bg-amber-500/10 px-2.5 py-1 text-xs text-amber-200 transition">
                     {(() => {
-                      // Resolve icon: use appIcon from approval, or derive from tool name
                       const syntheticIcon =
                         pendingToolApproval.appIcon ||
                         deriveToolIcon(pendingToolApproval.tool.name);
-                      // Resolve display name
                       const syntheticExecution = {
                         toolName: pendingToolApproval.tool.name,
                         arguments: pendingToolApproval.tool.arguments,
@@ -752,7 +739,6 @@ export const MessageItem = memo(function MessageItem({
                         pendingToolApproval.tool.displayName ||
                         pendingToolApproval.tool.name ||
                         'Tool';
-                      // Extract action from arguments
                       const args = pendingToolApproval.tool.arguments;
                       const actionValue =
                         args?.action ?? args?.operation ?? args?.mode ?? args?.command;
@@ -766,7 +752,6 @@ export const MessageItem = memo(function MessageItem({
                               .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
                               .join(' ')
                           : null;
-                      // Format label as "DisplayName: Action" or just "DisplayName"
                       const fullLabel = actionLabel
                         ? `${displayName}: ${actionLabel}`
                         : displayName;
