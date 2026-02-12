@@ -27,20 +27,6 @@ except ImportError:
     def get_preprocessing_status():
         return {"available": False}
 
-# Check for faster-whisper
-try:
-    from faster_whisper import WhisperModel
-except ModuleNotFoundError as exc:
-    sys.stdout.write(json.dumps({
-        "error": (
-            "faster-whisper is required (install with `pip install faster-whisper`). "
-            f"Import failure: {exc}"
-        ),
-        "error_code": "FASTER_WHISPER_MISSING"
-    }))
-    sys.stdout.flush()
-    sys.exit(1)
-
 # Optional MLX Whisper (Apple Silicon)
 MLX_AVAILABLE = False
 MLX_MODEL_REPOS = {
@@ -61,6 +47,29 @@ except Exception:
     MLX_AVAILABLE = False
 
 USE_MLX = os.environ.get("AGLIT_WHISPER_USE_MLX", "1" if sys.platform == "darwin" else "0") == "1"
+
+# Optional faster-whisper (required for non-MLX fallback paths)
+FASTER_WHISPER_AVAILABLE = False
+FASTER_WHISPER_IMPORT_ERROR = ""
+WhisperModel = None
+
+try:
+    from faster_whisper import WhisperModel as _WhisperModel
+    WhisperModel = _WhisperModel
+    FASTER_WHISPER_AVAILABLE = True
+except ModuleNotFoundError as exc:
+    FASTER_WHISPER_IMPORT_ERROR = str(exc)
+
+if not (USE_MLX and MLX_AVAILABLE and sys.platform == "darwin") and not FASTER_WHISPER_AVAILABLE:
+    sys.stdout.write(json.dumps({
+        "error": (
+            "faster-whisper is required (install with `pip install faster-whisper`). "
+            f"Import failure: {FASTER_WHISPER_IMPORT_ERROR or 'unknown'}"
+        ),
+        "error_code": "FASTER_WHISPER_MISSING"
+    }))
+    sys.stdout.flush()
+    sys.exit(1)
 
 # Decode tuning (quality vs speed). Defaults are left to faster-whisper unless env overrides.
 def get_decode_options() -> dict:
@@ -216,8 +225,14 @@ def load_and_preprocess_audio(audio_path: str, sr: int = 16000) -> np.ndarray:
     return audio
 
 
-def get_model(model_name: str = "base", device: str = "auto", compute_type: str = "auto") -> WhisperModel:
+def get_model(model_name: str = "base", device: str = "auto", compute_type: str = "auto"):
     """Get or create a cached WhisperModel instance."""
+    if not FASTER_WHISPER_AVAILABLE or WhisperModel is None:
+        raise RuntimeError(
+            "faster-whisper is required for this transcription path "
+            f"(import error: {FASTER_WHISPER_IMPORT_ERROR or 'unknown'})"
+        )
+
     cache_key = f"{model_name}_{device}_{compute_type}"
 
     if cache_key not in _model_cache:
