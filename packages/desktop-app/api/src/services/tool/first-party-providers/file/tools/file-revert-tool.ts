@@ -1,8 +1,8 @@
 import { CallToolResult } from '@aglit-ai/types';
 import * as fs from 'fs';
 
-import { TerminalService } from '@api/services/core/terminal/terminal-automation-service';
-import { ToolExecutionContext } from '@api/services/tool/tool-provider-types';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
+import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   assertPathAllowedForRead,
   assertPathAllowedForWrite,

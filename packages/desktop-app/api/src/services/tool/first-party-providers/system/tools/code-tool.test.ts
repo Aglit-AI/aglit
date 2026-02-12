@@ -9,18 +9,18 @@ import type {
   HostConfigParams,
   ProviderAdapter,
   SanitizedArgs,
-} from '@api/services/provider/adapters/base-adapter';
+} from '../../../../provider/adapters/base-adapter';
 
-jest.mock('@api/services/core/terminal/terminal-automation-service', () => ({
+jest.mock('../../../../core/terminal/terminal-automation-service', () => ({
   TerminalService: class MockTerminalService {},
 }));
-jest.mock('@api/services/provider/adapters/claude-adapter', () => ({
+jest.mock('../../../../provider/adapters/claude-adapter', () => ({
   ClaudeAdapter: class MockClaudeAdapter {},
 }));
-jest.mock('@api/services/provider/adapters/codex-adapter', () => ({
+jest.mock('../../../../provider/adapters/codex-adapter', () => ({
   CodexAdapter: class MockCodexAdapter {},
 }));
-jest.mock('@api/services/provider/adapters/gemini-adapter', () => ({
+jest.mock('../../../../provider/adapters/gemini-adapter', () => ({
   GeminiAdapter: class MockGeminiAdapter {},
 }));
 

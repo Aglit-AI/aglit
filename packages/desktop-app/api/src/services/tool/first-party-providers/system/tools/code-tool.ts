@@ -5,18 +5,18 @@ import * as path from 'path';
 import type { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
-import { TerminalService } from '@api/services/core/terminal/terminal-automation-service';
+import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import type {
   EnvironmentContext,
   HostConfigParams,
   ProviderAdapter,
-} from '@api/services/provider/adapters/base-adapter';
-import { ClaudeAdapter } from '@api/services/provider/adapters/claude-adapter';
-import { CodexAdapter } from '@api/services/provider/adapters/codex-adapter';
-import { GeminiAdapter } from '@api/services/provider/adapters/gemini-adapter';
-import { PathManager } from '@api/utils/path-manager';
-import type { ToolExecutionContext } from '@api/services/tool/tool-provider-types';
-import { BaseTool } from '@api/services/tool/first-party-providers/base-tool';
+} from '../../../../provider/adapters/base-adapter';
+import { ClaudeAdapter } from '../../../../provider/adapters/claude-adapter';
+import { CodexAdapter } from '../../../../provider/adapters/codex-adapter';
+import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
+import { PathManager } from '../../../../../utils/path-manager';
+import type { ToolExecutionContext } from '../../../tool-provider-types';
+import { BaseTool } from '../../base-tool';
 
 type SupportedCodeProvider = 'claude' | 'codex' | 'gemini';
 
