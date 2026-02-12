@@ -473,7 +473,8 @@ function FormattedToolRequestAndResponseComponent({
 
   // Standard field names - all tools should use these
   const filePath = args.file_path as string | undefined;
-  const content = args.content as string | undefined;
+  const content =
+    (args.content as string | undefined) ?? (args.target_content as string | undefined);
   const language = getLanguageFromPath(filePath);
 
   // Extract diff from result metadata (file_update tool stores it here)
@@ -490,6 +491,12 @@ function FormattedToolRequestAndResponseComponent({
     (resultMeta?.diffText as string | undefined) ??
     (args.previewDiff as string | undefined) ??
     (args.diff as string | undefined);
+  const assetEventMetadata = (previewMeta?.assetEvent as Record<string, unknown> | undefined)
+    ?.metadata as Record<string, unknown> | undefined;
+  const viewMimeType =
+    (resultMeta?.mimeType as string | undefined) ??
+    (previewMeta?.mimeType as string | undefined) ??
+    (assetEventMetadata?.mimeType as string | undefined);
 
   const resultContent = useMemo(() => {
     if (!result) return null;
@@ -627,6 +634,7 @@ function FormattedToolRequestAndResponseComponent({
             <FileWritePreview filePath={filePath!} content={content || ''} language={language} />
           );
         case 'update':
+        case 'revert':
           return (
             <FileUpdatePreview
               filePath={filePath!}
@@ -643,6 +651,7 @@ function FormattedToolRequestAndResponseComponent({
               filePath={filePath!}
               content={showResponse ? (resultContent ?? undefined) : undefined}
               language={language}
+              mimeType={showResponse ? viewMimeType : undefined}
             />
           );
         case 'image_analyze':

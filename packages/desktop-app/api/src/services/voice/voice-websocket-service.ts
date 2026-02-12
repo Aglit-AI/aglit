@@ -3852,7 +3852,8 @@ class VoiceWebSocketService {
 
     if (normalized === 'p1_file' || normalized.startsWith('p1_file')) {
       if (action === 'view' || action === 'read') return 'Read a file';
-      if (action === 'write' || action === 'update' || action === 'append') return 'Save a file';
+      if (action === 'write' || action === 'update' || action === 'append' || action === 'revert')
+        return 'Save a file';
       if (action === 'delete') return 'Delete a file';
       return 'Work with files';
     }

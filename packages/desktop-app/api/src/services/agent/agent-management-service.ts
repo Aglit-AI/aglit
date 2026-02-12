@@ -194,7 +194,7 @@ const buildFriendlyToolAction = (
   }
   if (normalized.startsWith('p1_file')) {
     if (action === 'view' || action === 'read') return 'read a file';
-    if (action === 'write' || action === 'update' || action === 'append') {
+    if (action === 'write' || action === 'update' || action === 'append' || action === 'revert') {
       return 'save a file';
     }
     if (action === 'delete') return 'delete a file';

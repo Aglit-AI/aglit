@@ -37,6 +37,12 @@ const PROVIDERS_WITH_VIEW_IMAGE_TOOL = new Set(['codex']);
 // Note: We intentionally exclude Gemini here. Gemini should prefer its native read_file tool on the
 // session-read link (no base64) rather than consuming large image blobs in tool results.
 const PROVIDERS_SUPPORTING_TOOL_RESULT_IMAGES = new Set(['claude', 'qwen']);
+const MODEL_MIME_HINTS = ['gltf', 'stl', 'fbx', 'obj', 'usdz'];
+
+function is3DModelMimeType(mimeType: string): boolean {
+  const normalized = (mimeType || '').toLowerCase();
+  return MODEL_MIME_HINTS.some(hint => normalized.includes(hint));
+}
 
 export class ViewFileTool {
   get name(): string {
@@ -137,6 +143,7 @@ export class ViewFileTool {
       // Check if binary file
       const mimeType = inferMimeTypeFromPath(absolutePath);
       const isImage = mimeType.startsWith('image/');
+      const is3DModel = is3DModelMimeType(mimeType);
       if (isBinaryFilePath(absolutePath)) {
         const fileSize = formatFileSize(stats.size);
         const isUserInitiated = (args as any)?.__userInitiated === true;
@@ -228,6 +235,8 @@ export class ViewFileTool {
               operation: 'file_view',
               fileSize: stats.size,
               isBinary: true,
+              is3DModel,
+              mimeType,
             },
           });
 
@@ -281,6 +290,8 @@ export class ViewFileTool {
             filePath: absolutePath,
             action: 'file_view',
             isBinary: true,
+            is3DModel,
+            mimeType,
             fileSize: stats.size,
             sessionReadPath,
             sessionReadLinkType,

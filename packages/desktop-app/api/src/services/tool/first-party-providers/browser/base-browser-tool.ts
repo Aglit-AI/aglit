@@ -866,10 +866,13 @@ export abstract class BaseBrowserTool extends BaseTool {
       // Get appId from result _meta only (not metadata), fall back to window manager lookup
       let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       const isExtensionSession = this.browserService.isExtensionSession(sessionId, agentId);
-      const normalizedExtensionWindowId =
-        isExtensionSession && windowId?.startsWith('browser-tab:')
-          ? windowId.replace(/^browser-tab:/i, '')
-          : windowId;
+      const normalizedExtensionWindowId = isExtensionSession
+        ? windowId.replace(/^browser-tab:/i, '').trim()
+        : windowId;
+      const extensionStreamWindowId = isExtensionSession
+        ? this.browserService.resolveExtensionStreamWindowId(sessionId, normalizedExtensionWindowId)
+        : undefined;
+      const metadataWindowId = extensionStreamWindowId ?? normalizedExtensionWindowId;
 
       // If appId is missing but we have windowId, look it up from window management service
       if (!appId && windowId && !isExtensionSession) {
@@ -901,11 +904,14 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
 
       const streamId = isExtensionSession
-        ? this.browserService.getExtensionStreamId(normalizedExtensionWindowId ?? windowId)
+        ? extensionStreamWindowId
+          ? this.browserService.getExtensionStreamId(extensionStreamWindowId)
+          : undefined
         : windowId;
 
       console.log(`[BaseBrowserTool] Derived stream ID for annotation:`, {
         windowId,
+        extensionStreamWindowId,
         streamId,
       });
 
@@ -914,13 +920,31 @@ export abstract class BaseBrowserTool extends BaseTool {
         annotatedResult.metadata = {};
       }
       (annotatedResult.metadata as Record<string, unknown>).appId = appId;
-      (annotatedResult.metadata as Record<string, unknown>).windowId =
-        normalizedExtensionWindowId ?? windowId;
-      (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
+      (annotatedResult.metadata as Record<string, unknown>).windowId = metadataWindowId;
+      if (streamId) {
+        (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
+      }
       (annotatedResult._meta as Record<string, unknown>).appId = appId;
-      (annotatedResult._meta as Record<string, unknown>).windowId =
-        normalizedExtensionWindowId ?? windowId;
-      (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
+      (annotatedResult._meta as Record<string, unknown>).windowId = metadataWindowId;
+      if (streamId) {
+        (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
+      }
+
+      if (isExtensionSession && !extensionStreamWindowId) {
+        console.warn(
+          '[BaseBrowserTool] Skipping stream annotation for extension action without numeric tab id',
+          {
+            sessionId,
+            windowId,
+            normalizedExtensionWindowId,
+          }
+        );
+        return annotatedResult;
+      }
+
+      if (!streamId) {
+        return annotatedResult;
+      }
 
       const streamControllerService = container.resolve(LiveStreamControllerService);
       await streamControllerService.annotateStreamAction({

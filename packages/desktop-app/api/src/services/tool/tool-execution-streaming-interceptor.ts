@@ -285,10 +285,17 @@ export class ToolExecutionStreamingInterceptor {
         normalizedWindowId &&
         this.browserService.isExtensionSession(sessionId, agentId, normalizedWindowId)
       ) {
+        const extensionStreamWindowId = this.browserService.resolveExtensionStreamWindowId(
+          sessionId,
+          normalizedWindowId
+        );
+        if (!extensionStreamWindowId) {
+          return null;
+        }
         return {
           appId: this.browserService.getExtensionAppId(),
-          windowId: normalizedWindowId,
-          streamId: this.browserService.getExtensionStreamId(normalizedWindowId),
+          windowId: extensionStreamWindowId,
+          streamId: this.browserService.getExtensionStreamId(extensionStreamWindowId),
         };
       }
 

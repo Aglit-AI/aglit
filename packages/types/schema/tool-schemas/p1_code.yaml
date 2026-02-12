@@ -1,0 +1,66 @@
+# =============================================================================
+# Code Tool - Launch external coding CLIs with Aglit MCP wiring
+# =============================================================================
+
+p1_code:
+  displayName: Code
+  description: "Launch Claude, Codex, or Gemini coding CLI in a required project path with Aglit MCP server wiring."
+  categories: [ Builder, Terminal ]
+  inputSchema:
+    type: object
+    additionalProperties: false
+    required: [ action, provider, projectPath ]
+    properties:
+      action:
+        type: string
+        const: launch
+        description: Action to perform.
+      provider:
+        type: string
+        enum: [ claude, codex, gemini ]
+        description: Which coding provider CLI to start.
+      projectPath:
+        type: string
+        description: Absolute or relative project path to launch in.
+      oneshot:
+        type: boolean
+        description: "If true, run one-shot autonomous execution. If false, start interactive mode."
+        default: false
+      task:
+        type: string
+        description: "Task prompt for the coding agent. Required when oneshot=true."
+      providerArgs:
+        type: array
+        description: "Optional provider CLI arguments (for model selection, etc.)."
+        items:
+          type: string
+  outputSchema:
+    type: object
+    additionalProperties: false
+    required: [ action, success, provider, projectPath, terminalId, streamId, codeSessionId, oneshot, mode ]
+    properties:
+      action:
+        type: string
+        const: launch
+      success:
+        type: boolean
+      provider:
+        type: string
+        enum: [ claude, codex, gemini ]
+      projectPath:
+        type: string
+      terminalId:
+        type: string
+      streamId:
+        type: string
+      codeSessionId:
+        type: string
+      oneshot:
+        type: boolean
+      mode:
+        type: string
+        enum: [ interactive, oneshot ]
+      hint:
+        type: string
+      taskSubmitted:
+        type: boolean

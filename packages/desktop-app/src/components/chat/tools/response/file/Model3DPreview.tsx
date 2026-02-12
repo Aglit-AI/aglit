@@ -30,13 +30,18 @@ function inferModelKind(filePath: string, mimeType?: string): ModelKind | null {
 
 function toLoadableUrl(filePath: string): string {
   const trimmed = filePath.trim();
+  const resolvedSessionAsset = resolveSessionAssetSrc([trimmed]);
+  if (resolvedSessionAsset) return resolvedSessionAsset;
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^file:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z]:[\\/]/i.test(trimmed)) {
+    return encodeURI(`file:///${trimmed.replace(/\\/g, '/')}`);
+  }
   if (trimmed.startsWith('/')) {
     // Encode spaces etc. Keep slashes intact.
     return encodeURI(`file://${trimmed}`);
   }
-  return resolveSessionAssetSrc([trimmed]) ?? trimmed;
+  return trimmed;
 }
 
 // Copied (simplified) from VRMAvatar: patch GLTFLoader texture handling in mobile WebView where

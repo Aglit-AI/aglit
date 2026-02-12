@@ -6,10 +6,11 @@ import { TerminalService } from '../../../core/terminal/terminal-automation-serv
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { FirstPartyToolProvider } from '../../first-party-tools-provider-service';
 import {
-    ProviderTool,
-    ToolExecutionContext,
-    deriveProviderMetadata,
+  ProviderTool,
+  ToolExecutionContext,
+  deriveProviderMetadata,
 } from '../../tool-provider-types';
+import { sanitizeFileStreamText } from './file-tool-service';
 
 // Import consolidated file tool
 import { FileTool } from './tools/file-tool';
@@ -177,9 +178,41 @@ export class FileProvider implements FirstPartyToolProvider {
           const assetMetadata = meta.assetEvent.metadata as Record<string, unknown> | undefined;
           const operation = assetMetadata?.operation as string | undefined;
           const statusMessage = assetMetadata?.statusMessage as string | undefined;
-          const snapshotText = (assetMetadata?.snapshotText as string) ?? '';
-          const beforeSnapshot = assetMetadata?.beforeSnapshot as string | undefined;
-          const diffText = assetMetadata?.diffText as string | undefined;
+          const filePathForStream =
+            typeof meta.filePath === 'string' ? meta.filePath : String(meta.filePath ?? 'file');
+          const rawSnapshotText = (assetMetadata?.snapshotText as string) ?? '';
+          const snapshotText = sanitizeFileStreamText({
+            filePath: filePathForStream,
+            content: rawSnapshotText,
+            metadata: assetMetadata,
+          });
+          const beforeSnapshotRaw = assetMetadata?.beforeSnapshot as string | undefined;
+          const beforeSnapshot =
+            typeof beforeSnapshotRaw === 'string'
+              ? sanitizeFileStreamText({
+                  filePath: filePathForStream,
+                  content: beforeSnapshotRaw,
+                  metadata: assetMetadata,
+                })
+              : undefined;
+          const diffTextRaw = assetMetadata?.diffText as string | undefined;
+          const diffText =
+            typeof diffTextRaw === 'string'
+              ? sanitizeFileStreamText({
+                  filePath: filePathForStream,
+                  content: diffTextRaw,
+                  metadata: assetMetadata,
+                  maxChars: 200_000,
+                })
+              : undefined;
+          const sanitizedAssetMetadata = assetMetadata
+            ? {
+                ...assetMetadata,
+                snapshotText,
+                beforeSnapshot: beforeSnapshot ?? null,
+                diffText: diffText ?? null,
+              }
+            : null;
           const isImage = assetMetadata?.isImage as boolean | undefined;
           const imagePath = assetMetadata?.imagePath as string | undefined;
 
@@ -195,24 +228,17 @@ export class FileProvider implements FirstPartyToolProvider {
             };
             frames = [visualFrame];
           } else {
-            // Map operation to FileFrame operation type
-            const fileOperation = (operation ?? 'update') as
-              | 'create'
-              | 'update'
-              | 'delete'
-              | 'read'
-              | 'replace'
-              | 'insert'
-              | 'append';
+            // Map operation metadata to canonical FileFrame operation type
+            const fileOperation = this.mapFileOperation(operation, assetMetadata);
 
             const fileFrame: FileFrame = {
               type: 'file',
               operation: fileOperation,
-              summary:
-                statusMessage ?? (operation ? `${operation.replace(/_/g, ' ')}` : 'File updated'),
+              summary: statusMessage ?? this.getDefaultOperationSummary(fileOperation),
               before: beforeSnapshot ?? null,
               after: snapshotText,
               diff: diffText ?? null,
+              metadata: sanitizedAssetMetadata,
               timestamp: now,
             };
             frames = [fileFrame];
@@ -283,6 +309,72 @@ export class FileProvider implements FirstPartyToolProvider {
           error: error?.message ?? String(error),
         },
       };
+    }
+  }
+
+  private mapFileOperation(
+    operation: string | undefined,
+    metadata: Record<string, unknown> | undefined
+  ): FileFrame['operation'] {
+    if (!operation) {
+      return 'update';
+    }
+
+    if (
+      operation === 'create' ||
+      operation === 'update' ||
+      operation === 'delete' ||
+      operation === 'read' ||
+      operation === 'replace' ||
+      operation === 'insert' ||
+      operation === 'append' ||
+      operation === 'revert'
+    ) {
+      return operation;
+    }
+
+    if (operation === 'file_write' || operation === 'session_write') {
+      return metadata?.existedBefore === true ? 'update' : 'create';
+    }
+    if (operation === 'file_update') {
+      const mode = typeof metadata?.mode === 'string' ? metadata.mode : '';
+      if (mode === 'insert_after') return 'insert';
+      if (mode === 'delete') return 'delete';
+      return 'replace';
+    }
+    if (operation === 'file_delete') {
+      return 'delete';
+    }
+    if (operation === 'file_view') {
+      return 'read';
+    }
+    if (operation === 'file_revert') {
+      return 'revert';
+    }
+
+    return 'update';
+  }
+
+  private getDefaultOperationSummary(operation: FileFrame['operation']): string {
+    switch (operation) {
+      case 'create':
+        return 'Created file';
+      case 'update':
+        return 'Updated file';
+      case 'delete':
+        return 'Deleted file';
+      case 'read':
+        return 'Read file';
+      case 'replace':
+        return 'Replaced file content';
+      case 'insert':
+        return 'Inserted file content';
+      case 'append':
+        return 'Appended file content';
+      case 'revert':
+        return 'Reverted file';
+      default:
+        return 'File updated';
     }
   }
 

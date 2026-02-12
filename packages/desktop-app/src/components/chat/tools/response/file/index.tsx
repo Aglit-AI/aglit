@@ -102,7 +102,7 @@ export const FileViewResponse = memo(({ args, isError, result, _meta }: ToolResp
           { label: t('toolResponse.labels.result'), value: contentItems ? 'content' : undefined },
         ]}
       />
-      {content && (
+      {content && !show3dPreview && (
         <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-[10px] text-slate-300 font-mono overflow-x-auto max-h-[120px]">
           {content.length > 1000 ? content.slice(0, 1000) + '\n...' : content}
         </pre>

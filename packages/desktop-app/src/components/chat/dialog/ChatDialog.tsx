@@ -1174,6 +1174,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         autoApproveTools: override.value,
       },
       agentId,
+      sessionId: activeSessionId,
       x_aglit_ai_tool_reason: 'UI: Sync autopilot after session init',
     }).then(result => {
       if (!result.success) {

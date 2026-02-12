@@ -51,6 +51,7 @@ module.exports = {
   },
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/packages/desktop-app/src/$1',
+    '^@api/(.*)$': '<rootDir>/packages/desktop-app/api/src/$1',
     '^electron/(.*)$': '<rootDir>/packages/desktop-app/electron/$1',
     '^tests/(.*)$': '<rootDir>/packages/desktop-app/src/testing/$1',
     '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
@@ -61,8 +62,7 @@ module.exports = {
     '^@modelcontextprotocol/sdk/(.*)$':
       '<rootDir>/packages/desktop-app/src/testing/mocks/mcp-sdk.ts',
     '^@/config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
-    '^(?:\\.{1,2}/)+config/api$':
-      '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
+    '^(?:\\.{1,2}/)+config/api$': '<rootDir>/packages/desktop-app/src/testing/mocks/config-api.ts',
     '^@/hooks/internal/sseSubscriptionManager$':
       '<rootDir>/packages/desktop-app/src/testing/mocks/sseSubscriptionManager.ts',
     '^(?:\\.{1,2}/)+hooks/internal/sseSubscriptionManager$':

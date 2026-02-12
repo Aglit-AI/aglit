@@ -9,6 +9,7 @@ import { ImageToTextTool } from './file-image-to-text-tool';
 import { FileAnnotateTool } from './file-annotate-tool';
 import { FileDeleteTool } from './file-delete';
 import { FileOpenTool } from './file-open-tool';
+import { FileRevertTool } from './file-revert-tool';
 import { FileSearchTool } from './file-search-tool';
 import { FileUpdateTool } from './file-update-tool';
 import { FileWriteTool } from './file-write-tool';
@@ -25,7 +26,8 @@ type FileAction =
   | 'annotate'
   | 'search'
   | 'open'
-  | 'session_write';
+  | 'session_write'
+  | 'revert';
 
 function assertNever(x: never): never {
   throw new Error(`Unexpected file action: ${x}`);
@@ -47,6 +49,7 @@ export class FileTool implements FileToolInterface {
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
   private sessionWriteTool = new SessionWriteTool();
+  private revertTool = new FileRevertTool();
 
   get id(): string {
     return 'p1_file';
@@ -61,7 +64,7 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, delete, image_analyze, image_to_text, annotate, search, or open.';
+    return 'Unified file operations tool. Use action parameter for view, write, update, revert, delete, image_analyze, image_to_text, annotate, search, open, or session_write.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -89,7 +92,8 @@ export class FileTool implements FileToolInterface {
       action === 'write' ||
       action === 'update' ||
       action === 'delete' ||
-      action === 'session_write';
+      action === 'session_write' ||
+      action === 'revert';
     if (isCodexProvider && isMutatingAction) {
       return this.createErrorResult(
         'File modifications are disabled for Codex sessions. Use read-only actions like view, search, or image analysis.'
@@ -127,6 +131,9 @@ export class FileTool implements FileToolInterface {
 
         case 'session_write':
           return await this.sessionWriteTool.execute(terminalService, args, context);
+
+        case 'revert':
+          return await this.revertTool.execute(terminalService, args, context);
 
         default:
           return assertNever(action);
@@ -175,6 +182,8 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.openTool);
       case 'session_write':
         return getPreview(this.sessionWriteTool);
+      case 'revert':
+        return getPreview(this.revertTool);
       default:
         return assertNever(action);
     }

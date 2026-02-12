@@ -42,6 +42,7 @@ jest.mock('../profile/desktop-app-profile-service', () => {
 jest.mock('../core/browser/browser-automation-service', () => {
   class BrowserService {
     isExtensionSession = jest.fn();
+    resolveExtensionStreamWindowId = jest.fn((_: string, windowId?: string) => windowId);
     getExtensionStreamId = jest.fn((windowId: string) => `browser-tab:${windowId}`);
     getExtensionAppId = jest.fn(() => 'com.google.Chrome');
     captureExtensionLiveFrameNow = jest.fn().mockResolvedValue(undefined);
@@ -82,6 +83,7 @@ describe('ToolExecutionStreamingInterceptor', () => {
     } as unknown as DesktopAppProfileService;
     browserService = {
       isExtensionSession: jest.fn(),
+      resolveExtensionStreamWindowId: jest.fn((_: string, windowId?: string) => windowId),
       getExtensionStreamId: jest.fn((windowId: string) => `browser-tab:${windowId}`),
       getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
       captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),

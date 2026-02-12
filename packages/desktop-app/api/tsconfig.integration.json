@@ -29,8 +29,13 @@
       "@aglit-ai/types/*": ["packages/types/src/*"],
       "@aglit-ai/crypto": ["packages/crypto/src/index"],
       "@aglit-ai/crypto/*": ["packages/crypto/src/*"],
+      "@aglit-ai/sdk": ["packages/sdk/src/index"],
+      "@aglit-ai/sdk/*": ["packages/sdk/src/*"],
+      "@aglit-ai/testing": ["packages/testing/src/index"],
+      "@aglit-ai/testing/*": ["packages/testing/src/*"],
       "@aglit-ai/published-agents": ["packages/published-agents/src/index"],
       "@aglit-ai/published-agents/*": ["packages/published-agents/src/*"],
+      "@api/*": ["packages/desktop-app/api/src/*"],
       "tsyringe": ["node_modules/.pnpm/tsyringe@4.10.0/node_modules/tsyringe/dist/typings"]
     }
   },
@@ -39,7 +44,9 @@
     "../../packages/desktop-app/api/src/**/*",
     "../../packages/types/src/**/*",
     "../../packages/crypto/src/**/*",
-    "../../packages/published-agents/src/**/*"
+    "../../packages/published-agents/src/**/*",
+    "../../packages/testing/src/**/*",
+    "../../packages/sdk/src/**/*"
   ],
   "exclude": ["node_modules", "dist"]
 }

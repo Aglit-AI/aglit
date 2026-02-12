@@ -161,6 +161,10 @@ export class BrowserViewTool extends BaseBrowserTool {
     );
 
     const normalizedWindowId = normalizeExtensionWindowId(resolvedWindowId) ?? resolvedWindowId;
+    const extensionStreamWindowId = isExtensionSession
+      ? this.browserService.resolveExtensionStreamWindowId(sessionId, normalizedWindowId)
+      : undefined;
+    const metadataWindowId = extensionStreamWindowId ?? normalizedWindowId;
     let appId: string | undefined;
     if (isExtensionSession) {
       appId = this.browserService.getExtensionAppId();
@@ -178,7 +182,9 @@ export class BrowserViewTool extends BaseBrowserTool {
     }
 
     const streamId = isExtensionSession
-      ? this.browserService.getExtensionStreamId(normalizedWindowId)
+      ? extensionStreamWindowId
+        ? this.browserService.getExtensionStreamId(extensionStreamWindowId)
+        : undefined
       : resolvedWindowId;
 
     const isUserInitiated = args?.__userInitiated === true;
@@ -243,7 +249,7 @@ export class BrowserViewTool extends BaseBrowserTool {
             'x-type-subtype': 'image',
             sessionAssetUri: sharedScreenshotPath,
             appId,
-            windowId: normalizedWindowId,
+            windowId: metadataWindowId,
             streamId,
           },
         },
@@ -252,7 +258,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       _meta: {
         action: 'view',
         agentId,
-        windowId: normalizedWindowId,
+        windowId: metadataWindowId,
         appId,
         streamId,
         screenshotPath: sharedScreenshotPath,

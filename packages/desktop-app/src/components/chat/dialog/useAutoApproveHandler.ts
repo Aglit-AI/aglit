@@ -35,12 +35,14 @@ export const useAutoApproveHandler = ({
         pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
       const previous = autoApproveTools;
       const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
+
       if (enabled && requireApproval) {
         const allowed = await requireApproval('Enable autopilot');
         if (!allowed) {
           return;
         }
       }
+
       setAutoApproveTools(enabled);
       autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
@@ -62,6 +64,7 @@ export const useAutoApproveHandler = ({
             autoApproveTools: enabled,
           },
           agentId: normalizedAgentId,
+          sessionId: targetSessionId,
           x_aglit_ai_tool_reason: 'UI: Update autopilot',
         });
         if (!result.success) {
@@ -70,10 +73,32 @@ export const useAutoApproveHandler = ({
 
         autoApproveOverrideRef.current = { value: enabled, timestamp: Date.now() };
 
-        // Pending approvals will auto-resolve once agent mode is enabled.
-        // Avoid triggering approval here to prevent duplicate biometric prompts.
+        // If autopilot was enabled while a tool was already paused, resolve it immediately.
+        if (enabled && pendingToolApproval?.status === 'pending') {
+          const approveResult = await executeTool({
+            toolName: 'p1_approvals',
+            args: {
+              action: 'approve_all',
+              sessionId: targetSessionId,
+              skipTouchId: true,
+            },
+            agentId: normalizedAgentId,
+            sessionId: targetSessionId,
+            x_aglit_ai_tool_reason: 'UI: Auto-resolve pending approvals after enabling autopilot',
+          });
+
+          if (approveResult.success) {
+            useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
+            onClearPendingApproval?.();
+          } else {
+            console.warn(
+              '[AutoApprove] Failed to auto-resolve pending approvals after enabling autopilot:',
+              approveResult.error
+            );
+          }
+        }
       } catch (error) {
-        console.error('❌ Failed to update autopilot:', error);
+        console.error('[AutoApprove] Failed to update autopilot:', error);
         setAutoApproveTools(previous);
         autoApproveOverrideRef.current = { value: previous, timestamp: Date.now() };
       }
@@ -83,8 +108,10 @@ export const useAutoApproveHandler = ({
       autoApproveOverrideRef,
       autoApproveTools,
       fallbackSessionId,
+      onClearPendingApproval,
       pendingToolApproval,
       pendingToolApproval?.sessionId,
+      pendingToolApproval?.status,
       requireApproval,
       sessionId,
       setAutoApproveTools,
@@ -97,6 +124,7 @@ export const useAutoApproveHandler = ({
       pendingToolApproval?.sessionId ?? sessionId ?? fallbackSessionId ?? null;
     const normalizedAgentId = agentId ?? pendingToolApproval?.agentId ?? null;
     let shouldSkipTouchId = false;
+
     if (requireApproval) {
       const allowed = await requireApproval('Approve all pending tools');
       if (!allowed) {
@@ -104,30 +132,33 @@ export const useAutoApproveHandler = ({
       }
       shouldSkipTouchId = true;
     }
+
     if (!targetSessionId) {
       return;
     }
 
     try {
-        const result = await executeTool({
-          toolName: 'p1_approvals',
-          args: {
-            action: 'approve_all',
-            sessionId: targetSessionId,
-            ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
-          },
+      const result = await executeTool({
+        toolName: 'p1_approvals',
+        args: {
+          action: 'approve_all',
+          sessionId: targetSessionId,
+          ...(shouldSkipTouchId ? { skipTouchId: true } : {}),
+        },
         agentId: normalizedAgentId ?? undefined,
+        sessionId: targetSessionId,
         x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
       });
       if (!result.success) {
         throw new Error(result.error || 'Failed to approve all tools');
       }
+
       useSessionStreamingStore.getState().clearPausedAction(targetSessionId);
       setAutoApproveTools(true);
       autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
       onClearPendingApproval?.();
     } catch (error) {
-      console.error('❌ Failed to approve all tools:', error);
+      console.error('[AutoApprove] Failed to approve all tools:', error);
     }
   }, [
     agentId,

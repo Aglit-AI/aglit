@@ -19,6 +19,7 @@ jest.mock('../../../core/window/window-management-service', () => ({
 }));
 
 import { BrowserService } from '../../../core/browser/browser-automation-service';
+import { DesktopService } from '../../../core/desktop-automation-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { ToolExecutionContext } from '../../tool-provider-types';
 import { BaseBrowserTool, BrowserToolRunResult } from './base-browser-tool';
@@ -66,19 +67,29 @@ class TestBrowserTool extends BaseBrowserTool {
 describe('BaseBrowserTool extension stream metadata', () => {
   it('namespaces streamId for extension sessions to avoid collisions', async () => {
     const annotateStreamAction = jest.fn().mockResolvedValue(undefined);
+    const getLatestVisualFrameForIdentity = jest.fn().mockResolvedValue({ frame: null });
+    const ensureDesktopStreamStarted = jest.fn().mockResolvedValue(undefined);
     const resolveSpy = jest.spyOn(container, 'resolve').mockImplementation(token => {
       if (token === LiveStreamControllerService) {
-        return { annotateStreamAction } as unknown as LiveStreamControllerService;
+        return {
+          annotateStreamAction,
+          getLatestVisualFrameForIdentity,
+        } as unknown as LiveStreamControllerService;
+      }
+      if (token === DesktopService) {
+        return { ensureDesktopStreamStarted } as unknown as DesktopService;
       }
       throw new Error(`Unexpected resolve token: ${String(token)}`);
     });
 
     const browserService = {
       isExtensionSession: jest.fn(() => true),
+      resolveExtensionStreamWindowId: jest.fn(() => '644907453'),
       getExtensionStreamId: jest.fn((windowId: string) => `browser-tab:${windowId}`),
       getExtensionAppId: jest.fn(() => 'com.google.Chrome'),
       toSharedPath: jest.fn(),
       triggerBackgroundCapture: jest.fn(),
+      captureExtensionLiveFrameNow: jest.fn().mockResolvedValue(undefined),
     } as unknown as BrowserService;
 
     const tool = new TestBrowserTool(browserService);
@@ -101,6 +112,10 @@ describe('BaseBrowserTool extension stream metadata', () => {
         toolResult: CallToolResult;
       };
 
+      expect(browserService.resolveExtensionStreamWindowId).toHaveBeenCalledWith(
+        'session-1',
+        '644907453'
+      );
       expect(browserService.getExtensionStreamId).toHaveBeenCalledWith('644907453');
       expect(payload.streamId).toBe('browser-tab:644907453');
       expect(payload.toolResult._meta?.streamId).toBe('browser-tab:644907453');

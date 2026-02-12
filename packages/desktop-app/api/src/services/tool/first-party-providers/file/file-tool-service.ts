@@ -540,6 +540,12 @@ const BINARY_EXTENSIONS = new Set(
     '.wav',
     '.m4v',
     '.webm',
+    '.glb',
+    '.gltf',
+    '.stl',
+    '.fbx',
+    '.obj',
+    '.usdz',
     '.exe',
     '.dll',
     '.so',
@@ -566,15 +572,57 @@ const MIME_TYPE_BY_EXTENSION: Record<string, string> = {
   '.avi': 'video/x-msvideo',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
+  '.glb': 'model/gltf-binary',
+  '.gltf': 'model/gltf+json',
+  '.stl': 'model/stl',
+  '.fbx': 'application/octet-stream',
+  '.obj': 'model/obj',
+  '.usdz': 'model/vnd.usdz+zip',
   '.pdf': 'application/pdf',
   '.zip': 'application/zip',
   '.tar': 'application/x-tar',
   '.gz': 'application/gzip',
 };
 
+const DEFAULT_STREAM_TEXT_MAX_CHARS = 120_000;
+
 export function isBinaryFilePath(filePath: string): boolean {
   const ext = path.extname(filePath).toLowerCase();
   return BINARY_EXTENSIONS.has(ext);
+}
+
+function formatBinaryStreamSummary(filePath: string, metadata?: Record<string, unknown>): string {
+  const sizeValue = metadata?.fileSize;
+  const hasNumericSize =
+    typeof sizeValue === 'number' && Number.isFinite(sizeValue) && sizeValue > 0;
+  const sizeSuffix = hasNumericSize ? ` (${formatFileSize(sizeValue)})` : '';
+  return `[Binary file: ${filePath}${sizeSuffix}]`;
+}
+
+export function sanitizeFileStreamText(params: {
+  filePath: string;
+  content: string;
+  metadata?: Record<string, unknown>;
+  maxChars?: number;
+}): string {
+  const { filePath, content, metadata, maxChars = DEFAULT_STREAM_TEXT_MAX_CHARS } = params;
+
+  if (typeof content !== 'string') {
+    return '';
+  }
+
+  const explicitBinary = metadata?.isBinary === true;
+  const nullByteDetected = content.includes('\u0000');
+  if (explicitBinary || isBinaryFilePath(filePath) || nullByteDetected) {
+    return formatBinaryStreamSummary(filePath, metadata);
+  }
+
+  if (content.length <= maxChars) {
+    return content;
+  }
+
+  const truncatedChars = content.length - maxChars;
+  return `${content.slice(0, maxChars)}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -661,7 +709,7 @@ export function createTextAssetEventMetadata(params: {
     metadata: {
       filePath,
       statusMessage: message,
-      snapshotText: content,
+      snapshotText: sanitizeFileStreamText({ filePath, content, metadata }),
       snapshotFormat: format ?? 'plain',
       ...(metadata || {}),
     },

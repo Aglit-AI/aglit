@@ -11,7 +11,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
 
 const executeToolMock = jest.fn();
-const markSessionActiveMock = jest.fn();
+const clearPausedActionMock = jest.fn();
 
 jest.mock('../../../hooks/useToolsAPI', () => ({
   executeTool: (...args: unknown[]) => executeToolMock(...args),
@@ -20,7 +20,7 @@ jest.mock('../../../hooks/useToolsAPI', () => ({
 jest.mock('../../../stores/sessionStreamingStore', () => ({
   useSessionStreamingStore: {
     getState: () => ({
-      markSessionActive: (...args: unknown[]) => markSessionActiveMock(...args),
+      clearPausedAction: (...args: unknown[]) => clearPausedActionMock(...args),
     }),
   },
 }));
@@ -54,7 +54,7 @@ const TestHarness = ({
 describe('useAutoApproveHandler', () => {
   beforeEach(() => {
     executeToolMock.mockReset();
-    markSessionActiveMock.mockReset();
+    clearPausedActionMock.mockReset();
   });
 
   it('requires approval and calls approve_all', async () => {
@@ -75,7 +75,9 @@ describe('useAutoApproveHandler', () => {
         skipTouchId: true,
       },
       agentId: 'agent-1',
+      sessionId: 'session-1',
       x_aglit_ai_tool_reason: 'UI: Approve all pending tools',
     });
+    expect(clearPausedActionMock).toHaveBeenCalledWith('session-1');
   });
 });

@@ -49,7 +49,7 @@ const MAX_TOOL_WAIT_MS = 12 * 60 * 1000;
 const DOWNLOAD_PROGRESS_TIMEOUT_MS = 3 * 60 * 1000;
 const NEW_ASSET_DISCOVERY_TIMEOUT_MS = 25 * 1000;
 const ACCOUNT_COMPLETION_CLARIFICATION_HINT =
-  'Meshy is blocked on account completion/onboarding. Ask the user to finish Meshy account setup in the open browser tab, then continue. Use p1_system action="request_clarification" to ask for that confirmation.';
+  'Meshy onboarding/survey is still blocking generation after automatic completion attempts. Ask the user to finish Meshy account setup in the open browser tab, then continue. Use p1_system action="request_clarification" to ask for that confirmation.';
 
 type MeshySessionState = {
   version: 1;
@@ -145,6 +145,7 @@ type NormalizedInput = MeshyWebToolInput & {
   scrollPages?: number;
   openCount?: number;
   timeoutMs?: number;
+  reuseWindowId: boolean;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -185,6 +186,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const limit = parseNumber((raw as any).limit);
   const scrollPages = parseNumber((raw as any).scrollPages);
   const openCount = parseNumber((raw as any).openCount);
+  const reuseWindowId = parseBoolean((raw as any).reuseWindowId) ?? false;
 
   return {
     ...(raw as any),
@@ -231,7 +233,23 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       timeoutOverride && timeoutOverride >= 60000
         ? Math.min(Math.max(60000, Math.floor(timeoutOverride)), MAX_TOOL_WAIT_MS)
         : undefined,
+    reuseWindowId,
   };
+};
+
+const buildDedicatedMeshyWindowId = (agentId: string, sessionId: string): string => {
+  const sanitize = (value: string): string =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-+|-+$/g, '');
+
+  const composed = sanitize(`meshy-auto-${agentId}-${sessionId}`);
+  if (composed) {
+    return composed.slice(0, 120);
+  }
+  return `meshy-auto-${Date.now().toString(36)}`;
 };
 
 const buildAccountCompletionError = (detail?: string): Error => {
@@ -577,8 +595,14 @@ const ensureLoggedInOrExplain = async (
   const script = `(() => {
   const text = (el) => (el && el.textContent ? el.textContent : '').trim();
   const lower = (s) => (s || '').toLowerCase();
+  const normalize = (s) =>
+    lower(String(s || ''))
+      .replace(/[\\u2018\\u2019]/g, "'")
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
   const rawBody = String(document.body?.innerText || '');
   const bodyText = lower(rawBody);
+  const bodyTextNormalized = normalize(rawBody);
   const title = lower(document.title || '');
 
   // Treat obvious 404/blank states as not-ready so callers can recover by navigating to a stable page.
@@ -593,6 +617,35 @@ const ensureLoggedInOrExplain = async (
   if (rawBody.trim().length < 40) {
     return { ok: false, reason: 'empty_page' };
   }
+  const completionHints = [
+    'account completion',
+    'complete your account',
+    'complete account setup',
+    'finish account setup',
+    'complete your profile',
+    'finish setting up your profile',
+    'complete registration',
+    'finish onboarding',
+    'verify your email',
+    'quick survey',
+    'quick questions',
+    'tell us about yourself',
+    'how do you want to use meshy',
+    'how will you use meshy',
+    'what will you use meshy for',
+    'we ll customize features and plans for you',
+    "we'll customize features and plans for you",
+    'well customize features and plans for you',
+    'complete this survey',
+  ];
+  const normalizedHints = completionHints.map(normalize);
+  const needsCompletion =
+    completionHints.some(h => bodyText.includes(h)) ||
+    normalizedHints.some(h => h && bodyTextNormalized.includes(h));
+  if (needsCompletion) {
+    return { ok: false, reason: 'account_completion' };
+  }
+
   const looksLoggedOut =
     bodyText.includes('sign in') ||
     bodyText.includes('log in') ||
@@ -616,22 +669,6 @@ const ensureLoggedInOrExplain = async (
     return { ok: false, reason: 'not_logged_in' };
   }
 
-  const completionHints = [
-    'account completion',
-    'complete your account',
-    'complete account setup',
-    'finish account setup',
-    'complete your profile',
-    'finish setting up your profile',
-    'complete registration',
-    'finish onboarding',
-    'verify your email',
-  ];
-  const needsCompletion = completionHints.some(h => bodyText.includes(h));
-  if (needsCompletion) {
-    return { ok: false, reason: 'account_completion' };
-  }
-
   return { ok: true };
 })()`;
   const result = await runBrowserScript(windowId, script, 'Check Meshy login state');
@@ -643,6 +680,8 @@ const ensureLoggedInOrExplain = async (
   }
   return { ok: true };
 };
+
+const authReadyFallback = (): { ok: boolean; reason?: string } => ({ ok: true });
 
 const clickLoginUi = async (
   windowId: string
@@ -738,7 +777,7 @@ const waitForLoggedIn = async (
   const start = Date.now();
   const deadline = start + Math.max(1000, maxWaitMs);
   while (Date.now() < deadline) {
-    const auth = await ensureLoggedInOrExplain(windowId).catch(() => ({ ok: true }));
+    const auth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
     if (auth.ok) {
       return { ok: true, waitedMs: Date.now() - start };
     }
@@ -747,16 +786,559 @@ const waitForLoggedIn = async (
     }
     await sleep(Math.max(250, pollMs));
   }
-  const auth = await ensureLoggedInOrExplain(windowId).catch(() => ({ ok: true }));
+  const auth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
   return { ok: auth.ok, reason: auth.reason, waitedMs: Date.now() - start };
 };
 
-const ensureMeshyReadyForGeneration = async (windowId: string) => {
-  const auth = await ensureLoggedInOrExplain(windowId).catch(() => ({ ok: true }));
-  if (auth.ok) return;
-  if (auth.reason === 'account_completion') {
-    throw buildAccountCompletionError();
+const attemptMeshyAccountCompletionRecovery = async (windowId: string) => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const normalize = (s) =>
+    lower(String(s || ''))
+      .replace(/[\\u2018\\u2019]/g, "'")
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const rawBody = String(document.body?.innerText || '');
+  const body = lower(rawBody);
+  const bodyNormalized = normalize(rawBody);
+  const completionHints = [
+    'account completion',
+    'complete your account',
+    'complete account setup',
+    'finish account setup',
+    'complete your profile',
+    'finish onboarding',
+    'quick survey',
+    'quick questions',
+    'tell us about yourself',
+    'how do you want to use meshy',
+    'how will you use meshy',
+    'what will you use meshy for',
+    "we'll customize features and plans for you",
+    'we ll customize features and plans for you',
+    'well customize features and plans for you',
+    'complete this survey',
+  ];
+  const normalizedHints = completionHints.map(normalize);
+  const detectedInBody =
+    completionHints.some(h => body.includes(h)) ||
+    normalizedHints.some(h => h && bodyNormalized.includes(h));
+
+  const isVisible = (el) => {
+    try {
+      if (!el) return false;
+      const style = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      return rect.width > 0 && rect.height > 0;
+    } catch {
+      return false;
+    }
+  };
+  const isDisabled = (el) =>
+    Boolean(el?.hasAttribute?.('disabled')) ||
+    String(el?.getAttribute?.('aria-disabled') || '').toLowerCase() === 'true';
+  const clickEl = (el) => {
+    if (!el || !isVisible(el) || isDisabled(el)) return false;
+    try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+    try { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); } catch {}
+    try { el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); } catch {}
+    try { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); } catch {}
+    try { el.click?.(); } catch {}
+    return true;
+  };
+  const inRoot = (root, sel) => Array.from((root || document).querySelectorAll(sel));
+
+  const rootHints = [
+    'how do you want to use meshy',
+    'how will you use meshy',
+    "we'll customize features and plans for you",
+    'quick survey',
+    'quick questions',
+    'tell us about yourself',
+  ].map(normalize);
+
+  const candidateTextEls = Array.from(document.querySelectorAll('h1,h2,h3,h4,p,span,legend,label,div')).slice(0, 3500);
+  let root = null;
+  for (const el of candidateTextEls) {
+    if (!isVisible(el)) continue;
+    const n = normalize(txt(el));
+    if (!n) continue;
+    if (!rootHints.some(h => h && n.includes(h))) continue;
+    const container =
+      el.closest('[role="dialog"], dialog, [aria-modal="true"], form, section, main, article, div') ||
+      null;
+    if (container && isVisible(container)) {
+      root = container;
+      break;
+    }
   }
+  if (!root) {
+    const modal = document.querySelector('[role="dialog"][aria-modal="true"], dialog[open], [aria-modal="true"]');
+    if (modal && isVisible(modal)) root = modal;
+  }
+  if (!root) root = document.body;
+
+  const rootTextNormalized = normalize(txt(root));
+  const detectedInRoot = normalizedHints.some(h => h && rootTextNormalized.includes(h));
+  if (!detectedInBody && !detectedInRoot) {
+    return { detected: false, changed: false, rootTag: root?.tagName || null };
+  }
+
+  let changed = false;
+  const selectedGroups = [];
+  let selectedCards = 0;
+  let filledCount = 0;
+  let progressionClick = null;
+
+  const radios = inRoot(root, 'input[type="radio"]');
+  const groups = new Map();
+  for (const radio of radios.slice(0, 500)) {
+    if (!isVisible(radio)) continue;
+    const name =
+      String(radio.getAttribute('name') || '').trim() ||
+      String(radio.getAttribute('id') || '').trim() ||
+      String(radio.getAttribute('aria-label') || '').trim() ||
+      'radio_group';
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(radio);
+  }
+  for (const [name, group] of groups.entries()) {
+    const hasChecked = group.some(r => Boolean(r.checked));
+    if (hasChecked) continue;
+    const first = group.find(r => isVisible(r) && !isDisabled(r));
+    if (!first) continue;
+    const labelFor = String(first.getAttribute?.('id') || '').trim();
+    const label = labelFor
+      ? root.querySelector?.('label[for="' + labelFor.replace(/"/g, '') + '"]')
+      : null;
+    if (clickEl(label || first)) {
+      changed = true;
+      selectedGroups.push(name);
+    }
+  }
+
+  const ariaRadios = inRoot(root, '[role="radio"]');
+  const ariaGroups = new Map();
+  for (const ar of ariaRadios.slice(0, 500)) {
+    if (!isVisible(ar)) continue;
+    const g =
+      ar.closest('[role="radiogroup"]')?.getAttribute?.('aria-label') ||
+      ar.closest('[role="radiogroup"]')?.id ||
+      'aria_radio_group';
+    if (!ariaGroups.has(g)) ariaGroups.set(g, []);
+    ariaGroups.get(g).push(ar);
+  }
+  for (const [g, options] of ariaGroups.entries()) {
+    const hasSelected = options.some(
+      o => String(o.getAttribute?.('aria-checked') || '').toLowerCase() === 'true'
+    );
+    if (hasSelected) continue;
+    const candidate = options.find(o => !isDisabled(o));
+    if (!candidate) continue;
+    if (clickEl(candidate)) {
+      changed = true;
+      selectedGroups.push(String(g));
+    }
+  }
+
+  const cardHints = [
+    'personal',
+    'individual',
+    'hobby',
+    'hobbyist',
+    'creator',
+    'freelance',
+    'professional',
+    'studio',
+    'team',
+    'business',
+    'game',
+    'animation',
+    'design',
+    'education',
+  ];
+  const roleButtons = inRoot(
+    root,
+    '[role="button"], button, [aria-pressed], [role="option"], [role="tab"], div[tabindex], label'
+  ).filter(isVisible);
+  const hasPressedChoice = roleButtons.slice(0, 1500).some(el => {
+    const ariaPressed = String(el.getAttribute?.('aria-pressed') || '').toLowerCase();
+    const ariaSelected = String(el.getAttribute?.('aria-selected') || '').toLowerCase();
+    const cls = lower(String(el.getAttribute?.('class') || ''));
+    return (
+      ariaPressed === 'true' ||
+      ariaSelected === 'true' ||
+      cls.includes('selected') ||
+      cls.includes('active')
+    );
+  });
+  if (!hasPressedChoice) {
+    const card = roleButtons.find(el => {
+      const combined = lower(
+        [txt(el), el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || ''].join(' ')
+      );
+      if (isDisabled(el)) return false;
+      if (
+        combined.includes('continue') ||
+        combined.includes('next') ||
+        combined.includes('skip') ||
+        combined.includes('submit') ||
+        combined.includes('finish') ||
+        combined.includes('done') ||
+        combined.includes('back')
+      ) {
+        return false;
+      }
+      return cardHints.some(h => combined.includes(h));
+    });
+    if (card && clickEl(card)) {
+      selectedCards += 1;
+      changed = true;
+    }
+  }
+
+  const requiredTextSelectors = [
+    'input[required]:not([type="hidden"]):not([type="radio"]):not([type="checkbox"])',
+    'textarea[required]',
+    'input[type="text"]',
+  ];
+  for (const selector of requiredTextSelectors) {
+    const fields = inRoot(root, selector);
+    for (const field of fields.slice(0, 300)) {
+      if (!isVisible(field)) continue;
+      const value = String(field.value || '').trim();
+      if (value.length > 0) continue;
+      try {
+        field.value = 'Personal projects';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+        changed = true;
+        filledCount += 1;
+      } catch {}
+    }
+  }
+
+  const selects = inRoot(root, 'select').filter(isVisible);
+  for (const sel of selects.slice(0, 80)) {
+    try {
+      if (String(sel.value || '').trim()) continue;
+      const options = Array.from(sel.options || []);
+      const firstUsable = options.find(o => !o.disabled && String(o.value || '').trim());
+      if (!firstUsable) continue;
+      sel.value = firstUsable.value;
+      sel.dispatchEvent(new Event('input', { bubbles: true }));
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      changed = true;
+      filledCount += 1;
+    } catch {}
+  }
+
+  const requiredChecks = inRoot(
+    root,
+    'input[type="checkbox"][required], input[type="checkbox"][aria-required="true"]'
+  ).filter(isVisible);
+  for (const chk of requiredChecks.slice(0, 80)) {
+    try {
+      if (chk.checked) continue;
+      if (clickEl(chk)) {
+        changed = true;
+        filledCount += 1;
+      }
+    } catch {}
+  }
+
+  const buttonCandidates = inRoot(root, 'button, [role="button"], a[role="button"], a[href]').filter(
+    isVisible
+  );
+  const preferredLabels = [
+    'continue',
+    'next',
+    'submit',
+    'finish',
+    'done',
+    'complete',
+    'start using meshy',
+    'get started',
+    'start creating',
+    'start',
+    'skip for now',
+    'skip',
+  ];
+  for (const label of preferredLabels) {
+    const match = buttonCandidates.slice(0, 500).find(el => {
+      const combined = lower(
+        [txt(el), el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || ''].join(' ')
+      );
+      return !isDisabled(el) && combined.includes(label);
+    });
+    if (!match) continue;
+    if (clickEl(match)) {
+      changed = true;
+      progressionClick = txt(match) || label;
+      break;
+    }
+  }
+
+  return {
+    detected: true,
+    changed,
+    selectedGroups,
+    selectedCards,
+    filledCount,
+    progressionClick,
+    rootTag: root?.tagName || null,
+  };
+})()`;
+
+  const attempts: any[] = [];
+  const maxPasses = 6;
+  for (let pass = 1; pass <= maxPasses; pass += 1) {
+    const attempt = await runBrowserScript(
+      windowId,
+      script,
+      `Meshy onboarding: auto-complete survey (pass ${pass})`
+    ).catch(() => null);
+    attempts.push({ pass, attempt });
+    await sleep(900);
+    const auth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
+    if (auth.ok) {
+      return {
+        resolved: true,
+        detail: `onboarding survey auto-completed after ${pass} pass(es)`,
+        attempts,
+      };
+    }
+    if (auth.reason !== 'account_completion') {
+      return {
+        resolved: false,
+        detail: `state changed to ${auth.reason || 'unknown'} after pass ${pass}`,
+        attempts,
+      };
+    }
+  }
+
+  // Fallback: aggressively click likely survey choices + progression buttons when
+  // the structured selectors above miss a newer Meshy onboarding variant.
+  const aggressiveScript = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const normalize = (s) =>
+    lower(String(s || ''))
+      .replace(/[\\u2018\\u2019]/g, "'")
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const isVisible = (el) => {
+    try {
+      if (!el) return false;
+      const style = window.getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+      return rect.width > 1 && rect.height > 1;
+    } catch {
+      return false;
+    }
+  };
+  const isDisabled = (el) =>
+    Boolean(el?.hasAttribute?.('disabled')) ||
+    String(el?.getAttribute?.('aria-disabled') || '').toLowerCase() === 'true';
+  const clickEl = (el) => {
+    if (!el || !isVisible(el) || isDisabled(el)) return false;
+    try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+    try { el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); } catch {}
+    try { el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); } catch {}
+    try { el.dispatchEvent(new MouseEvent('click', { bubbles: true })); } catch {}
+    try { el.click?.(); } catch {}
+    return true;
+  };
+
+  const overlayHints = [
+    'how do you want to use meshy',
+    'how will you use meshy',
+    "we'll customize features and plans for you",
+    'quick survey',
+    'quick questions',
+    'tell us about yourself',
+  ].map(normalize);
+
+  const nodes = Array.from(document.querySelectorAll('*')).slice(0, 9000);
+  let root = null;
+  for (const el of nodes) {
+    if (!isVisible(el)) continue;
+    const n = normalize(txt(el));
+    if (!n) continue;
+    if (!overlayHints.some(h => h && n.includes(h))) continue;
+    const c = el.closest('[role="dialog"], dialog, [aria-modal="true"], form, section, main, article, div');
+    if (c && isVisible(c)) {
+      root = c;
+      break;
+    }
+  }
+  if (!root) root = document.querySelector('[role="dialog"][aria-modal="true"], dialog[open], [aria-modal="true"]');
+  if (!root) root = document.body;
+
+  const actionWords = ['continue', 'next', 'submit', 'finish', 'done', 'complete', 'skip', 'start'];
+  const badWords = ['cancel', 'close', 'back'];
+  const options = Array.from(
+    root.querySelectorAll('button,[role="button"],[role="radio"],[role="option"],[role="tab"],label,input[type="radio"],div,li,article')
+  )
+    .filter(el => isVisible(el) && !isDisabled(el))
+    .map(el => {
+      const combined = normalize(
+        [txt(el), el.getAttribute?.('aria-label') || '', el.getAttribute?.('title') || '', el.className || ''].join(' ')
+      );
+      const style = (() => {
+        try { return window.getComputedStyle(el); } catch { return null; }
+      })();
+      const cursorPointer = String(style?.cursor || '').toLowerCase() === 'pointer';
+      const rect = (() => {
+        try { return el.getBoundingClientRect(); } catch { return { width: 0, height: 0 }; }
+      })();
+      const hasActionWord = actionWords.some(w => combined.includes(w));
+      const hasBadWord = badWords.some(w => combined.includes(w));
+      const likelyChoice =
+        !hasActionWord &&
+        !hasBadWord &&
+        (cursorPointer ||
+          combined.includes('personal') ||
+          combined.includes('individual') ||
+          combined.includes('hobby') ||
+          combined.includes('creator') ||
+          combined.includes('professional') ||
+          combined.includes('team') ||
+          combined.includes('business') ||
+          combined.includes('game') ||
+          combined.includes('design') ||
+          combined.includes('education') ||
+          combined.includes('option') ||
+          combined.includes('card') ||
+          combined.includes('role'));
+      const score = (likelyChoice ? 8 : 0) + (cursorPointer ? 2 : 0) + (rect.width > 40 && rect.height > 24 ? 1 : 0);
+      return { el, combined, score, hasActionWord };
+    });
+
+  options.sort((a, b) => b.score - a.score);
+  let clickedChoices = 0;
+  for (const entry of options.slice(0, 30)) {
+    if (entry.hasActionWord) continue;
+    if (entry.score < 8) continue;
+    if (clickEl(entry.el)) {
+      clickedChoices += 1;
+      if (clickedChoices >= 2) break;
+    }
+  }
+
+  const progressButtons = options
+    .filter(e => e.hasActionWord)
+    .sort((a, b) => {
+      const pref = (s) => {
+        if (s.includes('continue')) return 0;
+        if (s.includes('next')) return 1;
+        if (s.includes('submit')) return 2;
+        if (s.includes('finish')) return 3;
+        if (s.includes('complete')) return 4;
+        if (s.includes('start')) return 5;
+        if (s.includes('skip')) return 6;
+        return 50;
+      };
+      return pref(a.combined) - pref(b.combined);
+    });
+
+  let progressed = null;
+  if (progressButtons.length > 0) {
+    const target = progressButtons[0];
+    if (target && clickEl(target.el)) {
+      progressed = txt(target.el) || target.combined || 'progress';
+    }
+  }
+
+  return { rootTag: root?.tagName || null, clickedChoices, progressed };
+})()`;
+
+  for (let pass = 1; pass <= 4; pass += 1) {
+    const attempt = await runBrowserScript(
+      windowId,
+      aggressiveScript,
+      `Meshy onboarding: aggressive fallback (pass ${pass})`
+    ).catch(() => null);
+    attempts.push({ pass: `aggressive-${pass}`, attempt });
+    await sleep(900);
+    const auth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
+    if (auth.ok) {
+      return {
+        resolved: true,
+        detail: `onboarding survey auto-completed via aggressive fallback after ${pass} pass(es)`,
+        attempts,
+      };
+    }
+    if (auth.reason !== 'account_completion') {
+      return {
+        resolved: false,
+        detail: `state changed to ${auth.reason || 'unknown'} during aggressive fallback`,
+        attempts,
+      };
+    }
+  }
+
+  return {
+    resolved: false,
+    detail: 'onboarding still blocked after automatic multi-pass completion',
+    attempts,
+  };
+};
+const resolveMeshyAccountCompletionIfNeeded = async (
+  windowId: string,
+  authState: { ok: boolean; reason?: string }
+): Promise<{ auth: { ok: boolean; reason?: string }; recovery: any | null }> => {
+  if (authState.ok || authState.reason !== 'account_completion') {
+    return { auth: authState, recovery: null };
+  }
+
+  const recovery = await attemptMeshyAccountCompletionRecovery(windowId).catch(() => null);
+  const postRecoveryAuth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
+  if (postRecoveryAuth.ok) {
+    return { auth: postRecoveryAuth, recovery };
+  }
+
+  if (postRecoveryAuth.reason === 'account_completion') {
+    throw buildAccountCompletionError(
+      typeof recovery?.detail === 'string' ? recovery.detail : undefined
+    );
+  }
+
+  return { auth: postRecoveryAuth, recovery };
+};
+
+const ensureMeshyReadyForGeneration = async (windowId: string) => {
+  const auth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
+  const resolved = await resolveMeshyAccountCompletionIfNeeded(windowId, auth);
+  if (resolved.auth.ok) return;
+  if (resolved.auth.reason === 'account_completion') {
+    throw buildAccountCompletionError(
+      typeof resolved.recovery?.detail === 'string' ? resolved.recovery.detail : undefined
+    );
+  }
+};
+
+const fillPromptAndSubmitWithRecovery = async (
+  windowId: string,
+  prompt: string | undefined
+): Promise<{ submit: any; recovery: any | null }> => {
+  let submit = await fillPromptAndSubmit(windowId, prompt);
+  if (submit && typeof submit === 'object' && (submit as any).clicked) {
+    return { submit, recovery: null };
+  }
+
+  const auth = await ensureLoggedInOrExplain(windowId).catch(authReadyFallback);
+  const resolved = await resolveMeshyAccountCompletionIfNeeded(windowId, auth);
+  if (!resolved.recovery) {
+    return { submit, recovery: null };
+  }
+
+  await sleep(600);
+  submit = await fillPromptAndSubmit(windowId, prompt);
+  return { submit, recovery: resolved.recovery };
 };
 
 const downloadUrlToSessionFile = async (
@@ -1294,6 +1876,10 @@ const clickTextureUi = async (windowId: string) => {
     const testid = lower(el.getAttribute?.('data-testid') || '');
     const combined = [t, aria, title, testid].join(' ');
     let s = 0;
+    if (combined.includes('texturize model')) s += 14;
+    if (combined.includes('texturize this model')) s += 14;
+    if (combined.includes('ai texturing')) s += 13;
+    if (combined.includes('go to texturing')) s += 12;
     if (combined.includes('retexture')) s += 10;
     if (combined.includes('texture')) s += 9;
     if (combined.includes('texturize')) s += 9;
@@ -1301,7 +1887,9 @@ const clickTextureUi = async (windowId: string) => {
     if (combined.includes('paint')) s += 2;
     if (combined.includes('style')) s += 1;
     if (combined.includes('upload')) s += 1;
-    if (combined.includes('download') || combined.includes('export') || combined.includes('rig')) s -= 2;
+    if (combined.includes('download') || combined.includes('export') || combined.includes('rig')) s -= 4;
+    if (combined.includes('delete') || combined.includes('remove')) s -= 6;
+    if (combined.includes('sign in') || combined.includes('login')) s -= 6;
     return s;
   };
 
@@ -2225,9 +2813,13 @@ const run = async () => {
   const agentId = resolveAgentId();
   const sessionId = resolveSessionId('web-tools');
   const sessionState = readSessionState(agentId, sessionId);
-  if (!input.windowId && sessionState?.windowId) {
-    // Reuse the last Meshy window for this chat session to avoid spawning dozens of tabs/windows.
-    (input as any).windowId = sessionState.windowId;
+  if (!input.windowId) {
+    if (input.reuseWindowId && sessionState?.windowId) {
+      // Explicit opt-in only. Default behavior is an isolated Meshy automation window.
+      (input as any).windowId = sessionState.windowId;
+    } else {
+      (input as any).windowId = buildDedicatedMeshyWindowId(agentId, sessionId);
+    }
   }
 
   const buildChatDeepLink = () => {
@@ -2295,9 +2887,15 @@ const run = async () => {
       await sleep(750);
       auth = await ensureLoggedInOrExplain(nav.windowId);
     }
+    const resolvedAuth = await resolveMeshyAccountCompletionIfNeeded(nav.windowId, auth);
+    auth = resolvedAuth.auth;
     if (!auth.ok) {
       if (auth.reason === 'account_completion') {
-        throw buildAccountCompletionError();
+        throw buildAccountCompletionError(
+          typeof resolvedAuth.recovery?.detail === 'string'
+            ? resolvedAuth.recovery.detail
+            : undefined
+        );
       }
       throw new Error(
         'Meshy login required. Please log in to meshy.ai in the opened browser window, then rerun this tool.'
@@ -2581,7 +3179,7 @@ const run = async () => {
       finalUrl = info.url || finalUrl;
       finalTitle = info.title || finalTitle;
     }
-    const auth = await ensureLoggedInOrExplain(opened.windowId).catch(() => ({ ok: true }));
+    const auth = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
     const shot = await captureScreenshot(
       opened.appId || nav.appId,
       'Capture Meshy screenshot'
@@ -2640,7 +3238,7 @@ const run = async () => {
       finalTitle = info.title || finalTitle;
     }
 
-    const before = await ensureLoggedInOrExplain(opened.windowId).catch(() => ({ ok: true }));
+    const before = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
     // If already logged in, do not click anything (and avoid tab enumeration).
     if ((before as any)?.ok) {
       const info = await getPageInfo(opened.windowId, 'Meshy login page info');
@@ -2661,7 +3259,7 @@ const run = async () => {
       await sleep(900);
 
       const tabsAfter = await listBrowserTabs(opened.windowId, 15000).catch(() => []);
-      const after = await ensureLoggedInOrExplain(opened.windowId).catch(() => ({ ok: true }));
+      const after = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
 
       let waited: any = null;
       if (awaitMode) {
@@ -2747,7 +3345,8 @@ const run = async () => {
     await ensureMeshyReadyForGeneration(nav.windowId);
     const baselineUrl = await getCurrentUrl(nav.windowId);
     const baselineLinks = await getAssetLikeLinks(nav.windowId).catch(() => []);
-    const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
+    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt);
+    const submit = submitAttempt.submit;
     // Meshy will block generation if the account is out of credits. Fail fast with a clear error.
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
       throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
@@ -2812,7 +3411,14 @@ const run = async () => {
     const info = await getPageInfo(nav.windowId, 'Meshy text-to-3d page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { submit, links, downloaded, avatar, createdUrl };
+    data = {
+      submit,
+      submitRecovery: submitAttempt.recovery,
+      links,
+      downloaded,
+      avatar,
+      createdUrl,
+    };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'list_assets') {
     await ensureLibraryPage(input, nav.windowId);
@@ -2851,7 +3457,17 @@ const run = async () => {
     }
 
     // Find a file input and upload.
-    const fileInput = await tagAndFindFileInputs(nav.windowId, 'source');
+    let fileInput = await tagAndFindFileInputs(nav.windowId, 'source');
+    let uploadRecovery: any = null;
+    if (!fileInput.selector) {
+      const auth = await ensureLoggedInOrExplain(nav.windowId).catch(authReadyFallback);
+      const resolved = await resolveMeshyAccountCompletionIfNeeded(nav.windowId, auth);
+      if (resolved.recovery) {
+        uploadRecovery = resolved.recovery;
+        await sleep(600);
+        fileInput = await tagAndFindFileInputs(nav.windowId, 'source');
+      }
+    }
     if (!fileInput.selector) {
       throw new Error(
         'Could not find an <input type="file"> on the Meshy page to upload the source image.'
@@ -2866,7 +3482,8 @@ const run = async () => {
     const selectResult = summarizeBrowserFileSelectResult(selectResultRaw);
     await sleep(600);
 
-    const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
+    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt);
+    const submit = submitAttempt.submit;
     // Meshy will block generation if the account is out of credits. Fail fast with a clear error.
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
       throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
@@ -2918,11 +3535,21 @@ const run = async () => {
     let links: any = null;
     let downloaded: any = null;
     let avatar: any = null;
+    let downloadError: string | null = null;
+    let downloadPending = false;
     if (awaitMode) {
-      const dl = await downloadAssetFlow(createdUrl);
-      links = dl.links;
-      downloaded = dl.downloaded;
-      avatar = dl.avatar;
+      try {
+        const dl = await downloadAssetFlow(createdUrl);
+        links = dl.links;
+        downloaded = dl.downloaded;
+        avatar = dl.avatar;
+      } catch (error) {
+        // Texturing can complete while Meshy's export links are still warming up.
+        // Return the textured task URL as success so callers can continue without re-consuming credits.
+        downloadError = error instanceof Error ? error.message : String(error);
+        downloadPending = true;
+        links = await extractDownloadLinks(nav.windowId).catch(() => null);
+      }
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
     }
@@ -2932,8 +3559,10 @@ const run = async () => {
     finalTitle = info.title || finalTitle;
     data = {
       upload: fileInput,
+      uploadRecovery,
       selectResult,
       submit,
+      submitRecovery: submitAttempt.recovery,
       links,
       downloaded,
       avatar,
@@ -2959,12 +3588,27 @@ const run = async () => {
       }
     }
 
+    // Existing uploaded assets usually require entering the Texturize panel first.
+    // Do this proactively before probing file inputs so we don't stay on the base asset viewer.
+    const textureUi: any[] = [];
+    const textureEntryInitial = await clickTextureUi(nav.windowId).catch(() => null);
+    if (textureEntryInitial) textureUi.push({ step: 'initial', ...textureEntryInitial });
+    await sleep(750);
+
     // Meshy "AI Texturing" is often a separate workspace tool (e.g. #genMode-upload).
     // If we don't see any upload UI on the asset page, switch to the texturing tool and try to
     // select the asset by taskId.
-    const preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
+    let preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
       selector: null,
     }));
+    if (!(preProbe as any)?.selector) {
+      const textureEntryRetry = await clickTextureUi(nav.windowId).catch(() => null);
+      if (textureEntryRetry) textureUi.push({ step: 'retry', ...textureEntryRetry });
+      await sleep(750);
+      preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
+        selector: null,
+      }));
+    }
     if (!(preProbe as any)?.selector) {
       await ensureTexturingPage(input, nav.windowId);
       await ensureMeshyReadyForGeneration(nav.windowId);
@@ -2972,6 +3616,13 @@ const run = async () => {
         await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(() => null);
         await sleep(900);
       }
+      const textureEntryPostWorkspace = await clickTextureUi(nav.windowId).catch(() => null);
+      if (textureEntryPostWorkspace)
+        textureUi.push({ step: 'post_workspace', ...textureEntryPostWorkspace });
+      await sleep(750);
+      preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
+        selector: null,
+      }));
     }
 
     // Some Meshy texture workflows create a new task page after submit.
@@ -2999,7 +3650,9 @@ const run = async () => {
     // Upload first texture image (multi-file inputs are UI-dependent).
     let uploadResult: any = null;
     if (localPaths.length > 0) {
-      let inputEl = await tagAndFindFileInputs(nav.windowId, 'texture');
+      let inputEl = (preProbe as any)?.selector
+        ? (preProbe as any)
+        : await tagAndFindFileInputs(nav.windowId, 'texture');
       if (!inputEl.selector) {
         await clickTextureUi(nav.windowId).catch(() => null);
         await sleep(750);
@@ -3027,7 +3680,8 @@ const run = async () => {
     }
 
     await ensureMeshyReadyForGeneration(nav.windowId);
-    const submit = await fillPromptAndSubmit(nav.windowId, input.prompt);
+    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt);
+    const submit = submitAttempt.submit;
     // Meshy will block texturing if the account is out of credits. Fail fast with a clear error.
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
       throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
@@ -3097,7 +3751,19 @@ const run = async () => {
     const info = await getPageInfo(nav.windowId, 'Meshy texture page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { uploadResult, submit, links, downloaded, avatar, localPaths, createdUrl };
+    data = {
+      textureUi,
+      uploadResult,
+      submit,
+      submitRecovery: submitAttempt.recovery,
+      links,
+      downloaded,
+      downloadPending,
+      downloadError,
+      avatar,
+      localPaths,
+      createdUrl,
+    };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'download_asset') {
     const dl = await downloadAssetFlow(input.assetUrl);

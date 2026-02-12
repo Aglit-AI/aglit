@@ -55,8 +55,8 @@ module.exports = {
     '^@aglit-ai/published-agents$': '<rootDir>/packages/published-agents/src/index.ts',
     '^@aglit-ai/crypto$': '<rootDir>/packages/crypto/src/index.ts',
     '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
-    '^@aglit-ai/sdk$': '<rootDir>/packages/sdk/src/index.ts',
     '^@aglit-ai/testing$': '<rootDir>/packages/testing/src/index.ts',
+    '^@api/(.*)$': '<rootDir>/packages/desktop-app/api/src/$1',
     // Fix ESM .js extension imports by mapping to .ts
     '^(\\.{1,2}/.*)\\.js$': '$1',
     // Map tsyringe to the workspace symlink

@@ -24,6 +24,16 @@ function listBackups(backupDir: string, fileBase: string): string[] {
     .filter(entry => entry.includes(fileBase) && entry.includes('.bak-'));
 }
 
+function extractAssetOperation(rawResult: unknown): string | undefined {
+  if (!rawResult || typeof rawResult !== 'object') {
+    return undefined;
+  }
+  const meta = (rawResult as Record<string, any>)._meta;
+  const assetEvent = meta?.assetEvent;
+  const metadata = assetEvent?.metadata;
+  return typeof metadata?.operation === 'string' ? metadata.operation : undefined;
+}
+
 describe('File tools session backups E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
@@ -60,7 +70,7 @@ describe('File tools session backups E2E', () => {
   });
 
   it(
-    'creates backups in the session folder for overwrite, update, and delete',
+    'creates backups for every file-changing operation and records revert entries',
     async () => {
       if (!serverAvailable || !agentId) return;
 
@@ -135,6 +145,42 @@ describe('File tools session backups E2E', () => {
       const backupsAfterUpdate = listBackups(backupDir, fileBase);
       expect(backupsAfterUpdate.length).toBeGreaterThan(backupsAfterOverwrite.length);
 
+      const updateEventOperation = extractAssetOperation(updateResult.rawResult);
+      expect(updateEventOperation).toBe('file_update');
+
+      const updateEventId = (updateResult.rawResult as Record<string, any> | undefined)?._meta
+        ?.assetEvent?.metadata?.eventId;
+
+      const revertResult = await harness.executeTool(
+        'p1_file',
+        {
+          action: 'revert',
+          file_path: filePath,
+          target_content: initialContent,
+          target_event_id: typeof updateEventId === 'string' ? updateEventId : undefined,
+        },
+        agentId,
+        { sessionId }
+      );
+      if (!revertResult.success) {
+        console.log(`⚠️ Revert failed: ${revertResult.error || revertResult.response}`);
+        return;
+      }
+
+      const backupsAfterRevert = listBackups(backupDir, fileBase);
+      expect(backupsAfterRevert.length).toBeGreaterThan(backupsAfterUpdate.length);
+      expect(fs.readFileSync(filePath, 'utf8')).toBe(initialContent);
+
+      const revertOperation = extractAssetOperation(revertResult.rawResult);
+      expect(revertOperation).toBe('file_revert');
+
+      const chat = await harness.getChat(sessionId, { agentId });
+      const revertExecution = [...(chat.conversation.toolExecutions || [])]
+        .reverse()
+        .find(exec => exec.toolName === 'p1_file' && exec.arguments?.action === 'revert');
+      expect(revertExecution).toBeDefined();
+      expect(revertExecution?.arguments?.action).toBe('revert');
+
       const deleteResult = await harness.executeTool(
         'p1_file',
         { action: 'delete', file_path: filePath },
@@ -147,7 +193,7 @@ describe('File tools session backups E2E', () => {
       }
 
       const backupsAfterDelete = listBackups(backupDir, fileBase);
-      expect(backupsAfterDelete.length).toBeGreaterThan(backupsAfterUpdate.length);
+      expect(backupsAfterDelete.length).toBeGreaterThan(backupsAfterRevert.length);
       expect(fs.existsSync(filePath)).toBe(false);
     },
     TEST_TIMEOUT_MS

@@ -16,6 +16,7 @@ p1_chat:
     - errors
     - refresh
     - get_config
+    - set_agent_mode
   inputSchema:
     type: object
     oneOf:

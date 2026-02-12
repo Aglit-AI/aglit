@@ -163,6 +163,35 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return `${BrowserAutomationService.EXTENSION_STREAM_PREFIX}${windowId}`;
   }
 
+  resolveExtensionStreamWindowId(sessionId: string, windowId?: string): string | undefined {
+    const record = this.getExtensionSession(sessionId);
+    if (typeof record?.tabId === 'number') {
+      return String(record.tabId);
+    }
+
+    const recordWindowId = this.normalizeExtensionWindowId(record?.windowId);
+    if (this.isNumericWindowId(recordWindowId)) {
+      return recordWindowId;
+    }
+
+    const normalizedWindowId = this.normalizeExtensionWindowId(windowId);
+    if (this.isNumericWindowId(normalizedWindowId)) {
+      return normalizedWindowId;
+    }
+
+    const byWindow = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
+    if (typeof byWindow?.tabId === 'number') {
+      return String(byWindow.tabId);
+    }
+
+    const byWindowId = this.normalizeExtensionWindowId(byWindow?.windowId);
+    if (this.isNumericWindowId(byWindowId)) {
+      return byWindowId;
+    }
+
+    return undefined;
+  }
+
   getExtensionAppId(): string {
     return BrowserAutomationService.EXTENSION_APP_ID;
   }

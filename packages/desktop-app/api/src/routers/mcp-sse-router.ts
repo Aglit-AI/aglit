@@ -236,7 +236,12 @@ function setupMCPHandlers(
         }
         if (normalized.startsWith('p1_file')) {
           if (action === 'view' || action === 'read') return 'Reading a file';
-          if (action === 'write' || action === 'update' || action === 'append') {
+          if (
+            action === 'write' ||
+            action === 'update' ||
+            action === 'append' ||
+            action === 'revert'
+          ) {
             return 'Saving a file';
           }
           if (action === 'delete') return 'Deleting a file';

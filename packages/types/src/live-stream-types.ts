@@ -628,7 +628,7 @@ export interface TerminalFrame {
 export interface FileFrame {
   type: 'file';
   /** Operation that produced this snapshot */
-  operation: 'create' | 'update' | 'delete' | 'read' | 'replace' | 'insert' | 'append';
+  operation: 'create' | 'update' | 'delete' | 'read' | 'replace' | 'insert' | 'append' | 'revert';
   /** Human-readable summary of the change */
   summary: string;
   /** File content before the operation */
@@ -1081,7 +1081,8 @@ export type FileStreamOperation =
   | 'read'
   | 'replace'
   | 'insert'
-  | 'append';
+  | 'append'
+  | 'revert';
 
 export interface FileStreamHistoryEntry {
   id: string;

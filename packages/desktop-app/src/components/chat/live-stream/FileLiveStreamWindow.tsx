@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { File, FileText, Save } from 'lucide-react';
+import { File, FileText, RotateCcw, Save } from 'lucide-react';
 
 import { p1_fileTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -276,6 +276,7 @@ function formatOperationLabel(operation: FileFrame['operation']): string {
     replace: 'Replaced',
     insert: 'Inserted',
     append: 'Appended',
+    revert: 'Reverted',
   };
   return labels[operation] ?? operation;
 }
@@ -442,6 +443,8 @@ function getOperationStyle(operation: FileFrame['operation']): string {
     case 'insert':
     case 'append':
       return 'bg-amber-500/20 text-amber-300 border border-amber-500/30';
+    case 'revert':
+      return 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30';
     case 'read':
     default:
       return 'bg-slate-700/60 text-slate-300';
@@ -642,6 +645,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   // Interactive editing state
   const [editedContent, setEditedContent] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isReverting, setIsReverting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Get the latest content from frames
@@ -841,6 +845,17 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     return null;
   }, [currentFrame, filePath]);
 
+  const selectedFrameEventId = useMemo(() => {
+    if (!currentFrame?.metadata || typeof currentFrame.metadata !== 'object') {
+      return undefined;
+    }
+    const eventId = (currentFrame.metadata as Record<string, unknown>).eventId;
+    if (typeof eventId !== 'string' || eventId.trim().length === 0) {
+      return undefined;
+    }
+    return eventId.trim();
+  }, [currentFrame]);
+
   // Save file handler
   const handleSaveFile = useCallback(async () => {
     if (!hasInteractionContext || !filePath || editedContent === null) return;
@@ -901,6 +916,53 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
       console.error('[FileLiveStreamWindow] Failed to open file:', error);
     }
   }, [filePath, agentId, sessionId]);
+
+  const canRevertToSelectedFrame = Boolean(
+    hasInteractionContext && filePath && selectedFrameIndex >= 0 && currentFrame
+  );
+
+  const handleRevertToSelectedFrame = useCallback(async () => {
+    if (!filePath || !currentFrame || !hasInteractionContext || selectedFrameIndex < 0) {
+      return;
+    }
+
+    setIsReverting(true);
+    try {
+      await p1_fileTools.file(
+        {
+          action: 'revert',
+          file_path: filePath,
+          target_content: currentFrame.after ?? '',
+          target_event_id: selectedFrameEventId,
+          target_timestamp: currentFrame.timestamp,
+        },
+        'User reverted file to selected stream version',
+        {
+          agentId,
+          sessionId,
+          source: 'user',
+          hiddenFromConversation: hideUserActionsFromAgent === true,
+          userInitiated: true,
+        }
+      );
+      setEditedContent(null);
+      setSelectedFrameIndex(-1);
+      setPinnedFrameTimestamp(null);
+    } catch (error) {
+      console.error('[FileLiveStreamWindow] Failed to revert file:', error);
+    } finally {
+      setIsReverting(false);
+    }
+  }, [
+    filePath,
+    currentFrame,
+    hasInteractionContext,
+    selectedFrameIndex,
+    selectedFrameEventId,
+    agentId,
+    sessionId,
+    hideUserActionsFromAgent,
+  ]);
 
   // Determine if open button should be shown
   const canOpenInEditor = Boolean(filePath);
@@ -1165,13 +1227,29 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 ? `${fileFrames.length} version${fileFrames.length !== 1 ? 's' : ''}`
                 : 'Current file'}
             </span>
-            {operationLabel && operationStyle && selectedFrameIndex >= 0 && (
-              <span
-                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${operationStyle}`}
-              >
-                {operationLabel}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {operationLabel && operationStyle && selectedFrameIndex >= 0 && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${operationStyle}`}
+                >
+                  {operationLabel}
+                </span>
+              )}
+              {selectedFrameIndex >= 0 && (
+                <button
+                  type="button"
+                  onClick={event => {
+                    event.stopPropagation();
+                    void handleRevertToSelectedFrame();
+                  }}
+                  disabled={!canRevertToSelectedFrame || isReverting}
+                  className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  {isReverting ? 'Reverting...' : 'Revert'}
+                </button>
+              )}
+            </div>
           </div>
           {/* Clickable frame cards */}
           <div className="flex gap-2 overflow-x-auto p-3 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">

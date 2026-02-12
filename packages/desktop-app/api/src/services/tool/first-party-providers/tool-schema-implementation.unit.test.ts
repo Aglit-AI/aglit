@@ -26,13 +26,14 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (17)
+  // System tools (18)
   'p1_approvals', // approval requests
   'p1_agent', // agent management
   'p1_music', // music create/edit jobs with background auto-install
   'p1_avatar', // avatar control and animation
   'p1_camera', // camera streams
   'p1_chat', // chat + config + public chat
+  'p1_code', // coding agent launcher
   'p1_custom', // custom tools runner
   'p1_device', // device control (smart home/tv/printers)
   'p1_mcp', // MCP server management
@@ -61,13 +62,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 25 first-party tools', () => {
+  it('verifies the schema has exactly 26 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(25);
+    expect(firstPartyIds.length).toBe(26);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -102,6 +103,7 @@ describe('First-party tool schema coverage', () => {
       'p1_file_write',
       'p1_file_update',
       'p1_file_delete',
+      'p1_file_revert',
       'p1_file_search',
       'p1_file',
 

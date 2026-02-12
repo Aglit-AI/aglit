@@ -35,7 +35,8 @@ p1_file:
           annotate,
           search,
           open,
-          session_write
+          session_write,
+          revert
         ]
         description: "The file operation to perform."
       file_path:
@@ -132,6 +133,16 @@ p1_file:
       open_in_ide:
         type: boolean
         description: "For view/write/update - open file in user's IDE at the relevant line."
+      # Revert-specific
+      target_content:
+        type: string
+        description: "For revert - target file content to restore."
+      target_event_id:
+        type: string
+        description: "For revert - source file history event id."
+      target_timestamp:
+        type: number
+        description: "For revert - source file history timestamp."
     required: [ action ]
     additionalProperties: false
   outputSchema:
