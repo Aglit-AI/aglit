@@ -825,6 +825,7 @@ const extractLatestAssistantImageCandidate = async (
     if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
     return !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);
   };
+  const turns = Array.from(main.querySelectorAll('[data-message-author-role=\"assistant\"]'));
   const detectGenerationActive = () => {
     const stopButtons = Array.from(
       document.querySelectorAll('button, [role="button"]')
@@ -846,10 +847,29 @@ const extractLatestAssistantImageCandidate = async (
     const streaming = document.querySelector(
       '[data-testid*="streaming" i], [data-testid*="typing" i], [aria-label*="generating" i], [aria-label*="thinking" i]'
     );
-    return !!streaming;
+    if (streaming) return true;
+    const textSource =
+      (turns.length ? turns[turns.length - 1]?.textContent : main.textContent) || '';
+    const lowerText = String(textSource).toLowerCase();
+    const looksInProgress =
+      /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(lowerText) ||
+      /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(lowerText);
+    const looksComplete =
+      /\bimage\s+(created|generated|ready)\b/i.test(lowerText) ||
+      /\bdownload\b/i.test(lowerText);
+    return looksInProgress && !looksComplete;
   };
   const detectAssistantPending = (turn) => {
     if (!turn) return true;
+    const turnText = (turn.textContent || '').toLowerCase();
+    const hasInProgressText =
+      /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(turnText) ||
+      /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(turnText) ||
+      /\bworking on\b/i.test(turnText);
+    const hasCompletedText =
+      /\bimage\s+(created|generated|ready)\b/i.test(turnText) ||
+      /\bdownload\b/i.test(turnText);
+    if (hasInProgressText && !hasCompletedText) return true;
     const pendingNodes = turn.querySelector(
       '[role="progressbar"], [aria-busy="true"], [data-testid*="streaming" i], [data-testid*="typing" i], [data-testid*="status" i], [data-state="running" i]'
     );
@@ -864,7 +884,6 @@ const extractLatestAssistantImageCandidate = async (
     return statusLike;
   };
   const generationActive = detectGenerationActive();
-  const turns = Array.from(main.querySelectorAll('[data-message-author-role=\"assistant\"]'));
   const pickTurn = turns.length ? turns[turns.length - 1] : null;
   const assistantPending = pickTurn ? detectAssistantPending(pickTurn) : generationActive;
 
