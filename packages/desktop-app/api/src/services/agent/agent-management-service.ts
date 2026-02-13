@@ -79,7 +79,10 @@ import {
 } from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS } from './system/root-agent';
-import { buildApprovalRejectionFollowUpResult } from './tool-rejection-followup';
+import {
+  buildApprovalRejectionFollowUpMessage,
+  buildApprovalRejectionFollowUpResult,
+} from './tool-rejection-followup';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -6317,10 +6320,7 @@ export class AgentManagementService {
 
     // Trigger session resume with the rejection message
     if (sessionPath) {
-      const resumeMessage = [
-        '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue. If no user message is provided, ask how they want to proceed.',
-        ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
-      ].join('\n');
+      const resumeMessage = buildApprovalRejectionFollowUpMessage(rejectionReason);
 
       console.log(`🔄 [AgentManagementService] Triggering session resume after tool rejection:`, {
         agentId,
@@ -6493,10 +6493,7 @@ export class AgentManagementService {
             toolExecutionId,
           }
         );
-        const resumeMessage = [
-          '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue. If no user message is provided, ask how they want to proceed.',
-          ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
-        ].join('\n');
+        const resumeMessage = buildApprovalRejectionFollowUpMessage(rejectionReason);
 
         void this.sendSessionResumeRequest({
           agentId,

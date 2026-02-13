@@ -3593,7 +3593,17 @@ class VoiceWebSocketService {
     const prefixMatch = trimmed.match(/^(ui|mcp|mcp-sse|remote):\s*/i);
     if (prefixMatch) {
       const stripped = trimmed.slice(prefixMatch[0].length).trim();
+      const strippedCompositeIndex = stripped.indexOf(' | ');
+      if (strippedCompositeIndex > 0) {
+        const parentOnly = stripped.slice(0, strippedCompositeIndex).trim();
+        return parentOnly || stripped || trimmed;
+      }
       return stripped || trimmed;
+    }
+    const compositeIndex = trimmed.indexOf(' | ');
+    if (compositeIndex > 0) {
+      const parentOnly = trimmed.slice(0, compositeIndex).trim();
+      return parentOnly || trimmed;
     }
     return trimmed;
   }
@@ -5320,7 +5330,130 @@ class VoiceWebSocketService {
       return { sessionId: fallbackSessionId, agentId: session.config.agentId };
     }
 
+    const pendingApprovalRoute = this.resolvePendingApprovalRoute(session);
+    if (pendingApprovalRoute) {
+      return pendingApprovalRoute;
+    }
+
     return null;
+  }
+
+  private resolvePendingApprovalRoute(
+    session: VoiceSession
+  ): { sessionId: string; agentId?: string } | null {
+    const sanitizeSessionId = (value?: string | null): string | null => {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        return null;
+      }
+      const normalized = trimmed.toLowerCase();
+      if (normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
+        return null;
+      }
+      return trimmed;
+    };
+
+    try {
+      const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+      const pausedToolService = container.resolve(PTS) as any;
+      const allPending: Array<{
+        id?: string;
+        sessionId?: string;
+        agentId?: string;
+        requestedAt?: string;
+      }> = pausedToolService.listAllPendingApprovals?.() || [];
+      if (!Array.isArray(allPending) || allPending.length === 0) {
+        return null;
+      }
+
+      const lastPendingApprovalId =
+        typeof session.lastPendingApprovalId === 'string'
+          ? session.lastPendingApprovalId.trim()
+          : '';
+      if (lastPendingApprovalId) {
+        const exactMatch = allPending.find(entry => {
+          if (!entry || entry.id !== lastPendingApprovalId) {
+            return false;
+          }
+          return !!sanitizeSessionId(entry.sessionId);
+        });
+        if (exactMatch) {
+          const sessionId = sanitizeSessionId(exactMatch.sessionId);
+          if (sessionId) {
+            return {
+              sessionId,
+              agentId: exactMatch.agentId || session.config.activeAgentId || session.config.agentId,
+            };
+          }
+        }
+      }
+
+      const preferredAgentId = session.config.activeAgentId || session.config.agentId;
+      const candidates = allPending.filter(entry => {
+        const sessionId = sanitizeSessionId(entry?.sessionId);
+        if (!sessionId) {
+          return false;
+        }
+        if (!preferredAgentId) {
+          return true;
+        }
+        return typeof entry?.agentId === 'string' && entry.agentId.trim() === preferredAgentId;
+      });
+      if (candidates.length === 0) {
+        return null;
+      }
+
+      const preferredSessionHints = new Set<string>(
+        [
+          sanitizeSessionId(session.config.activeSessionId),
+          sanitizeSessionId(session.config.sessionId),
+        ].filter((value): value is string => Boolean(value))
+      );
+
+      const scoredCandidates = candidates
+        .map(entry => {
+          const sessionId = sanitizeSessionId(entry.sessionId);
+          if (!sessionId) {
+            return null;
+          }
+          const requestedAtMs = Date.parse(entry.requestedAt || '');
+          return {
+            entry,
+            sessionId,
+            preferredSession: preferredSessionHints.has(sessionId),
+            requestedAtMs: Number.isNaN(requestedAtMs) ? 0 : requestedAtMs,
+          };
+        })
+        .filter(
+          (
+            value
+          ): value is {
+            entry: { agentId?: string };
+            sessionId: string;
+            preferredSession: boolean;
+            requestedAtMs: number;
+          } => Boolean(value)
+        )
+        .sort((a, b) => {
+          if (a.preferredSession !== b.preferredSession) {
+            return a.preferredSession ? -1 : 1;
+          }
+          return b.requestedAtMs - a.requestedAtMs;
+        });
+
+      if (scoredCandidates.length === 0) {
+        return null;
+      }
+
+      const target = scoredCandidates[0];
+      return {
+        sessionId: target.sessionId,
+        agentId: target.entry.agentId || preferredAgentId,
+      };
+    } catch (error) {
+      voiceLog('⚠️ [WakeWord] Failed to resolve pending-approval fallback route:', error);
+      return null;
+    }
   }
 
   private resolveApprovalSessionId(session: VoiceSession): string | null {
@@ -5328,6 +5461,12 @@ class VoiceWebSocketService {
     if (activeSessionId) {
       return activeSessionId;
     }
+
+    const pendingApprovalRoute = this.resolvePendingApprovalRoute(session);
+    if (pendingApprovalRoute?.sessionId) {
+      return pendingApprovalRoute.sessionId;
+    }
+
     // Only allow approval gating when a real voice session is active.
     // When all windows are closed (wake-word listener only), we must not
     // hijack wake-word summons with stale approvals.
@@ -5407,6 +5546,7 @@ class VoiceWebSocketService {
       session.wakeWords,
       cleanText
     );
+    const hasWakeWordInUtterance = explicitWakeWordMatch.detected === true;
     const hasExplicitWakeWordInUtterance =
       explicitWakeWordMatch.detected && explicitWakeWordMatch.isFuzzyMatch !== true;
 
@@ -5468,7 +5608,10 @@ class VoiceWebSocketService {
             session,
             normalizedText,
             chatSessionId,
-            { wakeWordExplicitlyDetected: hasExplicitWakeWordInUtterance }
+            {
+              wakeWordDetected: hasWakeWordInUtterance,
+              wakeWordExplicitlyDetected: hasExplicitWakeWordInUtterance,
+            }
           );
           if (handledPendingApproval) {
             this.sendJson(session.ws, {
@@ -5719,7 +5862,10 @@ class VoiceWebSocketService {
               session,
               normalizedText,
               chatSessionId,
-              { wakeWordExplicitlyDetected: hasExplicitWakeWordInUtterance }
+              {
+                wakeWordDetected: hasWakeWordInUtterance,
+                wakeWordExplicitlyDetected: hasExplicitWakeWordInUtterance,
+              }
             );
             if (reservedInvocation) {
               this.invocationStarting.delete(chatSessionId);
@@ -5801,7 +5947,7 @@ class VoiceWebSocketService {
     session: VoiceSession,
     text: string,
     chatSessionId: string,
-    options?: { wakeWordExplicitlyDetected?: boolean }
+    options?: { wakeWordDetected?: boolean; wakeWordExplicitlyDetected?: boolean }
   ): Promise<boolean> {
     const normalizedText = (text || '').trim();
     if (!normalizedText) {
@@ -5812,6 +5958,7 @@ class VoiceWebSocketService {
     const wakeWordCheck = wakeWordRequired
       ? voiceWakeWordService.checkForWakeWord(session.wakeWords, normalizedText)
       : null;
+    const hasWakeWordInUtterance = options?.wakeWordDetected === true || !!wakeWordCheck?.detected;
     const hasExplicitWakeWordInUtterance =
       options?.wakeWordExplicitlyDetected === true ||
       (!!wakeWordCheck?.detected && wakeWordCheck?.isFuzzyMatch !== true);
@@ -5827,9 +5974,14 @@ class VoiceWebSocketService {
       session.config.language
     );
 
-    if (wakeWordRequired && !hasExplicitWakeWordInUtterance && !exactApprovalPhrase) {
+    if (
+      wakeWordRequired &&
+      !hasWakeWordInUtterance &&
+      !hasExplicitWakeWordInUtterance &&
+      !exactApprovalPhrase
+    ) {
       voiceLog(
-        `🎤 [VoiceWS] Pending approval utterance ignored (missing explicit wake word): "${normalizedText}"`
+        `🎤 [VoiceWS] Pending approval utterance ignored (missing wake word): "${normalizedText}"`
       );
       return false;
     }

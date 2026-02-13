@@ -158,7 +158,7 @@ export class VoiceIntentHandler {
       reason,
       followupMessage,
       spokenResponse:
-        intent === 'reject' && reason ? this.getSpokenResponse(intent, reason) : undefined,
+        intent === 'reject' && reason ? this.getApprovalSpokenResponse('reject', '') : undefined,
       wakeWordDetected,
       strippedTranscription: strippedText,
     };
@@ -280,22 +280,6 @@ export class VoiceIntentHandler {
 
       default:
         return withPrefix('Done.');
-    }
-  }
-
-  private getSpokenResponse(intent: VoiceIntent, reason?: string): string {
-    switch (intent) {
-      case 'approve':
-        return this.getApprovalSpokenResponse('approve', '');
-      case 'reject':
-        return this.getApprovalSpokenResponse(
-          'reject',
-          reason ? `Tool rejected: ${reason}` : 'Tool rejected.'
-        );
-      case 'stop':
-        return 'Stopping.';
-      default:
-        return '';
     }
   }
 

@@ -4880,7 +4880,7 @@ export function useChatDialogController({
         } else if (storeSessionKey) {
           clearPausedAction(storeSessionKey);
         }
-        info('Tool rejected. You can continue with a follow-up message.');
+        info('Request canceled. You can continue with a follow-up message.');
         setRejectingToolId(null);
         return true;
       } catch (error) {

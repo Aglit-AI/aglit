@@ -3648,10 +3648,8 @@ export class SystemToolsProvider {
           fallbackInfo
         );
 
-        // Queue TTS confirmation if there's an active voice session with callbacks
-        if (sessionId && voiceTTSService.canSpeak(sessionId)) {
-          void voiceTTSService.queueSpeech(sessionId, "Rejected. I'll find another approach.");
-        }
+        // Do not emit a hard-coded rejection utterance here.
+        // Rejection follow-up speech is handled by the agent flow with user context.
 
         return {
           content: [
@@ -3720,11 +3718,15 @@ export class SystemToolsProvider {
     const raw = fs.readFileSync(proposalsPath, 'utf8');
     try {
       const parsed = JSON.parse(raw) as { agents?: any[]; tools?: any[]; updatedAt?: string };
-      return {
+      const normalized = {
         agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-        tools: Array.isArray(parsed.tools) ? parsed.tools : [],
+        tools: [] as any[],
         updatedAt: parsed.updatedAt,
       };
+      if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
+        this.writeLearningProposalsFile(normalized);
+      }
+      return normalized;
     } catch {
       const fallback = { agents: [], tools: [], updatedAt: new Date().toISOString() };
       this.writeLearningProposalsFile(fallback);
@@ -3739,7 +3741,19 @@ export class SystemToolsProvider {
   }): void {
     const proposalsPath = this.getLearningProposalsPath();
     fs.mkdirSync(path.dirname(proposalsPath), { recursive: true });
-    fs.writeFileSync(proposalsPath, JSON.stringify(data, null, 2), 'utf8');
+    fs.writeFileSync(
+      proposalsPath,
+      JSON.stringify(
+        {
+          agents: Array.isArray(data.agents) ? data.agents : [],
+          tools: [],
+          updatedAt: data.updatedAt,
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
   }
 
   private getLearningProposalsPath(): string {

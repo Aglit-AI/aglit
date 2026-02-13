@@ -1,14 +1,19 @@
 import type { CallToolResult } from '@aglit-ai/types';
 
-const REJECTION_ACK_INSTRUCTION =
-  'Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue.';
+const REJECTION_FOLLOW_UP_INSTRUCTION =
+  "A pending tool request was declined. Continue with the user's latest direction and do not retry the declined tool unless they ask.";
+
+export function buildApprovalRejectionFollowUpMessage(reason?: string): string {
+  const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
+  return [
+    `[INSTRUCTIONS] ${REJECTION_FOLLOW_UP_INSTRUCTION}`,
+    ...(trimmedReason ? ['', `[USER MESSAGE] ${trimmedReason}`] : []),
+  ].join('\n');
+}
 
 export function buildApprovalRejectionFollowUpResult(reason?: string): CallToolResult {
   const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
-  const followUpNotice = [
-    `[INSTRUCTIONS] ${REJECTION_ACK_INSTRUCTION}`,
-    ...(trimmedReason ? ['', `[USER MESSAGE] ${trimmedReason}`] : []),
-  ].join('\n');
+  const followUpNotice = buildApprovalRejectionFollowUpMessage(trimmedReason);
 
   return {
     content: [

@@ -63,7 +63,7 @@ describe('VoiceIntentHandler deterministic approvals', () => {
 
     executeApprovalsMock.mockResolvedValue({
       isError: false,
-      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+      content: [{ type: 'text', text: '{"success":true,"action":"reject"}' }],
     });
 
     const result = await handler.classifyIntent(
@@ -91,7 +91,7 @@ describe('VoiceIntentHandler deterministic approvals', () => {
 
     executeApprovalsMock.mockResolvedValue({
       isError: false,
-      content: [{ type: 'text', text: 'Rejected tool: Demo' }],
+      content: [{ type: 'text', text: '{"success":true,"action":"reject"}' }],
     });
 
     const result = await handler.classifyIntent('hello there', 'session-1', 'agent-1', {

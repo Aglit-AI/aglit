@@ -300,10 +300,15 @@ export class ApprovalsTool extends BaseTool {
           toolExecutionId: targetApproval.id,
           toolName: targetApproval.displayName || targetApproval.toolName,
           reason,
-          message: `Rejected tool: ${targetApproval.displayName || targetApproval.toolName}`,
         },
         'system',
-        `Rejected tool: ${targetApproval.displayName || targetApproval.toolName}. Reason: ${reason}`
+        JSON.stringify({
+          action: 'reject',
+          success: true,
+          toolExecutionId: targetApproval.id,
+          toolName: targetApproval.displayName || targetApproval.toolName,
+          reason,
+        })
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
