@@ -13,6 +13,7 @@
 
 import * as os from 'os';
 import * as path from 'path';
+import * as fs from 'fs';
 import { AvatarTool } from './avatar-tool';
 
 // Mock dependencies
@@ -39,6 +40,7 @@ jest.mock('../../../../chat/chat-history-service', () => ({
   removeSpawnedObjectFromSession: jest.fn(),
   updateSessionBackground: jest.fn(),
   updateSessionLighting: jest.fn(),
+  updateSessionDialogContent: jest.fn(),
 }));
 
 jest.mock('../../../../core/motion/motion-recording-service', () => ({
@@ -47,10 +49,26 @@ jest.mock('../../../../core/motion/motion-recording-service', () => ({
 
 jest.mock('./kokoro-bridge', () => ({
   speak: jest.fn().mockResolvedValue({ success: true }),
+  speakStreaming: jest.fn(),
   playAudioFile: jest.fn(),
   getVoiceForLanguage: jest.fn().mockReturnValue({ voice: 'af_heart', lang: 'en-us' }),
   isLanguageSupported: jest.fn().mockReturnValue(true),
+  resolveVoiceAndLanguage: jest
+    .fn()
+    .mockReturnValue({ voice: 'af_heart', lang: 'en-us', blended: false }),
+  parseActionMarkers: jest.fn().mockReturnValue([]),
   warmupKokoroEnvironment: jest.fn(),
+}));
+
+jest.mock('../../../../voice/voice-tts-service', () => ({
+  generateSpeechWithSentenceSplitting: jest.fn().mockResolvedValue({}),
+}));
+
+jest.mock('../../../../voice/voice-websocket-service', () => ({
+  voiceWebSocketService: {
+    hasVoiceSession: jest.fn().mockReturnValue(false),
+    sendTextToDialog: jest.fn().mockReturnValue(true),
+  },
 }));
 
 jest.mock('../../../utils/session-desktop-artifacts', () => ({
@@ -326,6 +344,264 @@ describe('AvatarTool', () => {
       const content = result.content as any[];
       const textContent = content.find(c => c.type === 'text');
       expect(textContent?.text).toContain('Invalid action');
+    });
+  });
+
+  describe('speak action motion params', () => {
+    it('requires speak_action (or animation) for speak', async () => {
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Missing motion metadata.',
+          speak_emotion: 'happy',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-missing-action-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(true);
+      const content = result.content as any[];
+      const textContent = content.find(c => c.type === 'text');
+      expect(textContent?.text).toContain('speak_action parameter is required for action=speak');
+    });
+
+    it('requires speak_emotion (or emotion) for speak', async () => {
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Missing emotion metadata.',
+          speak_action: 'wave',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-missing-emotion-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(true);
+      const content = result.content as any[];
+      const textContent = content.find(c => c.type === 'text');
+      expect(textContent?.text).toContain('speak_emotion parameter is required for action=speak');
+    });
+
+    it('applies dedicated speak_action and speak_emotion params', async () => {
+      const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
+      const { parseActionMarkers } = require('./kokoro-bridge');
+
+      parseActionMarkers.mockReturnValue([]);
+
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Hello from the avatar.',
+          speak_action: 'wave',
+          speak_emotion: 'happy',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-motion-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      expect(meta?.result?.speak_action).toBe('wave');
+      expect(meta?.result?.speak_emotion).toBe('happy');
+      expect(meta?.result?.animations?.[0]?.name).toBe('wave');
+      expect(meta?.result?.emotions?.[0]?.name).toBe('happy');
+
+      const emittedPayloadActions = emitEventToSession.mock.calls.map((call: any[]) => {
+        return call?.[1]?.payload?.action;
+      });
+      expect(emittedPayloadActions).toContain('animation');
+      expect(emittedPayloadActions).toContain('emotion');
+    });
+
+    it('falls back to legacy animation/emotion params for speak', async () => {
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Legacy params still work.',
+          animation: 'dance',
+          emotion: 'happy',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-legacy-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      expect(meta?.result?.speak_action).toBe('dance');
+      expect(meta?.result?.speak_emotion).toBe('happy');
+      expect(meta?.result?.animations?.[0]?.name).toBe('dance');
+      expect(meta?.result?.emotions?.[0]?.name).toBe('happy');
+    });
+
+    it('accepts jump as a dedicated speak_action', async () => {
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Jump demo.',
+          speak_action: 'jump',
+          speak_emotion: 'happy',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-jump-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      expect(meta?.result?.speak_action).toBe('jump');
+      expect(meta?.result?.animations?.[0]?.name).toBe('jump');
+    });
+
+    it('does not duplicate leading animation when marker already schedules same action', async () => {
+      const { parseActionMarkers } = require('./kokoro-bridge');
+
+      parseActionMarkers.mockReturnValue([{ name: 'wave', time: 0, duration: 2.5 }]);
+
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'Hello ${action:wave}',
+          speak_action: 'wave',
+          speak_emotion: 'happy',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-dedupe-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      const waveAnimations = (meta?.result?.animations || []).filter((a: any) => a.name === 'wave');
+      expect(waveAnimations.length).toBe(1);
+    });
+  });
+
+  describe('speak DiP motion', () => {
+    it('accepts dip_action/dip_emotion as required speak motion metadata', async () => {
+      const result = await tool.execute(
+        {
+          action: 'speak',
+          text: 'DiP metadata only.',
+          dip_action: 'wave',
+          dip_emotion: 'happy',
+          motion_engine: 'dip',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-dip-metadata-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      expect(meta?.result?.speak_action).toBe('wave');
+      expect(meta?.result?.speak_emotion).toBe('happy');
+      expect(meta?.result?.motion_engine).toBe('dip');
+    });
+
+    it('emits playback event when motion_engine=dip', async () => {
+      const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
+      await tool.execute(
+        {
+          action: 'speak',
+          text: 'DiP playback event.',
+          dip_action: 'jump',
+          dip_emotion: 'happy',
+          motion_engine: 'dip',
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-dip-playback-event-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      const playbackEvents = emitEventToSession.mock.calls
+        .map((call: any[]) => call?.[1])
+        .filter((event: any) => event?.type === 'avatar_mimic_playback');
+      expect(playbackEvents.length).toBeGreaterThan(0);
+      expect(playbackEvents[0]?.recording?.frames?.length).toBeGreaterThan(1);
+    });
+
+    it('uses dip_payload tracks in speak and maps Mixamo bones', async () => {
+      const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
+      await tool.execute(
+        {
+          action: 'speak',
+          text: 'DiP payload in speak.',
+          speak_action: 'wave',
+          speak_emotion: 'happy',
+          motion_engine: 'dip',
+          dip_payload: {
+            fps: 30,
+            pose: {
+              mixamorigLeftArm: [
+                [0, 0, 0, 1],
+                [0.1, 0, 0, 0.995],
+                [0.2, 0, 0, 0.98],
+              ],
+            },
+            face: {
+              jawOpen: [0.1, 0.3, 0.2],
+            },
+          },
+          force_file: true,
+          output_path: path.join(os.tmpdir(), 'avatar-speak-dip-payload-test.wav'),
+        },
+        { sessionId: 'test-session', agentId: 'test-agent' }
+      );
+
+      const playbackEvent = emitEventToSession.mock.calls
+        .map((call: any[]) => call?.[1])
+        .find((event: any) => event?.type === 'avatar_mimic_playback');
+      expect(playbackEvent).toBeTruthy();
+      expect(playbackEvent.recording.frames).toHaveLength(3);
+      expect(playbackEvent.recording.frames[1].pose.leftUpperArm).toEqual([0.1, 0, 0, 0.995]);
+      expect(playbackEvent.recording.frames[1].face.jawOpen).toBe(0.3);
+    });
+
+    it('loads dip_path JSON in speak mode', async () => {
+      const { emitEventToSession } = require('../../../../chat/chat-orchestrator-service');
+      const dipPath = path.join(os.tmpdir(), `dip-speak-payload-${Date.now()}.json`);
+      fs.writeFileSync(
+        dipPath,
+        JSON.stringify({
+          fps: 24,
+          bones: {
+            mixamorigRightArm: [
+              [0, 0, 0, 1],
+              [0, -0.1, 0, 0.995],
+            ],
+          },
+        }),
+        'utf-8'
+      );
+
+      try {
+        await tool.execute(
+          {
+            action: 'speak',
+            text: 'DiP path in speak.',
+            speak_action: 'wave',
+            speak_emotion: 'happy',
+            motion_engine: 'dip',
+            dip_path: dipPath,
+            force_file: true,
+            output_path: path.join(os.tmpdir(), 'avatar-speak-dip-path-test.wav'),
+          },
+          { sessionId: 'test-session', agentId: 'test-agent' }
+        );
+
+        const playbackEvent = emitEventToSession.mock.calls
+          .map((call: any[]) => call?.[1])
+          .find((event: any) => event?.type === 'avatar_mimic_playback');
+        expect(playbackEvent).toBeTruthy();
+        expect(playbackEvent.recording.frames).toHaveLength(2);
+        expect(playbackEvent.recording.frames[1].pose.rightUpperArm).toEqual([0, -0.1, 0, 0.995]);
+      } finally {
+        fs.unlinkSync(dipPath);
+      }
     });
   });
 });

@@ -1981,6 +1981,8 @@ if (runtimeMode === 'bundled') {
 // Global variables
 let mainWindow: any = null;
 let servicesInitialized = false;
+const pendingDeepLinks: string[] = [];
+let processingPendingDeepLinks = false;
 const browserViews = new Map<string, any>();
 let autoUpdaterService: AutoUpdaterService | null = null;
 let sleepBlockerId: number | null = null;
@@ -1999,6 +2001,39 @@ let trayVisibleAgentCache: {
 } | null = null;
 let escForceQuitPressCount = 0;
 let escForceQuitLastPressAt = 0;
+
+function queueDeepLink(url: string, source: string): void {
+  const normalizedUrl = typeof url === 'string' ? url.trim() : '';
+  if (!normalizedUrl) {
+    return;
+  }
+  if (pendingDeepLinks.includes(normalizedUrl)) {
+    console.log(`🔗 [DeepLink] Skipping duplicate queued URL from ${source}:`, normalizedUrl);
+    return;
+  }
+  pendingDeepLinks.push(normalizedUrl);
+  console.log(`🔗 [DeepLink] Queued URL from ${source}:`, normalizedUrl);
+}
+
+async function processPendingDeepLinks(): Promise<void> {
+  if (processingPendingDeepLinks || pendingDeepLinks.length === 0 || !servicesInitialized) {
+    return;
+  }
+  processingPendingDeepLinks = true;
+  try {
+    while (pendingDeepLinks.length > 0) {
+      const url = pendingDeepLinks.shift();
+      if (!url) {
+        continue;
+      }
+      await handleDeepLink(url);
+    }
+  } catch (error) {
+    console.error('❌ [DeepLink] Failed processing queued URLs:', error);
+  } finally {
+    processingPendingDeepLinks = false;
+  }
+}
 
 /**
  * Prevent display from sleeping when Anywhere Access is active.
@@ -6332,7 +6367,7 @@ if (shouldStartElectronApp) {
       console.log(`🔐 OAuth configured for localhost callback on port ${serverPort}`);
       console.log('✅ [Startup] Services initialized, app ready');
 
-      // Handle Windows/Linux deep link passed in argv on first launch.
+      // Handle startup deep links passed in argv (can happen when launched via URL scheme).
       try {
         const schemePrefix = `${APP_SCHEME}://`;
         const deepLinkArg = process.argv.find(
@@ -6340,11 +6375,13 @@ if (shouldStartElectronApp) {
         );
         if (deepLinkArg) {
           console.log('🔗 [DeepLink] Startup argv deep link:', deepLinkArg);
-          await handleDeepLink(deepLinkArg);
+          queueDeepLink(deepLinkArg, 'startup-argv');
         }
       } catch (error) {
         console.warn('⚠️ [DeepLink] Failed to process startup argv deep link:', error);
       }
+
+      await processPendingDeepLinks();
 
       ensureVisionRuntimeInBackground('electron-startup');
     } catch (error) {
@@ -6439,6 +6476,23 @@ async function handleDeepLink(url: string): Promise<void> {
       return null;
     };
 
+    const ensureMainWindowForDeepLink = async (): Promise<boolean> => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        return true;
+      }
+      if (isMCPOnly) {
+        console.warn('⚠️ [DeepLink] Cannot open chat in MCP-only mode.');
+        return false;
+      }
+      try {
+        await createWindow({ mode: 'local' });
+      } catch (error) {
+        console.error('❌ [DeepLink] Failed to create main window for deep link:', error);
+        return false;
+      }
+      return !!mainWindow && !mainWindow.isDestroyed();
+    };
+
     // Handle chat open deep link: aglit-ai://chats/{sessionId}
     // URL could be aglit-ai://chats/<sessionId> or aglit-ai:///chats/<sessionId>
     const chatMatch =
@@ -6472,7 +6526,7 @@ async function handleDeepLink(url: string): Promise<void> {
           sessionId,
           url,
         });
-        if (mainWindow) {
+        if (await ensureMainWindowForDeepLink()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
           mainWindow.focus();
           sendToRendererWhenReady('deep-link-open-chat', { sessionId, agentId: '', mode });
@@ -6483,7 +6537,7 @@ async function handleDeepLink(url: string): Promise<void> {
       console.log(
         `💬 [DeepLink] Open chat requested - sessionId: ${sessionId}, agentId: ${agentId}`
       );
-      if (mainWindow) {
+      if (await ensureMainWindowForDeepLink()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.focus();
         sendToRendererWhenReady('deep-link-open-chat', { sessionId, agentId, mode });
@@ -6513,7 +6567,7 @@ async function handleDeepLink(url: string): Promise<void> {
         console.log(`🤖 [DeepLink] Agent import requested - agentId: ${agentId}`);
 
         // Focus main window and navigate to agent import
-        if (mainWindow) {
+        if (await ensureMainWindowForDeepLink()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
           mainWindow.focus();
           // Send event to renderer to handle agent import
@@ -6626,7 +6680,11 @@ if (shouldStartElectronApp) {
   app.on('open-url', (event: Electron.Event, url: string) => {
     event.preventDefault();
     console.log('🔗 [DeepLink] Received URL:', url);
-    handleDeepLink(url);
+    queueDeepLink(url, 'open-url');
+    if (!servicesInitialized) {
+      return;
+    }
+    void processPendingDeepLinks();
   });
 
   app.on('window-all-closed', () => {
@@ -6662,7 +6720,10 @@ if (shouldStartElectronApp) {
       const deepLinkArg = argv.find(arg => typeof arg === 'string' && arg.startsWith(schemePrefix));
       if (deepLinkArg) {
         console.log('🔗 [DeepLink] second-instance argv deep link:', deepLinkArg);
-        void handleDeepLink(deepLinkArg);
+        queueDeepLink(deepLinkArg, 'second-instance');
+        if (servicesInitialized) {
+          void processPendingDeepLinks();
+        }
       }
     } catch (error) {
       console.warn('⚠️ [DeepLink] Failed to process second-instance argv:', error);

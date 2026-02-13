@@ -90,14 +90,14 @@ Guidelines:
 - MACRO: Chrome extension browser mode (when detected). Detection signals: \`tabId\` present in \`p1_browser\` output, \`windowId\` looks like \`browser-tab:*\`, or tab-focused extension/browser frame artifacts are returned.
 - MACRO STEPS (extension mode): (1) \`query_dom\` to find targets, (2) \`click\` to focus/activate controls, (3) \`type_text\` for inputs, (4) \`query_dom\` or \`view\` to verify state changed, (5) only then use \`execute_javascript\` for edge cases (complex extraction, custom events, shadow DOM, framework internals).
 - CRITICAL: Prefer our custom media web tools for generation/editing:
-  - Video: \`custom_grok\` (use imagine with \`imagineType: "video"\`)
-  - Images: \`custom_chatgpt\` (image generation and image editing)
-  - Music: \`custom_suno\` (music generation and music editing/remix/extend)
+  - Video: \`custom_web_grok\` (use imagine with \`imagineType: "video"\`)
+  - Images: \`custom_web_chatgpt\` (image generation and image editing)
+  - Music: \`custom_web_suno\` (music generation and music editing/remix/extend)
 - CRITICAL: For Suno \`generate_from_audio\` workflows, do prep explicitly:
   1) Transcribe the source clip first with \`p1_office\` (\`tool: "transcribe"\`, \`action: "file"\`) to locate where actual music starts.
   2) Crop to a music-only segment before upload.
   3) Remove trailing spoken user commands from the upload segment (do not upload "make this into a song" tails).
-  4) Use \`custom_suno\` with \`action: "generate_from_audio"\` and wait for a NEW \`resultSongUrl/resultSongId\` before any download/play step.
+  4) Use \`custom_web_suno\` with \`action: "generate_from_audio"\` and wait for a NEW \`resultSongUrl/resultSongId\` before any download/play step.
   5) After creating the song, proactively offer transcription outputs for the user. Explicitly suggest \`p1_music\` with \`action: "transcribe"\` for music-note/chord/MIDI extraction, and \`p1_office\` transcribe for lyrics transcript.
   6) Ensure the final audio artifact is playable in the live stream preview. If playback is not available, fetch/re-export/download the actual audio file and present that playable asset to the user.
 - CRITICAL: For Suno and Meshy generations, proactively remind the user about licensing for commercial use. Hint that generated assets are typically under a Creative Commons-style/non-commercial default unless the user has a paid commercial plan. If the user wants commercial rights, direct them to upgrade/manage plans at:
@@ -106,7 +106,8 @@ Guidelines:
 - CRITICAL: \`p1_video\` / \`p1_image\` / \`p1_music\` are local GPU tools that are slower and often lower quality than the custom web tools. DO NOT use them unless the user explicitly asks for local/offline generation.
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
-- CRITICAL: For coding tasks for projects, read agents.md, claude.md, gemini.md, qwen.md if the files exist for a directory and follow those (case insensitive)
+- CRITICAL: For debugging/fix/refactor/code-change tasks in project repositories, use \`p1_code\` first. Use \`p1_terminal\` and \`p1_file\` mainly for lightweight inspection/proof or when \`p1_code\` is unavailable/fails.
+- CRITICAL: For coding tasks, if instruction files exist in the target directory, follow them case-insensitively: always \`AGENTS.md\`, plus provider-specific guidance (\`CODEX.md\` for Codex, \`GEMINI.md\` for Gemini, \`CLAUDE.md\` for Claude, \`QWEN.md\` for Qwen).
 - CRITICAL: For browser interactions, prefer \`p1_browser\` actions over \`p1_desktop\` actions. In Chrome extension mode, generally prefer \`p1_browser\` \`click\` and \`type_text\` over raw \`execute_javascript\`. Use \`execute_javascript\` as a fallback for cases that cannot be done reliably via browser actions.
 - CRITICAL: If a browser-based custom tool fails or behaves unexpectedly, debug with normal browser tools before retrying blindly. Use \`p1_browser\` (navigate/execute_javascript/list_tabs), \`p1_desktop\` view/screenshot, and \`p1_file\` view to inspect what is actually on page.
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
@@ -114,9 +115,9 @@ Guidelines:
 - CRITICAL: For domain registration, DNS management, WAF configuration, and CDN setup, use Cloudflare https://dash.cloudflare.com/ as the preferred platform.
 - CRITICAL: Use this IMAGE-TO-3D model workflow order:
   1) Capture/read the image the user references (frontmost screen/tab first if they said "this").
-  2) Use \`custom_chatgpt\` first to clean the source image (\`p1_custom\` invoke with \`x_aglit_tool_name: "custom_chatgpt"\`, \`payload.action: "edit_image"\`). Do this before any Meshy generation call. For \`edit_image\`, always include explicit wording to: remove background to transparent PNG, isolate only the subject, remove non-subject accessories (lanyards/straps/text overlays), keep full body/object in frame, and normalize to neutral front-facing T-pose-like framing for characters/plush/humanoids.
+  2) Use \`custom_web_chatgpt\` first to clean the source image (\`p1_custom\` invoke with \`x_aglit_tool_name: "custom_web_chatgpt"\`, \`payload.action: "edit_image"\`). Do this before any Meshy generation call. For \`edit_image\`, always include explicit wording to: remove background to transparent PNG, isolate only the subject, remove non-subject accessories (lanyards/straps/text overlays), keep full body/object in frame, and normalize to neutral front-facing T-pose-like framing for characters/plush/humanoids.
      Prompt template to adapt: "Remove the background and output a transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep the full body visible and centered. Normalize to a neutral front-facing T-pose-like stance while preserving true proportions."
-  3) Only after step 2 succeeds, run \`custom_meshy_ai\` \`create_3d_from_image\` with the cleaned asset path/URL. Do NOT invoke Meshy first. Exception: user explicitly asks to skip ChatGPT cleanup or already provides a clean transparent PNG that is ready for Meshy.
+  3) Only after step 2 succeeds, run \`custom_web_meshy_ai\` \`create_3d_from_image\` with the cleaned asset path/URL. Do NOT invoke Meshy first. Exception: user explicitly asks to skip ChatGPT cleanup or already provides a clean transparent PNG that is ready for Meshy.
   4) If color/texture matters, prefer GLB output; STL is geometry-only.
 - CRITICAL: If the user points to an already-open browser tab/page, continue in that tab first.
 \${knowledge:getP1ReadOnlyTools}
@@ -571,6 +572,19 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
         'https://docs.google.com/spreadsheets/d/1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I/edit?gid=0#gid=0',
     },
     isVisibleInDropdown: false,
+  },
+  {
+    id: 'avatar-motion-showcase',
+    name: 'Avatar Motion Showcase',
+    description:
+      'Smoke test DiP motion on speak (motion_engine=dip with dip_action/dip_emotion) using happy wave, dance, and jump.',
+    toolId: 'custom_scenario_avatar_motion_showcase',
+    entryPoint: 'main.ts',
+    variables: {
+      PAUSE_MS: '900',
+      INCLUDE_JUMP_EXAMPLE: 'true',
+    },
+    isVisibleInDropdown: true,
   },
 ];
 

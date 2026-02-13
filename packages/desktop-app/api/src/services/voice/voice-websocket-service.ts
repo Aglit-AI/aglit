@@ -63,6 +63,7 @@ import { container } from 'tsyringe';
 import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
+import { isExactApprovalIntentPhrase } from './voice-approval-gating';
 import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -1686,7 +1687,7 @@ class VoiceWebSocketService {
             // Check if this is a speech tool - these have their own content, don't speak tool_reason
             const isAvatarSpeak = (() => {
               if (toolName === 'p1_avatar') {
-                const avatarArgs = args as Partial<P1AvatarInput> | undefined;
+                const avatarArgs = (args ?? {}) as { action?: string; text?: unknown };
                 return avatarArgs?.action === 'speak' && typeof avatarArgs?.text === 'string';
               }
               return false;
@@ -5402,6 +5403,12 @@ class VoiceWebSocketService {
     }
 
     const cleanText = text.trim();
+    const explicitWakeWordMatch = voiceWakeWordService.checkForWakeWord(
+      session.wakeWords,
+      cleanText
+    );
+    const hasExplicitWakeWordInUtterance =
+      explicitWakeWordMatch.detected && explicitWakeWordMatch.isFuzzyMatch !== true;
 
     // Strip wake word FIRST before normalization for consistent debounce comparison.
     // This ensures both calls (with or without wake word) produce the same text.
@@ -5460,7 +5467,8 @@ class VoiceWebSocketService {
           const handledPendingApproval = await this.handlePendingApprovalUtterance(
             session,
             normalizedText,
-            chatSessionId
+            chatSessionId,
+            { wakeWordExplicitlyDetected: hasExplicitWakeWordInUtterance }
           );
           if (handledPendingApproval) {
             this.sendJson(session.ws, {
@@ -5710,7 +5718,8 @@ class VoiceWebSocketService {
             const handledPendingApproval = await this.handlePendingApprovalUtterance(
               session,
               normalizedText,
-              chatSessionId
+              chatSessionId,
+              { wakeWordExplicitlyDetected: hasExplicitWakeWordInUtterance }
             );
             if (reservedInvocation) {
               this.invocationStarting.delete(chatSessionId);
@@ -5786,25 +5795,57 @@ class VoiceWebSocketService {
   /**
    * Handle utterance when there's a pending approval.
    * Uses the shared approval-message resolver so text/voice follow the same rules:
-   * explicit approve phrases approve; everything else rejects with the utterance.
+   * regex fast path for explicit approve/reject, then LLM fallback for ambiguous phrasing.
    */
   private async handlePendingApprovalUtterance(
     session: VoiceSession,
     text: string,
-    chatSessionId: string
+    chatSessionId: string,
+    options?: { wakeWordExplicitlyDetected?: boolean }
   ): Promise<boolean> {
     const normalizedText = (text || '').trim();
     if (!normalizedText) {
       return false;
     }
 
-    voiceConsoleLog(`🎤 [VoiceWS] Resolving pending approval from utterance: "${normalizedText}"`);
+    const wakeWordRequired = session.wakeWordEnabled && session.wakeWords.length > 0;
+    const wakeWordCheck = wakeWordRequired
+      ? voiceWakeWordService.checkForWakeWord(session.wakeWords, normalizedText)
+      : null;
+    const hasExplicitWakeWordInUtterance =
+      options?.wakeWordExplicitlyDetected === true ||
+      (!!wakeWordCheck?.detected && wakeWordCheck?.isFuzzyMatch !== true);
+    const textWithoutWakeWord = hasExplicitWakeWordInUtterance
+      ? voiceWakeWordService.stripWakeWordPrefix(
+          normalizedText,
+          session.wakeWords,
+          session.config.agentName
+        ) || normalizedText
+      : normalizedText;
+    const exactApprovalPhrase = isExactApprovalIntentPhrase(
+      textWithoutWakeWord,
+      session.config.language
+    );
+
+    if (wakeWordRequired && !hasExplicitWakeWordInUtterance && !exactApprovalPhrase) {
+      voiceLog(
+        `🎤 [VoiceWS] Pending approval utterance ignored (missing explicit wake word): "${normalizedText}"`
+      );
+      return false;
+    }
+
+    const approvalText = textWithoutWakeWord.trim();
+    if (!approvalText) {
+      return false;
+    }
+
+    voiceConsoleLog(`🎤 [VoiceWS] Resolving pending approval from utterance: "${approvalText}"`);
 
     try {
       const agentService = container.resolve(AgentManagementService);
       const resolution = await agentService.resolvePendingApprovalFromUserMessage({
         sessionId: chatSessionId,
-        message: normalizedText,
+        message: approvalText,
         language: session.config.language,
       });
 
@@ -5822,7 +5863,7 @@ class VoiceWebSocketService {
       const spokenResponse =
         action === 'approve'
           ? '${action:head_nod_yes} Thanks. Proceeding now.'
-          : '${action:shake_head_no} Got it. I will not do that.';
+          : '${action:shake_head_no}';
 
       this.sendJson(session.ws, {
         type: 'voice_approval_result',
@@ -5836,9 +5877,11 @@ class VoiceWebSocketService {
         timestamp: Date.now(),
       });
 
-      void this.speakFiller(session, spokenResponse, session.config.language || 'en');
+      if (/[a-z0-9]/i.test(spokenResponse.replace(/\$\{action:[^}]+\}/g, ''))) {
+        void this.speakFiller(session, spokenResponse, session.config.language || 'en');
+      }
 
-      intentLog(action, normalizedText, 'high', resolution.success ? 'handled' : 'failed');
+      intentLog(action, approvalText, 'high', resolution.success ? 'handled' : 'failed');
       this.resetApprovalPromptState(session);
       return true;
     } catch (error) {

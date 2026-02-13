@@ -170,7 +170,7 @@ export class CustomTool {
       }
 
       // Filter by search terms if specified.
-      // Supports multi-term input like "custom_chatgpt custom_meshy_ai" by matching any term.
+      // Supports multi-term input like "custom_web_chatgpt custom_web_meshy_ai" by matching any term.
       if (search) {
         const searchLower = search.toLowerCase().trim();
         const searchTerms = searchLower
@@ -303,8 +303,14 @@ export class CustomTool {
   ): Promise<CallToolResult> {
     const toolName = args.x_aglit_tool_name as string;
     const payload = (args.payload as Record<string, any>) || {};
+    const parentReason =
+      typeof args.x_aglit_ai_tool_reason === 'string' ? args.x_aglit_ai_tool_reason.trim() : '';
+    const payloadWithReason =
+      parentReason && typeof payload.x_aglit_ai_tool_reason !== 'string'
+        ? { ...payload, x_aglit_ai_tool_reason: parentReason }
+        : payload;
 
-    console.log('[CustomTool] handleInvoke called with:', { toolName, payload });
+    console.log('[CustomTool] handleInvoke called with:', { toolName, payload: payloadWithReason });
 
     if (!toolName) {
       return this.errorResult('x_aglit_tool_name is required for invoke action');
@@ -327,7 +333,7 @@ export class CustomTool {
       const result = await this.localToolsProviderService.executeTool(
         'custom',
         toolName,
-        payload,
+        payloadWithReason,
         context
       );
       console.log('[CustomTool] executeTool returned:', {
@@ -614,7 +620,7 @@ export class CustomTool {
 
     if (pagination?.imageTo3dHint) {
       lines.push(
-        'Workflow hint: for image-to-3D requests, invoke custom_chatgpt edit_image first, then custom_meshy_ai create_3d_from_image.'
+        'Workflow hint: for image-to-3D requests, invoke custom_web_chatgpt edit_image first, then custom_web_meshy_ai create_3d_from_image.'
       );
       lines.push('');
     }
@@ -700,7 +706,7 @@ export class CustomTool {
       .map(u => u.utterance.toLowerCase());
 
     for (const keyword of keywords) {
-      // Exact match in ID (e.g., "suno" in "custom_suno")
+      // Exact match in ID (e.g., "suno" in "custom_web_suno")
       if (toolId === `custom_${keyword}` || toolId === keyword) {
         score += 10;
       } else if (toolId.includes(keyword)) {

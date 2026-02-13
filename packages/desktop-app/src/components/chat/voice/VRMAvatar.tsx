@@ -25,6 +25,7 @@ type AvatarAnimation =
   | 'idle'
   | 'walk'
   | 'walking'
+  | 'jump'
   | 'wave'
   | 'greeting'
   | 'nod'
@@ -2494,6 +2495,7 @@ export const VRMAvatar = memo(function VRMAvatar({
       const oneTimeAnimations = [
         'greeting',
         'wave',
+        'jump',
         'nod',
         'head_nod_yes',
         'shake_head',

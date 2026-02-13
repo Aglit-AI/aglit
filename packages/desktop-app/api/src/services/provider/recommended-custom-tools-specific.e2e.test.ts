@@ -280,9 +280,9 @@ function benchmarkLatency(realTools: any[], iterations: number = 100): void {
 
   // Add some tools that will match our test queries
   simulatedTools[500] = {
-    id: 'custom_suno',
+    id: 'custom_web_suno',
     tool: {
-      id: 'custom_suno',
+      id: 'custom_web_suno',
       name: 'Suno',
       description: 'Create AI-generated music',
       categories: ['music', 'ai', 'creative'],

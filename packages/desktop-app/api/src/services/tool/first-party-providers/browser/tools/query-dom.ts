@@ -42,6 +42,18 @@ interface QueryDomMatch {
   html?: string;
   outerHtml?: string;
   attributes?: Record<string, string>;
+  visible?: boolean;
+  x?: number;
+  y?: number;
+  center?: { x: number; y: number };
+  bounds?: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+    width: number;
+    height: number;
+  };
 }
 
 interface QueryDomResult {
@@ -67,6 +79,59 @@ function clipText(value: unknown, maxLength: number): string | undefined {
     return normalized;
   }
   return `${normalized.slice(0, maxLength)}...`;
+}
+
+function sanitizeFiniteNumber(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return undefined;
+  }
+  return Math.round(value * 1000) / 1000;
+}
+
+function sanitizePoint(value: unknown): { x: number; y: number } | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const x = sanitizeFiniteNumber(record.x);
+  const y = sanitizeFiniteNumber(record.y);
+  if (x === undefined || y === undefined) {
+    return undefined;
+  }
+  return { x, y };
+}
+
+function sanitizeBounds(value: unknown):
+  | {
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+      width: number;
+      height: number;
+    }
+  | undefined {
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const left = sanitizeFiniteNumber(record.left);
+  const top = sanitizeFiniteNumber(record.top);
+  const right = sanitizeFiniteNumber(record.right);
+  const bottom = sanitizeFiniteNumber(record.bottom);
+  const width = sanitizeFiniteNumber(record.width);
+  const height = sanitizeFiniteNumber(record.height);
+  if (
+    left === undefined ||
+    top === undefined ||
+    right === undefined ||
+    bottom === undefined ||
+    width === undefined ||
+    height === undefined
+  ) {
+    return undefined;
+  }
+  return { left, top, right, bottom, width, height };
 }
 
 function sanitizeUrlValue(raw: string | null, baseUrl?: string): string {
@@ -152,6 +217,11 @@ function sanitizeMatches(raw: QueryDomResult): QueryDomResult {
         html: clipText(match.html, MAX_HTML_LENGTH),
         outerHtml: clipText(match.outerHtml, MAX_HTML_LENGTH),
         attributes: sanitizeAttributeMap(match.attributes, baseUrl),
+        visible: typeof match.visible === 'boolean' ? match.visible : undefined,
+        x: sanitizeFiniteNumber(match.x),
+        y: sanitizeFiniteNumber(match.y),
+        center: sanitizePoint(match.center),
+        bounds: sanitizeBounds(match.bounds),
       }))
     : [];
 
@@ -230,7 +300,13 @@ export class QueryDomTool extends BaseBrowserTool {
       }
     }
 
-    const booleanArgs = ['includeText', 'includeHtml', 'includeOuterHtml', 'visibleOnly'];
+    const booleanArgs = [
+      'includeText',
+      'includeHtml',
+      'includeOuterHtml',
+      'visibleOnly',
+      'includeCoordinates',
+    ];
     for (const key of booleanArgs) {
       if (args[key] !== undefined && typeof args[key] !== 'boolean') {
         throw new Error(`${key} must be a boolean when provided`);
@@ -250,6 +326,7 @@ export class QueryDomTool extends BaseBrowserTool {
     includeHtml: boolean;
     includeOuterHtml: boolean;
     visibleOnly: boolean;
+    includeCoordinates: boolean;
   }): string {
     const payload = JSON.stringify(params);
     return `(() => {
@@ -276,6 +353,13 @@ export class QueryDomTool extends BaseBrowserTool {
           return true;
         }
       };
+      const clampCoordinate = (value, min, max) => {
+        if (!Number.isFinite(value)) return 0;
+        if (!Number.isFinite(min) || !Number.isFinite(max) || max < min) return value;
+        if (value < min) return min;
+        if (value > max) return max;
+        return value;
+      };
       try {
         const allMatches = Array.from(document.querySelectorAll(params.selector));
         const filtered = params.visibleOnly ? allMatches.filter(isVisible) : allMatches;
@@ -300,6 +384,50 @@ export class QueryDomTool extends BaseBrowserTool {
               attrs[attr] = el.hasAttribute(attr) ? el.getAttribute(attr) : null;
             }
             item.attributes = attrs;
+          }
+          if (params.includeCoordinates) {
+            const visible = isVisible(el);
+            item.visible = visible;
+            try {
+              const rect = el.getBoundingClientRect();
+              if (
+                rect &&
+                Number.isFinite(rect.left) &&
+                Number.isFinite(rect.top) &&
+                Number.isFinite(rect.width) &&
+                Number.isFinite(rect.height)
+              ) {
+                const viewportWidth =
+                  Number(window.innerWidth) ||
+                  Number(document.documentElement?.clientWidth) ||
+                  0;
+                const viewportHeight =
+                  Number(window.innerHeight) ||
+                  Number(document.documentElement?.clientHeight) ||
+                  0;
+
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                const maxX = viewportWidth > 0 ? viewportWidth - 1 : centerX;
+                const maxY = viewportHeight > 0 ? viewportHeight - 1 : centerY;
+                const clickX = clampCoordinate(centerX, 0, maxX);
+                const clickY = clampCoordinate(centerY, 0, maxY);
+
+                item.x = clickX;
+                item.y = clickY;
+                item.center = { x: clickX, y: clickY };
+                item.bounds = {
+                  left: rect.left,
+                  top: rect.top,
+                  right: rect.right,
+                  bottom: rect.bottom,
+                  width: rect.width,
+                  height: rect.height,
+                };
+              }
+            } catch {
+              // Ignore geometry extraction failures for individual nodes.
+            }
           }
           return item;
         });
@@ -361,6 +489,7 @@ export class QueryDomTool extends BaseBrowserTool {
     const includeHtml = args.includeHtml === true;
     const includeOuterHtml = args.includeOuterHtml === true;
     const visibleOnly = args.visibleOnly === true;
+    const includeCoordinates = args.includeCoordinates !== false;
 
     const script = this.buildQueryScript({
       selector,
@@ -370,6 +499,7 @@ export class QueryDomTool extends BaseBrowserTool {
       includeHtml,
       includeOuterHtml,
       visibleOnly,
+      includeCoordinates,
     });
 
     const jsResult = await this.browserService.executeJavaScript(resolvedWindowId, script, {
@@ -440,7 +570,11 @@ export class QueryDomTool extends BaseBrowserTool {
     const previewMatches = (safeResult.matches || []).slice(0, 5).map((match, index) => {
       const previewText = clipText(match.text || '', 120) || '';
       const href = match.attributes?.href;
-      return `${index + 1}. <${match.tagName}> ${previewText}${href ? ` (${href})` : ''}`;
+      const coordinates =
+        typeof match.x === 'number' && typeof match.y === 'number'
+          ? ` @ (${match.x}, ${match.y})`
+          : '';
+      return `${index + 1}. <${match.tagName}> ${previewText}${href ? ` (${href})` : ''}${coordinates}`;
     });
 
     const summaryLines = [

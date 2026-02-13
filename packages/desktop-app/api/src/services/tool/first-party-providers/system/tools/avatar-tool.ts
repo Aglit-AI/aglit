@@ -227,6 +227,30 @@ export function stripNamespaceMarkers(text: string): string {
     .trim();
   return result;
 }
+
+function estimateSpeechDurationSeconds(text: string): number {
+  const cleaned = stripNamespaceMarkers(text || '');
+  if (!cleaned) {
+    return 2;
+  }
+  const estimated = cleaned.length / 14;
+  return Math.max(1.5, Math.min(12, estimated));
+}
+
+function addLeadingSpeakAnimation(
+  animations: TTSAnimation[],
+  speakAnimation: AvatarAnimation | undefined,
+  durationSeconds: number
+): TTSAnimation[] {
+  if (!speakAnimation) {
+    return animations;
+  }
+  const hasExplicitLead = animations.some(anim => anim.name === speakAnimation && anim.time <= 0);
+  if (hasExplicitLead) {
+    return animations;
+  }
+  return [{ name: speakAnimation, time: 0, duration: durationSeconds }, ...animations];
+}
 import {
   addSpawnedObjectToSession,
   removeSpawnedObjectFromSession,
@@ -237,6 +261,7 @@ import {
 import {
   MotionRecordingService,
   MotionRecordingMeta,
+  MotionRecording,
   MotionFrame,
 } from '../../../../core/motion/motion-recording-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -300,12 +325,14 @@ type MimicMode =
   | 'delete_recording'
   | 'import_recording';
 type FacingMode = 'user' | 'environment';
+type SpeakMotionEngine = 'native' | 'dip';
 
 type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
 type AvatarAnimation =
   | 'idle'
   | 'walk'
   | 'walking'
+  | 'jump'
   | 'wave'
   | 'greeting'
   | 'nod'
@@ -378,6 +405,10 @@ interface AvatarToolArgs {
   action: AvatarAction;
   emotion?: AvatarEmotion;
   animation?: AvatarAnimation;
+  /** Preferred animation for action=speak (dedicated speak parameter). */
+  speak_action?: AvatarAnimation;
+  /** Preferred emotion for action=speak (dedicated speak parameter). */
+  speak_emotion?: AvatarEmotion;
   text?: string;
   target?: { x: number; y: number; z: number };
   /** If true (look_at only), capture a screenshot of the 3D scene and return capturePath. */
@@ -401,6 +432,13 @@ interface AvatarToolArgs {
   trackPose?: boolean;
   trackHands?: boolean;
   recording?: MimicConfig['recording'];
+  // Speak + DiP motion parameters
+  motion_engine?: SpeakMotionEngine;
+  dip_action?: AvatarAnimation;
+  dip_emotion?: AvatarEmotion;
+  dip_duration?: number;
+  dip_path?: string;
+  dip_payload?: Record<string, unknown>;
   // TTS parameters for action=speak
   language?: string;
   /** Explicit voice ID override (if not provided, uses agent's configured voice) */
@@ -418,6 +456,103 @@ interface AvatarToolArgs {
   /** Sample text for test_avatar action */
   testText?: string;
   __remoteAccess?: boolean;
+}
+
+type QuaternionTuple = [number, number, number, number];
+
+const MIXAMO_TO_VRM_BONE_MAP: Record<string, string> = {
+  mixamorigHips: 'hips',
+  mixamorigSpine: 'spine',
+  mixamorigSpine1: 'chest',
+  mixamorigSpine2: 'upperChest',
+  mixamorigNeck: 'neck',
+  mixamorigHead: 'head',
+  mixamorigLeftShoulder: 'leftShoulder',
+  mixamorigLeftArm: 'leftUpperArm',
+  mixamorigLeftForeArm: 'leftLowerArm',
+  mixamorigLeftHand: 'leftHand',
+  mixamorigRightShoulder: 'rightShoulder',
+  mixamorigRightArm: 'rightUpperArm',
+  mixamorigRightForeArm: 'rightLowerArm',
+  mixamorigRightHand: 'rightHand',
+  mixamorigLeftUpLeg: 'leftUpperLeg',
+  mixamorigLeftLeg: 'leftLowerLeg',
+  mixamorigLeftFoot: 'leftFoot',
+  mixamorigLeftToeBase: 'leftToes',
+  mixamorigRightUpLeg: 'rightUpperLeg',
+  mixamorigRightLeg: 'rightLowerLeg',
+  mixamorigRightFoot: 'rightFoot',
+  mixamorigRightToeBase: 'rightToes',
+};
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function toQuaternionTuple(value: unknown): QuaternionTuple | null {
+  if (!Array.isArray(value) || value.length !== 4) {
+    return null;
+  }
+  const [x, y, z, w] = value;
+  if (!isFiniteNumber(x) || !isFiniteNumber(y) || !isFiniteNumber(z) || !isFiniteNumber(w)) {
+    return null;
+  }
+  return [x, y, z, w];
+}
+
+function normalizeBoneName(rawBoneName: string): string {
+  const directMatch = MIXAMO_TO_VRM_BONE_MAP[rawBoneName];
+  if (directMatch) return directMatch;
+
+  const normalized = rawBoneName.trim();
+  const lower = normalized.toLowerCase();
+  const caseInsensitiveMatch = Object.entries(MIXAMO_TO_VRM_BONE_MAP).find(
+    ([key]) => key.toLowerCase() === lower
+  );
+  return caseInsensitiveMatch?.[1] || normalized;
+}
+
+function extractQuaternionTracks(input: unknown): Record<string, QuaternionTuple[]> | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+
+  const out: Record<string, QuaternionTuple[]> = {};
+  for (const [boneName, frames] of Object.entries(input as Record<string, unknown>)) {
+    if (!Array.isArray(frames)) continue;
+    const quats: QuaternionTuple[] = [];
+    for (const frameValue of frames) {
+      const parsed = toQuaternionTuple(frameValue);
+      if (parsed) {
+        quats.push(parsed);
+      }
+    }
+    if (quats.length > 0) {
+      out[normalizeBoneName(boneName)] = quats;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function extractScalarTracks(input: unknown): Record<string, number[]> | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+
+  const out: Record<string, number[]> = {};
+  for (const [trackName, values] of Object.entries(input as Record<string, unknown>)) {
+    if (!Array.isArray(values)) continue;
+    const nums = values.filter(isFiniteNumber);
+    if (nums.length > 0) {
+      out[trackName] = nums;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function axisAngleToQuat(
+  axis: { x: number; y: number; z: number },
+  angleRad: number
+): QuaternionTuple {
+  const half = angleRad * 0.5;
+  const s = Math.sin(half);
+  return [axis.x * s, axis.y * s, axis.z * s, Math.cos(half)];
 }
 
 /**
@@ -463,6 +598,12 @@ export class AvatarTool extends BaseTool {
         action,
         emotion,
         animation,
+        speak_action,
+        speak_emotion,
+        motion_engine,
+        dip_action,
+        dip_emotion,
+        dip_duration,
         text,
         target,
         capture,
@@ -483,6 +624,8 @@ export class AvatarTool extends BaseTool {
         trackPose,
         trackHands,
         recording,
+        dip_path,
+        dip_payload,
         // TTS parameters
         language = 'en',
         voice: explicitVoice,
@@ -569,6 +712,27 @@ export class AvatarTool extends BaseTool {
         return this.createErrorResult('text parameter is required for action=speak', {
           windowId: 'system',
         });
+      }
+
+      const resolvedSpeakAction = speak_action ?? dip_action ?? animation;
+      const resolvedSpeakEmotion = speak_emotion ?? dip_emotion ?? emotion;
+
+      if (action === 'speak' && !resolvedSpeakAction) {
+        return this.createErrorResult(
+          'speak_action parameter is required for action=speak (or provide animation/dip_action)',
+          {
+            windowId: 'system',
+          }
+        );
+      }
+
+      if (action === 'speak' && !resolvedSpeakEmotion) {
+        return this.createErrorResult(
+          'speak_emotion parameter is required for action=speak (or provide emotion/dip_emotion)',
+          {
+            windowId: 'system',
+          }
+        );
       }
 
       if (action === 'look_at' && !target) {
@@ -793,6 +957,81 @@ export class AvatarTool extends BaseTool {
         case 'speak': {
           // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
           const processedText = await substituteVariables(text!);
+          const speakAnimation = speak_action ?? dip_action ?? animation;
+          const speakEmotion = speak_emotion ?? dip_emotion ?? emotion;
+          const shouldUseDipMotion =
+            motion_engine === 'dip' ||
+            Boolean(dip_path || dip_payload || dip_action || dip_emotion);
+          const estimatedSpeechDurationSec = estimateSpeechDurationSeconds(processedText);
+          const dipDurationSeconds =
+            typeof dip_duration === 'number' && Number.isFinite(dip_duration) && dip_duration > 0
+              ? dip_duration
+              : estimatedSpeechDurationSec;
+
+          if (sessionId && speakAnimation) {
+            try {
+              emitEventToSession(sessionId, {
+                type: 'avatar_action' as const,
+                payload: {
+                  action: 'animation',
+                  animation: speakAnimation,
+                  duration: estimatedSpeechDurationSec,
+                },
+                timestamp: Date.now(),
+              });
+            } catch (emitError) {
+              console.warn('[AvatarTool] Failed to emit speak animation event:', emitError);
+            }
+          }
+          if (sessionId && speakEmotion) {
+            try {
+              emitEventToSession(sessionId, {
+                type: 'avatar_action' as const,
+                payload: {
+                  action: 'emotion',
+                  emotion: speakEmotion,
+                  duration: estimatedSpeechDurationSec,
+                },
+                timestamp: Date.now(),
+              });
+            } catch (emitError) {
+              console.warn('[AvatarTool] Failed to emit speak emotion event:', emitError);
+            }
+          }
+
+          if (sessionId && shouldUseDipMotion) {
+            try {
+              const dipRecording =
+                dip_path || dip_payload
+                  ? this.convertDipToPlaybackRecording(
+                      await this.loadDipPayload({ dip_path, dip_payload }),
+                      {
+                        agentId: context?.agentId || 'root-agent',
+                        recordingName: recordingName || 'speak-dip',
+                        fallbackFps: 30,
+                      }
+                    )
+                  : this.buildSpeakDipRecording({
+                      agentId: context?.agentId || 'root-agent',
+                      action: speakAnimation!,
+                      emotion: speakEmotion!,
+                      durationSeconds: dipDurationSeconds,
+                    });
+
+              emitEventToSession(sessionId, {
+                type: 'avatar_mimic_playback',
+                recording: dipRecording,
+              });
+              resultData.motion_engine = 'dip';
+              resultData.dip_recording_id = dipRecording.id;
+              resultData.dip_frame_count = dipRecording.frameCount;
+            } catch (dipError) {
+              if (dip_path || dip_payload) {
+                throw dipError;
+              }
+              console.warn('[AvatarTool] Failed to generate/play DiP motion:', dipError);
+            }
+          }
 
           // Get agent's TTS settings (SSOT for voice config)
           let voice: string | undefined = explicitVoice;
@@ -983,7 +1222,11 @@ export class AvatarTool extends BaseTool {
               );
               // Parse animations from text BEFORE streaming (independent of TTS generation)
               // ${action:wave}, ${action:nod:loop}, etc.
-              const animations = parseActionMarkers(processedText);
+              const animations = addLeadingSpeakAnimation(
+                parseActionMarkers(processedText),
+                speakAnimation,
+                estimatedSpeechDurationSec
+              );
 
               // Mark as streamed; VoiceWebSocketService will speak on tool_start events.
               streamed = true;
@@ -991,6 +1234,9 @@ export class AvatarTool extends BaseTool {
                 path: 'streamed',
                 durationMs: undefined,
                 animations: animations.length > 0 ? animations : undefined,
+                emotions: speakEmotion
+                  ? [{ name: speakEmotion, position: 0, intensity: 1 }]
+                  : undefined,
               };
             } else if (!ttsResult) {
               // Non-voice session: generate audio file with sentence splitting for lower latency
@@ -1028,7 +1274,11 @@ export class AvatarTool extends BaseTool {
               }
 
               // Parse animations from original text
-              const animations = parseActionMarkers(processedText);
+              const animations = addLeadingSpeakAnimation(
+                parseActionMarkers(processedText),
+                speakAnimation,
+                estimatedSpeechDurationSec
+              );
               console.log('[AvatarTool] 🎬 Parsed animations from text:', {
                 processedTextPreview: processedText.slice(0, 100),
                 hasActionMarker: processedText.includes('${action:'),
@@ -1038,6 +1288,9 @@ export class AvatarTool extends BaseTool {
               ttsResult = {
                 path: outputPath,
                 animations: animations.length > 0 ? animations : undefined,
+                emotions: speakEmotion
+                  ? [{ name: speakEmotion, position: 0, intensity: 1 }]
+                  : undefined,
               };
             }
           }
@@ -1058,6 +1311,12 @@ export class AvatarTool extends BaseTool {
               : displayText;
           message = `Avatar speaking: "${preview}"`;
           resultData.text = displayText;
+          if (speakAnimation) {
+            resultData.speak_action = speakAnimation;
+          }
+          if (speakEmotion) {
+            resultData.speak_emotion = speakEmotion;
+          }
           if (!streamed) {
             resultData.audioPath = audioPath;
             // Emit speak event with audioPath for non-streaming TTS so client can play it
@@ -1098,11 +1357,17 @@ export class AvatarTool extends BaseTool {
           if (ttsResult?.animations && ttsResult.animations.length > 0) {
             resultData.animations = ttsResult.animations;
             console.log('[AvatarTool] 🎭 Animation timeline:', ttsResult.animations);
+          } else if (speakAnimation) {
+            resultData.animations = [
+              { name: speakAnimation, time: 0, duration: estimatedSpeechDurationSec },
+            ];
           }
           // Include emotion markers if TTS returned any
           if (ttsResult?.emotions && ttsResult.emotions.length > 0) {
             resultData.emotions = ttsResult.emotions;
             console.log('[AvatarTool] 😊 Emotion markers:', ttsResult.emotions);
+          } else if (speakEmotion) {
+            resultData.emotions = [{ name: speakEmotion, position: 0, intensity: 1 }];
           }
           // Include phoneme timing for lip sync
           if (ttsResult?.phonemes && ttsResult.phonemes.length > 0) {
@@ -1279,6 +1544,378 @@ export class AvatarTool extends BaseTool {
         windowId: 'system',
       });
     }
+  }
+
+  private async loadDipPayload(config: {
+    dip_path?: string;
+    dip_payload?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    if (config.dip_payload && typeof config.dip_payload === 'object') {
+      return config.dip_payload;
+    }
+
+    const rawPath = typeof config.dip_path === 'string' ? config.dip_path.trim() : '';
+    if (!rawPath) {
+      throw new Error('dip_path or dip_payload is required for DiP motion');
+    }
+
+    const expandedPath = rawPath.startsWith('~/')
+      ? path.join(os.homedir(), rawPath.slice(2))
+      : rawPath;
+    const absolutePath = path.isAbsolute(expandedPath)
+      ? expandedPath
+      : path.resolve(process.cwd(), expandedPath);
+
+    const content = await fs.promises.readFile(absolutePath, 'utf-8');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch (error) {
+      throw new Error(
+        `dip_path is not valid JSON: ${absolutePath} (${(error as Error)?.message || 'parse error'})`
+      );
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      throw new Error(`dip_path JSON must contain an object payload: ${absolutePath}`);
+    }
+
+    return parsed as Record<string, unknown>;
+  }
+
+  private convertDipPayloadToRecordingInput(payload: Record<string, unknown>): {
+    name?: string;
+    fps?: number;
+    createdAt?: string;
+    frames: MotionFrame[];
+    inferredTrackFace: boolean;
+    inferredTrackPose: boolean;
+    inferredTrackHands: boolean;
+  } {
+    const rootCandidate =
+      payload.recording && typeof payload.recording === 'object'
+        ? (payload.recording as Record<string, unknown>)
+        : payload;
+
+    const explicitFrames = Array.isArray(rootCandidate.frames)
+      ? (rootCandidate.frames as unknown[])
+      : null;
+    if (explicitFrames && explicitFrames.length > 0) {
+      const frames: MotionFrame[] = [];
+      let hasFace = false;
+      let hasPose = false;
+      let hasHands = false;
+      for (const entry of explicitFrames) {
+        if (!entry || typeof entry !== 'object') continue;
+        const frameObj = entry as Record<string, unknown>;
+        const tRaw = frameObj.t;
+        const t = isFiniteNumber(tRaw) ? tRaw : frames.length * (1000 / 30);
+        const frame: MotionFrame = { t };
+
+        if (frameObj.face && typeof frameObj.face === 'object') {
+          const face = Object.fromEntries(
+            Object.entries(frameObj.face as Record<string, unknown>).filter(([, v]) =>
+              isFiniteNumber(v)
+            )
+          ) as Record<string, number>;
+          if (Object.keys(face).length > 0) {
+            frame.face = face;
+            hasFace = true;
+          }
+        }
+
+        const poseTracks = extractQuaternionTracks(frameObj.pose);
+        if (poseTracks) {
+          frame.pose = Object.fromEntries(
+            Object.entries(poseTracks).map(([bone, quats]) => [bone, quats[0]])
+          ) as Record<string, QuaternionTuple>;
+          hasPose = true;
+        }
+
+        const leftHandTracks = extractQuaternionTracks(frameObj.leftHand);
+        if (leftHandTracks) {
+          frame.leftHand = Object.fromEntries(
+            Object.entries(leftHandTracks).map(([bone, quats]) => [bone, quats[0]])
+          ) as Record<string, QuaternionTuple>;
+          hasHands = true;
+        }
+
+        const rightHandTracks = extractQuaternionTracks(frameObj.rightHand);
+        if (rightHandTracks) {
+          frame.rightHand = Object.fromEntries(
+            Object.entries(rightHandTracks).map(([bone, quats]) => [bone, quats[0]])
+          ) as Record<string, QuaternionTuple>;
+          hasHands = true;
+        }
+
+        frames.push(frame);
+      }
+
+      if (frames.length === 0) {
+        throw new Error('dip payload contains frames but none were valid');
+      }
+
+      return {
+        name: typeof rootCandidate.name === 'string' ? rootCandidate.name : undefined,
+        fps: isFiniteNumber(rootCandidate.fps) ? rootCandidate.fps : undefined,
+        createdAt:
+          typeof rootCandidate.createdAt === 'string' ? rootCandidate.createdAt : undefined,
+        frames,
+        inferredTrackFace: hasFace,
+        inferredTrackPose: hasPose,
+        inferredTrackHands: hasHands,
+      };
+    }
+
+    const fps = isFiniteNumber(rootCandidate.fps) ? rootCandidate.fps : 30;
+    const frameDurationMs = 1000 / Math.max(1, fps);
+
+    const poseTracks = extractQuaternionTracks(
+      rootCandidate.pose ??
+        rootCandidate.bones ??
+        rootCandidate.joints ??
+        rootCandidate.jointRotations
+    );
+    const leftHandTracks = extractQuaternionTracks(rootCandidate.leftHand);
+    const rightHandTracks = extractQuaternionTracks(rootCandidate.rightHand);
+    const faceTracks = extractScalarTracks(rootCandidate.face ?? rootCandidate.blendShapes);
+    const timestampsMs = Array.isArray(rootCandidate.timestampsMs)
+      ? (rootCandidate.timestampsMs.filter(isFiniteNumber) as number[])
+      : [];
+
+    let frameCount = timestampsMs.length;
+    const allQuatTracks = [poseTracks, leftHandTracks, rightHandTracks].filter(Boolean) as Array<
+      Record<string, QuaternionTuple[]>
+    >;
+    for (const trackGroup of allQuatTracks) {
+      for (const quats of Object.values(trackGroup)) {
+        frameCount = Math.max(frameCount, quats.length);
+      }
+    }
+    if (faceTracks) {
+      for (const values of Object.values(faceTracks)) {
+        frameCount = Math.max(frameCount, values.length);
+      }
+    }
+
+    if (frameCount <= 0) {
+      throw new Error(
+        'dip payload must provide either frames[] or quaternion/scalar tracks (pose/bones/face)'
+      );
+    }
+
+    const frames: MotionFrame[] = [];
+    for (let i = 0; i < frameCount; i += 1) {
+      const frame: MotionFrame = {
+        t: isFiniteNumber(timestampsMs[i]) ? timestampsMs[i] : i * frameDurationMs,
+      };
+
+      if (poseTracks) {
+        const poseFrame: Record<string, QuaternionTuple> = {};
+        for (const [bone, quats] of Object.entries(poseTracks)) {
+          if (quats[i]) {
+            poseFrame[bone] = quats[i];
+          }
+        }
+        if (Object.keys(poseFrame).length > 0) {
+          frame.pose = poseFrame;
+        }
+      }
+
+      if (leftHandTracks) {
+        const leftFrame: Record<string, QuaternionTuple> = {};
+        for (const [bone, quats] of Object.entries(leftHandTracks)) {
+          if (quats[i]) {
+            leftFrame[bone] = quats[i];
+          }
+        }
+        if (Object.keys(leftFrame).length > 0) {
+          frame.leftHand = leftFrame;
+        }
+      }
+
+      if (rightHandTracks) {
+        const rightFrame: Record<string, QuaternionTuple> = {};
+        for (const [bone, quats] of Object.entries(rightHandTracks)) {
+          if (quats[i]) {
+            rightFrame[bone] = quats[i];
+          }
+        }
+        if (Object.keys(rightFrame).length > 0) {
+          frame.rightHand = rightFrame;
+        }
+      }
+
+      if (faceTracks) {
+        const faceFrame: Record<string, number> = {};
+        for (const [blendShape, values] of Object.entries(faceTracks)) {
+          const rawValue = values[i];
+          if (isFiniteNumber(rawValue)) {
+            faceFrame[blendShape] = rawValue;
+          }
+        }
+        if (Object.keys(faceFrame).length > 0) {
+          frame.face = faceFrame;
+        }
+      }
+
+      frames.push(frame);
+    }
+
+    return {
+      name: typeof rootCandidate.name === 'string' ? rootCandidate.name : undefined,
+      fps,
+      createdAt: typeof rootCandidate.createdAt === 'string' ? rootCandidate.createdAt : undefined,
+      frames,
+      inferredTrackFace: Boolean(faceTracks),
+      inferredTrackPose: Boolean(poseTracks),
+      inferredTrackHands: Boolean(leftHandTracks || rightHandTracks),
+    };
+  }
+
+  private convertDipToPlaybackRecording(
+    payload: Record<string, unknown>,
+    options: {
+      agentId: string;
+      recordingName?: string;
+      fallbackFps?: number;
+    }
+  ): MotionRecording {
+    const converted = this.convertDipPayloadToRecordingInput(payload);
+    const fps =
+      typeof converted.fps === 'number' && Number.isFinite(converted.fps) && converted.fps > 0
+        ? converted.fps
+        : options.fallbackFps || 30;
+    const frameCount = converted.frames.length;
+    const firstT = frameCount > 0 ? (converted.frames[0]?.t ?? 0) : 0;
+    const lastT = frameCount > 0 ? (converted.frames[frameCount - 1]?.t ?? firstT) : 0;
+    const duration = Math.max(0, (lastT - firstT) / 1000);
+
+    return {
+      version: 1,
+      id: `dip_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      name: converted.name || options.recordingName || 'dip-motion',
+      fps,
+      duration,
+      frameCount,
+      createdAt: converted.createdAt || new Date().toISOString(),
+      agentId: options.agentId,
+      tracks: {
+        face: converted.inferredTrackFace,
+        pose: converted.inferredTrackPose,
+        hands: converted.inferredTrackHands,
+      },
+      frames: converted.frames,
+    };
+  }
+
+  private buildSpeakDipRecording(params: {
+    agentId: string;
+    action: AvatarAnimation;
+    emotion: AvatarEmotion;
+    durationSeconds: number;
+    fps?: number;
+  }): MotionRecording {
+    const fps =
+      typeof params.fps === 'number' && Number.isFinite(params.fps) && params.fps > 0
+        ? params.fps
+        : 30;
+    const durationSeconds = Math.max(0.8, Math.min(20, params.durationSeconds || 2));
+    const frameCount = Math.max(2, Math.round(durationSeconds * fps));
+    const frames: MotionFrame[] = [];
+
+    const emotionFaceMap: Record<AvatarEmotion, Record<string, number>> = {
+      neutral: {},
+      happy: { happy: 0.65, mouthSmileLeft: 0.45, mouthSmileRight: 0.45 },
+      sad: { sad: 0.7 },
+      angry: { angry: 0.7, browDownLeft: 0.4, browDownRight: 0.4 },
+      surprised: { surprised: 0.8, jawOpen: 0.35 },
+      thinking: { blink: 0.18, oh: 0.2 },
+      confused: { blink: 0.24, oh: 0.3 },
+    };
+
+    for (let i = 0; i < frameCount; i += 1) {
+      const tMs = (1000 / fps) * i;
+      const phase = i / Math.max(1, frameCount - 1);
+      const cycle = Math.sin(phase * Math.PI * 2);
+      const cycle2 = Math.sin(phase * Math.PI * 4);
+      const pose: Record<string, QuaternionTuple> = {};
+
+      switch (params.action) {
+        case 'wave': {
+          const angle = cycle * 0.7;
+          pose.leftUpperArm = axisAngleToQuat({ x: 1, y: 0, z: 0 }, angle);
+          pose.leftLowerArm = axisAngleToQuat({ x: 1, y: 0, z: 0 }, angle * 0.65);
+          pose.leftHand = axisAngleToQuat({ x: 0, y: 1, z: 0 }, cycle2 * 0.35);
+          break;
+        }
+        case 'dance':
+        case 'celebrate': {
+          pose.hips = axisAngleToQuat({ x: 0, y: 1, z: 0 }, cycle * 0.32);
+          pose.spine = axisAngleToQuat({ x: 0, y: 1, z: 0 }, -cycle * 0.25);
+          pose.leftUpperArm = axisAngleToQuat({ x: 1, y: 0, z: 0 }, 0.35 + cycle2 * 0.5);
+          pose.rightUpperArm = axisAngleToQuat({ x: 1, y: 0, z: 0 }, 0.35 - cycle2 * 0.5);
+          break;
+        }
+        case 'jump': {
+          const jumpBeat = Math.max(0, Math.sin(phase * Math.PI * 3));
+          pose.leftUpperLeg = axisAngleToQuat({ x: 1, y: 0, z: 0 }, jumpBeat * 0.55);
+          pose.rightUpperLeg = axisAngleToQuat({ x: 1, y: 0, z: 0 }, jumpBeat * 0.55);
+          pose.leftLowerLeg = axisAngleToQuat({ x: 1, y: 0, z: 0 }, -jumpBeat * 0.45);
+          pose.rightLowerLeg = axisAngleToQuat({ x: 1, y: 0, z: 0 }, -jumpBeat * 0.45);
+          break;
+        }
+        case 'nod':
+        case 'head_nod_yes': {
+          pose.neck = axisAngleToQuat({ x: 1, y: 0, z: 0 }, cycle * 0.28);
+          break;
+        }
+        case 'shake_head':
+        case 'shake_head_no': {
+          pose.neck = axisAngleToQuat({ x: 0, y: 1, z: 0 }, cycle * 0.28);
+          break;
+        }
+        case 'walk':
+        case 'walking':
+        case 'running': {
+          const armSwing = cycle * (params.action === 'running' ? 0.85 : 0.5);
+          pose.leftUpperArm = axisAngleToQuat({ x: 1, y: 0, z: 0 }, armSwing);
+          pose.rightUpperArm = axisAngleToQuat({ x: 1, y: 0, z: 0 }, -armSwing);
+          pose.leftUpperLeg = axisAngleToQuat({ x: 1, y: 0, z: 0 }, -armSwing * 0.9);
+          pose.rightUpperLeg = axisAngleToQuat({ x: 1, y: 0, z: 0 }, armSwing * 0.9);
+          break;
+        }
+        default: {
+          pose.neck = axisAngleToQuat({ x: 0, y: 1, z: 0 }, cycle * 0.08);
+          break;
+        }
+      }
+
+      const talkViseme = 0.1 + Math.max(0, Math.sin(phase * Math.PI * 6)) * 0.28;
+      const face = {
+        ...emotionFaceMap[params.emotion],
+        jawOpen: Math.max(0, talkViseme),
+      };
+
+      frames.push({
+        t: tMs,
+        pose,
+        face,
+      });
+    }
+
+    return {
+      version: 1,
+      id: `speak_dip_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      name: `speak-${params.action}-${params.emotion}`,
+      fps,
+      duration: durationSeconds,
+      frameCount,
+      createdAt: new Date().toISOString(),
+      agentId: params.agentId,
+      tracks: { face: true, pose: true, hands: false },
+      frames,
+    };
   }
 
   /**

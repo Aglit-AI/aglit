@@ -174,8 +174,8 @@ async function main() {
     console.log('\n📋 Testing: "make EDM music"\n');
     console.log('Expecting the LLM to:');
     console.log('  1. Call p1_custom with action="describe" and query containing music keywords');
-    console.log('  2. Find custom_suno in the results');
-    console.log('  3. Call p1_custom with action="invoke" for custom_suno');
+    console.log('  2. Find custom_web_suno in the results');
+    console.log('  3. Call p1_custom with action="invoke" for custom_web_suno');
     console.log('-'.repeat(60));
 
     // Start chat session via HTTP API and wait for all events
@@ -210,7 +210,7 @@ async function main() {
             queryUsed = args.query;
           }
         }
-        if (args.action === 'invoke' && args.x_aglit_tool_name === 'custom_suno') {
+        if (args.action === 'invoke' && args.x_aglit_tool_name === 'custom_web_suno') {
           foundSunoInvoke = true;
         }
       }
@@ -221,7 +221,7 @@ async function main() {
     console.log(
       `  Used query parameter: ${foundDescribeWithQuery ? `✅ YES ("${queryUsed}")` : '❌ NO'}`
     );
-    console.log(`  Invoked custom_suno: ${foundSunoInvoke ? '✅ YES' : '❌ NO'}`);
+    console.log(`  Invoked custom_web_suno: ${foundSunoInvoke ? '✅ YES' : '❌ NO'}`);
 
     // Show assistant response
     if (assistantText) {

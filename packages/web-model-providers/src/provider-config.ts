@@ -4,7 +4,7 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
   chatgpt: {
     id: 'chatgpt',
     label: 'ChatGPT',
-    toolId: 'custom_chatgpt',
+    toolId: 'custom_web_chatgpt',
     sendAction: 'ask',
     supportsInlineResponse: false,
     responseSelectors: [
@@ -22,7 +22,7 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
   claude: {
     id: 'claude',
     label: 'Claude',
-    toolId: 'custom_claude',
+    toolId: 'custom_web_claude',
     sendAction: 'ask',
     supportsInlineResponse: false,
     responseSelectors: [
@@ -40,7 +40,7 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
   gemini: {
     id: 'gemini',
     label: 'Gemini',
-    toolId: 'custom_gemini',
+    toolId: 'custom_web_gemini',
     sendAction: 'send_chat',
     supportsInlineResponse: true,
     responseSelectors: [
@@ -54,7 +54,7 @@ export const PROVIDER_CONFIGS: Record<string, ProviderConfig> = {
   grok: {
     id: 'grok',
     label: 'Grok',
-    toolId: 'custom_grok',
+    toolId: 'custom_web_grok',
     sendAction: 'ask',
     supportsInlineResponse: false,
     responseSelectors: [

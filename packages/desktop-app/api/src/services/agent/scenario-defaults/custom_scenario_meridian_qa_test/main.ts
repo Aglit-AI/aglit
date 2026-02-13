@@ -216,7 +216,7 @@ async function main() {
   // Test 1: Open Meridian AI website
   await runTest('Open Website', async () => {
     const result = await runTool(
-      'custom_meridian',
+      'custom_web_meridian',
       { action: 'open', returnView: true },
       'QA: Opening Meridian AI website'
     );

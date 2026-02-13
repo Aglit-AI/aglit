@@ -3,7 +3,7 @@
  * "Create a 10 second EDM song and then create sheet music for it"
  *
  * Expected high-level tool flow:
- * - custom_suno: generate_song + download_audio (yields downloadedFilePath)
+ * - custom_web_suno: generate_song + download_audio (yields downloadedFilePath)
  * - p1_music: transcribe (audio -> MIDI)
  * - custom_musescore: open_app (open MIDI in MuseScore)
  *
@@ -152,7 +152,7 @@ async function main() {
   const query =
     'Create a 10 second instrumental EDM song.\n' +
     'Use Suno to generate the song, then download the audio file.\n' +
-    'Call Suno via p1_custom action=invoke with x_aglit_tool_name=custom_suno.\n' +
+    'Call Suno via p1_custom action=invoke with x_aglit_tool_name=custom_web_suno.\n' +
     'Then transcribe the downloaded audio into a MIDI using p1_music action=transcribe.\n' +
     'Then open the MIDI in MuseScore via p1_custom action=invoke with x_aglit_tool_name=custom_musescore and payload action=open_app (with filePath).\n' +
     'Return the final local paths for: audio file, midi file, and the MuseScore file you opened.';
@@ -165,12 +165,12 @@ async function main() {
     12 * 60 * 1000
   );
 
-  const sunoInvokes = toolExecutions.filter(exec => exec.toolName === 'custom_suno');
+  const sunoInvokes = toolExecutions.filter(exec => exec.toolName === 'custom_web_suno');
   const sunoViaP1Custom = toolExecutions.filter(
     exec =>
       exec.toolName === 'p1_custom' &&
       exec.arguments?.action === 'invoke' &&
-      exec.arguments?.x_aglit_tool_name === 'custom_suno'
+      exec.arguments?.x_aglit_tool_name === 'custom_web_suno'
   );
 
   const musicTranscribes = toolExecutions.filter(

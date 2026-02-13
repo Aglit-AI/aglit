@@ -52,6 +52,7 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
 import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { AgentLearningService } from './agent-learning-service';
 import { AgentScenarioService } from './agent-scenario-service';
 import {
@@ -72,9 +73,13 @@ import type {
 } from '../remote/remote-access-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
-import { getApprovalIntentMatch } from '../voice/voice-approval-keywords';
+import {
+  ApprovalIntentClassifier,
+  type ApprovalIntentClassification,
+} from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS } from './system/root-agent';
+import { buildApprovalRejectionFollowUpResult } from './tool-rejection-followup';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -142,6 +147,29 @@ const sanitizeToolReasonText = (value?: string | null, fallbackLabel?: string): 
   }
   const normalized = replaceToolIdsInText(trimmed, fallbackLabel).trim();
   return normalized.length > 0 ? normalized : null;
+};
+
+const getRequiredSchemaFields = (schema: unknown): string[] => {
+  if (!schema || typeof schema !== 'object') {
+    return [];
+  }
+  const required = (schema as { required?: unknown }).required;
+  if (!Array.isArray(required)) {
+    return [];
+  }
+  return required
+    .filter((field): field is string => typeof field === 'string' && field.trim().length > 0)
+    .map(field => field.trim());
+};
+
+const isMissingRequiredValue = (value: unknown): boolean => {
+  if (value === undefined || value === null) {
+    return true;
+  }
+  if (typeof value === 'string') {
+    return value.trim().length === 0;
+  }
+  return false;
 };
 
 const ensureApprovalQuestion = (value: string): string => {
@@ -569,6 +597,7 @@ export class AgentManagementService {
   private userInformationService?: UserInformationService;
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
+  private approvalIntentClassifier: ApprovalIntentClassifier;
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
@@ -591,6 +620,9 @@ export class AgentManagementService {
       cleanupInterval: 600000, // 10 minutes cleanup interval
     });
     this.liveStreamControllerService = liveStreamController ?? null;
+    this.approvalIntentClassifier = new ApprovalIntentClassifier(this.toolsProviderService);
+    this.resolvePendingApprovalFromUserMessage =
+      this.resolvePendingApprovalFromUserMessage.bind(this);
 
     // Note: initializeAsync() must be called explicitly after construction
   }
@@ -2856,6 +2888,22 @@ export class AgentManagementService {
         return;
       }
 
+      if (toolName === 'p1_custom') {
+        const validationFailure = await this.validateCustomToolInvocationBeforeApproval(
+          args,
+          toolsProviderService
+        );
+        if (validationFailure) {
+          const validationResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: validationFailure,
+          };
+          res.status(200).json(validationResponse);
+          return;
+        }
+      }
+
       normalizedToolReason = sanitizeToolReasonText(this.extractToolReason(args)) ?? null;
 
       // Extract chat title parameter (framework-level, stripped before tool execution)
@@ -3109,32 +3157,50 @@ export class AgentManagementService {
                 data: resolvedAction,
               });
             }
+            const notCompletedResult: CallToolResult = {
+              content: [
+                {
+                  type: 'text',
+                  text: 'Tool execution was not completed because the session is paused.',
+                },
+              ],
+              isError: false,
+              _meta: {
+                approvalRejected: true,
+                toolNotCompleted: true,
+                pausedByUser: true,
+              },
+            };
             const rejectionResponse: JSONRPCResponse = {
               jsonrpc: '2.0',
               id: req.body.id || null,
-              result: {
-                content: [
-                  { type: 'text', text: 'Tool execution cancelled while session is paused.' },
-                ],
-                isError: true,
-              },
+              result: notCompletedResult,
             };
-            res.status(403).json(rejectionResponse);
+            res.status(200).json(rejectionResponse);
             return;
           }
 
           if (approvalResult.status === 'aborted') {
+            const notCompletedResult: CallToolResult = {
+              content: [
+                {
+                  type: 'text',
+                  text: 'Tool execution was not completed because approval was aborted.',
+                },
+              ],
+              isError: false,
+              _meta: {
+                approvalAborted: true,
+                toolNotCompleted: true,
+                pausedByUser: true,
+              },
+            };
             const abortedResponse: JSONRPCResponse = {
               jsonrpc: '2.0',
               id: req.body.id || null,
-              result: {
-                content: [
-                  { type: 'text', text: 'Tool execution aborted while session is paused.' },
-                ],
-                isError: true,
-              },
+              result: notCompletedResult,
             };
-            res.status(499).json(abortedResponse);
+            res.status(200).json(abortedResponse);
             return;
           }
 
@@ -3337,38 +3403,29 @@ export class AgentManagementService {
           verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
             toolExecutionId: pendingEntry.id,
           });
+          const rejectionReason = approvalResult.entry?.message?.trim();
+          const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
           // Emit resolved event for UI
           if (requestSessionId) {
             const resolvedAction = {
               ...pausedAction,
               status: 'rejected' as const,
+              ...(!rejectionReason ? {} : { reason: rejectionReason }),
+              result: rejectionResult,
             };
             emitEventToSession(requestSessionId, {
               type: 'paused_action_resolved',
               data: resolvedAction,
             });
           }
-          const rejectionReason = approvalResult.entry?.message?.trim();
-          const followUpNotice = [
-            '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue.',
-            ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
-          ].join('\n');
-          const content = [
-            {
-              type: 'text',
-              text: followUpNotice,
-            },
-          ];
           const rejectionResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
-            result: {
-              content,
-              isError: true,
-              ...(rejectionReason ? { _meta: { x_aglit_user_msg: rejectionReason } } : {}),
-            },
+            result: rejectionResult,
           };
-          res.status(403).json(rejectionResponse);
+          // Return 200 so providers treat this as a normal follow-up payload
+          // instead of a transport/tool failure.
+          res.status(200).json(rejectionResponse);
           return;
         }
 
@@ -4674,6 +4731,130 @@ export class AgentManagementService {
         : ({} as Record<string, unknown>);
     metaRecord['x_aglit_ai_autopilot'] = isAutopilot;
     return { ...result, _meta: metaRecord };
+  }
+
+  private buildToolValidationErrorResult(params: {
+    code: 'SCHEMA_VALIDATION_FAILED' | 'INVALID_TOOL_REFERENCE';
+    error: string;
+    missingParameters?: string[];
+    requiredParameters?: string[];
+    providedParameters: string[];
+    toolId: string;
+    invalidParameter?: string;
+  }): CallToolResult {
+    const payload: Record<string, unknown> = {
+      success: false,
+      error: params.error,
+      code: params.code,
+      providedParameters: params.providedParameters,
+      toolId: params.toolId,
+    };
+    if (params.missingParameters && params.missingParameters.length > 0) {
+      payload.missingParameters = params.missingParameters;
+    }
+    if (params.requiredParameters && params.requiredParameters.length > 0) {
+      payload.requiredParameters = params.requiredParameters;
+    }
+    if (params.invalidParameter) {
+      payload.invalidParameter = params.invalidParameter;
+    }
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(payload, null, 2),
+        },
+      ],
+      isError: true,
+      _meta: {
+        errorCode: params.code,
+        missingParameters: params.missingParameters ?? [],
+        requiredParameters: params.requiredParameters ?? [],
+        invalidParameter: params.invalidParameter,
+      },
+    };
+  }
+
+  private async validateCustomToolInvocationBeforeApproval(
+    args: Record<string, any>,
+    toolsProviderService: ToolsProviderService
+  ): Promise<CallToolResult | null> {
+    const action = typeof args.action === 'string' ? args.action.trim() : '';
+    const providedTopLevelParameters = Object.keys(args);
+
+    if (!action) {
+      return this.buildToolValidationErrorResult({
+        code: 'SCHEMA_VALIDATION_FAILED',
+        error: 'Schema validation failed: missing required parameter(s): action',
+        missingParameters: ['action'],
+        requiredParameters: ['action'],
+        providedParameters: providedTopLevelParameters,
+        toolId: 'p1_custom',
+      });
+    }
+
+    if (action !== 'invoke' && action !== 'get_schema') {
+      return null;
+    }
+
+    const customToolName =
+      typeof args.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name.trim() : '';
+    if (!customToolName) {
+      return this.buildToolValidationErrorResult({
+        code: 'SCHEMA_VALIDATION_FAILED',
+        error: 'Schema validation failed: missing required parameter(s): x_aglit_tool_name',
+        missingParameters: ['x_aglit_tool_name'],
+        requiredParameters: ['x_aglit_tool_name'],
+        providedParameters: providedTopLevelParameters,
+        toolId: 'p1_custom',
+      });
+    }
+
+    const resolvedCustomTool = await toolsProviderService.findTool(customToolName);
+    const isResolvedCustomTool =
+      resolvedCustomTool &&
+      (resolvedCustomTool.providerType === 'local' ||
+        resolvedCustomTool.providerId === 'local' ||
+        resolvedCustomTool.id.startsWith('custom_'));
+    if (!isResolvedCustomTool) {
+      return this.buildToolValidationErrorResult({
+        code: 'INVALID_TOOL_REFERENCE',
+        error: `Invalid custom tool reference: ${customToolName}`,
+        providedParameters: providedTopLevelParameters,
+        toolId: 'p1_custom',
+        invalidParameter: 'x_aglit_tool_name',
+      });
+    }
+
+    if (action !== 'invoke') {
+      return null;
+    }
+
+    const payload =
+      args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
+        ? (args.payload as Record<string, unknown>)
+        : {};
+    const requiredFields = getRequiredSchemaFields(resolvedCustomTool.inputSchema);
+    if (requiredFields.length === 0) {
+      return null;
+    }
+
+    const missingRequiredFields = requiredFields.filter(field =>
+      isMissingRequiredValue(payload[field])
+    );
+    if (missingRequiredFields.length === 0) {
+      return null;
+    }
+
+    return this.buildToolValidationErrorResult({
+      code: 'SCHEMA_VALIDATION_FAILED',
+      error: `Schema validation failed: missing required parameter(s): ${missingRequiredFields.join(', ')}`,
+      missingParameters: missingRequiredFields,
+      requiredParameters: requiredFields,
+      providedParameters: Object.keys(payload),
+      toolId: resolvedCustomTool.id,
+    });
   }
 
   /**
@@ -6250,6 +6431,7 @@ export class AgentManagementService {
     );
 
     const pausedAction = toSessionPausedAction(entry);
+    const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
 
     verboseLog('🛑 [AgentManagementService] Paused action rejected:', {
       toolExecutionId,
@@ -6270,6 +6452,7 @@ export class AgentManagementService {
           ...(hideReasonFromConversation || !reason
             ? {}
             : { reason: reason || 'User rejected the request.' }),
+          result: rejectionResult,
         };
         sseResponse.write(
           `data: ${JSON.stringify({
@@ -6293,6 +6476,7 @@ export class AgentManagementService {
         ...(hideReasonFromConversation || !reason
           ? {}
           : { reason: reason || 'User rejected the request.' }),
+        result: rejectionResult,
       };
       const emitted = emitEventToSession(sessionId, {
         type: 'paused_action_resolved',
@@ -6364,6 +6548,7 @@ export class AgentManagementService {
     action?: 'approve' | 'reject';
     toolExecutionId?: string;
     reason?: string;
+    intentSource?: ApprovalIntentClassification['source'];
     error?: string;
     result?: CallToolResult;
   }> {
@@ -6386,20 +6571,58 @@ export class AgentManagementService {
       arguments: latest.arguments,
       sessionId: fallbackSessionId,
     };
-    const intentMatch = getApprovalIntentMatch(message, options.language);
-    const shouldApprove = intentMatch.approve && !intentMatch.reject;
+    const intentClassification = await this.approvalIntentClassifier.classify({
+      sessionId,
+      message,
+      language: options.language,
+      pendingToolName: fallbackToolName,
+      pendingToolArgs: latest.arguments as Record<string, unknown>,
+    });
+    const shouldApprove = intentClassification.action === 'approve';
     if (DEBUG_REJECTION_REASON) {
       console.log('🔎 [RejectionReason] resolvePendingApprovalFromUserMessage', {
         sessionId,
         toolExecutionId: latest.id,
-        approveIntent: intentMatch.approve,
-        rejectIntent: intentMatch.reject,
+        intentSource: intentClassification.source,
+        intentConfidence: intentClassification.confidence,
+        classifiedAction: intentClassification.action,
         shouldApprove,
         messagePreview: message.slice(0, 120),
       });
     }
 
     if (shouldApprove) {
+      const biometricSettingsService =
+        this.systemSettingsService ??
+        (() => {
+          try {
+            return container.resolve(SystemSettingsService);
+          } catch {
+            return undefined;
+          }
+        })();
+      const approvalLabel =
+        (typeof latest.displayName === 'string' && latest.displayName.trim().length > 0
+          ? latest.displayName.trim()
+          : fallbackToolName) || 'tool execution';
+      const approvalSessionKey = fallbackSessionId || `${latest.agentId}:${latest.id}`;
+      const authResult = await requireBiometricToolApproval({
+        cacheKey: approvalSessionKey,
+        reason: `Approve ${approvalLabel}`,
+        systemSettingsService: biometricSettingsService,
+        cacheTtlMs: 0,
+      });
+      if (!authResult.success) {
+        return {
+          handled: true,
+          success: false,
+          action: 'approve',
+          toolExecutionId: latest.id,
+          intentSource: intentClassification.source,
+          error: authResult.error ?? 'Touch ID is required to approve tools.',
+        };
+      }
+
       try {
         const result = await this.approvePendingTool(latest.agentId, latest.id, fallbackToolInfo);
         return {
@@ -6407,6 +6630,7 @@ export class AgentManagementService {
           success: !result.isError,
           action: 'approve',
           toolExecutionId: latest.id,
+          intentSource: intentClassification.source,
           result,
         };
       } catch (error) {
@@ -6416,12 +6640,13 @@ export class AgentManagementService {
           success: false,
           action: 'approve',
           toolExecutionId: latest.id,
+          intentSource: intentClassification.source,
           error: errorMessage,
         };
       }
     }
 
-    const reason = message || 'Rejected by user message';
+    const reason = intentClassification.reason || message || 'Rejected by user message';
     try {
       await this.rejectPendingTool(latest.agentId, latest.id, reason, {
         fallbackToolInfo,
@@ -6439,6 +6664,7 @@ export class AgentManagementService {
         action: 'reject',
         toolExecutionId: latest.id,
         reason,
+        intentSource: intentClassification.source,
       };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -6448,6 +6674,7 @@ export class AgentManagementService {
         action: 'reject',
         toolExecutionId: latest.id,
         reason,
+        intentSource: intentClassification.source,
         error: errorMessage,
       };
     }

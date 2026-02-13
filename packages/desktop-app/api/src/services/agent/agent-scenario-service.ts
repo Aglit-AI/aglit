@@ -12,6 +12,7 @@ type ScenarioRecord = AgentScenario & { variables?: Record<string, string> };
 
 const DATABASE_NAME = 'agent-scenarios';
 const DEFAULT_SCENARIO_TOOL_IDS = [
+  'custom_scenario_avatar_motion_showcase',
   'custom_scenario_blockchain_walkthrough',
   'custom_scenario_lucas_intro_showcase',
   'custom_scenario_lucas_pr_takeover',

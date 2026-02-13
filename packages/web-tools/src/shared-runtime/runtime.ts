@@ -268,6 +268,175 @@ export type ToolRunRequest = {
   agentId?: string;
   sessionId?: string;
   timeoutMs?: number;
+  hiddenFromConversation?: boolean;
+};
+
+export type WebToolChildError = {
+  toolName: string;
+  message: string;
+  occurredAt: string;
+  action?: string;
+  windowId?: string;
+};
+
+type WebToolExecutionState = {
+  windowId?: string;
+  childToolErrors: WebToolChildError[];
+};
+
+const webToolExecutionState: WebToolExecutionState = {
+  childToolErrors: [],
+};
+
+const toNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const setWindowId = (value: unknown): void => {
+  const resolved = toNonEmptyString(value);
+  if (resolved) {
+    webToolExecutionState.windowId = resolved;
+  }
+};
+
+const trackWindowIdFromArgs = (args: Record<string, unknown>): void => {
+  setWindowId(args.windowId);
+  setWindowId(args.tabId);
+};
+
+const extractWindowIdFromPayload = (payload: unknown): string | undefined => {
+  if (!payload || typeof payload !== 'object') return undefined;
+
+  const queue: unknown[] = [payload];
+  const visited = new Set<unknown>();
+  const priorityKeys = ['windowId', 'tabId', 'window', 'windows', 'result', '_meta', 'data'];
+  let scanned = 0;
+  const maxScanned = 96;
+
+  while (queue.length > 0 && scanned < maxScanned) {
+    const current = queue.shift();
+    if (!current || typeof current !== 'object') continue;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    scanned += 1;
+
+    if (Array.isArray(current)) {
+      for (const entry of current) {
+        queue.push(entry);
+      }
+      continue;
+    }
+
+    const record = current as Record<string, unknown>;
+    const explicitWindowId = toNonEmptyString(record.windowId) || toNonEmptyString(record.tabId);
+    if (explicitWindowId) {
+      return explicitWindowId;
+    }
+
+    for (const key of priorityKeys) {
+      if (record[key] !== undefined) {
+        queue.push(record[key]);
+      }
+    }
+
+    for (const value of Object.values(record)) {
+      if (value && typeof value === 'object') {
+        queue.push(value);
+      }
+    }
+  }
+
+  return undefined;
+};
+
+const appendChildToolError = (
+  toolName: string,
+  args: Record<string, unknown>,
+  error: unknown
+): void => {
+  const message = error instanceof Error ? error.message : String(error);
+  const action = toNonEmptyString(args.action);
+  const windowId = toNonEmptyString(args.windowId) || toNonEmptyString(args.tabId);
+  const entry: WebToolChildError = {
+    toolName,
+    message,
+    occurredAt: new Date().toISOString(),
+    ...(action ? { action } : {}),
+    ...(windowId || webToolExecutionState.windowId
+      ? { windowId: windowId || webToolExecutionState.windowId }
+      : {}),
+  };
+  webToolExecutionState.childToolErrors.push(entry);
+  if (webToolExecutionState.childToolErrors.length > 8) {
+    webToolExecutionState.childToolErrors.shift();
+  }
+};
+
+const buildContinuationHint = (windowId?: string): string => {
+  if (windowId) {
+    return `Debug using windowId="${windowId}" and continue from that tab/window. Do not restart from scratch.`;
+  }
+  return 'Debug using the existing tab/window context and continue where the failure happened. Do not restart from scratch.';
+};
+
+export const getWebToolRuntimeState = (): {
+  windowId?: string;
+  childToolErrors: WebToolChildError[];
+} => ({
+  ...(webToolExecutionState.windowId ? { windowId: webToolExecutionState.windowId } : {}),
+  childToolErrors: [...webToolExecutionState.childToolErrors],
+});
+
+export const resetWebToolRuntimeState = (): void => {
+  delete webToolExecutionState.windowId;
+  webToolExecutionState.childToolErrors.length = 0;
+};
+
+export const finalizeWebToolOutput = <T extends object>(
+  output: T
+): T & {
+  tabId?: string;
+  childToolErrors?: WebToolChildError[];
+  continuationHint?: string;
+} => {
+  const normalized: Record<string, unknown> = { ...(output as Record<string, unknown>) };
+  const outputWindowId =
+    toNonEmptyString(normalized.windowId) || toNonEmptyString(normalized.tabId);
+  const resolvedWindowId = outputWindowId || webToolExecutionState.windowId;
+
+  if (resolvedWindowId) {
+    normalized.windowId = resolvedWindowId;
+    if (!toNonEmptyString(normalized.tabId)) {
+      normalized.tabId = resolvedWindowId;
+    }
+  }
+
+  if (webToolExecutionState.childToolErrors.length > 0) {
+    normalized.childToolErrors = [...webToolExecutionState.childToolErrors];
+    normalized.continuationHint = buildContinuationHint(resolvedWindowId);
+
+    const latest =
+      webToolExecutionState.childToolErrors[webToolExecutionState.childToolErrors.length - 1];
+    const latestWindowId = latest.windowId || resolvedWindowId;
+    const latestAction = latest.action ? ` (${latest.action})` : '';
+    const childSummary = `Child tool failure: ${latest.toolName}${latestAction}${latestWindowId ? ` on windowId="${latestWindowId}"` : ''}: ${latest.message}`;
+    const existingError = toNonEmptyString(normalized.error);
+    if (existingError && !existingError.includes('Child tool failure:')) {
+      normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(latestWindowId)}`;
+    } else if (!existingError && normalized.success === false) {
+      normalized.error = `${childSummary}\n${buildContinuationHint(latestWindowId)}`;
+    }
+  } else if (normalized.success === false) {
+    normalized.continuationHint = buildContinuationHint(resolvedWindowId);
+  }
+
+  return normalized as T & {
+    tabId?: string;
+    childToolErrors?: WebToolChildError[];
+    continuationHint?: string;
+  };
 };
 
 export const resolveAgentId = (): string => {
@@ -299,10 +468,31 @@ const buildRequestId = (prefix: string): string => {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
 };
 
+const resolveParentToolReason = (): string | undefined => {
+  const raw = process.env.AGLIT_PARENT_TOOL_REASON;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const composeToolReason = (reason: string, parentReason?: string): string => {
+  const normalizedReason = reason.trim();
+  if (!parentReason) {
+    return normalizedReason;
+  }
+  // For custom tools, keep child tool calls pinned to the parent reason to avoid
+  // per-subtool reason churn in chat/live-stream UI.
+  return parentReason;
+};
+
+export const composeToolReasonForTest = composeToolReason;
+
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
+  const parentReason = resolveParentToolReason();
   const requestArgs: Record<string, unknown> = { ...request.args };
+  trackWindowIdFromArgs(requestArgs);
 
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
@@ -324,7 +514,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Build properly typed arguments with required x_aglit_ai_tool_reason
   const toolArgs: ToolArguments = {
     ...requestArgs,
-    x_aglit_ai_tool_reason: request.reason,
+    x_aglit_ai_tool_reason: composeToolReason(request.reason, parentReason),
   };
 
   const apiKey = resolveApiKey();
@@ -336,6 +526,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     params: {
       name: request.toolName,
       arguments: toolArgs,
+      ...(request.hiddenFromConversation === true ? { hiddenFromConversation: true } : {}),
     },
     context: { agentId, sessionId },
   };
@@ -358,9 +549,11 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     if (debug) {
       console.error(`[runTool] ${request.toolName} completed`);
     }
+    setWindowId(extractWindowIdFromPayload(result));
 
     return { data: result };
   } catch (error) {
+    appendChildToolError(request.toolName, requestArgs, error);
     if (debug) {
       console.error(
         `[runTool] ${request.toolName} error:`,

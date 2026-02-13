@@ -276,7 +276,7 @@ export class VoiceIntentHandler {
       }
 
       case 'reject':
-        return withPrefix("Got it. I won't do that.");
+        return withPrefix('');
 
       default:
         return withPrefix('Done.');

@@ -271,9 +271,9 @@ describe('ToolsProviderService Integration', () => {
     it('preserves 3d intent tokens and recommends relevant 3d tools', async () => {
       mockLocal.getCustomTools.mockResolvedValue([
         {
-          id: 'custom_datadog',
+          id: 'custom_web_datadog',
           tool: {
-            id: 'custom_datadog',
+            id: 'custom_web_datadog',
             name: 'Datadog',
             description: 'Monitor infrastructure and alerts',
             categories: ['Web', 'DevOps'],
@@ -281,9 +281,9 @@ describe('ToolsProviderService Integration', () => {
           },
         },
         {
-          id: 'custom_meshy_ai',
+          id: 'custom_web_meshy_ai',
           tool: {
-            id: 'custom_meshy_ai',
+            id: 'custom_web_meshy_ai',
             name: 'Meshy.ai',
             description: 'Create 3D models from images',
             categories: ['Web', '3D', 'AI'],
@@ -291,9 +291,9 @@ describe('ToolsProviderService Integration', () => {
           },
         },
         {
-          id: 'custom_chatgpt',
+          id: 'custom_web_chatgpt',
           tool: {
-            id: 'custom_chatgpt',
+            id: 'custom_web_chatgpt',
             name: 'ChatGPT',
             description: 'Image editing and cleanup workflows',
             categories: ['Web', 'AI', '3D'],
@@ -308,9 +308,9 @@ describe('ToolsProviderService Integration', () => {
       );
       const ids = recommendations.map(tool => tool.id);
 
-      expect(ids).toContain('custom_meshy_ai');
-      expect(ids).toContain('custom_chatgpt');
-      expect(ids).not.toContain('custom_datadog');
+      expect(ids).toContain('custom_web_meshy_ai');
+      expect(ids).toContain('custom_web_chatgpt');
+      expect(ids).not.toContain('custom_web_datadog');
     });
 
     it('does not match unrelated tools on partial substrings', async () => {
@@ -334,9 +334,9 @@ describe('ToolsProviderService Integration', () => {
     it('keeps chatgpt discoverable for 3d requests even without explicit 3d metadata tags', async () => {
       mockLocal.getCustomTools.mockResolvedValue([
         {
-          id: 'custom_chatgpt',
+          id: 'custom_web_chatgpt',
           tool: {
-            id: 'custom_chatgpt',
+            id: 'custom_web_chatgpt',
             name: 'ChatGPT',
             description: 'Image generation and image editing workflows',
             categories: ['Web', 'AI'],
@@ -344,9 +344,9 @@ describe('ToolsProviderService Integration', () => {
           },
         },
         {
-          id: 'custom_datadog',
+          id: 'custom_web_datadog',
           tool: {
-            id: 'custom_datadog',
+            id: 'custom_web_datadog',
             name: 'Datadog',
             description: 'Monitor infrastructure and alerts',
             categories: ['Web', 'DevOps'],
@@ -358,16 +358,16 @@ describe('ToolsProviderService Integration', () => {
       const recommendations = await service.getRecommendedCustomTools('make this a 3d model', 5);
       const ids = recommendations.map(tool => tool.id);
 
-      expect(ids).toContain('custom_chatgpt');
-      expect(ids).not.toContain('custom_datadog');
+      expect(ids).toContain('custom_web_chatgpt');
+      expect(ids).not.toContain('custom_web_datadog');
     });
 
     it('pins chatgpt and meshy for 3d intent even when metadata is sparse', async () => {
       mockLocal.getCustomTools.mockResolvedValue([
         {
-          id: 'custom_chatgpt',
+          id: 'custom_web_chatgpt',
           tool: {
-            id: 'custom_chatgpt',
+            id: 'custom_web_chatgpt',
             name: 'ChatGPT',
             description: 'General assistant automation',
             categories: ['Web'],
@@ -375,9 +375,9 @@ describe('ToolsProviderService Integration', () => {
           },
         },
         {
-          id: 'custom_meshy_ai',
+          id: 'custom_web_meshy_ai',
           tool: {
-            id: 'custom_meshy_ai',
+            id: 'custom_web_meshy_ai',
             name: 'Meshy',
             description: 'Generate 3D assets',
             categories: ['Web'],
@@ -385,9 +385,9 @@ describe('ToolsProviderService Integration', () => {
           },
         },
         {
-          id: 'custom_datadog',
+          id: 'custom_web_datadog',
           tool: {
-            id: 'custom_datadog',
+            id: 'custom_web_datadog',
             name: 'Datadog',
             description: 'Monitor infrastructure and alerts',
             categories: ['Web', 'DevOps'],
@@ -402,9 +402,9 @@ describe('ToolsProviderService Integration', () => {
       );
       const ids = recommendations.map(tool => tool.id);
 
-      expect(ids[0]).toBe('custom_chatgpt');
-      expect(ids[1]).toBe('custom_meshy_ai');
-      expect(ids).not.toContain('custom_datadog');
+      expect(ids[0]).toBe('custom_web_chatgpt');
+      expect(ids[1]).toBe('custom_web_meshy_ai');
+      expect(ids).not.toContain('custom_web_datadog');
     });
   });
 });

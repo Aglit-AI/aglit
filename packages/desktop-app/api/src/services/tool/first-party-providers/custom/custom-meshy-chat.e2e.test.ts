@@ -1,7 +1,7 @@
 /**
  * Chat E2E repro for Meshy create flow.
  *
- * This validates that chat-driven automation calls custom_meshy_ai with
+ * This validates that chat-driven automation calls custom_web_meshy_ai with
  * create action (not just list_assets) and captures diagnostics when it
  * remains on assets/workspace pages.
  *
@@ -154,7 +154,7 @@ describe('Meshy chat create flow E2E', () => {
   });
 
   it(
-    'routes chat to custom_meshy_ai create action and reports assets-page regressions',
+    'routes chat to custom_web_meshy_ai create action and reports assets-page regressions',
     async () => {
       if (!serverAvailable || !agentId) {
         return;
@@ -174,7 +174,7 @@ describe('Meshy chat create flow E2E', () => {
 
       const prompt = [
         `User request: ${USER_REQUEST}`,
-        'Use p1_custom to invoke custom_meshy_ai right now.',
+        'Use p1_custom to invoke custom_web_meshy_ai right now.',
         'Payload requirements:',
         '- action: create_3d_from_image',
         `- imageFilePath: ${JSON.stringify(IMAGE_PATH)}`,
@@ -231,7 +231,7 @@ describe('Meshy chat create flow E2E', () => {
           exec =>
             exec.toolName === 'p1_custom' &&
             exec.arguments?.action === 'invoke' &&
-            exec.arguments?.x_aglit_tool_name === 'custom_meshy_ai'
+            exec.arguments?.x_aglit_tool_name === 'custom_web_meshy_ai'
         );
 
         if (hasMeshyInvoke) {
@@ -247,12 +247,12 @@ describe('Meshy chat create flow E2E', () => {
         exec =>
           exec.toolName === 'p1_custom' &&
           exec.arguments?.action === 'invoke' &&
-          exec.arguments?.x_aglit_tool_name === 'custom_meshy_ai'
+          exec.arguments?.x_aglit_tool_name === 'custom_web_meshy_ai'
       );
 
       if (meshyInvocations.length === 0) {
         throw new Error(
-          `Timed out waiting for custom_meshy_ai invoke. toolExecutions=${executions.length}`
+          `Timed out waiting for custom_web_meshy_ai invoke. toolExecutions=${executions.length}`
         );
       }
 

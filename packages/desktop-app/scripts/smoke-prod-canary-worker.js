@@ -617,7 +617,11 @@ async function main() {
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {
-    const requiredBundledCustomTools = ['custom_chatgpt', 'custom_gemini', 'custom_foxnews'];
+    const requiredBundledCustomTools = [
+      'custom_web_chatgpt',
+      'custom_web_gemini',
+      'custom_web_foxnews',
+    ];
     const userToolsResponse = await local.GET('/user/tools');
     const discoveredToolIds = extractToolIdsFromListPayload(
       (userToolsResponse && userToolsResponse.data) || userToolsResponse

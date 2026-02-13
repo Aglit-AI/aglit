@@ -64,6 +64,7 @@ function getComputerToolCategory(toolName: string): ComputerToolCategory | null 
 const ANIMATION_PRIORITY: Record<AvatarAnimation, number> = {
   greeting: 100, // Highest - entrance animation
   wave: 90,
+  jump: 88,
   dance: 85,
   celebrate: 80,
   typing: 70, // Tool execution

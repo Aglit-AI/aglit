@@ -19,8 +19,11 @@ import 'reflect-metadata';
 import { container } from 'tsyringe';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
+import { APPROVAL_INTENT_CLASSIFIER_AGENT_ID } from './system-agents';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
+import * as chatOrchestratorService from '../chat/chat-orchestrator-service';
 import { PausedToolService } from './paused-tool-service';
+import * as biometricApproval from '../tool/first-party-providers/system/tools/biometric-approval';
 
 describe('AgentManagementService - rejection reason plumbing', () => {
   const sessionId = 'test-session-reject-reason';
@@ -32,10 +35,34 @@ describe('AgentManagementService - rejection reason plumbing', () => {
 
   afterEach(() => {
     container.resolve(PendingUserMessageService).clearAll();
+    jest.restoreAllMocks();
   });
 
   it('queues non-approval user messages as rejection reason exactly once', async () => {
     const harness = await createDesktopAppTestHarness();
+    const executeToolSpy = jest.spyOn(harness.toolsProviderService, 'executeTool');
+    const originalExecuteTool = harness.toolsProviderService.executeTool.bind(
+      harness.toolsProviderService
+    );
+    executeToolSpy.mockImplementation(async (toolId: string, args: any, meta: any) => {
+      if (
+        toolId === 'p1_chat' &&
+        args?.action === 'send_message' &&
+        args?.agentId === APPROVAL_INTENT_CLASSIFIER_AGENT_ID
+      ) {
+        return {
+          isError: false,
+          content: [
+            {
+              type: 'text',
+              text: '{"action":"reject","confidence":"high","reason":"Use meshy instead."}',
+            },
+          ],
+        } as any;
+      }
+      return originalExecuteTool(toolId as any, args, meta);
+    });
+
     const pausedToolService = (harness.agentManagementService as any)
       .toolApprovalService as PausedToolService;
     (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
@@ -47,7 +74,7 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       resolvedToolId: 'p1_custom',
       arguments: {
         action: 'execute',
-        toolName: 'custom_meshy_ai',
+        toolName: 'custom_web_meshy_ai',
       },
       sessionId,
       requestedAt: new Date().toISOString(),
@@ -63,7 +90,18 @@ describe('AgentManagementService - rejection reason plumbing', () => {
     expect(resolution.handled).toBe(true);
     expect(resolution.success).toBe(true);
     expect(resolution.action).toBe('reject');
-    expect(resolution.reason).toBe(rejectionReason);
+    expect(resolution.reason).toBe('Use meshy instead.');
+    expect(resolution.intentSource).toBe('llm');
+    expect(executeToolSpy).toHaveBeenCalledWith(
+      'p1_chat',
+      expect.objectContaining({
+        action: 'send_message',
+        agentId: APPROVAL_INTENT_CLASSIFIER_AGENT_ID,
+      }),
+      expect.objectContaining({
+        agentId: APPROVAL_INTENT_CLASSIFIER_AGENT_ID,
+      })
+    );
 
     const pendingUserMessageService = container.resolve(PendingUserMessageService);
     const queuedMessages = pendingUserMessageService.consumeAll(sessionId);
@@ -100,5 +138,87 @@ describe('AgentManagementService - rejection reason plumbing', () => {
 
     const queuedMessages = container.resolve(PendingUserMessageService).consumeAll(sessionId);
     expect(queuedMessages).toEqual([]);
+  });
+
+  it('blocks message-based approve when biometric approval fails', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const pausedToolService = (harness.agentManagementService as any)
+      .toolApprovalService as PausedToolService;
+    (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
+
+    jest.spyOn(biometricApproval, 'requireBiometricToolApproval').mockResolvedValue({
+      success: false,
+      error: 'Touch ID is required to approve tools.',
+    });
+
+    pausedToolService.registerPendingApproval({
+      id: 'tool-exec-approve-biometric-1',
+      agentId,
+      toolName: 'p1_system',
+      resolvedToolId: 'p1_system',
+      arguments: { action: 'wait' },
+      sessionId,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    });
+
+    const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
+      sessionId,
+      message: 'approve',
+    });
+
+    expect(resolution.handled).toBe(true);
+    expect(resolution.success).toBe(false);
+    expect(resolution.action).toBe('approve');
+    expect(resolution.error).toContain('Touch ID');
+    expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+  });
+
+  it('includes rejection reason in the immediate paused_action_resolved payload', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const pausedToolService = (harness.agentManagementService as any)
+      .toolApprovalService as PausedToolService;
+    (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
+
+    const emitSpy = jest.spyOn(chatOrchestratorService, 'emitEventToSession').mockReturnValue(true);
+
+    pausedToolService.registerPendingApproval({
+      id: 'tool-exec-immediate-reason-1',
+      agentId,
+      toolName: 'p1_custom',
+      resolvedToolId: 'p1_custom',
+      arguments: {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_meshy_ai',
+      },
+      sessionId,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    });
+
+    const rejectionReason = 'Use chatgpt to clean and T-pose first';
+    await harness.agentManagementService.rejectPendingTool(
+      agentId,
+      'tool-exec-immediate-reason-1',
+      rejectionReason
+    );
+
+    expect(emitSpy).toHaveBeenCalledWith(
+      sessionId,
+      expect.objectContaining({
+        type: 'paused_action_resolved',
+        data: expect.objectContaining({
+          status: 'rejected',
+          reason: rejectionReason,
+          result: expect.objectContaining({
+            isError: false,
+            _meta: expect.objectContaining({
+              approvalRejected: true,
+              x_aglit_user_msg: rejectionReason,
+            }),
+          }),
+        }),
+      })
+    );
   });
 });

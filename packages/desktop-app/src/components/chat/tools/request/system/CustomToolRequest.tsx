@@ -4,7 +4,7 @@ import { Box, Info, Play, Search } from 'lucide-react';
 
 import { ToolRequestProps } from '../../shared';
 
-/** Format custom tool name: custom_cnn -> CNN, custom_google_news -> Google News */
+/** Format custom tool name: custom_web_cnn -> CNN, custom_google_news -> Google News */
 const formatCustomToolName = (toolName: string): string => {
   // Remove 'custom_' prefix
   const withoutPrefix = toolName.replace(/^custom_/, '');
@@ -44,7 +44,7 @@ export const CustomToolRequest = memo(({ args }: ToolRequestProps) => {
   const limit = args.limit as number | undefined;
   const offset = args.offset as number | undefined;
 
-  // Format the tool name nicely (CNN instead of custom_cnn)
+  // Format the tool name nicely (CNN instead of custom_web_cnn)
   const formattedToolName = toolName ? formatCustomToolName(toolName) : null;
   // Infer action from payload (query -> Search, etc.)
   const inferredAction = inferActionFromPayload(payload);

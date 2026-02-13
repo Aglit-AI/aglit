@@ -373,7 +373,14 @@ describe('Web Model Providers SPI', () => {
         name: 'Web Model Provider Test Agent',
         shortDescription: 'Test agent for web model provider SPI',
         provider: 'claude',
-        toolIds: ['p1_model', 'p1_custom', 'custom_grok', 'p1_system', 'p1_browser', 'p1_desktop'],
+        toolIds: [
+          'p1_model',
+          'p1_custom',
+          'custom_web_grok',
+          'p1_system',
+          'p1_browser',
+          'p1_desktop',
+        ],
         systemPrompt: 'You are a test agent for model management tools.',
       });
       testAgentId = agent.id;

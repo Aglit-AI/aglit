@@ -1358,29 +1358,24 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Voice mode handles this in voice-websocket-service using the same resolver method.
       if (!voiceMode && sessionId && query) {
         const trimmedQuery = String(query).trim();
-        const resolvePendingApprovalFromUserMessage = (
-          agentManagementService as {
-            resolvePendingApprovalFromUserMessage?: (args: {
-              sessionId: string;
-              message: string;
-            }) => Promise<{
-              handled: boolean;
-              success: boolean;
-              action?: 'approve' | 'reject';
-              reason?: string;
-              error?: string;
-            }>;
-          }
-        ).resolvePendingApprovalFromUserMessage;
+        const maybeAgentService = agentManagementService as {
+          resolvePendingApprovalFromUserMessage?: (args: {
+            sessionId: string;
+            message: string;
+          }) => Promise<{
+            handled: boolean;
+            success: boolean;
+            action?: 'approve' | 'reject';
+            reason?: string;
+            error?: string;
+          }>;
+        };
         if (trimmedQuery.length > 0) {
-          if (resolvePendingApprovalFromUserMessage) {
-            const resolution = await resolvePendingApprovalFromUserMessage.call(
-              agentManagementService,
-              {
-                sessionId,
-                message: trimmedQuery,
-              }
-            );
+          if (typeof maybeAgentService.resolvePendingApprovalFromUserMessage === 'function') {
+            const resolution = await maybeAgentService.resolvePendingApprovalFromUserMessage({
+              sessionId,
+              message: trimmedQuery,
+            });
             if (resolution.handled) {
               // Ensure rejection text is always available to the model on the next tool/result turn.
               // Some approval-resolution paths can stop the current stream before the queued

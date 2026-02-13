@@ -8,6 +8,7 @@ import type { AgentConfig } from '@aglit-ai/types';
 
 export const VOICE_INTENT_CLASSIFIER_AGENT_ID = 'voice-intent-classifier';
 export const VISION_ANALYSIS_AGENT_ID = 'vision-analysis';
+export const APPROVAL_INTENT_CLASSIFIER_AGENT_ID = 'approval-intent-classifier';
 
 /**
  * Voice Intent Classifier Agent
@@ -98,8 +99,42 @@ Keep your responses focused and concise. Only describe what's relevant to the us
 };
 
 /**
+ * Approval Intent Classifier Agent
+ *
+ * Used when regex approval matching is ambiguous. This keeps approval handling
+ * deterministic for obvious cases while allowing an LLM fallback for unclear text.
+ */
+export const APPROVAL_INTENT_CLASSIFIER_AGENT: AgentConfig = {
+  id: APPROVAL_INTENT_CLASSIFIER_AGENT_ID,
+  name: 'Approval Intent Classifier',
+  hidden: true,
+  prewarmOnStartup: false,
+  toolIds: [],
+  systemPrompt: `You classify a user reply while a tool approval is pending.
+
+Return ONLY strict JSON:
+{
+  "action": "approve" | "reject",
+  "confidence": "high" | "medium" | "low",
+  "reason": "short reason"
+}
+
+Rules:
+- Return "approve" only for clear consent to run the pending tool now.
+- Return "reject" for denial, correction, alternative instruction, or ambiguity.
+- If the user asks to do something else, reject and include that request as reason.
+- No markdown and no extra fields.`,
+  providerSettings: {
+    chatProvider: 'gemini',
+    chatModel: 'gemini-2.0-flash',
+  },
+  introductionPhrases: [],
+  examplePhrases: [],
+};
+
+/**
  * Get all system agents that should be registered at startup.
  */
 export function getSystemAgents(): AgentConfig[] {
-  return [VOICE_INTENT_CLASSIFIER_AGENT, VISION_ANALYSIS_AGENT];
+  return [VOICE_INTENT_CLASSIFIER_AGENT, VISION_ANALYSIS_AGENT, APPROVAL_INTENT_CLASSIFIER_AGENT];
 }

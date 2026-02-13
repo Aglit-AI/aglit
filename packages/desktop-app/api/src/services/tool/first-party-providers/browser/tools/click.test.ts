@@ -1,0 +1,154 @@
+/// <reference types="jest" />
+import { ToolExecutionContext } from '../../../tool-provider-types';
+
+jest.mock('../../../../core/browser/browser-automation-service', () => {
+  class BrowserService {}
+  return { BrowserService };
+});
+
+jest.mock('../../../../live-stream/live-stream-controller-service', () => {
+  class LiveStreamControllerService {}
+  return { LiveStreamControllerService };
+});
+
+jest.mock('../../../../core/desktop-automation-service', () => {
+  class DesktopService {
+    ensureDesktopStreamStarted = jest.fn();
+  }
+  return { DesktopService };
+});
+
+jest.mock('../../../../core/window/window-management-service', () => ({
+  getWindowById: jest.fn(),
+}));
+
+let BrowserClickTool: typeof import('./click').BrowserClickTool;
+
+beforeAll(() => {
+  jest.isolateModules(() => {
+    BrowserClickTool = require('./click').BrowserClickTool;
+  });
+});
+
+describe('BrowserClickTool', () => {
+  const buildTool = () => {
+    const browserService = {
+      ensureSessionForAgent: jest.fn().mockResolvedValue({ windowId: '644920543' }),
+      executeJavaScript: jest.fn(),
+      clickAtCoordinates: jest.fn().mockResolvedValue({ success: true }),
+      getSession: jest.fn(),
+    };
+
+    return {
+      tool: new BrowserClickTool(browserService as any),
+      browserService,
+    };
+  };
+
+  it('accepts selector-only click arguments', () => {
+    const { tool } = buildTool();
+    expect(() =>
+      tool.validateArgs({
+        selector: 'a[href="/workspace#genMode-img3d"]',
+      })
+    ).not.toThrow();
+  });
+
+  it('rejects click arguments with neither coordinates nor selector', () => {
+    const { tool } = buildTool();
+    expect(() => tool.validateArgs({})).toThrow(
+      'Either x and y coordinates or selector is required'
+    );
+  });
+
+  it('resolves selector to coordinates and performs a real CDP click', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        x: 111.4,
+        y: 222.6,
+        selector: 'button[data-action="save"]',
+        matchIndex: 0,
+        visibleOnly: true,
+        totalMatched: 1,
+        candidateCount: 1,
+        tagName: 'button',
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'button[data-action="save"]',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
+      '644920543',
+      expect.stringContaining('document.querySelectorAll'),
+      { tabId: 644920543 }
+    );
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 111, 223, {
+      tabId: 644920543,
+      clickType: 'left',
+    });
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'Clicked selector'
+    );
+  });
+
+  it('returns a clear error when selector cannot be resolved to coordinates', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: false,
+        error: 'No matching element found for selector',
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: '#does-not-exist',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(true);
+    expect(browserService.clickAtCoordinates).not.toHaveBeenCalled();
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'No matching element found for selector'
+    );
+  });
+
+  it('still supports direct coordinate clicks without selector lookup', async () => {
+    const { tool, browserService } = buildTool();
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        x: 44,
+        y: 55,
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.executeJavaScript).not.toHaveBeenCalled();
+    expect(browserService.clickAtCoordinates).toHaveBeenCalledWith('session-1', 44, 55, {
+      tabId: 644920543,
+      clickType: 'left',
+    });
+  });
+});

@@ -180,7 +180,8 @@ function normalizeSessionId(value?: string | null): string | null {
     return null;
   }
   const trimmed = value.trim();
-  if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+  const normalized = trimmed.toLowerCase();
+  if (!trimmed || normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
     return null;
   }
   return trimmed;

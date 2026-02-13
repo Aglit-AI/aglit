@@ -29,9 +29,9 @@ describe('CustomTool describe ranking', () => {
   it('keeps chatgpt and meshy visible for search=3D even with sparse metadata', async () => {
     const tool = buildTool([
       {
-        id: 'custom_chatgpt',
+        id: 'custom_web_chatgpt',
         tool: {
-          id: 'custom_chatgpt',
+          id: 'custom_web_chatgpt',
           name: 'ChatGPT',
           description: 'General assistant',
           categories: ['Web'],
@@ -39,9 +39,9 @@ describe('CustomTool describe ranking', () => {
         },
       },
       {
-        id: 'custom_meshy_ai',
+        id: 'custom_web_meshy_ai',
         tool: {
-          id: 'custom_meshy_ai',
+          id: 'custom_web_meshy_ai',
           name: 'Meshy',
           description: '3d model generation',
           categories: ['Web'],
@@ -49,9 +49,9 @@ describe('CustomTool describe ranking', () => {
         },
       },
       {
-        id: 'custom_datadog',
+        id: 'custom_web_datadog',
         tool: {
-          id: 'custom_datadog',
+          id: 'custom_web_datadog',
           name: 'Datadog',
           description: 'Monitor infrastructure',
           categories: ['Web', 'DevOps'],
@@ -64,18 +64,18 @@ describe('CustomTool describe ranking', () => {
     const payload = parseFirstResult(result);
     const ids = payload.tools.map((t: any) => t.id);
 
-    expect(ids[0]).toBe('custom_chatgpt');
-    expect(ids[1]).toBe('custom_meshy_ai');
-    expect(payload.description).toContain('custom_chatgpt edit_image first');
-    expect(payload.description).toContain('custom_meshy_ai create_3d_from_image');
+    expect(ids[0]).toBe('custom_web_chatgpt');
+    expect(ids[1]).toBe('custom_web_meshy_ai');
+    expect(payload.description).toContain('custom_web_chatgpt edit_image first');
+    expect(payload.description).toContain('custom_web_meshy_ai create_3d_from_image');
   });
 
   it('prioritizes chatgpt before meshy for query-based 3D requests', async () => {
     const tool = buildTool([
       {
-        id: 'custom_meshy_ai',
+        id: 'custom_web_meshy_ai',
         tool: {
-          id: 'custom_meshy_ai',
+          id: 'custom_web_meshy_ai',
           name: 'Meshy',
           description: '3d generation tool',
           categories: ['Web', '3D'],
@@ -83,9 +83,9 @@ describe('CustomTool describe ranking', () => {
         },
       },
       {
-        id: 'custom_chatgpt',
+        id: 'custom_web_chatgpt',
         tool: {
-          id: 'custom_chatgpt',
+          id: 'custom_web_chatgpt',
           name: 'ChatGPT',
           description: 'General assistant',
           categories: ['Web'],
@@ -102,7 +102,7 @@ describe('CustomTool describe ranking', () => {
     const payload = parseFirstResult(result);
     const ids = payload.tools.map((t: any) => t.id);
 
-    expect(ids[0]).toBe('custom_chatgpt');
-    expect(ids[1]).toBe('custom_meshy_ai');
+    expect(ids[0]).toBe('custom_web_chatgpt');
+    expect(ids[1]).toBe('custom_web_meshy_ai');
   });
 });

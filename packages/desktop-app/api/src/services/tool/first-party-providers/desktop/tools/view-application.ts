@@ -31,7 +31,14 @@ interface AppViewResult {
   timestamp: string;
   windows: AppViewWindow[];
   /** All available windows for this app (use windowId to target specific windows) */
-  availableWindows: { id: string; title: string }[];
+  availableWindows: Array<{
+    id: string;
+    title: string;
+    bounds?: { x: number; y: number; width: number; height: number };
+    pixelArea: number;
+    sizeClass: WindowSizeClass;
+    captureViable: boolean;
+  }>;
   failedWindows: { windowId: number; title: string; reason: string }[];
   // Note: accessibility tree moved to p1_desktop action=accessibility (slow: 3-10s)
   /** Scripting capabilities and automation hints */
@@ -48,6 +55,44 @@ interface AppViewWindow {
   screenshotPath: string;
   screenshotUri: string;
 }
+
+type WindowSizeClass = 'tiny' | 'small' | 'normal';
+
+const MIN_CAPTURE_WIDTH = 200;
+const MIN_CAPTURE_HEIGHT = 120;
+const TINY_WINDOW_MAX_WIDTH = 80;
+const TINY_WINDOW_MAX_HEIGHT = 60;
+
+const getWindowDimensions = (
+  bounds?: { width?: number; height?: number } | null
+): { width: number; height: number } => {
+  const width = Math.max(0, Math.floor(bounds?.width ?? 0));
+  const height = Math.max(0, Math.floor(bounds?.height ?? 0));
+  return { width, height };
+};
+
+const getWindowPixelArea = (bounds?: { width?: number; height?: number } | null): number => {
+  const { width, height } = getWindowDimensions(bounds);
+  return width * height;
+};
+
+const classifyWindowSize = (
+  bounds?: { width?: number; height?: number } | null
+): WindowSizeClass => {
+  const { width, height } = getWindowDimensions(bounds);
+  if (width <= TINY_WINDOW_MAX_WIDTH || height <= TINY_WINDOW_MAX_HEIGHT) {
+    return 'tiny';
+  }
+  if (width < MIN_CAPTURE_WIDTH || height < MIN_CAPTURE_HEIGHT) {
+    return 'small';
+  }
+  return 'normal';
+};
+
+const isCaptureViableWindow = (bounds?: { width?: number; height?: number } | null): boolean => {
+  const { width, height } = getWindowDimensions(bounds);
+  return width >= MIN_CAPTURE_WIDTH && height >= MIN_CAPTURE_HEIGHT;
+};
 
 export class DesktopViewTool extends BaseDesktopTool {
   get id(): string {
@@ -249,6 +294,9 @@ export class DesktopViewTool extends BaseDesktopTool {
         id: String(w.id),
         title: w.title,
         bounds: w.bounds,
+        pixelArea: getWindowPixelArea(w.bounds),
+        sizeClass: classifyWindowSize(w.bounds),
+        captureViable: isCaptureViableWindow(w.bounds),
       }));
 
       // If a specific windowId is requested, filter to just that window
@@ -263,7 +311,12 @@ export class DesktopViewTool extends BaseDesktopTool {
         const targetWindow = windows.find(w => w.id === targetWindowId);
         if (!targetWindow) {
           return this.formatErrorResult(
-            `Window ${targetWindowId} not found for ${appName} (${appId}). Available windows: ${allWindowIds.map(w => `${w.id} (${w.title})`).join(', ')}`,
+            `Window ${targetWindowId} not found for ${appName} (${appId}). Available windows: ${allWindowIds
+              .map(
+                w =>
+                  `${w.id} (${w.title || 'untitled'}, ${w.bounds?.width ?? 0}x${w.bounds?.height ?? 0})`
+              )
+              .join(', ')}`,
             { appId, appName, requestedWindowId: targetWindowIdStr, availableWindows: allWindowIds }
           );
         }

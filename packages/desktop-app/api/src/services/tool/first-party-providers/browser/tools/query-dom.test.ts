@@ -139,6 +139,59 @@ describe('QueryDomTool', () => {
     );
   });
 
+  it('includes sanitized element coordinates for click handoff', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        url: 'https://example.com/path',
+        title: 'Example',
+        totalMatched: 1,
+        returnedCount: 1,
+        truncated: false,
+        matches: [
+          {
+            index: 0,
+            tagName: 'button',
+            text: 'Submit',
+            x: 120.45678,
+            y: 451.23456,
+            center: { x: 120.45678, y: 451.23456 },
+            bounds: {
+              left: 80,
+              top: 420,
+              right: 160,
+              bottom: 480,
+              width: 80,
+              height: 60,
+            },
+            visible: true,
+          },
+        ],
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'button',
+        includeCoordinates: true,
+        windowId: 'window-123',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    const meta = runResult.result._meta as Record<string, any>;
+    expect(meta.queryDom.matches[0].x).toBe(120.457);
+    expect(meta.queryDom.matches[0].y).toBe(451.235);
+    expect(meta.queryDom.matches[0].visible).toBe(true);
+    expect(meta.queryDom.matches[0].bounds.width).toBe(80);
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      '@ (120.457, 451.235)'
+    );
+  });
+
   it('marks query_dom as read-only/auto-executable in tool schema', () => {
     const schema = getToolSchema('p1_browser');
     const isReadOnly = schema?.isReadOnly;

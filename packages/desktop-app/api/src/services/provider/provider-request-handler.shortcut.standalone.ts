@@ -192,9 +192,13 @@ async function main() {
 
   // Test 2: Verify YouTube tool has sample utterances with fixedInputs
   console.log('\nTest 2: YouTube tool sample utterances with fixedInputs');
-  const youtubeResult = await testShortcutResolution('play {query} on youtube', 'custom_youtube', {
-    action: 'play',
-  });
+  const youtubeResult = await testShortcutResolution(
+    'play {query} on youtube',
+    'custom_web_youtube',
+    {
+      action: 'play',
+    }
+  );
   if (youtubeResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(youtubeResult.matchedFixedInputs)}`);
     passed++;
@@ -224,7 +228,7 @@ async function main() {
   console.log('\nTest 4: YouTube tool short play variant');
   const youtubeShortResult = await testShortcutResolution(
     'play {query} youtube',
-    'custom_youtube',
+    'custom_web_youtube',
     { action: 'play' }
   );
   if (youtubeShortResult.success) {
@@ -239,7 +243,7 @@ async function main() {
 
   // Test 5: Verify Yahoo open shortcuts
   console.log('\nTest 5: Yahoo tool open shortcuts');
-  const yahooResult = await testShortcutResolution('go to yahoo.com', 'custom_yahoo', {
+  const yahooResult = await testShortcutResolution('go to yahoo.com', 'custom_web_yahoo', {
     action: 'open',
   });
   if (yahooResult.success) {
@@ -254,7 +258,7 @@ async function main() {
   console.log('\nTest 6: Amazon tool search shortcuts');
   const amazonResult = await testShortcutResolution(
     'search for {query} on amazon',
-    'custom_amazon',
+    'custom_web_amazon',
     { action: 'search' }
   );
   if (amazonResult.success) {
@@ -267,9 +271,13 @@ async function main() {
 
   // Test 7: Verify Google tool has sample utterances with fixedInputs
   console.log('\nTest 7: Google tool sample utterances with fixedInputs');
-  const googleResult = await testShortcutResolution('search {query} on google', 'custom_google', {
-    action: 'search',
-  });
+  const googleResult = await testShortcutResolution(
+    'search {query} on google',
+    'custom_web_google',
+    {
+      action: 'search',
+    }
+  );
   if (googleResult.success) {
     console.log(`  ✅ PASSED - fixedInputs: ${JSON.stringify(googleResult.matchedFixedInputs)}`);
     passed++;
@@ -282,12 +290,12 @@ async function main() {
   console.log('\nTest 8: Netflix tool - play vs search actions');
   const netflixPlayResult = await testShortcutResolution(
     'play {query} on netflix',
-    'custom_netflix',
+    'custom_web_netflix',
     { action: 'play' }
   );
   const netflixSearchResult = await testShortcutResolution(
     'search {query} on netflix',
-    'custom_netflix',
+    'custom_web_netflix',
     { action: 'search' }
   );
   if (netflixPlayResult.success && netflixSearchResult.success) {
@@ -304,7 +312,7 @@ async function main() {
 
   // Test 9: Verify CNN tool has latest_news action
   console.log('\nTest 9: CNN tool - latest_news action');
-  const cnnResult = await testShortcutResolution('latest news on cnn', 'custom_cnn', {
+  const cnnResult = await testShortcutResolution('latest news on cnn', 'custom_web_cnn', {
     action: 'latest_news',
   });
   if (cnnResult.success) {

@@ -98,7 +98,7 @@ p1_browser:
       # Read-only DOM query params
       selector:
         type: string
-        description: "CSS selector used by query_dom (and select_file for file inputs)."
+        description: "CSS selector used by query_dom and select_file, and as a click target for action=click when x/y are not provided."
       limit:
         type: integer
         minimum: 1
@@ -120,7 +120,10 @@ p1_browser:
         description: "Include outerHTML in query_dom results."
       visibleOnly:
         type: boolean
-        description: "Return only visible elements for query_dom."
+        description: "For query_dom: return only visible elements. For click+selector: resolve the selector against visible elements only (defaults to true)."
+      includeCoordinates:
+        type: boolean
+        description: "For query_dom: include per-element x/y center coordinates and bounds for click handoff. Defaults to true."
       # User script params
       scriptId:
         type: string
@@ -173,10 +176,14 @@ p1_browser:
       # Click/scroll/type params
       x:
         type: number
-        description: "X coordinate for click/scroll."
+        description: "X coordinate for click/scroll. Required for click unless selector is provided."
       y:
         type: number
-        description: "Y coordinate for click/scroll."
+        description: "Y coordinate for click/scroll. Required for click unless selector is provided."
+      matchIndex:
+        type: integer
+        minimum: 0
+        description: "For click+selector: zero-based match index to click after selector filtering (default: 0)."
       clickType:
         type: string
         enum: [ left, right, double ]
@@ -342,6 +349,41 @@ p1_browser:
               additionalProperties:
                 type: string
               description: "Attribute map."
+            visible:
+              type: boolean
+              description: "Whether the element appears visible based on style and bounds checks."
+            x:
+              type: number
+              description: "Viewport X coordinate for click handoff (element center, clamped to viewport)."
+            y:
+              type: number
+              description: "Viewport Y coordinate for click handoff (element center, clamped to viewport)."
+            center:
+              type: object
+              properties:
+                x:
+                  type: number
+                y:
+                  type: number
+              additionalProperties: false
+              description: "Center point used for click handoff."
+            bounds:
+              type: object
+              properties:
+                left:
+                  type: number
+                top:
+                  type: number
+                right:
+                  type: number
+                bottom:
+                  type: number
+                width:
+                  type: number
+                height:
+                  type: number
+              additionalProperties: false
+              description: "Element bounds from getBoundingClientRect()."
           additionalProperties: false
         description: "query_dom element matches."
       error:

@@ -6,27 +6,13 @@ import { memo, useMemo } from 'react';
 import { getAvatarScene, getDefaultAvatarScene } from '@aglit-ai/types';
 
 import { type PhonemeScheduleEntry, VRMAvatar } from './VRMAvatar';
-import type { MotionFrame, SceneState, SpawnedObject } from './useAvatarController';
-
-type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
-type AvatarAnimation =
-  | 'idle'
-  | 'walk'
-  | 'walking'
-  | 'wave'
-  | 'greeting'
-  | 'nod'
-  | 'head_nod_yes'
-  | 'shake_head'
-  | 'shake_head_no'
-  | 'arm_stretching'
-  | 'neck_stretching'
-  | 'thinking'
-  | 'dance'
-  | 'celebrate'
-  | 'listening'
-  | 'typing'
-  | 'running';
+import type {
+  AvatarAnimation,
+  AvatarEmotion,
+  MotionFrame,
+  SceneState,
+  SpawnedObject,
+} from './useAvatarController';
 
 interface AvatarSceneProps {
   modelPath: string;

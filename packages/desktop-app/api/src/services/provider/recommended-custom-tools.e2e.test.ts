@@ -110,9 +110,9 @@ async function testAgentWithMacroGetsRecommendations(): Promise<void> {
     // Find a custom tool keyword to search for
     const testToolCandidates = [
       'custom_spotify',
-      'custom_youtube',
-      'custom_weather',
-      'custom_google',
+      'custom_web_youtube',
+      'custom_web_weather',
+      'custom_web_google',
     ];
     let searchKeyword = '';
 
@@ -339,7 +339,7 @@ async function testMacroSubstitutionFormat(): Promise<void> {
     const result = buildSystemPromptWithAssets(mockAgent as any, {
       recommendedCustomTools: [
         { id: 'custom_spotify', name: 'Spotify', description: 'Play music on Spotify' },
-        { id: 'custom_youtube', name: 'YouTube', description: 'Play videos on YouTube' },
+        { id: 'custom_web_youtube', name: 'YouTube', description: 'Play videos on YouTube' },
       ],
     });
 
@@ -355,7 +355,7 @@ async function testMacroSubstitutionFormat(): Promise<void> {
     // Verify the macro was substituted
     const hasMacro = result.includes('${knowledge:recommendedCustomTools}');
     const hasSpotify = result.includes('custom_spotify');
-    const hasYouTube = result.includes('custom_youtube');
+    const hasYouTube = result.includes('custom_web_youtube');
     const hasRecommendedHeader = result.includes('Recommended Custom Tools');
 
     if (hasMacro) {

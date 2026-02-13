@@ -243,6 +243,21 @@ const ensureObjectSchema = (
   return normalized as ExtendedJSONSchema & { type: 'object' };
 };
 
+const getRequiredSchemaFields = (schema?: ExtendedJSONSchema): string[] => {
+  if (!schema || typeof schema !== 'object') return [];
+  if (!Array.isArray(schema.required)) return [];
+  return schema.required
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim())
+    .filter(Boolean);
+};
+
+const isMissingRequiredValue = (value: unknown): boolean => {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string' && value.trim().length === 0) return true;
+  return false;
+};
+
 /** Metadata structure for action tools from tool packages (web-tools, app-tools, device-tools) */
 interface ActionToolMetadata {
   name: string;
@@ -1149,6 +1164,44 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       arguments: args || {},
       context,
     };
+    const executionArgs =
+      execution.arguments && typeof execution.arguments === 'object'
+        ? (execution.arguments as Record<string, unknown>)
+        : {};
+
+    const requiredFields = getRequiredSchemaFields(
+      customTool.tool.inputSchema as ExtendedJSONSchema | undefined
+    );
+    if (requiredFields.length > 0) {
+      const missingRequiredFields = requiredFields.filter(field =>
+        isMissingRequiredValue(executionArgs[field])
+      );
+      if (missingRequiredFields.length > 0) {
+        const validationError = {
+          success: false,
+          error: `Schema validation failed: missing required parameter(s): ${missingRequiredFields.join(', ')}`,
+          code: 'SCHEMA_VALIDATION_FAILED',
+          missingParameters: missingRequiredFields,
+          requiredParameters: requiredFields,
+          providedParameters: Object.keys(executionArgs),
+          toolId: customTool.id,
+        };
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(validationError, null, 2),
+            },
+          ],
+          isError: true,
+          _meta: {
+            errorCode: 'SCHEMA_VALIDATION_FAILED',
+            missingParameters: missingRequiredFields,
+            requiredParameters: requiredFields,
+          },
+        };
+      }
+    }
 
     const securityBundleId =
       typeof customTool.tool.desktopAppleBundleId === 'string'
@@ -1285,7 +1338,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           // Some web-automation tools legitimately need longer (generation queues, large downloads).
           // Keep this tightly scoped: longer timeouts increase the cost of stuck scripts.
           const MAX_CUSTOM_TOOL_TIMEOUT_MS =
-            execution.name === 'custom_meshy_ai' ? 12 * 60 * 1000 : 600000; // 12 min for Meshy, else 10 min
+            execution.name === 'custom_web_meshy_ai' ? 12 * 60 * 1000 : 600000; // 12 min for Meshy, else 10 min
 
           const parseTimeout = (value: unknown): number | null => {
             if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return null;
@@ -1310,7 +1363,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           // Meshy web automation often needs to wait on generation queues. Derive a sane timeout
           // from maxWaitMs when the caller didn't explicitly override.
           const meshyDerived =
-            execution.name === 'custom_meshy_ai' && explicit === null
+            execution.name === 'custom_web_meshy_ai' && explicit === null
               ? (() => {
                   const mw = parseTimeout(payload?.maxWaitMs);
                   if (mw === null) return null;
@@ -1320,7 +1373,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
               : null;
 
           const defaultForTool =
-            execution.name === 'custom_meshy_ai' ? 4 * 60 * 1000 : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
+            execution.name === 'custom_web_meshy_ai'
+              ? 4 * 60 * 1000
+              : DEFAULT_CUSTOM_TOOL_TIMEOUT_MS;
           const resolved = explicit ?? meshyDerived ?? defaultForTool;
           return Math.max(
             MIN_CUSTOM_TOOL_TIMEOUT_MS,
@@ -1457,6 +1512,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     } catch {
       // Ignore runtime root lookup failures and continue with fallback roots.
+    }
+
+    // Dev fallback: include workspace node_modules when running from source.
+    const cwdNodeModules = path.join(process.cwd(), 'node_modules');
+    if (fs.existsSync(cwdNodeModules)) {
+      candidates.push(cwdNodeModules);
+    }
+
+    const workspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
+    if (workspaceRoot) {
+      const workspaceNodeModules = path.join(workspaceRoot, 'node_modules');
+      if (fs.existsSync(workspaceNodeModules)) {
+        candidates.push(workspaceNodeModules);
+      }
     }
 
     const deduped = Array.from(new Set(candidates.filter(Boolean)));
@@ -1704,6 +1773,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
     if (execution.context?.agentId) {
       environmentVariables.AGLIT_AGENT_ID = execution.context.agentId;
+    }
+    const parentReason =
+      typeof (normalizedArguments as Record<string, unknown>).x_aglit_ai_tool_reason === 'string'
+        ? (normalizedArguments as Record<string, string>).x_aglit_ai_tool_reason.trim()
+        : '';
+    if (parentReason) {
+      environmentVariables.AGLIT_PARENT_TOOL_REASON = parentReason;
     }
     if (!environmentVariables.AGLIT_USER_DATA_PATH) {
       const userDataPath = PathManager.getUserDataPath();

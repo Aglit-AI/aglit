@@ -44,7 +44,7 @@ const USER_FOLLOWUP_GUIDANCE =
   'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
 
 const IMAGE_TO_3D_GUIDANCE =
-  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when user says "this"), (2) use custom_chatgpt first to clean the image, then (3) use custom_meshy_ai create_3d_from_image with that cleaned image. For the custom_chatgpt edit_image prompt, be explicit: remove background to transparent PNG, isolate only the subject, remove non-subject accessories/straps/text overlays, keep full body fully visible, and normalize to a neutral front-facing T-pose-like stance when the subject is character/plush/humanoid. Prefer wording like: "Remove the background and output transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep full body visible and centered. Normalize to neutral front-facing T-pose-like stance while preserving proportions." Prefer GLB when color/texture must be preserved (STL is geometry-only). Prefer custom_meshy_ai as default for final 3D generation. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or Meshy is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task.';
+  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when user says "this"), (2) use custom_web_chatgpt first to clean the image, then (3) use custom_web_meshy_ai create_3d_from_image with that cleaned image. For the custom_web_chatgpt edit_image prompt, be explicit: remove background to transparent PNG, isolate only the subject, remove non-subject accessories/straps/text overlays, keep full body fully visible, and normalize to a neutral front-facing T-pose-like stance when the subject is character/plush/humanoid. Prefer wording like: "Remove the background and output transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep full body visible and centered. Normalize to neutral front-facing T-pose-like stance while preserving proportions." Prefer GLB when color/texture must be preserved (STL is geometry-only). Prefer custom_web_meshy_ai as default for final 3D generation. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or Meshy is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task.';
 
 const ARTIFACT_PREVIEW_GUIDANCE =
   'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, code/text files, and common 3D model files (.stl/.fbx/.obj/.glb/.gltf). For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). Include the final file path/URI in respond_to_user.';
@@ -543,6 +543,11 @@ Aglit AI codebase is available at ~/Projects/aglit-ai. If you detect errors, bug
 
 **Delegate to coding LLMs:** Use Claude Code, Codex, or Gemini CLI to implement features and fixes. If one struggles or fails, switch to another. Push them to produce high-quality, well-documented code with these standards:
 
+**Coding Tool Preference (CRITICAL):**
+- For debugging, bug fixes, refactors, and code changes in project repositories, use \`p1_code\` first.
+- Use \`p1_terminal\` and \`p1_file\` for lightweight inspection, proof gathering, or when \`p1_code\` is unavailable/fails.
+- If \`p1_code\` fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back.
+
 **Code Quality Standards (enforce these with the coding LLM):**
 - NO standalone helper/utility files. Keep logic co-located or use well-named service classes (e.g., AgentMemoryService, ChatHistoryService).
 - Files MUST be < 750 lines. Split large files by service or component.
@@ -588,11 +593,12 @@ function buildVoiceModePrompt(personality: VoicePersonality = 'casual'): string 
     '',
     'VOICE AUDIO: While voice chat/wake-word is active, each user utterance is persisted as a short .wav "voice clip" under the current session (artifacts/voice-clips). If the user says "use my humming/recording", prefer the most recent clip in the last 30-120s. Use `p1_system` action=`list_speech_clips` with `windowSeconds` (or `startTime`/`endTime`) to fetch clips by time range; pick the newest clip and use its `audioPath` (or copy it into the current session if needed) as input to tools like Suno/basic-pitch.',
     '',
-    'AVATAR MOTION: You can embed animation/emotion markers inside the p1_avatar speak text (e.g., ${action:wave}, ${action:nod}, ${emotion:happy}). Use ONLY actions/emotions that are listed in the system prompt (Emotions: ... | Actions: ...).',
-    'ACTION OPTIONS: ${action:name:loop} loops until the animation is changed; ${action:name:2.5} plays for ~2.5s. Prefer looping for the remainder of an utterance (e.g., ${action:nod:loop}) and let the UI return to idle after the phrase.',
+    'AVATAR MOTION: For p1_avatar action=speak, prefer dedicated args speak_action and speak_emotion (instead of embedding markers in text). Use ONLY actions/emotions listed in the system prompt (Emotions: ... | Actions: ...).',
+    'DIP MOTION: When you want motion-diffusion-style speaking motion, set motion_engine=dip and provide dip_action + dip_emotion on p1_avatar speak (optionally dip_path/dip_payload).',
+    'ACTION OPTIONS: Marker syntax is still supported when needed for timing/loop control: ${action:name:loop} loops until animation changes; ${action:name:2.5} plays for ~2.5s. Prefer dedicated args unless precise timing is required.',
     'MOVE AVATAR: To walk the avatar somewhere in the scene, call p1_avatar action=walk_to with target {x,y,z}. (In voice UI you can also double-click to walk.)',
     'LOOK AT + CAPTURE: p1_avatar action=look_at can optionally capture a screenshot of the 3D scene by passing capture=true (and optional captureMode=avatar_pov|current_camera, captureWidth/captureHeight). The result includes capturePath (png) as a /session-assets/... URL.',
-    'LONG MOTIONS: For multi-second motion sequences (motion diffusion / mocap), import a recording via p1_avatar action=mimic mimicMode=import_recording with recording.frames, then play it with mimicMode=playback.',
+    'LONG MOTIONS: For multi-second motion sequences during speech, call p1_avatar action=speak with motion_engine=dip plus dip_action and dip_emotion (optionally dip_path/dip_payload for explicit motion tracks).',
   ].join('\n');
 }
 
@@ -691,6 +697,8 @@ export function buildSystemPromptWithAssets(
   const chatTitleGuidance =
     'CHAT TITLE: On your FIRST tool call of the session, use p1_system set_chat_title to set a short descriptive title summarizing the user\'s request (e.g., "Weather in Tokyo", "Debug login page", "Write email to team"). Call it again if the conversation topic shifts. Alternatively you can include x_aglit_ai_set_chat_title as a framework parameter on any tool call.';
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
+  const rootCodingToolGuidance =
+    'CODING TASKS: For debugging, bug fixes, refactors, and repository code changes, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection/proof or when p1_code is unavailable/fails. If p1_code fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back. If instruction files exist in the target directory, follow them case-insensitively: always AGENTS.md, plus provider-specific guidance (CODEX.md for Codex, GEMINI.md for Gemini, CLAUDE.md for Claude, QWEN.md for Qwen).';
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords, risky actions, or presenting choices.'
@@ -715,6 +723,7 @@ export function buildSystemPromptWithAssets(
   if (isRootAgent) {
     parts.push(IMAGE_TO_3D_GUIDANCE);
     parts.push(ARTIFACT_PREVIEW_GUIDANCE);
+    parts.push(rootCodingToolGuidance);
   }
   parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {

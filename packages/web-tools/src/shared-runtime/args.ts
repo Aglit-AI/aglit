@@ -83,5 +83,10 @@ export const parseContextEnv = (): Record<string, unknown> => {
 export const resolveToolInput = (): Record<string, unknown> => {
   const context = parseContextEnv();
   const cli = parseCliArgs();
-  return { ...context, ...cli };
+  const resolved = { ...context, ...cli };
+  const parentReason = resolved.x_aglit_ai_tool_reason;
+  if (typeof parentReason === 'string' && parentReason.trim().length > 0) {
+    process.env.AGLIT_PARENT_TOOL_REASON = parentReason.trim();
+  }
+  return resolved;
 };

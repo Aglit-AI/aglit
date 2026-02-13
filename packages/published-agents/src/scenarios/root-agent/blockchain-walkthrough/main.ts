@@ -213,7 +213,7 @@ async function fetchTransactionsFromBlockchainExplorer(
       `Fetching transactions for ${walletAddress} from blockchain explorer (etherscan.io for ETH)...`
     );
     const result = await runTool(
-      'custom_blockchain_explorer',
+      'custom_web_blockchain_explorer',
       {
         action: 'get_transactions',
         address: walletAddress,

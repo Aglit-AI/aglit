@@ -37,7 +37,7 @@ async function main() {
 
   console.log(`Tools returned: ${defaultIds.length}`);
   console.log(
-    `Contains "suno": ${defaultRaw.toLowerCase().includes('custom_suno') ? '✅ YES' : '❌ NO'}`
+    `Contains "suno": ${defaultRaw.toLowerCase().includes('custom_web_suno') ? '✅ YES' : '❌ NO'}`
   );
   console.log('Top tools:', defaultIds.slice(0, 5).join(', '));
 
@@ -64,15 +64,15 @@ async function main() {
 
   console.log(`Tools returned: ${songIds.length}`);
   console.log(
-    `Contains "suno": ${songRaw.toLowerCase().includes('custom_suno') ? '✅ YES' : '❌ NO'}`
+    `Contains "suno": ${songRaw.toLowerCase().includes('custom_web_suno') ? '✅ YES' : '❌ NO'}`
   );
   console.log('Top tools:', songIds.slice(0, 5).join(', '));
 
   const sunoPosition = songIds.findIndex(id => id.toLowerCase().includes('suno'));
   if (sunoPosition >= 0) {
-    console.log(`✅ custom_suno is at position ${sunoPosition + 1}`);
+    console.log(`✅ custom_web_suno is at position ${sunoPosition + 1}`);
   } else {
-    console.log('❌ custom_suno not found in results');
+    console.log('❌ custom_web_suno not found in results');
   }
 
   // Test 3: With query "play music" - Both Spotify and Suno should be boosted
@@ -122,7 +122,7 @@ async function main() {
   console.log('\n' + '='.repeat(60));
   console.log('\n📊 SUMMARY:');
   console.log(
-    `   Without query: Suno in top 10 = ${defaultRaw.toLowerCase().includes('custom_suno') ? 'YES' : 'NO'}`
+    `   Without query: Suno in top 10 = ${defaultRaw.toLowerCase().includes('custom_web_suno') ? 'YES' : 'NO'}`
   );
   console.log(
     `   With "make a song": Suno in top 10 = ${sunoPosition >= 0 && sunoPosition < 10 ? 'YES' : 'NO'} (position ${sunoPosition + 1})`

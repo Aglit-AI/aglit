@@ -2,8 +2,8 @@
  * Manual E2E test:
  * - Use an existing "humming" recording from a prior session (typically a .mov screen recording with mic audio)
  * - Convert to WAV (Suno upload is more likely to accept .wav than .mov)
- * - Upload to Suno via custom_suno action=generate_from_audio
- * - Download resulting Suno audio via custom_suno action=download_audio
+ * - Upload to Suno via custom_web_suno action=generate_from_audio
+ * - Download resulting Suno audio via custom_web_suno action=download_audio
  * - Transcribe to MIDI via p1_music action=transcribe (Basic Pitch)
  * - Render sheet music PDF via MuseScore (custom_musescore)
  * - Publish a Music live stream preview (PDF + Suno audio + MIDI) and open the session deep link
@@ -286,7 +286,7 @@ async function main() {
   console.log('\n3) Uploading MP3 to Suno (generate_from_audio)...\n');
   const sunoCreate = await invokeCustomTool(
     sessionId,
-    'custom_suno',
+    'custom_web_suno',
     {
       action: 'generate_from_audio',
       audioPath: uploadMp3Path,
@@ -309,7 +309,7 @@ async function main() {
 
   if (!songUrl) {
     throw new Error(
-      'custom_suno generate_from_audio did not return resultSongUrl/resultSongId.\n' +
+      'custom_web_suno generate_from_audio did not return resultSongUrl/resultSongId.\n' +
         'This usually means Suno did not surface a song link (often because login was required or the UI changed).'
     );
   }
@@ -318,7 +318,7 @@ async function main() {
   console.log('\n4) Downloading Suno audio...\n');
   const sunoDownload = await invokeCustomTool(
     sessionId,
-    'custom_suno',
+    'custom_web_suno',
     {
       action: 'download_audio',
       songUrl,
@@ -330,7 +330,7 @@ async function main() {
 
   const downloadedAudioPath = String(sunoDownload?.downloadedFilePath || '').trim();
   if (!downloadedAudioPath) {
-    throw new Error('custom_suno download_audio did not return downloadedFilePath');
+    throw new Error('custom_web_suno download_audio did not return downloadedFilePath');
   }
   if (!fs.existsSync(downloadedAudioPath)) {
     throw new Error(`Downloaded audio missing at ${downloadedAudioPath}`);

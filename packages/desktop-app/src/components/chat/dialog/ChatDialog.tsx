@@ -939,7 +939,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return null;
     }
     const trimmed = value.trim();
-    if (!trimmed || trimmed.toLowerCase() === 'hidden') {
+    const normalized = trimmed.toLowerCase();
+    if (!trimmed || normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
       return null;
     }
     return trimmed;
@@ -1797,12 +1798,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             const approvalRequest = resolvePendingApprovalRequest(pausedData);
             const approvalReason = approvalRequest ?? resolvePendingToolReason(pausedData);
             if (approvalReason) {
-              queueVoiceDialogUpdate(
-                approvalSessionId,
-                approvalReason,
-                approvalRequest ? 'spoken' : 'tool',
-                Date.now()
-              );
+              const existingContext = useSessionConversationStore
+                .getState()
+                .getConversation(approvalSessionId)?.sessionContext;
+              const lastUpdatedAt = toTimestamp(existingContext?.lastDialogUpdatedAt) ?? 0;
+              const MIN_SPOKEN_DIALOG_VISIBLE_MS = 1200;
+              const recentlySpoken =
+                existingContext?.lastDialogKind === 'spoken' &&
+                lastUpdatedAt > 0 &&
+                Date.now() - lastUpdatedAt < MIN_SPOKEN_DIALOG_VISIBLE_MS;
+              if (!(approvalRequest && recentlySpoken)) {
+                queueVoiceDialogUpdate(
+                  approvalSessionId,
+                  approvalReason,
+                  approvalRequest ? 'spoken' : 'tool',
+                  Date.now()
+                );
+              }
             }
           }
           if (activeVoiceSessionId) {

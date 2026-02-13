@@ -33,19 +33,19 @@ const phrases = [
   {
     label: 'youtube play',
     text: 'play black pink on youtube',
-    expectedTool: 'custom_youtube',
+    expectedTool: 'custom_web_youtube',
     requiredTokens: ['youtube', 'black', 'pink'],
   },
   {
     label: 'yahoo open',
     text: 'go to yahoo.com',
-    expectedTool: 'custom_yahoo',
+    expectedTool: 'custom_web_yahoo',
     requiredTokens: ['yahoo'],
   },
   {
     label: 'yahoo open alt',
     text: 'open yahoo',
-    expectedTool: 'custom_yahoo',
+    expectedTool: 'custom_web_yahoo',
     requiredTokens: ['yahoo'],
   },
   {

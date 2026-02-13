@@ -60,6 +60,7 @@ p1_avatar:
             idle,
             walk,
             walking,
+            jump,
             running,
             typing,
             greeting,
@@ -79,6 +80,78 @@ p1_avatar:
       text:
         type: string
         description: "Text for avatar to speak via."
+      speak_action:
+        type: string
+        enum:
+          [
+            idle,
+            walk,
+            walking,
+            jump,
+            running,
+            typing,
+            greeting,
+            wave,
+            nod,
+            head_nod_yes,
+            shake_head,
+            shake_head_no,
+            arm_stretching,
+            neck_stretching,
+            thinking,
+            dance,
+            celebrate,
+            listening
+          ]
+        description: "Animation to play while action=speak (required for speak; animation is accepted as compatibility fallback)."
+      speak_emotion:
+        type: string
+        enum: [ neutral, happy, sad, angry, surprised, thinking, confused ]
+        description: "Emotion to apply while action=speak (required for speak; emotion is accepted as compatibility fallback)."
+      motion_engine:
+        type: string
+        enum: [ native, dip ]
+        description: "Speech motion engine. Use dip to drive action/emotion via DiP-style motion playback during speak."
+      dip_action:
+        type: string
+        enum:
+          [
+            idle,
+            walk,
+            walking,
+            jump,
+            running,
+            typing,
+            greeting,
+            wave,
+            nod,
+            head_nod_yes,
+            shake_head,
+            shake_head_no,
+            arm_stretching,
+            neck_stretching,
+            thinking,
+            dance,
+            celebrate,
+            listening
+          ]
+        description: "DiP motion action for action=speak (preferred when motion_engine=dip)."
+      dip_emotion:
+        type: string
+        enum: [ neutral, happy, sad, angry, surprised, thinking, confused ]
+        description: "DiP motion emotion for action=speak (preferred when motion_engine=dip)."
+      dip_duration:
+        type: number
+        minimum: 0.5
+        maximum: 30
+        description: "Optional DiP motion duration in seconds for action=speak."
+      dip_path:
+        type: string
+        description: "Optional path to DiP JSON payload for action=speak (when motion_engine=dip)."
+      dip_payload:
+        type: object
+        description: "Optional inline DiP payload for action=speak (when motion_engine=dip). Supports frames[] or track maps (pose/bones/joints + optional face)."
+        additionalProperties: true
       language:
         type: string
         description: "Language code for TTS (defaults to en)."
@@ -385,6 +458,30 @@ p1_avatar:
         type: string
         default: "Hello! I'm ready to assist you. How can I help today?"
         description: "Text for test_avatar action."
+    allOf:
+      - if:
+          properties:
+            action:
+              const: speak
+        then:
+          required: [ text ]
+          allOf:
+            - anyOf:
+                - required: [ speak_action ]
+                - required: [ animation ]
+                - required: [ dip_action ]
+            - anyOf:
+                - required: [ speak_emotion ]
+                - required: [ emotion ]
+                - required: [ dip_emotion ]
+      - if:
+          properties:
+            action:
+              const: mimic
+            mimicMode:
+              const: import_recording
+        then:
+          required: [ recording ]
   outputSchema:
     type: object
     properties:

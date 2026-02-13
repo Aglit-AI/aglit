@@ -116,6 +116,15 @@ module.exports = [
     },
   },
   {
+    files: [
+      'packages/web-tools/src/tools/custom_*/main.ts',
+      'packages/app-tools/src/tools/custom_*/main.ts',
+    ],
+    rules: {
+      'aglit/require-run-tool-reason': 'error',
+    },
+  },
+  {
     ignores: [
       'dist/',
       'dist-electron/',

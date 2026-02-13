@@ -759,6 +759,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         streamId,
         streamType: 'app',
         label: appId,
+        // Browser sessions can sit on long waits (generation/download polling) and should
+        // not be auto-stopped by short inactivity timers.
+        alwaysOn: true,
         captureTarget: {
           type: 'app',
           appId,

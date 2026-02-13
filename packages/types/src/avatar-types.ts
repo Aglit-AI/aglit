@@ -28,6 +28,7 @@ export type AvatarAnimation =
   | 'idle'
   | 'walk'
   | 'walking'
+  | 'jump'
   | 'wave'
   | 'greeting'
   | 'nod'
@@ -57,6 +58,7 @@ export const DEFAULT_AVATAR_ACTIONS: ReadonlyArray<AvatarAnimation> = [
   'idle',
   'greeting',
   'wave',
+  'jump',
   'nod',
   'head_nod_yes',
   'shake_head',

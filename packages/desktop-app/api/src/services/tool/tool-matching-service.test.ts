@@ -28,8 +28,8 @@ describe('ToolMatchingService', () => {
       providerType: 'local',
       sampleUtterances: [
         { utterance: 'start local dove' }, // Intentionally "dove" to test phonetic vs "dev"
-        { utterance: 'display output' }
-      ]
+        { utterance: 'display output' },
+      ],
     };
 
     const allTools = [mockTool];
@@ -43,7 +43,7 @@ describe('ToolMatchingService', () => {
     it('should prefer exact matches', async () => {
       const result = await service.resolveCustomToolSampleUtterance({
         utterance: 'display output',
-        allTools
+        allTools,
       });
 
       expect(result.matches).toHaveLength(1);
@@ -56,7 +56,7 @@ describe('ToolMatchingService', () => {
 
       const result = await service.resolveCustomToolSampleUtterance({
         utterance: 'start local dev',
-        allTools
+        allTools,
       });
 
       // "start local dev" vs "start local dove"
@@ -69,18 +69,18 @@ describe('ToolMatchingService', () => {
     it('should use semantic match for conceptually similar phrases (logs vs output)', async () => {
       // "show me logs" vs "display output"
       // Phonetically very different.
-      
+
       // Mock semantic service to return high similarity
       mockSemanticService.getEmbedding.mockImplementation(async (text: string) => {
-          if (text.includes('logs')) return new Float32Array([0.9, 0.1]);
-          if (text.includes('output')) return new Float32Array([0.9, 0.15]);
-          return new Float32Array([0, 0]);
+        if (text.includes('logs')) return new Float32Array([0.9, 0.1]);
+        if (text.includes('output')) return new Float32Array([0.9, 0.15]);
+        return new Float32Array([0, 0]);
       });
       mockSemanticService.cosineSimilarity.mockReturnValue(0.95);
 
       const result = await service.resolveCustomToolSampleUtterance({
         utterance: 'show me logs',
-        allTools
+        allTools,
       });
 
       expect(result.matches).toHaveLength(1);
@@ -91,13 +91,13 @@ describe('ToolMatchingService', () => {
     it('should combine scores using max strategy', async () => {
       // Let's test the Semantic winning case
       mockSemanticService.cosineSimilarity.mockReturnValue(0.9);
-      
+
       // "apple banana cherry" (3) vs "start local dove" (3). Delta 0.
       const result = await service.resolveCustomToolSampleUtterance({
         utterance: 'apple banana cherry',
-        allTools
+        allTools,
       });
-      
+
       expect(result.matches).toHaveLength(1);
       expect(result.candidates?.[0].score).toBe(0.9);
     });
@@ -108,7 +108,7 @@ describe('ToolMatchingService', () => {
 
       const result = await service.resolveCustomToolSampleUtterance({
         utterance: 'one two three four five six seven',
-        allTools
+        allTools,
       });
 
       expect(result.matches).toHaveLength(0);
@@ -122,17 +122,17 @@ describe('ToolMatchingService', () => {
         providerName: 'local',
         providerType: 'local',
         sampleUtterances: [
-          { 
+          {
             utterance: 'play {query} on spotify',
             spokenOverview: 'Playing {query} on Spotify',
             disableLLMFollowUp: true,
-          }
-        ]
+          },
+        ],
       };
 
       const result = await service.resolveCustomToolSampleUtterance({
         utterance: 'play black pink on spotify',
-        allTools: [spotifyTool]
+        allTools: [spotifyTool],
       });
 
       expect(result.matches).toHaveLength(1);
@@ -144,8 +144,8 @@ describe('ToolMatchingService', () => {
 
     it('should return fuzzy matches for close variants (open yahoo vs open yahho)', async () => {
       const yahooTool: ProviderTool = {
-        id: 'custom_yahoo',
-        name: 'custom_yahoo',
+        id: 'custom_web_yahoo',
+        name: 'custom_web_yahoo',
         providerId: 'local',
         providerName: 'local',
         providerType: 'local',

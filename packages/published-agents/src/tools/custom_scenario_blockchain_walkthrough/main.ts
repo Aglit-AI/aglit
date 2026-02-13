@@ -211,7 +211,7 @@ async function fetchTransactionsFromBlockchainExplorer(
   try {
     console.log(`Fetching transactions for ${walletAddress} from blockchain.com explorer...`);
     const result = await runTool(
-      'custom_blockchain_explorer',
+      'custom_web_blockchain_explorer',
       {
         action: 'get_transactions',
         address: walletAddress,
