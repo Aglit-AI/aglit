@@ -5,22 +5,32 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+const createService = async (tmpRoot: string) => {
+  jest.resetModules();
+  // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
+  jest.doMock('../agent/default-agent-service', () => ({
+    DefaultAgentService: {
+      getAgentById: () => null,
+      getAllAgents: () => [],
+    },
+  }));
+  // Avoid importing WarmSessionManager's dependency graph (container service, undici, etc.).
+  jest.doMock('../core/warm-session-manager', () => ({
+    WarmSessionManager: class WarmSessionManager {},
+  }));
+
+  const { ChatHistoryService } = await import('./chat-history-service');
+  const storageManager = {
+    getFullFilePath(parts: string[]) {
+      return path.join(tmpRoot, ...parts);
+    },
+  } as any;
+  const liveStreamController = { getStreamState: () => ({}) } as any;
+  return new ChatHistoryService(storageManager, liveStreamController);
+};
+
 describe('ChatHistoryService', () => {
   it('treats PENDING_EXECUTION tool log entries as executing (not completed)', async () => {
-    // Avoid pulling in the full default agent configuration stack (which drags in undici/web APIs).
-    jest.doMock('../agent/default-agent-service', () => ({
-      DefaultAgentService: {
-        getAgentById: () => null,
-        getAllAgents: () => [],
-      },
-    }));
-    // Avoid importing WarmSessionManager's dependency graph (container service, undici, etc.).
-    jest.doMock('../core/warm-session-manager', () => ({
-      WarmSessionManager: class WarmSessionManager {},
-    }));
-
-    const { ChatHistoryService } = await import('./chat-history-service');
-
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
     const agentId = 'agent-test';
     const sessionId = 'session-test';
@@ -66,14 +76,7 @@ describe('ChatHistoryService', () => {
       'utf-8'
     );
 
-    const storageManager = {
-      getFullFilePath(parts: string[]) {
-        return path.join(tmpRoot, ...parts);
-      },
-    } as any;
-    const liveStreamController = { getStreamState: () => ({}) } as any;
-
-    const service = new ChatHistoryService(storageManager, liveStreamController);
+    const service = await createService(tmpRoot);
     const conversation = await service.getConversationById(sessionId, agentId);
 
     expect(conversation).not.toBeNull();
@@ -89,5 +92,31 @@ describe('ChatHistoryService', () => {
         }),
       ])
     );
+  });
+
+  it('includes resume_user_message in LLM context by default', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-chat-history-'));
+    const agentId = 'agent-test';
+    const sessionId = 'session-resume-message';
+    const sessionPath = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+
+    const service = await createService(tmpRoot);
+    await service.logUserMessage(sessionId, agentId, {
+      content: 'Please continue with the bug fixes.',
+      timestamp: new Date('2026-02-13T03:00:00.000Z'),
+      metadata: { source: 'resume_user_message' },
+    });
+
+    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+    const lines = fs.readFileSync(conversationLogPath, 'utf-8').split('\n').filter(Boolean);
+    const lastEntry = JSON.parse(lines[lines.length - 1]) as {
+      role?: string;
+      metadata?: { source?: string; excludeFromLLM?: boolean };
+    };
+
+    expect(lastEntry.role).toBe('user');
+    expect(lastEntry.metadata?.source).toBe('resume_user_message');
+    expect(lastEntry.metadata?.excludeFromLLM).toBe(false);
   });
 });

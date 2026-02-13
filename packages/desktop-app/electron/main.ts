@@ -6744,17 +6744,28 @@ function setupSystemAuthHandlers() {
 
   ipcMain.handle('app:require-touch-id', async (_event: any, args: any) => {
     if (process.platform !== 'darwin' || !systemPreferences) {
-      return { success: true, supported: false };
+      return {
+        success: false,
+        supported: false,
+        error: 'Touch ID is only available on macOS.',
+      };
     }
 
     if (typeof systemPreferences.canPromptTouchID !== 'function') {
-      return { success: true, supported: false };
+      return {
+        success: false,
+        supported: false,
+        error: 'Touch ID is unavailable on this device.',
+      };
     }
 
     const canPrompt = systemPreferences.canPromptTouchID();
     if (!canPrompt) {
-      // Touch ID not available on this device - allow through
-      return { success: true, supported: false };
+      return {
+        success: false,
+        supported: false,
+        error: 'Touch ID is not available or not configured.',
+      };
     }
 
     const reason =

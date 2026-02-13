@@ -11,7 +11,7 @@ import type { SystemSettingsService } from '../../../../system-settings-service'
 import { setSessionAutoApproveTools } from '../../../../chat/chat-orchestrator-service';
 import { updateSessionAgentMode } from '../../../../chat/chat-history-service';
 import { PathManager } from '../../../../../utils/path-manager';
-import { getFetch } from '../../../../../utils/fetch';
+import { requireBiometricToolApproval } from './biometric-approval';
 
 /**
  * Input types for p1_approvals tool
@@ -60,10 +60,6 @@ type ApprovalsInput = ListInput | ApproveInput | RejectInput | ApproveAllInput;
  * - approve_all: Approve all pending tool executions
  */
 export class ApprovalsTool extends BaseTool {
-  private static readonly TOUCH_ID_TTL_MS = 0;
-  private static readonly TOUCH_ID_PROMPT_TIMEOUT_MS = 20000;
-  private static readonly touchIdAuthCache = new Map<string, number>();
-
   constructor(
     private agentManagementService: AgentManagementService,
     private toolApprovalService: PausedToolService,
@@ -190,10 +186,12 @@ export class ApprovalsTool extends BaseTool {
         targetApproval = pendingApprovals[pendingApprovals.length - 1];
       }
 
-      const authResult = await this.requireTouchIdAuth(
-        sessionId,
-        `Approve ${targetApproval.displayName || targetApproval.toolName}`
-      );
+      const authResult = await requireBiometricToolApproval({
+        cacheKey: sessionId,
+        reason: `Approve ${targetApproval.displayName || targetApproval.toolName}`,
+        systemSettingsService: this.systemSettingsService,
+        cacheTtlMs: 0,
+      });
       if (!authResult.success) {
         return this.createErrorResult(
           authResult.error ?? 'Touch ID is required to approve tools.',
@@ -406,7 +404,12 @@ export class ApprovalsTool extends BaseTool {
       }
 
       if (!skipTouchId) {
-        const authResult = await this.requireTouchIdAuth(sessionId, 'Approve all tools');
+        const authResult = await requireBiometricToolApproval({
+          cacheKey: sessionId,
+          reason: 'Approve all tools',
+          systemSettingsService: this.systemSettingsService,
+          cacheTtlMs: 0,
+        });
         if (!authResult.success) {
           return this.createErrorResult(
             authResult.error ?? 'Touch ID is required to approve tools.',
@@ -489,80 +492,5 @@ export class ApprovalsTool extends BaseTool {
         windowId: 'system',
       });
     }
-  }
-
-  private async requireTouchIdAuth(
-    sessionId: string,
-    reason: string
-  ): Promise<{ success: boolean; error?: string }> {
-    // Check if biometric approval is disabled in settings
-    if (this.systemSettingsService) {
-      const enabled = await this.systemSettingsService.isBiometricToolApprovalEnabled();
-      if (!enabled) {
-        return { success: true };
-      }
-    }
-
-    if (process.env.NODE_ENV === 'test' || process.env.AGLIT_SKIP_TOUCH_ID === 'true') {
-      return { success: true };
-    }
-
-    if (process.platform !== 'darwin') {
-      return { success: true };
-    }
-
-    const lastAuthAt = ApprovalsTool.touchIdAuthCache.get(sessionId) ?? 0;
-    if (Date.now() - lastAuthAt < ApprovalsTool.TOUCH_ID_TTL_MS) {
-      return { success: true };
-    }
-
-    const attemptElectronPrompt = async (): Promise<boolean> => {
-      try {
-        const { systemPreferences } = await import('electron');
-        if (!systemPreferences?.canPromptTouchID?.()) {
-          return false;
-        }
-        await systemPreferences.promptTouchID(reason || 'Approve tool execution');
-        return true;
-      } catch {
-        return false;
-      }
-    };
-
-    const attemptBridgePrompt = async (): Promise<boolean> => {
-      const port = process.env.ELECTRON_BRIDGE_PORT || '49120';
-      const fetch = await getFetch();
-      try {
-        const response = await fetch(`http://127.0.0.1:${port}/bridge/touch-id`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ reason }),
-        });
-        if (!response.ok) {
-          return false;
-        }
-        const payload = (await response.json()) as { success?: boolean } | undefined;
-        return payload?.success === true;
-      } catch {
-        return false;
-      }
-    };
-
-    const withTimeout = async (attempt: () => Promise<boolean>): Promise<boolean> => {
-      const timeoutMs = ApprovalsTool.TOUCH_ID_PROMPT_TIMEOUT_MS;
-      return await Promise.race([
-        attempt(),
-        new Promise<boolean>(resolve => setTimeout(() => resolve(false), timeoutMs)),
-      ]);
-    };
-
-    const success =
-      (await withTimeout(attemptElectronPrompt)) || (await withTimeout(attemptBridgePrompt));
-    if (!success) {
-      return { success: false, error: 'Touch ID is required to approve tools.' };
-    }
-
-    ApprovalsTool.touchIdAuthCache.set(sessionId, Date.now());
-    return { success: true };
   }
 }

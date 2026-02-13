@@ -79,6 +79,7 @@ const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'tell',
   'why',
 ]);
+const RECOMMENDED_TOOL_SHORT_KEYWORDS = new Set(['ai', 'ar', 'ui', 'ux', 'vr']);
 const MUSIC_INTENT_KEYWORDS = new Set([
   'audio',
   'beat',
@@ -97,6 +98,29 @@ const MUSIC_INTENT_KEYWORDS = new Set([
   'track',
   'tracks',
 ]);
+
+const RECOMMENDED_TOOL_TOKEN_REGEX = /[a-z0-9]+/g;
+const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
+const IMAGE_TO_3D_CHATGPT_PINNED_SCORE = 10000;
+const IMAGE_TO_3D_MESHY_PINNED_SCORE = 9000;
+const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+
+const tokenizeRecommendationText = (value: string): string[] =>
+  (value.toLowerCase().replace(/_/g, ' ').match(RECOMMENDED_TOOL_TOKEN_REGEX) || []) as string[];
+
+const isChatGptImagePrepTool = (customTool: any): boolean => {
+  const id = (customTool?.id || customTool?.tool?.id || '').toLowerCase();
+  const name = (customTool?.tool?.name || '').toLowerCase();
+  const website = (customTool?.tool?.website || '').toLowerCase();
+  return id.includes('chatgpt') || name.includes('chatgpt') || website.includes('chatgpt.com');
+};
+
+const isMeshyImageTo3dTool = (customTool: any): boolean => {
+  const id = (customTool?.id || customTool?.tool?.id || '').toLowerCase();
+  const name = (customTool?.tool?.name || '').toLowerCase();
+  const website = (customTool?.tool?.website || '').toLowerCase();
+  return id.includes('meshy') || name.includes('meshy') || website.includes('meshy.ai');
+};
 
 interface ProviderEntry {
   descriptor: ProviderDescriptor;
@@ -227,19 +251,35 @@ export class ToolsProviderService {
     }
 
     const queryLower = query.toLowerCase();
-    const rawKeywords = queryLower
-      .replace(/[^\w\s]/g, ' ')
-      .split(/\s+/)
-      .filter((word: string) => word.length > 2);
+    const rawKeywords = tokenizeRecommendationText(queryLower).filter(
+      word => word.length > 2 || /[0-9]/.test(word) || RECOMMENDED_TOOL_SHORT_KEYWORDS.has(word)
+    );
     const keywords = rawKeywords.filter(word => !RECOMMENDED_TOOL_STOPWORDS.has(word));
-    const effectiveKeywords = keywords.length > 0 ? keywords : rawKeywords;
+    const effectiveKeywords = Array.from(new Set(keywords.length > 0 ? keywords : rawKeywords));
     const hasMusicIntent = rawKeywords.some(word => MUSIC_INTENT_KEYWORDS.has(word));
+    const has3dIntent = effectiveKeywords.includes('3d') || THREE_D_INTENT_REGEX.test(queryLower);
+    const scoringKeywords = has3dIntent
+      ? Array.from(new Set([...effectiveKeywords, 'image']))
+      : effectiveKeywords;
 
-    if (effectiveKeywords.length === 0) {
+    if (scoringKeywords.length === 0) {
       return [];
     }
 
-    const scoredTools: Array<{ tool: any; score: number }> = [];
+    const scoredToolsById = new Map<string, { tool: any; score: number }>();
+    const upsertScoredTool = (customTool: any, score: number): void => {
+      if (!customTool?.tool) {
+        return;
+      }
+      const id = (customTool.id || customTool.tool?.id || '').toLowerCase();
+      if (!id) {
+        return;
+      }
+      const existing = scoredToolsById.get(id);
+      if (!existing || score > existing.score) {
+        scoredToolsById.set(id, { tool: customTool, score });
+      }
+    };
 
     for (const customTool of customTools) {
       const tool = customTool.tool;
@@ -251,44 +291,57 @@ export class ToolsProviderService {
       const name = (tool.name || '').toLowerCase();
       const description = (tool.description || '').toLowerCase();
       const categoriesArr = (tool.categories || []).map((c: string) => c.toLowerCase());
-      const categoriesStr = categoriesArr.join(' ');
       const utterancesArr = normalizeSampleUtterances(tool.sampleUtterances || []).map(entry =>
         entry.utterance.toLowerCase()
       );
+      const idTokens = new Set(tokenizeRecommendationText(id));
+      const nameTokens = new Set(tokenizeRecommendationText(name));
+      const descriptionTokens = new Set(tokenizeRecommendationText(description));
+      const categoryTokens = new Set(categoriesArr.flatMap(tokenizeRecommendationText));
+      const utteranceTokens = new Set(utterancesArr.flatMap(tokenizeRecommendationText));
 
       let score = 0;
       if (hasMusicIntent) {
-        if (categoriesArr.includes('music')) {
+        if (categoryTokens.has('music')) {
           score += 30;
         }
-        if (id.includes('suno') || name.includes('suno')) {
+        if (idTokens.has('suno') || nameTokens.has('suno')) {
           score += 20;
         }
       }
-      for (const keyword of effectiveKeywords) {
-        if (categoriesArr.some((c: string) => c === keyword)) {
+      if (has3dIntent && categoryTokens.has('3d')) {
+        score += 25;
+      }
+      for (const keyword of scoringKeywords) {
+        if (categoryTokens.has(keyword)) {
           score += 20;
-        } else if (categoriesStr.includes(keyword)) {
-          score += 15;
         }
-
-        for (const utterance of utterancesArr) {
-          if (utterance.includes(keyword)) {
-            score += 12;
-            break;
-          }
+        if (utteranceTokens.has(keyword)) {
+          score += 12;
         }
-
-        if (id.includes(keyword)) score += 8;
-        if (name.includes(keyword)) score += 5;
-        if (description.includes(keyword)) score += 3;
+        if (idTokens.has(keyword)) score += 8;
+        if (nameTokens.has(keyword)) score += 5;
+        if (descriptionTokens.has(keyword)) score += 3;
       }
 
       if (score > 0) {
-        scoredTools.push({ tool: customTool, score });
+        upsertScoredTool(customTool, score);
       }
     }
 
+    if (has3dIntent) {
+      const chatGptTool = customTools.find(tool => isChatGptImagePrepTool(tool));
+      if (chatGptTool) {
+        upsertScoredTool(chatGptTool, IMAGE_TO_3D_CHATGPT_PINNED_SCORE);
+      }
+
+      const meshyTool = customTools.find(tool => isMeshyImageTo3dTool(tool));
+      if (meshyTool) {
+        upsertScoredTool(meshyTool, IMAGE_TO_3D_MESHY_PINNED_SCORE);
+      }
+    }
+
+    const scoredTools = Array.from(scoredToolsById.values());
     scoredTools.sort((a, b) => b.score - a.score);
     const topTools = scoredTools.slice(0, limit);
 
@@ -408,6 +461,14 @@ export class ToolsProviderService {
         );
         if (pendingMessages.length > 0) {
           const pendingMessageText = pendingMessages.join('\n\n');
+          if (DEBUG_REJECTION_REASON) {
+            console.log('🔎 [RejectionReason] Injecting pending user message into tool result', {
+              sessionId: enrichedContext.sessionId,
+              toolId,
+              pendingCount: pendingMessages.length,
+              firstMessagePreview: pendingMessages[0]?.slice(0, 120),
+            });
+          }
           const pendingMessageNotice = [
             '[INSTRUCTIONS] User follow-up received while the tool was running. Acknowledge within 1 second before any other tools or extended reasoning. Keep it to one short sentence, then continue.',
             '',

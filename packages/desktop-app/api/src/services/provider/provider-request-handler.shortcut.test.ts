@@ -222,12 +222,44 @@ const createTestResponse = () => {
   return { res: res as any, writes };
 };
 
-const createHandler = (agentConfig: AgentConfig, toolsProviderService: ToolsProviderService) => {
+const createHandler = (
+  agentConfig: AgentConfig,
+  toolsProviderService: ToolsProviderService,
+  overrides?: {
+    agentManagementService?: Record<string, unknown>;
+    toolApprovalService?: Record<string, unknown>;
+    sessionTodoService?: Record<string, unknown>;
+    pendingUserMessageService?: Record<string, unknown>;
+  }
+) => {
   const storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-shortcut-'));
+
+  const defaultAgentManagementService = {
+    getAgent: jest.fn().mockResolvedValue(agentConfig),
+  };
+  const defaultToolApprovalService = {
+    listPendingApprovalsForSession: jest.fn(() => []),
+  };
+
+  const defaultSessionTodoService = {
+    list: jest.fn().mockResolvedValue([]),
+    getSummary: jest.fn().mockResolvedValue({ pending: 0, completed: 0, queued: 0, total: 0 }),
+    claimNextPending: jest.fn().mockResolvedValue(null),
+    markCompleted: jest.fn(),
+    markPending: jest.fn(),
+  };
+
+  const defaultPendingUserMessageService = {
+    consumePending: jest.fn().mockReturnValue(null),
+    tryDeliverToWaiter: jest.fn().mockReturnValue(false),
+    queue: jest.fn(),
+    hasPending: jest.fn().mockReturnValue(false),
+  };
 
   const deps = {
     agentManagementService: {
-      getAgent: jest.fn().mockResolvedValue(agentConfig),
+      ...defaultAgentManagementService,
+      ...(overrides?.agentManagementService ?? {}),
     },
     sessionOrchestratorService: {
       startInvocation: jest.fn(),
@@ -244,7 +276,8 @@ const createHandler = (agentConfig: AgentConfig, toolsProviderService: ToolsProv
       getFullFilePath: (segments: string[]) => path.join(storageRoot, ...segments),
     },
     toolApprovalService: {
-      listPendingApprovalsForSession: jest.fn(() => []),
+      ...defaultToolApprovalService,
+      ...(overrides?.toolApprovalService ?? {}),
     },
     toolsProviderService,
     apiKeyService: {
@@ -253,16 +286,12 @@ const createHandler = (agentConfig: AgentConfig, toolsProviderService: ToolsProv
     liveStreamStateService: {} as any,
     liveStreamEventStore: {} as any,
     sessionTodoService: {
-      list: jest.fn().mockResolvedValue([]),
-      getSummary: jest.fn().mockResolvedValue({ pending: 0, completed: 0, queued: 0, total: 0 }),
-      claimNextPending: jest.fn().mockResolvedValue(null),
-      markCompleted: jest.fn(),
-      markPending: jest.fn(),
+      ...defaultSessionTodoService,
+      ...(overrides?.sessionTodoService ?? {}),
     },
     pendingUserMessageService: {
-      consumePending: jest.fn().mockReturnValue(null),
-      tryDeliverToWaiter: jest.fn().mockReturnValue(false),
-      queue: jest.fn(),
+      ...defaultPendingUserMessageService,
+      ...(overrides?.pendingUserMessageService ?? {}),
     },
     systemSettingsService: {
       getSettings: jest.fn().mockResolvedValue({
@@ -277,7 +306,12 @@ const createHandler = (agentConfig: AgentConfig, toolsProviderService: ToolsProv
   };
 
   const handler = createProviderRequestHandler(deps as any).handler;
-  return { handler, storageRoot, sessionOrchestratorService: deps.sessionOrchestratorService };
+  return {
+    handler,
+    storageRoot,
+    sessionOrchestratorService: deps.sessionOrchestratorService,
+    pendingUserMessageService: deps.pendingUserMessageService,
+  };
 };
 
 describe('ProviderRequestHandler shortcut matching', () => {
@@ -427,6 +461,81 @@ describe('ProviderRequestHandler shortcut matching', () => {
     expect(
       writes.some(line => line.includes('"session_stop"') && line.includes('sample_utterance'))
     ).toBe(true);
+
+    fs.rmSync(storageRoot, { recursive: true, force: true });
+  });
+
+  it('handles pending-approval message resolution without losing service context', async () => {
+    const toolsProviderService = createToolsProviderService([]);
+    const agentConfig = {
+      id: 'agent-test',
+      name: 'Approval Resolution Agent',
+      providerSettings: {
+        chatProvider: 'codex',
+        chatModel: 'gpt-4o-mini',
+      },
+      toolIds: [],
+      toolIdToAgentSpecificToolContext: {},
+      memoryEnabled: false,
+    } as AgentConfig;
+
+    const agentManagementService = {
+      marker: 'agent-service',
+      getAgent: jest.fn().mockResolvedValue(agentConfig),
+      async resolvePendingApprovalFromUserMessage(_args: { sessionId: string; message: string }) {
+        // Regression guard: this method relies on instance state in production.
+        if ((this as { marker?: string }).marker !== 'agent-service') {
+          throw new Error('Service context lost');
+        }
+        return {
+          handled: true,
+          success: true,
+          action: 'reject' as const,
+          reason: 'User rejected via message',
+        };
+      },
+    };
+
+    const sessionTodoService = {
+      list: jest.fn().mockResolvedValue([]),
+      getSummary: jest.fn().mockResolvedValue({ pending: 0, completed: 0, queued: 0, total: 0 }),
+      claimNextPending: jest.fn().mockResolvedValue(null),
+      markCompleted: jest.fn(),
+      markPending: jest.fn(),
+    };
+
+    const { handler, storageRoot, pendingUserMessageService } = createHandler(
+      agentConfig,
+      toolsProviderService,
+      {
+        agentManagementService,
+        toolApprovalService: {
+          listPendingApprovalsForSession: jest.fn(() => [{ id: 'pending-1' }]),
+        },
+        sessionTodoService,
+      }
+    );
+
+    const { res, writes } = createTestResponse();
+    const req = {
+      params: { agentId: agentConfig.id },
+      body: {
+        query: 'nope',
+        sessionId: 'session-approval-1',
+      },
+      headers: {},
+    };
+
+    await handler(req as any, res);
+
+    expect(res.end).toHaveBeenCalled();
+    expect(writes.some(line => line.includes('"type":"approval_message_handled"'))).toBe(true);
+    expect(writes.some(line => line.includes('"type":"session_stop"'))).toBe(true);
+    expect(sessionTodoService.markPending).not.toHaveBeenCalled();
+    expect(pendingUserMessageService.queue).toHaveBeenCalledWith('session-approval-1', 'nope', {
+      displayMessage: 'nope',
+      source: 'tool_rejection_reason',
+    });
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });

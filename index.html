@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit AI</title>
+    <link rel="icon" type="image/png" href="./favicon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
@@ -102,9 +103,9 @@
       .startup-screen .startup-logo {
         width: 68px;
         height: 68px;
-        border-radius: 22px;
+        border-radius: 20px;
         background: linear-gradient(135deg, #3b82f6, #22d3ee);
-        box-shadow: 0 20px 60px rgba(37, 99, 235, 0.35);
+        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -112,7 +113,7 @@
       .startup-screen .startup-logo img {
         width: 38px;
         height: 38px;
-        filter: invert(1);
+        filter: brightness(0) invert(1);
       }
       .startup-screen p {
         margin: 0;
@@ -120,6 +121,19 @@
         font-weight: 600;
         letter-spacing: 0.01em;
         color: #c7d2fe;
+      }
+      .startup-screen #initial-startup-status {
+        margin-top: 0.2rem;
+        font-size: 0.74rem;
+        font-style: italic;
+        font-weight: 400;
+        font-family: 'Manrope', 'Inter Tight', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        color: rgba(199, 210, 254, 0.9);
+        transition: opacity 180ms ease, transform 180ms ease;
+      }
+      .startup-screen #initial-startup-status.is-updating {
+        opacity: 0.55;
+        transform: translateY(1px);
       }
       .startup-screen .startup-progress {
         width: 200px;
@@ -131,7 +145,6 @@
       .startup-screen .startup-progress .bar {
         width: 95%;
         height: 100%;
-        border-radius: 999px;
         background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
         background-size: 200% 100%;
         transform-origin: left;
@@ -179,16 +192,6 @@
         background-size: 120px 120px;
         opacity: 0.8;
       }
-      body.remote-chat-mode .startup-screen .startup-logo {
-        width: 64px;
-        height: 64px;
-        border-radius: 16px;
-        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
-      }
-      body.remote-chat-mode .startup-screen .startup-logo img {
-        width: 36px;
-        height: 36px;
-      }
       body.remote-chat-mode .startup-screen .startup-content {
         gap: 20px;
       }
@@ -217,18 +220,19 @@
         }
       }
     </style>
-    <script type="module" crossorigin src="./assets/DMQrtImN.js"></script>
-    <link rel="modulepreload" crossorigin href="./assets/CVO_uvzY.js">
-    <link rel="modulepreload" crossorigin href="./assets/HoyToxpF.js">
-    <link rel="modulepreload" crossorigin href="./assets/CUY8A0XM.js">
+    <script type="module" crossorigin src="./assets/Bh1jK4RR.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/DSJ--WB_.js">
+    <link rel="modulepreload" crossorigin href="./assets/DJFczXiF.js">
+    <link rel="modulepreload" crossorigin href="./assets/DFfqbs1x.js">
+    <link rel="modulepreload" crossorigin href="./assets/D1rVp5jG.js">
     <link rel="modulepreload" crossorigin href="./assets/Dmth1JHB.js">
     <link rel="modulepreload" crossorigin href="./assets/BrTqedlK.js">
     <link rel="modulepreload" crossorigin href="./assets/Pr5IawdT.js">
-    <link rel="modulepreload" crossorigin href="./assets/C4B-KCzX.js">
-    <link rel="modulepreload" crossorigin href="./assets/qMxJkszI.js">
-    <link rel="modulepreload" crossorigin href="./assets/DvrnZKih.js">
-    <link rel="stylesheet" crossorigin href="./assets/CR6_Qaka.css">
-    <link rel="stylesheet" crossorigin href="./assets/COjVUhge.css">
+    <link rel="modulepreload" crossorigin href="./assets/DX6XiGOO.js">
+    <link rel="modulepreload" crossorigin href="./assets/DVtPWgPN.js">
+    <link rel="modulepreload" crossorigin href="./assets/DyWaI1fp.js">
+    <link rel="stylesheet" crossorigin href="./assets/CA7nf67Y.css">
+    <link rel="stylesheet" crossorigin href="./assets/C29ZJFZ8.css">
   </head>
   <body class="min-h-screen">
     <div id="initial-startup-screen" class="startup-screen">
@@ -240,11 +244,12 @@
       </div>
       <div class="startup-content">
         <div class="startup-logo">
-          <img src="./logo.png" alt="Aglit AI logo" />
+          <img src="./logo-icon.png" alt="Aglit AI logo" />
         </div>
         <div class="startup-progress">
           <div class="bar"></div>
         </div>
+        <p id="initial-startup-status">Starting Aglit AI...</p>
       </div>
     </div>
     <div id="root"></div>

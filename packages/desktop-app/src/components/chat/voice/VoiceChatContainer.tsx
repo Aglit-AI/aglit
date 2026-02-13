@@ -130,6 +130,51 @@ function normalizeUserQueueText(text: string): string {
     .toLowerCase();
 }
 
+function canonicalizeUserQueueText(text: string): string {
+  return normalizeUserQueueText(text)
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isNearDuplicateUserQueueText(a: string, b: string): boolean {
+  const normalizedA = canonicalizeUserQueueText(a);
+  const normalizedB = canonicalizeUserQueueText(b);
+  if (!normalizedA || !normalizedB) {
+    return false;
+  }
+  if (normalizedA === normalizedB) {
+    return true;
+  }
+
+  const shorterLength = Math.min(normalizedA.length, normalizedB.length);
+  const longerLength = Math.max(normalizedA.length, normalizedB.length);
+  const lengthRatio = shorterLength / Math.max(longerLength, 1);
+  if (
+    lengthRatio >= 0.75 &&
+    (normalizedA.startsWith(normalizedB) || normalizedB.startsWith(normalizedA))
+  ) {
+    return true;
+  }
+
+  const tokensA = Array.from(new Set(normalizedA.split(' ').filter(token => token.length > 1)));
+  const tokensB = Array.from(new Set(normalizedB.split(' ').filter(token => token.length > 1)));
+  if (tokensA.length === 0 || tokensB.length === 0) {
+    return false;
+  }
+
+  let sharedTokenCount = 0;
+  const tokenSetB = new Set(tokensB);
+  for (const token of tokensA) {
+    if (tokenSetB.has(token)) {
+      sharedTokenCount += 1;
+    }
+  }
+
+  const overlapRatio = sharedTokenCount / Math.max(Math.min(tokensA.length, tokensB.length), 1);
+  return overlapRatio >= 0.8;
+}
+
 function normalizeSessionId(value?: string | null): string | null {
   if (typeof value !== 'string') {
     return null;
@@ -2202,13 +2247,17 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const normalized = normalizeUserQueueText(text);
     if (!normalized) return;
     // Skip if this exact text was just queued (ref check for rapid updates)
-    if (normalized === lastQueuedTextRef.current && Date.now() - lastQueuedAtRef.current < 2000) {
+    if (
+      lastQueuedTextRef.current &&
+      isNearDuplicateUserQueueText(normalized, lastQueuedTextRef.current) &&
+      Date.now() - lastQueuedAtRef.current < 2000
+    ) {
       return;
     }
 
     setUserMessageQueue(prev => {
       // Also check if text is already in queue (HMR safety)
-      if (prev.some(msg => normalizeUserQueueText(msg.text) === normalized)) return prev;
+      if (prev.some(msg => isNearDuplicateUserQueueText(msg.text, text))) return prev;
 
       lastQueuedTextRef.current = normalized;
       lastQueuedAtRef.current = Date.now();
@@ -2236,11 +2285,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       ? formatSpeakerTags(effectiveVoiceTranscription).trim()
       : '';
     if (text) {
-      const normalized = normalizeUserQueueText(text);
-      const lastUserNormalized = effectiveLastUserMessage
-        ? normalizeUserQueueText(effectiveLastUserMessage)
-        : '';
-      if (normalized && normalized === lastUserNormalized) {
+      if (
+        effectiveLastUserMessage &&
+        isNearDuplicateUserQueueText(text, effectiveLastUserMessage)
+      ) {
         return;
       }
     }

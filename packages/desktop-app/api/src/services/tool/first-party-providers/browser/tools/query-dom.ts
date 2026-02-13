@@ -28,6 +28,8 @@ const ALLOWED_ATTRIBUTES = new Set([
   'aria-describedby',
   'placeholder',
   'type',
+  'width',
+  'height',
 ]);
 
 const URL_ATTRIBUTES = new Set(['href', 'src']);

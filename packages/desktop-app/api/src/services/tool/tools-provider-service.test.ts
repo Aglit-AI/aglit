@@ -1,5 +1,24 @@
 /// <reference types="jest" />
 import 'reflect-metadata';
+import { ReadableStream, TransformStream, WritableStream } from 'stream/web';
+import { MessageChannel, MessagePort } from 'worker_threads';
+
+// Undici expects WHATWG streams in the global scope during module initialization.
+if (!(globalThis as any).ReadableStream) {
+  (globalThis as any).ReadableStream = ReadableStream;
+}
+if (!(globalThis as any).WritableStream) {
+  (globalThis as any).WritableStream = WritableStream;
+}
+if (!(globalThis as any).TransformStream) {
+  (globalThis as any).TransformStream = TransformStream;
+}
+if (!(globalThis as any).MessagePort) {
+  (globalThis as any).MessagePort = MessagePort;
+}
+if (!(globalThis as any).MessageChannel) {
+  (globalThis as any).MessageChannel = MessageChannel;
+}
 
 // Mock dependencies BEFORE imports to avoid loading ESM modules that Jest can't parse
 jest.mock('./third-party-mcp-tools-provider-service', () => ({
@@ -40,6 +59,7 @@ const mockFirstParty = {
 const mockLocal = {
   getProviderDescriptors: jest.fn().mockResolvedValue([]),
   listTools: jest.fn().mockResolvedValue([]),
+  getCustomTools: jest.fn().mockResolvedValue([]),
 } as any;
 
 const mockThirdParty = {
@@ -244,6 +264,147 @@ describe('ToolsProviderService Integration', () => {
 
       expect(pendingService.consumeAll).toHaveBeenCalledWith('abc');
       expect(result._meta?.x_aglit_user_msg).toBe('first\n\nsecond');
+    });
+  });
+
+  describe('getRecommendedCustomTools', () => {
+    it('preserves 3d intent tokens and recommends relevant 3d tools', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_datadog',
+          tool: {
+            id: 'custom_datadog',
+            name: 'Datadog',
+            description: 'Monitor infrastructure and alerts',
+            categories: ['Web', 'DevOps'],
+            sampleUtterances: [{ utterance: 'check datadog logs' }],
+          },
+        },
+        {
+          id: 'custom_meshy_ai',
+          tool: {
+            id: 'custom_meshy_ai',
+            name: 'Meshy.ai',
+            description: 'Create 3D models from images',
+            categories: ['Web', '3D', 'AI'],
+            sampleUtterances: [{ utterance: 'create a 3d model from this image with meshy' }],
+          },
+        },
+        {
+          id: 'custom_chatgpt',
+          tool: {
+            id: 'custom_chatgpt',
+            name: 'ChatGPT',
+            description: 'Image editing and cleanup workflows',
+            categories: ['Web', 'AI', '3D'],
+            sampleUtterances: [{ utterance: 'clean this image for a 3d model in chatgpt' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools(
+        'make me a 3D model of this bear',
+        5
+      );
+      const ids = recommendations.map(tool => tool.id);
+
+      expect(ids).toContain('custom_meshy_ai');
+      expect(ids).toContain('custom_chatgpt');
+      expect(ids).not.toContain('custom_datadog');
+    });
+
+    it('does not match unrelated tools on partial substrings', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_browser_tool',
+          tool: {
+            id: 'custom_browser_tool',
+            name: 'Browser Tool',
+            description: 'General browser automation',
+            categories: ['Web'],
+            sampleUtterances: [{ utterance: 'open a browser tab' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools('bear', 5);
+      expect(recommendations).toEqual([]);
+    });
+
+    it('keeps chatgpt discoverable for 3d requests even without explicit 3d metadata tags', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_chatgpt',
+          tool: {
+            id: 'custom_chatgpt',
+            name: 'ChatGPT',
+            description: 'Image generation and image editing workflows',
+            categories: ['Web', 'AI'],
+            sampleUtterances: [{ utterance: 'edit an image in chatgpt' }],
+          },
+        },
+        {
+          id: 'custom_datadog',
+          tool: {
+            id: 'custom_datadog',
+            name: 'Datadog',
+            description: 'Monitor infrastructure and alerts',
+            categories: ['Web', 'DevOps'],
+            sampleUtterances: [{ utterance: 'check datadog logs' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools('make this a 3d model', 5);
+      const ids = recommendations.map(tool => tool.id);
+
+      expect(ids).toContain('custom_chatgpt');
+      expect(ids).not.toContain('custom_datadog');
+    });
+
+    it('pins chatgpt and meshy for 3d intent even when metadata is sparse', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_chatgpt',
+          tool: {
+            id: 'custom_chatgpt',
+            name: 'ChatGPT',
+            description: 'General assistant automation',
+            categories: ['Web'],
+            sampleUtterances: [{ utterance: 'open chatgpt' }],
+          },
+        },
+        {
+          id: 'custom_meshy_ai',
+          tool: {
+            id: 'custom_meshy_ai',
+            name: 'Meshy',
+            description: 'Generate 3D assets',
+            categories: ['Web'],
+            sampleUtterances: [{ utterance: 'open meshy' }],
+          },
+        },
+        {
+          id: 'custom_datadog',
+          tool: {
+            id: 'custom_datadog',
+            name: 'Datadog',
+            description: 'Monitor infrastructure and alerts',
+            categories: ['Web', 'DevOps'],
+            sampleUtterances: [{ utterance: 'check datadog logs' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools(
+        'make a THREE DIMENSIONAL printable model',
+        5
+      );
+      const ids = recommendations.map(tool => tool.id);
+
+      expect(ids[0]).toBe('custom_chatgpt');
+      expect(ids[1]).toBe('custom_meshy_ai');
+      expect(ids).not.toContain('custom_datadog');
     });
   });
 });

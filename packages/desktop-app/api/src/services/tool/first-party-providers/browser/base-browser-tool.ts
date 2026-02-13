@@ -1071,7 +1071,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         }
       }
 
-      await new Promise(resolve => setTimeout(resolve, 200));
+      await new Promise(resolve => setTimeout(resolve, 2000));
       frameResult = await fetchFrame();
     }
     if (!frameResult.frame?.path) {

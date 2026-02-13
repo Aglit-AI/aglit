@@ -56,6 +56,17 @@ describe('QueryDomTool', () => {
     ).toThrow('Unsupported attribute');
   });
 
+  it('accepts width/height attributes for image picking flows', () => {
+    const { tool } = buildTool();
+
+    expect(() =>
+      tool.validateArgs({
+        selector: 'img',
+        attributes: ['src', 'width', 'height', 'alt'],
+      })
+    ).not.toThrow();
+  });
+
   it('returns an error when sessionId is missing', async () => {
     const { tool } = buildTool();
     const runResult = await (tool as any).executeWithBrowser(

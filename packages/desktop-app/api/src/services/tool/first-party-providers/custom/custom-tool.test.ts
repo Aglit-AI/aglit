@@ -1,0 +1,108 @@
+/// <reference types="jest" />
+
+import { CustomTool } from './custom-tool';
+
+describe('CustomTool describe ranking', () => {
+  const mockMetricsService = {
+    getAllMetrics: jest.fn().mockResolvedValue([]),
+  };
+
+  const buildTool = (customTools: any[]) => {
+    const mockLocalToolsProviderService = {
+      getCustomTools: jest.fn().mockResolvedValue(customTools),
+    };
+    return new CustomTool(mockLocalToolsProviderService as any, mockMetricsService as any);
+  };
+
+  const parseFirstResult = (result: any) => {
+    const first = Array.isArray(result.content) ? result.content[0] : null;
+    if (!first || first.type !== 'text' || typeof first.text !== 'string') {
+      throw new Error('Expected text result payload');
+    }
+    return JSON.parse(first.text);
+  };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('keeps chatgpt and meshy visible for search=3D even with sparse metadata', async () => {
+    const tool = buildTool([
+      {
+        id: 'custom_chatgpt',
+        tool: {
+          id: 'custom_chatgpt',
+          name: 'ChatGPT',
+          description: 'General assistant',
+          categories: ['Web'],
+          sampleUtterances: [{ utterance: 'open chatgpt' }],
+        },
+      },
+      {
+        id: 'custom_meshy_ai',
+        tool: {
+          id: 'custom_meshy_ai',
+          name: 'Meshy',
+          description: '3d model generation',
+          categories: ['Web'],
+          sampleUtterances: [{ utterance: 'open meshy' }],
+        },
+      },
+      {
+        id: 'custom_datadog',
+        tool: {
+          id: 'custom_datadog',
+          name: 'Datadog',
+          description: 'Monitor infrastructure',
+          categories: ['Web', 'DevOps'],
+          sampleUtterances: [{ utterance: 'check logs' }],
+        },
+      },
+    ]);
+
+    const result = await tool.execute({ action: 'describe', search: '3D', limit: 5 });
+    const payload = parseFirstResult(result);
+    const ids = payload.tools.map((t: any) => t.id);
+
+    expect(ids[0]).toBe('custom_chatgpt');
+    expect(ids[1]).toBe('custom_meshy_ai');
+    expect(payload.description).toContain('custom_chatgpt edit_image first');
+    expect(payload.description).toContain('custom_meshy_ai create_3d_from_image');
+  });
+
+  it('prioritizes chatgpt before meshy for query-based 3D requests', async () => {
+    const tool = buildTool([
+      {
+        id: 'custom_meshy_ai',
+        tool: {
+          id: 'custom_meshy_ai',
+          name: 'Meshy',
+          description: '3d generation tool',
+          categories: ['Web', '3D'],
+          sampleUtterances: [{ utterance: 'create 3d model' }],
+        },
+      },
+      {
+        id: 'custom_chatgpt',
+        tool: {
+          id: 'custom_chatgpt',
+          name: 'ChatGPT',
+          description: 'General assistant',
+          categories: ['Web'],
+          sampleUtterances: [{ utterance: 'open chatgpt' }],
+        },
+      },
+    ]);
+
+    const result = await tool.execute({
+      action: 'describe',
+      query: 'make this three-dimensional for printing',
+      limit: 5,
+    });
+    const payload = parseFirstResult(result);
+    const ids = payload.tools.map((t: any) => t.id);
+
+    expect(ids[0]).toBe('custom_chatgpt');
+    expect(ids[1]).toBe('custom_meshy_ai');
+  });
+});

@@ -15,6 +15,9 @@ import { ToolMetricsService, ToolMetricsSummary } from '../../tool-metrics-servi
 export const CUSTOM_TOOL_ID = 'p1_custom';
 
 type Action = 'describe' | 'invoke' | 'get_schema';
+const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
+const IMAGE_TO_3D_CHATGPT_BOOST = 1000;
+const IMAGE_TO_3D_MESHY_BOOST = 900;
 
 interface ParameterInfo {
   name: string;
@@ -143,6 +146,7 @@ export class CustomTool {
     const offset = Math.max((args.offset as number) || 0, 0);
     // verbose is false by default - only include full schemas when explicitly requested
     const verbose = args.verbose === true;
+    const hasImageTo3dIntent = this.hasImageTo3dIntent(`${search || ''} ${query || ''}`.trim());
 
     try {
       const customTools = await this.localToolsProviderService.getCustomTools();
@@ -196,18 +200,31 @@ export class CustomTool {
           }
 
           // For multi-term searches, match if any term is present.
-          return searchTerms.some(term => haystack.includes(term));
+          if (searchTerms.some(term => haystack.includes(term))) {
+            return true;
+          }
+
+          // Keep the image-to-3D core workflow tools visible even with sparse metadata.
+          if (hasImageTo3dIntent && this.getImageTo3dWorkflowBoost(tool) > 0) {
+            return true;
+          }
+
+          return false;
         });
       }
 
-      // Calculate relevance scores if query is provided
+      // Calculate relevance scores for ranking
       const relevanceScores = new Map<string, number>();
-      if (query && typeof query === 'string') {
-        const queryKeywords = this.tokenizeQuery(query);
-        for (const tool of filteredTools) {
-          const score = this.calculateToolRelevance(tool, queryKeywords);
-          relevanceScores.set(tool.id, score);
+      const queryKeywords = query && typeof query === 'string' ? this.tokenizeQuery(query) : null;
+      for (const tool of filteredTools) {
+        let score = 0;
+        if (queryKeywords && queryKeywords.size > 0) {
+          score += this.calculateToolRelevance(tool, queryKeywords);
         }
+        if (hasImageTo3dIntent) {
+          score += this.getImageTo3dWorkflowBoost(tool);
+        }
+        relevanceScores.set(tool.id, score);
       }
 
       // Sort by relevance (if query provided) then by recency
@@ -244,6 +261,10 @@ export class CustomTool {
         limit,
         offset,
         hasMore,
+        imageTo3dHint:
+          hasImageTo3dIntent &&
+          toolDescriptions.some(tool => tool.id.includes('chatgpt')) &&
+          toolDescriptions.some(tool => tool.id.includes('meshy')),
       });
 
       return {
@@ -563,7 +584,13 @@ export class CustomTool {
    */
   private generateDescriptionText(
     tools: ToolDescription[],
-    pagination?: { totalCount: number; limit: number; offset: number; hasMore: boolean }
+    pagination?: {
+      totalCount: number;
+      limit: number;
+      offset: number;
+      hasMore: boolean;
+      imageTo3dHint?: boolean;
+    }
   ): string {
     if (tools.length === 0) {
       return 'No custom tools available.';
@@ -584,6 +611,13 @@ export class CustomTool {
     }
 
     lines.push('');
+
+    if (pagination?.imageTo3dHint) {
+      lines.push(
+        'Workflow hint: for image-to-3D requests, invoke custom_chatgpt edit_image first, then custom_meshy_ai create_3d_from_image.'
+      );
+      lines.push('');
+    }
 
     // Compact list: id - description [actions]
     for (const tool of tools) {
@@ -613,6 +647,29 @@ export class CustomTool {
       .filter(w => w.length > 1); // Skip single-char words
 
     return new Set(words);
+  }
+
+  private hasImageTo3dIntent(value: string): boolean {
+    return THREE_D_INTENT_REGEX.test((value || '').toLowerCase());
+  }
+
+  private getImageTo3dWorkflowBoost(tool: CustomToolApiModel): number {
+    const toolId = (tool.id || '').toLowerCase();
+    const toolName = (tool.tool?.name || '').toLowerCase();
+    const website = (tool.tool?.website || '').toLowerCase();
+
+    if (
+      toolId.includes('chatgpt') ||
+      toolName.includes('chatgpt') ||
+      website.includes('chatgpt.com')
+    ) {
+      return IMAGE_TO_3D_CHATGPT_BOOST;
+    }
+    if (toolId.includes('meshy') || toolName.includes('meshy') || website.includes('meshy.ai')) {
+      return IMAGE_TO_3D_MESHY_BOOST;
+    }
+
+    return 0;
   }
 
   /**

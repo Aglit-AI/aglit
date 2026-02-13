@@ -503,7 +503,63 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     const projectRoot = findProjectRoot();
 
-    const possiblePaths = [
+    const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
+    const sourcePaths = [
+      // From discovered project root
+      projectRoot ? path.join(projectRoot, 'packages', 'web-tools', 'src', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'app-tools', 'src', 'tools') : null,
+      projectRoot ? path.join(projectRoot, 'packages', 'device-tools', 'src', 'tools') : null,
+      // Development: relative to desktop-app/api/src/services/tool
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'web-tools', 'src', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'app-tools', 'src', 'tools'),
+      path.resolve(__dirname, '..', '..', '..', '..', '..', 'device-tools', 'src', 'tools'),
+      // Development: from process.cwd() (might be project root)
+      path.resolve(process.cwd(), 'packages', 'web-tools', 'src', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'app-tools', 'src', 'tools'),
+      path.resolve(process.cwd(), 'packages', 'device-tools', 'src', 'tools'),
+      // Development: relative to desktop-app package
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'web-tools',
+        'src',
+        'tools'
+      ),
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'app-tools',
+        'src',
+        'tools'
+      ),
+      path.resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        '..',
+        'packages',
+        'device-tools',
+        'src',
+        'tools'
+      ),
+    ].filter(Boolean) as string[];
+
+    const distPaths = [
       // Packaged app: action tools are bundled into Resources/action-tools/**.
       ...(process.resourcesPath
         ? [
@@ -578,6 +634,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ),
     ].filter(Boolean) as string[];
 
+    const possiblePaths = preferTypeScriptEntry ? [...sourcePaths, ...distPaths] : distPaths;
+
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
     console.log(`[ACTION-TOOLS] projectRoot: ${projectRoot}`);
@@ -585,6 +643,18 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const uniquePaths = Array.from(new Set(possiblePaths));
     for (const toolsPath of uniquePaths) {
       console.log(`[ACTION-TOOLS] Checking: ${toolsPath}`);
+      if (preferTypeScriptEntry && toolsPath.includes(`${path.sep}dist${path.sep}tools`)) {
+        const sourcePeerPath = toolsPath.replace(
+          `${path.sep}dist${path.sep}tools`,
+          `${path.sep}src${path.sep}tools`
+        );
+        if (sourcePeerPath !== toolsPath && fs.existsSync(sourcePeerPath)) {
+          console.log(
+            `[ACTION-TOOLS] Skipping dist tools root (using source for HMR): ${toolsPath}`
+          );
+          continue;
+        }
+      }
       if (fs.existsSync(toolsPath)) {
         this.actionToolsRoots.push(toolsPath);
         console.log(`[ACTION-TOOLS] Found action tools at: ${toolsPath}`);

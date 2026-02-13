@@ -2337,10 +2337,11 @@ ${toolsList}
     delete (baseMetadata as any).hiddenFromConversation;
 
     const isQueuedUserMessage = baseMetadata.source === 'queued_user_message';
+    const isResumeUserMessage = baseMetadata.source === 'resume_user_message';
     const excludeFromLLM =
       typeof (baseMetadata as any).excludeFromLLM === 'boolean'
         ? ((baseMetadata as any).excludeFromLLM as boolean)
-        : !isQueuedUserMessage;
+        : !(isQueuedUserMessage || isResumeUserMessage);
 
     const userMessage = {
       role: 'user',

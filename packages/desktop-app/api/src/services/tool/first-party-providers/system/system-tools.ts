@@ -119,6 +119,7 @@ import { OfficeTool } from './tools/office-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { TodoTool } from './tools/todo-tool';
+import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
 import { WaitTool } from './tools/wait-tool';
@@ -3558,6 +3559,34 @@ export class SystemToolsProvider {
 
     try {
       if (action === 'approve') {
+        const approvalLabel =
+          (typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
+            ? tool.displayName.trim()
+            : typeof tool?.name === 'string' && tool.name.trim().length > 0
+              ? tool.name.trim()
+              : 'tool execution') || 'tool execution';
+        const approvalSessionKey =
+          (typeof sessionId === 'string' && sessionId.trim().length > 0
+            ? sessionId.trim()
+            : `${agentId}:${toolExecutionId}`) || `${agentId}:${toolExecutionId}`;
+        const authResult = await requireBiometricToolApproval({
+          cacheKey: approvalSessionKey,
+          reason: `Approve ${approvalLabel}`,
+          systemSettingsService: this.systemSettingsService,
+          cacheTtlMs: 0,
+        });
+        if (!authResult.success) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: authResult.error ?? 'Touch ID is required to approve tools.',
+              },
+            ],
+            isError: true,
+          };
+        }
+
         const fallbackToolInfo =
           tool && sessionId
             ? {

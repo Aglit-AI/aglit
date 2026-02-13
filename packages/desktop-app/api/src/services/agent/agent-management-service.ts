@@ -72,6 +72,7 @@ import type {
 } from '../remote/remote-access-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { UserInformationService } from '../user/user-information-service';
+import { getApprovalIntentMatch } from '../voice/voice-approval-keywords';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS } from './system/root-agent';
 
@@ -79,6 +80,7 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
+const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 
 const MAX_UNKNOWN_TOOL_LOG_LENGTH = 2000;
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000;
@@ -6124,9 +6126,16 @@ export class AgentManagementService {
       reason,
     });
 
+    const rejectionReason = reason?.trim();
+    this.queueRejectionReasonForSession(
+      sessionId,
+      rejectionReason,
+      hideReasonFromConversation,
+      'fallback'
+    );
+
     // Trigger session resume with the rejection message
     if (sessionPath) {
-      const rejectionReason = reason?.trim();
       const resumeMessage = [
         '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue. If no user message is provided, ask how they want to proceed.',
         ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
@@ -6174,9 +6183,11 @@ export class AgentManagementService {
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     const fallbackToolInfo = options?.fallbackToolInfo;
     const hasActivePollerBeforeConsume = this.toolApprovalService.hasActivePoller(toolExecutionId);
+    const rejectedAt = new Date().toISOString();
+    const rejectionReason = reason?.trim();
     const entry = this.toolApprovalService.consumePendingApproval(toolExecutionId, {
       status: 'rejected',
-      resolvedAt: new Date().toISOString(),
+      resolvedAt: rejectedAt,
       message: reason,
     });
 
@@ -6220,21 +6231,23 @@ export class AgentManagementService {
         toolArgs,
         {
           toolExecutionId,
-          rejectedAt: new Date().toISOString(),
+          rejectedAt,
           requestedAt,
           reason,
           displayName: entry.displayName,
           resolvedToolId,
           hiddenFromConversation: hideReasonFromConversation,
-          // Always queue rejection reasons for next-tool injection when visible.
-          // In active-poller flows, relying only on the rejected tool result is brittle:
-          // some runtimes surface the rejection as a generic tool error and drop structured
-          // follow-up metadata. Queueing guarantees _meta.x_aglit_user_msg delivery.
-          queueRejectionReason: !hideReasonFromConversation,
         },
         sessionPath
       );
     }
+
+    this.queueRejectionReasonForSession(
+      sessionId,
+      rejectionReason,
+      hideReasonFromConversation,
+      'primary'
+    );
 
     const pausedAction = toSessionPausedAction(entry);
 
@@ -6296,7 +6309,6 @@ export class AgentManagementService {
             toolExecutionId,
           }
         );
-        const rejectionReason = reason?.trim();
         const resumeMessage = [
           '[INSTRUCTIONS] Tool approval was rejected. Your FIRST tool call MUST be p1_avatar with action: "speak" within 1 second to acknowledge the user. Do NOT call any other tools or do any reasoning before that. Keep it to one short sentence, then continue. If no user message is provided, ask how they want to proceed.',
           ...(rejectionReason ? ['', `[USER MESSAGE] ${rejectionReason}`] : []),
@@ -6342,6 +6354,105 @@ export class AgentManagementService {
     }
   }
 
+  public async resolvePendingApprovalFromUserMessage(options: {
+    sessionId: string;
+    message: string;
+    language?: string;
+  }): Promise<{
+    handled: boolean;
+    success: boolean;
+    action?: 'approve' | 'reject';
+    toolExecutionId?: string;
+    reason?: string;
+    error?: string;
+    result?: CallToolResult;
+  }> {
+    const sessionId = options.sessionId?.trim();
+    if (!sessionId) {
+      return { handled: false, success: false, error: 'Missing sessionId' };
+    }
+
+    const pendingApprovals = this.toolApprovalService.listPendingApprovalsForSession(sessionId);
+    if (pendingApprovals.length === 0) {
+      return { handled: false, success: false };
+    }
+
+    const message = (options.message || '').trim();
+    const latest = pendingApprovals[pendingApprovals.length - 1];
+    const fallbackToolName = latest.resolvedToolId || latest.toolName;
+    const fallbackSessionId = latest.sessionId || sessionId;
+    const fallbackToolInfo = {
+      toolName: fallbackToolName,
+      arguments: latest.arguments,
+      sessionId: fallbackSessionId,
+    };
+    const intentMatch = getApprovalIntentMatch(message, options.language);
+    const shouldApprove = intentMatch.approve && !intentMatch.reject;
+    if (DEBUG_REJECTION_REASON) {
+      console.log('🔎 [RejectionReason] resolvePendingApprovalFromUserMessage', {
+        sessionId,
+        toolExecutionId: latest.id,
+        approveIntent: intentMatch.approve,
+        rejectIntent: intentMatch.reject,
+        shouldApprove,
+        messagePreview: message.slice(0, 120),
+      });
+    }
+
+    if (shouldApprove) {
+      try {
+        const result = await this.approvePendingTool(latest.agentId, latest.id, fallbackToolInfo);
+        return {
+          handled: true,
+          success: !result.isError,
+          action: 'approve',
+          toolExecutionId: latest.id,
+          result,
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        return {
+          handled: true,
+          success: false,
+          action: 'approve',
+          toolExecutionId: latest.id,
+          error: errorMessage,
+        };
+      }
+    }
+
+    const reason = message || 'Rejected by user message';
+    try {
+      await this.rejectPendingTool(latest.agentId, latest.id, reason, {
+        fallbackToolInfo,
+      });
+      if (DEBUG_REJECTION_REASON) {
+        console.log('🔎 [RejectionReason] Rejected pending tool from user message', {
+          sessionId,
+          toolExecutionId: latest.id,
+          reasonPreview: reason.slice(0, 120),
+        });
+      }
+      return {
+        handled: true,
+        success: true,
+        action: 'reject',
+        toolExecutionId: latest.id,
+        reason,
+      };
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      return {
+        handled: true,
+        success: false,
+        action: 'reject',
+        toolExecutionId: latest.id,
+        reason,
+        error: errorMessage,
+      };
+    }
+  }
+
   private async logToolRejection(
     agentId: string,
     toolName: string,
@@ -6354,7 +6465,6 @@ export class AgentManagementService {
       displayName?: string;
       resolvedToolId?: string | null;
       hiddenFromConversation?: boolean;
-      queueRejectionReason?: boolean;
     },
     sessionPath: string
   ): Promise<void> {
@@ -6362,79 +6472,26 @@ export class AgentManagementService {
       if (!sessionPath) return;
 
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
       const hiddenFlags = this.buildHiddenConversationFlags(rejection.hiddenFromConversation);
       const rejectionReason = rejection.reason?.trim();
-      const rejectionContent = rejectionReason ? `REJECTED: ${rejectionReason}` : 'REJECTED';
-      const toolLogEntry = {
-        role: 'tool',
-        tool_name: toolName,
-        tool_use_id: rejection.toolExecutionId,
-        content: rejectionContent,
-        arguments: args,
-        is_error: true,
-        timestamp: rejection.rejectedAt,
-        metadata: {
-          provider: 'mcp',
-          agentId,
-          mode: 'one-shot',
-          approvalStatus: 'rejected',
-          reason: rejectionReason,
-          errorMessage: rejectionReason,
-          x_aglit_ai_rejection_reason: rejectionReason,
-          ...(rejection.displayName
-            ? {
-                displayName: rejection.displayName,
-              }
-            : {}),
-          ...(rejection.resolvedToolId ? { resolvedToolId: rejection.resolvedToolId } : {}),
-          ...hiddenFlags,
-        },
-        ...hiddenFlags,
-      };
-
-      // Async append to not block - conversation logs are not critical path
-      fs.promises
-        .appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8')
-        .catch(() => {});
-
-      // If user provided a rejection reason, add it as a user message so the LLM can see it
-      if (rejection.reason && rejection.reason.trim()) {
+      if (!rejection.hiddenFromConversation && rejectionReason) {
         const userMessage = {
           role: 'user',
-          content: rejection.reason.trim(),
+          content: rejectionReason,
           timestamp: rejection.rejectedAt,
           metadata: {
             source: 'tool_rejection_reason',
             toolExecutionId: rejection.toolExecutionId,
             toolName,
-            x_aglit_ai_rejection_reason: rejection.reason.trim(),
             ...hiddenFlags,
           },
           ...hiddenFlags,
         };
-        fs.promises
-          .appendFile(conversationLogPath, JSON.stringify(userMessage) + '\n', 'utf-8')
-          .catch(() => {});
-
-        const shouldQueueReason = rejection.queueRejectionReason !== false;
-        if (!rejection.hiddenFromConversation && shouldQueueReason) {
-          const hiddenPathToken = `${path.sep}hidden${path.sep}`;
-          const isHiddenSession =
-            sessionPath.includes(hiddenPathToken) || sessionPath.endsWith(`${path.sep}hidden`);
-          if (!isHiddenSession) {
-            try {
-              const pendingMessageService = container.resolve(PendingUserMessageService);
-              const sessionId = path.basename(sessionPath);
-              pendingMessageService.queue(sessionId, rejection.reason.trim());
-            } catch (error) {
-              console.warn(
-                '⚠️ [AgentManagementService] Failed to queue tool rejection reason:',
-                error
-              );
-            }
-          }
-        }
+        await fs.promises.appendFile(
+          conversationLogPath,
+          JSON.stringify(userMessage) + '\n',
+          'utf-8'
+        );
       }
 
       // Skip tool-use file logging for hidden sessions to save disk space
@@ -6472,6 +6529,33 @@ export class AgentManagementService {
       await fs.promises.writeFile(toolFilePath, JSON.stringify(toolFileData, null, 2), 'utf-8');
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool rejection:', error);
+    }
+  }
+
+  private queueRejectionReasonForSession(
+    sessionId: string | undefined,
+    reason: string | undefined,
+    hideReasonFromConversation: boolean | undefined,
+    path: 'primary' | 'fallback'
+  ): void {
+    if (!sessionId || !reason || hideReasonFromConversation) {
+      return;
+    }
+    try {
+      const pendingUserMessageService = container.resolve(PendingUserMessageService);
+      pendingUserMessageService.queue(sessionId, reason, {
+        displayMessage: reason,
+        source: 'tool_rejection_reason',
+      });
+      if (DEBUG_REJECTION_REASON) {
+        console.log('🔎 [RejectionReason] Queued from AgentManagementService', {
+          sessionId,
+          path,
+          reasonPreview: reason.slice(0, 120),
+        });
+      }
+    } catch (error) {
+      console.warn(`⚠️ [AgentManagementService] Failed to queue ${path} rejection reason:`, error);
     }
   }
 

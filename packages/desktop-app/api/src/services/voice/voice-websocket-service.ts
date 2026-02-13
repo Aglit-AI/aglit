@@ -60,7 +60,6 @@ import {
   substituteVariables,
 } from '../tool/first-party-providers/system/tools/avatar-tool';
 import { container } from 'tsyringe';
-import type { VoiceIntentHandler, VoiceIntentResult } from './voice-intent-handler';
 import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
@@ -78,7 +77,7 @@ import { LiveStreamControllerService } from '../live-stream/live-stream-controll
 import { inferMimeTypeFromPath } from '../tool/first-party-providers/file/file-tool-service';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../config/app-scheme';
 import { SystemSettingsService } from '../system-settings-service';
-import { matchesApprovalIntent } from './voice-approval-keywords';
+import { shouldEmitWakeWordSignal, shouldRecordLearningFrameSignature } from './voice-dedupe-utils';
 // ─── Modular Services ─────────────────────────────────────────────────────────
 import { voiceTTSService, SpeechQueueItem, prewarmTTSCache } from './voice-tts-service';
 
@@ -515,13 +514,16 @@ class VoiceWebSocketService {
   private invocationStarting = new Set<string>();
   private _debugSampleCount = 0;
   private _lastCapturePruneAt = 0;
-  private _voiceIntentHandler: VoiceIntentHandler | null = null;
   private _voiceInterruptHandler: VoiceInterruptHandler | null = null;
   /** Track primed voices to avoid re-priming the same voice */
   private primedVoices = new Set<string>();
   /** Per-session dedup for processWakeWordUtterance to prevent duplicate messages
    *  from multiple callers (VAD, text_message, IPC forward) converging on same text. */
   private recentWakeWordProcessed = new Map<string, { text: string; timestamp: number }>();
+  /** Per-session dedupe for wake_word_detected UI events. */
+  private recentWakeWordSignals = new Map<string, { signature: string; timestamp: number }>();
+  /** Dedupe noisy duplicate voice-learning frames (same clip logged twice). */
+  private recentLearningFrameSignatures = new Map<string, number>();
   private speakerIdentityCache = new Map<
     string,
     {
@@ -529,40 +531,6 @@ class VoiceWebSocketService {
       speakers: Map<string, { embedding: number[]; lastSeen: number }>;
     }
   >();
-
-  /**
-   * Lazily resolve the unified voice intent handler.
-   * Consolidates approval handling, interrupt validation, and other intents
-   * into a single LLM call to reduce quota usage.
-   */
-  private getVoiceIntentHandler(): VoiceIntentHandler | null {
-    if (this._voiceIntentHandler) {
-      return this._voiceIntentHandler;
-    }
-
-    try {
-      // Dynamically import to avoid circular dependencies
-      const { VoiceIntentHandler: Handler } = require('./voice-intent-handler');
-      const { PausedToolService: TAS } = require('../agent/paused-tool-service');
-      const { SystemSettingsService: SSS } = require('../system-settings-service');
-      const AgentManagementService = container.resolve('AgentManagementService') as any;
-      const PausedToolServiceInstance = container.resolve(TAS) as any;
-      const ToolsProviderService = container.resolve('ToolsProviderService') as any;
-      const SystemSettingsServiceInstance = container.resolve(SSS) as any;
-
-      this._voiceIntentHandler = new Handler(
-        AgentManagementService,
-        PausedToolServiceInstance,
-        ToolsProviderService,
-        SystemSettingsServiceInstance
-      );
-      return this._voiceIntentHandler;
-    } catch (error) {
-      // Services not yet available - this is expected during early initialization
-      voiceLog('⚠️ [VoiceWS] Voice intent handler not available yet:', error);
-      return null;
-    }
-  }
 
   /**
    * Lazily resolve the voice interrupt handler.
@@ -2760,30 +2728,11 @@ class VoiceWebSocketService {
       // We use the unified voice intent handler for approvals, interrupts, and other commands.
       const effectiveTranscription = correctionResult.text;
 
-      // Check if this transcription came from an interrupt
-      const wasFromInterrupt = session.isFromInterrupt;
-      session.isFromInterrupt = false; // Reset flag
+      // Reset interrupt marker now that we are processing this utterance.
+      session.isFromInterrupt = false;
 
-      if (session.awaitingWakeWord && !inGracePeriod) {
-        // While awaiting wake word, do not process or forward transcriptions.
-        // Optional debug-only visibility can be enabled via env flag.
-        if (EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS) {
-          this.sendJson(session.ws, {
-            type: 'transcription',
-            text: effectiveTranscription,
-            originalText: effectiveTranscription !== transcription ? transcription : undefined,
-            speakerCount: 1,
-            intentResolved: true,
-            reason: 'awaiting_wake_word',
-            timestamp: Date.now(),
-          });
-        }
-        session.isProcessing = false;
-        return;
-      }
-
-      // Only run intent classification when there are pending approvals
-      // Otherwise, rely on wake word detection (string matching) to save LLM tokens
+      // Route pending approvals through the shared approval-message resolver.
+      // This keeps text and voice behavior identical.
       let hasPendingApprovals = false;
       if (chatSessionId) {
         const { PausedToolService: PTS } = require('../agent/paused-tool-service');
@@ -2812,165 +2761,39 @@ class VoiceWebSocketService {
         voiceLog(`⚠️ [VoiceWS] No chatSessionId set for voice session - approvals will not work`);
       }
 
-      if (chatSessionId && agentId && hasPendingApprovals) {
-        // Quick keyword check to avoid LLM calls for obvious non-approval speech
-        const mightBeApproval = matchesApprovalIntent(
+      if (chatSessionId && hasPendingApprovals) {
+        const handledPendingApproval = await this.handlePendingApprovalUtterance(
+          session,
           effectiveTranscription,
-          session.config.language
+          chatSessionId
         );
-
-        if (!mightBeApproval) {
-          voiceLog(
-            `🔍 [VoiceWS] Pending approvals but no approval keywords detected - skipping LLM intent check: "${transcription.substring(0, 50)}"`
-          );
-        } else {
-          voiceLog(
-            `🔍 [VoiceWS] Intent check (pending approvals): "${transcription.substring(0, 50)}"`
-          );
-        }
-
-        const intentHandler = this.getVoiceIntentHandler();
-        if (intentHandler) {
-          try {
-            const intentResult = await intentHandler.classifyIntent(
-              transcription,
-              chatSessionId,
-              agentId,
-              {
-                execute: true, // Actually perform the action if recognized
-                fromInterrupt: wasFromInterrupt,
-                voiceSessionId: session.id,
-                isTTSPlaying: session.ttsPlaying, // Pass TTS state for barge-in detection
-                language: session.config.language,
-              }
-            );
-
-            voiceLog(
-              `🎤 [VoiceWS] Intent result: ${intentResult.intent} (confidence: ${intentResult.confidence}, handled: ${intentResult.handled})`
-            );
-
-            // Log real intents (not noise/message) even when verbose logging is off
-            intentLog(
-              intentResult.intent,
-              transcription,
-              intentResult.confidence,
-              intentResult.handled ? 'handled' : undefined
-            );
-
-            // Handle different intents
-            switch (intentResult.intent) {
-              case 'approve':
-              case 'reject': {
-                // Clear queued speech (tool reasons, fillers) so we don't replay them after approval
-                this.clearSpeechQueue(session);
-                session.ttsBuffer = '';
-                session.ttsQueue = [];
-                session.ttsPlaying = false;
-                const approvalSummary = this.getApprovalResultSummary(
-                  intentResult.result,
-                  intentResult.handled
-                );
-                // Always emit a voice_approval_result so the UI advances, even if handled=false
-                this.sendJson(session.ws, {
-                  type: 'voice_approval_result',
-                  action: intentResult.intent,
-                  success: approvalSummary.success,
-                  errorMessage: approvalSummary.errorMessage,
-                  spokenResponse: intentResult.spokenResponse,
-                  result: intentResult.result,
-                  originalTranscription: transcription,
-                  timestamp: Date.now(),
-                });
-
-                // Speak the post-approval response (e.g., "On it!", "Got it. I won't do that.")
-                if (intentResult.spokenResponse) {
-                  void this.speakFiller(
-                    session,
-                    intentResult.spokenResponse,
-                    session.config.language || 'en'
-                  );
-                }
-
-                voiceLog(
-                  `🎤 [VoiceWS] Voice approval intent: ${intentResult.intent} (handled: ${intentResult.handled})`,
-                  intentResult.spokenResponse
-                );
-
-                // Reset approval prompt state so new approvals can be spoken
-                this.resetApprovalPromptState(session);
-                session.isProcessing = false;
-                return; // Don't send transcription to client - approval was handled or reported
-              }
-
-              case 'stop':
-                if (intentResult.handled || intentResult.confidence === 'high') {
-                  voiceLog(`🎤 [VoiceWS] Stop command detected: "${transcription}"`);
-
-                  // Send stop command event to client
-                  this.sendJson(session.ws, {
-                    type: 'session_stop_command',
-                    transcription,
-                    intent: intentResult.intent,
-                    spokenResponse: intentResult.spokenResponse,
-                    timestamp: Date.now(),
-                  });
-
-                  session.isProcessing = false;
-                  return; // Don't send transcription - stop command was handled
-                }
-                break;
-
-              case 'ignore':
-                // Noise/gibberish - discard silently
-                voiceLog(
-                  `🎤 [VoiceWS] Ignoring noise/gibberish: "${transcription.substring(0, 30)}..."`
-                );
-                session.isProcessing = false;
-                return; // Don't send - this is noise
-
-              case 'message':
-              default:
-                if (!mightBeApproval) {
-                  voiceLog(
-                    `🔍 [VoiceWS] Pending approvals and no approval keywords detected - LLM classified as ${intentResult.intent}`
-                  );
-                }
-                // When awaiting wake word, ignore regular messages UNLESS we're in conversation grace period
-                // Grace period allows follow-up questions without wake word for 10 seconds after TTS ends
-                const inGracePeriod = session.conversationGraceUntil > Date.now();
-                if (session.awaitingWakeWord && !inGracePeriod) {
-                  voiceConsoleLog(
-                    `🎤 [VoiceWS] Awaiting wake word - ignoring: "${transcription.substring(0, 50)}..."`
-                  );
-                  session.isProcessing = false;
-                  return; // Don't send - waiting for wake word
-                }
-                if (inGracePeriod) {
-                  voiceLog(
-                    `💬 [VoiceWS] In conversation grace period - allowing message without wake word`
-                  );
-                  // Reset grace period after processing (one follow-up per response)
-                  session.conversationGraceUntil = 0;
-                }
-                // Regular message - fall through to send transcription
-                voiceLog(`🎤 [VoiceWS] Regular message, falling through to transcription`);
-                break;
-            }
-          } catch (intentError) {
-            voiceLog('⚠️ [VoiceWS] Error handling voice intent:', intentError);
-            // Fall through to send transcription normally
-          }
-        }
-      } else {
-        // No pending approvals - skip intent classification but check wake word gating
-        const inGracePeriod = session.conversationGraceUntil > Date.now();
-        if (session.awaitingWakeWord && !inGracePeriod) {
-          voiceConsoleLog(
-            `🎤 [VoiceWS] Awaiting wake word (no intent check) - ignoring: "${transcription.substring(0, 50)}..."`
-          );
+        if (handledPendingApproval) {
           session.isProcessing = false;
           return;
         }
+        this.sendJson(session.ws, {
+          type: 'session_paused',
+          sessionId: chatSessionId,
+          reason: 'pending_approval',
+          message: 'There is a pending tool approval. Please approve or reject it first.',
+          timestamp: Date.now(),
+        });
+        session.isProcessing = false;
+        return;
+      }
+
+      const stillInGracePeriod = session.conversationGraceUntil > Date.now();
+      if (session.awaitingWakeWord && !stillInGracePeriod) {
+        voiceConsoleLog(
+          `🎤 [VoiceWS] Awaiting wake word (no intent check) - ignoring: "${transcription.substring(0, 50)}..."`
+        );
+        session.isProcessing = false;
+        return;
+      }
+      if (stillInGracePeriod) {
+        voiceLog(`💬 [VoiceWS] In conversation grace period - allowing message without wake word`);
+        // Reset grace period after processing (one follow-up per response)
+        session.conversationGraceUntil = 0;
       }
 
       // Send transcription with speaker segments if available
@@ -3286,6 +3109,8 @@ class VoiceWebSocketService {
         return;
       }
 
+      let wakeWordFrameLogged = false;
+
       // ============================================================
       // WAKE WORD CHECK: If audio came from wake word path, check transcription
       // CONSOLIDATED: Single STT path - wake word service does string matching only
@@ -3308,6 +3133,7 @@ class VoiceWebSocketService {
               audioDurationMs,
               speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
             });
+            wakeWordFrameLogged = true;
           }
           this.finalizePostDetect(session, postDetectWord, combinedText);
           session.isProcessing = false;
@@ -3341,39 +3167,12 @@ class VoiceWebSocketService {
         this.updateRollingTextBuffer(session, text);
 
         // Check for wake word via wake word service (string matching only, no STT)
-        // IMPORTANT: Check wake word FIRST before routing to intent classifier
-        // to avoid burning LLM quota on background noise/TV audio
+        // Route all wake-word commands through the unified wake-word pipeline.
         const wakeWordDetected =
           wakeWordResult.action === 'wake_word' && wakeWordResult.matchedWord;
 
-        // Only route to intent classifier if wake word was detected AND there are pending approvals
-        const chatSessionId = this.resolveApprovalSessionId(session);
-        if (wakeWordDetected && chatSessionId) {
-          const { PausedToolService: PTS } = require('../agent/paused-tool-service');
-          const pausedToolService = container.resolve(PTS) as any;
-          const pendingApprovals =
-            pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
-
-          if (pendingApprovals.length > 0) {
-            voiceConsoleLog(
-              `👂 [WakeWord] Wake word "${wakeWordResult.matchedWord}" detected with ${pendingApprovals.length} pending approval(s) - routing to intent classifier`
-            );
-            void this.handlePendingApprovalUtterance(session, text, chatSessionId);
-            if (debugAudioPath) {
-              this.appendLearningFrame(session, rawText, debugAudioPath, {
-                source: 'wake_word',
-                staleAgeMs,
-                audioDurationMs,
-                speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
-              });
-            }
-            session.isProcessing = false;
-            return;
-          }
-        }
-
         if (wakeWordDetected) {
-          // Wake word detected (no pending approvals) - trigger the handler
+          // Wake word detected - trigger the handler.
           this.triggerWakeWordDetection(
             session,
             wakeWordResult.matchedWord!,
@@ -3387,6 +3186,7 @@ class VoiceWebSocketService {
               audioDurationMs,
               speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
             });
+            wakeWordFrameLogged = true;
           }
           session.isProcessing = false;
           return;
@@ -3411,6 +3211,7 @@ class VoiceWebSocketService {
               audioDurationMs,
               speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
             });
+            wakeWordFrameLogged = true;
           }
           session.isProcessing = false;
           return;
@@ -3425,6 +3226,7 @@ class VoiceWebSocketService {
               audioDurationMs,
               speakers: speakerSegments.length > 0 ? speakerSegments : undefined,
             });
+            wakeWordFrameLogged = true;
           }
           // Do not return early: we still want to buffer the utterance and emit transcription
           // events so the UI can show what the user said (even though we won't invoke the LLM).
@@ -3434,7 +3236,7 @@ class VoiceWebSocketService {
       // ============================================================
       // UTTERANCE BUFFERING: Accumulate segments and check completeness
       // ============================================================
-      if (debugAudioPath) {
+      if (debugAudioPath && !wakeWordFrameLogged) {
         this.appendLearningFrame(session, transcription, debugAudioPath, {
           staleAgeMs,
           audioDurationMs,
@@ -4767,27 +4569,18 @@ class VoiceWebSocketService {
         // No wake word detected - only allow approval commands when pending approvals exist.
         // IMPORTANT: Pre-filter with keywords to avoid burning LLM quota on background noise
         const chatSessionId = this.resolveApprovalSessionId(session);
-        if (chatSessionId && !session.awaitingWakeWord) {
+        if (chatSessionId) {
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
           const pausedToolService = container.resolve(PTS) as any;
           const pendingApprovals =
             pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
 
           if (pendingApprovals.length > 0) {
-            // Quick keyword check to avoid LLM calls for obvious non-approval speech
-            const mightBeApproval = matchesApprovalIntent(text, session.config.language);
-
-            if (mightBeApproval) {
-              voiceConsoleLog(
-                `🛑 [BargeIn] Session has ${pendingApprovals.length} pending approval(s) - checking for approval command: "${text}"`
-              );
-              void this.handlePendingApprovalUtterance(session, text, chatSessionId);
-              return;
-            } else {
-              voiceConsoleLog(
-                `🛑 [BargeIn] Session has pending approvals but speech doesn't match approval keywords - ignoring: "${text.substring(0, 50)}..."`
-              );
-            }
+            voiceConsoleLog(
+              `🛑 [BargeIn] Session has ${pendingApprovals.length} pending approval(s) - routing utterance to approval handler: "${text}"`
+            );
+            void this.handlePendingApprovalUtterance(session, text, chatSessionId);
+            return;
           }
         }
 
@@ -5285,14 +5078,24 @@ class VoiceWebSocketService {
     }
   ): void {
     try {
+      const sessionKey = session.config.sessionId || session.id || 'unknown';
+      const normalizedTranscript = normalizeSpokenText(String(transcription || ''));
+      const frameSignature = `${sessionKey}|${audioPath}|${normalizedTranscript}`;
+      const now = Date.now();
+      if (
+        !shouldRecordLearningFrameSignature(this.recentLearningFrameSignatures, frameSignature, now)
+      ) {
+        return;
+      }
+
       const logsDir = this.resolveLogsRoot();
       const framesDir = path.join(logsDir, 'voice-learning');
       fs.mkdirSync(framesDir, { recursive: true });
       const framesPath = path.join(framesDir, 'frames.jsonl');
       const isWakeWord = opts?.source === 'wake_word';
       const payload = {
-        timestamp: Date.now(),
-        sessionId: session.config.sessionId || 'unknown',
+        timestamp: now,
+        sessionId: sessionKey,
         transcript: transcription,
         audioPath,
         rollingAudioPath: isWakeWord ? session.lastRollingAudioPath : undefined,
@@ -5404,90 +5207,10 @@ class VoiceWebSocketService {
     // Barge-in: If TTS is playing, stop it immediately
     this.triggerBargeIn(session, `wake word "${matchedWord}" detected`);
 
-    // Notify client
-    this.sendJson(session.ws, {
-      type: 'wake_word_detected',
-      wakeWord: matchedWord,
-      text: fullText,
-      sessionId: session.config.sessionId,
-      agentId: session.config.agentId,
-      timestamp: Date.now(),
-    });
-
-    // Try to handle approval intents immediately when approvals are pending
-    const route = this.resolveInvocationRoute(session);
-    const chatSessionId = route?.sessionId;
-    const agentId = route?.agentId;
-    if (chatSessionId && agentId) {
-      const { PausedToolService: PTS } = require('../agent/paused-tool-service');
-      const pausedToolService = container.resolve(PTS) as any;
-      const pendingApprovals =
-        pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
-      if (pendingApprovals.length > 0) {
-        const intentHandler = this.getVoiceIntentHandler();
-        if (intentHandler) {
-          void (async () => {
-            try {
-              const intentResult = await intentHandler.classifyIntent(
-                fullText,
-                chatSessionId,
-                agentId,
-                {
-                  execute: true,
-                  fromInterrupt: true,
-                  voiceSessionId: session.id,
-                  isTTSPlaying: session.ttsPlaying,
-                  language: session.config.language,
-                }
-              );
-
-              // If intent was handled as approval/stop, emit and return early
-              if (intentResult.handled) {
-                if (intentResult.intent === 'approve' || intentResult.intent === 'reject') {
-                  // Clear queued speech (tool reasons, fillers) so we don't replay them after approval
-                  this.clearSpeechQueue(session);
-                  const approvalSummary = this.getApprovalResultSummary(
-                    intentResult.result,
-                    intentResult.handled
-                  );
-                  this.sendJson(session.ws, {
-                    type: 'voice_approval_result',
-                    action: intentResult.intent,
-                    success: approvalSummary.success,
-                    errorMessage: approvalSummary.errorMessage,
-                    spokenResponse: intentResult.spokenResponse,
-                    result: intentResult.result,
-                    originalTranscription: fullText,
-                    timestamp: Date.now(),
-                  });
-                  return;
-                }
-                if (intentResult.intent === 'stop') {
-                  this.sendJson(session.ws, {
-                    type: 'session_stop_command',
-                    transcription: fullText,
-                    intent: intentResult.intent,
-                    spokenResponse: intentResult.spokenResponse,
-                    timestamp: Date.now(),
-                  });
-                  return;
-                }
-              }
-            } catch (err) {
-              console.warn(`⚠️ [VoiceWS] Wake word intent handling failed:`, err);
-            }
-
-            // Fall back to normal processing
-            const fallbackRoute = this.resolveInvocationRoute(session);
-            void this.processWakeWordUtterance(
-              session,
-              fullText.trim(),
-              fallbackRoute ?? undefined
-            );
-          })();
-          return;
-        }
-      }
+    // Notify client (with dedupe guard for repeated wake-word detections).
+    if (!this.emitWakeWordDetected(session, matchedWord, fullText)) {
+      voiceLog(`👂 [WakeWord] Duplicate wake_word_detected event suppressed`);
+      return;
     }
 
     // Process immediately - the transcription already has the complete query
@@ -5518,18 +5241,38 @@ class VoiceWebSocketService {
     this.triggerBargeIn(session, `wake word "${matchedWord}" detected (post-detect)`);
 
     // Notify client with combined text
+    if (!this.emitWakeWordDetected(session, matchedWord, fullText)) {
+      voiceLog(`👂 [WakeWord] Duplicate post-detect wake_word_detected event suppressed`);
+      return;
+    }
+
+    // Process the utterance
+    const route = this.resolveInvocationRoute(session);
+    void this.processWakeWordUtterance(session, fullText.trim(), route ?? undefined);
+  }
+
+  private emitWakeWordDetected(
+    session: VoiceSession,
+    matchedWord: string,
+    fullText: string
+  ): boolean {
+    const sessionKey = session.config.sessionId || session.id || 'unknown';
+    const normalized = normalizeSpokenText(fullText || '');
+    const signature = `${matchedWord.toLowerCase()}|${normalized}`;
+    const now = Date.now();
+    if (!shouldEmitWakeWordSignal(this.recentWakeWordSignals, sessionKey, signature, now)) {
+      return false;
+    }
+
     this.sendJson(session.ws, {
       type: 'wake_word_detected',
       wakeWord: matchedWord,
       text: fullText,
       sessionId: session.config.sessionId,
       agentId: session.config.agentId,
-      timestamp: Date.now(),
+      timestamp: now,
     });
-
-    // Process the utterance
-    const route = this.resolveInvocationRoute(session);
-    void this.processWakeWordUtterance(session, fullText.trim(), route ?? undefined);
+    return true;
   }
 
   /**
@@ -5701,7 +5444,39 @@ class VoiceWebSocketService {
       this.recentWakeWordProcessed.set(chatSessionId, { text: normalizedText, timestamp: now });
     }
 
-    // Early guard: if invocation is already in flight for this session, skip
+    // Prioritize pending-approval handling before any "invocation in flight" queueing.
+    // Without this, wake-word barge-ins like "no, it's on Facebook" can be queued as
+    // regular follow-up text and never resolve the active approval.
+    if (chatSessionId && normalizedText.length > 0) {
+      try {
+        const { PausedToolService: PTS } = require('../agent/paused-tool-service');
+        const pausedToolService = container.resolve(PTS) as any;
+        const pendingApprovals =
+          pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
+        if (pendingApprovals.length > 0) {
+          voiceLog(
+            `🛑 [WakeWord] Pending approval(s) (${pendingApprovals.length}) detected for ${chatSessionId}; routing utterance to approval handler first`
+          );
+          const handledPendingApproval = await this.handlePendingApprovalUtterance(
+            session,
+            normalizedText,
+            chatSessionId
+          );
+          if (handledPendingApproval) {
+            this.sendJson(session.ws, {
+              type: 'wake_word_listening',
+              active: true,
+              wakeWords: session.wakeWords,
+            });
+            return;
+          }
+        }
+      } catch (approvalRouteError) {
+        voiceLog(`⚠️ [WakeWord] Failed pending-approval routing:`, approvalRouteError);
+      }
+    }
+
+    // Early guard: if invocation is already in flight for this session, queue as follow-up text.
     if (chatSessionId) {
       const hasActiveInvocation = getActiveProviderInvocations(true).some(
         entry => entry.sessionId === chatSessionId && entry.status === 'active'
@@ -5925,134 +5700,35 @@ class VoiceWebSocketService {
           }
 
           // Check for pending approvals before invoking.
-          // If the user sent a command with the wake word, auto-reject stale approvals
-          // so the session can proceed with the new request.
+          // Resolve with the same shared text/voice rule: explicit approve -> approve, otherwise reject.
           const { PausedToolService: PTS } = require('../agent/paused-tool-service');
           const pausedToolService = container.resolve(PTS) as any;
           const pendingApprovals =
             pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
 
           if (pendingApprovals.length > 0) {
-            const hasTrailingCommand = normalizedText && normalizedText.trim().length > 0;
-            if (hasTrailingCommand) {
-              // Before auto-rejecting, check if the trailing text is an approval/rejection command
-              const intentHandler = this.getVoiceIntentHandler();
-              if (intentHandler) {
-                try {
-                  const intentResult = await intentHandler.classifyIntent(
-                    normalizedText,
-                    chatSessionId,
-                    agentId,
-                    {
-                      execute: true,
-                      fromInterrupt: false,
-                      voiceSessionId: session.id,
-                      isTTSPlaying: session.ttsPlaying,
-                      language: session.config.language,
-                    }
-                  );
-
-                  if (intentResult.intent === 'approve' || intentResult.intent === 'reject') {
-                    voiceLog(
-                      `🎤 [WakeWord] Trailing text is approval intent: ${intentResult.intent} (handled: ${intentResult.handled})`
-                    );
-                    this.clearSpeechQueue(session);
-                    session.ttsBuffer = '';
-                    session.ttsQueue = [];
-                    session.ttsPlaying = false;
-                    const approvalSummary = this.getApprovalResultSummary(
-                      intentResult.result,
-                      intentResult.handled
-                    );
-                    this.sendJson(session.ws, {
-                      type: 'voice_approval_result',
-                      action: intentResult.intent,
-                      success: approvalSummary.success,
-                      errorMessage: approvalSummary.errorMessage,
-                      spokenResponse: intentResult.spokenResponse,
-                      result: intentResult.result,
-                      originalTranscription: normalizedText,
-                      timestamp: Date.now(),
-                    });
-                    if (intentResult.spokenResponse) {
-                      void this.speakFiller(
-                        session,
-                        intentResult.spokenResponse,
-                        session.config.language || 'en'
-                      );
-                    }
-                    this.resetApprovalPromptState(session);
-                    if (reservedInvocation) {
-                      this.invocationStarting.delete(chatSessionId);
-                    }
-                    this.sendJson(session.ws, {
-                      type: 'wake_word_listening',
-                      active: true,
-                      wakeWords: session.wakeWords,
-                    });
-                    return;
-                  }
-                } catch (intentError) {
-                  voiceLog('⚠️ [WakeWord] Intent check before auto-reject failed:', intentError);
-                }
-              }
-
-              // Not an approval command — auto-reject stale approvals and queue the new command
-              voiceLog(
-                `🔄 [WakeWord] Auto-rejecting ${pendingApprovals.length} pending approval(s) for new command: "${normalizedText.slice(0, 50)}"`
-              );
-              try {
-                const agentService = container.resolve(AgentManagementService);
-                await agentService.rejectPendingApprovalsForSession(
-                  chatSessionId,
-                  'New voice command received — previous approval dismissed.'
-                );
-              } catch (rejectError) {
-                console.warn(`⚠️ [WakeWord] Failed to auto-reject pending approvals:`, rejectError);
-              }
-              // Queue the user's new message so the LLM picks it up after the rejection
-              try {
-                const pendingService = container.resolve(PendingUserMessageService);
-                pendingService.queue(chatSessionId, normalizedText);
-              } catch (queueError) {
-                voiceLog(`⚠️ [WakeWord] Failed to queue command after auto-reject:`, queueError);
-              }
-              if (reservedInvocation) {
-                this.invocationStarting.delete(chatSessionId);
-              }
-              // The session will resume from the rejection and pick up the queued message
-              this.sendJson(session.ws, {
-                type: 'wake_word_listening',
-                active: true,
-                wakeWords: session.wakeWords,
-              });
-              return;
-            }
-            // No trailing command (just "Hey Lucas") — notify user about the pending approval
-            voiceLog(
-              `⏸️ [WakeWord] Session has ${pendingApprovals.length} pending approval(s) - notifying user`
+            const handledPendingApproval = await this.handlePendingApprovalUtterance(
+              session,
+              normalizedText,
+              chatSessionId
             );
             if (reservedInvocation) {
               this.invocationStarting.delete(chatSessionId);
             }
+
+            if (!handledPendingApproval) {
+              this.sendJson(session.ws, {
+                type: 'session_paused',
+                sessionId: chatSessionId,
+                reason: 'pending_approval',
+                message: 'There is a pending tool approval. Please approve or reject it first.',
+                timestamp: Date.now(),
+              });
+            }
             this.sendJson(session.ws, {
-              type: 'session_paused',
-              sessionId: chatSessionId,
-              reason: 'pending_approval',
-              message: 'There is a pending tool approval. Please approve or reject it first.',
-              timestamp: Date.now(),
-            });
-            this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-            this.sendJson(session.ws, {
-              type: 'llm_chunk',
-              text: 'There is a pending approval. Please check the approval dialog.',
-              spoken: true,
-              timestamp: Date.now(),
-            });
-            this.sendJson(session.ws, {
-              type: 'llm_end',
-              text: 'There is a pending approval. Please check the approval dialog.',
-              timestamp: Date.now(),
+              type: 'wake_word_listening',
+              active: true,
+              wakeWords: session.wakeWords,
             });
             return;
           }
@@ -6109,138 +5785,65 @@ class VoiceWebSocketService {
 
   /**
    * Handle utterance when there's a pending approval.
-   * Routes to the intent classifier to check for approve/reject commands.
+   * Uses the shared approval-message resolver so text/voice follow the same rules:
+   * explicit approve phrases approve; everything else rejects with the utterance.
    */
   private async handlePendingApprovalUtterance(
     session: VoiceSession,
     text: string,
     chatSessionId: string
-  ): Promise<void> {
-    const agentId = session.config.agentId || 'root-agent';
-
-    voiceConsoleLog(`🎤 [VoiceWS] Checking approval intent for: "${text}"`);
-
-    const intentHandler = this.getVoiceIntentHandler();
-    if (!intentHandler) {
-      console.warn(`⚠️ [VoiceWS] No intent handler available`);
-      return;
+  ): Promise<boolean> {
+    const normalizedText = (text || '').trim();
+    if (!normalizedText) {
+      return false;
     }
 
+    voiceConsoleLog(`🎤 [VoiceWS] Resolving pending approval from utterance: "${normalizedText}"`);
+
     try {
-      const intentResult = await intentHandler.classifyIntent(text, chatSessionId, agentId, {
-        execute: true,
-        fromInterrupt: false,
-        voiceSessionId: session.id,
+      const agentService = container.resolve(AgentManagementService);
+      const resolution = await agentService.resolvePendingApprovalFromUserMessage({
+        sessionId: chatSessionId,
+        message: normalizedText,
         language: session.config.language,
       });
 
-      voiceConsoleLog(
-        `🎤 [VoiceWS] Approval intent result: ${intentResult.intent} (handled: ${intentResult.handled})`
-      );
-
-      const isApprovalIntent =
-        intentResult.intent === 'approve' || intentResult.intent === 'reject';
-
-      if (intentResult.handled && isApprovalIntent) {
-        // Clear any pending TTS so we do not replay tool reasons/fillers after approval
-        this.clearSpeechQueue(session);
-        session.ttsBuffer = '';
-        session.ttsQueue = [];
-        session.ttsPlaying = false;
-        const approvalSummary = this.getApprovalResultSummary(
-          intentResult.result,
-          intentResult.handled
-        );
-
-        // Send approval result to client
-        this.sendJson(session.ws, {
-          type: 'voice_approval_result',
-          action: intentResult.intent,
-          success: approvalSummary.success,
-          errorMessage: approvalSummary.errorMessage,
-          spokenResponse: intentResult.spokenResponse,
-          result: intentResult.result,
-          originalTranscription: text,
-          timestamp: Date.now(),
-        });
-
-        // Speak the response
-        if (intentResult.spokenResponse) {
-          void this.speakFiller(
-            session,
-            intentResult.spokenResponse,
-            session.config.language || 'en'
-          );
-        }
-
-        voiceConsoleLog(`✅ [VoiceWS] Voice approval handled: ${intentResult.intent}`);
-        // Clear the flag so we can prompt again if a new approval comes in later
-        this.resetApprovalPromptState(session);
-      } else {
-        if (isApprovalIntent) {
-          const approvalSummary = this.getApprovalResultSummary(
-            intentResult.result,
-            intentResult.handled
-          );
-          // Surface the intent to the UI even if classifier did not auto-handle, so the flow can advance.
-          this.sendJson(session.ws, {
-            type: 'voice_approval_result',
-            action: intentResult.intent,
-            success: approvalSummary.success,
-            errorMessage: approvalSummary.errorMessage,
-            spokenResponse: intentResult.spokenResponse,
-            result: intentResult.result,
-            originalTranscription: text,
-            timestamp: Date.now(),
-          });
-        }
-        // Not an approval command - notify user there's a pending approval
-        // Only speak the prompt if we haven't already done so
-        if (this.shouldSpeakApprovalPrompt(session, session.lastPendingApprovalId || undefined)) {
-          voiceConsoleLog(
-            `ℹ️ [VoiceWS] Not an approval command, notifying user of pending approval`
-          );
-
-          // Get the LLM-generated approval request from the pending entry
-          let message = 'I need your approval to continue.';
-          const approvalSessionId = chatSessionId;
-          if (approvalSessionId && session.lastPendingApprovalId) {
-            const { PausedToolService: PTS } = require('../agent/paused-tool-service');
-            const pausedToolService = container.resolve(PTS) as any;
-            const pendingApprovals =
-              pausedToolService.listPendingApprovalsForSession?.(approvalSessionId) || [];
-            const pendingEntry = pendingApprovals.find(
-              (p: any) => p.id === session.lastPendingApprovalId
-            );
-            if (pendingEntry?.approvalRequest) {
-              message = pendingEntry.approvalRequest;
-            }
-          }
-
-          // Prepend typing animation for avatar (only for TTS, strip for display)
-          const messageWithAnimation = `\${action:typing} ${message}`;
-          const messageDisplay = stripNamespaceMarkers(messageWithAnimation);
-          this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-          this.sendJson(session.ws, {
-            type: 'llm_chunk',
-            text: messageDisplay,
-            spoken: true,
-            timestamp: Date.now(),
-          });
-          this.sendJson(session.ws, {
-            type: 'llm_end',
-            text: messageDisplay,
-            timestamp: Date.now(),
-          });
-          void this.speakFiller(session, messageWithAnimation, session.config.language || 'en');
-        } else {
-          voiceConsoleLog(
-            `ℹ️ [VoiceWS] Not an approval command, but already prompted user - silently ignoring`
-          );
-        }
+      if (!resolution.handled) {
+        return false;
       }
+
+      this.clearSpeechQueue(session);
+      session.ttsBuffer = '';
+      session.ttsQueue = [];
+      session.ttsPlaying = false;
+
+      const approvalSummary = this.getApprovalResultSummary(resolution.result, resolution.success);
+      const action = resolution.action || 'reject';
+      const spokenResponse =
+        action === 'approve'
+          ? '${action:head_nod_yes} Thanks. Proceeding now.'
+          : '${action:shake_head_no} Got it. I will not do that.';
+
+      this.sendJson(session.ws, {
+        type: 'voice_approval_result',
+        action,
+        success: resolution.success && approvalSummary.success,
+        ...(approvalSummary.errorMessage ? { errorMessage: approvalSummary.errorMessage } : {}),
+        ...(resolution.error ? { errorMessage: resolution.error } : {}),
+        spokenResponse,
+        result: resolution.result,
+        originalTranscription: normalizedText,
+        timestamp: Date.now(),
+      });
+
+      void this.speakFiller(session, spokenResponse, session.config.language || 'en');
+
+      intentLog(action, normalizedText, 'high', resolution.success ? 'handled' : 'failed');
+      this.resetApprovalPromptState(session);
+      return true;
     } catch (error) {
-      console.error(`❌ [VoiceWS] Error handling approval intent:`, error);
+      console.error(`❌ [VoiceWS] Error handling pending approval utterance:`, error);
+      return false;
     }
   }
 }

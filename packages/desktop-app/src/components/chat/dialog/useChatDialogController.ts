@@ -254,6 +254,14 @@ const BORDER_DRAWING_TOOLS = new Set([
 ]);
 const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 30000;
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
+const isWindowsPlatform = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const platform = navigator.platform?.toLowerCase() ?? '';
+  const userAgent = navigator.userAgent?.toLowerCase() ?? '';
+  return platform.includes('win') || userAgent.includes('windows');
+};
 const normalizeProviderSettings = (settings?: ProviderModelSettings | null) => ({
   chatProvider: settings?.chatProvider ?? null,
   chatModel: settings?.chatModel ?? null,
@@ -4724,7 +4732,14 @@ export function useChatDialogController({
       if (!approval) return;
       const silent = options?.silent ?? false;
       try {
-        if (biometricToolApprovalEnabled && shouldRequireTouchId() && !options?.skipBiometric) {
+        // macOS approvals are now enforced server-side in p1_system action=approve so
+        // voice fallback and direct tool approvals use one consistent auth gate.
+        const shouldPromptClientBiometric =
+          biometricToolApprovalEnabled &&
+          shouldRequireTouchId() &&
+          isWindowsPlatform() &&
+          !options?.skipBiometric;
+        if (shouldPromptClientBiometric) {
           const lastAuthAt = lastToolApprovalAuthAtRef.current ?? 0;
           if (Date.now() - lastAuthAt > TOOL_APPROVAL_TOUCH_ID_TTL_MS) {
             const result = await requireTouchId('Approve tool execution');
@@ -7083,26 +7098,12 @@ export function useChatDialogController({
           showError('Attachments are not supported while a tool approval is pending.');
           return;
         }
-        if (!voiceMode) {
-          console.log('[ChatDialogController] Treating typed message as tool rejection', {
-            sessionId: activeSessionId,
-            approvalId: pendingApproval.id,
-            approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
-          });
-          await handleRejectTool(pendingApproval.id, trimmed, pendingApproval);
-          return;
-        }
-        console.log('[ChatDialogController] Queueing follow-up due to pending approval', {
+        console.log('[ChatDialogController] Treating pending-approval message as rejection', {
           sessionId: activeSessionId,
           approvalId: pendingApproval.id,
           approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
         });
-        await queueMessageToSession(trimmed, {
-          sessionId: activeSessionId,
-          toolReason: 'UI: Queue follow-up while tool approval pending',
-          toast: 'Message queued while approval is pending.',
-          noSessionMessage: 'Start a session before sending another message.',
-        });
+        await handleRejectTool(pendingApproval.id, trimmed, pendingApproval);
         return;
       }
 
@@ -8333,7 +8334,8 @@ export function useChatDialogController({
   );
 
   const abortStreaming = useCallback(async () => {
-    const targetSessionId = sessionIdRef.current ?? storeSessionKey ?? null;
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
       console.warn('⚠️ [abortStreaming] No session ID to stop');
       return;
@@ -8385,7 +8387,15 @@ export function useChatDialogController({
     } catch (error) {
       console.error('❌ [abortStreaming] Failed to stop session:', error);
     }
-  }, [resolveStopChatPath, resolvedAgent?.id, agentId, storeSessionKey, markSessionStoppedLocally]);
+  }, [
+    resolveStopChatPath,
+    resolvedAgent?.id,
+    agentId,
+    currentSession?.id,
+    sessionId,
+    storeSessionKey,
+    markSessionStoppedLocally,
+  ]);
 
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !queueSubmitting;

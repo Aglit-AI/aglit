@@ -80,6 +80,7 @@ const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true'
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
   ? console.log.bind(console)
   : () => undefined;
+const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 
 /**
  * Normalize provider names from UI/user settings to backend provider identifiers.
@@ -1338,6 +1339,128 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         return;
       }
 
+      const writeImmediateSseEvent = (event: Record<string, unknown>) => {
+        if (res.writableEnded) {
+          return;
+        }
+        try {
+          res.write(`data: ${JSON.stringify(event)}\n\n`);
+        } catch (writeError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to write immediate SSE event:',
+            writeError
+          );
+        }
+      };
+
+      // Unified approval behavior for text chat:
+      // if a tool is pending approval, any user message rejects it unless explicitly approving.
+      // Voice mode handles this in voice-websocket-service using the same resolver method.
+      if (!voiceMode && sessionId && query) {
+        const trimmedQuery = String(query).trim();
+        const resolvePendingApprovalFromUserMessage = (
+          agentManagementService as {
+            resolvePendingApprovalFromUserMessage?: (args: {
+              sessionId: string;
+              message: string;
+            }) => Promise<{
+              handled: boolean;
+              success: boolean;
+              action?: 'approve' | 'reject';
+              reason?: string;
+              error?: string;
+            }>;
+          }
+        ).resolvePendingApprovalFromUserMessage;
+        if (trimmedQuery.length > 0) {
+          if (resolvePendingApprovalFromUserMessage) {
+            const resolution = await resolvePendingApprovalFromUserMessage.call(
+              agentManagementService,
+              {
+                sessionId,
+                message: trimmedQuery,
+              }
+            );
+            if (resolution.handled) {
+              // Ensure rejection text is always available to the model on the next tool/result turn.
+              // Some approval-resolution paths can stop the current stream before the queued
+              // rejection reason is consumed, so we defensively re-queue it here when needed.
+              if (
+                resolution.action === 'reject' &&
+                resolution.success &&
+                trimmedQuery.length > 0 &&
+                pendingUserMessageService
+              ) {
+                try {
+                  const hasPendingMessage = pendingUserMessageService.hasPending(sessionId);
+                  if (!hasPendingMessage) {
+                    pendingUserMessageService.queue(sessionId, trimmedQuery, {
+                      displayMessage: trimmedQuery,
+                      source: 'tool_rejection_reason',
+                    });
+                  }
+                  if (DEBUG_REJECTION_REASON) {
+                    console.log(
+                      '🔎 [RejectionReason] Approval message handled in provider router',
+                      {
+                        sessionId,
+                        action: resolution.action,
+                        success: resolution.success,
+                        hadPendingMessageBeforeQueue: hasPendingMessage,
+                        reasonPreview: trimmedQuery.slice(0, 120),
+                      }
+                    );
+                  }
+                } catch (queueError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to ensure rejection follow-up queue:',
+                    queueError
+                  );
+                }
+              }
+
+              if (queuedMessageId) {
+                try {
+                  if (resolution.success) {
+                    await sessionTodoService.markCompleted(agentId, sessionId, queuedMessageId);
+                  } else {
+                    await sessionTodoService.markPending(agentId, sessionId, queuedMessageId);
+                  }
+                  await broadcastQueueState(agentId, sessionId);
+                  setImmediate(() => {
+                    void maybeProcessQueuedMessages(agentId, sessionId, 'approval-resolution');
+                  });
+                } catch (queueFinalizeError) {
+                  console.warn(
+                    '⚠️ [ProviderInvocationRouter] Failed to finalize queued message after approval resolution:',
+                    queueFinalizeError
+                  );
+                }
+              }
+
+              writeImmediateSseEvent({
+                type: 'approval_message_handled',
+                sessionId,
+                action: resolution.action,
+                success: resolution.success,
+                ...(resolution.reason ? { reason: resolution.reason } : {}),
+                ...(resolution.error ? { error: resolution.error } : {}),
+                timestamp: new Date().toISOString(),
+              });
+              writeImmediateSseEvent({
+                type: 'session_stop',
+                sessionId,
+                status: resolution.success ? 'completed' : 'error',
+                reason: 'approval_resolved',
+                timestamp: new Date().toISOString(),
+              });
+              res.end();
+              return;
+            }
+          }
+        }
+      }
+
       if (sessionId && query && !isPrewarmInvocation) {
         try {
           // Check if there's an active prewarm session waiting for this message.
@@ -1458,27 +1581,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 error
               );
             }
-            if (resumeResult.usedStdin) {
-              if (!suppressUserMessageLog) {
-                try {
-                  const chatHistoryService = container.resolve(ChatHistoryService);
-                  await chatHistoryService.logUserMessage(sessionId, agentId, {
-                    content: trimmedQuery,
-                    timestamp: new Date(),
-                    metadata: {
-                      source: 'resume_user_message',
-                    },
-                  });
-                } catch (logError) {
-                  console.warn(
-                    'âš ï¸ [ProviderInvocationRouter] Failed to log resumed user message:',
-                    logError
-                  );
-                }
-              }
-            } else {
-              await queueFollowUpMessage(sessionId, trimmedQuery, 'resume_user_message');
-            }
+            await queueFollowUpMessage(sessionId, trimmedQuery, 'resume_user_message');
 
             await handleReconnection({ req, res, sessionId, agentId });
             return;
@@ -1499,6 +1602,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Use provided sessionId or generate one
       const actualSessionId = sessionId || crypto.randomUUID();
+      if (DEBUG_REJECTION_REASON && pendingUserMessageService.hasPending(actualSessionId)) {
+        console.log('🔎 [RejectionReason] Starting provider invocation with pending follow-up', {
+          sessionId: actualSessionId,
+          queryPreview: String(query || '').slice(0, 120),
+        });
+      }
 
       // Guard: Prevent duplicate providers if session already active (e.g., CF worker retry)
       if (sessionId && !isRecoverySession) {

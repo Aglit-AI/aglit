@@ -12,6 +12,7 @@ interface PendingUserMessageEntry {
   message: string;
   displayMessage?: string;
   hiddenFromConversation?: boolean;
+  source?: string;
 }
 
 interface PendingUserMessageHMRState {
@@ -40,6 +41,15 @@ if (!globalAny[HMR_STATE_KEY]) {
 }
 
 const hmrState = globalAny[HMR_STATE_KEY];
+const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+
+const summarizeMessage = (message: string): string => {
+  const normalized = message.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= 80) {
+    return normalized;
+  }
+  return `${normalized.slice(0, 80)}...`;
+};
 
 /**
  * Service for storing pending user messages per session.
@@ -86,7 +96,7 @@ export class PendingUserMessageService {
   queue(
     sessionId: string,
     message: string,
-    options?: { displayMessage?: string; hiddenFromConversation?: boolean }
+    options?: { displayMessage?: string; hiddenFromConversation?: boolean; source?: string }
   ): void {
     if (!sessionId || !message?.trim()) {
       return;
@@ -101,11 +111,19 @@ export class PendingUserMessageService {
         message: trimmed,
         displayMessage: options?.displayMessage,
         hiddenFromConversation: options?.hiddenFromConversation,
+        source: options?.source,
       });
       waiters.forEach(resolve => resolve(trimmed));
       console.log(
         `⏱️ [WaitForMessage] Delivered immediately session=${sessionId} messageChars=${trimmed.length}`
       );
+      if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
+        console.log('🔎 [RejectionReason] Delivered directly to waiter', {
+          sessionId,
+          source: options.source,
+          message: summarizeMessage(trimmed),
+        });
+      }
       return;
     }
     const queued = this.pendingMessages.get(sessionId) ?? [];
@@ -113,9 +131,18 @@ export class PendingUserMessageService {
       message: trimmed,
       displayMessage: options?.displayMessage,
       hiddenFromConversation: options?.hiddenFromConversation,
+      source: options?.source,
     });
     this.pendingMessages.set(sessionId, queued);
     console.log(`⏱️ [WaitForMessage] Queued session=${sessionId} messageChars=${trimmed.length}`);
+    if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
+      console.log('🔎 [RejectionReason] Queued pending user message', {
+        sessionId,
+        source: options.source,
+        queueDepth: queued.length,
+        message: summarizeMessage(trimmed),
+      });
+    }
   }
 
   /**
@@ -126,7 +153,7 @@ export class PendingUserMessageService {
   tryDeliverToWaiter(
     sessionId: string,
     message: string,
-    options?: { displayMessage?: string; hiddenFromConversation?: boolean }
+    options?: { displayMessage?: string; hiddenFromConversation?: boolean; source?: string }
   ): boolean {
     if (!sessionId || !message?.trim()) {
       return false;
@@ -140,8 +167,16 @@ export class PendingUserMessageService {
         message: trimmed,
         displayMessage: options?.displayMessage,
         hiddenFromConversation: options?.hiddenFromConversation,
+        source: options?.source,
       });
       waiters.forEach(resolve => resolve(trimmed));
+      if (DEBUG_REJECTION_REASON && options?.source === 'tool_rejection_reason') {
+        console.log('🔎 [RejectionReason] tryDeliverToWaiter delivered', {
+          sessionId,
+          source: options.source,
+          message: summarizeMessage(trimmed),
+        });
+      }
       return true;
     }
     return false;
@@ -165,6 +200,13 @@ export class PendingUserMessageService {
       }
       if (entry) {
         this.recordDeliveredMeta(sessionId, entry);
+        if (DEBUG_REJECTION_REASON && entry.source === 'tool_rejection_reason') {
+          console.log('🔎 [RejectionReason] consumePending delivered', {
+            sessionId,
+            source: entry.source,
+            message: summarizeMessage(entry.message),
+          });
+        }
         return entry.message;
       }
     }
@@ -183,6 +225,16 @@ export class PendingUserMessageService {
       return [];
     }
     this.pendingMessages.delete(sessionId);
+    if (DEBUG_REJECTION_REASON) {
+      const rejectionEntries = queued.filter(entry => entry.source === 'tool_rejection_reason');
+      if (rejectionEntries.length > 0) {
+        console.log('🔎 [RejectionReason] consumeAll delivered', {
+          sessionId,
+          count: rejectionEntries.length,
+          messages: rejectionEntries.map(entry => summarizeMessage(entry.message)),
+        });
+      }
+    }
     return queued.map(entry => entry.message);
   }
 

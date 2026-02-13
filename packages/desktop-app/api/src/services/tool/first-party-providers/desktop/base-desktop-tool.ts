@@ -286,7 +286,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       const format: 'webp' | 'png' | 'jpg' = options?.format ?? 'webp';
       const appName = options?.appName ?? (await this.getAppNameFromBundleId(appId));
       const windows = await this.desktopService.getWindows(appId);
-      const targetWindow = windows[0];
+      const targetWindow = this.selectApplicationCaptureWindow(windows);
 
       if (!targetWindow) {
         console.warn(`⚠️ [DesktopTool] No visible window found for ${appId}`);
@@ -307,6 +307,65 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       console.warn(`⚠️ [DesktopTool] Failed to capture screenshot for ${appId}:`, error);
       return null;
     }
+  }
+
+  /**
+   * Select a reliable capture target for app-level screenshots.
+   * Some apps (notably Chrome) can expose tiny helper windows first in the list,
+   * which are not useful for vision tasks. Prefer a viable content-sized window.
+   */
+  private selectApplicationCaptureWindow(windows: DesktopWindow[]): DesktopWindow | undefined {
+    if (windows.length === 0) {
+      return undefined;
+    }
+
+    const primary = windows[0];
+    const viableWindows = windows.filter(window => {
+      const width = window.bounds?.width ?? 0;
+      const height = window.bounds?.height ?? 0;
+      return width >= 200 && height >= 120;
+    });
+
+    if (viableWindows.length === 0 || this.isWindowCaptureViable(primary)) {
+      return primary;
+    }
+
+    const nonGenericTitleWindows = viableWindows.filter(window => {
+      const title = (window.title ?? '').trim();
+      return title.length > 0 && title.toLowerCase() !== 'window';
+    });
+    const candidateWindows =
+      nonGenericTitleWindows.length > 0 ? nonGenericTitleWindows : viableWindows;
+
+    let best = candidateWindows[0];
+    for (let i = 1; i < candidateWindows.length; i++) {
+      const current = candidateWindows[i];
+      const bestArea = (best.bounds?.width ?? 0) * (best.bounds?.height ?? 0);
+      const currentArea = (current.bounds?.width ?? 0) * (current.bounds?.height ?? 0);
+      if (currentArea > bestArea) {
+        best = current;
+      }
+    }
+
+    verboseLog('🪟 [DesktopTool] Switched capture target to viable app window', {
+      originalWindowId: primary.id,
+      selectedWindowId: best.id,
+      originalBounds: primary.bounds,
+      selectedBounds: best.bounds,
+      originalTitle: primary.title,
+      selectedTitle: best.title,
+    });
+
+    return best;
+  }
+
+  private isWindowCaptureViable(window: DesktopWindow | undefined): boolean {
+    if (!window) {
+      return false;
+    }
+    const width = window.bounds?.width ?? 0;
+    const height = window.bounds?.height ?? 0;
+    return width >= 200 && height >= 120;
   }
 
   /**

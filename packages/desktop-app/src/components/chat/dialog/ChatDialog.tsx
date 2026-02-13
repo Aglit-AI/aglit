@@ -160,6 +160,26 @@ const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
 
+const normalizeVoiceTranscript = (value: string): string =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[^\p{L}\p{N}\s'".,!?-]/gu, '');
+
+const areLikelyDuplicateTranscriptions = (a: string, b: string): boolean => {
+  const left = normalizeVoiceTranscript(a);
+  const right = normalizeVoiceTranscript(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  if (left.length >= 8 && right.length >= 8) {
+    return left.includes(right) || right.includes(left);
+  }
+  return false;
+};
+
 const toTimestamp = (value: unknown): number | null => {
   if (value instanceof Date) {
     const ms = value.getTime();
@@ -884,50 +904,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return unsubscribe;
   }, [sessionId, agentId]);
 
-  // Listen for tool actions from overlay (approve/reject)
-  useEffect(() => {
-    const electronAPI = (
-      window as unknown as {
-        electronAPI?: {
-          avatarMode?: {
-            onToolAction?: (
-              callback: (data: {
-                sessionId: string | null;
-                agentId: string;
-                action: 'approve' | 'reject';
-                toolExecutionId: string;
-                tool?: unknown;
-                reason?: string;
-                targetSessionId: string;
-              }) => void
-            ) => () => void;
-          };
-        };
-      }
-    ).electronAPI;
-
-    if (!electronAPI?.avatarMode?.onToolAction) return;
-
-    const unsubscribe = electronAPI.avatarMode.onToolAction(data => {
-      // Match by sessionId if available, otherwise by agentId
-      const isOurs =
-        (data.sessionId && data.sessionId === sessionId) ||
-        (!data.sessionId && data.agentId === agentId);
-
-      if (!isOurs) return;
-
-      if (data.action === 'approve') {
-        console.log('[ChatDialog] Tool approval from overlay:', data.toolExecutionId);
-        handleApproveTool(data.toolExecutionId, { silent: true });
-      } else if (data.action === 'reject') {
-        console.log('[ChatDialog] Tool rejection from overlay:', data.toolExecutionId);
-        handleRejectTool(data.toolExecutionId, data.reason);
-      }
-    });
-
-    return unsubscribe;
-  }, [sessionId, agentId, handleApproveTool, handleRejectTool]);
-
   const availableToolsById = useMemo(() => {
     const map = new Map<string, MCPTool>();
     allTools.forEach(tool => {
@@ -1088,6 +1064,89 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleRejectTool,
     onRejectionComplete: () => setStickyPendingApproval(null),
   });
+
+  const requestToolRejection = useCallback(
+    async (
+      toolExecutionId: string,
+      options?: {
+        initialReason?: string;
+        pendingApproval?: SessionPausedAction | null;
+      }
+    ): Promise<void> => {
+      const approval =
+        options?.pendingApproval ??
+        (effectivePendingApproval?.id === toolExecutionId ? effectivePendingApproval : null);
+
+      if (approval && approval.type === 'manual') {
+        const manualActionId =
+          approval.manualActions?.[1]?.id ?? approval.manualActions?.[0]?.id ?? undefined;
+        await handleApproveTool(toolExecutionId, {
+          pendingApproval: approval,
+          manualActionId,
+        });
+        return;
+      }
+
+      if (approval) {
+        setRejectReason(options?.initialReason?.trim() ?? '');
+        handleShowRejectDialog();
+        return;
+      }
+
+      await handleRejectTool(toolExecutionId, options?.initialReason);
+    },
+    [
+      effectivePendingApproval,
+      handleApproveTool,
+      handleRejectTool,
+      handleShowRejectDialog,
+      setRejectReason,
+    ]
+  );
+
+  // Listen for tool actions from overlay (approve/reject)
+  useEffect(() => {
+    const electronAPI = (
+      window as unknown as {
+        electronAPI?: {
+          avatarMode?: {
+            onToolAction?: (
+              callback: (data: {
+                sessionId: string | null;
+                agentId: string;
+                action: 'approve' | 'reject';
+                toolExecutionId: string;
+                tool?: unknown;
+                reason?: string;
+                targetSessionId: string;
+              }) => void
+            ) => () => void;
+          };
+        };
+      }
+    ).electronAPI;
+
+    if (!electronAPI?.avatarMode?.onToolAction) return;
+
+    const unsubscribe = electronAPI.avatarMode.onToolAction(data => {
+      // Match by sessionId if available, otherwise by agentId
+      const isOurs =
+        (data.sessionId && data.sessionId === sessionId) ||
+        (!data.sessionId && data.agentId === agentId);
+
+      if (!isOurs) return;
+
+      if (data.action === 'approve') {
+        console.log('[ChatDialog] Tool approval from overlay:', data.toolExecutionId);
+        handleApproveTool(data.toolExecutionId, { silent: true });
+      } else if (data.action === 'reject') {
+        console.log('[ChatDialog] Tool rejection from overlay:', data.toolExecutionId);
+        void requestToolRejection(data.toolExecutionId, { initialReason: data.reason });
+      }
+    });
+
+    return unsubscribe;
+  }, [sessionId, agentId, handleApproveTool, requestToolRejection]);
 
   useEffect(() => {
     if (!effectivePendingApprovalId) {
@@ -1411,7 +1470,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const lastTranscription = lastTranscriptionRef.current;
       if (
         lastTranscription &&
-        lastTranscription.text === trimmed &&
+        areLikelyDuplicateTranscriptions(lastTranscription.text, trimmed) &&
         now - lastTranscription.timestamp < 1500
       ) {
         return;
@@ -3263,18 +3322,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!effectivePendingApproval) {
       return;
     }
-    if (effectivePendingApproval.type === 'manual') {
-      const manualActionId =
-        effectivePendingApproval.manualActions?.[1]?.id ??
-        effectivePendingApproval.manualActions?.[0]?.id;
-      void handleApproveTool(effectivePendingApproval.id, {
-        pendingApproval: effectivePendingApproval,
-        manualActionId: manualActionId ?? undefined,
-      });
-      return;
-    }
-    handleShowRejectDialog();
-  }, [effectivePendingApproval, handleApproveTool, handleShowRejectDialog]);
+    void requestToolRejection(effectivePendingApproval.id, {
+      pendingApproval: effectivePendingApproval,
+    });
+  }, [effectivePendingApproval, requestToolRejection]);
 
   const handleAvatarViewApprovalDetails = useCallback(() => {
     if (!effectivePendingApproval) {
@@ -4314,9 +4365,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const hiddenUntilUserMessage =
     conversationFromStore?.sessionContext?.hiddenUntilUserMessage === true;
   const stopAvailable =
-    !hiddenUntilUserMessage &&
-    !awaitingUserMessage &&
-    (hasPendingApproval || isChatActive || loading);
+    hasPendingApproval ||
+    (!hiddenUntilUserMessage && !awaitingUserMessage && (isChatActive || loading));
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -4817,7 +4867,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       filteredExamplePhrases={examplePhrases}
                       formatTimestamp={formatTimestamp}
                       onApproveTool={toolId => handleApproveTool(toolId)}
-                      onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
+                      onRejectTool={toolId => requestToolRejection(toolId)}
                       onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                       streamingText={streamingOutput}
                       showHiddenMessages={showHiddenMessages}
@@ -4858,7 +4908,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   formatTimestamp={formatTimestamp}
                   // Action callbacks (require parent context)
                   onApproveTool={toolId => handleApproveTool(toolId)}
-                  onRejectTool={toolId => handleRejectTool(toolId).then(() => undefined)}
+                  onRejectTool={toolId => requestToolRejection(toolId)}
                   onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                   // Optional UI props
                   streamingText={streamingOutput}
@@ -5193,19 +5243,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }}
         onReject={() => {
           if (effectivePendingApproval) {
-            if (effectivePendingApproval.type === 'manual') {
-              const manualActionId =
-                effectivePendingApproval.manualActions?.[1]?.id ??
-                effectivePendingApproval.manualActions?.[0]?.id ??
-                undefined;
-              handleCloseApprovalDialog();
-              void handleApproveTool(effectivePendingApproval.id, {
-                pendingApproval: effectivePendingApproval,
-                manualActionId,
-              });
-              return;
-            }
-            handleShowRejectDialog();
+            const approvalData = effectivePendingApproval;
+            handleCloseApprovalDialog();
+            void requestToolRejection(approvalData.id, {
+              pendingApproval: approvalData,
+            });
           }
         }}
         isApproving={approvalLoadingState.isApproving}

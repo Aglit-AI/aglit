@@ -982,19 +982,14 @@ export function terminatePausedSession(
   return terminated;
 }
 
-export function resumePausedSession(
-  sessionId: string,
-  message?: string
-): { resumed: boolean; usedStdin: boolean; agentId?: string } {
+export function resumePausedSession(sessionId: string, message?: string): { resumed: boolean } {
   if (!sessionId) {
-    return { resumed: false, usedStdin: false };
+    return { resumed: false };
   }
 
   let resumed = false;
-  let usedStdin = false;
   let agentId: string | undefined;
   const now = Date.now();
-  let wroteMessage = false;
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId !== sessionId || !entry.pausedByUser) {
@@ -1027,18 +1022,9 @@ export function resumePausedSession(
       }
     }
 
-    if (!wroteMessage && message && typeof entry.stdinWrite === 'function') {
-      try {
-        entry.stdinWrite(`${message}\n`);
-        wroteMessage = true;
-        usedStdin = true;
-      } catch (error) {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to write resume message for session ${sessionId}:`,
-          error
-        );
-      }
-    }
+    // Resume messages are delivered via the pending-user-message queue path in
+    // provider-request-handler. Keeping all follow-ups on that single path avoids
+    // split-brain behavior where stdin-delivered messages can be missed.
   }
 
   if (resumed) {
@@ -1052,7 +1038,7 @@ export function resumePausedSession(
     });
   }
 
-  return { resumed, usedStdin, agentId };
+  return { resumed };
 }
 
 export function killProviderInvocation(
