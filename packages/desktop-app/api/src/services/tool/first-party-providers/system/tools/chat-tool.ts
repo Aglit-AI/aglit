@@ -325,6 +325,7 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const hasAudioPath = this.isAudioSendMessage(args);
     const hasMessage = this.isTextSendMessage(args);
+    const awaitResponse = (args as { await_response?: boolean }).await_response;
     const awaitFinalMessage =
       (args as { await_final_message?: boolean }).await_final_message === true;
     if (!hasMessage && !hasAudioPath) {
@@ -381,10 +382,10 @@ export class ChatTool extends ChatInvocationTool {
         agentConfig,
         provider,
         context,
-        awaitFinalMessage
+        awaitFinalMessage,
+        awaitResponse
       );
     } else {
-      const awaitResponse = (args as any).await_response === true;
       return this.createChat(
         args as SendMessageTextInput,
         agentId,
@@ -451,7 +452,13 @@ export class ChatTool extends ChatInvocationTool {
 
       if (args.enable_agent_mode === true) {
         await this.enableAgentMode(createdSessionId, sessionPath);
+        await this.persistSessionProjectPath(sessionPath);
       }
+    }
+
+    if (args.enable_agent_mode === true && sessionId) {
+      await this.enableAgentMode(sessionId, sessionPath);
+      await this.persistSessionProjectPath(sessionPath);
     }
 
     const wakeWordOverride = this.isAudioSendMessage(args) ? args.wake_word?.trim() : undefined;
@@ -549,6 +556,7 @@ export class ChatTool extends ChatInvocationTool {
 
     if (args.enable_agent_mode === true) {
       await this.enableAgentMode(sessionId, sessionPath);
+      await this.persistSessionProjectPath(sessionPath);
     }
 
     const attachments = await this.processAttachments(
@@ -691,10 +699,15 @@ export class ChatTool extends ChatInvocationTool {
     agentConfig: AgentConfig,
     provider: Provider,
     context?: ToolExecutionContext,
-    awaitFinalMessageOverride: boolean = false
+    awaitFinalMessageOverride: boolean = false,
+    awaitResponseOverride?: boolean
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
+    if (args.enable_agent_mode === true) {
+      await this.enableAgentMode(sessionId, sessionPath);
+      await this.persistSessionProjectPath(sessionPath);
+    }
     const attachments = await this.processAttachments(
       args.attachments as AttachmentArg[],
       sessionPath
@@ -702,6 +715,8 @@ export class ChatTool extends ChatInvocationTool {
     const awaitFinalMessage =
       awaitFinalMessageOverride ||
       (args as { await_final_message?: boolean }).await_final_message === true;
+    const awaitResponse =
+      awaitResponseOverride ?? (args as { await_response?: boolean }).await_response ?? true;
     const historyLimit =
       typeof args.history_limit === 'number' && Number.isFinite(args.history_limit)
         ? Math.min(Math.max(Math.trunc(args.history_limit), 1), 200)
@@ -788,6 +803,35 @@ export class ChatTool extends ChatInvocationTool {
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
           awaitFinalMessagePartials: finalization.partials,
+        },
+      };
+    }
+
+    if (!awaitResponse) {
+      this.scheduleBackgroundInvocation({
+        agentId,
+        sessionId,
+        sessionPath,
+        prompt,
+        provider,
+        agentConfig,
+      });
+
+      return {
+        content: [
+          {
+            type: 'text',
+            text: this.buildQueuedFollowUpSummary(sessionId, message, attachments.length),
+          },
+        ],
+        isError: false,
+        _meta: {
+          agentId,
+          sessionId,
+          provider,
+          attachmentCount: attachments.length,
+          awaitResponse: false,
+          queued: true,
         },
       };
     }
@@ -1636,6 +1680,74 @@ export class ChatTool extends ChatInvocationTool {
     }
   }
 
+  private resolvePreferredProjectPath(): string | null {
+    const envWorkspace = process.env.AGLIT_WORKSPACE_ROOT?.trim();
+    if (envWorkspace) {
+      const resolvedEnv = path.resolve(envWorkspace);
+      if (fs.existsSync(resolvedEnv)) {
+        return resolvedEnv;
+      }
+    }
+
+    const workspaceRoot = PathManager.findWorkspaceRoot();
+    if (workspaceRoot && fs.existsSync(workspaceRoot)) {
+      return path.resolve(workspaceRoot);
+    }
+
+    const cwd = path.resolve(process.cwd());
+    return fs.existsSync(cwd) ? cwd : null;
+  }
+
+  private async persistSessionProjectPath(sessionPath: string): Promise<void> {
+    const preferredPath = this.resolvePreferredProjectPath();
+    if (!preferredPath) {
+      return;
+    }
+
+    const configPath = path.join(sessionPath, 'session-config.json');
+    let existing: Record<string, unknown> = {};
+
+    if (fs.existsSync(configPath)) {
+      try {
+        const raw = await fs.promises.readFile(configPath, 'utf-8');
+        existing = JSON.parse(raw) as Record<string, unknown>;
+      } catch (error) {
+        console.warn(
+          '[ChatTool] Failed to parse session-config.json for project path update:',
+          error
+        );
+      }
+    }
+
+    const currentProject =
+      typeof existing.project === 'string' && existing.project.trim().length > 0
+        ? path.resolve(existing.project)
+        : null;
+    const currentWorkingDirectory =
+      typeof existing.workingDirectory === 'string' && existing.workingDirectory.trim().length > 0
+        ? path.resolve(existing.workingDirectory)
+        : null;
+
+    if (currentProject === preferredPath && currentWorkingDirectory === preferredPath) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextConfig: Record<string, unknown> = {
+      ...existing,
+      project: preferredPath,
+      workingDirectory: preferredPath,
+      createdAt: existing.createdAt ?? now,
+      updatedAt: now,
+    };
+
+    try {
+      await writeSessionConfigFile(configPath, nextConfig);
+    } catch (error) {
+      console.warn('[ChatTool] Failed to persist session project path:', error);
+    }
+  }
+
   private buildCreatePrompt(
     message: string,
     attachments: ProcessedAttachment[],
@@ -1731,6 +1843,27 @@ export class ChatTool extends ChatInvocationTool {
         lines.push(`- ${att.label} (${att.sizeLabel}${att.mimeType ? `, ${att.mimeType}` : ''})`);
       });
     }
+
+    return lines.join('\n');
+  }
+
+  private buildQueuedFollowUpSummary(
+    sessionId: string,
+    message: string,
+    attachmentCount: number
+  ): string {
+    const lines = [`Follow-up queued for session ${sessionId}.`, '', '**Request**', message];
+
+    if (attachmentCount > 0) {
+      lines.push('', `Attachments embedded: ${attachmentCount}`);
+    }
+
+    lines.push(
+      '',
+      'Next steps:',
+      '1. Call `p1_system_wait` for 5-10 seconds.',
+      '2. Call `p1_system_chat` with action: "view" and this session ID.'
+    );
 
     return lines.join('\n');
   }

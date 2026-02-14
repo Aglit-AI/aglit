@@ -811,16 +811,48 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       requestArgs.active = false;
     }
 
-    // Ensure web tools do not hijack the user's currently focused tab on first navigation.
-    // If no explicit browser context is provided, bind this run to a dedicated windowId.
     const hasWindowContext =
       toNonEmptyString(requestArgs.windowId) || toNonEmptyString(requestArgs.tabId);
     const preferActiveTab =
       requestArgs.preferActiveTab === true || requestArgs.useActiveTab === true;
-    if (action === 'navigate' && !hasWindowContext && !preferActiveTab) {
-      const autoWindowId = webToolExecutionState.windowId || buildDefaultBrowserWindowId();
-      requestArgs.windowId = autoWindowId;
-      setWindowId(autoWindowId);
+
+    // Internal hint for custom tools: reuse caller-provided window context only when explicitly set.
+    const explicitReuseWindow =
+      requestArgs.reuseWindowId === true || requestArgs.reuseExistingWindow === true;
+    if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseWindowId')) {
+      delete requestArgs.reuseWindowId;
+    }
+    if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseExistingWindow')) {
+      delete requestArgs.reuseExistingWindow;
+    }
+
+    if (action === 'navigate' && !preferActiveTab) {
+      const trackedWindowId = toNonEmptyString(webToolExecutionState.windowId);
+      const hasTrackedWindow = Boolean(trackedWindowId);
+
+      // First navigate in a tool run: always force a dedicated browser context.
+      // This prevents accidental active-tab hijacking when callers pass a windowId/tabId.
+      // IMPORTANT: do not pass an explicit windowId on the first navigate call. Passing a windowId
+      // marks the target as explicit in BrowserProvider and disables its open-in-new-tab flow.
+      if (!hasTrackedWindow) {
+        const autoWindowId = buildDefaultBrowserWindowId();
+        if (Object.prototype.hasOwnProperty.call(requestArgs, 'windowId')) {
+          delete requestArgs.windowId;
+        }
+        if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
+          delete requestArgs.tabId;
+        }
+        // Keep a stable recovery/debug context id even before the first navigate returns.
+        setWindowId(autoWindowId);
+      } else if (!explicitReuseWindow) {
+        // After first navigate, keep all navigation pinned to this tool-local tab.
+        requestArgs.windowId = trackedWindowId;
+        if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
+          delete requestArgs.tabId;
+        }
+      } else if (!hasWindowContext && trackedWindowId) {
+        requestArgs.windowId = trackedWindowId;
+      }
     }
   }
 

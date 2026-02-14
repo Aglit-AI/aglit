@@ -17,6 +17,8 @@ import { useVoiceSessionStore } from '@/stores/voiceSessionStore';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isHiddenAgentId } from '@aglit-ai/types';
+
 import { resolveWakeWordWindowContext } from './wakeWordWindowContext';
 
 const SUMMON_COOLDOWN_MS = 8000;
@@ -160,7 +162,8 @@ export function WakeWordSummonListener() {
     const lucasAgents: WakeWordAgent[] = [];
 
     for (const agent of agents) {
-      if (agent.deletedAt || agent.disabled) {
+      // Never expose hidden/internal agents to wake-word summon routing.
+      if (agent.deletedAt || agent.disabled || agent.hidden || isHiddenAgentId(agent.id)) {
         continue;
       }
       const wakeWords = getAgentWakeWords(agent).map(normalizeWakeWord).filter(Boolean);

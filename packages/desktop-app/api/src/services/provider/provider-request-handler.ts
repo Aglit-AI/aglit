@@ -21,6 +21,7 @@ import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 import { BaseRouter } from '../../utils/base-router';
+import { PathManager } from '../../utils/path-manager';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
@@ -95,6 +96,27 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   if (normalized === 'qwen' || normalized === 'alibaba') return 'qwen';
   if (normalized === 'mock') return 'mock';
   return undefined; // Unknown provider
+};
+
+const resolveWorkspaceRoot = (): string | null => {
+  const envWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
+  if (envWorkspaceRoot) {
+    const resolvedEnvRoot = path.resolve(envWorkspaceRoot);
+    if (fs.existsSync(resolvedEnvRoot)) {
+      return resolvedEnvRoot;
+    }
+  }
+
+  const detectedWorkspaceRoot = PathManager.findWorkspaceRoot();
+  if (detectedWorkspaceRoot) {
+    const resolvedDetectedRoot = path.resolve(detectedWorkspaceRoot);
+    if (fs.existsSync(resolvedDetectedRoot)) {
+      return resolvedDetectedRoot;
+    }
+  }
+
+  const cwd = path.resolve(process.cwd());
+  return fs.existsSync(cwd) ? cwd : null;
 };
 
 type IncomingRequestAttachment = Partial<SessionMessageAttachment> & {
@@ -1802,12 +1824,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigProvider: Provider | undefined;
       let sessionConfigModel: string | undefined;
       let sessionConfigProviderSource: string | undefined;
+      let sessionConfigWorkingDirectory: string | undefined;
       if (fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
           const parsed = JSON.parse(rawConfig) as {
             providerSettings?: { chatProvider?: string; chatModel?: string };
             providerSource?: string;
+            project?: string;
+            workingDirectory?: string;
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
@@ -1819,6 +1844,16 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             verboseLog(
               `â„¹ï¸ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
             );
+          }
+          const configuredWorkingDirectory =
+            (typeof parsed.workingDirectory === 'string' && parsed.workingDirectory.trim()) ||
+            (typeof parsed.project === 'string' && parsed.project.trim()) ||
+            '';
+          if (configuredWorkingDirectory) {
+            const resolvedWorkingDirectory = path.resolve(configuredWorkingDirectory);
+            if (fs.existsSync(resolvedWorkingDirectory)) {
+              sessionConfigWorkingDirectory = resolvedWorkingDirectory;
+            }
           }
         } catch {
           // Ignore parse errors - will use agent/system defaults
@@ -2235,6 +2270,14 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
           }
           if (sessionAutoApproveTools !== undefined) {
             updatedConfig.autoApproveTools = sessionAutoApproveTools;
+          }
+          if (sessionAutoApproveTools === true) {
+            const workspaceRoot = resolveWorkspaceRoot();
+            if (workspaceRoot) {
+              updatedConfig.project = workspaceRoot;
+              updatedConfig.workingDirectory = workspaceRoot;
+              sessionConfigWorkingDirectory = workspaceRoot;
+            }
           }
 
           await writeSessionConfigFile(sessionConfigPath, updatedConfig);
@@ -2796,6 +2839,11 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
         perfLog(
           `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
         );
+        const invocationWorkingDirectory = sessionConfigWorkingDirectory
+          ? sessionConfigWorkingDirectory
+          : sessionAutoApproveTools === true
+            ? (resolveWorkspaceRoot() ?? sessionPath)
+            : sessionPath;
         sessionOrchestratorService
           .startInvocation({
             provider: effectiveProviderForAgent,
@@ -2805,7 +2853,7 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
             prompt: effectivePrompt,
             model: effectiveModelForAgent ?? null,
             agentConfig,
-            workingDirectory: sessionPath,
+            workingDirectory: invocationWorkingDirectory,
             toolCatalogSection,
             imageAttachment: requestImageAttachment,
           })

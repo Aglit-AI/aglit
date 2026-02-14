@@ -9,7 +9,9 @@ import * as os from 'os';
 import * as path from 'path';
 
 import {
+  AppMemoryUpdate,
   CallToolResult,
+  EntityMemory,
   ExtendedJSONSchema,
   type LiveStream,
   type LiveStreamSubtitleTrack,
@@ -17,6 +19,7 @@ import {
   P1TodoInput,
   SessionBugReport,
   type VisualFrame,
+  WebsiteMemoryUpdate,
   WELL_KNOWN_APP_IDS,
   getToolSchema,
   sanitizeBugReports,
@@ -31,7 +34,7 @@ import {
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
-import { readAgentMemories } from '../../../agent/agent-memory-storage';
+import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
 import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
@@ -88,6 +91,7 @@ import { SystemSettingsService } from '../../../system-settings-service';
 import { RemoteMcpSessionService } from '../../../remote/remote-mcp-session-service';
 import { TaskService } from '../../../task/task-service';
 import { TaskWebhookService } from '../../../task/task-webhook-service';
+import { SemanticMatchingService } from '../../semantic-matching-service';
 import {
   ProviderTool,
   ToolExecutionContext,
@@ -231,6 +235,53 @@ const extractUserMessageForConversation = (
   return { content: candidate, hiddenFromConversation: false };
 };
 
+type MemorySearchSource = 'global' | 'app' | 'website' | 'session';
+
+interface MemorySearchResultEntry {
+  source: MemorySearchSource;
+  content: string;
+  score: number;
+  lexicalScore?: number;
+  semanticScore?: number;
+  entityId?: string;
+  memoryId?: string;
+  updatedAt?: string;
+  sessionId?: string;
+  title?: string;
+  snippet?: string;
+}
+
+const MEMORY_SEMANTIC_ONLY_THRESHOLD = 0.45;
+const MEMORY_SEARCH_STOPWORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'by',
+  'for',
+  'from',
+  'how',
+  'in',
+  'is',
+  'it',
+  'of',
+  'on',
+  'or',
+  'that',
+  'the',
+  'this',
+  'to',
+  'was',
+  'what',
+  'when',
+  'where',
+  'which',
+  'with',
+]);
+
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
  *
@@ -295,6 +346,7 @@ export class SystemToolsProvider {
   private cachedWindows: DesktopWindow[] | null = null;
   private cachedWindowsAt = 0;
   private windowsRefreshPromise: Promise<DesktopWindow[]> | null = null;
+  private memorySemanticService: SemanticMatchingService | null = null;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -712,6 +764,9 @@ export class SystemToolsProvider {
         const action = args.action as string | undefined;
         if (action === 'get_learning_proposals') {
           return this.getLearningProposals();
+        }
+        if (action === 'search') {
+          return this.searchMemories(args);
         }
         const memType = args.type as 'app' | 'website';
         if (memType === 'app') {
@@ -1391,6 +1446,9 @@ export class SystemToolsProvider {
         summary,
         overallScore,
         subscores,
+        memories: memoriesInput,
+        appSpecificMemories: appSpecificMemoriesInput,
+        websiteSpecificMemories: websiteSpecificMemoriesInput,
         followUpSuggestions: camelFollowUpInput,
         follow_up_suggestions: legacyFollowUpInput,
         bugs: bugsInput,
@@ -1504,6 +1562,46 @@ export class SystemToolsProvider {
       }
 
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
+      const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
+
+      if (targetAgentId !== 'unknown') {
+        try {
+          if (typeof memoriesInput === 'string' && targetAgent?.memoryEnabled !== false) {
+            await writeAgentMemories(targetAgentId, memoriesInput.trim());
+          }
+
+          if (Array.isArray(appSpecificMemoriesInput) && appSpecificMemoriesInput.length > 0) {
+            const normalizedAppUpdates = this.normalizeAppMemoryUpdates(appSpecificMemoriesInput);
+            if (normalizedAppUpdates.length > 0) {
+              await appMemoryService.applyAppMemoryUpdates(targetAgentId, normalizedAppUpdates);
+            }
+          }
+
+          if (
+            Array.isArray(websiteSpecificMemoriesInput) &&
+            websiteSpecificMemoriesInput.length > 0
+          ) {
+            const normalizedWebsiteUpdates = this.normalizeWebsiteMemoryUpdates(
+              websiteSpecificMemoriesInput
+            );
+            if (normalizedWebsiteUpdates.length > 0) {
+              await websiteMemoryService.applyWebsiteMemoryUpdates(
+                targetAgentId,
+                normalizedWebsiteUpdates
+              );
+            }
+          }
+        } catch (memoryError) {
+          const message =
+            memoryError instanceof Error
+              ? memoryError.message
+              : String(memoryError ?? 'Unknown error');
+          return {
+            content: [{ type: 'text', text: `Failed to apply memory updates: ${message}` }],
+            isError: true,
+          };
+        }
+      }
 
       const showPrewarmTranscript = process.env.AGLIT_SHOW_PREWARM_TRANSCRIPT === '1';
       let hideFinalMessageInConversation = false;
@@ -1657,7 +1755,6 @@ export class SystemToolsProvider {
         }
       }
 
-      const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
       const isHiddenAgentId =
         targetAgentId === 'hidden' ||
         targetAgentId.startsWith('agent-learning-') ||
@@ -1828,6 +1925,7 @@ export class SystemToolsProvider {
               summary: typeof summary === 'string' ? summary : undefined,
               finalMessage:
                 typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
+              memories: typeof memoriesInput === 'string' ? memoriesInput.trim() : undefined,
               feedback: typeof feedback === 'string' ? feedback : undefined,
               overallScore: overallScore ?? undefined,
               subscores: resolvedSubscores ?? undefined,
@@ -3770,6 +3868,379 @@ export class SystemToolsProvider {
       return path.join(os.homedir(), inputPath.slice(2));
     }
     return inputPath;
+  }
+
+  private toTrimmedString(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  private normalizeMemoryOperations(
+    rawMemories: unknown
+  ): Array<{ id?: string; content: string; delete?: boolean }> {
+    if (!Array.isArray(rawMemories)) {
+      return [];
+    }
+
+    const normalized: Array<{ id?: string; content: string; delete?: boolean }> = [];
+    for (const rawMemory of rawMemories) {
+      if (!rawMemory || typeof rawMemory !== 'object') {
+        continue;
+      }
+
+      const memoryRecord = rawMemory as Record<string, unknown>;
+      const id = this.toTrimmedString(memoryRecord.id);
+      const content = this.toTrimmedString(memoryRecord.content) ?? '';
+      const shouldDelete = memoryRecord.delete === true;
+
+      if (shouldDelete) {
+        if (!id) {
+          continue;
+        }
+        normalized.push({ id, content, delete: true });
+        continue;
+      }
+
+      if (!content) {
+        continue;
+      }
+
+      normalized.push(id ? { id, content } : { content });
+    }
+
+    return normalized;
+  }
+
+  private normalizeAppMemoryUpdates(rawUpdates: unknown): AppMemoryUpdate[] {
+    if (!Array.isArray(rawUpdates)) {
+      return [];
+    }
+
+    const normalized: AppMemoryUpdate[] = [];
+    for (const rawUpdate of rawUpdates) {
+      if (!rawUpdate || typeof rawUpdate !== 'object') {
+        continue;
+      }
+      const updateRecord = rawUpdate as Record<string, unknown>;
+      const appId = this.toTrimmedString(updateRecord.appId);
+      const memories = this.normalizeMemoryOperations(updateRecord.memories);
+      if (!appId || memories.length === 0) {
+        continue;
+      }
+      normalized.push({ appId, memories });
+    }
+    return normalized;
+  }
+
+  private normalizeWebsiteMemoryUpdates(rawUpdates: unknown): WebsiteMemoryUpdate[] {
+    if (!Array.isArray(rawUpdates)) {
+      return [];
+    }
+
+    const normalized: WebsiteMemoryUpdate[] = [];
+    for (const rawUpdate of rawUpdates) {
+      if (!rawUpdate || typeof rawUpdate !== 'object') {
+        continue;
+      }
+      const updateRecord = rawUpdate as Record<string, unknown>;
+      const urlKey = this.toTrimmedString(updateRecord.urlKey);
+      const memories = this.normalizeMemoryOperations(updateRecord.memories);
+      if (!urlKey || memories.length === 0) {
+        continue;
+      }
+      normalized.push({ urlKey, memories });
+    }
+    return normalized;
+  }
+
+  private tokenizeMemoryQuery(query: string): string[] {
+    return query
+      .toLowerCase()
+      .split(/[^a-z0-9]+/g)
+      .map(token => token.trim())
+      .filter(token => token.length > 2 && !MEMORY_SEARCH_STOPWORDS.has(token));
+  }
+
+  private scoreMemoryCandidate(
+    queryLower: string,
+    queryTokens: string[],
+    content: string,
+    secondaryText?: string,
+    updatedAt?: string
+  ): number {
+    const haystack = `${content} ${secondaryText || ''}`.toLowerCase();
+    if (!haystack.trim()) {
+      return 0;
+    }
+
+    const hasExactQuery = haystack.includes(queryLower);
+    let score = 0;
+    if (hasExactQuery) {
+      score += 5;
+    }
+    let tokenMatches = 0;
+    for (const token of queryTokens) {
+      if (haystack.includes(token)) {
+        score += 1;
+        tokenMatches += 1;
+      }
+    }
+
+    const minimumTokenMatches = queryTokens.length <= 2 ? 1 : 2;
+    if (!hasExactQuery && tokenMatches < minimumTokenMatches) {
+      return 0;
+    }
+
+    if (score === 0) {
+      return 0;
+    }
+
+    let recencyBoost = 0;
+    if (updatedAt) {
+      const timestamp = new Date(updatedAt).getTime();
+      if (Number.isFinite(timestamp)) {
+        const ageDays = Math.max(0, (Date.now() - timestamp) / (1000 * 60 * 60 * 24));
+        recencyBoost = Math.max(0, 1 - Math.min(ageDays, 365) / 365);
+      }
+    }
+
+    return score + recencyBoost * 0.25;
+  }
+
+  private getMemorySemanticService(): SemanticMatchingService {
+    if (!this.memorySemanticService) {
+      this.memorySemanticService = new SemanticMatchingService();
+    }
+    return this.memorySemanticService;
+  }
+
+  private async applySemanticRerank(
+    query: string,
+    results: MemorySearchResultEntry[],
+    limit: number
+  ): Promise<void> {
+    if (results.length === 0) {
+      return;
+    }
+
+    const candidateCount = Math.min(Math.max(limit * 4, 20), 80, results.length);
+    const service = this.getMemorySemanticService();
+    const candidates = results.slice(0, candidateCount);
+
+    try {
+      const semanticScores = await Promise.all(
+        candidates.map(entry => service.scoreSemanticSimilarity(query, entry.content))
+      );
+
+      for (let i = 0; i < candidates.length; i++) {
+        const entry = candidates[i];
+        const semantic = Number.isFinite(semanticScores[i]) ? semanticScores[i] : 0;
+        entry.semanticScore = semantic;
+        entry.lexicalScore = entry.score;
+        // Preserve lexical precision while boosting semantically close results.
+        entry.score = entry.score + Math.max(0, semantic) * 1.75;
+      }
+    } catch (error) {
+      console.warn('[SystemTools] Semantic rerank failed, falling back to lexical ranking:', error);
+    }
+  }
+
+  private async searchMemories(args: Record<string, any>): Promise<CallToolResult> {
+    const agentId = this.toTrimmedString(args.agentId);
+    const query = this.toTrimmedString(args.query);
+    if (!agentId) {
+      return {
+        content: [{ type: 'text', text: 'agentId is required for memory search' }],
+        isError: true,
+      };
+    }
+    if (!query) {
+      return {
+        content: [{ type: 'text', text: 'query is required for memory search' }],
+        isError: true,
+      };
+    }
+
+    const sourceFilterRaw = this.toTrimmedString(args.type)?.toLowerCase() || 'all';
+    const validSources = new Set(['all', 'app', 'website', 'global', 'session']);
+    if (!validSources.has(sourceFilterRaw)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'type must be one of: all, app, website, global, session',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const parsedLimit =
+      typeof args.limit === 'number'
+        ? args.limit
+        : typeof args.limit === 'string'
+          ? Number.parseInt(args.limit, 10)
+          : NaN;
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(Math.max(Math.trunc(parsedLimit), 1), 100)
+        : 20;
+    const includeSessions = args.includeSessions !== false;
+    const semanticRerank = args.semanticRerank !== false;
+    const queryLower = query.toLowerCase();
+    const queryTokens = this.tokenizeMemoryQuery(query);
+    const results: MemorySearchResultEntry[] = [];
+    const semanticOnlyCandidates: MemorySearchResultEntry[] = [];
+    const maxSemanticCandidates = Math.min(Math.max(limit * 8, 80), 300);
+    const addCandidate = (entry: MemorySearchResultEntry): void => {
+      if ((entry.lexicalScore ?? entry.score) > 0) {
+        results.push(entry);
+        return;
+      }
+      if (semanticRerank && semanticOnlyCandidates.length < maxSemanticCandidates) {
+        semanticOnlyCandidates.push(entry);
+      }
+    };
+
+    if (sourceFilterRaw === 'all' || sourceFilterRaw === 'global') {
+      const globalMemoryText = await readAgentMemories(agentId).catch(() => null);
+      if (globalMemoryText) {
+        const lines = globalMemoryText
+          .split('\n')
+          .map(line => line.trim().replace(/^[-*]\s+/, ''))
+          .filter(Boolean);
+        for (const line of lines) {
+          const score = this.scoreMemoryCandidate(queryLower, queryTokens, line, 'global memory');
+          addCandidate({ source: 'global', content: line, score, lexicalScore: score });
+        }
+      }
+    }
+
+    if (sourceFilterRaw === 'all' || sourceFilterRaw === 'app') {
+      const appMemories = await appMemoryService.getAllAppMemories(agentId).catch(() => ({}));
+      for (const [appId, entries] of Object.entries(appMemories)) {
+        for (const memory of entries as EntityMemory[]) {
+          const score = this.scoreMemoryCandidate(
+            queryLower,
+            queryTokens,
+            memory.content,
+            appId,
+            memory.updatedAt
+          );
+          addCandidate({
+            source: 'app',
+            entityId: appId,
+            memoryId: memory.id,
+            content: memory.content,
+            updatedAt: memory.updatedAt,
+            score,
+            lexicalScore: score,
+          });
+        }
+      }
+    }
+
+    if (sourceFilterRaw === 'all' || sourceFilterRaw === 'website') {
+      const websiteMemories = await websiteMemoryService
+        .getAllWebsiteMemories(agentId)
+        .catch(() => ({}));
+      for (const [urlKey, entries] of Object.entries(websiteMemories)) {
+        for (const memory of entries as EntityMemory[]) {
+          const score = this.scoreMemoryCandidate(
+            queryLower,
+            queryTokens,
+            memory.content,
+            urlKey,
+            memory.updatedAt
+          );
+          addCandidate({
+            source: 'website',
+            entityId: urlKey,
+            memoryId: memory.id,
+            content: memory.content,
+            updatedAt: memory.updatedAt,
+            score,
+            lexicalScore: score,
+          });
+        }
+      }
+    }
+
+    if (includeSessions && (sourceFilterRaw === 'all' || sourceFilterRaw === 'session')) {
+      const sessionMatches = await this.conversationSearchService.search(
+        query,
+        Math.min(limit * 3, 100)
+      );
+      for (const match of sessionMatches) {
+        if (match.agentId !== agentId) {
+          continue;
+        }
+        const cleanSnippet = (match.snippet || '').replace(/<[^>]+>/g, '').trim();
+        const score =
+          this.scoreMemoryCandidate(
+            queryLower,
+            queryTokens,
+            cleanSnippet || match.title,
+            match.title,
+            match.lastActivity.toISOString()
+          ) + 0.25;
+        addCandidate({
+          source: 'session',
+          sessionId: match.sessionId,
+          title: match.title,
+          snippet: cleanSnippet,
+          content: cleanSnippet || match.title,
+          updatedAt: match.lastActivity.toISOString(),
+          score,
+          lexicalScore: score,
+        });
+      }
+    }
+
+    if (semanticRerank) {
+      if (semanticOnlyCandidates.length > 0) {
+        results.push(...semanticOnlyCandidates);
+      }
+      await this.applySemanticRerank(query, results, limit);
+    }
+
+    const filteredResults = semanticRerank
+      ? results.filter(entry => {
+          const lexical = entry.lexicalScore ?? entry.score;
+          if (lexical > 0) {
+            return true;
+          }
+          const semantic = entry.semanticScore;
+          return typeof semantic === 'number' && semantic >= MEMORY_SEMANTIC_ONLY_THRESHOLD;
+        })
+      : results;
+
+    filteredResults.sort((a, b) => {
+      if (b.score !== a.score) {
+        return b.score - a.score;
+      }
+      const aTs = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
+      const bTs = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
+      return bTs - aTs;
+    });
+
+    const sliced = filteredResults.slice(0, limit);
+    const data = {
+      success: true,
+      operation: 'searched',
+      agentId,
+      query,
+      source: sourceFilterRaw,
+      count: sliced.length,
+      results: sliced,
+    };
+    return {
+      content: [{ type: 'text', text: JSON.stringify(data) }],
+      _meta: { result: data },
+    };
   }
 
   private async handleAppMemoryAction(args: Record<string, any>): Promise<CallToolResult> {

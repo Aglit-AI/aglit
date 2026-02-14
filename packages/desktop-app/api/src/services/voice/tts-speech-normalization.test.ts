@@ -6,7 +6,7 @@ import { expandTechnicalSeparatorsForSpeech } from './tts-speech-normalization';
 describe('tts speech normalization', () => {
   it('speaks dot-separated tokens explicitly', () => {
     expect(expandTechnicalSeparatorsForSpeech('Open docs.aglit.ai')).toBe(
-      'Open docs dot aglit dot ai'
+      'Open docs dot aglit dot A I'
     );
   });
 

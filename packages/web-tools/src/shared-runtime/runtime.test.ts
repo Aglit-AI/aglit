@@ -57,7 +57,7 @@ describe('web tool runtime wrapper', () => {
     await expect(
       runTool({
         toolName: 'p1_browser',
-        args: { action: 'navigate', windowId: 'window-abc' },
+        args: { action: 'navigate', windowId: 'window-abc', reuseWindowId: true },
         reason: 'Test run',
       })
     ).rejects.toThrow();
@@ -68,12 +68,12 @@ describe('web tool runtime wrapper', () => {
       error: 'Navigation failed.',
     });
 
-    expect((result as any).windowId).toBe('window-abc');
-    expect(result.tabId).toBe('window-abc');
+    expect((result as any).windowId).toBe(buildDefaultBrowserWindowIdForTest());
+    expect(result.tabId).toBe(buildDefaultBrowserWindowIdForTest());
     expect(Array.isArray(result.childToolErrors)).toBe(true);
     expect(result.childToolErrors?.[0]?.toolName).toBe('p1_browser');
     expect(String(result.error)).toContain('Child tool failure:');
-    expect(result.continuationHint).toContain('windowId="window-abc"');
+    expect(result.continuationHint).toContain(`windowId="${buildDefaultBrowserWindowIdForTest()}"`);
     expect(result.recoveryContextFile?.absolutePath).toBeTruthy();
     const raw = fs.readFileSync(result.recoveryContextFile!.absolutePath, 'utf8');
     const persisted = JSON.parse(raw) as {
@@ -84,8 +84,8 @@ describe('web tool runtime wrapper', () => {
       observedToolNames?: string[];
       customToolId?: string;
     };
-    expect(persisted.windowId).toBe('window-abc');
-    expect(persisted.tabId).toBe('window-abc');
+    expect(persisted.windowId).toBe(buildDefaultBrowserWindowIdForTest());
+    expect(persisted.tabId).toBe(buildDefaultBrowserWindowIdForTest());
     expect(persisted.lastFailedCall?.toolName).toBe('p1_browser');
     expect((persisted.recentToolCalls || []).length).toBeGreaterThan(0);
     expect(persisted.observedToolNames).toContain('p1_browser');
@@ -163,8 +163,63 @@ describe('web tool runtime wrapper', () => {
       error: 'Navigation failed.',
     });
 
-    expect(result.windowId).toBe(buildDefaultBrowserWindowIdForTest());
+    expect((result as any).windowId).toBe(buildDefaultBrowserWindowIdForTest());
     expect(result.tabId).toBe(buildDefaultBrowserWindowIdForTest());
-    expect(result.windowId).toContain('web-auto-custom-web-meshy-ai');
+    expect((result as any).windowId).toContain('web-auto-custom-web-meshy-ai');
+  });
+
+  it('overrides caller windowId on first navigate unless explicit reuse is requested', async () => {
+    process.env.CUSTOM_TOOL_ID = 'custom_web_meshy_ai';
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
+      os.tmpdir(),
+      `missing-ipc-${Date.now()}-${Math.random().toString(16).slice(2)}.json`
+    );
+
+    await expect(
+      runTool({
+        toolName: 'p1_browser',
+        args: { action: 'navigate', windowId: 'caller-window-1', url: 'https://app.meshy.ai' },
+        reason: 'Test no tab hijack',
+      })
+    ).rejects.toThrow();
+
+    const result = finalizeWebToolOutput({
+      success: false,
+      action: 'open',
+      error: 'Navigation failed.',
+    });
+
+    expect((result as any).windowId).toBe(buildDefaultBrowserWindowIdForTest());
+    expect((result as any).windowId).not.toBe('caller-window-1');
+  });
+
+  it('still isolates first navigate even when reuseWindowId=true', async () => {
+    process.env.CUSTOM_TOOL_ID = 'custom_web_meshy_ai';
+    process.env.AGLIT_SDK_IPC_CONFIG_PATH = path.join(
+      os.tmpdir(),
+      `missing-ipc-${Date.now()}-${Math.random().toString(16).slice(2)}.json`
+    );
+
+    await expect(
+      runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'navigate',
+          windowId: 'caller-window-2',
+          url: 'https://app.meshy.ai',
+          reuseWindowId: true,
+        },
+        reason: 'Test explicit window reuse isolation',
+      })
+    ).rejects.toThrow();
+
+    const result = finalizeWebToolOutput({
+      success: false,
+      action: 'open',
+      error: 'Navigation failed.',
+    });
+
+    expect((result as any).windowId).toBe(buildDefaultBrowserWindowIdForTest());
+    expect((result as any).windowId).not.toBe('caller-window-2');
   });
 });

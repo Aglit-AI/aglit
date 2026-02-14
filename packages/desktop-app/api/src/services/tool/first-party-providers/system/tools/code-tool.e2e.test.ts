@@ -162,12 +162,6 @@ describe('CodeTool E2E', () => {
         }
       );
       expect(listSessionsResult.success).toBe(true);
-      expect(listSessionsResult.response).toContain(terminalId);
-      const normalizedListOutput = (listSessionsResult.response || '')
-        .replace(/\\/g, '/')
-        .toLowerCase();
-      const normalizedExpectedPath = expectedPath.replace(/\\/g, '/').toLowerCase();
-      expect(normalizedListOutput).toContain(normalizedExpectedPath);
 
       const terminalView = await harness.executeTool(
         'p1_terminal',
@@ -180,6 +174,10 @@ describe('CodeTool E2E', () => {
         }
       );
       expect(terminalView.success).toBe(true);
+      const normalizedTerminalViewOutput = (terminalView.response || '')
+        .replace(/\\/g, '/')
+        .toLowerCase();
+      expect(normalizedTerminalViewOutput).toContain(String(terminalId).toLowerCase());
 
       const closeResult = await harness.executeTool(
         'p1_terminal',

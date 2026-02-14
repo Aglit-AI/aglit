@@ -84,7 +84,7 @@ const copyDir = (source: string, target: string) => {
 };
 
 // Copy support/source files shipped with a tool (including TypeScript sources for recovery/debugging).
-// We intentionally do NOT copy tool-local shared/ because dist/shared is generated from shared-runtime.
+// We intentionally do NOT copy tool-local shared/ here because shared/ is generated from shared-runtime.
 const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
   if (!fs.existsSync(srcToolDir)) return;
   const entries = fs.readdirSync(srcToolDir, { withFileTypes: true });
@@ -273,6 +273,14 @@ const copySharedWithJs = (targetDir: string) => {
   }
 };
 
+const syncToolSharedRuntime = (targetDir: string) => {
+  copySharedWithJs(targetDir);
+  copySdkDist(targetDir);
+  if (fs.existsSync(generatedTypesPath)) {
+    fs.copyFileSync(generatedTypesPath, path.join(targetDir, 'action-tool-types.ts'));
+  }
+};
+
 const copySdkDist = (targetDir: string) => {
   if (!fs.existsSync(sdkDistRoot)) {
     console.warn(`⚠️  SDK dist not found at ${sdkDistRoot}.`);
@@ -371,12 +379,10 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   // Copy any extra support files alongside main.js/metadata.json (e.g. python helpers).
   copyToolSupportFiles(srcToolDir, distToolDir);
 
-  const toolSharedDir = path.join(distToolDir, 'shared');
-  copySharedWithJs(toolSharedDir);
-  copySdkDist(toolSharedDir);
-  if (fs.existsSync(generatedTypesPath)) {
-    fs.copyFileSync(generatedTypesPath, path.join(toolSharedDir, 'action-tool-types.ts'));
-  }
+  // Keep source and dist shared runtimes in sync so HMR/dev and packaged execution
+  // both use the same shared runtime behavior.
+  syncToolSharedRuntime(path.join(srcToolDir, 'shared'));
+  syncToolSharedRuntime(path.join(distToolDir, 'shared'));
 
   const mainTsPath = path.join(srcToolDir, 'main.ts');
   const mainJsPath = path.join(distToolDir, 'main.js');

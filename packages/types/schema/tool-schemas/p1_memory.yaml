@@ -42,6 +42,35 @@ p1_memory:
             description: "Memory content text."
       - type: object
         additionalProperties: false
+        required: [ action, agentId, query ]
+        properties:
+          action:
+            type: string
+            const: search
+            description: "Search memories (and optionally related session history)."
+          agentId:
+            type: string
+            description: "ID of the agent."
+          query:
+            type: string
+            description: "Search query."
+          type:
+            type: string
+            enum: [ all, app, website, global, session ]
+            description: "Source filter. Defaults to all."
+          limit:
+            type: integer
+            minimum: 1
+            maximum: 100
+            description: "Maximum number of results."
+          includeSessions:
+            type: boolean
+            description: "Include indexed session/chat matches in results."
+          semanticRerank:
+            type: boolean
+            description: "Enable hybrid semantic reranking (default: true)."
+      - type: object
+        additionalProperties: false
         required: [ action ]
         properties:
           action:
@@ -71,6 +100,35 @@ p1_memory:
       memory:
         $ref: '#/$defs/EntityMemory'
         description: "The affected memory."
+      results:
+        type: array
+        description: "Search results."
+        items:
+          type: object
+          properties:
+            source:
+              type: string
+            content:
+              type: string
+            score:
+              type: number
+            lexicalScore:
+              type: number
+            semanticScore:
+              type: number
+            entityId:
+              type: string
+            memoryId:
+              type: string
+            updatedAt:
+              type: string
+            sessionId:
+              type: string
+            title:
+              type: string
+            snippet:
+              type: string
+          additionalProperties: false
       total:
         type: integer
         description: "Total number of memories."

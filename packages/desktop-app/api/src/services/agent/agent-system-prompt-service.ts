@@ -700,6 +700,28 @@ export function buildSystemPromptWithAssets(
   const appToolDiscoveryGuidance = 'App tools appear only when the app is installed.';
   const rootCodingToolGuidance =
     'CODING TASKS: For debugging, bug fixes, refactors, and repository code changes, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection/proof or when p1_code is unavailable/fails. If p1_code fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back. If instruction files exist in the target directory, follow them case-insensitively: always AGENTS.md, plus provider-specific guidance (CODEX.md for Codex, GEMINI.md for Gemini, CLAUDE.md for Claude, QWEN.md for Qwen).';
+  const rootTestingAndProofGuidance =
+    'ROOT VERIFICATION (STRICT): For custom tool fixes (especially web/UI/browser tools), create explicit todos for: reproduce issue, implement fix, compile/build touched package(s), run targeted tests, run one real end-to-end validation, and collect proof artifacts. Do not mark these todos done without concrete evidence.';
+  const rootVideoProofGuidance =
+    'VIDEO PROOF (UI/custom-web-tool fixes): Capture a short recording of the successful final run. Use p1_desktop action="start_recording" before the final validation run and p1_desktop action="stop_recording" after success, then include recording filePath/recordingId in respond_to_user. Screenshots can be included, but video proof is required for this class of fix.';
+  const rootEvidenceReportingGuidance =
+    'EVIDENCE REPORTING: Finalize only after a successful rerun with proof. In respond_to_user, include the exact test/build commands executed and artifact paths (recording path plus key screenshot/frame paths).';
+  const rootQuotaGuidance =
+    'QUOTA DISCIPLINE: Keep retries conservative (quick repro checks, then one real validation run), but do not claim a fix without one successful proof run.';
+  const rootCustomWebToolRepairGuidance =
+    'CUSTOM WEB TOOL REPAIR LOOP: When the user asks to fix a custom web tool (for example custom_web_meshy_ai), do code changes through p1_code in ~/Projects/aglit-ai first, then rebuild the relevant package(s), run targeted tool tests, and run one real chat-driven validation proving the specific bug is fixed. If validation fails, iterate code -> build -> retest until it passes. For Meshy-related fixes, do not claim success unless both are proven in real runs: create_3d_from_image success and texture_with_images success for the generated model, with artifact paths in final reporting.';
+  const rootCreateChatDelegationGuidance =
+    'CREATE-CHAT DELEGATION: If the user explicitly asks for create-chat delegation, start a delegated repair run in ~/Projects/aglit-ai with auto-approval enabled in a real (non-hidden) session and wait for completion. In the delegated run, require: implement fix, rebuild touched package(s), run targeted tests, run one real validation, capture recording proof, and return artifact paths.';
+  const rootDelegationFallbackGuidance =
+    'DELEGATION FALLBACK: Treat delegated runs as successful only when the final delegated response includes changed files, exact commands run, explicit validation result, and artifact file paths. If any are missing (or no final respond_to_user), continue the fix directly in the current session instead of stopping at diagnosis.';
+  const rootPriorityOverrideGuidance = [
+    'ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY):',
+    '- For repo/tool bug fixes, prioritize direct code edits in ~/Projects/aglit-ai before ad-hoc manual work.',
+    '- For browser/custom-web-tool debugging, run image/frame reads first, then DOM/JS only if needed.',
+    '- When user asks for create-chat delegation, follow CREATE-CHAT DELEGATION exactly.',
+    '- Avoid recursive delegation loops. Run one delegated repair at a time; if it stalls/repeats, switch to direct p1_code in the current session and finish.',
+    '- Do not claim fixed without one successful rerun plus proof artifacts (video + key file paths).',
+  ].join('\n');
   const agentModeGuidance =
     autoApproveTools === true
       ? 'AUTOPILOT: On. Use p1_system wait_for_message with action choices for passwords, risky actions, or presenting choices.'
@@ -725,6 +747,13 @@ export function buildSystemPromptWithAssets(
     parts.push(IMAGE_TO_3D_GUIDANCE);
     parts.push(ARTIFACT_PREVIEW_GUIDANCE);
     parts.push(rootCodingToolGuidance);
+    parts.push(rootTestingAndProofGuidance);
+    parts.push(rootVideoProofGuidance);
+    parts.push(rootEvidenceReportingGuidance);
+    parts.push(rootQuotaGuidance);
+    parts.push(rootCustomWebToolRepairGuidance);
+    parts.push(rootCreateChatDelegationGuidance);
+    parts.push(rootDelegationFallbackGuidance);
   }
   parts.push(appToolDiscoveryGuidance);
   if (agentModeGuidance) {
@@ -747,6 +776,11 @@ export function buildSystemPromptWithAssets(
 
   if (basePrompt && basePrompt.length > 0) {
     parts.push(basePrompt);
+  }
+
+  // Add a late override block so these constraints win even if base prompts include stale guidance.
+  if (isRootAgent) {
+    parts.push(rootPriorityOverrideGuidance);
   }
 
   parts.push(MARKDOWN_MATH_GUIDANCE);

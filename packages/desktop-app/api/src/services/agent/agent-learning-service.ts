@@ -16,9 +16,12 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { normalizeSampleUtterances } from '../tool/sample-utterance-matching-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { AgentManagementService } from './agent-management-service';
+import { writeAgentMemories } from './agent-memory-storage';
+import { readSuggestedPhrases, writeSuggestedPhrases } from './agent-suggested-phrases-storage';
 import { AgentScenarioService } from './agent-scenario-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { EvaluationStorageService } from './evaluation-storage-service';
+import { buildIntroPhraseFromMemory } from './memory-intro-phrase';
 
 const LEARNING_DB_NAME = 'agent-learning';
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -264,9 +267,122 @@ export class AgentLearningService {
       updates.evaluation = true;
     }
 
-    // Agent learning now only stores evaluations. It does not mutate agent config,
-    // memories, shortcuts/scenarios, or tool proposals.
+    const memoryText = await this.applyMemoryUpdates(agentConfig, entry, output.memory);
+    if (memoryText) {
+      updates.memories = true;
+      const suggestedPhrasesUpdated = await this.applySuggestedPhraseUpdates(
+        agentConfig,
+        entry,
+        memoryText
+      );
+      if (suggestedPhrasesUpdated) {
+        updates.suggestedPhrases = true;
+      }
+    }
+
+    // Agent learning stores evaluations and optional memory rewrites.
+    // It does not mutate shortcuts/scenarios or tool proposals.
     return { applied: Object.keys(updates).length > 0, updates };
+  }
+
+  private async applyMemoryUpdates(
+    agentConfig: AgentConfig,
+    entry: PendingLearningSession,
+    learnedMemory: string | undefined
+  ): Promise<string | null> {
+    if (agentConfig.memoryEnabled === false) {
+      return null;
+    }
+
+    const memoryCandidate =
+      (typeof learnedMemory === 'string' ? learnedMemory.trim() : '') ||
+      (typeof entry.memories === 'string' ? entry.memories.trim() : '');
+    if (!memoryCandidate) {
+      return null;
+    }
+
+    try {
+      await writeAgentMemories(agentConfig.id, memoryCandidate);
+      return memoryCandidate;
+    } catch (error) {
+      console.warn(
+        `⚠️ [AgentLearning] Failed to write memories for agent ${agentConfig.id}:`,
+        error
+      );
+      return null;
+    }
+  }
+
+  private normalizeSuggestedExamplePhrases(
+    input: unknown
+  ): Array<{ phrase: string; tags?: string[] }> {
+    if (!Array.isArray(input)) {
+      return [];
+    }
+
+    const normalized: Array<{ phrase: string; tags?: string[] }> = [];
+    for (const rawEntry of input) {
+      if (!rawEntry || typeof rawEntry !== 'object') {
+        continue;
+      }
+      const entry = rawEntry as { phrase?: unknown; tags?: unknown };
+      const phrase = typeof entry.phrase === 'string' ? entry.phrase.trim() : '';
+      if (!phrase) {
+        continue;
+      }
+      const tags =
+        Array.isArray(entry.tags) && entry.tags.length > 0
+          ? entry.tags
+              .filter(tag => typeof tag === 'string')
+              .map(tag => String(tag).trim())
+              .filter(Boolean)
+              .slice(0, 5)
+          : undefined;
+      normalized.push(tags && tags.length > 0 ? { phrase, tags } : { phrase });
+      if (normalized.length >= 3) {
+        break;
+      }
+    }
+    return normalized;
+  }
+
+  private async applySuggestedPhraseUpdates(
+    agentConfig: AgentConfig,
+    entry: PendingLearningSession,
+    memoryText: string
+  ): Promise<boolean> {
+    const explicitIntro =
+      typeof entry.suggestedIntroductionPhrase === 'string'
+        ? entry.suggestedIntroductionPhrase.trim()
+        : '';
+    const introPhrase = explicitIntro || buildIntroPhraseFromMemory(memoryText) || '';
+    const examplePhrases = this.normalizeSuggestedExamplePhrases(entry.suggestedExamplePhrases);
+    if (!introPhrase && examplePhrases.length === 0) {
+      return false;
+    }
+
+    const existing = await readSuggestedPhrases(agentConfig.id).catch(() => null);
+    const resolvedIntro = introPhrase || existing?.introductionPhrase;
+    const resolvedExamples =
+      examplePhrases.length > 0 ? examplePhrases : (existing?.examplePhrases ?? undefined);
+    if (!resolvedIntro && (!resolvedExamples || resolvedExamples.length === 0)) {
+      return false;
+    }
+
+    try {
+      await writeSuggestedPhrases(agentConfig.id, {
+        introductionPhrase: resolvedIntro,
+        examplePhrases: resolvedExamples,
+        sessionId: entry.sessionId,
+      });
+      return true;
+    } catch (error) {
+      console.warn(
+        `⚠️ [AgentLearning] Failed to write suggested phrases for agent ${agentConfig.id}:`,
+        error
+      );
+      return false;
+    }
   }
 
   private async applyEvaluationUpdates(
@@ -395,10 +511,11 @@ export class AgentLearningService {
       .join('\n');
 
     return [
-      'You are the Agent Learning Service. Produce only a concise session evaluation.',
+      'You are the Agent Learning Service. Produce a concise session evaluation and optional memory rewrite.',
       'Return JSON ONLY, no markdown.',
       'Output schema:',
       '{',
+      '  "memory"?: string,',
       '  "evaluation": {',
       '    "summary"?: string,',
       '    "feedback"?: string,',
@@ -418,7 +535,8 @@ export class AgentLearningService {
       customToolsUsed.length > 0
         ? `Custom tools observed in session:\n${toolCatalog}`
         : 'Custom tools observed in session: none',
-      'Do not propose tools, scenarios, shortcuts, memories, or phrase updates.',
+      'Do not propose tools, scenarios, shortcuts, or phrase updates.',
+      'Memory, if provided, should be a compact <=5KB rewrite for future sessions.',
       'Do not include testArgs or attempt to execute tools.',
     ]
       .filter(Boolean)

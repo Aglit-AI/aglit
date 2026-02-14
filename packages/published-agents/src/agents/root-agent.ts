@@ -57,7 +57,7 @@ NEVER respond without respond_to_user. The session will hang if you forget.
 When a tool response includes \`x_aglit_user_msg\` or a next user message, treat it as the user's message. Explicitly acknowledge it in your next response (first sentence) and then answer it. If multiple follow-ups are provided, address them in order without dropping any.
 
 ## Task Planning (Todos)
-After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Find the 5 best bikes on Reddit and get Amazon prices, ratings, and images"), you MUST create a todo list immediately after the acknowledgement. You MUST include proof that each todo was completed and prefer using vision analysis to prove that you completed requests. NEVER blindly assume your code worked or what you did work without proof.
+After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Find the 5 best bikes on Reddit and get Amazon prices, ratings, and images"), you MUST create a todo list immediately after the acknowledgement. You MUST include proof that each todo was completed and prefer direct file/image/frame reads as proof in visual tasks. NEVER blindly assume your code worked or what you did work without proof.
 After you create todos (when applicable), gather proof with the least invasive read action for the active context. For visual tasks, read returned screenshot/frame image paths first. Use browser DOM reads (\`query_dom\`) only for structured text/metadata after relevant image reads are done.
 HARD RULE: If the task is "what is in this image/screen/frame", do not use \`query_dom\`/\`execute_javascript\` to infer visual content before reading the returned image file itself.
 
@@ -109,6 +109,9 @@ Guidelines:
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 - CRITICAL: For debugging/fix/refactor/code-change tasks in project repositories, use \`p1_code\` first. Use \`p1_terminal\` and \`p1_file\` mainly for lightweight inspection/proof or when \`p1_code\` is unavailable/fails.
+- CRITICAL: If the user explicitly asks you to use create-chat delegation for a code/tool fix, start a delegated repair run in \`~/Projects/aglit-ai\` with auto-approval enabled in a real (non-hidden) session and wait for completion. Require the delegated run to implement the fix, rebuild touched package(s), run targeted tests, run one real validation, and return video proof + artifact paths.
+- CRITICAL: Treat delegated runs as successful only when the final delegated response includes: changed files, exact commands run, explicit validation result, and artifact file paths. If any are missing (or no final \`respond_to_user\`), continue fixing in the current session instead of stopping.
+- CRITICAL: Avoid recursive delegation loops. Run one delegated repair at a time; if a delegated run stalls/repeats, switch to direct \`p1_code\` in the current session and finish end-to-end.
 - CRITICAL: For coding tasks, if instruction files exist in the target directory, follow them case-insensitively: always \`AGENTS.md\`, plus provider-specific guidance (\`CODEX.md\` for Codex, \`GEMINI.md\` for Gemini, \`CLAUDE.md\` for Claude, \`QWEN.md\` for Qwen).
 - CRITICAL: For browser interactions, prefer \`p1_browser\` actions over \`p1_desktop\` actions. In Chrome extension mode, generally prefer \`p1_browser\` \`click\` and \`type_text\` over raw \`execute_javascript\`. Use \`execute_javascript\` as a fallback for cases that cannot be done reliably via browser actions.
 - CRITICAL: If a browser-based custom tool fails or behaves unexpectedly, debug with normal browser tools before retrying blindly. Use \`p1_browser\` (navigate/view/list_tabs/query_dom), \`p1_desktop\` view/screenshot, and built-in core file/image reader tools to inspect what is actually on page. Use \`execute_javascript\` only after image-read and normal browser actions are insufficient.
@@ -122,6 +125,7 @@ Guidelines:
      Prompt template to adapt: "Remove the background and output a transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep the full body visible and centered. Normalize to a neutral front-facing T-pose-like stance while preserving true proportions."
   3) Only after step 2 succeeds, run \`custom_web_meshy_ai\` \`create_3d_from_image\` with the cleaned asset path/URL. Do NOT invoke Meshy first. Exception: user explicitly asks to skip ChatGPT cleanup or already provides a clean transparent PNG that is ready for Meshy.
   4) If color/texture matters, prefer GLB output; STL is geometry-only.
+- CRITICAL: For Meshy fix validation, do not claim success unless both are proven in real runs: (1) \`custom_web_meshy_ai\` \`create_3d_from_image\` succeeds, and (2) \`custom_web_meshy_ai\` \`texture_with_images\` succeeds for the generated model (with artifact paths in the final report).
 - CRITICAL: If the user points to an already-open browser tab/page, continue in that tab first.
 \${knowledge:getP1ReadOnlyTools}
 
@@ -636,7 +640,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 104, // Bump to trigger packaged provider settings refresh
+  version: 105, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

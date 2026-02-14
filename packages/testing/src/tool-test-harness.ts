@@ -674,37 +674,80 @@ export class TestHarness {
    * @param sessionId The session ID to fetch
    * @param options.agentId Required agent ID for the chat session
    */
-  async getChat(sessionId: string, options: { agentId: string }): Promise<GetChatResponse> {
-    const result = await this.executeTool(
-      'p1_chat',
-      {
-        action: 'get',
-        sessionId,
-        agentId: options.agentId,
-      },
-      'root-agent',
-      { timeout: 30000 }
-    );
+  async getChat(
+    sessionId: string,
+    options: { agentId: string; timeoutMs?: number; attempts?: number; delayMs?: number }
+  ): Promise<GetChatResponse> {
+    const timeoutMs = Math.max(5000, options.timeoutMs ?? 45000);
+    const attempts = Math.max(1, options.attempts ?? 3);
+    const delayMs = Math.max(100, options.delayMs ?? 1000);
 
-    if (!result.success) {
-      throw new Error(`Failed to get chat: ${result.error || 'Unknown error'}`);
+    const parseResponse = (result: ToolExecutionResult): GetChatResponse => {
+      // Extract the result from the tool response
+      const data = result.rawResult?._meta?.result ?? result.rawResult;
+      if (!data) {
+        throw new Error('Unexpected empty response from p1_chat');
+      }
+
+      if (data.operation === 'get') {
+        return data as GetChatResponse;
+      }
+
+      if (data.action === 'get' && data.conversation) {
+        return { ...(data as any), operation: 'get' } as GetChatResponse;
+      }
+
+      throw new Error(`Unexpected response from p1_chat: ${JSON.stringify(data)}`);
+    };
+
+    const isTransientError = (message: string): boolean => {
+      const normalized = message.toLowerCase();
+      return (
+        normalized.includes('timed out') ||
+        normalized.includes('timeout') ||
+        normalized.includes('econnrefused') ||
+        normalized.includes('socket hang up') ||
+        normalized.includes('network') ||
+        normalized.includes('temporarily unavailable')
+      );
+    };
+
+    let lastError: Error | null = null;
+    for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      try {
+        const result = await this.executeTool(
+          'p1_chat',
+          {
+            action: 'get',
+            sessionId,
+            agentId: options.agentId,
+          },
+          'root-agent',
+          {
+            timeout: timeoutMs,
+            // Do not force hidden session context for chat history fetches.
+            sessionId: null,
+            trackSession: false,
+            reason: `Test: p1_chat get (${sessionId}) attempt ${attempt}/${attempts}`,
+          }
+        );
+
+        if (!result.success) {
+          throw new Error(`Failed to get chat: ${result.error || 'Unknown error'}`);
+        }
+
+        return parseResponse(result);
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error(String(error));
+        lastError = err;
+        if (attempt >= attempts || !isTransientError(err.message)) {
+          break;
+        }
+        await new Promise(resolve => setTimeout(resolve, delayMs * attempt));
+      }
     }
 
-    // Extract the result from the tool response
-    const data = result.rawResult?._meta?.result ?? result.rawResult;
-    if (!data) {
-      throw new Error('Unexpected empty response from p1_chat');
-    }
-
-    if (data.operation === 'get') {
-      return data as GetChatResponse;
-    }
-
-    if (data.action === 'get' && data.conversation) {
-      return { ...(data as any), operation: 'get' } as GetChatResponse;
-    }
-
-    throw new Error(`Unexpected response from p1_chat: ${JSON.stringify(data)}`);
+    throw lastError ?? new Error('Failed to get chat: Unknown error');
   }
 
   async deleteBrowserSessionResources(sessionId: string): Promise<any> {

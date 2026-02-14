@@ -562,6 +562,58 @@ describe('ChatTool', () => {
       loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
+
+    it('should queue follow-up in background when await_response is false', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { loadConversationHistory } = await import('./chat-history-service');
+
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      loadHistoryMock.mockReturnValue([{ role: 'assistant', content: 'Prior answer.' }]);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Background follow up',
+          session_id: 'followup-session',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'followup-session',
+          provider: 'gemini',
+        })
+      );
+      expect(invokeSession).not.toHaveBeenCalled();
+      expect(result.isError).toBe(false);
+      expect(result.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('Follow-up queued for session followup-session'),
+      });
+
+      scheduleSpy.mockRestore();
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
   });
 
   describe('send_message await_final_message', () => {

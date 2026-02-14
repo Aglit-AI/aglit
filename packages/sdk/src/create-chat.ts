@@ -41,6 +41,10 @@ export async function createChat(params: CreateChatInput): Promise<{
 }> {
   const requestId = `create-chat-${Date.now()}`;
   const sessionIdForLogs = params.sessionId ?? `sdk-${requestId}`;
+  const targetAgentId = params.targetAgentId ?? params.executorAgentId;
+  const enableAgentModeDefault =
+    params.executorAgentId === 'root-agent' && targetAgentId === 'root-agent';
+  const enableAgentMode = params.enableAgentMode ?? enableAgentModeDefault;
 
   const result = await executeTool({
     agentId: params.executorAgentId,
@@ -52,10 +56,10 @@ export async function createChat(params: CreateChatInput): Promise<{
         arguments: {
           action: 'send_message',
           message: params.initialText,
-          agent_id: params.targetAgentId ?? params.executorAgentId,
+          agent_id: targetAgentId,
           provider: params.provider,
           context: params.context,
-          enable_agent_mode: params.enableAgentMode ?? false,
+          enable_agent_mode: enableAgentMode,
           attachments: params.attachments,
           x_aglit_ai_tool_reason: params.x_aglit_ai_tool_reason ?? 'SDK: createChat',
         },

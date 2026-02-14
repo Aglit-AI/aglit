@@ -270,6 +270,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       ? ((raw as any).textureImageUrls as unknown[]).map(parseString).filter(Boolean)
       : undefined,
     assetUrl: parseString((raw as any).assetUrl),
+    taskId: parseString((raw as any).taskId),
     downloadTextures: parseBoolean((raw as any).downloadTextures),
     maxWaitMs:
       maxWaitMs && maxWaitMs >= 1000
@@ -377,6 +378,7 @@ const navigateTo = async (
         action: 'navigate',
         url,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
         ...(input.windowId ? { windowId: input.windowId } : {}),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -602,6 +604,25 @@ const setLibrarySearchQuery = async (windowId: string, query: string) => {
   await runBrowserScript(windowId, script, 'Set Meshy library search query').catch(() => null);
 };
 
+const normalizeAssetSelectionResult = (
+  clickedRaw: unknown
+): { clicked: boolean; [k: string]: any } => {
+  if (clickedRaw && typeof clickedRaw === 'object') {
+    return clickedRaw as any;
+  }
+  if (typeof clickedRaw === 'string') {
+    try {
+      const parsed = JSON.parse(clickedRaw);
+      if (parsed && typeof parsed === 'object') {
+        return parsed as any;
+      }
+    } catch {
+      return { clicked: false, raw: clickedRaw };
+    }
+  }
+  return { clicked: false };
+};
+
 const openAssetByTaskIdViaLibrary = async (
   input: NormalizedInput,
   windowId: string,
@@ -611,15 +632,7 @@ const openAssetByTaskIdViaLibrary = async (
   await setLibrarySearchQuery(windowId, taskId);
   await sleep(650);
   const clickedRaw = await clickAssetByTaskId(windowId, taskId).catch(() => null);
-  let clicked: any = clickedRaw;
-  // Some providers return JSON as a string; normalize it.
-  if (typeof clickedRaw === 'string') {
-    try {
-      clicked = JSON.parse(clickedRaw);
-    } catch {
-      clicked = { clicked: false, raw: clickedRaw };
-    }
-  }
+  const clicked: any = normalizeAssetSelectionResult(clickedRaw);
   await sleep(1200);
   const url = await getCurrentUrl(windowId);
   const opened = Boolean((clicked as any)?.clicked);
@@ -1955,21 +1968,37 @@ const fillPromptAndSubmit = async (
       el.textContent = value;
       el.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
-    }
-    return false;
-  };
-
-  const defaultName = (() => {
-    const fromFallback = String(fallbackName || '').trim().replace(/\\s+/g, ' ');
-    if (fromFallback) return fromFallback.slice(0, 90);
-    const fromPrompt = String(prompt || '').trim().replace(/\\s+/g, ' ');
-    if (fromPrompt) return fromPrompt.slice(0, 90);
-    return 'Meshy Asset';
-  })();
-
   const allInputs = Array.from(
-    document.querySelectorAll('textarea, input[type=\"text\"], input:not([type]), [contenteditable=\"true\"]')
+    document.querySelectorAll('textarea, input[type="text"], input[type="checkbox"], [role="checkbox"], input:not([type]), [contenteditable="true"]')
   ).filter(el => isVisible(el));
+
+  // Auto-enable texturing if a likely checkbox is found.
+  for (const el of allInputs) {
+    const c = combinedText(el);
+    const isTextureOpt = c.includes('texturize') || c.includes('texture');
+    if (isTextureOpt) {
+      if (el instanceof HTMLInputElement && el.type === 'checkbox' && !el.checked) {
+        try { el.click(); } catch {}
+      } else if (el.getAttribute?.('role') === 'checkbox' && el.getAttribute('aria-checked') !== 'true') {
+        try { el.click(); } catch {}
+      }
+    }
+  }
+
+  const promptTarget = allInputs
+    .map(el => {
+      const c = combinedText(el);
+      let score = 0;
+      if (el instanceof HTMLTextAreaElement) score += 3;
+      if (el instanceof HTMLElement && el.isContentEditable) score += 2;
+      if (el instanceof HTMLInputElement && el.type === 'checkbox') score -= 10;
+      if (el.getAttribute?.('role') === 'checkbox') score -= 10;
+      if (c.includes('prompt') || c.includes('describe') || c.includes('description') || c.includes('style')) score += 6;
+      if (c.includes('text') || c.includes('details') || c.includes('instruction')) score += 2;
+      if (c.includes('name') || c.includes('title') || c.includes('project') || c.includes('asset')) score -= 5;
+      return { el, score };
+    })
+    .sort((a, b) => b.score - a.score)[0];
 
   const promptTarget = allInputs
     .map(el => {
@@ -2708,8 +2737,24 @@ const clickRigConfirm = async (windowId: string) => {
   return await runBrowserScript(windowId, script, 'Confirm Meshy rig action');
 };
 
-const pickLinkByFormat = (links: Array<{ url: string; text?: string | null }>, format: string) => {
+const isTexturedModelUrl = (url: string): boolean => {
+  const l = String(url || '').toLowerCase();
+  if (!l) return false;
+  if (l.includes('/output/textured')) return true;
+  return /(?:^|[._/-])textured(?:[._/-]|$)/i.test(l);
+};
+
+export const __internal_isTexturedModelUrl = isTexturedModelUrl;
+
+const pickLinkByFormat = (
+  links: Array<{ url: string; text?: string | null }>,
+  format: string,
+  options?: { preferTextured?: boolean; requireTextured?: boolean }
+) => {
   const fmt = (format || 'any').toLowerCase();
+  const shouldFilterForTextured =
+    fmt !== 'stl' && (options?.preferTextured === true || options?.requireTextured === true);
+  const requiresTextured = shouldFilterForTextured && options?.requireTextured === true;
   const isBadUrl = (u: string) => {
     const l = (u || '').toLowerCase();
     if (/\.(json|js|css|map|txt)(\\?|#|$)/i.test(u)) return true;
@@ -2753,10 +2798,9 @@ const pickLinkByFormat = (links: Array<{ url: string; text?: string | null }>, f
   const scoreUrl = (u: string) => {
     const l = (u || '').toLowerCase();
     let s = 0;
+    if (isTexturedModelUrl(u)) s += 80;
     // Prefer canonical "model" outputs if present.
     if (l.includes('/output/model.')) s += 40;
-    if (l.includes('/output/textured')) s += 25;
-    if (l.includes('textured')) s += 15;
     // De-prioritize animation exports by default.
     if (l.includes('animation_') || l.includes('/animation')) s -= 35;
     if (l.includes('walking') || l.includes('run') || l.includes('idle')) s -= 10;
@@ -2769,26 +2813,37 @@ const pickLinkByFormat = (links: Array<{ url: string; text?: string | null }>, f
     return s;
   };
 
+  const filterByTexturePreference = (
+    candidates: Array<{ url: string; text?: string | null }>
+  ): Array<{ url: string; text?: string | null }> => {
+    if (!shouldFilterForTextured) return candidates;
+    const textured = candidates.filter(c => isTexturedModelUrl(c.url));
+    if (textured.length > 0) return textured;
+    return requiresTextured ? [] : candidates;
+  };
+
   if (fmt !== 'any') {
-    const byExt = cleaned
-      .filter(l => matchesExt(l.url, fmt))
-      .sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
+    const byExt = filterByTexturePreference(cleaned.filter(l => matchesExt(l.url, fmt))).sort(
+      (a, b) => scoreUrl(b.url) - scoreUrl(a.url)
+    );
     if (byExt[0]) return byExt[0];
-    const byQuery = cleaned
-      .filter(l => matchesFormatQuery(l.url, fmt))
-      .sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
+    const byQuery = filterByTexturePreference(
+      cleaned.filter(l => matchesFormatQuery(l.url, fmt))
+    ).sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
     if (byQuery[0]) return byQuery[0];
     // Do not guess; a random JSON "download" endpoint is often a status API.
     return null;
   }
 
   // fmt=any: prefer a real model export first.
-  const models = cleaned
-    .filter(l => isLikelyBinaryDownload(l.url))
-    .sort((a, b) => scoreUrl(b.url) - scoreUrl(a.url));
+  const models = filterByTexturePreference(cleaned.filter(l => isLikelyBinaryDownload(l.url))).sort(
+    (a, b) => scoreUrl(b.url) - scoreUrl(a.url)
+  );
   if (models[0]) return models[0];
   return null;
 };
+
+export const __internal_pickLinkByFormat = pickLinkByFormat;
 
 const ensureLibraryPage = async (input: NormalizedInput, windowId: string) => {
   const origin = getOrigin(await getCurrentUrl(windowId));
@@ -3041,6 +3096,45 @@ const getTopLibraryAssetUrl = async (
   const urls = await getLibraryAssetUrls(input, windowId).catch(() => []);
   return urls && urls.length > 0 ? urls[0] : undefined;
 };
+
+type TexturingTaskResolutionInput = {
+  createdUrl: string | undefined;
+  createdSnapshot?: Pick<LibraryAssetSnapshot, 'taskId' | 'url'>;
+  origin: string;
+  awaitMode: boolean;
+};
+
+type TexturingTaskResolutionResult = {
+  createdUrl: string | undefined;
+  createdTaskId: string | undefined;
+  taskResolution: 'created_url' | 'library_snapshot' | 'unresolved';
+};
+
+const resolveTexturingTaskResolution = (
+  input: TexturingTaskResolutionInput
+): TexturingTaskResolutionResult => {
+  let createdUrl = normalizeToMeshyTaskUrl(input.origin, input.createdUrl) || input.createdUrl;
+  let createdTaskId = extractTaskIdFromAnything(createdUrl);
+  let taskResolution: TexturingTaskResolutionResult['taskResolution'] = createdTaskId
+    ? 'created_url'
+    : 'unresolved';
+
+  if (!createdTaskId && input.createdSnapshot?.taskId) {
+    createdTaskId = input.createdSnapshot.taskId;
+    createdUrl = input.createdSnapshot.url || `https://app.meshy.ai/task/${createdTaskId}`;
+    taskResolution = 'library_snapshot';
+  }
+
+  if (input.awaitMode && !createdTaskId) {
+    throw new Error(
+      'Could not resolve the created Meshy task ID for texturing. Refusing to download an unrelated latest asset.'
+    );
+  }
+
+  return { createdUrl, createdTaskId, taskResolution };
+};
+
+export const __internal_resolveTexturingTaskResolution = resolveTexturingTaskResolution;
 
 const getCurrentUrl = async (windowId: string): Promise<string | undefined> => {
   const info = await getPageInfo(windowId, 'Get current URL');
@@ -3379,10 +3473,25 @@ const run = async () => {
   const agentId = resolveAgentId();
   const sessionId = resolveSessionId('web-tools');
   const sessionState = readSessionState(agentId, sessionId);
-  if (!input.windowId && input.reuseWindowId && sessionState?.windowId) {
-    // Explicit opt-in only. Default behavior matches ChatGPT tool semantics:
-    // start a fresh browser automation tab/session unless the caller asks to reuse.
-    (input as any).windowId = sessionState.windowId;
+  const savedWindowId =
+    typeof sessionState?.windowId === 'string' && sessionState.windowId.trim().length > 0
+      ? sessionState.windowId.trim()
+      : undefined;
+  const requestedWindowId =
+    typeof input.windowId === 'string' && input.windowId.trim().length > 0
+      ? input.windowId.trim()
+      : undefined;
+
+  // Never trust arbitrary caller window IDs for Meshy. Reuse is allowed only when the
+  // caller explicitly opts in and the requested ID matches the tool's previously-saved window.
+  const canReuseSavedWindow =
+    input.reuseWindowId &&
+    !!savedWindowId &&
+    (!requestedWindowId || requestedWindowId === savedWindowId);
+  if (!canReuseSavedWindow) {
+    (input as any).windowId = undefined;
+  } else {
+    (input as any).windowId = savedWindowId;
   }
 
   const buildChatDeepLink = () => {
@@ -3488,6 +3597,8 @@ const run = async () => {
       format?: NormalizedInput['format'];
       requireTaskId?: boolean;
       enforceTaskMatch?: boolean;
+      preferTextured?: boolean;
+      requireTextured?: boolean;
     }
   ) => {
     const taskId = extractTaskIdFromAnything(assetUrl);
@@ -3629,7 +3740,12 @@ const run = async () => {
           ? candidates.filter(c => urlMatchesTaskId(String((c as any).url || '')))
           : candidates;
       const pick =
-        scopedCandidates.length > 0 ? pickLinkByFormat(scopedCandidates as any, formatToUse) : null;
+        scopedCandidates.length > 0
+          ? pickLinkByFormat(scopedCandidates as any, formatToUse, {
+              preferTextured: overrides?.preferTextured === true,
+              requireTextured: overrides?.requireTextured === true,
+            })
+          : null;
       const url = pick?.url ? String(pick.url) : null;
 
       return {
@@ -3715,6 +3831,11 @@ const run = async () => {
       }
     }
 
+    if (!pickedUrl && overrides?.requireTextured === true) {
+      throw new Error(
+        'Could not find a textured model download link for the created Meshy task before timeout.'
+      );
+    }
     if (!pickedUrl) {
       throw new Error('Could not find any download links on the Meshy page.');
     }
@@ -4234,16 +4355,37 @@ const run = async () => {
     }
 
     let links: any = null;
-    let downloaded: any = null;
-    let avatar: any = null;
     if (awaitMode) {
-      const dl = await downloadAssetFlow(createdUrl, {
+      let dl = await downloadAssetFlow(createdUrl, {
         requireTaskId: true,
         enforceTaskMatch: true,
+        preferTextured: true,
+        requireTextured: false,
+        maxWaitMs: Math.max(input.maxWaitMs, 5 * 60 * 1000),
       });
+
+      // If we got a geometry-only model but want textured, attempt to trigger texturize UI transition.
+      if (dl.downloaded?.url && !isTexturedModelUrl(dl.downloaded.url)) {
+        await clickTextureUi(nav.windowId).catch(() => null);
+        await sleep(800);
+        await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt).catch(() => null);
+        await sleep(1200);
+        // Wait again for the textured result.
+        dl = await downloadAssetFlow(createdUrl, {
+          requireTaskId: true,
+          enforceTaskMatch: true,
+          preferTextured: true,
+          requireTextured: true,
+          maxWaitMs: Math.max(input.maxWaitMs, 5 * 60 * 1000),
+        });
+      }
+
       links = dl.links;
       downloaded = dl.downloaded;
       avatar = dl.avatar;
+      downloadSelection = dl.picked;
+      downloadFormatRequested = typeof dl.formatRequested === 'string' ? dl.formatRequested : null;
+      downloadFormatUsed = typeof dl.formatUsed === 'string' ? dl.formatUsed : null;
     } else {
       links = await extractDownloadLinks(nav.windowId).catch(() => null);
     }
@@ -4261,6 +4403,9 @@ const run = async () => {
       links,
       downloaded,
       avatar,
+      downloadSelection,
+      downloadFormatRequested,
+      downloadFormatUsed,
       localImagePath,
       createdUrl,
       createdTaskId,
@@ -4273,18 +4418,65 @@ const run = async () => {
       () => []
     );
 
-    const sourceTaskId = extractTaskIdFromAnything(input.assetUrl);
-    if (input.assetUrl) {
-      if (sourceTaskId && !/^https?:\/\//i.test(input.assetUrl)) {
+    const sourceSelection: {
+      requestedAssetUrl: string | null;
+      requestedTaskId: string | null;
+      resolvedAssetUrl: string | null;
+      resolvedTaskId: string | null;
+      autoSelected: boolean;
+      reason: string | null;
+    } = {
+      requestedAssetUrl: input.assetUrl || null,
+      requestedTaskId: extractTaskIdFromAnything(input.assetUrl) || null,
+      resolvedAssetUrl: input.assetUrl || null,
+      resolvedTaskId: null,
+      autoSelected: false,
+      reason: null,
+    };
+
+    if (!sourceSelection.resolvedAssetUrl) {
+      const preferredSource =
+        baselineLibraryAssets.find(a => a?.status === 'completed') ||
+        baselineLibraryAssets.find(a => a?.status === 'in_progress' || a?.status === 'queued') ||
+        baselineLibraryAssets.find(a => a?.status !== 'failed' && a?.status !== 'error') ||
+        baselineLibraryAssets[0];
+      if (preferredSource?.url) {
+        sourceSelection.resolvedAssetUrl = preferredSource.url;
+        sourceSelection.resolvedTaskId = preferredSource.taskId || null;
+        sourceSelection.autoSelected = true;
+        sourceSelection.reason = 'auto_selected_from_library';
+      }
+    }
+
+    const sourceTaskId =
+      sourceSelection.resolvedTaskId ||
+      extractTaskIdFromAnything(sourceSelection.resolvedAssetUrl || undefined);
+    if (sourceTaskId) {
+      sourceSelection.resolvedTaskId = sourceTaskId;
+      if (!sourceSelection.resolvedAssetUrl) {
+        sourceSelection.resolvedAssetUrl = `https://app.meshy.ai/task/${sourceTaskId}`;
+      }
+    }
+
+    if (sourceSelection.resolvedAssetUrl) {
+      if (sourceTaskId && !/^https?:\/\//i.test(sourceSelection.resolvedAssetUrl)) {
         await openAssetByTaskIdViaLibrary(input, nav.windowId, sourceTaskId);
       } else {
-        await safeNavigate(nav.windowId, input.assetUrl, 'Open Meshy asset (for texturing)');
+        await safeNavigate(
+          nav.windowId,
+          sourceSelection.resolvedAssetUrl,
+          'Open Meshy asset (for texturing)'
+        );
         await sleep(Math.min(Math.max(200, input.waitMs), 2000));
         const bad = await pageLooksNotFound(nav.windowId).catch(() => false);
         if (bad && sourceTaskId) {
           await openAssetByTaskIdViaLibrary(input, nav.windowId, sourceTaskId);
         }
       }
+    } else if (awaitMode) {
+      throw new Error(
+        'No source Meshy task could be resolved for texturing. Provide assetUrl (task URL) or create/select an asset first.'
+      );
     }
 
     // Existing uploaded assets usually require entering the Texturize panel first.
@@ -4312,7 +4504,24 @@ const run = async () => {
       await ensureTexturingPage(input, nav.windowId);
       await ensureMeshyReadyForGeneration(nav.windowId);
       if (sourceTaskId) {
-        await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(() => null);
+        const firstSelectResultRaw = await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(
+          () => null
+        );
+        const firstSelectResult = normalizeAssetSelectionResult(firstSelectResultRaw);
+        if (!firstSelectResult.clicked) {
+          await openAssetByTaskIdViaLibrary(input, nav.windowId, sourceTaskId).catch(() => null);
+          await ensureTexturingPage(input, nav.windowId);
+          await ensureMeshyReadyForGeneration(nav.windowId);
+          const secondSelectResultRaw = await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(
+            () => null
+          );
+          const secondSelectResult = normalizeAssetSelectionResult(secondSelectResultRaw);
+          if (!secondSelectResult.clicked) {
+            throw new Error(
+              `Could not select source Meshy task ${sourceTaskId} in the texturing workspace after retrying via library.`
+            );
+          }
+        }
         await sleep(900);
       }
       const textureEntryPostWorkspace = await clickTextureUi(nav.windowId).catch(() => null);
@@ -4496,13 +4705,17 @@ const run = async () => {
         if (top) createdUrl = top;
       }
     }
-    createdUrl = normalizeToMeshyTaskUrl(getOrigin(nav.url), createdUrl) || createdUrl;
-    const createdTaskId = extractTaskIdFromAnything(createdUrl);
-    if (awaitMode && !createdTaskId) {
-      throw new Error(
-        'Could not resolve the created Meshy task ID for texturing. Refusing to download an unrelated latest asset.'
-      );
-    }
+    const texturingTaskResolution = resolveTexturingTaskResolution({
+      createdUrl,
+      createdSnapshot: createdSnapshot
+        ? { taskId: createdSnapshot.taskId, url: createdSnapshot.url }
+        : undefined,
+      origin: getOrigin(nav.url),
+      awaitMode,
+    });
+    createdUrl = texturingTaskResolution.createdUrl;
+    const createdTaskId = texturingTaskResolution.createdTaskId;
+    const taskResolution = texturingTaskResolution.taskResolution;
 
     // Navigate to the new textured task page before checking exports/downloads. Otherwise we can
     // end up waiting on the texturing tool page while the actual task is elsewhere.
@@ -4546,18 +4759,37 @@ const run = async () => {
       downloaded,
       avatar,
       localPaths,
+      sourceSelection,
+      sourceTaskId: sourceTaskId || null,
       createdUrl,
       createdTaskId,
+      taskResolution,
       createdAssetSnapshot: createdSnapshot,
     };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'download_asset') {
-    const dl = await downloadAssetFlow(input.assetUrl);
+    const explicitTaskId = parseString((input as any).taskId);
+    const downloadTarget =
+      input.assetUrl ||
+      (explicitTaskId ? `https://app.meshy.ai/task/${explicitTaskId}` : undefined);
+    const dl = await downloadAssetFlow(
+      downloadTarget,
+      explicitTaskId ? { requireTaskId: true, enforceTaskMatch: true } : undefined
+    );
 
     const info = await getPageInfo(nav.windowId, 'Meshy download page info');
     finalUrl = info.url || finalUrl;
     finalTitle = info.title || finalTitle;
-    data = { ...(dl as any) };
+    data = {
+      ...(dl as any),
+      taskId: (dl as any)?.taskId || explicitTaskId || null,
+      taskUrl:
+        (dl as any)?.taskId && looksLikeUuid((dl as any).taskId)
+          ? `https://app.meshy.ai/task/${String((dl as any).taskId)}`
+          : explicitTaskId && looksLikeUuid(explicitTaskId)
+            ? `https://app.meshy.ai/task/${explicitTaskId}`
+            : null,
+    };
     await closeExtraMeshyTabs(nav.windowId, finalUrl).catch(() => null);
   } else if (input.action === 'download_all_assets') {
     const limit = input.limit;
@@ -4749,12 +4981,28 @@ const run = async () => {
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Meshy view') : undefined;
+  const inferredTaskId =
+    parseString((data as any)?.createdTaskId) ||
+    parseString((data as any)?.taskId) ||
+    parseString((data as any)?.riggedTaskId);
+  const inferredTaskUrl =
+    parseString((data as any)?.createdUrl) ||
+    parseString((data as any)?.riggedUrl) ||
+    (inferredTaskId && looksLikeUuid(inferredTaskId)
+      ? `https://app.meshy.ai/task/${inferredTaskId}`
+      : undefined);
+  const inferredSourceTaskId = parseString((data as any)?.sourceTaskId);
+  const inferredTaskResolution = parseString((data as any)?.taskResolution);
 
   const output: MeshyWebToolOutput = {
     success: true,
     action: input.action,
     prompt: input.prompt,
-    assetUrl: input.assetUrl,
+    assetUrl: input.assetUrl || parseString((data as any)?.sourceSelection?.resolvedAssetUrl),
+    taskId: inferredTaskId,
+    taskUrl: inferredTaskUrl,
+    sourceTaskId: inferredSourceTaskId,
+    taskResolution: inferredTaskResolution,
     url: finalUrl,
     title: finalTitle,
     windowId: nav.windowId,
