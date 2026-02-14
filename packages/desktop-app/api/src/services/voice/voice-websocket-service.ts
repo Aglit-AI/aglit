@@ -311,6 +311,10 @@ const WAKE_WORD_MIN_SUSTAINED_DROP_MS = 1800;
 // After wake word detected with no trailing content, keep listening for this long
 const WAKE_WORD_POST_DETECT_TIMEOUT_MS =
   Number(process.env.AGLIT_WAKE_WORD_POST_DETECT_MS) || 10000;
+// Dedupes converging transport paths for a single utterance, while still allowing
+// users to quickly repeat the same barge-in phrase if needed.
+const WAKE_WORD_UTTERANCE_DEDUPE_MS =
+  Number(process.env.AGLIT_WAKE_WORD_UTTERANCE_DEDUPE_MS) || 1500;
 
 // E2E encryption constants (must match client)
 const AES_GCM_NONCE_LENGTH = 12;
@@ -5477,7 +5481,6 @@ class VoiceWebSocketService {
     // Notify client (with dedupe guard for repeated wake-word detections).
     if (!this.emitWakeWordDetected(session, matchedWord, fullText)) {
       voiceLog(`👂 [WakeWord] Duplicate wake_word_detected event suppressed`);
-      return;
     }
 
     // Process immediately - the transcription already has the complete query
@@ -5510,7 +5513,6 @@ class VoiceWebSocketService {
     // Notify client with combined text
     if (!this.emitWakeWordDetected(session, matchedWord, fullText)) {
       voiceLog(`👂 [WakeWord] Duplicate post-detect wake_word_detected event suppressed`);
-      return;
     }
 
     // Process the utterance
@@ -6019,17 +6021,24 @@ class VoiceWebSocketService {
       }
     }
 
-    // Early guard: dedup identical text arriving within 3s for the same session.
+    // Early guard: dedup identical text arriving within a short burst window
+    // for the same session.
     // Multiple paths (VAD, text_message WS, IPC forward) can converge here with the
     // same utterance; this single check prevents duplicate invocation processing.
     if (chatSessionId && normalizedText) {
       const now = Date.now();
       const recent = this.recentWakeWordProcessed.get(chatSessionId);
-      if (recent && recent.text === normalizedText && now - recent.timestamp < 3000) {
+      if (
+        recent &&
+        recent.text === normalizedText &&
+        now - recent.timestamp < WAKE_WORD_UTTERANCE_DEDUPE_MS
+      ) {
         voiceLog(
           `⚡ [WakeWord] Skipping duplicate processWakeWordUtterance for: "${normalizedText.slice(0, 50)}"`
         );
-        console.log('🎤 [VoiceWS:processWakeWordUtterance] Duplicate text within 3s, skipping');
+        console.log(
+          `🎤 [VoiceWS:processWakeWordUtterance] Duplicate text within ${WAKE_WORD_UTTERANCE_DEDUPE_MS}ms, skipping`
+        );
         return;
       }
       this.recentWakeWordProcessed.set(chatSessionId, { text: normalizedText, timestamp: now });

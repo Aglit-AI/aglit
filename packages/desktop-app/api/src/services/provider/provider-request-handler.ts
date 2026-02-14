@@ -922,7 +922,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      // Provider precedence: session-config > agent config > system default > error
+      // Provider precedence for queued follow-ups: persisted session provider > agent > system.
+      // This preserves provider continuity for existing sessions.
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       const providerFromConfig =
@@ -1869,9 +1870,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      // Provider/Model Precedence: request body > session-config > agent config > system settings > error
-      // Request body provider is used for explicit overrides (e.g., priming specific providers)
-      // Session-config is set by ChatTool when a specific provider is requested
+      // Provider/Model precedence:
+      // 1) Keep existing session provider for recovery/continuation when request provider looks ambient
+      // 2) Explicit request body provider override
+      // 3) Explicit session override from ChatTool (providerSource=session)
+      // 4) Persisted session provider
+      // 5) Agent provider settings
+      // 6) System defaults
       const agentProvider = effectiveAgentProviderSettings?.chatProvider as Provider | undefined;
       const agentModel = effectiveAgentProviderSettings?.chatModel;
       const systemDefaultModel = await getSystemDefaultModel();
