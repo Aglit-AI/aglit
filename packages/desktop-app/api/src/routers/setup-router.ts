@@ -305,6 +305,53 @@ const clearGeminiReloginArtifacts = () => {
   }
 };
 
+const ensureGeminiAuthAndUpdateSettings = () => {
+  const geminiConfigDir = PathManager.getGeminiConfigDir();
+  try {
+    fs.mkdirSync(geminiConfigDir, { recursive: true, mode: 0o700 });
+    const settingsPath = path.join(geminiConfigDir, 'settings.json');
+    let settings: Record<string, any> = {};
+    if (fs.existsSync(settingsPath)) {
+      settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    }
+
+    let changed = false;
+    if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
+      settings.security = {
+        ...(settings.security ?? {}),
+        auth: {
+          ...(settings.security?.auth ?? {}),
+          selectedType: 'oauth-personal',
+        },
+      };
+      changed = true;
+    }
+
+    // Gemini CLI must not self-update from customer machines; we ship the bundled runtime.
+    if (settings?.general?.enableAutoUpdate !== false) {
+      settings.general = {
+        ...(settings.general ?? {}),
+        enableAutoUpdate: false,
+      };
+      changed = true;
+    }
+
+    if (settings?.general?.enableAutoUpdateNotification !== false) {
+      settings.general = {
+        ...(settings.general ?? {}),
+        enableAutoUpdateNotification: false,
+      };
+      changed = true;
+    }
+
+    if (changed) {
+      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+    }
+  } catch (error) {
+    console.warn('⚠️ [Setup] Failed to ensure Gemini auth/update settings:', error);
+  }
+};
+
 // System dependencies management
 function resolveInstallerScript(scriptName: string): string | null {
   const resolved = PathManager.getRuntimeScriptPath(scriptName);
@@ -1222,6 +1269,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           command = wrapWithNode(cliPath);
         }
       } else if (providerId === 'google' || providerId === 'gemini') {
+        ensureGeminiAuthAndUpdateSettings();
         const cliPath = PathManager.getGeminiCliPath();
         command = wrapWithNode(cliPath);
       } else if (providerId === 'qwen') {
@@ -1373,16 +1421,82 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
               }, delayMs);
             };
             const authInputs = ['', '', '/auth', 'auth', ''];
-            const initialDelay = process.platform === 'win32' ? 1600 : 1200;
-            const stepDelay = process.platform === 'win32' ? 900 : 700;
-            authInputs.forEach((input, index) => {
-              const payload = input ? `${input}${authBreak}` : authBreak;
-              const label = input || `<enter-${index + 1}>`;
-              send(payload, initialDelay + index * stepDelay, label);
-            });
-            if (process.platform === 'win32') {
-              send(authBreak, initialDelay + authInputs.length * stepDelay + 1200, 'enter-final');
+            let sequenceSent = false;
+            let readinessUnsubscribe: (() => void) | null = null;
+            let fallbackTimer: NodeJS.Timeout | null = null;
+
+            const cleanupReadinessHooks = () => {
+              if (fallbackTimer) {
+                clearTimeout(fallbackTimer);
+                fallbackTimer = null;
+              }
+              if (readinessUnsubscribe) {
+                try {
+                  readinessUnsubscribe();
+                } catch {}
+                readinessUnsubscribe = null;
+              }
+            };
+
+            const sendAuthSequence = (reason: string) => {
+              if (sequenceSent) {
+                return;
+              }
+              sequenceSent = true;
+              cleanupReadinessHooks();
+
+              const initialDelay = process.platform === 'win32' ? 220 : 160;
+              const stepDelay = process.platform === 'win32' ? 420 : 320;
+              authInputs.forEach((input, index) => {
+                const payload = input ? `${input}${authBreak}` : authBreak;
+                const label = `${input || `<enter-${index + 1}>`} (${reason})`;
+                send(payload, initialDelay + index * stepDelay, label);
+              });
+              if (process.platform === 'win32') {
+                send(
+                  authBreak,
+                  initialDelay + authInputs.length * stepDelay + 700,
+                  `enter-final (${reason})`
+                );
+              }
+            };
+
+            const readyPattern =
+              /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|◇\s+Ready/i;
+            let readinessBuffer = '';
+            try {
+              readinessUnsubscribe = activeTerminalService.addRawStreamSubscriber(
+                windowId,
+                (chunk: string) => {
+                  if (sequenceSent || chunk.length === 0) {
+                    return;
+                  }
+                  const plainChunk = stripAnsi(chunk);
+                  readinessBuffer = `${readinessBuffer}${plainChunk}`;
+                  if (readinessBuffer.length > 8192) {
+                    readinessBuffer = readinessBuffer.slice(-8192);
+                  }
+                  if (readyPattern.test(readinessBuffer)) {
+                    sendAuthSequence('ready-marker');
+                  }
+                },
+                { replayBacklog: true }
+              );
+            } catch (subscribeError) {
+              console.warn(
+                '[Setup] Failed to subscribe for auth readiness; using fallback timer.',
+                {
+                  providerId,
+                  subscribeError,
+                }
+              );
             }
+
+            const fallbackMs = process.platform === 'win32' ? 9000 : 5000;
+            fallbackTimer = setTimeout(() => {
+              sendAuthSequence('fallback-timeout');
+            }, fallbackMs);
+            fallbackTimer.unref?.();
           }
         } catch (writeError) {
           console.warn('[Setup] Failed to send provider login command to terminal:', writeError);

@@ -18,8 +18,6 @@ import * as os from 'os';
 
 import type { Provider } from '@aglit-ai/types';
 
-import { buildProviderAuthSequence } from '../../utils/providerAuth';
-
 const CONFIG = {
   baseUrl: process.env.AGLIT_API_URL || 'http://localhost:49217',
 };
@@ -28,12 +26,15 @@ const PROVIDERS: Provider[] = ['gemini', 'claude', 'codex', 'qwen'];
 
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-const createStubCli = (provider: Provider, dir: string): string => {
+const createStubCli = (
+  provider: Provider,
+  dir: string,
+  options?: { startupDelayMs?: number }
+): string => {
   const scriptPath = path.join(dir, `aglit-oauth-stub-${provider}.js`);
+  const startupDelayMs = Math.max(0, options?.startupDelayMs ?? 0);
   const script = `
 process.stdin.setEncoding('utf8');
-process.stdout.write('AGLIT_TEST_CLI_READY ${provider}\\n');
-
 let buffer = '';
 const handleLine = (line) => {
   const trimmed = line.trim();
@@ -62,14 +63,24 @@ const handleLine = (line) => {
   }
 };
 
-process.stdin.on('data', (chunk) => {
-  buffer += chunk;
-  const parts = buffer.split(/\\r?\\n/);
-  buffer = parts.pop() || '';
-  for (const part of parts) {
-    handleLine(part);
-  }
-});
+const start = () => {
+  process.stdout.write('AGLIT_TEST_CLI_READY ${provider}\\n');
+  process.stdin.on('data', (chunk) => {
+    buffer += chunk;
+    const parts = buffer.split(/\\r?\\n/);
+    buffer = parts.pop() || '';
+    for (const part of parts) {
+      handleLine(part);
+    }
+  });
+};
+
+const startupDelayMs = ${startupDelayMs};
+if (startupDelayMs > 0) {
+  setTimeout(start, startupDelayMs);
+} else {
+  start();
+}
 
 process.stdin.resume();
 `;
@@ -77,13 +88,17 @@ process.stdin.resume();
   return scriptPath;
 };
 
-const launchLoginTerminal = async (provider: Provider, testCliPath: string) => {
+const launchLoginTerminal = async (
+  provider: Provider,
+  testCliPath: string,
+  mode: 'login' | 'relogin' = 'login'
+) => {
   const response = await fetch(
     `${CONFIG.baseUrl}/system/setup/providers/${encodeURIComponent(provider)}/login-terminal`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ testCliPath }),
+      body: JSON.stringify({ testCliPath, mode }),
     }
   );
 
@@ -151,38 +166,29 @@ const waitForTerminalOutput = async (
 };
 
 const testProviderOAuth = async (provider: Provider, stubDir: string) => {
-  const stubCliPath = createStubCli(provider, stubDir);
-  const { windowId } = await launchLoginTerminal(provider, stubCliPath);
-  if (!windowId) {
-    throw new Error(`Missing terminal window ID for ${provider}`);
-  }
-  console.log(`Terminal window for ${provider}: ${windowId}`);
-  await waitForTerminalOutput(
-    windowId,
-    new RegExp(`AGLIT_TEST_CLI_READY ${provider}`, 'g'),
-    1,
-    8000
-  );
-
-  const commands = buildProviderAuthSequence(provider, 'login');
-  for (const command of commands) {
-    const payload = command ? `${command}\r` : '\r';
-    await sendTerminalInput(windowId, payload);
-    await delay(250);
-  }
+  const startupDelayMs = provider === 'gemini' ? 5500 : 0;
+  const stubCliPath = createStubCli(provider, stubDir, { startupDelayMs });
 
   const oauthPattern = new RegExp(`AGLIT_TEST_OAUTH_OPENED ${provider}`, 'g');
-  await waitForTerminalOutput(windowId, oauthPattern, 1, 8000);
+  const readyPattern = new RegExp(`AGLIT_TEST_CLI_READY ${provider}`, 'g');
 
-  const reloginCommands = buildProviderAuthSequence(provider, 'relogin');
-  for (const command of reloginCommands) {
-    const payload = command ? `${command}\r` : '\r';
-    await sendTerminalInput(windowId, payload);
-    await delay(250);
+  const loginSession = await launchLoginTerminal(provider, stubCliPath, 'login');
+  if (!loginSession.windowId) {
+    throw new Error(`Missing login terminal window ID for ${provider}`);
   }
+  console.log(`Login terminal window for ${provider}: ${loginSession.windowId}`);
+  await waitForTerminalOutput(loginSession.windowId, readyPattern, 1, 12000);
+  await waitForTerminalOutput(loginSession.windowId, oauthPattern, 1, 14000);
+  await sendTerminalInput(loginSession.windowId, '\u0003');
 
-  await waitForTerminalOutput(windowId, oauthPattern, 2, 8000);
-  await sendTerminalInput(windowId, '\u0003');
+  const reloginSession = await launchLoginTerminal(provider, stubCliPath, 'relogin');
+  if (!reloginSession.windowId) {
+    throw new Error(`Missing relogin terminal window ID for ${provider}`);
+  }
+  console.log(`Relogin terminal window for ${provider}: ${reloginSession.windowId}`);
+  await waitForTerminalOutput(reloginSession.windowId, readyPattern, 1, 12000);
+  await waitForTerminalOutput(reloginSession.windowId, oauthPattern, 1, 14000);
+  await sendTerminalInput(reloginSession.windowId, '\u0003');
 };
 
 const run = async () => {
@@ -198,7 +204,7 @@ const run = async () => {
     for (const provider of PROVIDERS) {
       console.log(`Testing OAuth open flow for ${provider}...`);
       await testProviderOAuth(provider, stubDir);
-      console.log(`✅ ${provider} OAuth open flow detected (login + relogin)`);
+      console.log(`✅ ${provider} OAuth auto-flow detected (login + relogin)`);
     }
     console.log('All provider OAuth flows detected.');
   } finally {

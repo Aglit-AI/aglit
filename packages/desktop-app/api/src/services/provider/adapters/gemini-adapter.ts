@@ -1345,6 +1345,7 @@ export class GeminiAdapter implements ProviderAdapter {
       if (fs.existsSync(hostSettingsPath)) {
         settings = JSON.parse(fs.readFileSync(hostSettingsPath, 'utf8'));
       }
+      let changed = false;
       if (!settings?.security?.auth?.selectedType) {
         settings.security = {
           ...(settings.security ?? {}),
@@ -1353,6 +1354,26 @@ export class GeminiAdapter implements ProviderAdapter {
             selectedType: 'oauth-personal',
           },
         };
+        changed = true;
+      }
+
+      // Keep runtime deterministic: never let Gemini self-update inside bundled app sessions.
+      if (settings?.general?.enableAutoUpdate !== false) {
+        settings.general = {
+          ...(settings.general ?? {}),
+          enableAutoUpdate: false,
+        };
+        changed = true;
+      }
+      if (settings?.general?.enableAutoUpdateNotification !== false) {
+        settings.general = {
+          ...(settings.general ?? {}),
+          enableAutoUpdateNotification: false,
+        };
+        changed = true;
+      }
+
+      if (changed) {
         fs.writeFileSync(hostSettingsPath, JSON.stringify(settings, null, 2));
       }
     } catch (error) {
