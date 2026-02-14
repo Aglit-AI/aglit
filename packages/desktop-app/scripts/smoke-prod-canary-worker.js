@@ -430,6 +430,8 @@ async function generateSpeechAudio({
           arguments: {
             action: 'speak',
             text,
+            speak_action: 'idle',
+            speak_emotion: 'neutral',
             force_file: true,
             output_path: outputPath,
             x_aglit_ai_tool_reason: reason,
