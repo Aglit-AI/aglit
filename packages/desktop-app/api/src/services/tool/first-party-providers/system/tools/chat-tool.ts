@@ -47,10 +47,30 @@ type HistoryAction =
   | 'refresh'
   | 'errors';
 
-// Exhaustive check helper
-function assertNever(x: never): never {
-  throw new Error(`Unexpected action: ${x}`);
-}
+const VALID_CHAT_ACTIONS: readonly ChatAction[] = [
+  'send_message',
+  'queue_message',
+  'view',
+  'list',
+  'get',
+  'search',
+  'rename',
+  'delete',
+  'delete_all',
+  'refresh',
+  'errors',
+  'set_agent_mode',
+  'set_voice_mode',
+  'set_provider_settings',
+] as const;
+
+const normalizeChatAction = (action: unknown): ChatAction | null => {
+  if (typeof action !== 'string') return null;
+  const normalized = action.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === 'send') return 'send_message';
+  return VALID_CHAT_ACTIONS.includes(normalized as ChatAction) ? (normalized as ChatAction) : null;
+};
 
 import { container } from 'tsyringe';
 import { ChatHistoryTool } from './chat-history-tool';
@@ -113,7 +133,7 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   get description(): string {
-    return 'Unified chat management. Actions: send_message (creates new session or continues existing), view (inspect session), set_agent_mode (toggle auto-approve), list/get/search/rename/delete/delete_all/refresh/errors (history operations).';
+    return 'Unified chat management. Use action="send_message" to create or continue chat sessions (no create/send shorthand). Other actions: queue_message, view, set_agent_mode, set_voice_mode, set_provider_settings, and list/get/search/rename/delete/delete_all/refresh/errors.';
   }
 
   get shortDescription(): string {
@@ -125,36 +145,49 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
-    const action = (args as any).action as ChatAction | undefined;
+    const rawAction = (args as any).action as unknown;
+    if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
+      return this.createErrorResult(
+        'Unsupported action: create. To start a new chat session, use action="send_message" with message and agent_id.'
+      );
+    }
+    const action = normalizeChatAction(rawAction);
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: send_message, view, list, get, search, rename, delete, delete_all, refresh, errors.'
+        `action is required. Valid actions: ${VALID_CHAT_ACTIONS.join(', ')}. Use action="send_message" to start or continue a session.`
       );
     }
+    const normalizedArgs =
+      typeof rawAction === 'string' && rawAction.trim().toLowerCase() !== action
+        ? ({ ...(args as Record<string, any>), action } as P1ChatInput)
+        : args;
 
     // Exhaustive switch ensures all actions are handled
     switch (action) {
       // Direct actions
       case 'send_message':
-        return this.sendMessage(args as SendMessageInput, context);
+        return this.sendMessage(normalizedArgs as SendMessageInput, context);
       case 'queue_message':
-        return this.queueMessage(args as { session_id?: string; message?: string }, context);
+        return this.queueMessage(
+          normalizedArgs as { session_id?: string; message?: string },
+          context
+        );
       case 'view':
-        return this.viewChat(args as ViewInput, context);
+        return this.viewChat(normalizedArgs as ViewInput, context);
       case 'set_agent_mode':
         return this.setAgentMode(
-          args as { sessionId?: string; autoApproveTools?: boolean },
+          normalizedArgs as { sessionId?: string; autoApproveTools?: boolean },
           context
         );
       case 'set_voice_mode':
         return this.setVoiceMode(
-          args as { sessionId?: string; agentId?: string; voiceMode?: boolean },
+          normalizedArgs as { sessionId?: string; agentId?: string; voiceMode?: boolean },
           context
         );
       case 'set_provider_settings':
         return this.setProviderSettings(
-          args as {
+          normalizedArgs as {
             sessionId?: string;
             agentId?: string;
             providerSettings?: ProviderModelSettings | null;
@@ -171,11 +204,12 @@ export class ChatTool extends ChatInvocationTool {
       case 'delete_all':
       case 'refresh':
       case 'errors':
-        return this.chatHistoryTool.execute(args as Record<string, any>, context);
+        return this.chatHistoryTool.execute(normalizedArgs as Record<string, any>, context);
 
       default:
-        // TypeScript will error here if any ChatAction is not handled
-        return assertNever(action);
+        return this.createErrorResult(
+          `Unsupported action: ${String(rawAction)}. Valid actions: ${VALID_CHAT_ACTIONS.join(', ')}.`
+        );
     }
   }
 
@@ -912,6 +946,22 @@ export class ChatTool extends ChatInvocationTool {
           typeof (event as { finalMessage?: string }).finalMessage === 'string'
             ? (event as { finalMessage?: string }).finalMessage
             : undefined;
+        resolveFinal?.();
+        return;
+      }
+
+      if (type === 'session_stop' || type === 'session_error') {
+        const eventMessage =
+          typeof (event as { message?: string }).message === 'string'
+            ? (event as { message?: string }).message
+            : typeof (event as { error?: string }).error === 'string'
+              ? (event as { error?: string }).error
+              : typeof (event as { reason?: string }).reason === 'string'
+                ? (event as { reason?: string }).reason
+                : undefined;
+        if (!finalMessage && !lastAssistantMessage && eventMessage) {
+          lastAssistantMessage = eventMessage;
+        }
         resolveFinal?.();
         return;
       }

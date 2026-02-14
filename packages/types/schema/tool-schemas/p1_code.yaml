@@ -9,12 +9,12 @@ p1_code:
   inputSchema:
     type: object
     additionalProperties: false
-    required: [ action, provider, projectPath ]
+    required: [ provider, projectPath ]
     properties:
       action:
         type: string
-        const: launch
-        description: Action to perform.
+        default: launch
+        description: 'Action to perform. Canonical action is "launch" (aliases "run" and "start" are accepted by runtime).'
       provider:
         type: string
         enum: [ claude, codex, gemini ]

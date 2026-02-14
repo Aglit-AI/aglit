@@ -7,11 +7,14 @@ import {
   SetupStatus,
   ToolExecutionOptions,
 } from '@aglit-ai/types';
+import * as fs from 'fs';
+import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import { updateSessionProfiles } from '../../../chat/chat-history-service';
 import { BackgroundExecutionManager } from '../../../core/background-execution-manager';
 import { BrowserService } from '../../../core/browser/browser-automation-service';
+import { ChromeExtensionService } from '../../../core/browser/chrome-extension-service';
 import { SessionManager } from '../../../core/session-manager';
 import { BrowserProfileService } from '../../../profile/browser-profile-service';
 import {
@@ -55,10 +58,177 @@ export class BrowserProvider {
     return null;
   }
 
+  private isBrowserActionTool(toolName: string): boolean {
+    return (
+      toolName === 'p1_browser' ||
+      toolName === 'p1_browser_session' ||
+      toolName === 'p1_browser_action'
+    );
+  }
+
+  private createActionRecordingResponse(
+    data: Record<string, unknown>,
+    isError: boolean = false,
+    windowId?: string
+  ): CallToolResult {
+    const text = isError
+      ? String(data.error || 'Browser action recording failed')
+      : `Browser action recording update:\n\n${JSON.stringify(data, null, 2)}`;
+    return {
+      content: [{ type: 'text', text }],
+      isError,
+      _meta: {
+        ...(windowId ? { windowId } : {}),
+        toolName: 'p1_browser',
+        ...(isError ? { error: data.error } : { result: data }),
+      },
+    };
+  }
+
+  private async startActionRecording(
+    toolArgs: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    if (!context?.agentId || !context?.sessionId) {
+      return this.createActionRecordingResponse(
+        {
+          success: false,
+          action: 'start_recording_actions',
+          error: 'start_recording_actions requires agentId + sessionId context',
+        },
+        true
+      );
+    }
+    const maxEventsInput = Number(toolArgs.maxActions);
+    const maxEvents = Number.isFinite(maxEventsInput)
+      ? Math.max(1, Math.min(2000, Math.floor(maxEventsInput)))
+      : undefined;
+    const tabId =
+      typeof toolArgs.tabId === 'number' && Number.isFinite(toolArgs.tabId)
+        ? Math.floor(toolArgs.tabId)
+        : undefined;
+    const recordingName =
+      typeof toolArgs.recordingName === 'string' && toolArgs.recordingName.trim().length > 0
+        ? toolArgs.recordingName.trim()
+        : undefined;
+
+    const startResult = await this.chromeExtensionService.startActionRecording({
+      tabId,
+      recordingName,
+      maxEvents,
+    });
+    if (!startResult.success) {
+      return this.createActionRecordingResponse(
+        {
+          success: false,
+          action: 'start_recording_actions',
+          error:
+            startResult.error || 'Failed to start browser action recorder in Chrome extension.',
+        },
+        true
+      );
+    }
+    return this.createActionRecordingResponse({
+      success: true,
+      action: 'start_recording_actions',
+      actionRecordingId: startResult.recordingId || null,
+      recordingName: startResult.recordingName || recordingName || null,
+      startedAt: startResult.startedAt || new Date().toISOString(),
+      recordingActive: true,
+      maxEvents: startResult.maxEvents ?? maxEvents ?? null,
+      trackedTabIds: Array.isArray(startResult.trackedTabIds) ? startResult.trackedTabIds : [],
+      recordedActionCount: 0,
+    });
+  }
+
+  private async stopActionRecording(context?: ToolExecutionContext): Promise<CallToolResult> {
+    if (!context?.agentId || !context?.sessionId) {
+      return this.createActionRecordingResponse(
+        {
+          success: false,
+          action: 'stop_recording_actions',
+          error: 'stop_recording_actions requires agentId + sessionId context',
+        },
+        true
+      );
+    }
+    const stopResult = await this.chromeExtensionService.stopActionRecording();
+    if (!stopResult.success) {
+      return this.createActionRecordingResponse(
+        {
+          success: false,
+          action: 'stop_recording_actions',
+          error: stopResult.error || 'No active browser action recording in the Chrome extension.',
+        },
+        true
+      );
+    }
+    const finishedAt = Date.now();
+    const startedAtIso =
+      typeof stopResult.startedAt === 'string' && stopResult.startedAt.trim().length > 0
+        ? stopResult.startedAt
+        : new Date(finishedAt).toISOString();
+    const endedAtIso =
+      typeof stopResult.endedAt === 'string' && stopResult.endedAt.trim().length > 0
+        ? stopResult.endedAt
+        : new Date(finishedAt).toISOString();
+    const events = Array.isArray(stopResult.events) ? stopResult.events : [];
+    const recordingPayload = {
+      actionRecordingId: stopResult.recordingId ?? null,
+      recordingName: stopResult.recordingName ?? null,
+      startedAt: startedAtIso,
+      endedAt: endedAtIso,
+      durationMs:
+        typeof stopResult.durationMs === 'number' && Number.isFinite(stopResult.durationMs)
+          ? Math.max(0, stopResult.durationMs)
+          : 0,
+      agentId: context.agentId,
+      sessionId: context.sessionId,
+      totalActions: events.length,
+      steps: events,
+    };
+    let recordingPath: string | null = null;
+    try {
+      const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
+      const recordingDir = path.join(sessionPath, 'artifacts', 'browser-action-recordings');
+      await fs.promises.mkdir(recordingDir, { recursive: true });
+      const safeName = String(stopResult.recordingName || 'browser-action-recording')
+        .replace(/[^a-zA-Z0-9_-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      const fileNameBase = safeName.length > 0 ? safeName : 'browser-action-recording';
+      const recordingIdSuffix =
+        typeof stopResult.recordingId === 'string' && stopResult.recordingId.trim().length > 0
+          ? stopResult.recordingId.trim()
+          : `recording-${finishedAt.toString(36)}`;
+      recordingPath = path.join(recordingDir, `${fileNameBase}-${recordingIdSuffix}.json`);
+      await fs.promises.writeFile(recordingPath, JSON.stringify(recordingPayload, null, 2), 'utf8');
+    } catch (error) {
+      console.warn('⚠️ [BrowserProvider] Failed to persist browser action recording:', error);
+    }
+    return this.createActionRecordingResponse({
+      success: true,
+      action: 'stop_recording_actions',
+      actionRecordingId: stopResult.recordingId ?? null,
+      recordingName: stopResult.recordingName ?? null,
+      startedAt: startedAtIso,
+      endedAt: endedAtIso,
+      durationMs:
+        typeof stopResult.durationMs === 'number' && Number.isFinite(stopResult.durationMs)
+          ? Math.max(0, stopResult.durationMs)
+          : 0,
+      recordingActive: false,
+      recordedActionCount: events.length,
+      recordedActions: events,
+      trackedTabIds: Array.isArray(stopResult.trackedTabIds) ? stopResult.trackedTabIds : [],
+      recordingPath,
+    });
+  }
+
   constructor(
     @inject('BrowserService') private browserService: BrowserService,
     @inject('BrowserProfileService') private browserProfileService: BrowserProfileService,
-    @inject('SessionManager') private sessionManager: SessionManager
+    @inject('SessionManager') private sessionManager: SessionManager,
+    @inject(ChromeExtensionService) private chromeExtensionService: ChromeExtensionService
   ) {
     this.backgroundManager = new BackgroundExecutionManager({
       defaultTimeout: BrowserService.TOOL_TIMEOUT_MS,
@@ -196,6 +366,20 @@ export class BrowserProvider {
         throw new Error(`Unknown tool: ${toolName}`);
       }
 
+      const requestedAction =
+        typeof toolArgs.action === 'string'
+          ? toolArgs.action
+          : typeof toolArgs.operation === 'string'
+            ? toolArgs.operation
+            : undefined;
+      const isBrowserActionTool = this.isBrowserActionTool(toolName);
+      if (isBrowserActionTool && requestedAction === 'start_recording_actions') {
+        return await this.startActionRecording(toolArgs, context);
+      }
+      if (isBrowserActionTool && requestedAction === 'stop_recording_actions') {
+        return await this.stopActionRecording(context);
+      }
+
       // Validate that agent ID is provided
       if (!context?.agentId) {
         throw new Error(`Browser tools require an agent ID. Please provide an agent context.`);
@@ -294,13 +478,6 @@ export class BrowserProvider {
         typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
           ? toolArgs.sessionId.trim()
           : context.sessionId;
-
-      const requestedAction =
-        typeof toolArgs.action === 'string'
-          ? toolArgs.action
-          : typeof toolArgs.operation === 'string'
-            ? toolArgs.operation
-            : undefined;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) && (requestedAction ? requestedAction !== 'list' : true);
       if (shouldEnsureSession) {
@@ -402,7 +579,6 @@ export class BrowserProvider {
       const result = needsBrowserLock
         ? await GlobalToolLock.runWithLock(`BrowserProvider:${toolName}`, executeSyncFn)
         : await executeSyncFn();
-
       // Automatically trigger background capture after successful tool execution
       // This ensures screenshots and network dumps are captured for all browser interactions
       if (!result.isError) {

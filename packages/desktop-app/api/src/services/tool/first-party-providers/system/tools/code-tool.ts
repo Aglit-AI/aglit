@@ -21,7 +21,7 @@ import { BaseTool } from '../../base-tool';
 type SupportedCodeProvider = 'claude' | 'codex' | 'gemini';
 
 interface CodeLaunchArgs {
-  action?: 'launch';
+  action?: string;
   provider?: string;
   projectPath?: string;
   oneshot?: boolean;
@@ -61,9 +61,16 @@ export class CodeTool extends BaseTool {
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const parsed = args as CodeLaunchArgs;
-    const action = parsed.action ?? 'launch';
+    const rawAction =
+      typeof parsed.action === 'string' && parsed.action.trim().length > 0
+        ? parsed.action.trim().toLowerCase()
+        : 'launch';
+    const action = rawAction === 'run' || rawAction === 'start' ? 'launch' : rawAction;
     if (action !== 'launch') {
-      return this.createErrorResult(`Unsupported action: ${action}`, { windowId: 'system' });
+      return this.createErrorResult(
+        `Unsupported action: ${rawAction}. p1_code only supports action="launch" (aliases accepted: "run", "start").`,
+        { windowId: 'system' }
+      );
     }
 
     const provider = this.parseProvider(parsed.provider);
@@ -167,8 +174,10 @@ export class CodeTool extends BaseTool {
         })();
       }
 
-      const taskSubmitted = !oneshot && task.length > 0;
+      const taskSubmitted = task.length > 0;
       const mode = oneshot ? 'oneshot' : 'interactive';
+      const actionNote =
+        rawAction !== 'launch' ? ` Interpreted action "${rawAction}" as "launch".` : '';
       return this.createSuccessResult(
         {
           action: 'launch',
@@ -184,7 +193,7 @@ export class CodeTool extends BaseTool {
           taskSubmitted,
         },
         'system',
-        `Started ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.`
+        `Started ${provider} code session in ${mode} mode at ${projectPath}. Terminal ID: ${terminal.windowId}.${actionNote}`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

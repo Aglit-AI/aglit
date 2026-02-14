@@ -64,6 +64,39 @@ interface ExtensionSetFileInputFilesResult {
   error?: string;
 }
 
+interface ExtensionActionRecordingEvent {
+  sequence: number;
+  timestamp: number;
+  timestampIso: string;
+  eventType: string;
+  tabId: number;
+  url?: string;
+  title?: string;
+  details?: Record<string, unknown>;
+}
+
+interface ExtensionStartActionRecordingResult {
+  success: boolean;
+  recordingId?: string;
+  recordingName?: string;
+  startedAt?: string;
+  maxEvents?: number;
+  trackedTabIds?: number[];
+  error?: string;
+}
+
+interface ExtensionStopActionRecordingResult {
+  success: boolean;
+  recordingId?: string;
+  recordingName?: string;
+  startedAt?: string;
+  endedAt?: string;
+  durationMs?: number;
+  trackedTabIds?: number[];
+  events?: ExtensionActionRecordingEvent[];
+  error?: string;
+}
+
 interface ExtensionAvailabilityOptions {
   skipAvailabilityCheck?: boolean;
 }
@@ -1131,6 +1164,133 @@ export class ChromeExtensionService {
       return { success: true };
     }
     return { success: false, error: response.error || 'Failed to switch tab' };
+  }
+
+  async startActionRecording(options?: {
+    tabId?: number;
+    recordingId?: string;
+    recordingName?: string;
+    maxEvents?: number;
+    skipAvailabilityCheck?: boolean;
+  }): Promise<ExtensionStartActionRecordingResult> {
+    try {
+      const available = await this.ensureAvailable(options);
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'startActionRecording',
+          tabId: options?.tabId,
+          recordingId: options?.recordingId,
+          recordingName: options?.recordingName,
+          maxEvents: options?.maxEvents,
+        },
+        10000
+      );
+
+      if (!response?.ok) {
+        return {
+          success: false,
+          error: response?.error || 'Failed to start action recording',
+        };
+      }
+
+      return {
+        success: true,
+        recordingId:
+          typeof response.recordingId === 'string' ? response.recordingId : options?.recordingId,
+        recordingName:
+          typeof response.recordingName === 'string'
+            ? response.recordingName
+            : options?.recordingName,
+        startedAt: typeof response.startedAt === 'string' ? response.startedAt : undefined,
+        maxEvents:
+          typeof response.maxEvents === 'number' && Number.isFinite(response.maxEvents)
+            ? response.maxEvents
+            : undefined,
+        trackedTabIds: Array.isArray(response.trackedTabIds)
+          ? response.trackedTabIds.filter((tabId: unknown) => Number.isInteger(tabId))
+          : undefined,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async stopActionRecording(
+    options?: ExtensionAvailabilityOptions
+  ): Promise<ExtensionStopActionRecordingResult> {
+    try {
+      const available = await this.ensureAvailable(options);
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'stopActionRecording',
+        },
+        10000
+      );
+
+      if (!response?.ok) {
+        return {
+          success: false,
+          error: response?.error || 'Failed to stop action recording',
+        };
+      }
+
+      const rawEvents = Array.isArray(response.events) ? response.events : null;
+      const events = rawEvents
+        ? rawEvents
+            .map(
+              (event: any): ExtensionActionRecordingEvent => ({
+                sequence: Number(event?.sequence || 0),
+                timestamp: Number(event?.timestamp || 0),
+                timestampIso: String(event?.timestampIso || ''),
+                eventType: String(event?.eventType || 'unknown'),
+                tabId: Number(event?.tabId || 0),
+                url: typeof event?.url === 'string' ? event.url : undefined,
+                title: typeof event?.title === 'string' ? event.title : undefined,
+                details:
+                  event?.details && typeof event.details === 'object'
+                    ? (event.details as Record<string, unknown>)
+                    : undefined,
+              })
+            )
+            .filter(
+              (event: ExtensionActionRecordingEvent) =>
+                Number.isFinite(event.sequence) && Number.isFinite(event.tabId)
+            )
+        : undefined;
+
+      return {
+        success: true,
+        recordingId: typeof response.recordingId === 'string' ? response.recordingId : undefined,
+        recordingName:
+          typeof response.recordingName === 'string' ? response.recordingName : undefined,
+        startedAt: typeof response.startedAt === 'string' ? response.startedAt : undefined,
+        endedAt: typeof response.endedAt === 'string' ? response.endedAt : undefined,
+        durationMs:
+          typeof response.durationMs === 'number' && Number.isFinite(response.durationMs)
+            ? response.durationMs
+            : undefined,
+        trackedTabIds: Array.isArray(response.trackedTabIds)
+          ? response.trackedTabIds.filter((tabId: unknown) => Number.isInteger(tabId))
+          : undefined,
+        events,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
   }
 
   /**

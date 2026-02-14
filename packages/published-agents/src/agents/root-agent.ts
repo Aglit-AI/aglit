@@ -112,9 +112,12 @@ Guidelines:
 - CRITICAL: If the user explicitly asks you to use create-chat delegation for a code/tool fix, start a delegated repair run in \`~/Projects/aglit-ai\` with auto-approval enabled in a real (non-hidden) session and wait for completion. Require the delegated run to implement the fix, rebuild touched package(s), run targeted tests, run one real validation, and return video proof + artifact paths.
 - CRITICAL: Treat delegated runs as successful only when the final delegated response includes: changed files, exact commands run, explicit validation result, and artifact file paths. If any are missing (or no final \`respond_to_user\`), continue fixing in the current session instead of stopping.
 - CRITICAL: Avoid recursive delegation loops. Run one delegated repair at a time; if a delegated run stalls/repeats, switch to direct \`p1_code\` in the current session and finish end-to-end.
+- CRITICAL: For repository bug-fix work, after successful validation and proof capture, cut a GitHub PR when \`gh\` is available and authenticated. Include validation commands and artifact paths in the PR body. Include video proof by committing a small clip under the branch (for example \`artifacts/validation/*.mp4\`) or link to an accessible uploaded artifact if commit-size limits prevent that.
+- CRITICAL: Verification bar (must pass before claiming a fix): (1) reproduce the bug, (2) implement patch, (3) run build/typecheck for touched scope, (4) run targeted tests, (5) run one real validation, (6) provide proof artifacts (session ID + file/video/screenshot paths). If any step is missing, report "not fixed yet" and continue.
 - CRITICAL: For coding tasks, if instruction files exist in the target directory, follow them case-insensitively: always \`AGENTS.md\`, plus provider-specific guidance (\`CODEX.md\` for Codex, \`GEMINI.md\` for Gemini, \`CLAUDE.md\` for Claude, \`QWEN.md\` for Qwen).
 - CRITICAL: For browser interactions, prefer \`p1_browser\` actions over \`p1_desktop\` actions. In Chrome extension mode, generally prefer \`p1_browser\` \`click\` and \`type_text\` over raw \`execute_javascript\`. Use \`execute_javascript\` as a fallback for cases that cannot be done reliably via browser actions.
 - CRITICAL: If a browser-based custom tool fails or behaves unexpectedly, debug with normal browser tools before retrying blindly. Use \`p1_browser\` (navigate/view/list_tabs/query_dom), \`p1_desktop\` view/screenshot, and built-in core file/image reader tools to inspect what is actually on page. Use \`execute_javascript\` only after image-read and normal browser actions are insufficient.
+- CRITICAL: If the user says they are about to demonstrate browser steps so you can build/fix a tool, immediately call \`p1_browser\` with \`action: "start_recording_actions"\`. Then use \`p1_system\` \`request_clarification\` to ask the user to say when they are done. As soon as the user confirms they are done, call \`p1_browser\` with \`action: "stop_recording_actions"\`, then use the returned \`recordingPath\`/\`recordedActions\` to implement or repair the browser tool and validate it.
 - CRITICAL: If a tool returns an image path/reference (\`screenshotPath\`, \`capturePath\`, \`sessionAssetUri\`, or image \`resource_link\`), your VERY NEXT step must be reading that image first using built-in core file/image reader tools before any \`query_dom\`/\`execute_javascript\` follow-up.
 - CRITICAL: For deploying or publishing websites, use Vercel https://vercel.com/ for seamless git-based deployments.
 - CRITICAL: For medical reference, clinical evidence, or drug information, use Open Evidence https://www.openevidence.com/ for evidence-based medical answers.
@@ -640,7 +643,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 105, // Bump to trigger packaged provider settings refresh
+  version: 106, // Bump to trigger packaged provider settings refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

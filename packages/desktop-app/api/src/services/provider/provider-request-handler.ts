@@ -899,6 +899,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       );
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
+      let sessionPersistedProvider: Provider | undefined;
       let sessionConfigModel: string | undefined;
       if (fs.existsSync(sessionConfigPath)) {
         try {
@@ -909,9 +910,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           };
           const providerSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
-          if (providerSource === 'session' && parsed.providerSettings?.chatProvider) {
-            sessionConfigProvider = normalizeProvider(parsed.providerSettings.chatProvider);
+          if (parsed.providerSettings?.chatProvider) {
+            sessionPersistedProvider = normalizeProvider(parsed.providerSettings.chatProvider);
             sessionConfigModel = parsed.providerSettings.chatModel || undefined;
+          }
+          if (providerSource === 'session' && sessionPersistedProvider) {
+            sessionConfigProvider = sessionPersistedProvider;
           }
         } catch {
           // Ignore malformed config and fall back to agent/system defaults.
@@ -922,6 +926,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const systemDefaultProvider = await getSystemDefaultProvider();
 
       const providerFromConfig =
+        sessionPersistedProvider ??
         sessionConfigProvider ??
         normalizeProvider(agentConfig?.providerSettings?.chatProvider) ??
         systemDefaultProvider;
@@ -1822,6 +1827,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       ]);
       const sessionConfigPath = path.join(sessionPath, 'session-config.json');
       let sessionConfigProvider: Provider | undefined;
+      let sessionPersistedProvider: Provider | undefined;
       let sessionConfigModel: string | undefined;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
@@ -1836,11 +1842,14 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
-          if (parsed.providerSettings?.chatProvider && sessionConfigProviderSource === 'session') {
-            sessionConfigProvider = normalizeProvider(
+          if (parsed.providerSettings?.chatProvider) {
+            sessionPersistedProvider = normalizeProvider(
               parsed.providerSettings.chatProvider
             ) as Provider;
             sessionConfigModel = parsed.providerSettings.chatModel || undefined;
+          }
+          if (sessionPersistedProvider && sessionConfigProviderSource === 'session') {
+            sessionConfigProvider = sessionPersistedProvider;
             verboseLog(
               `â„¹ï¸ [ProviderInvocationRouter] Found session-config provider override: ${sessionConfigProvider}`
             );
@@ -1872,10 +1881,37 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const normalizedRequestBodyProvider = requestBodyProvider
         ? normalizeProvider(requestBodyProvider as string)
         : undefined;
+      const normalizedAgentProvider = agentProvider
+        ? (normalizeProvider(agentProvider as string) as Provider)
+        : undefined;
+      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
+      const sessionHasHistory = (() => {
+        try {
+          return fs.existsSync(conversationLogPath) && fs.statSync(conversationLogPath).size > 0;
+        } catch {
+          return false;
+        }
+      })();
+      const requestMatchesAmbientDefault =
+        !!normalizedRequestBodyProvider &&
+        (normalizedRequestBodyProvider === normalizedAgentProvider ||
+          normalizedRequestBodyProvider === systemDefaultProvider);
+      const shouldKeepSessionProvider =
+        !!sessionPersistedProvider &&
+        !!normalizedRequestBodyProvider &&
+        normalizedRequestBodyProvider !== sessionPersistedProvider &&
+        sessionConfigProviderSource !== 'session' &&
+        (isRecoverySession === true || (sessionHasHistory && requestMatchesAmbientDefault));
 
       let effectiveProviderForAgent: Provider;
       let providerSource: 'request' | 'session' | 'agent' | 'system' | null = null;
-      if (normalizedRequestBodyProvider) {
+      if (shouldKeepSessionProvider && sessionPersistedProvider) {
+        effectiveProviderForAgent = sessionPersistedProvider;
+        providerSource = 'session';
+        verboseLog(
+          `â„¹ï¸ [ProviderInvocationRouter] Keeping session provider ${effectiveProviderForAgent} (ignoring ambient request provider ${normalizedRequestBodyProvider})`
+        );
+      } else if (normalizedRequestBodyProvider) {
         effectiveProviderForAgent = normalizedRequestBodyProvider;
         providerSource = 'request';
         verboseLog(
@@ -1886,6 +1922,12 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         providerSource = 'session';
         verboseLog(
           `â„¹ï¸ [ProviderInvocationRouter] Using session-config provider override: ${effectiveProviderForAgent}`
+        );
+      } else if (sessionPersistedProvider) {
+        effectiveProviderForAgent = sessionPersistedProvider;
+        providerSource = 'session';
+        verboseLog(
+          `â„¹ï¸ [ProviderInvocationRouter] Using persisted session provider: ${effectiveProviderForAgent}`
         );
       } else if (agentProvider) {
         effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;
@@ -2310,8 +2352,6 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
         sessionContextForPrompt
       );
       endAppendContext();
-
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
       let persistedRequestAttachments: SessionMessageAttachment[] = [];
       let requestImageAttachment: { path: string; mimeType: string } | undefined;

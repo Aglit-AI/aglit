@@ -31,6 +31,8 @@ p1_browser:
             query_dom,
             add_script,
             update_script,
+            start_recording_actions,
+            stop_recording_actions,
             list_tabs,
             open_tab,
             close_tab,
@@ -154,6 +156,14 @@ p1_browser:
       requiresDebugger:
         type: boolean
         description: "Whether this script requires Chrome debugger (CDP) permissions."
+      recordingName:
+        type: string
+        description: "Optional name for a manual browser action recording session (used by start_recording_actions)."
+      maxActions:
+        type: integer
+        minimum: 1
+        maximum: 500
+        description: "Maximum number of manual browser actions to capture before recording stops collecting new steps."
       # Tab params
       tabId:
         type: integer
@@ -399,6 +409,62 @@ p1_browser:
       activeTabMatches:
         type: boolean
         description: "Whether the active tab matches the script."
+      actionRecordingId:
+        type: string
+        description: "Manual browser action recording identifier."
+      recordingName:
+        type: string
+        description: "Manual browser action recording name."
+      recordingActive:
+        type: boolean
+        description: "Whether manual browser action recording is currently active."
+      startedAt:
+        type: string
+        description: "ISO timestamp when manual browser action recording started."
+      endedAt:
+        type: string
+        description: "ISO timestamp when manual browser action recording ended."
+      durationMs:
+        type: number
+        description: "Manual browser action recording duration in milliseconds."
+      recordedActionCount:
+        type: integer
+        description: "Number of manual browser actions captured in the recording."
+      recordingPath:
+        type: string
+        description: "Session-local JSON file path containing the full recorded manual browser action sequence."
+      recordedActions:
+        type: array
+        items:
+          type: object
+          properties:
+            sequence:
+              type: integer
+              description: "Monotonic action index in the recording."
+            timestamp:
+              type: number
+              description: "Unix timestamp (ms) when this action completed."
+            timestampIso:
+              type: string
+              description: "ISO timestamp for this action."
+            eventType:
+              type: string
+              description: "Captured user event type (click, input, change, submit, keydown_enter, scroll, etc)."
+            tabId:
+              type: integer
+              description: "Chrome tab ID where the action was captured."
+            url:
+              type: string
+              description: "Page URL where the event occurred."
+            title:
+              type: string
+              description: "Page title where the event occurred."
+            details:
+              type: object
+              description: "Sanitized event-specific details (selector, coordinates, typed value, etc.)."
+              additionalProperties: true
+          additionalProperties: false
+        description: "Recorded manual browser actions captured between start_recording_actions and stop_recording_actions."
       # Tab output
       tabs:
         type: array

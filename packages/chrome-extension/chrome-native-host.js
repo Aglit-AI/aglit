@@ -752,6 +752,26 @@ function handleMessage(message) {
       });
       break;
 
+    case 'startActionRecording':
+      sendMessage({
+        type: 'startActionRecording',
+        tabId: message.tabId,
+        recordingId: message.recordingId,
+        recordingName: message.recordingName,
+        maxEvents: message.maxEvents,
+        requestId: message.requestId,
+        auth: createMessageAuth('startActionRecording'),
+      });
+      break;
+
+    case 'stopActionRecording':
+      sendMessage({
+        type: 'stopActionRecording',
+        requestId: message.requestId,
+        auth: createMessageAuth('stopActionRecording'),
+      });
+      break;
+
     case 'status':
       sendMessage({
         type: 'status',

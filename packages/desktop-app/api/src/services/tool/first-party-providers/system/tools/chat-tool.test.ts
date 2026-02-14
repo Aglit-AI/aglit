@@ -661,6 +661,50 @@ describe('ChatTool', () => {
       expect(result._meta?.finalMessage).toBe('All set.');
       expect(Array.isArray(result._meta?.awaitFinalMessagePartials)).toBe(true);
     });
+
+    it('should resolve on session_stop and return terminal context without timeout', async () => {
+      jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop');
+      const resultPromise = chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Hello',
+          agent_id: 'test-agent',
+          await_final_message: true,
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-stop', 'test-agent', {
+          type: 'message_added',
+          message: {
+            role: 'assistant',
+            content:
+              '⚠️ Gemini exited without returning a response. You may need to switch models or retry in a moment.',
+          },
+        });
+      }, 0);
+
+      setTimeout(() => {
+        emitGlobalSessionEvent('test-session-stop', 'test-agent', {
+          type: 'session_stop',
+          success: false,
+          reason: 'Exited with code: 1',
+        });
+      }, 10);
+
+      const result: CallToolResult = await resultPromise;
+
+      expect(result.isError).toBe(false);
+      expect(result.content).toEqual([
+        {
+          type: 'text',
+          text: 'Exited with code: 1',
+        },
+      ]);
+      expect(result._meta?.awaitFinalMessage).toBe(true);
+      expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
+    });
   });
 
   describe('action routing', () => {

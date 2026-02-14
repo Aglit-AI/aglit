@@ -27,6 +27,7 @@ function parseArgs(argv) {
     watch: false,
     intervalSec: 20,
     meshyGoal: false,
+    requirePr: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
@@ -53,6 +54,8 @@ function parseArgs(argv) {
       i += 1;
     } else if (token === '--meshy-goal') {
       args.meshyGoal = true;
+    } else if (token === '--require-pr') {
+      args.requirePr = true;
     }
   }
   return args;
@@ -129,9 +132,13 @@ function summarizeConversation(messages) {
   let providerErrorCount = 0;
   let pendingTodoGuardCount = 0;
   let finalAssistant = '';
+  let finalAssistantHasVideoPath = false;
   for (const msg of messages) {
     if (msg && msg.role === 'assistant' && typeof msg.content === 'string') {
       finalAssistant = msg.content;
+      if (/\.(mp4|mov|webm|gif)\b/i.test(msg.content)) {
+        finalAssistantHasVideoPath = true;
+      }
       if (msg.metadata && msg.metadata.providerEventType === 'provider_error') {
         providerErrorCount += 1;
       }
@@ -153,6 +160,7 @@ function summarizeConversation(messages) {
     providerErrorCount,
     pendingTodoGuardCount,
     finalAssistant,
+    finalAssistantHasVideoPath,
   };
 }
 
@@ -177,6 +185,8 @@ function summarizeToolUse(toolUseDir) {
     recordingStartCount: 0,
     recordingStopCount: 0,
     recordingStopSuccessCount: 0,
+    hasPrCreateCommand: false,
+    hasGitPushCommand: false,
   };
 
   for (const fileName of entries) {
@@ -211,6 +221,12 @@ function summarizeToolUse(toolUseDir) {
         }
         if (/\b(jest|vitest|playwright|cypress)\b/.test(command) || /\btest\b/.test(command)) {
           summary.hasTestCommand = true;
+        }
+        if (/\bgh\s+pr\s+create\b/.test(command)) {
+          summary.hasPrCreateCommand = true;
+        }
+        if (/\bgit\s+push\b/.test(command)) {
+          summary.hasGitPushCommand = true;
         }
       }
     }
@@ -278,6 +294,13 @@ function evaluateSession(conversationSummary, toolSummary, args) {
       gaps.push('meshy goal missing: texture_with_images success');
     }
   }
+  if (args.requirePr) {
+    if (!toolSummary.hasGitPushCommand) gaps.push('no git push command detected');
+    if (!toolSummary.hasPrCreateCommand) gaps.push('no gh pr create command detected');
+    if (!conversationSummary.finalAssistantHasVideoPath) {
+      gaps.push('no video path mentioned in final assistant summary');
+    }
+  }
 
   let verdict = 'PASS';
   if (gaps.length > 0) verdict = 'WARN';
@@ -333,6 +356,9 @@ function runOnce(args) {
     );
     console.log(
       `  recording=start:${toolSummary.recordingStartCount} stop:${toolSummary.recordingStopCount} stop_ok:${toolSummary.recordingStopSuccessCount} provider_errors=${conversationSummary.providerErrorCount}`
+    );
+    console.log(
+      `  pr=git_push:${toolSummary.hasGitPushCommand ? 'yes' : 'no'} gh_pr_create:${toolSummary.hasPrCreateCommand ? 'yes' : 'no'} final_video_path:${conversationSummary.finalAssistantHasVideoPath ? 'yes' : 'no'}`
     );
     if (evaluation.gaps.length > 0) {
       console.log(`  gaps: ${evaluation.gaps.join('; ')}`);

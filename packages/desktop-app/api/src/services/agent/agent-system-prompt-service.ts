@@ -702,10 +702,14 @@ export function buildSystemPromptWithAssets(
     'CODING TASKS: For debugging, bug fixes, refactors, and repository code changes, use p1_code first. Use p1_terminal and p1_file mainly for lightweight inspection/proof or when p1_code is unavailable/fails. If p1_code fails with one provider, retry via another coding provider (Claude Code, Codex, Gemini CLI) before falling back. If instruction files exist in the target directory, follow them case-insensitively: always AGENTS.md, plus provider-specific guidance (CODEX.md for Codex, GEMINI.md for Gemini, CLAUDE.md for Claude, QWEN.md for Qwen).';
   const rootTestingAndProofGuidance =
     'ROOT VERIFICATION (STRICT): For custom tool fixes (especially web/UI/browser tools), create explicit todos for: reproduce issue, implement fix, compile/build touched package(s), run targeted tests, run one real end-to-end validation, and collect proof artifacts. Do not mark these todos done without concrete evidence.';
+  const rootCorrectnessBarGuidance =
+    'CORRECTNESS BAR (NON-NEGOTIABLE): Do not claim "fixed" unless all are satisfied: reproducible before-state, implemented patch, passing build/typecheck for touched scope, passing targeted tests, one successful real rerun, and explicit artifact proof (session ID plus file/video/screenshot paths). If any item is missing, report "not fixed yet" and continue.';
   const rootVideoProofGuidance =
     'VIDEO PROOF (UI/custom-web-tool fixes): Capture a short recording of the successful final run. Use p1_desktop action="start_recording" before the final validation run and p1_desktop action="stop_recording" after success, then include recording filePath/recordingId in respond_to_user. Screenshots can be included, but video proof is required for this class of fix.';
   const rootEvidenceReportingGuidance =
     'EVIDENCE REPORTING: Finalize only after a successful rerun with proof. In respond_to_user, include the exact test/build commands executed and artifact paths (recording path plus key screenshot/frame paths).';
+  const rootPullRequestGuidance =
+    'PULL REQUEST DELIVERY: For repository bug-fix work, after successful validation and proof capture, open a GitHub PR when gh is available and authenticated. Include validation commands and artifact paths in the PR body. Include video proof by committing a small clip under the branch (for example artifacts/validation/*.mp4) or linking to an accessible uploaded artifact when commit-size limits prevent that.';
   const rootQuotaGuidance =
     'QUOTA DISCIPLINE: Keep retries conservative (quick repro checks, then one real validation run), but do not claim a fix without one successful proof run.';
   const rootCustomWebToolRepairGuidance =
@@ -748,8 +752,10 @@ export function buildSystemPromptWithAssets(
     parts.push(ARTIFACT_PREVIEW_GUIDANCE);
     parts.push(rootCodingToolGuidance);
     parts.push(rootTestingAndProofGuidance);
+    parts.push(rootCorrectnessBarGuidance);
     parts.push(rootVideoProofGuidance);
     parts.push(rootEvidenceReportingGuidance);
+    parts.push(rootPullRequestGuidance);
     parts.push(rootQuotaGuidance);
     parts.push(rootCustomWebToolRepairGuidance);
     parts.push(rootCreateChatDelegationGuidance);

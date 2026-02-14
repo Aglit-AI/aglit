@@ -337,7 +337,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
 };
 
 const installNoNewTabGuard = async (windowId: string) => {
-  // Keep this as a no-op so Meshy can freely open dedicated tabs/windows when needed.
+  // Keep this as a no-op so Meshy can open dedicated tabs/windows when needed.
   return { installed: false, disabled: true, windowId };
 };
 
@@ -1905,7 +1905,20 @@ const fillPromptAndSubmit = async (
   const script = `(() => {
   const prompt = ${JSON.stringify(prompt || '')};
   const fallbackName = ${JSON.stringify(options?.fallbackName || '')};
-  const lower = (s) => (s || '').toLowerCase();
+  const lower = (s) => String(s || '').toLowerCase();
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const deriveNameFromPrompt = (value) => {
+    const cleaned = clean(value).replace(/[.,:;!?]+/g, ' ').trim();
+    if (!cleaned) return 'Meshy Asset';
+    const words = cleaned.split(/\\s+/).filter(Boolean).slice(0, 5);
+    const title = words
+      .join(' ')
+      .replace(/\\b(a|an|the|please|make|create|generate|with|and|for|of|to)\\b/gi, ' ')
+      .replace(/\\s+/g, ' ')
+      .trim();
+    return title ? title.slice(0, 60) : 'Meshy Asset';
+  };
+  const defaultName = clean(fallbackName) || deriveNameFromPrompt(prompt);
 
   const isVisible = (el) => {
     if (!el || !(el instanceof Element)) return false;
@@ -1961,6 +1974,7 @@ const fillPromptAndSubmit = async (
       el.focus();
       el.value = value;
       el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
       return true;
     }
     if (el.isContentEditable) {
@@ -1968,6 +1982,10 @@ const fillPromptAndSubmit = async (
       el.textContent = value;
       el.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
+    }
+    return false;
+  };
+
   const allInputs = Array.from(
     document.querySelectorAll('textarea, input[type="text"], input[type="checkbox"], [role="checkbox"], input:not([type]), [contenteditable="true"]')
   ).filter(el => isVisible(el));
@@ -1985,7 +2003,7 @@ const fillPromptAndSubmit = async (
     }
   }
 
-  const promptTarget = allInputs
+  const promptCandidate = allInputs
     .map(el => {
       const c = combinedText(el);
       let score = 0;
@@ -2000,20 +2018,7 @@ const fillPromptAndSubmit = async (
     })
     .sort((a, b) => b.score - a.score)[0];
 
-  const promptTarget = allInputs
-    .map(el => {
-      const c = combinedText(el);
-      let score = 0;
-      if (el instanceof HTMLTextAreaElement) score += 3;
-      if (el instanceof HTMLElement && el.isContentEditable) score += 2;
-      if (c.includes('prompt') || c.includes('describe') || c.includes('description') || c.includes('style')) score += 6;
-      if (c.includes('text') || c.includes('details') || c.includes('instruction')) score += 2;
-      if (c.includes('name') || c.includes('title') || c.includes('project') || c.includes('asset')) score -= 5;
-      return { el, score };
-    })
-    .sort((a, b) => b.score - a.score)[0];
-
-  const promptField = promptTarget && promptTarget.score > -2 ? promptTarget.el : null;
+  const promptField = promptCandidate && promptCandidate.score > -2 ? promptCandidate.el : null;
   const promptSet = promptField ? setValue(promptField, prompt) : false;
 
   const nameField = allInputs.find(el => {
@@ -2029,6 +2034,35 @@ const fillPromptAndSubmit = async (
 
   const nameSet = nameField ? setValue(nameField, defaultName) : false;
 
+  const hasRemeshNeighbor = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    try {
+      const parent = el.parentElement;
+      const parentText = lower(clean(parent?.textContent || '').slice(0, 260));
+      if (parentText.includes('remesh')) return true;
+      const grand = parent?.parentElement;
+      const grandText = lower(clean(grand?.textContent || '').slice(0, 360));
+      return grandText.includes('remesh');
+    } catch {
+      return false;
+    }
+  };
+
+  const looksLikeSubmitContext = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    const scope =
+      el.closest('form') ||
+      el.closest('[data-testid*="panel" i], [class*="panel" i], [class*="drawer" i], section, article, main');
+    if (!scope) return false;
+    try {
+      return Boolean(
+        scope.querySelector('textarea, [contenteditable="true"], input[type="text"], input[type="file"], [data-testid*="upload" i]')
+      );
+    } catch {
+      return false;
+    }
+  };
+
   const candidates = Array.from(document.querySelectorAll('button, [role=\"button\"], a[role=\"button\"]'));
   const submit = candidates
     .map(el => {
@@ -2039,7 +2073,12 @@ const fillPromptAndSubmit = async (
       if (el instanceof HTMLButtonElement && el.disabled) return { el, score: -1 };
       let score = 0;
       if (c.includes('generate') || c.includes('create') || c.includes('start') || c.includes('run')) score += 6;
-      if (c.includes('texture') || c.includes('retexture') || c.includes('remesh') || c.includes('submit')) score += 3;
+      if (c.includes('texture') || c.includes('retexture') || c.includes('submit')) score += 5;
+      if (c === 'texture' || c.endsWith(' texture') || c.startsWith('texture ')) score += 3;
+      if (c.includes('remesh')) score -= 7;
+      if (hasRemeshNeighbor(el)) score -= 8; // Avoid mode-toggle Texture near Remesh; prefer actual submit Texture.
+      if (looksLikeSubmitContext(el)) score += 6;
+      if (c.includes('download') || c.includes('export') || c.includes('share')) score -= 4;
       if (c.includes('continue') || c.includes('next')) score += 1;
       if (!isVisible(el)) score -= 4;
       return { el, score };
@@ -2246,6 +2285,10 @@ const getLibraryAssetSnapshots = async (
 ): Promise<LibraryAssetSnapshot[]> => {
   await ensureLibraryPage(input, windowId);
   const scraped = await extractAssetsFromLibrary(windowId).catch(() => null);
+  return normalizeLibraryAssetSnapshots(scraped);
+};
+
+const normalizeLibraryAssetSnapshots = (scraped: unknown): LibraryAssetSnapshot[] => {
   const assets = Array.isArray((scraped as any)?.assets) ? ((scraped as any).assets as any[]) : [];
   return assets
     .filter(a => a && typeof a === 'object' && (a as any).kind === 'asset')
@@ -2276,6 +2319,13 @@ const getLibraryAssetSnapshots = async (
       };
     })
     .filter(a => Boolean(a.taskId && a.url));
+};
+
+const getCurrentPageLibraryAssetSnapshots = async (
+  windowId: string
+): Promise<LibraryAssetSnapshot[]> => {
+  const scraped = await extractAssetsFromLibrary(windowId).catch(() => null);
+  return normalizeLibraryAssetSnapshots(scraped);
 };
 
 const collectAssetsWithScrolling = async (
@@ -2430,6 +2480,7 @@ const clickTextureUi = async (windowId: string) => {
   // Best-effort: attempt to open Meshy's texture/retexture UI panel so file inputs become visible.
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
   const text = (el) => (el && el.textContent ? el.textContent : '').trim();
   const isVisible = (el) => {
     try {
@@ -2440,6 +2491,20 @@ const clickTextureUi = async (windowId: string) => {
   };
 
   const nodes = Array.from(document.querySelectorAll('button, a, [role="button"], [role="menuitem"], [role="link"], [data-testid]'));
+  const hasRemeshNeighbor = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    try {
+      const parent = el.parentElement;
+      const parentText = lower(clean(parent?.textContent || '').slice(0, 260));
+      if (parentText.includes('remesh')) return true;
+      const grand = parent?.parentElement;
+      const grandText = lower(clean(grand?.textContent || '').slice(0, 360));
+      return grandText.includes('remesh');
+    } catch {
+      return false;
+    }
+  };
+
   const score = (el) => {
     const t = lower(text(el));
     const aria = lower(el.getAttribute?.('aria-label') || '');
@@ -2454,6 +2519,8 @@ const clickTextureUi = async (windowId: string) => {
     if (combined.includes('retexture')) s += 10;
     if (combined.includes('texture')) s += 9;
     if (combined.includes('texturize')) s += 9;
+    if (combined === 'texture') s += 8;
+    if (hasRemeshNeighbor(el) && (combined.includes('texture') || combined.includes('texturize'))) s += 16; // Prefer "Texture" button near "Remesh" for mode switch.
     if (combined.includes('material')) s += 4;
     if (combined.includes('paint')) s += 2;
     if (combined.includes('style')) s += 1;
@@ -2559,13 +2626,42 @@ const listBrowserTabs = async (windowId: string, timeoutMs: number = 15000) => {
   const tabs = Array.isArray((result as any).tabs) ? ((result as any).tabs as any[]) : [];
   return tabs
     .map(t => ({
-      tabId: typeof t?.tabId === 'string' ? t.tabId : undefined,
+      tabId: typeof t?.tabId === 'string' || typeof t?.tabId === 'number' ? t.tabId : undefined,
       url: typeof t?.url === 'string' ? t.url : undefined,
       title: typeof t?.title === 'string' ? t.title : undefined,
       active: Boolean(t?.active),
     }))
     .filter(t => t.url);
 };
+
+const resolveDedicatedMeshyWindowId = ({
+  dedicatedWindowId,
+  tabs,
+}: {
+  dedicatedWindowId: string;
+  tabs: Array<{ tabId?: string | number; url?: string; active?: boolean }>;
+}): string | null => {
+  if (!dedicatedWindowId) return null;
+  if (!Array.isArray(tabs) || tabs.length === 0) return dedicatedWindowId;
+
+  const openedTab = tabs.find(t => String(t?.tabId ?? '') === dedicatedWindowId);
+  if (!openedTab || !openedTab.active) return dedicatedWindowId;
+
+  const openedUrl = typeof openedTab.url === 'string' ? openedTab.url : '';
+  if (/meshy\.ai/i.test(openedUrl)) return dedicatedWindowId;
+
+  const recoveryTab = tabs.find(
+    t =>
+      !!t?.tabId &&
+      String(t.tabId) !== dedicatedWindowId &&
+      !t.active &&
+      typeof t.url === 'string' &&
+      /meshy\.ai/i.test(t.url)
+  );
+  return recoveryTab ? String(recoveryTab.tabId) : null;
+};
+
+export const __internal_resolveDedicatedMeshyWindowId = resolveDedicatedMeshyWindowId;
 
 const closeBrowserTab = async (windowId: string, tabId: string | number) => {
   await runTool({
@@ -2856,12 +2952,7 @@ const ensureLibraryPage = async (input: NormalizedInput, windowId: string) => {
   ];
   for (const u of candidates) {
     try {
-      await runTool({
-        toolName: 'p1_browser',
-        args: { action: 'navigate', windowId, url: u, timeout_ms: NAVIGATION_TIMEOUT_MS },
-        reason: 'Open Meshy assets/library',
-        timeoutMs: TOOL_TIMEOUT_MS,
-      });
+      await navigateInBackground(windowId, u, 'Open Meshy assets/library');
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
       await installNoNewTabGuard(windowId).catch(() => null);
       const info = await getPageInfo(windowId, 'Confirm Meshy assets page');
@@ -2889,12 +2980,7 @@ const ensureImageTo3dPage = async (input: NormalizedInput, windowId: string) => 
   ];
   for (const u of candidates) {
     try {
-      await runTool({
-        toolName: 'p1_browser',
-        args: { action: 'navigate', windowId, url: u, timeout_ms: NAVIGATION_TIMEOUT_MS },
-        reason: 'Open Meshy Image to 3D',
-        timeoutMs: TOOL_TIMEOUT_MS,
-      });
+      await navigateInBackground(windowId, u, 'Open Meshy Image to 3D');
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
       await installNoNewTabGuard(windowId).catch(() => null);
       const probe = await tagAndFindFileInputs(windowId, 'source');
@@ -2934,12 +3020,7 @@ const ensureTextTo3dPage = async (input: NormalizedInput, windowId: string) => {
   ];
   for (const u of candidates) {
     try {
-      await runTool({
-        toolName: 'p1_browser',
-        args: { action: 'navigate', windowId, url: u, timeout_ms: NAVIGATION_TIMEOUT_MS },
-        reason: 'Open Meshy Text to 3D',
-        timeoutMs: TOOL_TIMEOUT_MS,
-      });
+      await navigateInBackground(windowId, u, 'Open Meshy Text to 3D');
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
       await installNoNewTabGuard(windowId).catch(() => null);
       // Heuristic: if we can find any prompt-like field, assume we're on the right page.
@@ -3023,12 +3104,7 @@ const ensureTexturingPage = async (input: NormalizedInput, windowId: string) => 
   ];
   for (const u of candidates) {
     try {
-      await runTool({
-        toolName: 'p1_browser',
-        args: { action: 'navigate', windowId, url: u, timeout_ms: NAVIGATION_TIMEOUT_MS },
-        reason: 'Open Meshy AI Texturing',
-        timeoutMs: TOOL_TIMEOUT_MS,
-      });
+      await navigateInBackground(windowId, u, 'Open Meshy AI Texturing');
       await sleep(Math.min(Math.max(200, input.waitMs), 2000));
       await installNoNewTabGuard(windowId).catch(() => null);
       // Heuristic: prompt-like field OR any file input indicates we reached a tool page.
@@ -3075,15 +3151,25 @@ const waitForNewLibraryAssetSnapshot = async (
       return nowActive && (!prevActive || prev.status !== asset.status);
     });
   const deadline = Date.now() + Math.max(1000, timeoutMs);
+  // Navigate to the library once, then poll in-place to avoid repeatedly hijacking/refreshing tabs.
+  await ensureLibraryPage(input, windowId).catch(() => null);
   while (Date.now() < deadline) {
-    const current = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
+    let current = await getCurrentPageLibraryAssetSnapshots(windowId).catch(() => []);
+    if (current.length === 0) {
+      await ensureLibraryPage(input, windowId).catch(() => null);
+      current = await getCurrentPageLibraryAssetSnapshots(windowId).catch(() => []);
+    }
     const found = current.find(a => a.taskId && !baselineIds.has(a.taskId));
     if (found) return found;
     const transitioned = pickTransitionedAsset(current);
     if (transitioned) return transitioned;
     await sleep(Math.max(500, pollMs));
   }
-  const current = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
+  let current = await getCurrentPageLibraryAssetSnapshots(windowId).catch(() => []);
+  if (current.length === 0) {
+    await ensureLibraryPage(input, windowId).catch(() => null);
+    current = await getCurrentPageLibraryAssetSnapshots(windowId).catch(() => []);
+  }
   return (
     current.find(a => a.taskId && !baselineIds.has(a.taskId)) || pickTransitionedAsset(current)
   );
@@ -3248,20 +3334,27 @@ const waitForLinks = async (windowId: string, maxWaitMs: number, pollMs: number)
   return last ?? { count: 0, links: [] };
 };
 
-const safeNavigate = async (windowId: string, url: string, reason: string) => {
-  const origin = getOrigin(await getCurrentUrl(windowId));
-  const normalized = normalizeToMeshyTaskUrl(origin, url) || url;
+const navigateInBackground = async (windowId: string, url: string, reason: string) => {
   await runTool({
     toolName: 'p1_browser',
     args: {
       action: 'navigate',
       windowId,
-      url: normalized,
+      url,
       timeout_ms: NAVIGATION_TIMEOUT_MS,
+      openInBackground: true,
+      background: true,
+      active: false,
     },
     reason,
     timeoutMs: TOOL_TIMEOUT_MS,
   });
+};
+
+const safeNavigate = async (windowId: string, url: string, reason: string) => {
+  const origin = getOrigin(await getCurrentUrl(windowId));
+  const normalized = normalizeToMeshyTaskUrl(origin, url) || url;
+  await navigateInBackground(windowId, normalized, reason);
   await installNoNewTabGuard(windowId).catch(() => null);
 };
 
@@ -3465,6 +3558,60 @@ const resolveToLocalPath = async (
   return await downloadUrlToSessionFile(windowId, url, fileName);
 };
 
+const ensureDedicatedBackgroundMeshyWindow = async (input: NormalizedInput): Promise<void> => {
+  if (parseString(input.windowId)) return;
+
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'open_tab',
+      url: 'about:blank',
+      active: false,
+      background: true,
+      openInBackground: true,
+      ...(input.browserType ? { browserType: input.browserType } : {}),
+      ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+    },
+    reason: 'Create dedicated background tab for Meshy automation',
+    timeoutMs: TOOL_TIMEOUT_MS,
+  });
+  const result = unwrapToolResult(response) || {};
+  const dedicatedWindowId =
+    parseString((result as any).windowId) ??
+    ((result as any).tabId !== undefined ? String((result as any).tabId) : undefined);
+  if (!dedicatedWindowId) {
+    throw new Error(
+      'Failed to create a dedicated Meshy browser window. Refusing to navigate an existing active tab.'
+    );
+  }
+  const tabs = await listBrowserTabs(dedicatedWindowId, 15000).catch(() => []);
+  const safeWindowId = resolveDedicatedMeshyWindowId({ dedicatedWindowId, tabs });
+  if (!safeWindowId) {
+    throw new Error(
+      'Browser reused an active non-Meshy tab while creating a dedicated Meshy window, and no non-active Meshy tab was available for recovery.'
+    );
+  }
+  (input as any).windowId = safeWindowId;
+};
+
+const resolveMeshySessionWindowId = ({
+  savedWindowId,
+  requestedWindowId,
+  reuseWindowId,
+}: {
+  savedWindowId?: string;
+  requestedWindowId?: string;
+  reuseWindowId: boolean;
+}): string | undefined => {
+  if (!requestedWindowId && reuseWindowId && savedWindowId) return savedWindowId;
+  const canReuseCallerWindowId =
+    reuseWindowId && !!savedWindowId && !!requestedWindowId && requestedWindowId === savedWindowId;
+  if (canReuseCallerWindowId) return savedWindowId;
+  return undefined;
+};
+
+export const __internal_resolveMeshySessionWindowId = resolveMeshySessionWindowId;
+
 const run = async () => {
   const raw = resolveToolInput();
   const input = normalizeInput(raw);
@@ -3482,16 +3629,15 @@ const run = async () => {
       ? input.windowId.trim()
       : undefined;
 
-  // Never trust arbitrary caller window IDs for Meshy. Reuse is allowed only when the
-  // caller explicitly opts in and the requested ID matches the tool's previously-saved window.
-  const canReuseSavedWindow =
-    input.reuseWindowId &&
-    !!savedWindowId &&
-    (!requestedWindowId || requestedWindowId === savedWindowId);
-  if (!canReuseSavedWindow) {
-    (input as any).windowId = undefined;
-  } else {
-    (input as any).windowId = savedWindowId;
+  // Never trust arbitrary caller window IDs for Meshy.
+  // Caller-provided window IDs are reused only with explicit opt-in and exact saved match.
+  (input as any).windowId = resolveMeshySessionWindowId({
+    savedWindowId,
+    requestedWindowId,
+    reuseWindowId: input.reuseWindowId,
+  });
+  if (!(input as any).windowId) {
+    await ensureDedicatedBackgroundMeshyWindow(input);
   }
 
   const buildChatDeepLink = () => {

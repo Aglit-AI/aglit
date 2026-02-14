@@ -15,6 +15,7 @@ const state = {
   userScriptsRegistered: 0,
   userScriptsLastError: null,
   userScriptsConfigured: false,
+  actionRecording: null,
 };
 
 const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
@@ -639,6 +640,316 @@ function isRestrictedUrl(url) {
   );
 }
 
+function buildActionRecordingId() {
+  if (globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  return `rec_${Date.now()}_${Math.random().toString(16).slice(2, 8)}`;
+}
+
+function clampRecordingString(value, maxChars = 500) {
+  if (typeof value !== 'string') {
+    return value;
+  }
+  if (value.length <= maxChars) {
+    return value;
+  }
+  return `${value.slice(0, maxChars)}...[truncated ${value.length - maxChars} chars]`;
+}
+
+function sanitizeRecordingValue(value, depth = 0) {
+  if (depth > 4) {
+    return null;
+  }
+  if (typeof value === 'string') {
+    return clampRecordingString(value);
+  }
+  if (
+    value === null ||
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    typeof value === 'undefined'
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map(entry => sanitizeRecordingValue(entry, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+      out[key] = sanitizeRecordingValue(entry, depth + 1);
+    }
+    return out;
+  }
+  return String(value);
+}
+
+function toIsoTimestamp(ms) {
+  return new Date(ms).toISOString();
+}
+
+function getActionRecordingTrackedTabIds(recording) {
+  if (!recording?.trackedTabIds || !(recording.trackedTabIds instanceof Set)) {
+    return [];
+  }
+  return Array.from(recording.trackedTabIds.values()).filter(tabId => Number.isInteger(tabId));
+}
+
+function appendActionRecordingEvent(recording, eventInput) {
+  if (!recording?.active) {
+    return false;
+  }
+  if (recording.events.length >= recording.maxEvents) {
+    return false;
+  }
+
+  const tabId = Number(eventInput?.tabId);
+  if (!Number.isInteger(tabId)) {
+    return false;
+  }
+
+  const now =
+    typeof eventInput?.timestamp === 'number' && Number.isFinite(eventInput.timestamp)
+      ? eventInput.timestamp
+      : Date.now();
+
+  const eventType =
+    typeof eventInput?.eventType === 'string' && eventInput.eventType.length > 0
+      ? eventInput.eventType
+      : 'unknown';
+  const url =
+    typeof eventInput?.url === 'string' && eventInput.url.length > 0 ? eventInput.url : '';
+  const title =
+    typeof eventInput?.title === 'string' && eventInput.title.length > 0 ? eventInput.title : '';
+
+  recording.events.push({
+    sequence: recording.nextSequence++,
+    timestamp: now,
+    timestampIso: toIsoTimestamp(now),
+    eventType,
+    tabId,
+    url: clampRecordingString(url, 1000),
+    title: clampRecordingString(title, 300),
+    details: sanitizeRecordingValue(eventInput?.details || {}),
+  });
+
+  return true;
+}
+
+function sendTabMessage(tabId, message) {
+  return new Promise(resolve => {
+    try {
+      chrome.tabs.sendMessage(tabId, message, response => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          resolve({ ok: false, error: err.message || 'Failed to message tab' });
+          return;
+        }
+        resolve(response || { ok: true });
+      });
+    } catch (error) {
+      resolve({ ok: false, error: error?.message || String(error) });
+    }
+  });
+}
+
+async function ensureRecorderScriptReady(tabId) {
+  const pingResult = await sendTabMessage(tabId, { type: 'ping' });
+  if (pingResult?.ok) {
+    return true;
+  }
+
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['content-script.js'],
+    });
+  } catch {
+    // Best effort; the page may still already have the content script loaded.
+  }
+
+  const retryPing = await sendTabMessage(tabId, { type: 'ping' });
+  return retryPing?.ok === true;
+}
+
+async function startRecorderForTab(tabId, recording) {
+  const ready = await ensureRecorderScriptReady(tabId);
+  if (!ready) {
+    return { ok: false, error: 'Content script unavailable for recording' };
+  }
+  return await sendTabMessage(tabId, {
+    type: 'aglit:startActionRecorder',
+    recordingId: recording.recordingId,
+    maxEvents: recording.maxEvents,
+  });
+}
+
+async function stopRecorderForTab(tabId) {
+  return await sendTabMessage(tabId, { type: 'aglit:stopActionRecorder' });
+}
+
+async function handleStartActionRecording(message) {
+  if (state.actionRecording?.active) {
+    return {
+      ok: false,
+      error: 'A browser action recording is already active.',
+      recordingId: state.actionRecording.recordingId,
+    };
+  }
+
+  let targetTab = null;
+  if (message?.tabId && Number.isInteger(message.tabId)) {
+    targetTab = await getTabById(message.tabId).catch(() => null);
+  } else {
+    targetTab = await getActiveTab().catch(() => null);
+  }
+
+  if (!targetTab || !targetTab.id) {
+    return { ok: false, error: 'No tab found to start action recording.' };
+  }
+
+  const targetUrl = targetTab.url || targetTab.pendingUrl || '';
+  if (isRestrictedUrl(targetUrl)) {
+    return {
+      ok: false,
+      error: 'Cannot record actions on restricted browser pages.',
+    };
+  }
+
+  const now = Date.now();
+  const recordingName =
+    typeof message?.recordingName === 'string' && message.recordingName.trim().length > 0
+      ? message.recordingName.trim()
+      : `browser-actions-${new Date(now).toISOString().replace(/[:.]/g, '-')}`;
+  const maxEventsInput = Number(message?.maxEvents);
+  const maxEvents = Number.isFinite(maxEventsInput)
+    ? Math.max(1, Math.min(2000, Math.floor(maxEventsInput)))
+    : 500;
+  const recordingId =
+    typeof message?.recordingId === 'string' && message.recordingId.trim().length > 0
+      ? message.recordingId.trim()
+      : buildActionRecordingId();
+
+  const recording = {
+    active: true,
+    recordingId,
+    recordingName,
+    startedAtMs: now,
+    maxEvents,
+    nextSequence: 1,
+    events: [],
+    trackedTabIds: new Set([targetTab.id]),
+    primaryTabId: targetTab.id,
+    lastPageStateByTab: new Map([
+      [
+        targetTab.id,
+        {
+          url: String(targetTab.url || targetTab.pendingUrl || ''),
+          title: String(targetTab.title || ''),
+        },
+      ],
+    ]),
+  };
+
+  const startResult = await startRecorderForTab(targetTab.id, recording);
+  if (!startResult?.ok) {
+    return {
+      ok: false,
+      error: startResult?.error || 'Failed to activate recorder in tab.',
+    };
+  }
+
+  state.actionRecording = recording;
+  return {
+    ok: true,
+    recordingId: recording.recordingId,
+    recordingName: recording.recordingName,
+    startedAt: toIsoTimestamp(recording.startedAtMs),
+    maxEvents: recording.maxEvents,
+    trackedTabIds: getActionRecordingTrackedTabIds(recording),
+  };
+}
+
+async function handleStopActionRecording() {
+  const recording = state.actionRecording;
+  if (!recording?.active) {
+    return { ok: false, error: 'No active browser action recording.' };
+  }
+
+  recording.active = false;
+  const trackedTabIds = getActionRecordingTrackedTabIds(recording);
+  for (const tabId of trackedTabIds) {
+    await stopRecorderForTab(tabId);
+  }
+  state.actionRecording = null;
+
+  const endedAtMs = Date.now();
+  return {
+    ok: true,
+    recordingId: recording.recordingId,
+    recordingName: recording.recordingName,
+    startedAt: toIsoTimestamp(recording.startedAtMs),
+    endedAt: toIsoTimestamp(endedAtMs),
+    durationMs: Math.max(0, endedAtMs - recording.startedAtMs),
+    trackedTabIds,
+    events: recording.events,
+  };
+}
+
+async function handleRecordActionEvent(message, sender) {
+  const recording = state.actionRecording;
+  if (!recording?.active) {
+    return { ok: true, ignored: 'inactive' };
+  }
+
+  const senderTabId = sender?.tab?.id;
+  if (!Number.isInteger(senderTabId)) {
+    return { ok: true, ignored: 'sender-tab-missing' };
+  }
+  if (!recording.trackedTabIds.has(senderTabId)) {
+    return { ok: true, ignored: 'untracked-tab' };
+  }
+  const appended = appendActionRecordingEvent(recording, {
+    timestamp: Date.now(),
+    eventType:
+      typeof message?.eventType === 'string' && message.eventType.length > 0
+        ? message.eventType
+        : 'unknown',
+    tabId: senderTabId,
+    url: String(sender?.tab?.url || message?.url || ''),
+    title: String(sender?.tab?.title || message?.title || ''),
+    details: message?.details || {},
+  });
+  if (!appended) {
+    return { ok: true, ignored: 'max-events-reached' };
+  }
+
+  return {
+    ok: true,
+    recordedActionCount: recording.events.length,
+    recordingId: recording.recordingId,
+  };
+}
+
+async function handleRecorderReady(sender) {
+  const recording = state.actionRecording;
+  if (!recording?.active) {
+    return { ok: true, active: false };
+  }
+  const tabId = sender?.tab?.id;
+  if (!Number.isInteger(tabId) || !recording.trackedTabIds.has(tabId)) {
+    return { ok: true, active: false };
+  }
+  const startResult = await startRecorderForTab(tabId, recording);
+  return {
+    ok: startResult?.ok === true,
+    active: startResult?.ok === true,
+    recordingId: recording.recordingId,
+    error: startResult?.ok === true ? undefined : startResult?.error || 'Failed to sync recorder',
+  };
+}
+
 function isFileUrl(url) {
   return typeof url === 'string' && url.startsWith('file://');
 }
@@ -766,6 +1077,11 @@ async function listUserScripts() {
     userScriptsRegistered: state.userScriptsRegistered,
     userScriptsConfigured: state.userScriptsConfigured,
     userScriptsLastError: state.userScriptsLastError,
+    actionRecordingActive: state.actionRecording?.active === true,
+    actionRecordingId: state.actionRecording?.recordingId || null,
+    actionRecordingCount: Array.isArray(state.actionRecording?.events)
+      ? state.actionRecording.events.length
+      : 0,
   };
 }
 
@@ -1997,7 +2313,7 @@ async function handleSwitchTab(message) {
   return { ok: true, tabId: message.tabId };
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // Ensure native host connection on any message (MV3 service workers get suspended)
   connectToNativeHost();
 
@@ -2041,8 +2357,16 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
         return handleCloseTab(message);
       case 'switchTab':
         return handleSwitchTab(message);
+      case 'startActionRecording':
+        return handleStartActionRecording(message);
+      case 'stopActionRecording':
+        return handleStopActionRecording();
       case 'getNativeStatus':
         return { ok: true, connected: nativePort !== null };
+      case 'recordActionEvent':
+        return handleRecordActionEvent(message, sender);
+      case 'recorderReady':
+        return handleRecorderReady(sender);
       default:
         return { ok: false, error: 'Unknown message type.' };
     }
@@ -2138,10 +2462,47 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (tab?.active && (changeInfo.status || changeInfo.url)) {
     void updateBadgeForTab(tabId, url);
   }
+
+  const recording = state.actionRecording;
+  if (recording?.active && recording.trackedTabIds.has(tabId) && changeInfo.status === 'complete') {
+    void startRecorderForTab(tabId, recording);
+  }
+  if (recording?.active && recording?.trackedTabIds?.has(tabId)) {
+    const nextUrl = String(tab?.url || tab?.pendingUrl || changeInfo.url || '');
+    const nextTitle = String(tab?.title || '');
+    const previous = recording.lastPageStateByTab?.get(tabId) || { url: '', title: '' };
+    const urlChanged = nextUrl.length > 0 && nextUrl !== String(previous.url || '');
+    const titleChanged = nextTitle.length > 0 && nextTitle !== String(previous.title || '');
+    if (urlChanged || titleChanged) {
+      appendActionRecordingEvent(recording, {
+        eventType: 'navigation',
+        tabId,
+        url: nextUrl,
+        title: nextTitle,
+        details: {
+          status: changeInfo.status || null,
+          previousUrl: String(previous.url || ''),
+          previousTitle: String(previous.title || ''),
+          source:
+            typeof changeInfo.url === 'string'
+              ? 'url-change'
+              : changeInfo.status === 'complete'
+                ? 'page-complete'
+                : 'tab-update',
+        },
+      });
+      recording.lastPageStateByTab?.set(tabId, { url: nextUrl, title: nextTitle });
+    }
+  }
 });
 
 chrome.tabs.onRemoved.addListener(tabId => {
   state.scriptRuns.delete(tabId);
+  const recording = state.actionRecording;
+  if (recording?.trackedTabIds?.has(tabId)) {
+    recording.trackedTabIds.delete(tabId);
+  }
+  recording?.lastPageStateByTab?.delete(tabId);
 });
 
 // ─── Download Progress Tracking ───────────────────────────────────────────────
@@ -2496,6 +2857,12 @@ async function handleNativeMessage(message) {
 
     case 'switchTab':
       return handleSwitchTab(message);
+
+    case 'startActionRecording':
+      return handleStartActionRecording(message);
+
+    case 'stopActionRecording':
+      return handleStopActionRecording();
 
     default:
       return { ok: false, error: 'Unknown native message type.' };

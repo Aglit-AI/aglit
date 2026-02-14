@@ -50,6 +50,7 @@ const RESERVED_CONFIG_ENTRIES = new Set(['settings.json', '.gemini.json']);
 type GeminiInvocationRuntime = {
   stdoutBuffer: string;
   stderrBuffer: string;
+  loopGuardDetected: boolean;
 };
 
 export class GeminiAdapter implements ProviderAdapter {
@@ -123,10 +124,36 @@ export class GeminiAdapter implements ProviderAdapter {
     const key = 'geminiRuntime';
     let runtime = context.runtimeState[key] as GeminiInvocationRuntime | undefined;
     if (!runtime) {
-      runtime = { stdoutBuffer: '', stderrBuffer: '' };
+      runtime = { stdoutBuffer: '', stderrBuffer: '', loopGuardDetected: false };
       context.runtimeState[key] = runtime;
     }
     return runtime;
+  }
+
+  private isLoopDetectionMessage(text: string | null): boolean {
+    if (!text) {
+      return false;
+    }
+    const lower = text.toLowerCase();
+    if (lower.includes('loop detected')) {
+      return true;
+    }
+    const heuristicIndicators = [
+      'attempting to locate the same',
+      'over 5 consecutive turns',
+      'for over 5 consecutive turns',
+      'cycled through vari',
+      'cycled through several',
+      'repeating the same tool',
+    ];
+    return heuristicIndicators.some(indicator => lower.includes(indicator));
+  }
+
+  private registerLoopDetection(sessionId: string): number {
+    const currentCount = this.loopDetectionCounts.get(sessionId) ?? 0;
+    const newCount = currentCount + 1;
+    this.loopDetectionCounts.set(sessionId, newCount);
+    return newCount;
   }
 
   private appendToBuffer(buffer: string, chunk: string, maxLength: number = 8000): string {
@@ -1426,11 +1453,9 @@ export class GeminiAdapter implements ProviderAdapter {
       // Handle "Loop detected" errors from Gemini CLI with retry logic.
       // The loop detection in Gemini CLI can trigger false positives on legitimate
       // repeated tool calls, so we allow up to MAX_LOOP_DETECTION_RETRIES before stopping.
-      const isLoopDetectedError = message.toLowerCase().includes('loop detected');
+      const isLoopDetectedError = this.isLoopDetectionMessage(message);
       if (isLoopDetectedError) {
-        const currentCount = this.loopDetectionCounts.get(sessionId) ?? 0;
-        const newCount = currentCount + 1;
-        this.loopDetectionCounts.set(sessionId, newCount);
+        const newCount = this.registerLoopDetection(sessionId);
 
         if (newCount <= this.MAX_LOOP_DETECTION_RETRIES) {
           verboseLog(
@@ -1608,6 +1633,12 @@ export class GeminiAdapter implements ProviderAdapter {
   handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
     const runtime = this.getRuntime(context);
     runtime.stderrBuffer = this.appendToBuffer(runtime.stderrBuffer, payload.raw);
+    if (
+      !runtime.loopGuardDetected &&
+      this.isLoopDetectionMessage(payload.stripped || payload.raw)
+    ) {
+      runtime.loopGuardDetected = true;
+    }
   }
 
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
@@ -1722,8 +1753,6 @@ export class GeminiAdapter implements ProviderAdapter {
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     this.cancelThoughtFlush(context.sessionId);
     this.finalizeStreamState(context.sessionId, context, { clear: true });
-    // Clean up loop detection count for this session
-    this.loopDetectionCounts.delete(context.sessionId);
     const runtime = this.getRuntime(context);
     const assistantOutput = context.getAssistantOutput()?.trim();
     let assistantResponse: string | undefined;
@@ -1737,12 +1766,42 @@ export class GeminiAdapter implements ProviderAdapter {
       const stderr = runtime.stderrBuffer.trim();
       const stdout = runtime.stdoutBuffer.trim();
       const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
+      const loopGuardDetected = runtime.loopGuardDetected || this.isLoopDetectionMessage(combined);
+      const detail = combined ? this.truncateForDisplay(combined) : null;
+
+      // Gemini CLI can terminate with a loop safety guard message on stderr without emitting
+      // a structured error event. Treat that as retryable (bounded) so the orchestrator can
+      // restart the session instead of surfacing a hard provider error immediately.
+      if (loopGuardDetected) {
+        const newCount = this.registerLoopDetection(context.sessionId);
+        if (newCount <= this.MAX_LOOP_DETECTION_RETRIES) {
+          verboseLog(
+            `[GeminiAdapter] Suppressing loop guard termination (${newCount}/${this.MAX_LOOP_DETECTION_RETRIES}) and allowing orchestrator retry`
+          );
+          this.syncMirroredEntries(context.sessionId);
+          return;
+        }
+        const guidance =
+          `⚠️ Gemini hit an internal loop-safety stop while working this task. ` +
+          `I retried automatically but it repeated. Try switching models/providers or rephrasing the immediate step.`;
+        assistantResponse = guidance;
+        providerEvent = {
+          type: 'provider_error',
+          message: guidance,
+          details: {
+            ...(detail ? { detail } : {}),
+            code: 'LOOP_GUARD_TERMINATION',
+            retryCount: newCount,
+            maxRetries: this.MAX_LOOP_DETECTION_RETRIES,
+          },
+        };
+      }
+
       const authHint = this.extractAuthRequiredHint(combined);
       const limitHint = this.extractTerminalCapacityHint(combined);
       const shouldSuppressLimitNotice = this.shouldSuppressLimitNotice(combined);
-      const detail = combined ? this.truncateForDisplay(combined) : null;
 
-      if (authHint) {
+      if (!providerEvent && authHint) {
         const guidance =
           `⚠️ Account verification required for Gemini. ` + `Verify your account and try again.`;
         assistantResponse = guidance;
@@ -1756,7 +1815,7 @@ export class GeminiAdapter implements ProviderAdapter {
             reason: 'VALIDATION_REQUIRED',
           },
         };
-      } else if (limitHint) {
+      } else if (!providerEvent && limitHint) {
         const guidance =
           `⚠️ Gemini could not return a response and may have hit usage limits. ` +
           `Try switching to a different Gemini model or another provider.`;
@@ -1766,7 +1825,7 @@ export class GeminiAdapter implements ProviderAdapter {
           message: guidance,
           details: detail ? { detail } : undefined,
         };
-      } else if (shouldSuppressLimitNotice) {
+      } else if (!providerEvent && shouldSuppressLimitNotice) {
         // Suppress non-terminal quota/rate-limit errors from surfacing in chat.
         assistantResponse = undefined;
         providerEvent = {
@@ -1774,7 +1833,7 @@ export class GeminiAdapter implements ProviderAdapter {
           message: detail ?? combined,
           details: detail ? { detail } : undefined,
         };
-      } else if (combined) {
+      } else if (!providerEvent && combined) {
         const detailText = this.truncateForDisplay(combined);
         const extractedMessage = this.extractMessageFromDetail(detailText);
         assistantResponse =
@@ -1786,7 +1845,7 @@ export class GeminiAdapter implements ProviderAdapter {
           message: assistantResponse,
           details: { detail: detailText },
         };
-      } else {
+      } else if (!providerEvent) {
         assistantResponse =
           '⚠️ Gemini exited without returning a response. ' +
           'Try switching models or retrying in a moment.';
@@ -1797,6 +1856,8 @@ export class GeminiAdapter implements ProviderAdapter {
       }
     }
 
+    // Invocation completed or failed for another reason; reset loop counter.
+    this.loopDetectionCounts.delete(context.sessionId);
     this.syncMirroredEntries(context.sessionId);
     if (assistantResponse) {
       return providerEvent ? { assistantResponse, providerEvent } : { assistantResponse };
