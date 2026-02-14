@@ -453,36 +453,30 @@ const captureScreenshot = async (
 
 const getOrigin = (maybeUrl: string | undefined): string => {
   try {
-    if (!maybeUrl) return 'https://app.meshy.ai';
+    if (!maybeUrl) return 'https://www.meshy.ai';
     const u = new URL(maybeUrl);
-    // Meshy SPA deep links are most reliable on app.meshy.ai. The www host often 404s for /task/:id.
-    if (/meshy\.ai$/i.test(u.hostname) && u.hostname !== 'app.meshy.ai') {
-      return 'https://app.meshy.ai';
-    }
+    // Keep the active Meshy host (www/app) so we stay within the authenticated session context.
+    if (/meshy\.ai$/i.test(u.hostname)) return u.origin;
     return u.origin;
   } catch {
-    return 'https://app.meshy.ai';
+    return 'https://www.meshy.ai';
   }
 };
 
 const normalizeToMeshyTaskUrl = (origin: string, url: string | undefined): string | undefined => {
   if (!url) return undefined;
   const raw = String(url);
-  // Already a task page. Ensure host uses app.meshy.ai to avoid 404s on www/meshy.ai.
+  // Already a task page. Preserve host to avoid crossing auth contexts between app/www.
   const directTask = raw.match(
     /\/(?:task|tasks)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i
   );
   if (directTask?.[1]) {
     try {
       const u = new URL(raw);
-      if (/meshy\.ai$/i.test(u.hostname) && u.hostname !== 'app.meshy.ai') {
-        u.hostname = 'app.meshy.ai';
-        u.protocol = 'https:';
-      }
       u.pathname = `/task/${directTask[1]}`;
       return u.toString();
     } catch {
-      return `https://app.meshy.ai/task/${directTask[1]}`;
+      return `${getOrigin(origin)}/task/${directTask[1]}`;
     }
   }
   // Preview resources often include /tasks/<uuid>/... on api/cdn hosts.
@@ -490,13 +484,9 @@ const normalizeToMeshyTaskUrl = (origin: string, url: string | undefined): strin
   if (m?.[1]) {
     try {
       const u = new URL(`/task/${m[1]}`, origin || 'https://app.meshy.ai');
-      if (/meshy\.ai$/i.test(u.hostname) && u.hostname !== 'app.meshy.ai') {
-        u.hostname = 'app.meshy.ai';
-        u.protocol = 'https:';
-      }
       return u.toString();
     } catch {
-      return `https://app.meshy.ai/task/${m[1]}`;
+      return `${getOrigin(origin)}/task/${m[1]}`;
     }
   }
   return raw;
@@ -1398,6 +1388,7 @@ const ensureMeshyReadyForGeneration = async (windowId: string) => {
 
 type MeshySubmitOptions = {
   fallbackName?: string;
+  submitIntent?: 'create' | 'texture';
 };
 
 const fillPromptAndSubmitWithRecovery = async (
@@ -1905,8 +1896,15 @@ const fillPromptAndSubmit = async (
   const script = `(() => {
   const prompt = ${JSON.stringify(prompt || '')};
   const fallbackName = ${JSON.stringify(options?.fallbackName || '')};
+  const submitIntent = ${JSON.stringify(options?.submitIntent || 'create')};
   const lower = (s) => String(s || '').toLowerCase();
   const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const pageText = lower(clean(document.body?.innerText || document.body?.textContent || ''));
+  const inTextureContext =
+    (location && typeof location.href === 'string' && /genmode-upload|texture/i.test(location.href)) ||
+    pageText.includes('ai texturing') ||
+    pageText.includes('texturize') ||
+    (pageText.includes('texture') && pageText.includes('remesh'));
   const deriveNameFromPrompt = (value) => {
     const cleaned = clean(value).replace(/[.,:;!?]+/g, ' ').trim();
     if (!cleaned) return 'Meshy Asset';
@@ -2063,6 +2061,30 @@ const fillPromptAndSubmit = async (
     }
   };
 
+  const isLikelySidebarNav = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    try {
+      const r = el.getBoundingClientRect();
+      if (r.left > 320 || r.width > 260) return false;
+      const nav = el.closest(
+        'nav, aside, [role="navigation"], [class*="sidebar" i], [class*="sider" i]'
+      );
+      const navText = lower(clean(nav?.textContent || ''));
+      if (
+        navText.includes('remesh') ||
+        navText.includes('animate') ||
+        navText.includes('model') ||
+        navText.includes('texture')
+      ) {
+        return true;
+      }
+      const own = lower(clean(el.textContent || ''));
+      return own === 'texture' || own === 'remesh' || own === 'animate' || own === 'model';
+    } catch {
+      return false;
+    }
+  };
+
   const candidates = Array.from(document.querySelectorAll('button, [role=\"button\"], a[role=\"button\"]'));
   const submit = candidates
     .map(el => {
@@ -2072,11 +2094,30 @@ const fillPromptAndSubmit = async (
       const c = [t, aria, title].join(' ');
       if (el instanceof HTMLButtonElement && el.disabled) return { el, score: -1 };
       let score = 0;
-      if (c.includes('generate') || c.includes('create') || c.includes('start') || c.includes('run')) score += 6;
-      if (c.includes('texture') || c.includes('retexture') || c.includes('submit')) score += 5;
-      if (c === 'texture' || c.endsWith(' texture') || c.startsWith('texture ')) score += 3;
+      const hasTextureWord = c.includes('texture') || c.includes('texturize') || c.includes('retexture');
+      const hasGenericGenerateWord =
+        c.includes('generate') || c.includes('create') || c.includes('start') || c.includes('run');
+      if (submitIntent === 'texture') {
+        // Strictly favor texturize actions. Avoid generic "Generate/Create" paths which often
+        // start a brand-new model generation instead of texturing the selected asset.
+        if (hasTextureWord) score += 16;
+        if (hasTextureWord && !isLikelySidebarNav(el)) score += 8;
+        if (c.includes('submit')) score += 6;
+        if (c === 'texture' || c.endsWith(' texture') || c.startsWith('texture ')) score += 6;
+        if (!looksLikeSubmitContext(el)) score -= 8;
+        if (isLikelySidebarNav(el)) score -= 14;
+        if (hasGenericGenerateWord && !hasTextureWord) {
+          // Texture flows must click an explicit texture/texturize submit control.
+          // Avoid generic Generate/Create so we don't trigger a new model job.
+          score -= 30;
+        }
+      } else {
+        if (hasGenericGenerateWord) score += 6;
+        if (hasTextureWord || c.includes('submit')) score += 5;
+        if (c === 'texture' || c.endsWith(' texture') || c.startsWith('texture ')) score += 3;
+      }
       if (c.includes('remesh')) score -= 7;
-      if (hasRemeshNeighbor(el)) score -= 8; // Avoid mode-toggle Texture near Remesh; prefer actual submit Texture.
+      if (hasRemeshNeighbor(el)) score -= submitIntent === 'texture' ? 2 : 8; // In texture mode, this may still be a valid action.
       if (looksLikeSubmitContext(el)) score += 6;
       if (c.includes('download') || c.includes('export') || c.includes('share')) score -= 4;
       if (c.includes('continue') || c.includes('next')) score += 1;
@@ -2084,7 +2125,7 @@ const fillPromptAndSubmit = async (
       return { el, score };
     })
     .sort((a, b) => b.score - a.score)
-    .find(entry => entry.score > 0)?.el;
+    .find(entry => entry.score > (submitIntent === 'texture' ? 7 : 0))?.el;
 
   const dispatchEnter = (el) => {
     if (!el || !(el instanceof Element)) return false;
@@ -2114,6 +2155,23 @@ const fillPromptAndSubmit = async (
   }
 
   if (!clicked) {
+    if (submitIntent === 'texture') {
+      // Do not use generic form/Enter fallbacks for texture flows; those can trigger model generation.
+      const text = String(document.body?.innerText || document.body?.textContent || '');
+      const lines = text.split(/\\n+/).map(s => String(s || '').trim()).filter(Boolean).slice(0, 400);
+      const badRe = new RegExp(${JSON.stringify(CREDITS_ERROR_RE.source)}, 'i');
+      const creditError = lines.find(l => badRe.test(l)) || null;
+      return {
+        promptSet,
+        nameSet,
+        clicked: false,
+        submitMethod: null,
+        enterDispatched: false,
+        label: null,
+        creditError: creditError ? creditError.slice(0, 220) : null
+      };
+    }
+
     const submitRoot = (promptField || nameField || document.activeElement);
     const form = submitRoot && submitRoot instanceof Element ? submitRoot.closest('form') : null;
     if (form && typeof form.requestSubmit === 'function') {
@@ -2179,6 +2237,8 @@ const extractAssetsFromLibrary = async (windowId: string) => {
   const out = new Map();
   const QUEUED = new Set(['queued', 'pending', 'in_progress', 'processing', 'running']);
   const TASK_RE = /(?:\\/tasks\\/|\\/(?:task|tasks)\\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/ig;
+  const BOILERPLATE_RE =
+    /more assets, faster workflows|search my generation|no assets selected|upgrade|workspace|community|my assets|upload/i;
 
   const normalizeStatus = (raw) => {
     const s = String(raw || '').toLowerCase();
@@ -2192,7 +2252,48 @@ const extractAssetsFromLibrary = async (windowId: string) => {
 
   const statusFromText = (text) => {
     if (!text) return null;
-    return normalizeStatus(String(text).slice(0, 2000));
+    const cleaned = String(text).replace(/\\s+/g, ' ').trim();
+    if (!cleaned) return null;
+    // Avoid status extraction from page-level blobs. We only trust compact card/button regions.
+    if (cleaned.length > 420) return null;
+    return normalizeStatus(cleaned);
+  };
+
+  const cleanTitle = (raw) => {
+    const text = String(raw || '').replace(/\\s+/g, ' ').trim();
+    if (!text) return null;
+    if (text.length < 2) return null;
+    if (BOILERPLATE_RE.test(text)) return null;
+    return text.slice(0, 160);
+  };
+
+  const cardContainsTaskId = (card, taskId) => {
+    if (!card || !taskId) return false;
+    try {
+      const id = String(taskId).toLowerCase();
+      const html = String(card.innerHTML || '').slice(0, 30000).toLowerCase();
+      if (html.includes(id)) return true;
+      const taskLink = card.querySelector('a[href*=\"/task/' + id + '\"]');
+      if (taskLink) return true;
+      const taskImage = card.querySelector('img[src*=\"/tasks/' + id + '/\"]');
+      return Boolean(taskImage);
+    } catch {
+      return false;
+    }
+  };
+
+  const findAssetContainer = (el, taskId) => {
+    let node = el instanceof Element ? el : null;
+    let depth = 0;
+    while (node && depth < 10) {
+      const looksLikeCard = node.matches?.(
+        'article, li, [role=\"listitem\"], [class*=\"card\"], [class*=\"item\"], [data-task-id]'
+      );
+      if (looksLikeCard && cardContainsTaskId(node, taskId)) return node;
+      node = node.parentElement;
+      depth += 1;
+    }
+    return null;
   };
 
   const mergeTask = (taskId, patch) => {
@@ -2230,7 +2331,8 @@ const extractAssetsFromLibrary = async (windowId: string) => {
       const id = m[1];
       const idx = m.index || 0;
       const snippet = slice.slice(Math.max(0, idx - 220), Math.min(slice.length, idx + 520));
-      mergeTask(id, { status: statusFromText(snippet) });
+      // Only register task IDs here. Status/title are gathered from visible card/link regions.
+      mergeTask(id, {});
       guard += 1;
     }
   } catch {
@@ -2245,8 +2347,18 @@ const extractAssetsFromLibrary = async (windowId: string) => {
     if (!src) continue;
     const m = src.match(/\\/tasks\\/([0-9a-f-]{36})\\//i);
     if (!m) continue;
-    const card = img.closest('article, li, [role=\"listitem\"], [data-testid], [class*=\"card\"], [class*=\"item\"]');
-    const title = (img.getAttribute('alt') || card?.textContent || '').trim().slice(0, 160) || null;
+    const card = findAssetContainer(img, m[1]);
+    const title =
+      cleanTitle(img.getAttribute('alt')) ||
+      cleanTitle(
+        card
+          ? String(card.textContent || '')
+              .split(/\\n+/)
+              .map(s => s.trim())
+              .find(Boolean) || ''
+          : ''
+      ) ||
+      null;
     const status = statusFromText(card?.textContent || '');
     mergeTask(m[1], { previewImageUrl: src, title, status });
   }
@@ -2260,8 +2372,19 @@ const extractAssetsFromLibrary = async (windowId: string) => {
     if (!href) continue;
     const m = href.match(/\\/(?:task|tasks)\\/([0-9a-f-]{36})/i);
     if (!m) continue;
-    const card = el.closest('article, li, [role=\"listitem\"], [data-testid], [class*=\"card\"], [class*=\"item\"]');
-    const title = (el.getAttribute?.('aria-label') || el.textContent || card?.textContent || '').trim().slice(0, 160) || null;
+    const card = findAssetContainer(el, m[1]);
+    const title =
+      cleanTitle(el.getAttribute?.('aria-label')) ||
+      cleanTitle(el.textContent || '') ||
+      cleanTitle(
+        card
+          ? String(card.textContent || '')
+              .split(/\\n+/)
+              .map(s => s.trim())
+              .find(Boolean) || ''
+          : ''
+      ) ||
+      null;
     const status = statusFromText((el.textContent || '') + ' ' + (card?.textContent || ''));
     mergeTask(m[1], { title, status });
   }
@@ -2434,9 +2557,15 @@ const revealDownloadUi = async (windowId: string) => {
 
   if (best) {
     try { best.click(); } catch {}
-    return { clicked: (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(0, 120) || null, score: bestScore };
+    return {
+      clicked:
+        (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+          0,
+          120
+        ) || null,
+    };
   }
-  return { clicked: null, score: 0 };
+  return { clicked: null };
 })()`;
   return await runBrowserScript(windowId, script, 'Reveal Meshy download/export UI');
 };
@@ -2539,12 +2668,289 @@ const clickTextureUi = async (windowId: string) => {
     if (s > bestScore) { best = el; bestScore = s; }
   }
 
-  if (!best || bestScore < 6) return { clicked: null, score: bestScore, attempted: false };
+  if (!best || bestScore < 6) return { clicked: null, attempted: false };
   try { best.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
   try { best.click(); } catch {}
-  return { clicked: (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(0, 160) || null, score: bestScore, attempted: true };
+  return {
+    clicked:
+      (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+        0,
+        160
+      ) || null,
+    attempted: true,
+  };
 })()`;
   return await runBrowserScript(windowId, script, 'Open Meshy texture UI');
+};
+
+const clickTextureSidebarBelowRemesh = async (windowId: string) => {
+  // Explicit side-rail step: click "Texture" directly below "Remesh".
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const text = (el) => (el && el.textContent ? el.textContent : '').trim();
+  const isVisible = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch { return false; }
+  };
+
+  const inLeftSidebar = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.left < 320;
+    } catch {
+      return false;
+    }
+  };
+
+  const isClickable = (el) => {
+    if (!(el instanceof Element)) return false;
+    const tag = String(el.tagName || '').toLowerCase();
+    if (tag === 'button' || tag === 'a') return true;
+    const role = lower(el.getAttribute?.('role') || '');
+    if (role === 'button' || role === 'tab' || role === 'menuitem' || role === 'link') return true;
+    const testid = lower(el.getAttribute?.('data-testid') || '');
+    if (testid.includes('button') || testid.includes('tab')) return true;
+    try { if (typeof el.onclick === 'function') return true; } catch {}
+    try {
+      const style = window.getComputedStyle(el);
+      if (lower(style.cursor || '') === 'pointer') return true;
+    } catch {}
+    const tabindex = Number(el.getAttribute?.('tabindex'));
+    if (Number.isFinite(tabindex) && tabindex >= 0) return true;
+    return false;
+  };
+
+  const toClickableAncestor = (el) => {
+    let node = el;
+    for (let i = 0; i < 8 && node; i += 1) {
+      if (isClickable(node) && isVisible(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  };
+
+  const labelNodes = Array.from(
+    document.querySelectorAll('span, div, p, button, a, [role="button"], [role="tab"], [data-testid]')
+  ).filter(el => isVisible(el));
+
+  const exactLabelCandidates = (label) =>
+    labelNodes
+      .map(el => ({ el, t: clean(text(el)) }))
+      .filter(entry => {
+        const t = lower(entry.t);
+        if (!t) return false;
+        if (!(t === label || t.startsWith(label + ' ') || t.endsWith(' ' + label))) return false;
+        return t.length <= 64;
+      })
+      .map(entry => {
+        const clickable = toClickableAncestor(entry.el);
+        if (!clickable) return null;
+        return { labelEl: entry.el, clickable, text: entry.t };
+      })
+      .filter(Boolean);
+
+  const remeshCandidates = exactLabelCandidates('remesh')
+    .filter(entry => inLeftSidebar(entry.clickable))
+    .map(entry => {
+      const r = entry.clickable.getBoundingClientRect();
+      let score = 0;
+      if (lower(entry.text) === 'remesh') score += 8;
+      if (r.left < 220) score += 4;
+      if (r.width < 220) score += 2;
+      return { ...entry, r, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const remesh = remeshCandidates[0];
+  if (!remesh) return { clicked: null, attempted: false, reason: 'no_remesh_sidebar_target' };
+
+  const textureCandidates = exactLabelCandidates('texture')
+    .filter(entry => inLeftSidebar(entry.clickable))
+    .map(entry => {
+      const r = entry.clickable.getBoundingClientRect();
+      let score = 0;
+      if (lower(entry.text) === 'texture') score += 12;
+      if (lower(entry.text).includes('texture')) score += 8;
+      if (r.top > remesh.r.top + 2) score += 12;
+      if (r.top < remesh.r.top - 8) score -= 10;
+      const verticalDelta = Math.abs(r.top - (remesh.r.top + remesh.r.height));
+      score += Math.max(0, 10 - Math.min(10, Math.round(verticalDelta / 12)));
+      const leftDelta = Math.abs(r.left - remesh.r.left);
+      score += Math.max(0, 6 - Math.min(6, Math.round(leftDelta / 18)));
+      return { ...entry, r, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const texture = textureCandidates[0];
+  if (!texture || texture.score < 10) {
+    return {
+      clicked: null,
+      attempted: false,
+      reason: 'no_texture_below_remesh',
+      remesh: clean(text(remesh.clickable)) || remesh.text || null,
+    };
+  }
+
+  try { texture.clickable.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try { texture.clickable.click(); } catch {}
+  return {
+    clicked: clean(text(texture.clickable)) || texture.text || null,
+    attempted: true,
+    remesh: clean(text(remesh.clickable)) || remesh.text || null,
+  };
+})()`;
+  return await runBrowserScript(windowId, script, 'Click Meshy Texture sidebar below Remesh');
+};
+
+const clickTextureModeNav = async (windowId: string) => {
+  // Recorded successful flow: click left-side "Texture" mode first.
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const text = (el) => (el && el.textContent ? el.textContent : '').trim();
+  const isVisible = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch { return false; }
+  };
+
+  const nodes = Array.from(document.querySelectorAll('button, a, [role="button"], [role="tab"], [role="link"], [data-testid]'));
+  const score = (el) => {
+    const t = lower(text(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const testid = lower(el.getAttribute?.('data-testid') || '');
+    const combined = [t, aria, title, testid].join(' ');
+    const hasTextureWord =
+      combined.includes('texture') ||
+      combined.includes('texturize') ||
+      combined.includes('ai texturing');
+    let s = 0;
+    if (!hasTextureWord) return -8;
+    if (combined.includes('texture')) s += 8;
+    if (combined.includes('texturize')) s += 8;
+    if (combined.includes('ai texturing')) s += 10;
+    if (combined.includes('mode')) s += 2;
+    if (combined.includes('download') || combined.includes('export') || combined.includes('rig')) s -= 6;
+    try {
+      const r = el.getBoundingClientRect();
+      if (r.left < 180) s += 10;
+      if (r.width < 220) s += 2;
+    } catch {}
+    return s;
+  };
+
+  let best = null;
+  let bestScore = 0;
+  for (const el of nodes) {
+    if (!isVisible(el)) continue;
+    const s = score(el);
+    if (s > bestScore) { best = el; bestScore = s; }
+  }
+
+  if (!best || bestScore < 10) return { clicked: null, attempted: false };
+  try { best.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try { best.click(); } catch {}
+  return {
+    clicked:
+      (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+        0,
+        160
+      ) || null,
+    attempted: true,
+  };
+})()`;
+  return await runBrowserScript(windowId, script, 'Open Meshy texture mode (left nav)');
+};
+
+const clickTextureAssetAction = async (windowId: string, taskId?: string) => {
+  // Recorded successful flow: click the per-asset "Texture" button (near Remesh) after entering texture mode.
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const clean = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const wantedTaskId = ${JSON.stringify(taskId || '')};
+  const text = (el) => (el && el.textContent ? el.textContent : '').trim();
+  const isVisible = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return r.width > 0 && r.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch { return false; }
+  };
+
+  const hasRemeshNeighbor = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    try {
+      const parent = el.parentElement;
+      const parentText = lower(clean(parent?.textContent || '').slice(0, 260));
+      if (parentText.includes('remesh')) return true;
+      const grand = parent?.parentElement;
+      const grandText = lower(clean(grand?.textContent || '').slice(0, 420));
+      return grandText.includes('remesh');
+    } catch {
+      return false;
+    }
+  };
+
+  const sameCardLooksLikeTask = (el, id) => {
+    if (!id || !el || !(el instanceof Element)) return false;
+    try {
+      const card = el.closest('article, li, [role="listitem"], [data-testid], div');
+      if (!card) return false;
+      const html = String(card.innerHTML || '').slice(0, 20000);
+      if (html.includes(id)) return true;
+      const imgs = Array.from(card.querySelectorAll('img')).slice(0, 10);
+      return imgs.some(img => String(img.currentSrc || img.src || '').includes('/tasks/' + id + '/'));
+    } catch {
+      return false;
+    }
+  };
+
+  const nodes = Array.from(document.querySelectorAll('button, [role="button"], a[role="button"], [data-testid]'));
+  const score = (el) => {
+    const t = lower(text(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const testid = lower(el.getAttribute?.('data-testid') || '');
+    const combined = [t, aria, title, testid].join(' ');
+    let s = 0;
+    if (combined.includes('texture')) s += 10;
+    if (combined.includes('texturize')) s += 10;
+    if (combined === 'texture') s += 10;
+    if (hasRemeshNeighbor(el)) s += 14;
+    if (sameCardLooksLikeTask(el, wantedTaskId)) s += 24;
+    if (combined.includes('download') || combined.includes('export') || combined.includes('rig')) s -= 8;
+    if (combined.includes('delete') || combined.includes('remove')) s -= 10;
+    return s;
+  };
+
+  let best = null;
+  let bestScore = 0;
+  for (const el of nodes) {
+    if (!isVisible(el)) continue;
+    const s = score(el);
+    if (s > bestScore) { best = el; bestScore = s; }
+  }
+
+  if (!best || bestScore < 12) return { clicked: null, attempted: false };
+  try { best.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try { best.click(); } catch {}
+  return {
+    clicked:
+      (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+        0,
+        160
+      ) || null,
+    attempted: true,
+  };
+})()`;
+  return await runBrowserScript(windowId, script, 'Start Meshy texturing for selected asset');
 };
 
 const getRecentDownloadCandidates = async (windowId: string) => {
@@ -2636,13 +3042,32 @@ const listBrowserTabs = async (windowId: string, timeoutMs: number = 15000) => {
 
 const resolveDedicatedMeshyWindowId = ({
   dedicatedWindowId,
+  createdTabId,
   tabs,
 }: {
   dedicatedWindowId: string;
+  createdTabId?: string;
   tabs: Array<{ tabId?: string | number; url?: string; active?: boolean }>;
 }): string | null => {
   if (!dedicatedWindowId) return null;
   if (!Array.isArray(tabs) || tabs.length === 0) return dedicatedWindowId;
+
+  if (createdTabId) {
+    const created = tabs.find(t => String(t?.tabId ?? '') === createdTabId);
+    if (created) {
+      const createdUrl = typeof created.url === 'string' ? created.url : '';
+      // Prefer the explicit new tab from open_tab. This avoids taking over the user's active tab
+      // when providers return the parent active tab as windowId plus a separate tabId.
+      if (
+        !created.active ||
+        !createdUrl ||
+        createdUrl === 'about:blank' ||
+        /meshy\.ai/i.test(createdUrl)
+      ) {
+        return createdTabId;
+      }
+    }
+  }
 
   const openedTab = tabs.find(t => String(t?.tabId ?? '') === dedicatedWindowId);
   if (!openedTab || !openedTab.active) return dedicatedWindowId;
@@ -2780,10 +3205,17 @@ const clickRigUi = async (windowId: string) => {
   }
 
   if (!best || bestScore < 6) {
-    return { clicked: null, score: bestScore, attempted: false };
+    return { clicked: null, attempted: false };
   }
   try { best.click(); } catch {}
-  return { clicked: (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(0, 160) || null, score: bestScore, attempted: true };
+  return {
+    clicked:
+      (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+        0,
+        160
+      ) || null,
+    attempted: true,
+  };
 })()`;
   return await runBrowserScript(windowId, script, 'Click Meshy rig UI');
 };
@@ -2826,10 +3258,17 @@ const clickRigConfirm = async (windowId: string) => {
     if (s > bestScore) { best = el; bestScore = s; }
   }
 
-  if (!best || bestScore < 2) return { clicked: null, score: bestScore, attempted: false };
-  try { best.click(); } catch {}
-  return { clicked: (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(0, 160) || null, score: bestScore, attempted: true };
-})()`;
+    if (!best || bestScore < 2) return { clicked: null, attempted: false };
+    try { best.click(); } catch {}
+    return {
+      clicked:
+        (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+          0,
+          160
+        ) || null,
+      attempted: true,
+    };
+  })()`;
   return await runBrowserScript(windowId, script, 'Confirm Meshy rig action');
 };
 
@@ -2994,9 +3433,18 @@ const ensureImageTo3dPage = async (input: NormalizedInput, windowId: string) => 
 const probeForPromptField = async (windowId: string) => {
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
+  const isVisible = (el) => {
+    try {
+      const r = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return r.width > 12 && r.height > 12 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return false;
+    }
+  };
   const inputs = Array.from(
     document.querySelectorAll('textarea, input[type="text"], [contenteditable="true"]')
-  );
+  ).filter(el => isVisible(el));
   const target = inputs.find(el => {
     const aria = lower(el.getAttribute?.('aria-label') || '');
     const ph = lower(el.getAttribute?.('placeholder') || '');
@@ -3539,10 +3987,16 @@ const clickPrimaryDownload = async (windowId: string) => {
     const s = score(el);
     if (s > bestScore) { best = el; bestScore = s; }
   }
-  if (!best || bestScore < 7) return { clicked: null, score: bestScore };
+  if (!best || bestScore < 7) return { clicked: null };
   try { best.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
   try { best.click(); } catch {}
-  return { clicked: (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(0, 160) || null, score: bestScore };
+  return {
+    clicked:
+      (text(best) || best.getAttribute?.('aria-label') || best.getAttribute?.('title') || '').slice(
+        0,
+        160
+      ) || null,
+  };
 })()`;
   return await runBrowserScript(windowId, script, 'Click Meshy primary download/export');
 };
@@ -3576,16 +4030,22 @@ const ensureDedicatedBackgroundMeshyWindow = async (input: NormalizedInput): Pro
     timeoutMs: TOOL_TIMEOUT_MS,
   });
   const result = unwrapToolResult(response) || {};
-  const dedicatedWindowId =
-    parseString((result as any).windowId) ??
-    ((result as any).tabId !== undefined ? String((result as any).tabId) : undefined);
+  const createdTabId =
+    (result as any).tabId !== undefined && (result as any).tabId !== null
+      ? String((result as any).tabId)
+      : undefined;
+  const dedicatedWindowId = parseString((result as any).windowId) ?? createdTabId;
   if (!dedicatedWindowId) {
     throw new Error(
       'Failed to create a dedicated Meshy browser window. Refusing to navigate an existing active tab.'
     );
   }
   const tabs = await listBrowserTabs(dedicatedWindowId, 15000).catch(() => []);
-  const safeWindowId = resolveDedicatedMeshyWindowId({ dedicatedWindowId, tabs });
+  const safeWindowId = resolveDedicatedMeshyWindowId({
+    dedicatedWindowId,
+    createdTabId,
+    tabs,
+  });
   if (!safeWindowId) {
     throw new Error(
       'Browser reused an active non-Meshy tab while creating a dedicated Meshy window, and no non-active Meshy tab was available for recovery.'
@@ -4224,6 +4684,13 @@ const run = async () => {
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
       throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
     }
+    if (!submit || typeof submit !== 'object' || (submit as any).clicked !== true) {
+      const label =
+        submit && typeof (submit as any).label === 'string' ? String((submit as any).label) : null;
+      throw new Error(
+        `Could not submit Meshy generation job from the current UI${label ? ` (last submit candidate: ${label})` : ''}.`
+      );
+    }
     await sleep(900);
     const creditsError = await detectMeshyCreditsError(nav.windowId).catch(() => null);
     if (creditsError) {
@@ -4501,6 +4968,11 @@ const run = async () => {
     }
 
     let links: any = null;
+    let downloaded: any = null;
+    let avatar: any = null;
+    let downloadSelection: any = null;
+    let downloadFormatRequested: string | null = null;
+    let downloadFormatUsed: string | null = null;
     if (awaitMode) {
       let dl = await downloadAssetFlow(createdUrl, {
         requireTaskId: true,
@@ -4514,7 +4986,9 @@ const run = async () => {
       if (dl.downloaded?.url && !isTexturedModelUrl(dl.downloaded.url)) {
         await clickTextureUi(nav.windowId).catch(() => null);
         await sleep(800);
-        await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt).catch(() => null);
+        await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt, {
+          submitIntent: 'texture',
+        }).catch(() => null);
         await sleep(1200);
         // Wait again for the textured result.
         dl = await downloadAssetFlow(createdUrl, {
@@ -4573,9 +5047,9 @@ const run = async () => {
       reason: string | null;
     } = {
       requestedAssetUrl: input.assetUrl || null,
-      requestedTaskId: extractTaskIdFromAnything(input.assetUrl) || null,
+      requestedTaskId: input.taskId || extractTaskIdFromAnything(input.assetUrl) || null,
       resolvedAssetUrl: input.assetUrl || null,
-      resolvedTaskId: null,
+      resolvedTaskId: input.taskId || null,
       autoSelected: false,
       reason: null,
     };
@@ -4592,6 +5066,10 @@ const run = async () => {
         sourceSelection.autoSelected = true;
         sourceSelection.reason = 'auto_selected_from_library';
       }
+    }
+
+    if (sourceSelection.resolvedTaskId && !sourceSelection.resolvedAssetUrl) {
+      sourceSelection.resolvedAssetUrl = `https://app.meshy.ai/task/${sourceSelection.resolvedTaskId}`;
     }
 
     const sourceTaskId =
@@ -4625,71 +5103,80 @@ const run = async () => {
       );
     }
 
-    // Existing uploaded assets usually require entering the Texturize panel first.
-    // Do this proactively before probing file inputs so we don't stay on the base asset viewer.
-    const textureUi: any[] = [];
-    const textureEntryInitial = await clickTextureUi(nav.windowId).catch(() => null);
-    if (textureEntryInitial) textureUi.push({ step: 'initial', ...textureEntryInitial });
-    await sleep(750);
+    await ensureMeshyReadyForGeneration(nav.windowId);
 
-    // Meshy "AI Texturing" is often a separate workspace tool (e.g. #genMode-upload).
-    // If we don't see any upload UI on the asset page, switch to the texturing tool and try to
-    // select the asset by taskId.
+    const textureUi: any[] = [];
+    const urls = Array.isArray(input.textureImageUrls) ? input.textureImageUrls : [];
+    const paths = Array.isArray(input.textureImageFilePaths) ? input.textureImageFilePaths : [];
+    const wantsUpload = urls.length > 0 || paths.length > 0;
+    const wantsPrompt = Boolean(input.prompt && input.prompt.trim().length > 0);
+    if (!wantsUpload && !wantsPrompt) {
+      throw new Error(
+        'texture_with_images requires textureImageFilePaths/textureImageUrls or prompt.'
+      );
+    }
+
+    // Deterministic texture flow:
+    // 1) select source model, 2) click Texture in sidebar (below Remesh), 3) submit Texture.
+    await ensureLibraryPage(input, nav.windowId);
+    await ensureMeshyReadyForGeneration(nav.windowId);
+    if (sourceTaskId) {
+      const firstSelectResultRaw = await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(
+        () => null
+      );
+      const firstSelectResult = normalizeAssetSelectionResult(firstSelectResultRaw);
+      if (!firstSelectResult.clicked) {
+        await openAssetByTaskIdViaLibrary(input, nav.windowId, sourceTaskId).catch(() => null);
+        await ensureLibraryPage(input, nav.windowId);
+        const secondSelectResultRaw = await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(
+          () => null
+        );
+        const secondSelectResult = normalizeAssetSelectionResult(secondSelectResultRaw);
+        if (!secondSelectResult.clicked) {
+          throw new Error(`Could not select source Meshy task ${sourceTaskId} for texturing.`);
+        }
+      }
+      await sleep(800);
+    }
+
+    const textureSidebarInitial = await clickTextureSidebarBelowRemesh(nav.windowId).catch(
+      () => null
+    );
+    if (textureSidebarInitial)
+      textureUi.push({ step: 'sidebar_below_remesh_initial', ...textureSidebarInitial });
+    await sleep(450);
+    if (!textureSidebarInitial || (textureSidebarInitial as any).clicked === null) {
+      throw new Error(
+        'Could not click Texture in the Meshy sidebar below Remesh after selecting the source model.'
+      );
+    }
+
     let preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
       selector: null,
     }));
-    if (!(preProbe as any)?.selector) {
-      const textureEntryRetry = await clickTextureUi(nav.windowId).catch(() => null);
-      if (textureEntryRetry) textureUi.push({ step: 'retry', ...textureEntryRetry });
-      await sleep(750);
+    let promptProbe = await probeForPromptField(nav.windowId).catch(() => ({ found: false }));
+
+    if (wantsUpload && !(preProbe as any)?.selector) {
+      const textureEntryForUpload = await clickTextureUi(nav.windowId).catch(() => null);
+      if (textureEntryForUpload)
+        textureUi.push({ step: 'open_upload_surface', ...textureEntryForUpload });
+      await sleep(700);
       preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
         selector: null,
       }));
     }
-    if (!(preProbe as any)?.selector) {
-      await ensureTexturingPage(input, nav.windowId);
-      await ensureMeshyReadyForGeneration(nav.windowId);
-      if (sourceTaskId) {
-        const firstSelectResultRaw = await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(
-          () => null
+    if (wantsPrompt && !promptProbe.found) {
+      promptProbe = await probeForPromptField(nav.windowId).catch(() => ({ found: false }));
+      if (!promptProbe.found) {
+        throw new Error(
+          'Could not locate Meshy texturing prompt after selecting the source model and clicking Texture in the sidebar.'
         );
-        const firstSelectResult = normalizeAssetSelectionResult(firstSelectResultRaw);
-        if (!firstSelectResult.clicked) {
-          await openAssetByTaskIdViaLibrary(input, nav.windowId, sourceTaskId).catch(() => null);
-          await ensureTexturingPage(input, nav.windowId);
-          await ensureMeshyReadyForGeneration(nav.windowId);
-          const secondSelectResultRaw = await clickAssetByTaskId(nav.windowId, sourceTaskId).catch(
-            () => null
-          );
-          const secondSelectResult = normalizeAssetSelectionResult(secondSelectResultRaw);
-          if (!secondSelectResult.clicked) {
-            throw new Error(
-              `Could not select source Meshy task ${sourceTaskId} in the texturing workspace after retrying via library.`
-            );
-          }
-        }
-        await sleep(900);
       }
-      const textureEntryPostWorkspace = await clickTextureUi(nav.windowId).catch(() => null);
-      if (textureEntryPostWorkspace)
-        textureUi.push({ step: 'post_workspace', ...textureEntryPostWorkspace });
-      await sleep(750);
-      preProbe = await tagAndFindFileInputs(nav.windowId, 'texture').catch(() => ({
-        selector: null,
-      }));
     }
 
     // Some Meshy texture workflows create a new task page after submit.
     const baselineUrl = await getCurrentUrl(nav.windowId);
     const baselineLinks = await getAssetLikeLinks(nav.windowId).catch(() => []);
-
-    const urls = Array.isArray(input.textureImageUrls) ? input.textureImageUrls : [];
-    const paths = Array.isArray(input.textureImageFilePaths) ? input.textureImageFilePaths : [];
-    if (urls.length === 0 && paths.length === 0 && !input.prompt) {
-      throw new Error(
-        'texture_with_images requires textureImageFilePaths/textureImageUrls or prompt.'
-      );
-    }
 
     const localPaths: string[] = [];
     for (const p of paths) {
@@ -4808,11 +5295,20 @@ const run = async () => {
     }
 
     await ensureMeshyReadyForGeneration(nav.windowId);
-    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt);
+    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt, {
+      submitIntent: 'texture',
+    });
     const submit = submitAttempt.submit;
     // Meshy will block texturing if the account is out of credits. Fail fast with a clear error.
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
       throw new Error(`Meshy appears to be out of credits: ${(submit as any).creditError}`);
+    }
+    if (!submit || typeof submit !== 'object' || (submit as any).clicked !== true) {
+      const label =
+        submit && typeof (submit as any).label === 'string' ? String((submit as any).label) : null;
+      throw new Error(
+        `Could not submit Meshy texturing job from the current UI${label ? ` (last submit candidate: ${label})` : ''}.`
+      );
     }
     await sleep(900);
     const creditsError = await detectMeshyCreditsError(nav.windowId).catch(() => null);
@@ -4846,9 +5342,6 @@ const run = async () => {
           createdUrl = fromLibrary.url;
           createdSnapshot = fromLibrary;
         }
-      } else {
-        const top = await getTopLibraryAssetUrl(input, nav.windowId).catch(() => undefined);
-        if (top) createdUrl = top;
       }
     }
     const texturingTaskResolution = resolveTexturingTaskResolution({
@@ -4899,6 +5392,7 @@ const run = async () => {
     data = {
       textureUi,
       uploadResult,
+      promptProbe,
       submit,
       submitRecovery: submitAttempt.recovery,
       links,

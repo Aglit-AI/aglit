@@ -4,6 +4,18 @@ import {
 } from './main.ts';
 
 describe('Meshy dedicated window focus recovery', () => {
+  test('prefers the explicit tabId returned by open_tab when available', () => {
+    const resolved = __internal_resolveDedicatedMeshyWindowId({
+      dedicatedWindowId: 'active-user-tab',
+      createdTabId: 'new-background-tab',
+      tabs: [
+        { tabId: 'active-user-tab', url: 'https://example.com', active: true },
+        { tabId: 'new-background-tab', url: 'about:blank', active: false },
+      ],
+    });
+    expect(resolved).toBe('new-background-tab');
+  });
+
   test('recovers to a non-active Meshy tab when open_tab returns an active non-Meshy tab', () => {
     const resolved = __internal_resolveDedicatedMeshyWindowId({
       dedicatedWindowId: 'active-user-tab',
