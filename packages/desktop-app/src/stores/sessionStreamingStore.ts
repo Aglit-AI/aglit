@@ -134,6 +134,8 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         return false;
       }
       const stopGraceMs = 8000;
+      const activeStatusGraceMs = 12000;
+      const now = Date.now();
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
@@ -145,10 +147,21 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (localSession.isStreaming === true) {
           return true;
         }
+        if (localSession.status === 'active') {
+          const localLastActivity =
+            typeof localSession.lastActivity === 'number'
+              ? localSession.lastActivity
+              : typeof localSession.streamingUpdatedAt === 'number'
+                ? localSession.streamingUpdatedAt
+                : 0;
+          if (localLastActivity > 0 && now - localLastActivity < activeStatusGraceMs) {
+            return true;
+          }
+        }
         if (
           localSession.status === 'stopped' &&
           typeof localSession.recentStopAt === 'number' &&
-          Date.now() - localSession.recentStopAt < stopGraceMs
+          now - localSession.recentStopAt < stopGraceMs
         ) {
           return true;
         }
@@ -162,10 +175,17 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (session?.messageStreamActive === true || session?.toolExecutionActive === true) {
         return true;
       }
+      if (session?.status === 'active') {
+        const sessionLastActivity =
+          typeof session.lastActivity === 'number' ? session.lastActivity : 0;
+        if (sessionLastActivity > 0 && now - sessionLastActivity < activeStatusGraceMs) {
+          return true;
+        }
+      }
       if (
         session?.status === 'stopped' &&
         typeof session.recentStopAt === 'number' &&
-        Date.now() - session.recentStopAt < stopGraceMs
+        now - session.recentStopAt < stopGraceMs
       ) {
         return true;
       }

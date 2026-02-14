@@ -1602,6 +1602,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           ? ((event as { sessionId?: string }).sessionId ?? null)
           : null;
       const activeVoiceSessionId = eventSessionId ?? sessionIdForStreams ?? null;
+      if (event.type === 'live_stream_event') {
+        const envelope = event as {
+          sessionId?: string;
+          agentId?: string;
+          event?: LiveStream | null;
+        };
+        const liveEvent = envelope.event;
+        if (liveEvent) {
+          const targetSessionId =
+            typeof envelope.sessionId === 'string' && envelope.sessionId.trim().length > 0
+              ? envelope.sessionId.trim()
+              : activeVoiceSessionId;
+          const targetAgentId =
+            typeof envelope.agentId === 'string' && envelope.agentId.trim().length > 0
+              ? envelope.agentId.trim()
+              : agentId;
+          if (targetSessionId) {
+            useLiveStreamStore.getState().ingestEvent(targetSessionId, liveEvent, targetAgentId);
+          }
+        }
+        return;
+      }
 
       if (event.type === 'llm_start') {
         llmChunkBufferRef.current = '';

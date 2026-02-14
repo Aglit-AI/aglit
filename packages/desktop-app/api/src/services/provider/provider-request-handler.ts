@@ -1118,6 +1118,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `[INSTRUCTIONS]\n` +
           `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), your FIRST tool call MUST be p1_desktop action:"view". ` +
           `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
+          `1b) For image-editing or image-to-3D requests, prefer custom_web_chatgpt action:"edit_image" as the default editing path. Do NOT switch to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.) unless the user explicitly asks for a local/offline CLI workflow or custom web tools are unavailable.\n` +
+          `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
           `4) The FINAL tool call for each handled user message MUST be p1_system respond_to_user (ALL providers: Codex, Claude, Gemini, Qwen). Use p1_system request_clarification ONLY when unresolved todos remain and user input is required.\n\n` +
@@ -2134,7 +2136,9 @@ When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_use
 For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
 After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.
 VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, resource_link URI), your next read step must inspect that image first using provider-native core file/image reading tools before any p1_browser query_dom or execute_javascript.
-VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.`;
+VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.
+IMAGE EDITING RULE: For image-editing and image-to-3D cleanup, default to custom_web_chatgpt action:"edit_image" before downstream tools. Avoid local terminal-based image editing (ffmpeg/sips/python/imagemagick/etc.) unless explicitly requested by the user or web tools are unavailable.
+IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig

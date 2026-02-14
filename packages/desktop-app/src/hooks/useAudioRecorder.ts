@@ -199,6 +199,7 @@ export interface VoiceEvent {
     | 'interrupt'
     | 'session_stop_command'
     | 'session_paused'
+    | 'live_stream_event'
     | 'session_created'
     | 'voice_approval_result'
     | 'wake_word_listening'
@@ -249,6 +250,8 @@ export interface VoiceEvent {
   wakeWord?: string;
   /** Whether this text is spoken aloud via TTS (false = thought/italic) */
   spoken?: boolean;
+  /** Live stream payload envelope (for live_stream_event) */
+  event?: unknown;
 }
 
 interface UseAudioRecorderOptions {

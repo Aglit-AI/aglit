@@ -311,12 +311,7 @@ const resolveMetadataStreamId = (metadata?: Record<string, any>): string | null 
   if (!metadata) {
     return null;
   }
-  const candidates = [
-    metadata.streamId,
-    metadata.windowId,
-    metadata.browserId,
-    metadata.displayId,
-  ];
+  const candidates = [metadata.streamId, metadata.windowId, metadata.browserId, metadata.displayId];
   for (const candidate of candidates) {
     const value = toIdentifierString(candidate);
     if (value) {
@@ -338,6 +333,78 @@ const resolveMetadataIcon = (metadata?: Record<string, any>): string | null => {
     }
   }
   return null;
+};
+
+const parseWindowIdentityFromStreamId = (value: unknown): string | null => {
+  const trimmed = toIdentifierString(value);
+  if (!trimmed) {
+    return null;
+  }
+
+  const browserTabMatch = trimmed.match(/^browser-tab:(\d+)$/i);
+  if (browserTabMatch?.[1]) {
+    return `browser-tab:${browserTabMatch[1]}`;
+  }
+
+  const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
+  if (windowMatch?.[1]) {
+    return `window:${windowMatch[1]}`;
+  }
+
+  if (/^\d+$/.test(trimmed)) {
+    return `window:${trimmed}`;
+  }
+
+  const trailingNumericMatch = trimmed.match(/:(\d+)(?::\d+)?$/);
+  if (trailingNumericMatch?.[1]) {
+    return `window:${trailingNumericMatch[1]}`;
+  }
+
+  return null;
+};
+
+const getWindowIdentityForStream = (stream: LiveStream | null | undefined): string | null => {
+  if (!stream) {
+    return null;
+  }
+  const windowId = toIdentifierString(stream.windowId);
+  if (windowId) {
+    return `window:${windowId}`;
+  }
+  return parseWindowIdentityFromStreamId(stream.streamId);
+};
+
+const getStreamRecencyScore = (stream: LiveStream): number => {
+  const frames = Array.isArray(stream.frames) ? stream.frames : [];
+  const lastFrameTimestamp =
+    frames.length > 0 && typeof frames[frames.length - 1]?.timestamp === 'number'
+      ? (frames[frames.length - 1]?.timestamp as number)
+      : 0;
+  let score = Math.max(
+    typeof stream.updatedAt === 'number' ? stream.updatedAt : 0,
+    typeof stream.timestamp === 'number' ? stream.timestamp : 0,
+    lastFrameTimestamp
+  );
+  if (stream.status === 'running') {
+    score += 2_000_000_000_000;
+  }
+  return score;
+};
+
+const pickBestAliasStream = (streams: LiveStream[], windowIdentity: string): LiveStream | null => {
+  let best: LiveStream | null = null;
+  let bestScore = -1;
+  for (const stream of streams) {
+    if (getWindowIdentityForStream(stream) !== windowIdentity) {
+      continue;
+    }
+    const score = getStreamRecencyScore(stream);
+    if (!best || score >= bestScore) {
+      best = stream;
+      bestScore = score;
+    }
+  }
+  return best;
 };
 
 export type ToolPreviewResolution = {
@@ -418,6 +485,20 @@ export const resolveToolPreviewFrame = ({
     resolvedStream = findStreamForToolPreview(normalizedToolId, streams, hints);
     if (resolvedStream) {
       resolvedStreamId = resolvedStream.streamId;
+    }
+  }
+
+  const resolvedWindowIdentity =
+    getWindowIdentityForStream(resolvedStream) ??
+    parseWindowIdentityFromStreamId(resolvedStreamId) ??
+    parseWindowIdentityFromStreamId(metadataStreamId) ??
+    parseWindowIdentityFromStreamId(args.windowId) ??
+    parseWindowIdentityFromStreamId(args.streamId);
+  if (resolvedWindowIdentity) {
+    const bestAliasStream = pickBestAliasStream(streams, resolvedWindowIdentity);
+    if (bestAliasStream) {
+      resolvedStream = bestAliasStream;
+      resolvedStreamId = bestAliasStream.streamId ?? resolvedStreamId;
     }
   }
 

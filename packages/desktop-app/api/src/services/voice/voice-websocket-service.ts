@@ -4176,6 +4176,31 @@ class VoiceWebSocketService {
         ) {
           return;
         }
+        if (type === 'live_stream_event') {
+          const liveStreamPayload = event as {
+            sessionId?: string;
+            agentId?: string;
+            event?: unknown;
+          };
+          if (liveStreamPayload.event) {
+            this.sendJson(ws, {
+              type: 'live_stream_event',
+              sessionId:
+                typeof liveStreamPayload.sessionId === 'string' &&
+                liveStreamPayload.sessionId.trim().length > 0
+                  ? liveStreamPayload.sessionId
+                  : chatSessionId,
+              agentId:
+                typeof liveStreamPayload.agentId === 'string' &&
+                liveStreamPayload.agentId.trim().length > 0
+                  ? liveStreamPayload.agentId
+                  : agentId,
+              event: liveStreamPayload.event,
+              timestamp: Date.now(),
+            });
+          }
+          return;
+        }
         if (type && type.startsWith('tool_')) {
           voiceLog(`⏱️ [VoiceWS] Tool event: ${type} (+${Date.now() - invocationStartTime}ms)`);
 

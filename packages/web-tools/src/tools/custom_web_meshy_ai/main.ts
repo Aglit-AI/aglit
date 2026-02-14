@@ -336,73 +336,8 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
 };
 
 const installNoNewTabGuard = async (windowId: string) => {
-  const script = `(() => {
-  if (window.__aglit_meshy_no_new_tab_guard_installed) {
-    return { installed: true, already: true };
-  }
-  window.__aglit_meshy_no_new_tab_guard_installed = true;
-
-  const toAbs = (u) => {
-    try { return new URL(String(u || ''), location.href).href; } catch { return null; }
-  };
-
-  // Force all existing _blank anchors to same-tab navigation.
-  try {
-    const anchors = Array.from(document.querySelectorAll('a[target=\"_blank\"]'));
-    for (const a of anchors) {
-      try { a.target = '_self'; } catch {}
-      try { a.rel = 'noopener'; } catch {}
-    }
-  } catch {}
-
-  // Intercept future clicks that would open a new tab.
-  try {
-    document.addEventListener(
-      'click',
-      (ev) => {
-        try {
-          const target = ev.target;
-          const anchor = target && typeof target.closest === 'function'
-            ? target.closest('a[href]')
-            : null;
-          if (!anchor) return;
-          const href = anchor.href || anchor.getAttribute('href') || '';
-          if (!href) return;
-          const wantsNewTab =
-            String(anchor.target || '').toLowerCase() === '_blank' ||
-            ev.metaKey ||
-            ev.ctrlKey ||
-            ev.shiftKey;
-          if (!wantsNewTab) return;
-          ev.preventDefault();
-          ev.stopPropagation();
-          const abs = toAbs(href);
-          if (abs) location.assign(abs);
-        } catch {}
-      },
-      true
-    );
-  } catch {}
-
-  // Override window.open so Meshy SPA calls do not steal focus to a new tab/window.
-  try {
-    const origOpen = window.open;
-    window.open = function(url, target, features) {
-      try {
-        const abs = toAbs(url);
-        if (abs) {
-          location.assign(abs);
-          return window;
-        }
-      } catch {}
-      // @ts-ignore
-      return origOpen.call(window, url, target, features);
-    };
-  } catch {}
-
-  return { installed: true, already: false };
-})()`;
-  return await runBrowserScript(windowId, script, 'Prevent Meshy from opening focused new tabs');
+  // Keep this as a no-op so Meshy can freely open dedicated tabs/windows when needed.
+  return { installed: false, disabled: true, windowId };
 };
 
 const getPageInfo = async (
@@ -1448,11 +1383,16 @@ const ensureMeshyReadyForGeneration = async (windowId: string) => {
   }
 };
 
+type MeshySubmitOptions = {
+  fallbackName?: string;
+};
+
 const fillPromptAndSubmitWithRecovery = async (
   windowId: string,
-  prompt: string | undefined
+  prompt: string | undefined,
+  options?: MeshySubmitOptions
 ): Promise<{ submit: any; recovery: any | null }> => {
-  let submit = await fillPromptAndSubmit(windowId, prompt);
+  let submit = await fillPromptAndSubmit(windowId, prompt, options);
   if (submit && typeof submit === 'object' && (submit as any).clicked) {
     return { submit, recovery: null };
   }
@@ -1464,7 +1404,7 @@ const fillPromptAndSubmitWithRecovery = async (
   }
 
   await sleep(600);
-  submit = await fillPromptAndSubmit(windowId, prompt);
+  submit = await fillPromptAndSubmit(windowId, prompt, options);
   return { submit, recovery: resolved.recovery };
 };
 
@@ -1944,10 +1884,63 @@ const detectMeshyCreditsError = async (windowId: string): Promise<string | null>
   return null;
 };
 
-const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined) => {
+const fillPromptAndSubmit = async (
+  windowId: string,
+  prompt: string | undefined,
+  options?: MeshySubmitOptions
+) => {
   const script = `(() => {
   const prompt = ${JSON.stringify(prompt || '')};
+  const fallbackName = ${JSON.stringify(options?.fallbackName || '')};
   const lower = (s) => (s || '').toLowerCase();
+
+  const isVisible = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    const style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    if (style && (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0')) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect?.();
+    if (rect && rect.width <= 0 && rect.height <= 0) return false;
+    return true;
+  };
+
+  const getLabelText = (el) => {
+    if (!el || !(el instanceof Element)) return '';
+    const labels = [];
+    try {
+      const id = el.getAttribute?.('id') || '';
+      if (id) {
+        const linked = Array.from(document.querySelectorAll('label[for]')).filter(
+          label => String(label.getAttribute('for') || '') === id
+        );
+        for (const l of linked.slice(0, 8)) labels.push(String(l.textContent || '').trim());
+      }
+      const wrapped = el.closest('label');
+      if (wrapped) labels.push(String(wrapped.textContent || '').trim());
+      const parent = el.parentElement;
+      if (parent) {
+        const near = parent.querySelector('label');
+        if (near) labels.push(String(near.textContent || '').trim());
+      }
+    } catch {}
+    return labels.filter(Boolean).join(' ');
+  };
+
+  const combinedText = (el) => {
+    if (!el || !(el instanceof Element)) return '';
+    return lower([
+      el.getAttribute?.('aria-label') || '',
+      el.getAttribute?.('placeholder') || '',
+      el.getAttribute?.('name') || '',
+      el.getAttribute?.('id') || '',
+      el.getAttribute?.('title') || '',
+      el.getAttribute?.('data-testid') || '',
+      el.getAttribute?.('class') || '',
+      getLabelText(el),
+      (el.textContent || '').trim(),
+    ].join(' '));
+  };
 
   const setValue = (el, value) => {
     if (!el || !value || !value.trim()) return false;
@@ -1966,29 +1959,120 @@ const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined)
     return false;
   };
 
-  const inputs = Array.from(document.querySelectorAll('textarea, input[type=\"text\"], [contenteditable=\"true\"]'));
-  const target = inputs.find(el => {
-    const aria = lower(el.getAttribute?.('aria-label') || '');
-    const ph = lower(el.getAttribute?.('placeholder') || '');
-    const c = aria + ' ' + ph;
-    return c.includes('prompt') || c.includes('describe') || c.includes('text') || c.includes('style');
-  }) || inputs[0];
+  const defaultName = (() => {
+    const fromFallback = String(fallbackName || '').trim().replace(/\\s+/g, ' ');
+    if (fromFallback) return fromFallback.slice(0, 90);
+    const fromPrompt = String(prompt || '').trim().replace(/\\s+/g, ' ');
+    if (fromPrompt) return fromPrompt.slice(0, 90);
+    return 'Meshy Asset';
+  })();
 
-  const promptSet = setValue(target, prompt);
+  const allInputs = Array.from(
+    document.querySelectorAll('textarea, input[type=\"text\"], input:not([type]), [contenteditable=\"true\"]')
+  ).filter(el => isVisible(el));
+
+  const promptTarget = allInputs
+    .map(el => {
+      const c = combinedText(el);
+      let score = 0;
+      if (el instanceof HTMLTextAreaElement) score += 3;
+      if (el instanceof HTMLElement && el.isContentEditable) score += 2;
+      if (c.includes('prompt') || c.includes('describe') || c.includes('description') || c.includes('style')) score += 6;
+      if (c.includes('text') || c.includes('details') || c.includes('instruction')) score += 2;
+      if (c.includes('name') || c.includes('title') || c.includes('project') || c.includes('asset')) score -= 5;
+      return { el, score };
+    })
+    .sort((a, b) => b.score - a.score)[0];
+
+  const promptField = promptTarget && promptTarget.score > -2 ? promptTarget.el : null;
+  const promptSet = promptField ? setValue(promptField, prompt) : false;
+
+  const nameField = allInputs.find(el => {
+    if (!((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) || (el instanceof HTMLElement && el.isContentEditable))) {
+      return false;
+    }
+    const c = combinedText(el);
+    if (/(file|search|email|phone|password|url|prompt|describe|description|instruction|style)/i.test(c)) {
+      return false;
+    }
+    return /(\\bname\\b|title|asset\\s*name|project\\s*name|model\\s*name|object\\s*name|untitled)/i.test(c);
+  }) || null;
+
+  const nameSet = nameField ? setValue(nameField, defaultName) : false;
 
   const candidates = Array.from(document.querySelectorAll('button, [role=\"button\"], a[role=\"button\"]'));
-  const submit = candidates.find(el => {
-    const t = lower((el.textContent || '').trim());
-    const aria = lower(el.getAttribute?.('aria-label') || '');
-    const c = t + ' ' + aria;
-    if (el instanceof HTMLButtonElement && el.disabled) return false;
-    return c.includes('generate') || c.includes('create') || c.includes('start') || c.includes('run') || c.includes('texture') || c.includes('retexture');
-  });
+  const submit = candidates
+    .map(el => {
+      const t = lower((el.textContent || '').trim());
+      const aria = lower(el.getAttribute?.('aria-label') || '');
+      const title = lower(el.getAttribute?.('title') || '');
+      const c = [t, aria, title].join(' ');
+      if (el instanceof HTMLButtonElement && el.disabled) return { el, score: -1 };
+      let score = 0;
+      if (c.includes('generate') || c.includes('create') || c.includes('start') || c.includes('run')) score += 6;
+      if (c.includes('texture') || c.includes('retexture') || c.includes('remesh') || c.includes('submit')) score += 3;
+      if (c.includes('continue') || c.includes('next')) score += 1;
+      if (!isVisible(el)) score -= 4;
+      return { el, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .find(entry => entry.score > 0)?.el;
+
+  const dispatchEnter = (el) => {
+    if (!el || !(el instanceof Element)) return false;
+    try {
+      if (el instanceof HTMLElement && typeof el.focus === 'function') el.focus();
+      const opts = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
+      el.dispatchEvent(new KeyboardEvent('keydown', opts));
+      el.dispatchEvent(new KeyboardEvent('keypress', opts));
+      el.dispatchEvent(new KeyboardEvent('keyup', opts));
+      return true;
+    } catch {
+      return false;
+    }
+  };
 
   let clicked = false;
   let label = null;
+  let submitMethod = null;
+  let enterDispatched = false;
   if (submit) {
-    try { submit.click(); clicked = true; label = ((submit.getAttribute?.('aria-label') || submit.textContent || '')).trim().slice(0, 80) || null; } catch {}
+    try {
+      submit.click();
+      clicked = true;
+      submitMethod = 'button_click';
+      label = ((submit.getAttribute?.('aria-label') || submit.textContent || '')).trim().slice(0, 80) || null;
+    } catch {}
+  }
+
+  if (!clicked) {
+    const submitRoot = (promptField || nameField || document.activeElement);
+    const form = submitRoot && submitRoot instanceof Element ? submitRoot.closest('form') : null;
+    if (form && typeof form.requestSubmit === 'function') {
+      try {
+        form.requestSubmit();
+        clicked = true;
+        submitMethod = 'form_request_submit';
+        label = 'form.requestSubmit';
+      } catch {}
+    }
+    if (!clicked && form && typeof form.submit === 'function') {
+      try {
+        form.submit();
+        clicked = true;
+        submitMethod = 'form_submit';
+        label = 'form.submit';
+      } catch {}
+    }
+    if (!clicked) {
+      const enterTarget = promptField || nameField || document.activeElement || document.body;
+      enterDispatched = dispatchEnter(enterTarget);
+      if (enterDispatched) {
+        clicked = true;
+        submitMethod = 'enter_key';
+        label = 'Enter key';
+      }
+    }
   }
 
   const text = String(document.body?.innerText || document.body?.textContent || '');
@@ -1996,7 +2080,15 @@ const fillPromptAndSubmit = async (windowId: string, prompt: string | undefined)
   const badRe = new RegExp(${JSON.stringify(CREDITS_ERROR_RE.source)}, 'i');
   const creditError = lines.find(l => badRe.test(l)) || null;
 
-  return { promptSet, clicked, label, creditError: creditError ? creditError.slice(0, 220) : null };
+  return {
+    promptSet,
+    nameSet,
+    clicked,
+    submitMethod,
+    enterDispatched,
+    label,
+    creditError: creditError ? creditError.slice(0, 220) : null
+  };
 })()`;
   return await runBrowserScript(windowId, script, 'Fill Meshy prompt and submit');
 };
@@ -3986,6 +4078,13 @@ const run = async () => {
     if (!fs.existsSync(localImagePath)) {
       throw new Error(`imageFilePath does not exist: ${localImagePath}`);
     }
+    const fallbackAssetName =
+      path
+        .basename(localImagePath)
+        .replace(/\.[^.]+$/, '')
+        .replace(/[_-]+/g, ' ')
+        .trim()
+        .slice(0, 90) || 'Meshy Asset';
 
     // Find a file input and upload.
     let fileInput = await tagAndFindFileInputs(nav.windowId, 'source');
@@ -4072,7 +4171,9 @@ const run = async () => {
     }
     await sleep(600);
 
-    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt);
+    const submitAttempt = await fillPromptAndSubmitWithRecovery(nav.windowId, input.prompt, {
+      fallbackName: fallbackAssetName,
+    });
     const submit = submitAttempt.submit;
     // Meshy will block generation if the account is out of credits. Fail fast with a clear error.
     if (submit && typeof (submit as any).creditError === 'string' && (submit as any).creditError) {
