@@ -26,6 +26,12 @@ export class RouteRegistry {
   private routes = new Map<string, RouteDefinition>();
   // Cache compiled regexes for performance
   private compiledRoutes = new Map<string, { regex: RegExp; keys: RouteKeys }>();
+  // Method-indexed views to avoid scanning all routes for every lookup
+  private routesByMethod = new Map<string, Map<string, RouteDefinition>>();
+  private compiledRoutesByMethod = new Map<
+    string,
+    Map<string, { regex: RegExp; keys: RouteKeys }>
+  >();
 
   static getInstance(): RouteRegistry {
     if (!RouteRegistry.instance) {
@@ -38,7 +44,8 @@ export class RouteRegistry {
    * Register a route with automatic method:path key generation
    */
   register(method: string, path: string, definition: RouteDefinition): void {
-    const key = `${method}:${path}`;
+    const normalizedMethod = method.toUpperCase();
+    const key = `${normalizedMethod}:${path}`;
     this.routes.set(key, definition);
 
     // Compile the regex for parameter matching and cache it
@@ -65,26 +72,46 @@ export class RouteRegistry {
       Array.isArray(extractedKeys) && extractedKeys.length > 0 ? extractedKeys : fallbackKeys;
 
     this.compiledRoutes.set(key, { regex, keys });
+
+    let methodRoutes = this.routesByMethod.get(normalizedMethod);
+    if (!methodRoutes) {
+      methodRoutes = new Map<string, RouteDefinition>();
+      this.routesByMethod.set(normalizedMethod, methodRoutes);
+    }
+    methodRoutes.set(key, definition);
+
+    let methodCompiledRoutes = this.compiledRoutesByMethod.get(normalizedMethod);
+    if (!methodCompiledRoutes) {
+      methodCompiledRoutes = new Map<string, { regex: RegExp; keys: RouteKeys }>();
+      this.compiledRoutesByMethod.set(normalizedMethod, methodCompiledRoutes);
+    }
+    methodCompiledRoutes.set(key, { regex, keys });
   }
 
   /**
    * Get a specific route by method and path, with parameter matching
    */
   getRoute(method: string, path: string): RouteDefinition | undefined {
+    const normalizedMethod = method.toUpperCase();
     // First try exact match for performance
-    const exactKey = `${method}:${path}`;
+    const exactKey = `${normalizedMethod}:${path}`;
     const exactMatch = this.routes.get(exactKey);
     if (exactMatch) {
       return exactMatch;
     }
 
+    const methodRoutes = this.routesByMethod.get(normalizedMethod);
+    if (!methodRoutes) {
+      return undefined;
+    }
+    const methodCompiledRoutes = this.compiledRoutesByMethod.get(normalizedMethod);
+    if (!methodCompiledRoutes) {
+      return undefined;
+    }
+
     // If no exact match, try parameter matching using compiled regexes
-    for (const [routeKey, definition] of this.routes) {
-      const [routeMethod] = routeKey.split(':');
-
-      if (routeMethod !== method) continue;
-
-      const compiled = this.compiledRoutes.get(routeKey);
+    for (const [routeKey, definition] of methodRoutes) {
+      const compiled = methodCompiledRoutes.get(routeKey);
       if (compiled && compiled.regex.test(path)) {
         return definition;
       }
@@ -100,21 +127,29 @@ export class RouteRegistry {
     method: string,
     path: string
   ): { route: RouteDefinition; params: Record<string, string> } | undefined {
+    const normalizedMethod = method.toUpperCase();
     // First try exact match for performance
-    const exactKey = `${method}:${path}`;
+    const exactKey = `${normalizedMethod}:${path}`;
     const exactMatch = this.routes.get(exactKey);
     if (exactMatch) {
       return { route: exactMatch, params: {} };
     }
 
+    const methodRoutes = this.routesByMethod.get(normalizedMethod);
+    if (!methodRoutes) {
+      return undefined;
+    }
+    const methodCompiledRoutes = this.compiledRoutesByMethod.get(normalizedMethod);
+    if (!methodCompiledRoutes) {
+      return undefined;
+    }
+
     // If no exact match, try parameter matching using compiled regexes
-    for (const [routeKey, definition] of this.routes) {
-      const [routeMethod] = routeKey.split(':');
-
-      if (routeMethod !== method) continue;
-
-      const compiled = this.compiledRoutes.get(routeKey);
+    for (const [routeKey, definition] of methodRoutes) {
+      const compiled = methodCompiledRoutes.get(routeKey);
       if (compiled) {
+        // Defensive reset in case any regex is compiled with global/sticky flags.
+        compiled.regex.lastIndex = 0;
         const match = compiled.regex.exec(path);
         if (match) {
           // Extract parameters from the match
@@ -161,5 +196,7 @@ export class RouteRegistry {
   clear(): void {
     this.routes.clear();
     this.compiledRoutes.clear();
+    this.routesByMethod.clear();
+    this.compiledRoutesByMethod.clear();
   }
 }

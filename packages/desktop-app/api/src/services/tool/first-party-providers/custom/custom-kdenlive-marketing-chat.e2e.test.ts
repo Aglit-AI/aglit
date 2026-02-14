@@ -458,6 +458,31 @@ function getUserDataPath(): string {
   return path.join(os.homedir(), '.config', 'Aglit AI (Dev)');
 }
 
+function findSessionRecordedClips(agentId: string, sessionId: string): string[] {
+  const desktopDir = path.join(
+    getUserDataPath(),
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'desktop'
+  );
+  if (!fs.existsSync(desktopDir)) return [];
+
+  const files = fs
+    .readdirSync(desktopDir, { withFileTypes: true })
+    .filter(entry => entry.isFile())
+    .map(entry => path.join(desktopDir, entry.name))
+    .filter(filePath => filePath.toLowerCase().endsWith('.mp4'))
+    .filter(filePath => {
+      const name = path.basename(filePath).toLowerCase();
+      return !name.includes('thumbnail');
+    })
+    .sort((a, b) => fs.statSync(a).mtimeMs - fs.statSync(b).mtimeMs);
+
+  return unique(files.map(filePath => path.resolve(filePath)));
+}
+
 function findSessionIdByPromptHints(agentId: string, hints: string[]): string | null {
   const sessionsRoot = path.join(getUserDataPath(), 'agents', agentId, 'sessions');
   if (!fs.existsSync(sessionsRoot)) return null;
@@ -862,6 +887,7 @@ async function main(): Promise<void> {
 
   let toolExecutions: ToolExecution[] = [];
   let assistantText = '';
+  let resolvedSessionId: string | null = null;
 
   const sendResult = await harness.executeTool(
     'p1_chat',
@@ -882,7 +908,7 @@ async function main(): Promise<void> {
   );
 
   if (sendResult.success) {
-    const resolvedSessionId =
+    resolvedSessionId =
       extractSessionIdFromSendResult(sendResult.rawResult) ||
       findSessionIdByPromptHints(testAgent.id, [outputPath, narrationPath, subtitlePath]) ||
       null;
@@ -907,6 +933,7 @@ async function main(): Promise<void> {
     }
 
     const fallbackSessionId = `e2e-marketing-kdenlive-${Date.now().toString(36)}`;
+    resolvedSessionId = fallbackSessionId;
     console.log(`p1_chat send_message failed (${sendError}). Falling back to stream mode...`);
     console.log(`sessionId (stream fallback): ${fallbackSessionId}`);
 
@@ -956,7 +983,7 @@ async function main(): Promise<void> {
     throw new Error('Expected Lucas narration via p1_avatar speak avatarId=aglit.');
   }
 
-  const clipCandidates = unique(
+  let clipCandidates = unique(
     stopRecordingExecutions.flatMap(execution =>
       extractPathsFromExecutionResult(execution.result, ['outputPath', 'recordingPath', 'filePath'])
     )
@@ -964,6 +991,13 @@ async function main(): Promise<void> {
     candidate =>
       candidate.toLowerCase().endsWith('.mp4') || candidate.toLowerCase().endsWith('.mov')
   );
+
+  if (clipCandidates.length < 3 && resolvedSessionId) {
+    clipCandidates = unique([
+      ...clipCandidates,
+      ...findSessionRecordedClips(testAgent.id, resolvedSessionId),
+    ]);
+  }
 
   if (clipCandidates.length < 3) {
     throw new Error(

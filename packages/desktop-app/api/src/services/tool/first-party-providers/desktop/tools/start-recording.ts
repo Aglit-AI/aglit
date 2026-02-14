@@ -208,10 +208,12 @@ export class StartRecordingTool extends BaseDesktopTool {
               '-i',
               `audio=${systemDevice}`
             );
+            audioInputCount += 1;
           } else {
-            audioInputs.push('-thread_queue_size', '512', '-f', 'wasapi', '-i', 'default');
+            audioFallbackReasons.push(
+              'System audio capture requested but no compatible loopback input device was available.'
+            );
           }
-          audioInputCount += 1;
         }
 
         if (captureMicrophoneAudio) {

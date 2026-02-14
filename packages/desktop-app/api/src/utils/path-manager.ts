@@ -1041,6 +1041,22 @@ export class PathManager {
         return candidate;
       }
     }
+    const pathFallbackNames = process.platform === 'win32' ? ['ffmpeg.exe', 'ffmpeg'] : ['ffmpeg'];
+    for (const binaryName of pathFallbackNames) {
+      try {
+        const { status, signal } = spawnSync(binaryName, ['-version'], {
+          encoding: 'utf8',
+          timeout: 5000,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+        if (status === 0 && !signal) {
+          return binaryName;
+        }
+      } catch {
+        // Try the next PATH fallback candidate.
+      }
+    }
     throw new Error(`FFmpeg binary not found. Paths checked:\n${candidates.join('\n')}`);
   }
 
