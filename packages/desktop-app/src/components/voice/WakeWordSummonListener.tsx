@@ -49,6 +49,32 @@ type WakeWordAgent = {
 };
 
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
+const AUTO_WAKE_WORD_BLOCKLIST = new Set([
+  'voice',
+  'intent',
+  'approval',
+  'interrupt',
+  'classifier',
+  'handler',
+  'manager',
+  'assistant',
+  'agent',
+  'system',
+  'chat',
+]);
+
+const isInternalVoiceIntentAgent = (agent: Agent): boolean => {
+  const id = agent.id.toLowerCase();
+  const name = (agent.name ?? '').toLowerCase();
+  return (
+    id.includes('voice-intent') ||
+    id.includes('approval-intent') ||
+    id.includes('interrupt-intent') ||
+    name.includes('voice intent') ||
+    name.includes('approval intent') ||
+    name.includes('interrupt intent')
+  );
+};
 
 const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -83,7 +109,14 @@ const getAgentWakeWords = (agent: Agent): string[] => {
     return [];
   }
   const firstWord = name.split(/\s+/)[0]?.trim();
-  return firstWord ? [firstWord] : [];
+  if (!firstWord) {
+    return [];
+  }
+  const normalizedFirstWord = normalizeWakeWord(firstWord);
+  if (AUTO_WAKE_WORD_BLOCKLIST.has(normalizedFirstWord)) {
+    return [];
+  }
+  return [firstWord];
 };
 
 export function WakeWordSummonListener() {
@@ -163,7 +196,13 @@ export function WakeWordSummonListener() {
 
     for (const agent of agents) {
       // Never expose hidden/internal agents to wake-word summon routing.
-      if (agent.deletedAt || agent.disabled || agent.hidden || isHiddenAgentId(agent.id)) {
+      if (
+        agent.deletedAt ||
+        agent.disabled ||
+        agent.hidden ||
+        isHiddenAgentId(agent.id) ||
+        isInternalVoiceIntentAgent(agent)
+      ) {
         continue;
       }
       const wakeWords = getAgentWakeWords(agent).map(normalizeWakeWord).filter(Boolean);
