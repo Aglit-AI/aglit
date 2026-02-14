@@ -23,15 +23,15 @@ export function GeminiQuickStartStep({
           disabled={isLaunching}
           className="shrink-0 text-xs text-cyan-200 underline underline-offset-2 transition hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {isLaunching ? 'Launching…' : 'Did no window open? Click to retry'}
+          {isLaunching ? 'Launching…' : "Didn't launch? Click to retry"}
         </button>
       </div>
 
       <div>
         <p className="mt-1 text-slate-300">
-          We&apos;re launching the Gemini CLI in the background. In the CLI window, click the
-          subscription prompt to start Google OAuth, finish in your browser, then come back here.
-          You can change chat and vision models anytime in Settings → System.
+          We&apos;re starting Gemini login in the background. You should see a browser OAuth prompt.
+          After authentication completes, come back here and continue. You can change chat and
+          vision models anytime in Settings → System.
         </p>
       </div>
 

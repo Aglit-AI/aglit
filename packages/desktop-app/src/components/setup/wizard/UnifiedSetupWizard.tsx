@@ -79,6 +79,7 @@ export function UnifiedSetupWizard({
   const chromeExtensionStatusInFlightRef = useRef(false);
   const autoOpenCheckedRef = useRef(false);
   const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
+  const geminiAutoLaunchAttemptedRef = useRef(false);
 
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
@@ -464,6 +465,7 @@ export function UnifiedSetupWizard({
       setGeminiTerminalWindowId(null);
       setGeminiErrorMessage(null);
       setGeminiLaunching(false);
+      geminiAutoLaunchAttemptedRef.current = false;
     }
   }, [isOpen]);
 
@@ -506,38 +508,57 @@ export function UnifiedSetupWizard({
     refreshChromeExtensionStatus,
   ]);
 
-  const handleStartGeminiQuickStart = useCallback(async () => {
-    setGeminiLaunching(true);
-    setGeminiErrorMessage(null);
-    setGeminiTerminalWindowId(null);
-    try {
-      await primeGeminiProviderDefaults();
-      const response = await typedApi.post(
-        '/system/setup/providers/{providerId}/login-terminal',
-        {},
-        { params: { providerId: 'gemini' } }
-      );
-
-      if (!response?.success || !response?.data) {
-        throw new Error(response?.error || 'Unable to launch Gemini CLI login.');
+  const handleStartGeminiQuickStart = useCallback(
+    async (options?: { manual?: boolean }) => {
+      if (geminiLaunching) {
+        return;
       }
-
-      const windowId = response.data.windowId ?? response.data.sessionId ?? null;
-      if (!windowId) {
-        throw new Error('Gemini login terminal did not return a valid window ID.');
+      if (!options?.manual) {
+        geminiAutoLaunchAttemptedRef.current = true;
       }
-      setGeminiTerminalWindowId(windowId);
-    } catch (error) {
-      setGeminiErrorMessage(
-        (error as Error)?.message || 'Unable to launch Gemini CLI login. Please try again.'
-      );
-    } finally {
-      setGeminiLaunching(false);
-    }
-  }, [primeGeminiProviderDefaults]);
+      setGeminiLaunching(true);
+      setGeminiErrorMessage(null);
+      setGeminiTerminalWindowId(null);
+      try {
+        await primeGeminiProviderDefaults();
+        const response = await typedApi.post(
+          '/system/setup/providers/{providerId}/login-terminal',
+          {},
+          { params: { providerId: 'gemini' } }
+        );
+
+        if (!response?.success || !response?.data) {
+          throw new Error(response?.error || 'Unable to launch Gemini CLI login.');
+        }
+
+        const windowId = response.data.windowId ?? response.data.sessionId ?? null;
+        if (!windowId) {
+          throw new Error('Gemini login terminal did not return a valid window ID.');
+        }
+        setGeminiTerminalWindowId(windowId);
+      } catch (error) {
+        const baseMessage =
+          (error as Error)?.message || 'Unable to launch Gemini CLI login. Please try again.';
+        const windowsHint =
+          isWindows && !/retry/i.test(baseMessage)
+            ? ' If this keeps failing on Windows, restart the app and retry.'
+            : '';
+        setGeminiErrorMessage(`${baseMessage}${windowsHint}`);
+      } finally {
+        setGeminiLaunching(false);
+      }
+    },
+    [geminiLaunching, isWindows, primeGeminiProviderDefaults]
+  );
 
   useEffect(() => {
-    if (!isOpen || currentStepKey !== 'gemini' || geminiReady || geminiTerminalWindowId) {
+    if (
+      !isOpen ||
+      currentStepKey !== 'gemini' ||
+      geminiReady ||
+      geminiTerminalWindowId ||
+      geminiAutoLaunchAttemptedRef.current
+    ) {
       return;
     }
     void handleStartGeminiQuickStart();
@@ -754,7 +775,7 @@ export function UnifiedSetupWizard({
             isLaunching={geminiLaunching}
             errorMessage={geminiErrorMessage}
             onRetryStart={() => {
-              void handleStartGeminiQuickStart();
+              void handleStartGeminiQuickStart({ manual: true });
             }}
           />
         );

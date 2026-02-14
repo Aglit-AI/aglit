@@ -755,15 +755,47 @@ export class TerminalService {
    * Unix: ['-c', command], cmd.exe: ['/d', '/s', '/c', command],
    * PowerShell: ['-Command', command]
    */
-  private getShellExecArgs(command: string): string[] {
+  private getShellExecArgs(command: string, shellBinary?: string): string[] {
     if (process.platform === 'win32') {
-      const shell = this.getDefaultShell().toLowerCase();
+      const shell = (shellBinary || this.getDefaultShell()).toLowerCase();
       if (shell.includes('powershell') || shell.includes('pwsh')) {
         return ['-Command', command];
       }
       return ['/d', '/s', '/c', command];
     }
     return ['-c', command];
+  }
+
+  private getShellCandidates(preferredShell?: string): string[] {
+    const candidates = new Set<string>();
+    const add = (value?: string | null) => {
+      if (!value) {
+        return;
+      }
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return;
+      }
+      candidates.add(trimmed);
+    };
+
+    add(preferredShell);
+    add(process.env.SHELL);
+    add(this.getDefaultShell());
+
+    if (process.platform === 'win32') {
+      add(process.env.COMSPEC);
+      add('powershell.exe');
+      add('pwsh.exe');
+      add('cmd.exe');
+      add(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'));
+    } else {
+      add('/bin/zsh');
+      add('/bin/bash');
+      add('/bin/sh');
+    }
+
+    return Array.from(candidates);
   }
 
   /**
@@ -2404,7 +2436,13 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Initialize PTY
     const autoRunCommand = options?.command;
-    this.ensurePty(session, autoRunCommand ? { autoRunCommand } : undefined);
+    try {
+      this.ensurePty(session, autoRunCommand ? { autoRunCommand } : undefined);
+    } catch (error) {
+      this.sessions.delete(windowId);
+      this.sessionIdByTerminal.delete(windowId);
+      throw error;
+    }
 
     console.log(`🚀 [TerminalService] Created standalone terminal: ${windowId}`);
 
@@ -2927,9 +2965,6 @@ This README is generated once per session and provides guidance for analyzing te
       return undefined;
     }
 
-    const shellBinary =
-      (options?.autoRunCommand && session.shell) || session.shell || this.getDefaultShell();
-
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...session.environmentVariables,
@@ -2947,20 +2982,39 @@ This README is generated once per session and provides guidance for analyzing te
       env.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
     }
 
-    const initialArgs: string[] = [...this.getShellLoginArgs()];
-    if (options?.autoRunCommand) {
-      initialArgs.push(...this.getShellExecArgs(options.autoRunCommand));
+    const preferredShell =
+      (options?.autoRunCommand && session.shell) || session.shell || this.getDefaultShell();
+    const shellCandidates = this.getShellCandidates(preferredShell);
+    const spawnErrors: string[] = [];
+
+    for (const shellBinary of shellCandidates) {
+      const initialArgs: string[] = [...this.getShellLoginArgs()];
+      if (options?.autoRunCommand) {
+        initialArgs.push(...this.getShellExecArgs(options.autoRunCommand, shellBinary));
+      }
+
+      try {
+        const pty = ptyModule.spawn(shellBinary, initialArgs, {
+          name: 'xterm-256color',
+          cols: 120,
+          rows: 32,
+          cwd: session.workingDirectory,
+          env,
+        });
+        session.shell = shellBinary;
+        return this.attachPtyToSession(session, pty);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        spawnErrors.push(`${shellBinary}: ${message}`);
+        verboseLog(
+          `⚠️ [TerminalService] Failed to spawn shell candidate ${shellBinary}: ${message}`
+        );
+      }
     }
 
-    const pty = ptyModule.spawn(shellBinary, initialArgs, {
-      name: 'xterm-256color',
-      cols: 120,
-      rows: 32,
-      cwd: session.workingDirectory,
-      env,
-    });
-
-    return this.attachPtyToSession(session, pty);
+    throw new Error(
+      `Unable to spawn terminal shell. Tried: ${spawnErrors.join(' | ') || shellCandidates.join(', ')}`
+    );
   }
 
   private ensureContainerPty(
