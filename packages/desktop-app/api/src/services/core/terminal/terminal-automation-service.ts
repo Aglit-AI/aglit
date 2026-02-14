@@ -2392,6 +2392,7 @@ This README is generated once per session and provides guidance for analyzing te
 
     const workingDirectory = options?.workingDirectory || os.homedir();
     const environmentVariables = options?.environment || {};
+    const shouldUnsetBrowser = environmentVariables.AGLIT_UNSET_BROWSER === '1';
 
     // Filter out undefined values from process.env
     const cleanEnv: Record<string, string> = {};
@@ -2399,6 +2400,18 @@ This README is generated once per session and provides guidance for analyzing te
       if (typeof value === 'string') {
         cleanEnv[key] = value;
       }
+    }
+    if (shouldUnsetBrowser) {
+      delete cleanEnv.BROWSER;
+    }
+
+    const mergedEnvironmentVariables: Record<string, string> = {
+      ...cleanEnv,
+      ...environmentVariables,
+    };
+    if (shouldUnsetBrowser) {
+      delete mergedEnvironmentVariables.BROWSER;
+      delete mergedEnvironmentVariables.AGLIT_UNSET_BROWSER;
     }
 
     // Create minimal terminal session
@@ -2409,10 +2422,7 @@ This README is generated once per session and provides guidance for analyzing te
       executionMode: 'unrestricted',
       commandHistory: [],
       eventHistory: [],
-      environmentVariables: {
-        ...cleanEnv,
-        ...environmentVariables,
-      },
+      environmentVariables: mergedEnvironmentVariables,
       createdAt: new Date(),
       lastActivity: new Date(),
       isActive: true,

@@ -529,7 +529,12 @@ async function startSetupTerminalSession(params: {
     [],
     environment?.PATH ?? environment?.Path ?? process.env.PATH ?? process.env.Path
   );
-  const env = { ...environment, PATH: basePath, Path: basePath };
+  const env: Record<string, string> = { ...environment, PATH: basePath, Path: basePath };
+  if (process.platform === 'win32') {
+    // Setup/login terminals should ignore inherited BROWSER values on Windows.
+    // A stale BROWSER env var can block provider CLIs from opening OAuth in the default browser.
+    env.AGLIT_UNSET_BROWSER = '1';
+  }
   const { windowId, streamId } = activeTerminalService.createStandaloneTerminal({
     command,
     workingDirectory: cwd,
@@ -1367,9 +1372,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
                 }
               }, delayMs);
             };
-            send(authBreak, 1200, 'enter-1');
-            send(`/auth${authBreak}`, 2000, '/auth');
-            send(authBreak, 2800, 'enter-2');
+            const authInputs = ['', '', '/auth', 'auth', ''];
+            const initialDelay = process.platform === 'win32' ? 1600 : 1200;
+            const stepDelay = process.platform === 'win32' ? 900 : 700;
+            authInputs.forEach((input, index) => {
+              const payload = input ? `${input}${authBreak}` : authBreak;
+              const label = input || `<enter-${index + 1}>`;
+              send(payload, initialDelay + index * stepDelay, label);
+            });
+            if (process.platform === 'win32') {
+              send(authBreak, initialDelay + authInputs.length * stepDelay + 1200, 'enter-final');
+            }
           }
         } catch (writeError) {
           console.warn('[Setup] Failed to send provider login command to terminal:', writeError);
