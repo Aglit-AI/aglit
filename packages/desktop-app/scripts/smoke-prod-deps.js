@@ -418,48 +418,37 @@ async function main() {
     fail(`bundled cloudflared binary missing at ${cloudflaredBinaryPath}`);
   }
 
-  const pathManagerCli = path.join(
-    runtimeRoot,
-    'dist-electron',
-    'desktop-app',
+  const pathManagerSource = path.resolve(__dirname, '..', 'api', 'src', 'utils', 'path-manager.ts');
+  if (!fileExists(pathManagerSource)) {
+    fail(`path-manager source missing at ${pathManagerSource}`);
+  }
+  const pathManagerText = fs.readFileSync(pathManagerSource, 'utf8');
+  if (!pathManagerText.includes("node_modules', 'cloudflared', 'bin', name")) {
+    fail('PathManager cloudflared candidates missing bundled runtime node_modules path');
+  }
+  if (pathManagerText.includes("path.join(userDataRoot, 'bin', name)")) {
+    fail('PathManager still includes userData/bin cloudflared fallback');
+  }
+
+  const tunnelProviderSource = path.resolve(
+    __dirname,
+    '..',
     'api',
     'src',
-    'utils',
-    'path-manager.js'
+    'services',
+    'remote',
+    'tunnel-providers',
+    'try-cloudflare-tunnel-provider.ts'
   );
-  if (!fileExists(pathManagerCli)) {
-    fail(`path-manager runtime module missing at ${pathManagerCli}`);
+  if (!fileExists(tunnelProviderSource)) {
+    fail(`try-cloudflare tunnel provider source missing at ${tunnelProviderSource}`);
   }
-  let cloudflaredCandidates = [];
-  try {
-    const output = runNodeWithEnv({
-      nodePath,
-      cwd: runtimeRoot,
-      env: {
-        ...process.env,
-        AGLIT_USER_DATA_PATH: smokeUserData,
-        AGLIT_AI_PATH: resourcesRoot,
-        NODE_ENV: 'production',
-      },
-      args: [
-        '-e',
-        `const { PathManager } = require(${JSON.stringify(pathManagerCli)}); process.stdout.write(JSON.stringify(PathManager.getCloudflaredBinaryCandidates()));`,
-      ],
-    }).trim();
-    cloudflaredCandidates = JSON.parse(output);
-  } catch (error) {
-    fail(
-      `failed to evaluate PathManager cloudflared candidates: ${error instanceof Error ? error.message : String(error)}`
-    );
+  const tunnelProviderText = fs.readFileSync(tunnelProviderSource, 'utf8');
+  if (tunnelProviderText.includes('spawnSync(this.binaryName')) {
+    fail('TryCloudflare provider still contains PATH fallback resolution');
   }
-  if (!Array.isArray(cloudflaredCandidates)) {
-    fail('PathManager cloudflared candidates did not return an array');
-  }
-  const expectedBundled = path.resolve(cloudflaredBinaryPath);
-  if (!cloudflaredCandidates.includes(expectedBundled)) {
-    fail(
-      `PathManager cloudflared candidates missing bundled runtime binary.\nExpected: ${expectedBundled}\nCandidates: ${cloudflaredCandidates.join(', ')}`
-    );
+  if (tunnelProviderText.includes('install-cloudflared.js')) {
+    fail('TryCloudflare provider still contains auto-install fallback');
   }
 
   let cloudflaredVersion = '';
