@@ -1018,7 +1018,6 @@ export class RemoteAccessService extends EventEmitter {
         return new TryCloudflareTunnelProvider({
           binaryName: this.remoteInfraConfig.tunnelBinaryName,
           binaryPathCandidates: this.remoteInfraConfig.tunnelBinaryPathCandidates,
-          autoInstall: process.env.AGLIT_TUNNEL_AUTO_INSTALL !== '0',
           logger: {
             log: (message: string) => this.log(`🌐 [TryCloudflare] ${message}`),
             warn: (...args: any[]) => console.warn('[TryCloudflare]', ...args),

@@ -405,41 +405,61 @@ async function main() {
   ok(`gemini --version => ${version}`);
 
   // 1b) Validate bundled cloudflared can launch a quick tunnel from packaged runtime.
+  // Strict mode: bundled resources/runtime only (no userData/bin fallback install path).
   const cloudflaredBinaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
-  const cloudflaredBinaryPath = path.join(smokeUserData, 'bin', cloudflaredBinaryName);
+  const cloudflaredBinaryPath = path.join(
+    runtimeRoot,
+    'node_modules',
+    'cloudflared',
+    'bin',
+    cloudflaredBinaryName
+  );
   if (!fileExists(cloudflaredBinaryPath)) {
-    const installerScript = path.resolve(
-      runtimeRoot,
-      'dist-electron',
-      'desktop-app',
-      'scripts',
-      'install-cloudflared.js'
-    );
-    if (!fileExists(installerScript)) {
-      fail(`install-cloudflared script missing at ${installerScript}`);
-    }
-
-    const installEnv = {
-      ...process.env,
-      AGLIT_USER_DATA_PATH: smokeUserData,
-      NODE_ENV: 'production',
-    };
-    try {
-      runNodeWithEnv({
-        nodePath,
-        args: [installerScript],
-        cwd: runtimeRoot,
-        env: installEnv,
-      });
-    } catch (error) {
-      fail(
-        `cloudflared installer failed: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
+    fail(`bundled cloudflared binary missing at ${cloudflaredBinaryPath}`);
   }
 
-  if (!fileExists(cloudflaredBinaryPath)) {
-    fail(`cloudflared binary missing after install at ${cloudflaredBinaryPath}`);
+  const pathManagerCli = path.join(
+    runtimeRoot,
+    'dist-electron',
+    'desktop-app',
+    'api',
+    'src',
+    'utils',
+    'path-manager.js'
+  );
+  if (!fileExists(pathManagerCli)) {
+    fail(`path-manager runtime module missing at ${pathManagerCli}`);
+  }
+  let cloudflaredCandidates = [];
+  try {
+    const output = runNodeWithEnv({
+      nodePath,
+      cwd: runtimeRoot,
+      env: {
+        ...process.env,
+        AGLIT_USER_DATA_PATH: smokeUserData,
+        AGLIT_AI_PATH: resourcesRoot,
+        NODE_ENV: 'production',
+      },
+      args: [
+        '-e',
+        `const { PathManager } = require(${JSON.stringify(pathManagerCli)}); process.stdout.write(JSON.stringify(PathManager.getCloudflaredBinaryCandidates()));`,
+      ],
+    }).trim();
+    cloudflaredCandidates = JSON.parse(output);
+  } catch (error) {
+    fail(
+      `failed to evaluate PathManager cloudflared candidates: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!Array.isArray(cloudflaredCandidates)) {
+    fail('PathManager cloudflared candidates did not return an array');
+  }
+  const expectedBundled = path.resolve(cloudflaredBinaryPath);
+  if (!cloudflaredCandidates.includes(expectedBundled)) {
+    fail(
+      `PathManager cloudflared candidates missing bundled runtime binary.\nExpected: ${expectedBundled}\nCandidates: ${cloudflaredCandidates.join(', ')}`
+    );
   }
 
   let cloudflaredVersion = '';
