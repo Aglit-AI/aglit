@@ -17,8 +17,6 @@ p1_file:
     - view
     - search
     - annotate
-    - image_analyze
-    - image_to_text
     - session_write
   inputSchema:
     type: object
@@ -30,8 +28,6 @@ p1_file:
           write,
           update,
           delete,
-          image_analyze,
-          image_to_text,
           annotate,
           search,
           open,
@@ -67,21 +63,6 @@ p1_file:
         type: string
         enum: [ replace, delete, insert_after ]
         description: "For update - how to apply."
-      # Image analyze specific
-      query:
-        type: string
-        description: "For image_analyze - question or instructions."
-      provider:
-        type: string
-        enum: [ default, claude, gemini, qwen, codex ]
-        description: "For image_analyze - LLM provider."
-      model:
-        type: string
-        description: "For image_analyze - model to use."
-      # Image to text specific
-      downscaleWidth:
-        type: number
-        description: "For image_to_text - target width for downscaling (null disables downscaling)."
       # Annotate specific
       assetPath:
         type: string
@@ -181,34 +162,6 @@ p1_file:
       linesModified:
         type: integer
         description: "For update - lines modified."
-      # Image analyze output
-      analysis:
-        type: string
-        description: "For image_analyze - AI analysis result."
-      boundingBoxes:
-        type: array
-        description: "For image_analyze - detected regions."
-      # Image to text output
-      text:
-        type: string
-        description: "For image_to_text - extracted text."
-      elements:
-        type: array
-        description: "For image_to_text - OCR/label elements."
-      elementCount:
-        type: integer
-        description: "For image_to_text - number of elements."
-      size:
-        type: array
-        description: "For image_to_text - image size [width, height]."
-        items:
-          type: integer
-      indexPath:
-        type: string
-        description: "For image_to_text - path to index.json."
-      indexUri:
-        type: string
-        description: "For image_to_text - session asset uri for index.json."
       # Annotate output
       annotatedAssetPath:
         type: string

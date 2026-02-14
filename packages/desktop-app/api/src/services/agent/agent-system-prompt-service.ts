@@ -686,8 +686,9 @@ export function buildSystemPromptWithAssets(
   const isRootAgent = agent.id === ROOT_AGENT_ID;
 
   const mcpOnlyInstruction =
-    'Use only Aglit MCP tools first. When you need to read a file or image, call p1_file view so the UI can reflect it. ' +
-    'If your provider supports a built-in image viewer tool (e.g., view_image), use it only AFTER p1_file view and prefer the session read path returned by p1_file view. ' +
+    'Use only Aglit MCP tools first. When you need to read a file or image, prefer built-in core file/image reader tools first. ' +
+    'For visual tasks, if any tool returns screenshot/frame/capture/image paths, read that image first with built-in core file/image reader tools before any p1_browser query_dom or execute_javascript call. ' +
+    'If your provider supports a built-in image viewer tool (e.g., view_image), use it first and prefer the session read path when one is available. ' +
     'If a tool result includes an attached image, inspect it directly (or via view_image if available) and answer; do NOT call p1_file action="image_analyze" in that case. ' +
     'Use p1_file action="image_analyze" only as a fallback when built-in image viewing is unavailable or fails. ' +
     'When creating new files in the session workspace, prefer p1_file action=session_write with a relative path (no approval required). ' +

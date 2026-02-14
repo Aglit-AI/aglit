@@ -1,6 +1,7 @@
 import type { SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
 
 const TOOL_REASON_KEYS = ['x_aglit_ai_tool_reason', 'toolReason', 'description', 'note'];
+const TOOL_REASON_CHILD_SEPARATOR = ' | ';
 const TOOL_ID_APPROVAL_PATTERN = /\b(p1_[a-z0-9_]+)\b/gi;
 const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_browser: 'use the browser',
@@ -45,16 +46,28 @@ const normalizeToolIdText = (
 };
 
 export const extractReasonString = (value: unknown): string | null => {
+  const normalizeReason = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const separatorIndex = trimmed.indexOf(TOOL_REASON_CHILD_SEPARATOR);
+    if (separatorIndex > 0) {
+      const parentReason = trimmed.slice(0, separatorIndex).trim();
+      return parentReason || trimmed;
+    }
+    return trimmed;
+  };
+
   if (!value) {
     return null;
   }
   if (typeof value === 'string') {
-    const trimmed = value.trim();
-    return trimmed.length > 0 ? trimmed : null;
+    return normalizeReason(value);
   }
   if (Array.isArray(value)) {
     const combined = value
-      .map(item => (typeof item === 'string' ? item.trim() : ''))
+      .map(item => (typeof item === 'string' ? (normalizeReason(item) ?? '') : ''))
       .filter(Boolean)
       .join(' ')
       .trim();
@@ -63,8 +76,7 @@ export const extractReasonString = (value: unknown): string | null => {
   if (typeof value === 'object') {
     const text = (value as Record<string, unknown>).text;
     if (typeof text === 'string') {
-      const trimmed = text.trim();
-      return trimmed.length > 0 ? trimmed : null;
+      return normalizeReason(text);
     }
   }
   return null;

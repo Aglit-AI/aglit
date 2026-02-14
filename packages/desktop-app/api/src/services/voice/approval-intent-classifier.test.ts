@@ -96,7 +96,7 @@ describe('ApprovalIntentClassifier', () => {
     });
   });
 
-  it('falls back to rejection when LLM response is invalid', async () => {
+  it('falls back to reject with utterance when LLM response is invalid', async () => {
     const executeTool = jest.fn().mockResolvedValue(textResult('not json'));
     const classifier = new ApprovalIntentClassifier({
       executeTool,
@@ -115,6 +115,31 @@ describe('ApprovalIntentClassifier', () => {
       confidence: 'low',
       source: 'fallback',
       reason: message,
+    });
+  });
+
+  it('maps ambiguous LLM result to reject with original utterance', async () => {
+    const executeTool = jest
+      .fn()
+      .mockResolvedValue(
+        textResult('{"action":"unknown","confidence":"medium","reason":"Acknowledgement only"}')
+      );
+    const classifier = new ApprovalIntentClassifier({
+      executeTool,
+    } as unknown as ToolsProviderService);
+
+    const result = await classifier.classify({
+      sessionId: 'session-4',
+      message: 'thank you',
+      language: 'en',
+      pendingToolName: 'p1_custom',
+    });
+
+    expect(result).toEqual({
+      action: 'reject',
+      confidence: 'medium',
+      source: 'llm',
+      reason: 'thank you',
     });
   });
 });

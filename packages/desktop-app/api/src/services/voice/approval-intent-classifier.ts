@@ -3,7 +3,7 @@ import { APPROVAL_INTENT_CLASSIFIER_AGENT_ID } from '../agent/system-agents';
 import type { ToolsProviderService } from '../tool/tools-provider-service';
 import { getApprovalIntentMatch } from './voice-approval-keywords';
 
-export type ApprovalIntentAction = 'approve' | 'reject';
+export type ApprovalIntentAction = 'approve' | 'reject' | 'unknown';
 
 export type ApprovalIntentClassification = {
   action: ApprovalIntentAction;
@@ -49,6 +49,9 @@ function parseAction(value: unknown): ApprovalIntentAction | null {
   if (normalized === 'reject') {
     return 'reject';
   }
+  if (normalized === 'unknown') {
+    return 'unknown';
+  }
   return null;
 }
 
@@ -60,14 +63,15 @@ function buildClassifierPrompt(options: ClassifyApprovalIntentOptions): string {
 
 Return ONLY strict JSON with this schema:
 {
-  "action": "approve" | "reject",
+  "action": "approve" | "reject" | "unknown",
   "confidence": "high" | "medium" | "low",
   "reason": "short reason"
 }
 
 Rules:
 - Choose "approve" ONLY if the user clearly consents to run the pending tool now.
-- Choose "reject" for any denial, correction, alternate instruction, or ambiguity.
+- Choose "reject" for denial, correction, or alternate instruction.
+- Choose "unknown" for acknowledgements/chitchat/ambiguous text that does not clearly approve or reject.
 - If user asks to do something else, that is a rejection with their instruction as reason.
 - Do not add markdown or extra keys.
 
@@ -85,10 +89,10 @@ export class ApprovalIntentClassifier {
     const message = String(options.message || '').trim();
     if (!message) {
       return {
-        action: 'reject',
-        confidence: 'high',
+        action: 'unknown',
+        confidence: 'low',
         source: 'fallback',
-        reason: 'Rejected by empty user message',
+        reason: 'No actionable approval intent',
       };
     }
 
@@ -136,8 +140,10 @@ export class ApprovalIntentClassifier {
           return parsed;
         }
         return {
-          ...parsed,
-          reason: parsed.reason || message,
+          action: 'reject',
+          confidence: parsed.confidence,
+          source: parsed.source,
+          reason: message,
         };
       }
     } catch (error) {

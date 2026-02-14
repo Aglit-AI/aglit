@@ -21,11 +21,13 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { Loader2 } from 'lucide-react';
 
+import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
+import { selectVisualFrameSrc } from './frameSrcSelection';
 import type { LiveStreamInteractionMode, VisualStreamWindowProps } from './live-stream-props';
 import {
   PREVIEW_HEADER_HEIGHT,
@@ -611,7 +613,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Sign the URL for remote session requests (fall back to raw for local sessions)
   const { signedUrl } = useSignedUrl(rawFrameSrc ?? undefined);
-  const desiredFrameSrc = signedUrl ?? rawFrameSrc ?? undefined;
+  const desiredFrameSrc = useMemo(
+    () =>
+      selectVisualFrameSrc({
+        rawFrameSrc,
+        signedUrl,
+        isRemoteUserChat: isRemoteUserChat(),
+      }),
+    [rawFrameSrc, signedUrl]
+  );
   const [retryBump, setRetryBump] = useState(0);
   const retryStateRef = useRef<{ src: string; retried: boolean; timeoutId: number | null }>({
     src: '',

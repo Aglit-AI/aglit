@@ -96,6 +96,17 @@ export class StreamStateRepository {
     return streamId;
   }
 
+  private coerceStreamId(streamId: unknown): string | null {
+    if (typeof streamId === 'string') {
+      const trimmed = streamId.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (typeof streamId === 'number' && Number.isFinite(streamId)) {
+      return String(streamId);
+    }
+    return null;
+  }
+
   private sanitizeFilenameSegment(value: string | undefined, fallback: string): string {
     const normalized = (value ?? fallback).replace(/[^a-zA-Z0-9-_]+/g, '_');
     const condensed = normalized.replace(/_+/g, '_').replace(/^_+|_+$/g, '');
@@ -189,7 +200,7 @@ export class StreamStateRepository {
     if (typeCandidate && ALLOWED_STREAM_TYPES.has(typeCandidate as LiveStreamType)) {
       return typeCandidate as LiveStreamType;
     }
-    if (streamId && streamId.startsWith('browser-tab:')) {
+    if (typeof streamId === 'string' && streamId.startsWith('browser-tab:')) {
       return 'browser';
     }
     if (typeof entry.appId === 'string') {
@@ -199,10 +210,11 @@ export class StreamStateRepository {
   }
 
   private resolveIncomingStreamType(
-    streamId: string,
+    streamId: unknown,
     update: LiveStream
   ): LiveStreamType | undefined {
-    if (streamId.startsWith('browser-tab:')) {
+    const normalizedStreamId = this.coerceStreamId(streamId);
+    if (normalizedStreamId?.startsWith('browser-tab:')) {
       return 'browser';
     }
     if (update.appId) {
@@ -435,6 +447,10 @@ export class StreamStateRepository {
    * - Automatic dirty tracking for periodic flushing
    */
   updateStream(agentId: string, sessionId: string, streamId: string, updates: Partial<any>): void {
+    const normalizedStreamId = this.coerceStreamId(streamId);
+    if (!normalizedStreamId) {
+      return;
+    }
     const cacheKey = this.cacheKey(agentId, sessionId);
 
     // Get or initialize session state
@@ -446,13 +462,13 @@ export class StreamStateRepository {
     }
 
     // Get current stream state
-    const currentStream = sessionState[streamId] || {};
+    const currentStream = sessionState[normalizedStreamId] || {};
 
     // Smart merge: preserve important fields like actionHistory
     const mergedStream = this.mergeStreamState(currentStream, updates);
 
     // Update in memory
-    sessionState[streamId] = mergedStream;
+    sessionState[normalizedStreamId] = mergedStream;
 
     // Mark dirty for next flush
     this.dirtyKeys.add(cacheKey);
@@ -825,24 +841,33 @@ export class StreamStateRepository {
     update: LiveStream
   ): void {
     try {
-      // Read current state from cache (falls back to disk if not cached)
-      const state = this.loadState(agent, session);
-      const existingEntry = state[streamId];
-      const incomingStreamType = this.resolveIncomingStreamType(streamId, update);
-
-      const normalizedStreamId = this.normalizeStreamIdentifier(streamId, incomingStreamType);
-      if (!normalizedStreamId) {
+      const inputStreamId = this.coerceStreamId(streamId);
+      if (!inputStreamId) {
         console.warn(
-          `⚠️ [StreamStateRepository] Missing stream identifier for ${agent}/${session}/${streamId}`
+          `⚠️ [StreamStateRepository] Missing stream identifier for ${agent}/${session}/${String(
+            streamId
+          )}`
         );
         return;
       }
 
-      if (normalizedStreamId !== streamId && state[streamId]) {
+      // Read current state from cache (falls back to disk if not cached)
+      const state = this.loadState(agent, session);
+      const incomingStreamType = this.resolveIncomingStreamType(inputStreamId, update);
+
+      const normalizedStreamId = this.normalizeStreamIdentifier(inputStreamId, incomingStreamType);
+      if (!normalizedStreamId) {
+        console.warn(
+          `⚠️ [StreamStateRepository] Missing stream identifier for ${agent}/${session}/${inputStreamId}`
+        );
+        return;
+      }
+
+      if (normalizedStreamId !== inputStreamId && state[inputStreamId]) {
         if (!state[normalizedStreamId]) {
-          state[normalizedStreamId] = { ...state[streamId], streamId: normalizedStreamId };
+          state[normalizedStreamId] = { ...state[inputStreamId], streamId: normalizedStreamId };
         }
-        delete state[streamId];
+        delete state[inputStreamId];
       }
 
       const existing = (state[normalizedStreamId] as LiveStream | undefined) || ({} as LiveStream);

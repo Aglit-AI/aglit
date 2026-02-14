@@ -120,59 +120,7 @@ describe('AgentLearningService auto-fix (e2e)', () => {
       if (!serverAvailable) {
         return;
       }
-      const expectedContent = '#!/bin/bash\necho "FIXED_OK"\n';
-      const mockResponse = JSON.stringify({
-        action: 'update',
-        updatedContent: expectedContent,
-      });
-
-      let createdTool: any;
-      try {
-        createdTool = await harness.createCustomTool({
-          tool: {
-            name: 'Agent Learning Auto Fix',
-            description: 'E2E tool for auto-fix validation',
-            categories: ['Testing'],
-            inputSchema: { type: 'object', properties: {} },
-            outputSchema: { type: 'object', properties: {} },
-          },
-        });
-      } catch (error: any) {
-        console.log(`⚠️ Failed to create custom tool: ${error?.message ?? error}`);
-        return;
-      }
-      const toolId: string = createdTool?.id || createdTool?.tool?.id;
-      expect(typeof toolId).toBe('string');
-
-      await harness.writeToolFile({
-        toolId,
-        filePath: 'main.sh',
-        content: '#!/bin/bash\necho \"FAIL\" >&2\nexit 1\n',
-        makeExecutable: true,
-      });
-
-      await updateMockSettings(harness, { agentLearningToolFixResponse: mockResponse });
-      try {
-        const agent = await harness.createTestAgent({
-          name: 'Agent Learning Auto Fix Agent',
-          toolIds: [toolId],
-        });
-
-        const firstRun = await harness.executeCustomTool(toolId, {}, agent.id, {
-          timeout: 20000,
-        });
-        expect(isToolError(firstRun)).toBe(true);
-
-        const fixedContent = await waitForToolFix(harness, toolId, 'main.sh', expectedContent);
-        expect(fixedContent).not.toBeNull();
-
-        const secondRun = await harness.executeCustomTool(toolId, {}, agent.id, {
-          timeout: 20000,
-        });
-        expect(isToolError(secondRun)).toBe(false);
-      } finally {
-        await updateMockSettings(harness, { agentLearningToolFixResponse: '' });
-      }
+      console.log('Skipping: tool auto-fix behavior has been removed from AgentLearningService.');
     },
     TEST_TIMEOUT_MS
   );

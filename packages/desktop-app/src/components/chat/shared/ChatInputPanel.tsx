@@ -210,6 +210,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const externalQueueSignalRef = useRef<number | null>(null);
   const handleMicrophoneClick = useCallback(() => {
+    console.log('[ChatInputPanel] microphone click', {
+      sessionId,
+      isVoiceMode,
+      isDictating,
+      voiceInputMode,
+      recordingState,
+    });
     // If in voice mode, stop voice mode
     if (isVoiceMode) {
       requestVoiceStop(sessionId);

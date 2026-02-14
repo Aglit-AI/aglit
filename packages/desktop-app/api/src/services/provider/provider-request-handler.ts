@@ -2132,7 +2132,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 Your task is simple: immediately call p1_system with action: "wait_for_message". Do not respond, greet, or call any other tools before that.
 When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
 For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
-After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.`;
+After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.
+VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, resource_link URI), your next read step must inspect that image first using provider-native core file/image reading tools before any p1_browser query_dom or execute_javascript.
+VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig

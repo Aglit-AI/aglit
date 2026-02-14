@@ -1,5 +1,6 @@
 import { memo } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
 import { AppWindow, MousePointer, Scroll, Type } from 'lucide-react';
 
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
@@ -53,6 +54,10 @@ interface AppClickPreviewProps {
   overlay?: { xPercent: number; yPercent: number } | null;
   streamLabel?: string | null;
   streamIcon?: string | null;
+  streamId?: string | null;
+  streamSessionId?: string | null;
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  resolveAssetUrl?: (path: string) => string;
 }
 
 export const AppClickPreview = memo(
@@ -67,6 +72,10 @@ export const AppClickPreview = memo(
     overlay,
     streamLabel,
     streamIcon,
+    streamId,
+    streamSessionId,
+    resolveStreamById,
+    resolveAssetUrl,
   }: AppClickPreviewProps) => {
     const coordinateBlock =
       x !== undefined && y !== undefined ? (
@@ -78,7 +87,7 @@ export const AppClickPreview = memo(
         </div>
       ) : null;
 
-    if (frameSrc) {
+    if (frameSrc || streamId) {
       return (
         <div className="space-y-2">
           <ToolLiveStreamPreview
@@ -87,6 +96,11 @@ export const AppClickPreview = memo(
             overlay={overlay ?? null}
             streamLabel={streamLabel ?? undefined}
             streamIcon={streamIcon ?? undefined}
+            streamId={streamId ?? undefined}
+            streamSessionId={streamSessionId ?? undefined}
+            resolveStreamById={resolveStreamById}
+            resolveAssetUrl={resolveAssetUrl}
+            preferLiveStreamFrames
             hideHeader
             className="border-slate-700/60 bg-slate-950/60"
           />
@@ -288,6 +302,10 @@ interface AppOpenResponsePreviewProps {
   streamOverlay?: { xPercent: number; yPercent: number } | null;
   streamLabel?: string | null;
   streamIcon?: string | null;
+  streamId?: string | null;
+  streamSessionId?: string | null;
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  resolveAssetUrl?: (path: string) => string;
 }
 
 export const AppOpenResponsePreview = memo(
@@ -306,6 +324,10 @@ export const AppOpenResponsePreview = memo(
     streamOverlay,
     streamLabel,
     streamIcon,
+    streamId,
+    streamSessionId,
+    resolveStreamById,
+    resolveAssetUrl,
   }: AppOpenResponsePreviewProps) => {
     const statuses: StatusEntry[] = [];
     statuses.push({
@@ -347,7 +369,7 @@ export const AppOpenResponsePreview = memo(
     const headerTone = success ? 'text-emerald-300' : 'text-rose-300';
     const title = success ? (appName ? `Opened ${appName}` : 'Open App Result') : 'Open App Failed';
     const previewSource = streamFrameSrc ?? screenshotUrl;
-    const showStreamPreview = Boolean(previewSource || streamLabel);
+    const showStreamPreview = Boolean(previewSource || streamLabel || streamId);
 
     return (
       <div className="space-y-3">
@@ -362,6 +384,11 @@ export const AppOpenResponsePreview = memo(
             overlay={streamOverlay ?? null}
             streamLabel={streamLabel ?? undefined}
             streamIcon={streamIcon ?? undefined}
+            streamId={streamId ?? undefined}
+            streamSessionId={streamSessionId ?? undefined}
+            resolveStreamById={resolveStreamById}
+            resolveAssetUrl={resolveAssetUrl}
+            preferLiveStreamFrames
             emptyLabel="Waiting for live stream frame…"
           />
         )}

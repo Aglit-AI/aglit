@@ -88,15 +88,15 @@ const createService = (params: {
 };
 
 describe('AgentLearningService', () => {
-  it('updates a custom tool entrypoint after a failure using a mock response', async () => {
+  it('does not mutate custom tool entrypoint after a failure', async () => {
     const toolDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-tool-'));
     const entryPath = path.join(toolDir, 'main.sh');
-    await fs.writeFile(entryPath, '#!/bin/bash\necho "FAIL"\nexit 1\n', 'utf-8');
+    const originalContent = '#!/bin/bash\necho "FAIL"\nexit 1\n';
+    await fs.writeFile(entryPath, originalContent, 'utf-8');
 
-    const expectedContent = '#!/bin/bash\necho "FIXED_OK"';
     const mockResponse = JSON.stringify({
       action: 'update',
-      updatedContent: expectedContent,
+      updatedContent: '#!/bin/bash\necho "FIXED_OK"',
     });
 
     const agentConfig: AgentConfig = {
@@ -115,6 +115,6 @@ describe('AgentLearningService', () => {
     });
 
     const updated = await fs.readFile(entryPath, 'utf-8');
-    expect(updated).toBe(`${expectedContent}\n`);
+    expect(updated).toBe(originalContent);
   });
 });

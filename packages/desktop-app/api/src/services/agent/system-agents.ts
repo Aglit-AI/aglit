@@ -114,14 +114,15 @@ export const APPROVAL_INTENT_CLASSIFIER_AGENT: AgentConfig = {
 
 Return ONLY strict JSON:
 {
-  "action": "approve" | "reject",
+  "action": "approve" | "reject" | "unknown",
   "confidence": "high" | "medium" | "low",
   "reason": "short reason"
 }
 
 Rules:
 - Return "approve" only for clear consent to run the pending tool now.
-- Return "reject" for denial, correction, alternative instruction, or ambiguity.
+- Return "reject" for denial, correction, or alternative instruction.
+- Return "unknown" for acknowledgements/chitchat/ambiguous text with no clear approval decision.
 - If the user asks to do something else, reject and include that request as reason.
 - No markdown and no extra fields.`,
   providerSettings: {

@@ -4,6 +4,7 @@ describe('custom_web_chatgpt status heuristics', () => {
   it('detects explicit in-progress image text', () => {
     expect(assistantTextLooksInProgress('Analyzing image')).toBe(true);
     expect(assistantTextLooksInProgress('Creating image now')).toBe(true);
+    expect(assistantTextLooksInProgress('Creating images right now')).toBe(true);
   });
 
   it('does not treat completed text as in-progress', () => {

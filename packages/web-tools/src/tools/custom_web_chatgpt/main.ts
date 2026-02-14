@@ -4,7 +4,7 @@ import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 import { resolveDownloadStreamId } from './download-stream';
 import { resolveChatgptDownloadCandidates } from './download-url';
-import { shouldAbortForInProgressState } from './status-heuristics';
+import { assistantTextLooksInProgress, shouldAbortForInProgressState } from './status-heuristics';
 import { promisify } from 'util';
 import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
@@ -127,6 +127,68 @@ const sanitizeFilePathString = (value: string): string =>
   String(value || '')
     .replace(/[\u0000-\u001f\u007f\u200b-\u200d\u2060\ufeff]/g, '')
     .trim();
+
+const isHttpUrl = (value: string): boolean => /^https?:\/\//i.test(value);
+
+const extensionFromContentType = (contentType: string | undefined): string | undefined => {
+  if (!contentType) return undefined;
+  const normalized = contentType.toLowerCase();
+  if (normalized.includes('image/png')) return '.png';
+  if (normalized.includes('image/jpeg') || normalized.includes('image/jpg')) return '.jpg';
+  if (normalized.includes('image/webp')) return '.webp';
+  if (normalized.includes('image/gif')) return '.gif';
+  if (normalized.includes('image/avif')) return '.avif';
+  if (normalized.includes('image/bmp')) return '.bmp';
+  if (normalized.includes('image/tiff')) return '.tiff';
+  return undefined;
+};
+
+const extensionFromUrlPath = (urlValue: string): string | undefined => {
+  try {
+    const pathname = new URL(urlValue).pathname || '';
+    const ext = path.extname(pathname).toLowerCase();
+    if (/^\.[a-z0-9]{2,5}$/i.test(ext)) return ext;
+  } catch {
+    // ignore
+  }
+  return undefined;
+};
+
+const materializeUploadFilePath = async (inputPath: string): Promise<string> => {
+  const trimmed = sanitizeFilePathString(inputPath);
+  if (!trimmed || !isHttpUrl(trimmed)) return trimmed;
+
+  const fetchFn = (globalThis as any).fetch as
+    | ((input: string, init?: Record<string, unknown>) => Promise<any>)
+    | undefined;
+  if (typeof fetchFn !== 'function') {
+    throw new Error('Cannot fetch remote image URL for ChatGPT upload: fetch is unavailable.');
+  }
+
+  const response = await fetchFn(trimmed, { redirect: 'follow' });
+  if (!response || response.ok !== true) {
+    const status = response && typeof response.status === 'number' ? response.status : 'unknown';
+    throw new Error(`Failed to fetch remote image URL for ChatGPT upload (status=${status}).`);
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length < 64) {
+    throw new Error('Fetched remote image is too small to upload.');
+  }
+
+  const contentType =
+    typeof response.headers?.get === 'function'
+      ? (response.headers.get('content-type') as string | null)
+      : null;
+  const ext =
+    extensionFromUrlPath(trimmed) || extensionFromContentType(contentType || undefined) || '.jpg';
+  const tempPath = path.join(
+    os.tmpdir(),
+    `chatgpt-upload-${Date.now()}-${Math.random().toString(36).slice(2, 8)}${ext}`
+  );
+  await fs.writeFile(tempPath, buffer);
+  return tempPath;
+};
 
 const parseNumber = (value: unknown): number | undefined => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
@@ -770,7 +832,8 @@ const maybeDownscaleImageForUpload = async (inputPath: string): Promise<string> 
 };
 
 const uploadFile = async (windowId: string, filePath: string, selector?: string | null) => {
-  const resolvedPath = await maybeDownscaleImageForUpload(filePath);
+  const uploadSourcePath = await materializeUploadFilePath(filePath);
+  const resolvedPath = await maybeDownscaleImageForUpload(uploadSourcePath);
   const response = await runTool({
     toolName: 'p1_browser',
     args: {
@@ -985,7 +1048,7 @@ const extractLatestAssistantImageCandidate = async (
       (turns.length ? turns[turns.length - 1]?.textContent : main.textContent) || '';
     const lowerText = String(textSource).toLowerCase();
     const looksInProgress =
-      /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(lowerText) ||
+      /\b(creating|analyzing|processing|rendering|generating)\s+images?\b/i.test(lowerText) ||
       /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(lowerText);
     const looksComplete = /\bimage\s+(created|generated|ready)\b/i.test(lowerText);
     return looksInProgress && !looksComplete;
@@ -994,7 +1057,7 @@ const extractLatestAssistantImageCandidate = async (
     if (!turn) return true;
     const turnText = (turn.textContent || '').toLowerCase();
     const hasInProgressText =
-      /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(turnText) ||
+      /\b(creating|analyzing|processing|rendering|generating)\s+images?\b/i.test(turnText) ||
       /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(turnText) ||
       /\bworking on\b/i.test(turnText);
     const hasCompletedText = /\bimage\s+(created|generated|ready)\b/i.test(turnText);
@@ -1235,10 +1298,13 @@ const waitForGeneratedImage = async (
     lastAssistantText = candidateResult.assistantText || media.assistantText || lastAssistantText;
     const now = Date.now();
     const generationActive = !!candidateResult.generationActive;
+    const assistantTextPending = assistantTextLooksInProgress(
+      candidateResult.assistantText || media.assistantText
+    );
     const assistantPending =
-      candidateResult.assistantPending === undefined
+      (candidateResult.assistantPending === undefined
         ? generationActive
-        : !!candidateResult.assistantPending;
+        : !!candidateResult.assistantPending) || assistantTextPending;
     currentGenerationActive = generationActive;
     currentAssistantPending = assistantPending;
     if (generationActive) {

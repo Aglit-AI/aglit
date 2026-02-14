@@ -411,15 +411,11 @@ export class GeminiAdapter implements ProviderAdapter {
     allowedToolIds?: string[];
     disableTools?: boolean;
   }): string | null {
-    // Gemini CLI supports native file reading via its built-in core file-read tool (`read_file`,
-    // sometimes referenced in docs/prompts as `core.file_read`), including images.
-    // We want Gemini to prefer native file reads (no base64 in tool results) while still keeping UI
-    // in sync by having the agent call p1_file view first to obtain a session-scoped read link.
+    // Keep Gemini-specific guidance limited to Gemini's native core file/image reader.
     return [
       'GEMINI IMAGE VIEWING:',
-      '- When you need to inspect a local image file, first call p1_file action="view" on the path so the system can create a session read link (file-reads/...) and reflect it in the UI.',
-      '- Then call Gemini\'s core file-read tool (`read_file` / `core.file_read`) on the session read path (prefer the "Session read path:" shown by p1_file view) and answer based on what you see.',
-      '- Do NOT answer from base64 blobs in tool results, and do NOT call p1_file action="image_analyze".',
+      '- When a tool returns an image/frame file path or URI, use Gemini core file/image reading (`read_file` / `core.file_read`) on that file first.',
+      '- For visual questions, base your answer on the file you read, not inferred page structure.',
     ].join('\n');
   }
 

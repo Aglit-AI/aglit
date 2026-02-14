@@ -18,6 +18,12 @@ describe('custom_web_chatgpt download URL selection', () => {
     );
   });
 
+  it('keeps signed ChatGPT estuary file URLs unchanged', () => {
+    const raw =
+      'https://chatgpt.com/backend-api/estuary/content?id=file_123&ts=491948&p=fs&cid=1&sig=abc123&v=0';
+    expect(normalizeChatgptDownloadUrl(raw)).toBe(raw);
+  });
+
   it('prefers direct candidate src over estuary href', () => {
     const selected = resolveChatgptDownloadUrl({
       candidate: {
@@ -58,6 +64,34 @@ describe('custom_web_chatgpt download URL selection', () => {
     expect(candidates[0]).toBe('https://files.oaiusercontent.com/file-primary/result.webp');
     expect(candidates).toContain(
       'https://chatgpt.com/backend-api/estuary/content?id=file_primary%23thumbnail&cp=pri'
+    );
+  });
+
+  it('includes both estuary variants when a plain file id is provided', () => {
+    const candidates = resolveChatgptDownloadCandidates({
+      candidate: {
+        src: 'https://chatgpt.com/backend-api/estuary/content?id=file_123&cp=pri',
+      },
+    });
+    expect(candidates).toContain(
+      'https://chatgpt.com/backend-api/estuary/content?id=file_123&cp=pri'
+    );
+    expect(candidates).toContain(
+      'https://chatgpt.com/backend-api/estuary/content?id=file_123%23thumbnail&cp=pri'
+    );
+  });
+
+  it('adds non-thumbnail fallback when candidate already has thumbnail marker', () => {
+    const candidates = resolveChatgptDownloadCandidates({
+      candidate: {
+        src: 'https://chatgpt.com/backend-api/estuary/content?id=file_123%23thumbnail&cp=pri',
+      },
+    });
+    expect(candidates).toContain(
+      'https://chatgpt.com/backend-api/estuary/content?id=file_123%23thumbnail&cp=pri'
+    );
+    expect(candidates).toContain(
+      'https://chatgpt.com/backend-api/estuary/content?id=file_123&cp=pri'
     );
   });
 });

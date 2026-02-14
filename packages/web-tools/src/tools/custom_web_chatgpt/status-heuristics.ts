@@ -3,7 +3,7 @@ export const assistantTextLooksInProgress = (text?: string): boolean => {
   const normalized = text.replace(/\s+/g, ' ').trim().toLowerCase();
   if (!normalized) return false;
   const looksInProgress =
-    /\b(creating|analyzing|processing|rendering|generating)\s+image\b/i.test(normalized) ||
+    /\b(creating|analyzing|processing|rendering|generating)\s+images?\b/i.test(normalized) ||
     /\bimage\s+(is\s+)?(being\s+)?(created|generated)\b/i.test(normalized) ||
     /\bworking on\b/i.test(normalized);
   const looksComplete = /\bimage\s+(created|generated|ready)\b/i.test(normalized);

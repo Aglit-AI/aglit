@@ -1,9 +1,14 @@
 /// <reference types="jest" />
 
+import * as path from 'path';
+import * as os from 'os';
+
 import {
   createTextAssetEventMetadata,
   inferMimeTypeFromPath,
   isBinaryFilePath,
+  normalizeInputPath,
+  resolveAbsoluteFilePath,
 } from './file-tool-service';
 
 describe('file-tool-service 3d model detection', () => {
@@ -55,5 +60,58 @@ describe('file-tool-service 3d model detection', () => {
     const snapshotText = (metadata.metadata as Record<string, unknown>).snapshotText as string;
     expect(snapshotText.length).toBeLessThan(longText.length);
     expect(snapshotText).toContain('[Truncated');
+  });
+
+  it('normalizes absolute paths containing .gemini tmp traversal segments', () => {
+    const sessionRoot = path.join(
+      os.tmpdir(),
+      'aglit-ai-test',
+      'agents',
+      'root-agent',
+      'sessions',
+      'session-123'
+    );
+    const traversedPath = [
+      sessionRoot,
+      '.gemini-home',
+      '.gemini',
+      'tmp',
+      'hash',
+      '..',
+      '..',
+      '..',
+      '..',
+      'browsers',
+      'browser-tab_1',
+      'live-stream',
+      'browser',
+      'browser-tab_1',
+      'frame.png',
+    ].join(path.sep);
+
+    const normalized = normalizeInputPath(traversedPath);
+    const expected = path.join(
+      sessionRoot,
+      'browsers',
+      'browser-tab_1',
+      'live-stream',
+      'browser',
+      'browser-tab_1',
+      'frame.png'
+    );
+
+    expect(normalized).toBe(expected);
+  });
+
+  it('resolveAbsoluteFilePath collapses dot segments for absolute paths', () => {
+    const absoluteWithTraversal = [os.tmpdir(), 'aglit-ai-test', 'folder', '..', 'frame.png'].join(
+      path.sep
+    );
+    const terminalServiceStub = {
+      getSession: () => undefined,
+    } as any;
+
+    const resolved = resolveAbsoluteFilePath(absoluteWithTraversal, terminalServiceStub);
+    expect(resolved).toBe(path.join(os.tmpdir(), 'aglit-ai-test', 'frame.png'));
   });
 });

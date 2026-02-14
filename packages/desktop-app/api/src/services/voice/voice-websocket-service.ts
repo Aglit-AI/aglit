@@ -64,6 +64,7 @@ import type { VoiceInterruptHandler } from './voice-interrupt-handler';
 import type { VoiceIntentClassifier } from './voice-intent-classifier';
 import { checkCompleteness } from './voice-intent-classifier';
 import { isExactApprovalIntentPhrase } from './voice-approval-gating';
+import { matchesApprovalIntent } from './voice-approval-keywords';
 import { ROOT_AGENT_QUEUED_MESSAGE_PHRASES } from '../agent/system/root-agent';
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -90,6 +91,53 @@ function normalizeSpokenText(text: string): string {
     .replace(/[“”]/g, '"')
     .replace(/[‘’]/g, "'")
     .replace(/[^\p{L}\p{N}\s'".,!?-]/gu, ''); // drop control chars/odd markers
+}
+
+const SPOKEN_NEAR_DUPLICATE_WINDOW_MS = 20_000;
+const SPOKEN_NEAR_DUPLICATE_MIN_LENGTH = 90;
+const SPOKEN_NEAR_DUPLICATE_OVERLAP = 0.5;
+
+function spokenTokenOverlapScore(left: string, right: string): number {
+  const normalizeTokens = (value: string): Set<string> =>
+    new Set(
+      normalizeSpokenText(value)
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .map(token => token.trim())
+        .filter(token => token.length > 2)
+    );
+
+  const leftTokens = normalizeTokens(left);
+  const rightTokens = normalizeTokens(right);
+  if (leftTokens.size === 0 || rightTokens.size === 0) {
+    return 0;
+  }
+
+  let overlap = 0;
+  for (const token of leftTokens) {
+    if (rightTokens.has(token)) {
+      overlap += 1;
+    }
+  }
+  return overlap / Math.min(leftTokens.size, rightTokens.size);
+}
+
+function isNearDuplicateSpokenText(left: string, right: string): boolean {
+  const normalizedLeft = normalizeSpokenText(left);
+  const normalizedRight = normalizeSpokenText(right);
+  if (!normalizedLeft || !normalizedRight) {
+    return false;
+  }
+  if (normalizedLeft === normalizedRight) {
+    return true;
+  }
+  if (
+    normalizedLeft.length < SPOKEN_NEAR_DUPLICATE_MIN_LENGTH ||
+    normalizedRight.length < SPOKEN_NEAR_DUPLICATE_MIN_LENGTH
+  ) {
+    return false;
+  }
+  return spokenTokenOverlapScore(normalizedLeft, normalizedRight) >= SPOKEN_NEAR_DUPLICATE_OVERLAP;
 }
 
 function sanitizeStreamSegment(value: string): string {
@@ -139,6 +187,37 @@ const EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS =
   process.env.AGLIT_EMIT_AWAITING_WAKE_WORD_TRANSCRIPTS === '1';
 const VOICE_LOG_PATH = path.join(PathManager.getUserDataPath(), 'logs', 'voice-ws.log');
 const APPROVAL_PROMPT_COOLDOWN_MS = 8000;
+const VOICE_EVENT_DEDUPE_WINDOW_MS = 10_000;
+const VOICE_EVENT_DEDUPE_MAX_ENTRIES = 512;
+const VOICE_EVENT_DEDUPE_TYPES = new Set([
+  'tool_start',
+  'tool_started',
+  'tool_complete',
+  'tool_error',
+  'session_pause',
+  'paused_action_created',
+  'message_start',
+  'message_added',
+  'provider_error',
+  'provider_quota_exceeded',
+  'providerError',
+  'session_stop',
+  'stopped',
+]);
+const GLOBAL_EVENTS_HANDLED_BY_STREAM = new Set([
+  'tool_start',
+  'tool_started',
+  'tool_complete',
+  'tool_error',
+  'message_start',
+  'text_delta',
+  'message_added',
+  'provider_error',
+  'provider_quota_exceeded',
+  'providerError',
+  'session_stop',
+  'stopped',
+]);
 
 function voiceLog(..._args: any[]) {
   if (!VOICE_DEBUG_ENABLED) return;
@@ -1482,6 +1561,7 @@ class VoiceWebSocketService {
         const chatSessionId = session.config.sessionId;
         let globalLlmStarted = false;
         const toolEventDedupes = new Map<string, number>();
+        const globalEventDedupes = new Map<string, number>();
         const TOOL_EVENT_DEDUPE_WINDOW_MS = 10_000;
         const isDuplicateToolEvent = (executionId?: string): boolean => {
           if (!executionId) return false;
@@ -1507,6 +1587,18 @@ class VoiceWebSocketService {
           if (eventSessionId !== chatSessionId) return;
           const type = event.type as string;
           const streamActive = Boolean(session.activeStreamId && session.streamSubscriber);
+          if (streamActive && GLOBAL_EVENTS_HANDLED_BY_STREAM.has(type)) {
+            return;
+          }
+          if (
+            this.shouldSkipDuplicateSessionEvent(
+              globalEventDedupes,
+              event,
+              `Global ${type || 'event'}`
+            )
+          ) {
+            return;
+          }
 
           // Handle paused_action_created from global events
           if (type === 'paused_action_created') {
@@ -1685,13 +1777,17 @@ class VoiceWebSocketService {
             }
 
             // Check if this is a speech tool - these have their own content, don't speak tool_reason
-            const isAvatarSpeak = (() => {
+            const isAvatarSpeakAttempt = (() => {
               if (toolName === 'p1_avatar') {
                 const avatarArgs = (args ?? {}) as { action?: string; text?: unknown };
                 return avatarArgs?.action === 'speak' && typeof avatarArgs?.text === 'string';
               }
               return false;
             })();
+            const isAvatarSpeak = isAvatarSpeakAttempt && this.hasValidAvatarSpeakArgs(args);
+            if (isAvatarSpeakAttempt && !isAvatarSpeak) {
+              voiceLog(`🗣️ [VoiceWS] Global: ignoring avatar speak with incomplete args`);
+            }
 
             const isRespondToUserMessage = (() => {
               if (toolName === 'p1_system') {
@@ -1758,6 +1854,10 @@ class VoiceWebSocketService {
 
             if (isAvatarSpeak) {
               const speakText = args?.text as string;
+              if (this.shouldSkipAvatarSpeakRetry(session, speakText)) {
+                voiceLog(`🗣️ [VoiceWS] Global: duplicate avatar speak retry skipped`);
+                return;
+              }
               // Always record the last avatar speak text for `respond_to_user` dedupe, even when
               // the active stream subscriber is handling UI updates.
               session.lastAvatarSpeakText = typeof speakText === 'string' ? speakText : undefined;
@@ -1806,13 +1906,14 @@ class VoiceWebSocketService {
                   const lastSpeakAt = session.lastAvatarSpeakAt ?? 0;
                   const withinWindow = Date.now() - lastSpeakAt < 2 * 60 * 1000; // 2 minutes
                   const lastSpeak = session.lastAvatarSpeakText ?? '';
-                  if (
-                    withinWindow &&
-                    normalizeSpokenText(lastSpeak) &&
-                    normalizeSpokenText(lastSpeak) === normalizeSpokenText(finalMessage)
-                  ) {
+                  const finalNormalized = normalizeSpokenText(finalMessage);
+                  const lastSpeakNormalized = normalizeSpokenText(lastSpeak);
+                  const isExactDuplicate =
+                    lastSpeakNormalized.length > 0 && lastSpeakNormalized === finalNormalized;
+                  const isNearDuplicate = isNearDuplicateSpokenText(lastSpeak, finalMessage);
+                  if (withinWindow && (isExactDuplicate || isNearDuplicate)) {
                     voiceLog(
-                      `🗣️ [VoiceWS] respond_to_user matches last avatar speak for ${chatSessionId} - skipping TTS`
+                      `🗣️ [VoiceWS] respond_to_user duplicates recent avatar speak for ${chatSessionId} - skipping TTS`
                     );
                     session.finalMessageSpoken = true;
                   } else {
@@ -2763,6 +2864,11 @@ class VoiceWebSocketService {
       }
 
       if (chatSessionId && hasPendingApprovals) {
+        await this.clearPrewarmAwaitingState(
+          chatSessionId,
+          agentId || session.config.activeAgentId || session.config.agentId,
+          'transcription_pending_approval'
+        );
         const handledPendingApproval = await this.handlePendingApprovalUtterance(
           session,
           effectiveTranscription,
@@ -2772,15 +2878,9 @@ class VoiceWebSocketService {
           session.isProcessing = false;
           return;
         }
-        this.sendJson(session.ws, {
-          type: 'session_paused',
-          sessionId: chatSessionId,
-          reason: 'pending_approval',
-          message: 'There is a pending tool approval. Please approve or reject it first.',
-          timestamp: Date.now(),
-        });
-        session.isProcessing = false;
-        return;
+        voiceLog(
+          `🎤 [VoiceWS] Pending approval utterance unresolved; continuing through normal intent flow`
+        );
       }
 
       const stillInGracePeriod = session.conversationGraceUntil > Date.now();
@@ -3726,6 +3826,116 @@ class VoiceWebSocketService {
     return null;
   }
 
+  private hasValidAvatarSpeakArgs(args?: Record<string, unknown>): boolean {
+    if (!args || args.action !== 'speak') {
+      return false;
+    }
+    const speakText = typeof args.text === 'string' ? args.text.trim() : '';
+    return speakText.length > 0;
+  }
+
+  private shouldSkipAvatarSpeakRetry(session: VoiceSession, speakText: string): boolean {
+    const normalizedSpeak = normalizeSpokenText(speakText);
+    if (!normalizedSpeak) {
+      return false;
+    }
+    const lastSpeakAt = session.lastAvatarSpeakAt ?? 0;
+    const elapsed = Date.now() - lastSpeakAt;
+    const previousSpeak = session.lastAvatarSpeakText ?? '';
+    const normalizedPreviousSpeak = normalizeSpokenText(previousSpeak);
+    if (normalizedPreviousSpeak.length > 0 && normalizedPreviousSpeak === normalizedSpeak) {
+      return elapsed <= 8000;
+    }
+    if (elapsed > SPOKEN_NEAR_DUPLICATE_WINDOW_MS) {
+      return false;
+    }
+    return isNearDuplicateSpokenText(previousSpeak, speakText);
+  }
+
+  private buildSessionEventDedupeSignature(event: Record<string, unknown>): string | null {
+    const type = typeof event.type === 'string' ? event.type : '';
+    if (!type || !VOICE_EVENT_DEDUPE_TYPES.has(type)) {
+      return null;
+    }
+    const data =
+      event.data && typeof event.data === 'object' ? (event.data as Record<string, unknown>) : {};
+    const message =
+      event.message && typeof event.message === 'object'
+        ? (event.message as Record<string, unknown>)
+        : {};
+    const eventTimestamp =
+      typeof event.timestamp === 'number' || typeof event.timestamp === 'string'
+        ? String(event.timestamp)
+        : '';
+    const dataTimestamp =
+      typeof data.timestamp === 'number' || typeof data.timestamp === 'string'
+        ? String(data.timestamp)
+        : '';
+    const executionId = typeof data.id === 'string' ? data.id : '';
+    const toolName =
+      typeof data.toolName === 'string'
+        ? data.toolName
+        : typeof data.name === 'string'
+          ? data.name
+          : '';
+    const status =
+      typeof data.status === 'string'
+        ? data.status
+        : data.isExecuting === true
+          ? 'running'
+          : data.isExecuting === false
+            ? 'done'
+            : '';
+    const reason = typeof event.reason === 'string' ? event.reason : '';
+    const delta =
+      typeof event.delta === 'string' && type === 'text_delta' ? event.delta.slice(0, 160) : '';
+    const messageContent = typeof message.content === 'string' ? message.content.slice(0, 160) : '';
+    return [
+      type,
+      eventTimestamp || dataTimestamp,
+      executionId,
+      toolName,
+      status,
+      reason,
+      delta,
+      messageContent,
+    ]
+      .filter(Boolean)
+      .join('|');
+  }
+
+  private shouldSkipDuplicateSessionEvent(
+    dedupeMap: Map<string, number>,
+    event: Record<string, unknown>,
+    context: string
+  ): boolean {
+    const signature = this.buildSessionEventDedupeSignature(event);
+    if (!signature) {
+      return false;
+    }
+    const now = Date.now();
+    const seenAt = dedupeMap.get(signature);
+    if (seenAt && now - seenAt < VOICE_EVENT_DEDUPE_WINDOW_MS) {
+      voiceLog(`🧹 [VoiceWS] ${context}: duplicate skipped`);
+      return true;
+    }
+    dedupeMap.set(signature, now);
+    if (dedupeMap.size > VOICE_EVENT_DEDUPE_MAX_ENTRIES) {
+      for (const [key, timestamp] of dedupeMap.entries()) {
+        if (now - timestamp > VOICE_EVENT_DEDUPE_WINDOW_MS) {
+          dedupeMap.delete(key);
+        }
+      }
+      if (dedupeMap.size > VOICE_EVENT_DEDUPE_MAX_ENTRIES) {
+        const oldestKey = dedupeMap.keys().next().value as string | undefined;
+        if (oldestKey) {
+          dedupeMap.delete(oldestKey);
+        }
+      }
+    }
+    return false;
+  }
+
   private resolveSessionAssetPath(
     assetPath: string,
     agentId: string,
@@ -3903,6 +4113,7 @@ class VoiceWebSocketService {
       voiceLog(`⏱️ [VoiceWS] Prewarm invocation active for ${chatSessionId}; attaching stream`);
     }
 
+    await this.clearPrewarmAwaitingState(chatSessionId, agentId, 'start_server_side_invocation');
     this.invocationInFlight.add(chatSessionId);
     this.ensureTtsRouting(session, chatSessionId);
 
@@ -3948,6 +4159,7 @@ class VoiceWebSocketService {
       let providerErrorHandled = false;
       // Track tool executions that have already had TTS queued to prevent duplicates
       const ttsQueuedForExecution = new Set<string>();
+      const streamEventDedupes = new Map<string, number>();
 
       const subscriber = (event: Record<string, unknown>) => {
         if (ws.readyState !== WebSocket.OPEN) {
@@ -3955,6 +4167,15 @@ class VoiceWebSocketService {
         }
 
         const type = event.type as string | undefined;
+        if (
+          this.shouldSkipDuplicateSessionEvent(
+            streamEventDedupes,
+            event,
+            `Stream ${type || 'event'}`
+          )
+        ) {
+          return;
+        }
         if (type && type.startsWith('tool_')) {
           voiceLog(`⏱️ [VoiceWS] Tool event: ${type} (+${Date.now() - invocationStartTime}ms)`);
 
@@ -3963,15 +4184,25 @@ class VoiceWebSocketService {
           const data = event.data as Record<string, unknown> | undefined;
           const toolName = (data?.toolName as string) || (data?.name as string) || '';
           const args = data?.arguments as Record<string, unknown> | undefined;
-          const isAvatarSpeak =
+          const isAvatarSpeakAttempt =
             (toolName === 'p1_avatar' || toolName === 'p1_system_speak') &&
             args?.action === 'speak' &&
             typeof args?.text === 'string';
+          const isAvatarSpeak = isAvatarSpeakAttempt && this.hasValidAvatarSpeakArgs(args);
+          if (isAvatarSpeakAttempt && !isAvatarSpeak && type === 'tool_start') {
+            voiceLog(`🗣️ [VoiceWS] Ignoring avatar speak tool_start with incomplete args`);
+          }
 
           if (isAvatarSpeak && type === 'tool_start') {
             const speakText = args?.text as string;
             const executionId = data?.id as string | undefined;
+            if (this.shouldSkipAvatarSpeakRetry(session, speakText)) {
+              voiceLog(`🗣️ [VoiceWS] Duplicate avatar speak retry skipped`);
+              return;
+            }
             voiceLog(`🗣️ [VoiceWS] Avatar speak detected: "${speakText.slice(0, 50)}..."`);
+            session.lastAvatarSpeakText = speakText;
+            session.lastAvatarSpeakAt = Date.now();
 
             // Send llm_start immediately (synchronously) to clear any filler text from the UI
             // This prevents "dangling ellipses" from filler phrases like "Let me think about that..."
@@ -4129,9 +4360,9 @@ class VoiceWebSocketService {
         if (type === 'session_stop') {
           this.clearProviderSubscription(session);
         }
-        // Handle session_pause or paused_action_created (tool requiring approval)
-        // Notify client so voice mode can show approval UI or exit gracefully
-        if (type === 'session_pause' || type === 'paused_action_created') {
+        // Handle session_pause from stream subscriber.
+        // paused_action_created is handled by global subscriber so approval prompts are spoken once.
+        if (type === 'session_pause') {
           const reason = (event as { reason?: string }).reason || 'pending_approval';
           voiceLog(`⏸️ [VoiceWS] Session paused (${type}): ${reason}`);
           const pausedData = (event as { data?: Record<string, unknown> }).data;
@@ -5330,12 +5561,101 @@ class VoiceWebSocketService {
       return { sessionId: fallbackSessionId, agentId: session.config.agentId };
     }
 
+    const prewarmFallbackRoute = this.resolveAwaitingPrewarmRoute(session);
+    if (prewarmFallbackRoute) {
+      return prewarmFallbackRoute;
+    }
+
     const pendingApprovalRoute = this.resolvePendingApprovalRoute(session);
     if (pendingApprovalRoute) {
       return pendingApprovalRoute;
     }
 
     return null;
+  }
+
+  private resolveAwaitingPrewarmRoute(
+    session: VoiceSession
+  ): { sessionId: string; agentId?: string } | null {
+    const preferredAgentId = session.config.activeAgentId || session.config.agentId;
+    if (!preferredAgentId) {
+      return null;
+    }
+
+    try {
+      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+      const sessionsRoot = storageManager.getFullFilePath(
+        ['agents', preferredAgentId, 'sessions'],
+        {
+          ensureParent: false,
+        }
+      );
+      if (!fs.existsSync(sessionsRoot)) {
+        return null;
+      }
+
+      const candidates: Array<{ sessionId: string; claimedAtMs: number; updatedAtMs: number }> = [];
+      for (const entry of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const sessionId = entry.name?.trim();
+        if (!sessionId || sessionId.toLowerCase() === 'wake-word-summon-listener') {
+          continue;
+        }
+        const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
+        if (!fs.existsSync(configPath)) {
+          continue;
+        }
+        try {
+          const rawConfig = fs.readFileSync(configPath, 'utf-8');
+          const parsedConfig = JSON.parse(rawConfig) as {
+            awaitingUserMessage?: boolean;
+            hiddenUntilUserMessage?: boolean;
+            prewarmClaimedAt?: string;
+            updatedAt?: string;
+          };
+          const awaitingPrewarm =
+            parsedConfig.awaitingUserMessage === true ||
+            parsedConfig.hiddenUntilUserMessage === true;
+          if (!awaitingPrewarm) {
+            continue;
+          }
+          const claimedAtMs = Date.parse(parsedConfig.prewarmClaimedAt || '');
+          const updatedAtMs = Date.parse(parsedConfig.updatedAt || '');
+          candidates.push({
+            sessionId,
+            claimedAtMs: Number.isNaN(claimedAtMs) ? 0 : claimedAtMs,
+            updatedAtMs: Number.isNaN(updatedAtMs) ? 0 : updatedAtMs,
+          });
+        } catch {
+          continue;
+        }
+      }
+
+      if (candidates.length === 0) {
+        return null;
+      }
+
+      candidates.sort((a, b) => {
+        if (a.claimedAtMs !== b.claimedAtMs) {
+          return b.claimedAtMs - a.claimedAtMs;
+        }
+        return b.updatedAtMs - a.updatedAtMs;
+      });
+
+      const selected = candidates[0];
+      voiceLog(
+        `🧭 [WakeWord] Using awaiting-prewarm fallback route for ${preferredAgentId}: ${selected.sessionId}`
+      );
+      return {
+        sessionId: selected.sessionId,
+        agentId: preferredAgentId,
+      };
+    } catch (error) {
+      voiceLog(`⚠️ [WakeWord] Failed to resolve awaiting-prewarm route:`, error);
+      return null;
+    }
   }
 
   private resolvePendingApprovalRoute(
@@ -5480,6 +5800,56 @@ class VoiceWebSocketService {
     return fallbackSessionId;
   }
 
+  private async clearPrewarmAwaitingState(
+    chatSessionId: string,
+    agentId: string | undefined,
+    reason: string
+  ): Promise<void> {
+    if (!chatSessionId || !agentId) {
+      return;
+    }
+
+    try {
+      const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+      const sessionPath = storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', chatSessionId],
+        {
+          ensureParent: false,
+        }
+      );
+      const configPath = path.join(sessionPath, 'session-config.json');
+      if (!fs.existsSync(configPath)) {
+        return;
+      }
+
+      const rawConfig = fs.readFileSync(configPath, 'utf-8');
+      const parsedConfig = JSON.parse(rawConfig) as {
+        awaitingUserMessage?: boolean;
+        hiddenUntilUserMessage?: boolean;
+      };
+      const shouldClear =
+        parsedConfig.awaitingUserMessage === true || parsedConfig.hiddenUntilUserMessage === true;
+      if (!shouldClear) {
+        return;
+      }
+
+      await updateSessionPrewarmState(sessionPath, {
+        hiddenUntilUserMessage: false,
+        awaitingUserMessage: false,
+        context: null,
+      });
+      setSessionHiddenUntilUserMessage(chatSessionId, false);
+      voiceLog(
+        `🧹 [WakeWord] Cleared awaiting-user-message state for ${chatSessionId} (${reason})`
+      );
+    } catch (error) {
+      voiceLog(
+        `⚠️ [WakeWord] Failed to clear awaiting-user-message state for ${chatSessionId}:`,
+        error
+      );
+    }
+  }
+
   private ensureTtsRouting(session: VoiceSession, chatSessionId: string): void {
     if (!chatSessionId) {
       return;
@@ -5573,23 +5943,9 @@ class VoiceWebSocketService {
       session.pendingPrewarmGreeting = undefined;
     }
 
-    // Early guard: dedup identical text arriving within 3s for the same session.
-    // Multiple paths (VAD, text_message WS, IPC forward) can converge here with the
-    // same utterance; this single check prevents all duplicate processing.
+    // Resolve route early; used by pending-approval handling and duplicate suppression.
     const resolvedRoute = route ?? this.resolveInvocationRoute(session);
     const chatSessionId = resolvedRoute?.sessionId;
-    if (chatSessionId && normalizedText) {
-      const now = Date.now();
-      const recent = this.recentWakeWordProcessed.get(chatSessionId);
-      if (recent && recent.text === normalizedText && now - recent.timestamp < 3000) {
-        voiceLog(
-          `⚡ [WakeWord] Skipping duplicate processWakeWordUtterance for: "${normalizedText.slice(0, 50)}"`
-        );
-        console.log('🎤 [VoiceWS:processWakeWordUtterance] Duplicate text within 3s, skipping');
-        return;
-      }
-      this.recentWakeWordProcessed.set(chatSessionId, { text: normalizedText, timestamp: now });
-    }
 
     // Prioritize pending-approval handling before any "invocation in flight" queueing.
     // Without this, wake-word barge-ins like "no, it's on Facebook" can be queued as
@@ -5601,6 +5957,11 @@ class VoiceWebSocketService {
         const pendingApprovals =
           pausedToolService.listPendingApprovalsForSession?.(chatSessionId) || [];
         if (pendingApprovals.length > 0) {
+          await this.clearPrewarmAwaitingState(
+            chatSessionId,
+            resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId,
+            'pending_approval_utterance'
+          );
           voiceLog(
             `🛑 [WakeWord] Pending approval(s) (${pendingApprovals.length}) detected for ${chatSessionId}; routing utterance to approval handler first`
           );
@@ -5614,6 +5975,12 @@ class VoiceWebSocketService {
             }
           );
           if (handledPendingApproval) {
+            // Mark this utterance as consumed so overlay echo/path-duplicate messages
+            // (e.g. text_message forwarding) do not re-enter normal invocation flow.
+            this.recentWakeWordProcessed.set(chatSessionId, {
+              text: normalizedText,
+              timestamp: Date.now(),
+            });
             this.sendJson(session.ws, {
               type: 'wake_word_listening',
               active: true,
@@ -5625,6 +5992,22 @@ class VoiceWebSocketService {
       } catch (approvalRouteError) {
         voiceLog(`⚠️ [WakeWord] Failed pending-approval routing:`, approvalRouteError);
       }
+    }
+
+    // Early guard: dedup identical text arriving within 3s for the same session.
+    // Multiple paths (VAD, text_message WS, IPC forward) can converge here with the
+    // same utterance; this single check prevents duplicate invocation processing.
+    if (chatSessionId && normalizedText) {
+      const now = Date.now();
+      const recent = this.recentWakeWordProcessed.get(chatSessionId);
+      if (recent && recent.text === normalizedText && now - recent.timestamp < 3000) {
+        voiceLog(
+          `⚡ [WakeWord] Skipping duplicate processWakeWordUtterance for: "${normalizedText.slice(0, 50)}"`
+        );
+        console.log('🎤 [VoiceWS:processWakeWordUtterance] Duplicate text within 3s, skipping');
+        return;
+      }
+      this.recentWakeWordProcessed.set(chatSessionId, { text: normalizedText, timestamp: now });
     }
 
     // Early guard: if invocation is already in flight for this session, queue as follow-up text.
@@ -5752,6 +6135,11 @@ class VoiceWebSocketService {
         return;
       }
 
+      await this.clearPrewarmAwaitingState(
+        target.sessionId,
+        target.agentId || session.config.activeAgentId || session.config.agentId,
+        'wake_word_utterance'
+      );
       this.ensureTtsRouting(session, target.sessionId);
 
       // Send transcription to client for UI display (includes wake word for user visibility)
@@ -5871,21 +6259,17 @@ class VoiceWebSocketService {
               this.invocationStarting.delete(chatSessionId);
             }
 
-            if (!handledPendingApproval) {
+            if (handledPendingApproval) {
               this.sendJson(session.ws, {
-                type: 'session_paused',
-                sessionId: chatSessionId,
-                reason: 'pending_approval',
-                message: 'There is a pending tool approval. Please approve or reject it first.',
-                timestamp: Date.now(),
+                type: 'wake_word_listening',
+                active: true,
+                wakeWords: session.wakeWords,
               });
+              return;
             }
-            this.sendJson(session.ws, {
-              type: 'wake_word_listening',
-              active: true,
-              wakeWords: session.wakeWords,
-            });
-            return;
+            voiceLog(
+              `🎤 [WakeWord] Pending approval utterance unresolved; continuing through normal wake-word flow`
+            );
           }
 
           console.log('🎤 [VoiceWS:processWakeWordUtterance] Starting server-side invocation:', {
@@ -5973,15 +6357,20 @@ class VoiceWebSocketService {
       textWithoutWakeWord,
       session.config.language
     );
+    const keywordApprovalPhrase = matchesApprovalIntent(
+      textWithoutWakeWord,
+      session.config.language
+    );
 
     if (
       wakeWordRequired &&
       !hasWakeWordInUtterance &&
       !hasExplicitWakeWordInUtterance &&
-      !exactApprovalPhrase
+      !exactApprovalPhrase &&
+      !keywordApprovalPhrase
     ) {
       voiceLog(
-        `🎤 [VoiceWS] Pending approval utterance ignored (missing wake word): "${normalizedText}"`
+        `🎤 [VoiceWS] Pending approval utterance ignored (missing wake word and no explicit approval phrase): "${normalizedText}"`
       );
       return false;
     }
@@ -6000,8 +6389,14 @@ class VoiceWebSocketService {
         message: approvalText,
         language: session.config.language,
       });
+      voiceLog(
+        `🎤 [VoiceWS] Pending approval classifier result: handled=${resolution.handled} action=${resolution.action ?? 'none'} success=${resolution.success}`
+      );
 
       if (!resolution.handled) {
+        voiceLog(
+          `🎤 [VoiceWS] Pending approval utterance not resolved; routing through normal intent flow`
+        );
         return false;
       }
 

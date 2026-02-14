@@ -83,7 +83,7 @@ const copyDir = (source: string, target: string) => {
   }
 };
 
-// Copy non-code support files shipped with a tool (python helpers, fixtures, etc.).
+// Copy support/source files shipped with a tool (including TypeScript sources for recovery/debugging).
 // We intentionally do NOT copy tool-local shared/ because dist/shared is generated from shared-runtime.
 const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
   if (!fs.existsSync(srcToolDir)) return;
@@ -92,7 +92,6 @@ const copyToolSupportFiles = (srcToolDir: string, distToolDir: string) => {
   for (const entry of entries) {
     const name = entry.name;
     if (
-      name === 'main.ts' ||
       name === 'main.js' ||
       name === 'spec.openapi.json' ||
       name === 'metadata.json' ||

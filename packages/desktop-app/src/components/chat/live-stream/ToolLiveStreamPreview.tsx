@@ -1,8 +1,10 @@
-import { type ReactNode, memo, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import { LiveStream } from '@aglit-ai/types';
+import log from 'electron-log/renderer';
 import { Loader2, Terminal } from 'lucide-react';
 
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
@@ -45,10 +47,17 @@ interface ToolLiveStreamPreviewProps {
   maxHeight?: string;
   /** Stream ID for resolving frames when frameSrc is not provided */
   streamId?: string | null;
+  /** Session ID hint for disambiguating repeated stream IDs across sessions */
+  streamSessionId?: string | null;
   /** Function to resolve stream by ID */
   resolveStreamById?: (id: string) => LiveStream | null;
   /** Function to resolve asset URLs */
   resolveAssetUrl?: (path: string) => string;
+  /**
+   * Prefer live stream frames over an initial frameSrc snapshot when both are available.
+   * Useful for embedded previews that should continue updating in real time.
+   */
+  preferLiveStreamFrames?: boolean;
 }
 
 export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
@@ -64,9 +73,76 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   headerVariant = 'default',
   maxHeight,
   streamId,
+  streamSessionId,
   resolveStreamById,
   resolveAssetUrl,
+  preferLiveStreamFrames = false,
 }: ToolLiveStreamPreviewProps) {
+  const logPreview = useCallback((message: string, payload?: Record<string, unknown>) => {
+    const serialized = payload ? ` ${JSON.stringify(payload)}` : '';
+    log.info(`[ToolLiveStreamPreview] ${message}${serialized}`);
+    if (typeof window !== 'undefined') {
+      console.log(`[ToolLiveStreamPreview] ${message}`, payload ?? {});
+    }
+  }, []);
+
+  const resolvedSessionIdFromResolver = useMemo(() => {
+    if (!streamId || !resolveStreamById) {
+      return null;
+    }
+    const resolved = resolveStreamById(streamId);
+    return typeof resolved?.sessionId === 'string' && resolved.sessionId.trim().length > 0
+      ? resolved.sessionId
+      : null;
+  }, [resolveStreamById, streamId]);
+
+  const preferredSessionId = streamSessionId ?? resolvedSessionIdFromResolver ?? null;
+
+  // Reactively subscribe to stream changes so preview updates without requiring a remount/click.
+  const liveStreamEntry = useLiveStreamStore(
+    useCallback(
+      state => {
+        if (!streamId) {
+          return null;
+        }
+        if (preferredSessionId) {
+          const sessionMatch = state.streams[preferredSessionId]?.[streamId];
+          if (sessionMatch) {
+            return sessionMatch;
+          }
+        }
+
+        let bestMatch: LiveStream | null = null;
+        let bestScore = -1;
+        for (const sessionStreams of Object.values(state.streams)) {
+          const stream = sessionStreams?.[streamId];
+          if (!stream) {
+            continue;
+          }
+          const frames = Array.isArray(stream.frames) ? stream.frames : [];
+          const lastFrameTs =
+            frames.length > 0 && typeof frames[frames.length - 1]?.timestamp === 'number'
+              ? (frames[frames.length - 1]?.timestamp as number)
+              : 0;
+          let score = Math.max(
+            typeof stream.updatedAt === 'number' ? stream.updatedAt : 0,
+            typeof stream.timestamp === 'number' ? stream.timestamp : 0,
+            lastFrameTs
+          );
+          if (stream.status === 'running') {
+            score += 2_000_000_000_000;
+          }
+          if (score >= bestScore) {
+            bestScore = score;
+            bestMatch = stream;
+          }
+        }
+        return bestMatch;
+      },
+      [preferredSessionId, streamId]
+    )
+  );
+
   // Reset cached preview state when switching streams.
   // In public chat, stream hydration can temporarily return null/empty frames between updates;
   // we keep the last stable frame to avoid flicker/blanking.
@@ -74,48 +150,110 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const [stableVisualFrameSrc, setStableVisualFrameSrc] = useState<string | null>(null);
 
   useEffect(() => {
+    logPreview('props', {
+      streamId: streamId ?? null,
+      streamSessionId: streamSessionId ?? null,
+      preferredSessionId,
+      hasFrameSrc: Boolean(frameSrc),
+      preferLiveStreamFrames,
+      hasResolver: Boolean(resolveStreamById),
+      hasReactiveStream: Boolean(liveStreamEntry),
+    });
+  }, [
+    frameSrc,
+    liveStreamEntry,
+    logPreview,
+    preferLiveStreamFrames,
+    preferredSessionId,
+    resolveStreamById,
+    streamId,
+    streamSessionId,
+  ]);
+
+  useEffect(() => {
+    const frameCount = liveStreamEntry?.frames?.length ?? 0;
+    const latestVisualPath =
+      liveStreamEntry?.frames
+        ?.slice()
+        .reverse()
+        .find(frame => frame?.type === 'visual' && 'path' in frame)?.path ?? null;
+    logPreview('reactive-stream-update', {
+      streamId: streamId ?? null,
+      streamSessionId: streamSessionId ?? null,
+      preferredSessionId,
+      frameCount,
+      latestVisualPath,
+      status: liveStreamEntry?.status ?? null,
+    });
+  }, [liveStreamEntry, logPreview, preferredSessionId, streamId, streamSessionId]);
+
+  useEffect(() => {
     setStableTerminalFramePath(null);
     setStableVisualFrameSrc(null);
     setTerminalContent(null);
     setTerminalLoading(false);
-  }, [streamId]);
+  }, [streamId, preferredSessionId]);
 
-  // Try to resolve frame from stream if frameSrc not provided
+  // Resolve frame from live stream (reactive store entry first, then resolver fallback).
   const resolvedFrame = useMemo(() => {
-    if (frameSrc) return { type: 'visual' as const, src: frameSrc, terminalPath: null };
-    if (!streamId || !resolveStreamById) return null;
+    const hasStreamTarget = Boolean(streamId);
+    const shouldReadFromStream = hasStreamTarget && (preferLiveStreamFrames || !frameSrc);
 
-    const stream = resolveStreamById(streamId);
-    if (!stream?.frames?.length) return null;
+    if (shouldReadFromStream) {
+      const stream =
+        liveStreamEntry ?? (resolveStreamById && streamId ? resolveStreamById(streamId) : null);
+      if (stream?.frames?.length) {
+        // Look for visual frame first (most recent)
+        for (let i = stream.frames.length - 1; i >= 0; i--) {
+          const frame = stream.frames[i];
+          if (frame?.type === 'visual' && 'path' in frame && frame.path) {
+            const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
+            return { type: 'visual' as const, src, terminalPath: null };
+          }
+        }
 
-    // Look for visual frame first (most recent)
-    for (let i = stream.frames.length - 1; i >= 0; i--) {
-      const frame = stream.frames[i];
-      if (frame?.type === 'visual' && 'path' in frame && frame.path) {
-        const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
-        return { type: 'visual' as const, src, terminalPath: null };
+        // Check for non-.ansi terminal frames (might be screenshots)
+        for (let i = stream.frames.length - 1; i >= 0; i--) {
+          const frame = stream.frames[i];
+          if ('path' in frame && frame.path && !frame.path.toLowerCase().endsWith('.ansi')) {
+            const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
+            return { type: 'visual' as const, src, terminalPath: null };
+          }
+        }
+
+        // Find the most recent terminal frame with .ansi content
+        for (let i = stream.frames.length - 1; i >= 0; i--) {
+          const frame = stream.frames[i];
+          if (frame?.type === 'terminal' && 'path' in frame && frame.path) {
+            return { type: 'terminal' as const, src: null, terminalPath: frame.path };
+          }
+        }
       }
     }
 
-    // Check for non-.ansi terminal frames (might be screenshots)
-    for (let i = stream.frames.length - 1; i >= 0; i--) {
-      const frame = stream.frames[i];
-      if ('path' in frame && frame.path && !frame.path.toLowerCase().endsWith('.ansi')) {
-        const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
-        return { type: 'visual' as const, src, terminalPath: null };
-      }
-    }
-
-    // Find the most recent terminal frame with .ansi content
-    for (let i = stream.frames.length - 1; i >= 0; i--) {
-      const frame = stream.frames[i];
-      if (frame?.type === 'terminal' && 'path' in frame && frame.path) {
-        return { type: 'terminal' as const, src: null, terminalPath: frame.path };
-      }
+    if (frameSrc) {
+      return { type: 'visual' as const, src: frameSrc, terminalPath: null };
     }
 
     return null;
-  }, [frameSrc, streamId, resolveStreamById, resolveAssetUrl]);
+  }, [
+    frameSrc,
+    streamId,
+    resolveStreamById,
+    resolveAssetUrl,
+    preferLiveStreamFrames,
+    liveStreamEntry,
+  ]);
+
+  useEffect(() => {
+    logPreview('resolved-frame', {
+      streamId: streamId ?? null,
+      type: resolvedFrame?.type ?? null,
+      src: resolvedFrame && 'src' in resolvedFrame ? resolvedFrame.src : null,
+      terminalPath:
+        resolvedFrame && 'terminalPath' in resolvedFrame ? resolvedFrame.terminalPath : null,
+    });
+  }, [resolvedFrame, logPreview, streamId]);
 
   const effectiveFrameSrc = resolvedFrame?.type === 'visual' ? resolvedFrame.src : null;
   const terminalFramePath = resolvedFrame?.type === 'terminal' ? resolvedFrame.terminalPath : null;
@@ -133,6 +271,23 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       setStableVisualFrameSrc(effectiveFrameSrc);
     }
   }, [effectiveFrameSrc]);
+
+  useEffect(() => {
+    logPreview('display-frame', {
+      streamId: streamId ?? null,
+      effectiveFrameSrc,
+      stableVisualFrameSrc,
+      displayFrameSrc: effectiveFrameSrc ?? stableVisualFrameSrc,
+      terminalPath: terminalFramePath ?? stableTerminalFramePath,
+    });
+  }, [
+    effectiveFrameSrc,
+    stableVisualFrameSrc,
+    terminalFramePath,
+    stableTerminalFramePath,
+    logPreview,
+    streamId,
+  ]);
 
   const displayFrameSrc = effectiveFrameSrc ?? stableVisualFrameSrc;
   const displayTerminalFramePath = terminalFramePath ?? stableTerminalFramePath;
@@ -238,6 +393,18 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               className="h-auto w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
+              onLoad={() => {
+                logPreview('image-loaded', {
+                  streamId: streamId ?? null,
+                  src: displayFrameSrc,
+                });
+              }}
+              onError={() => {
+                logPreview('image-error', {
+                  streamId: streamId ?? null,
+                  src: displayFrameSrc,
+                });
+              }}
             />
             {overlay ? (
               <div

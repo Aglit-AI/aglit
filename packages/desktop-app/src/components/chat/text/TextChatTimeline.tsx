@@ -33,6 +33,7 @@ type ToolPreviewData = {
   overlay: { xPercent: number; yPercent: number } | null;
   streamLabel: string | null;
   streamIcon: string | null;
+  streamId: string | null;
 };
 
 const isClickToolIdentifier = (normalizedToolId: string): boolean => {
@@ -1598,7 +1599,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const toolMeta = (selectedTool as Record<string, unknown>)._meta;
     const previewMeta =
       toolMeta && typeof toolMeta === 'object' ? (toolMeta as Record<string, any>) : undefined;
-    const { stream, frame, streamIcon, metadataLabel } = resolveToolPreviewFrame({
+    const { stream, frame, streamIcon, metadataLabel, streamId } = resolveToolPreviewFrame({
       normalizedToolId,
       args: previewArgs,
       metadata: previewMeta,
@@ -1614,6 +1615,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         overlay: null,
         streamLabel,
         streamIcon,
+        streamId,
       };
     }
     const frameSrc = resolveSessionAssetSrc([frame.path]) ?? frame.path;
@@ -1626,6 +1628,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       overlay,
       streamLabel,
       streamIcon,
+      streamId,
     };
   }, [liveStreams, resolveStreamById, selectedTool]);
 
@@ -2538,6 +2541,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                   overlay: selectedToolPreview.overlay,
                   streamLabel: selectedToolPreview.streamLabel,
                   streamIcon: selectedToolPreview.streamIcon,
+                  streamId: selectedToolPreview.streamId,
                 }
               : null
           }

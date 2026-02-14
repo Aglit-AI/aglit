@@ -240,8 +240,16 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     fmtRaw === 'usdz'
       ? fmtRaw
       : 'any';
-  const modeRaw = (parseString((raw as any).mode) || 'await').toLowerCase();
-  const mode = modeRaw === 'start' ? 'start' : 'await';
+  const shouldWaitForCompletion = parseBoolean((raw as any).shouldWaitForCompletion);
+  const modeRaw = (parseString((raw as any).mode) || '').toLowerCase();
+  const mode =
+    modeRaw === 'start'
+      ? 'start'
+      : modeRaw === 'await'
+        ? 'await'
+        : shouldWaitForCompletion === false
+          ? 'start'
+          : 'await';
   const timeoutOverride = parseNumber((raw as any).timeoutMs);
   const limit = parseNumber((raw as any).limit);
   const scrollPages = parseNumber((raw as any).scrollPages);
@@ -252,7 +260,8 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     ...(raw as any),
     action,
     prompt: parseString((raw as any).prompt),
-    imageFilePath: parseString((raw as any).imageFilePath),
+    // Compatibility alias: some callers still send `imagePath`.
+    imageFilePath: parseString((raw as any).imageFilePath) || parseString((raw as any).imagePath),
     imageUrl: parseString((raw as any).imageUrl),
     textureImageFilePaths: Array.isArray((raw as any).textureImageFilePaths)
       ? ((raw as any).textureImageFilePaths as unknown[]).map(parseString).filter(Boolean)
@@ -297,21 +306,6 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   };
 };
 
-const buildDedicatedMeshyWindowId = (agentId: string, sessionId: string): string => {
-  const sanitize = (value: string): string =>
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-  const composed = sanitize(`meshy-auto-${agentId}-${sessionId}`);
-  if (composed) {
-    return composed.slice(0, 120);
-  }
-  return `meshy-auto-${Date.now().toString(36)}`;
-};
-
 const buildAccountCompletionError = (detail?: string): Error => {
   const reason = detail && detail.trim() ? ` (${detail.trim()})` : '';
   return new Error(`${ACCOUNT_COMPLETION_CLARIFICATION_HINT}${reason}`);
@@ -343,10 +337,10 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
 
 const installNoNewTabGuard = async (windowId: string) => {
   const script = `(() => {
-  if ((window as any).__aglit_meshy_no_new_tab_guard_installed) {
+  if (window.__aglit_meshy_no_new_tab_guard_installed) {
     return { installed: true, already: true };
   }
-  (window as any).__aglit_meshy_no_new_tab_guard_installed = true;
+  window.__aglit_meshy_no_new_tab_guard_installed = true;
 
   const toAbs = (u) => {
     try { return new URL(String(u || ''), location.href).href; } catch { return null; }
@@ -356,8 +350,8 @@ const installNoNewTabGuard = async (windowId: string) => {
   try {
     const anchors = Array.from(document.querySelectorAll('a[target=\"_blank\"]'));
     for (const a of anchors) {
-      try { (a as HTMLAnchorElement).target = '_self'; } catch {}
-      try { (a as HTMLAnchorElement).rel = 'noopener'; } catch {}
+      try { a.target = '_self'; } catch {}
+      try { a.rel = 'noopener'; } catch {}
     }
   } catch {}
 
@@ -367,9 +361,9 @@ const installNoNewTabGuard = async (windowId: string) => {
       'click',
       (ev) => {
         try {
-          const target = ev.target as Element | null;
-          const anchor = target && typeof (target as any).closest === 'function'
-            ? (target.closest('a[href]') as HTMLAnchorElement | null)
+          const target = ev.target;
+          const anchor = target && typeof target.closest === 'function'
+            ? target.closest('a[href]')
             : null;
           if (!anchor) return;
           const href = anchor.href || anchor.getAttribute('href') || '';
@@ -465,6 +459,9 @@ const navigateTo = async (
   const navResult = unwrapToolResult(navResponse) || {};
   const windowId = navResult.windowId || input.windowId;
   if (!windowId) throw new Error('Browser windowId missing after navigation.');
+  // Keep tool-local browser context aligned with what the browser layer actually used.
+  // This avoids stream desync when the provider resolves to a different tab/window.
+  (input as any).windowId = String(windowId);
 
   let resolvedUrl = navResult.url || url;
   let resolvedTitle = navResult.title;
@@ -2914,15 +2911,35 @@ const waitForNewLibraryAssetSnapshot = async (
   pollMs: number
 ): Promise<LibraryAssetSnapshot | undefined> => {
   const baselineIds = new Set((baseline || []).map(a => a.taskId).filter(Boolean));
+  const baselineById = new Map(
+    (baseline || [])
+      .filter(a => Boolean(a?.taskId))
+      .map(a => [String(a.taskId).toLowerCase(), a] as const)
+  );
+  const isActiveStatus = (status: string | null | undefined) =>
+    status === 'queued' || status === 'in_progress';
+  const pickTransitionedAsset = (current: LibraryAssetSnapshot[]) =>
+    current.find(asset => {
+      const prev = baselineById.get(String(asset.taskId || '').toLowerCase());
+      if (!prev) return false;
+      const prevActive = Boolean(prev.isQueued) || isActiveStatus(prev.status);
+      const nowActive = Boolean(asset.isQueued) || isActiveStatus(asset.status);
+      // Meshy sometimes reuses an existing task/card and flips it back into a running state.
+      return nowActive && (!prevActive || prev.status !== asset.status);
+    });
   const deadline = Date.now() + Math.max(1000, timeoutMs);
   while (Date.now() < deadline) {
     const current = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
     const found = current.find(a => a.taskId && !baselineIds.has(a.taskId));
     if (found) return found;
+    const transitioned = pickTransitionedAsset(current);
+    if (transitioned) return transitioned;
     await sleep(Math.max(500, pollMs));
   }
   const current = await getLibraryAssetSnapshots(input, windowId).catch(() => []);
-  return current.find(a => a.taskId && !baselineIds.has(a.taskId));
+  return (
+    current.find(a => a.taskId && !baselineIds.has(a.taskId)) || pickTransitionedAsset(current)
+  );
 };
 
 const getTopLibraryAssetUrl = async (
@@ -3270,13 +3287,10 @@ const run = async () => {
   const agentId = resolveAgentId();
   const sessionId = resolveSessionId('web-tools');
   const sessionState = readSessionState(agentId, sessionId);
-  if (!input.windowId) {
-    if (input.reuseWindowId && sessionState?.windowId) {
-      // Explicit opt-in only. Default behavior is an isolated Meshy automation window.
-      (input as any).windowId = sessionState.windowId;
-    } else {
-      (input as any).windowId = buildDedicatedMeshyWindowId(agentId, sessionId);
-    }
+  if (!input.windowId && input.reuseWindowId && sessionState?.windowId) {
+    // Explicit opt-in only. Default behavior matches ChatGPT tool semantics:
+    // start a fresh browser automation tab/session unless the caller asks to reuse.
+    (input as any).windowId = sessionState.windowId;
   }
 
   const buildChatDeepLink = () => {

@@ -12,7 +12,8 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { RegisteredEndpoint, EndpointHeader } from '@aglit-ai/types';
+import { RegisteredEndpoint } from '@aglit-ai/types';
+import { expandTechnicalSeparatorsForSpeech } from '../../../../voice/tts-speech-normalization';
 
 const CUSTOM_TTS_TIMEOUT_MS = 7000;
 
@@ -57,10 +58,11 @@ export async function speakWithCustomEndpoint(
   outputPath?: string
 ): Promise<SpeakWithCustomEndpointResult> {
   const synthesizeUrl = `${endpoint.endpointUrl.replace(/\/$/, '')}/v1/tts/synthesize`;
+  const normalizedText = expandTechnicalSeparatorsForSpeech(text);
 
   // Build request body
   const requestBody: CustomTTSRequest = {
-    text,
+    text: normalizedText,
     outputFormat: 'wav',
   };
 
@@ -95,7 +97,9 @@ export async function speakWithCustomEndpoint(
     }
   }
 
-  console.log(`🎤 [Custom TTS] Synthesizing via ${endpoint.name}: ${text.slice(0, 50)}...`);
+  console.log(
+    `🎤 [Custom TTS] Synthesizing via ${endpoint.name}: ${normalizedText.slice(0, 50)}...`
+  );
   console.log(`🎤 [Custom TTS] URL: ${synthesizeUrl}`);
 
   try {
@@ -132,7 +136,7 @@ export async function speakWithCustomEndpoint(
         return {
           path: finalOutputPath,
           durationMs: estimateDurationFromBuffer(audioBuffer),
-          characterCount: text.length,
+          characterCount: normalizedText.length,
         };
       } else if (contentType.includes('application/json')) {
         // JSON response with base64 audio

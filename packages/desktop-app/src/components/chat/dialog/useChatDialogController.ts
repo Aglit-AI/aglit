@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -1546,8 +1545,6 @@ const sanitizeOutputText = (value: string): string =>
     .trimEnd();
 /* eslint-enable no-control-regex */
 
-const LIVE_STREAM_UPDATE_THROTTLE_MS = 90;
-
 const useSessionLiveStreams = (sessionId: string | null): SessionStreamMap | null => {
   const [liveStreamMap, setLiveStreamMap] = useState<SessionStreamMap | null>(() => {
     if (!sessionId) {
@@ -1564,58 +1561,12 @@ const useSessionLiveStreams = (sessionId: string | null): SessionStreamMap | nul
 
     setLiveStreamMap(useLiveStreamStore.getState().streams[sessionId] ?? null);
 
-    let pendingValue: SessionStreamMap | null = null;
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-    let lastCommit = performance.now();
-
-    const flushPending = () => {
-      if (timeoutId !== null) {
-        (typeof window !== 'undefined' ? window.clearTimeout : clearTimeout)(timeoutId);
-        timeoutId = null;
-      }
-      if (pendingValue !== null) {
-        setLiveStreamMap(pendingValue);
-        pendingValue = null;
-        lastCommit = performance.now();
-      }
-    };
-
-    const scheduleFlush = () => {
-      if (pendingValue === null) {
-        return;
-      }
-      const now = performance.now();
-      const elapsed = now - lastCommit;
-      if (elapsed >= LIVE_STREAM_UPDATE_THROTTLE_MS) {
-        flushPending();
-        return;
-      }
-      const delay = LIVE_STREAM_UPDATE_THROTTLE_MS - elapsed;
-      if (timeoutId !== null) {
-        (typeof window !== 'undefined' ? window.clearTimeout : clearTimeout)(timeoutId);
-      }
-      const schedule = typeof window !== 'undefined' ? window.setTimeout : setTimeout;
-      timeoutId = schedule(() => {
-        timeoutId = null;
-        flushPending();
-      }, delay);
-    };
-
     const unsubscribe = useLiveStreamStore.subscribe(state => {
-      pendingValue = state.streams[sessionId] ?? null;
-      scheduleFlush();
+      setLiveStreamMap(state.streams[sessionId] ?? null);
     });
 
     return () => {
       unsubscribe();
-      if (timeoutId !== null) {
-        (typeof window !== 'undefined' ? window.clearTimeout : clearTimeout)(timeoutId);
-      }
-      if (pendingValue !== null) {
-        setLiveStreamMap(pendingValue);
-      }
-      pendingValue = null;
-      timeoutId = null;
     };
   }, [sessionId]);
 
@@ -2513,7 +2464,6 @@ export function useChatDialogController({
     currentSession?.id ??
     null;
   const liveStreamMapRaw = useSessionLiveStreams(effectiveSessionId);
-  const deferredLiveStreamMap = useDeferredValue(liveStreamMapRaw);
   const refreshQueuedMessages = useCallback(
     async (targetSessionId?: string) => {
       const activeSessionId =
@@ -2658,12 +2608,12 @@ export function useChatDialogController({
   const liveStreamMap = useMemo(() => {
     // Always prefer latest map, even if empty, so UI doesn't show stale previews.
     // Caches only when there is data, but allows clearing when streams end.
-    if (deferredLiveStreamMap) {
-      lastLiveStreamMapRef.current = deferredLiveStreamMap;
-      return deferredLiveStreamMap;
+    if (liveStreamMapRaw) {
+      lastLiveStreamMapRef.current = liveStreamMapRaw;
+      return liveStreamMapRaw;
     }
     return lastLiveStreamMapRef.current ?? null;
-  }, [deferredLiveStreamMap]);
+  }, [liveStreamMapRaw]);
 
   const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
     setStreamingOutput(prev => {

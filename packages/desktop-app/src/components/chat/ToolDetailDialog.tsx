@@ -548,6 +548,7 @@ function ToolDetailDialogComponent({
                       streamId={streamPreview?.streamId}
                       resolveStreamById={resolveStreamById}
                       resolveAssetUrl={resolveAssetUrl}
+                      preferLiveStreamFrames
                       emptyLabel={t('common.toolDetail.stream.beforeFrameEmpty')}
                       hideHeader
                     />
@@ -604,6 +605,7 @@ function ToolDetailDialogComponent({
                       streamId={streamPreview?.streamId}
                       resolveStreamById={resolveStreamById}
                       resolveAssetUrl={resolveAssetUrl}
+                      preferLiveStreamFrames
                       emptyLabel={t('common.toolDetail.stream.afterFrameEmpty')}
                       hideHeader
                     />

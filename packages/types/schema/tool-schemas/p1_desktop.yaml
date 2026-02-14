@@ -50,7 +50,7 @@ p1_desktop:
             move_cursor,
             get_cursor_position
           ]
-        description: "The action to perform."
+        description: "The action to perform. For visual-understanding tasks, read returned screenshotPath image files first with built-in core file/image reader tools before DOM/JS inference."
       # Target identification (use one or both)
       appId:
         type: string
@@ -148,10 +148,10 @@ p1_desktop:
       visionMode:
         type: string
         enum: [ sync, defer, skip ]
-        description: "Deprecated for view actions; use p1_file action=image_to_text instead."
+        description: "For view actions, read the returned screenshot path with provider-native file/image tools."
       downscaleWidth:
         type: number
-        description: "Deprecated for view actions; use p1_file action=image_to_text instead."
+        description: "For view actions, read the returned screenshot path with provider-native file/image tools."
       fast:
         type: boolean
         description: "Enable faster view (skip extras)."
@@ -318,7 +318,7 @@ p1_desktop:
       # Screenshot output
       screenshotPath:
         type: string
-        description: "Path to screenshot file."
+        description: "Path to screenshot image file. Read this file first for visual tasks."
       # Bounds output
       bounds:
         type: object

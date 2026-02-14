@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import * as path from 'node:path';
+
 import { CallToolResult } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 
@@ -1005,6 +1008,53 @@ export abstract class BaseBrowserTool extends BaseTool {
     return baseMetadata;
   }
 
+  private resolveSessionAssetHostPath(candidate: unknown): string | null {
+    if (typeof candidate !== 'string') {
+      return null;
+    }
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return null;
+    }
+
+    // Already a local path.
+    if (path.isAbsolute(trimmed) && existsSync(trimmed)) {
+      return trimmed;
+    }
+
+    // Convert /session-assets/{agentId}/{sessionId}/{...} to local session file path.
+    const match = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (!match) {
+      return null;
+    }
+    const userDataPath =
+      typeof process.env.AGLIT_USER_DATA_PATH === 'string'
+        ? process.env.AGLIT_USER_DATA_PATH.trim()
+        : '';
+    if (!userDataPath) {
+      return null;
+    }
+
+    const encodedAgentId = match[1];
+    const encodedSessionId = match[2];
+    const encodedRest = match[3];
+    const decode = (value: string): string => {
+      try {
+        return decodeURIComponent(value);
+      } catch {
+        return value;
+      }
+    };
+    const agentId = decode(encodedAgentId);
+    const sessionId = decode(encodedSessionId);
+    const rest = encodedRest
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decode(segment));
+    const resolved = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId, ...rest);
+    return existsSync(resolved) ? resolved : null;
+  }
+
   private async attachLatestFramePreview(
     result: CallToolResult,
     args: Record<string, any>,
@@ -1094,6 +1144,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const framePath = frameResult.frame.path;
+    const frameHostPath = this.resolveSessionAssetHostPath(framePath);
     const content = Array.isArray(result.content) ? [...result.content] : [];
     const alreadyIncluded = content.some(
       entry =>
@@ -1112,10 +1163,18 @@ export abstract class BaseBrowserTool extends BaseTool {
         _meta: {
           'x-type-subtype': 'image',
           sessionAssetUri: framePath,
+          ...(frameHostPath ? { localPath: frameHostPath } : {}),
           appId,
           windowId,
           streamId,
         },
+      });
+    }
+
+    if (frameHostPath) {
+      content.push({
+        type: 'text',
+        text: `Local browser frame path: \`${frameHostPath}\`. Read this image file first for visual understanding before DOM/JS follow-up.`,
       });
     }
 
@@ -1125,6 +1184,7 @@ export abstract class BaseBrowserTool extends BaseTool {
       _meta: {
         ...meta,
         latestFramePath: framePath,
+        ...(frameHostPath ? { latestFrameHostPath: frameHostPath } : {}),
       },
     };
   }

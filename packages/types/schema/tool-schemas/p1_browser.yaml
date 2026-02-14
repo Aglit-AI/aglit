@@ -9,7 +9,7 @@
 
 p1_browser:
   displayName: Browser
-  description: "Automate browser sessions. If page HTML is captured (index.html), use p1_file view/search to inspect layout."
+  description: "Automate browser sessions. If page HTML is captured (index.html), use core file reader tools to inspect layout."
   x_aglit_ai_autoexecute:
     - list
     - list_tabs
@@ -43,7 +43,7 @@ p1_browser:
             download_file,
             check_download_progress
           ]
-        description: "Action to run. Hint: use execute_javascript for one-time changes, use add_script for persistent on-visit changes when the user says always/whenever/anytime."
+        description: "Action to run. For visual-understanding tasks, read the returned frame image file first using built-in core file/image reader tools before query_dom/execute_javascript. If a resource_link includes _meta.localPath or _meta.latestFrameHostPath, that local path is the host screenshot/frame file to read first. Use execute_javascript only when other browser actions cannot reliably complete the task."
       # Navigate params
       url:
         type: string
@@ -98,26 +98,26 @@ p1_browser:
       # Read-only DOM query params
       selector:
         type: string
-        description: "CSS selector used by query_dom and select_file, and as a click target for action=click when x/y are not provided."
+        description: "CSS selector for DOM-targeted actions (including select_file and click when x/y are not provided)."
       limit:
         type: integer
         minimum: 1
         maximum: 200
-        description: "Maximum number of matching elements to return for query_dom."
+        description: "Maximum number of matching elements to return."
       attributes:
         type: array
         items:
           type: string
-        description: "Element attributes to include for query_dom (allowlisted)."
+        description: "Element attributes to include (allowlisted)."
       includeText:
         type: boolean
-        description: "Include normalized textContent in query_dom results. Defaults to true."
+        description: "Include normalized textContent in results. Defaults to true."
       includeHtml:
         type: boolean
-        description: "Include innerHTML in query_dom results."
+        description: "Include innerHTML in results."
       includeOuterHtml:
         type: boolean
-        description: "Include outerHTML in query_dom results."
+        description: "Include outerHTML in results."
       visibleOnly:
         type: boolean
         description: "For query_dom: return only visible elements. For click+selector: resolve the selector against visible elements only (defaults to true)."
@@ -271,7 +271,7 @@ p1_browser:
         description: "Capture directory."
       screenshotPath:
         type: string
-        description: "Screenshot path."
+        description: "Path to the latest browser screenshot/frame image file. Read this image first for visual tasks."
       traceZipPath:
         type: string
         description: "Playwright trace zip."

@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 
 // Minimal Local SDK IPC client for action-tools.
 // We intentionally keep this dependency-free (no @aglit-ai/sdk import) because action-tools are
@@ -279,20 +280,185 @@ export type WebToolChildError = {
   windowId?: string;
 };
 
+export type WebToolCallTrace = {
+  callId: string;
+  toolName: string;
+  status: 'success' | 'error';
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  action?: string;
+  windowId?: string;
+  reason?: string;
+  argumentSummary?: Record<string, string | number | boolean | null>;
+  error?: string;
+};
+
+export type WebToolRecoveryCallTrace = {
+  callId: string;
+  toolName: string;
+  status: 'success' | 'error';
+  durationMs: number;
+  action?: string;
+  windowId?: string;
+  error?: string;
+};
+
+export type PersistedWebToolRecoveryContext = {
+  version: 1;
+  kind: 'web-tool-recovery';
+  platform: 'web';
+  customToolId: string;
+  agentId: string;
+  sessionId: string;
+  windowId?: string;
+  tabId?: string;
+  continuationHint: string;
+  childToolErrors: WebToolChildError[];
+  recentToolCalls: WebToolRecoveryCallTrace[];
+  lastFailedCall?: WebToolRecoveryCallTrace;
+  observedToolNames: string[];
+};
+
+export type WebToolRecoveryContextFileRef = {
+  sessionPath: string;
+  absolutePath: string;
+};
+
 type WebToolExecutionState = {
   windowId?: string;
   childToolErrors: WebToolChildError[];
+  recentToolCalls: WebToolCallTrace[];
 };
 
 const webToolExecutionState: WebToolExecutionState = {
   childToolErrors: [],
+  recentToolCalls: [],
 };
+
+const MAX_CHILD_TOOL_ERRORS = 8;
+const MAX_RECENT_TOOL_CALLS = 8;
+const TRACE_ARG_KEYS = [
+  'action',
+  'windowId',
+  'tabId',
+  'url',
+  'selector',
+  'filePath',
+  'file_path',
+  'path',
+  'appId',
+  'query',
+  'streamId',
+  'timeout',
+] as const;
 
 const toNonEmptyString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
 };
+
+const sanitizeWindowIdToken = (value: string): string =>
+  value
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+const isAbsolutePathPortable = (value: string): boolean =>
+  path.isAbsolute(value) || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\');
+
+const hasUriScheme = (value: string): boolean => /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value);
+
+const isLikelyUri = (value: string): boolean =>
+  hasUriScheme(value) && !/^[a-zA-Z]:[\\/]/.test(value);
+
+const normalizeFileUri = (value: string): string => {
+  if (!/^file:\/\//i.test(value)) return value;
+  try {
+    return fileURLToPath(value);
+  } catch {
+    return value;
+  }
+};
+
+const expandHomePath = (value: string): string => {
+  if (value === '~') return os.homedir();
+  if (value.startsWith(`~${path.sep}`) || value.startsWith('~/') || value.startsWith('~\\')) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+  return value;
+};
+
+const pathExistsAsFile = (value: string): boolean => {
+  try {
+    return fs.statSync(value).isFile();
+  } catch {
+    return false;
+  }
+};
+
+const resolveSessionRootPath = (): string | undefined => {
+  const userDataPath = toNonEmptyString(process.env.AGLIT_USER_DATA_PATH);
+  const sessionId =
+    toNonEmptyString(process.env.AGLIT_SESSION_ID) ||
+    toNonEmptyString(process.env.SESSION_ID) ||
+    toNonEmptyString(process.env.SESSION);
+  const agentId =
+    toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
+    toNonEmptyString(process.env.AGENT_ID) ||
+    'root-agent';
+  if (!userDataPath || !sessionId) return undefined;
+  return path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+};
+
+const resolveBrowserSelectFilePath = (filePath: string): string => {
+  const normalizedInput = normalizeFileUri(filePath.trim());
+  const inputPath = expandHomePath(normalizedInput);
+  if (!inputPath) return filePath;
+  if (isLikelyUri(inputPath)) return inputPath;
+  if (isAbsolutePathPortable(inputPath)) return inputPath;
+
+  const sessionRoot = resolveSessionRootPath();
+  const cwd = process.cwd();
+  const candidatePaths = [
+    ...(sessionRoot ? [path.resolve(sessionRoot, inputPath)] : []),
+    path.resolve(cwd, inputPath),
+  ];
+  const uniqueCandidates = Array.from(new Set(candidatePaths));
+  for (const candidate of uniqueCandidates) {
+    if (pathExistsAsFile(candidate)) {
+      return candidate;
+    }
+  }
+
+  // Best effort fallback when file does not exist yet (e.g. race with writer).
+  if (sessionRoot) {
+    return path.resolve(sessionRoot, inputPath);
+  }
+  return path.resolve(cwd, inputPath);
+};
+
+const normalizeBrowserSelectFileArgs = (toolName: string, args: Record<string, unknown>): void => {
+  if (toolName !== 'p1_browser') return;
+  if (toNonEmptyString(args.action) !== 'select_file') return;
+  const filePath = toNonEmptyString(args.filePath);
+  if (!filePath) return;
+  args.filePath = resolveBrowserSelectFilePath(filePath);
+};
+
+export const resolveBrowserSelectFilePathForTest = resolveBrowserSelectFilePath;
+
+const buildDefaultBrowserWindowId = (): string => {
+  const toolId = sanitizeWindowIdToken(resolveCustomToolId()) || 'web-tool';
+  const agentId = sanitizeWindowIdToken(resolveAgentId()) || 'agent';
+  const sessionId = sanitizeWindowIdToken(resolveSessionId('web-app-tool')) || 'session';
+  const composed = `web-auto-${toolId}-${agentId}-${sessionId}`;
+  return composed.slice(0, 120);
+};
+
+export const buildDefaultBrowserWindowIdForTest = buildDefaultBrowserWindowId;
 
 const setWindowId = (value: unknown): void => {
   const resolved = toNonEmptyString(value);
@@ -369,10 +535,60 @@ const appendChildToolError = (
       : {}),
   };
   webToolExecutionState.childToolErrors.push(entry);
-  if (webToolExecutionState.childToolErrors.length > 8) {
+  if (webToolExecutionState.childToolErrors.length > MAX_CHILD_TOOL_ERRORS) {
     webToolExecutionState.childToolErrors.shift();
   }
 };
+
+const sanitizeTraceArgValue = (value: unknown): string | number | boolean | null | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return undefined;
+    }
+    return trimmed.length > 200 ? `${trimmed.slice(0, 200)}...` : trimmed;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return value;
+  }
+  return undefined;
+};
+
+const buildTraceArgumentSummary = (
+  args: Record<string, unknown>
+): Record<string, string | number | boolean | null> | undefined => {
+  const summary: Record<string, string | number | boolean | null> = {};
+  for (const key of TRACE_ARG_KEYS) {
+    const value = sanitizeTraceArgValue(args[key]);
+    if (value !== undefined) {
+      summary[key] = value;
+    }
+  }
+  return Object.keys(summary).length > 0 ? summary : undefined;
+};
+
+const appendToolCallTrace = (trace: WebToolCallTrace): void => {
+  webToolExecutionState.recentToolCalls.push(trace);
+  if (webToolExecutionState.recentToolCalls.length > MAX_RECENT_TOOL_CALLS) {
+    webToolExecutionState.recentToolCalls.shift();
+  }
+};
+
+const compactRecoveryCallTrace = (trace: WebToolCallTrace): WebToolRecoveryCallTrace => ({
+  callId: trace.callId,
+  toolName: trace.toolName,
+  status: trace.status,
+  durationMs: trace.durationMs,
+  ...(trace.action ? { action: trace.action } : {}),
+  ...(trace.windowId ? { windowId: trace.windowId } : {}),
+  ...(trace.status === 'error' && trace.error ? { error: trace.error.slice(0, 240) } : {}),
+});
 
 const buildContinuationHint = (windowId?: string): string => {
   if (windowId) {
@@ -384,14 +600,89 @@ const buildContinuationHint = (windowId?: string): string => {
 export const getWebToolRuntimeState = (): {
   windowId?: string;
   childToolErrors: WebToolChildError[];
+  recentToolCalls: WebToolCallTrace[];
 } => ({
   ...(webToolExecutionState.windowId ? { windowId: webToolExecutionState.windowId } : {}),
   childToolErrors: [...webToolExecutionState.childToolErrors],
+  recentToolCalls: [...webToolExecutionState.recentToolCalls],
 });
 
 export const resetWebToolRuntimeState = (): void => {
   delete webToolExecutionState.windowId;
   webToolExecutionState.childToolErrors.length = 0;
+  webToolExecutionState.recentToolCalls.length = 0;
+};
+
+const resolveCustomToolId = (): string => {
+  return (
+    process.env.CUSTOM_TOOL_ID ||
+    process.env.AGLIT_TOOL_ID ||
+    process.env.CUSTOM_TOOL_SCRIPT ||
+    'unknown-web-tool'
+  );
+};
+
+const toPosixPath = (value: string): string => value.split(path.sep).join('/');
+
+const buildRecoveryContext = (
+  resolvedWindowId: string | undefined,
+  continuationHint: string
+): PersistedWebToolRecoveryContext => {
+  const recentToolCalls = webToolExecutionState.recentToolCalls.map(compactRecoveryCallTrace);
+  const lastFailedCall = [...recentToolCalls].reverse().find(call => call.status === 'error');
+  const observedToolNames = Array.from(new Set(recentToolCalls.map(call => call.toolName)));
+  return {
+    version: 1,
+    kind: 'web-tool-recovery',
+    platform: 'web',
+    customToolId: resolveCustomToolId(),
+    agentId: resolveAgentId(),
+    sessionId: resolveSessionId('web-app-tool'),
+    ...(resolvedWindowId ? { windowId: resolvedWindowId, tabId: resolvedWindowId } : {}),
+    continuationHint,
+    childToolErrors: [...webToolExecutionState.childToolErrors],
+    recentToolCalls,
+    ...(lastFailedCall ? { lastFailedCall } : {}),
+    observedToolNames,
+  };
+};
+
+const persistRecoveryContext = (
+  context: PersistedWebToolRecoveryContext
+): WebToolRecoveryContextFileRef | undefined => {
+  const userDataPath = process.env.AGLIT_USER_DATA_PATH?.trim();
+  const sessionId =
+    process.env.AGLIT_SESSION_ID?.trim() ||
+    process.env.SESSION_ID?.trim() ||
+    process.env.SESSION?.trim();
+  const agentId =
+    process.env.AGLIT_AGENT_ID?.trim() || process.env.AGENT_ID?.trim() || 'root-agent';
+
+  if (!userDataPath || !sessionId) {
+    return undefined;
+  }
+
+  const fileName = `recovery-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}.json`;
+  const relativePath = path.join('artifacts', 'web-tool-recovery', fileName);
+  const absolutePath = path.join(
+    userDataPath,
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    relativePath
+  );
+
+  try {
+    fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+    fs.writeFileSync(absolutePath, `${JSON.stringify(context, null, 2)}\n`, 'utf8');
+    return {
+      sessionPath: toPosixPath(path.join('agents', agentId, 'sessions', sessionId, relativePath)),
+      absolutePath,
+    };
+  } catch {
+    return undefined;
+  }
 };
 
 export const finalizeWebToolOutput = <T extends object>(
@@ -400,6 +691,7 @@ export const finalizeWebToolOutput = <T extends object>(
   tabId?: string;
   childToolErrors?: WebToolChildError[];
   continuationHint?: string;
+  recoveryContextFile?: WebToolRecoveryContextFileRef;
 } => {
   const normalized: Record<string, unknown> = { ...(output as Record<string, unknown>) };
   const outputWindowId =
@@ -432,10 +724,20 @@ export const finalizeWebToolOutput = <T extends object>(
     normalized.continuationHint = buildContinuationHint(resolvedWindowId);
   }
 
+  const recoveryContext = buildRecoveryContext(
+    resolvedWindowId,
+    (normalized.continuationHint as string | undefined) || buildContinuationHint(resolvedWindowId)
+  );
+  const recoveryContextFile = persistRecoveryContext(recoveryContext);
+  if (recoveryContextFile) {
+    normalized.recoveryContextFile = recoveryContextFile;
+  }
+
   return normalized as T & {
     tabId?: string;
     childToolErrors?: WebToolChildError[];
     continuationHint?: string;
+    recoveryContextFile?: WebToolRecoveryContextFileRef;
   };
 };
 
@@ -492,7 +794,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
   const requestArgs: Record<string, unknown> = { ...request.args };
-  trackWindowIdFromArgs(requestArgs);
 
   // Web/action tools should avoid stealing user focus by default.
   // Callers can override by explicitly setting openInBackground/background/active.
@@ -509,7 +810,22 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       requestArgs.background = true;
       requestArgs.active = false;
     }
+
+    // Ensure web tools do not hijack the user's currently focused tab on first navigation.
+    // If no explicit browser context is provided, bind this run to a dedicated windowId.
+    const hasWindowContext =
+      toNonEmptyString(requestArgs.windowId) || toNonEmptyString(requestArgs.tabId);
+    const preferActiveTab =
+      requestArgs.preferActiveTab === true || requestArgs.useActiveTab === true;
+    if (action === 'navigate' && !hasWindowContext && !preferActiveTab) {
+      const autoWindowId = webToolExecutionState.windowId || buildDefaultBrowserWindowId();
+      requestArgs.windowId = autoWindowId;
+      setWindowId(autoWindowId);
+    }
   }
+
+  normalizeBrowserSelectFileArgs(request.toolName, requestArgs);
+  trackWindowIdFromArgs(requestArgs);
 
   // Build properly typed arguments with required x_aglit_ai_tool_reason
   const toolArgs: ToolArguments = {
@@ -533,6 +849,14 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
   const debug =
     process.env.AGLIT_ACTION_TOOL_DEBUG === '1' || process.env.AGLIT_ACTION_TOOL_DEBUG === 'true';
+  const startedAtMs = Date.now();
+  const startedAt = new Date(startedAtMs).toISOString();
+  const callId = buildRequestId('call');
+  const action = toNonEmptyString(requestArgs.action);
+  const windowIdFromArgs =
+    toNonEmptyString(requestArgs.windowId) || toNonEmptyString(requestArgs.tabId);
+  const argumentSummary = buildTraceArgumentSummary(requestArgs);
+
   if (debug) {
     console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
   }
@@ -549,16 +873,45 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     if (debug) {
       console.error(`[runTool] ${request.toolName} completed`);
     }
-    setWindowId(extractWindowIdFromPayload(result));
+    const windowIdFromResult = extractWindowIdFromPayload(result);
+    setWindowId(windowIdFromResult);
+    const finishedAtMs = Date.now();
+    appendToolCallTrace({
+      callId,
+      toolName: request.toolName,
+      status: 'success',
+      startedAt,
+      finishedAt: new Date(finishedAtMs).toISOString(),
+      durationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(action ? { action } : {}),
+      ...(windowIdFromResult || windowIdFromArgs || webToolExecutionState.windowId
+        ? { windowId: windowIdFromResult || windowIdFromArgs || webToolExecutionState.windowId }
+        : {}),
+      ...(request.reason ? { reason: request.reason } : {}),
+    });
 
     return { data: result };
   } catch (error) {
     appendChildToolError(request.toolName, requestArgs, error);
+    const finishedAtMs = Date.now();
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    appendToolCallTrace({
+      callId,
+      toolName: request.toolName,
+      status: 'error',
+      startedAt,
+      finishedAt: new Date(finishedAtMs).toISOString(),
+      durationMs: Math.max(0, finishedAtMs - startedAtMs),
+      ...(action ? { action } : {}),
+      ...(windowIdFromArgs || webToolExecutionState.windowId
+        ? { windowId: windowIdFromArgs || webToolExecutionState.windowId }
+        : {}),
+      ...(request.reason ? { reason: request.reason } : {}),
+      ...(argumentSummary ? { argumentSummary } : {}),
+      error: errorMessage,
+    });
     if (debug) {
-      console.error(
-        `[runTool] ${request.toolName} error:`,
-        error instanceof Error ? error.message : String(error)
-      );
+      console.error(`[runTool] ${request.toolName} error:`, errorMessage);
     }
     throw error;
   }

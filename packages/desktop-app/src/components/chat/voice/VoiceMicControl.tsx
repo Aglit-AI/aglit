@@ -166,7 +166,7 @@ export function VoiceMicControl({
             : recordingState === 'connecting'
               ? 'bg-yellow-500/20 text-yellow-400 animate-pulse'
               : isActiveListening
-              ? 'text-green-400 hover:bg-green-500/30'
+                ? 'text-green-400 hover:bg-green-500/30'
                 : 'bg-slate-700/50 text-slate-300 hover:bg-sky-500/20 hover:text-sky-200'
         }`}
         style={{
@@ -183,9 +183,14 @@ export function VoiceMicControl({
         title={tooltip}
         aria-label={tooltip}
         onClick={() => {
-          if (isVoiceMode) {
-            onToggle();
-          }
+          console.log('[VoiceMicControl] mic button click', {
+            isVoiceMode,
+            isMicMuted,
+            recordingState,
+            isWakeWordListening,
+            isApprovalListening,
+          });
+          onToggle();
           if (enableDeviceMenu) {
             void loadAudioDevices();
           }
@@ -228,9 +233,7 @@ export function VoiceMicControl({
               ) : (
                 audioDevices.map(device => {
                   const isSelected = device.deviceId === selectedAudioDeviceId;
-                  const isVirtual = /virtual|sync|loopback|blackhole|aggregate/i.test(
-                    device.label
-                  );
+                  const isVirtual = /virtual|sync|loopback|blackhole|aggregate/i.test(device.label);
                   return (
                     <button
                       key={device.deviceId}

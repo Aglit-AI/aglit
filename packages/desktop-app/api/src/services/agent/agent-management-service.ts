@@ -6575,6 +6575,14 @@ export class AgentManagementService {
       pendingToolName: fallbackToolName,
       pendingToolArgs: latest.arguments as Record<string, unknown>,
     });
+    if (intentClassification.action === 'unknown') {
+      return {
+        handled: false,
+        success: false,
+        intentSource: intentClassification.source,
+        reason: intentClassification.reason,
+      };
+    }
     const shouldApprove = intentClassification.action === 'approve';
     if (DEBUG_REJECTION_REASON) {
       console.log('🔎 [RejectionReason] resolvePendingApprovalFromUserMessage', {

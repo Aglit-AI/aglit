@@ -1,5 +1,5 @@
 // Note: useTypedTranslation was used for voice language, now handled server-side
-import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactDOM from 'react-dom';
 
 import type {
@@ -973,6 +973,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     normalizeChatSessionId,
     sessionId,
     voiceServiceActiveSessionId,
+  ]);
+
+  // Stable key for UI-bound voice store state. During prewarm/startup, there may not be a
+  // normalized session ID yet, so use the same pending-session fallback as the placeholder session.
+  const voiceStoreSessionId = useMemo(() => {
+    if (sessionIdForStreams) {
+      return sessionIdForStreams;
+    }
+    const normalizedCurrent = normalizeChatSessionId(currentSession?.id);
+    if (normalizedCurrent) {
+      return normalizedCurrent;
+    }
+    const normalizedInitial = normalizeChatSessionId(initialSession?.id);
+    if (normalizedInitial) {
+      return normalizedInitial;
+    }
+    return `pending-session-${agentId}`;
+  }, [
+    agentId,
+    currentSession?.id,
+    initialSession?.id,
+    normalizeChatSessionId,
+    sessionIdForStreams,
   ]);
 
   // Select conversations map from store, then extract specific conversation in useMemo
@@ -2017,21 +2040,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync recording state (map from useVoiceService states to store states)
   useEffect(() => {
-    if (!sessionIdForStreams) return;
+    if (!voiceStoreSessionId) return;
     const mappedState =
       recordingState === 'connecting'
         ? 'recording'
         : recordingState === 'error'
           ? 'idle'
           : (recordingState as 'idle' | 'recording' | 'processing');
-    setVoiceRecordingState(sessionIdForStreams, mappedState);
-  }, [sessionIdForStreams, recordingState, setVoiceRecordingState]);
+    setVoiceRecordingState(voiceStoreSessionId, mappedState);
+  }, [voiceStoreSessionId, recordingState, setVoiceRecordingState]);
 
   // Sync mic audio level
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setMicAudioLevel(sessionIdForStreams, micAudioLevel);
-  }, [sessionIdForStreams, micAudioLevel, setMicAudioLevel]);
+    if (!voiceStoreSessionId) return;
+    setMicAudioLevel(voiceStoreSessionId, micAudioLevel);
+  }, [voiceStoreSessionId, micAudioLevel, setMicAudioLevel]);
 
   // Sync TTS playback state
   useEffect(() => {
@@ -2119,8 +2142,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const stopTTSPlaybackRef = useRef(stopTTSPlayback);
   const isVoiceModeRef = useRef(isVoiceMode);
   useEffect(() => {
-    cleanupSessionIdRef.current = sessionIdForStreams;
-  }, [sessionIdForStreams]);
+    cleanupSessionIdRef.current = voiceStoreSessionId;
+  }, [voiceStoreSessionId]);
   useEffect(() => {
     stopTTSPlaybackRef.current = stopTTSPlayback;
   }, [stopTTSPlayback]);
@@ -2178,7 +2201,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     );
   }, [agent?.name, agentId, conversationFromStore, currentSession]);
 
-  const voiceSessionId = sessionIdForStreams ?? sessionForTimeline.id;
+  // Keep all voiceSessionStore reads/writes on the same stable key so mic toggles
+  // don't dead-end when session identifiers are still transitioning (e.g. hidden/prewarm).
+  const voiceSessionId = voiceStoreSessionId;
 
   // Sync UI configuration to voiceSessionStore
   useEffect(() => {
@@ -4095,9 +4120,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   useEffect(() => {
     if (!voiceSessionId) return;
     if (voiceCommand === 'start') {
+      console.log('[ChatDialog] voiceCommand=start', {
+        voiceSessionId,
+        recordingState,
+        isVoiceMode,
+      });
       void startVoiceSession();
       clearVoiceCommand(voiceSessionId);
     } else if (voiceCommand === 'stop') {
+      console.log('[ChatDialog] voiceCommand=stop', {
+        voiceSessionId,
+        recordingState,
+        isVoiceMode,
+      });
       void stopVoiceSession();
       clearVoiceCommand(voiceSessionId);
     }
@@ -4261,33 +4296,66 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
   ]);
 
-  // Deduplicate streams by streamId
+  // Deduplicate streams by session+stream identity
   const orderedStreams = useMemo(() => {
-    // Deduplicate by streamId (defensive check)
-    const seenStreamIds = new Set<string>();
-    const dedupedStreams = liveStreams.filter(stream => {
-      if (seenStreamIds.has(stream.streamId)) {
-        console.warn(`[ChatDialog] Duplicate streamId detected: ${stream.streamId}`);
-        return false;
-      }
-      seenStreamIds.add(stream.streamId);
-      return true;
-    });
-
-    const normalizedStreams: typeof liveStreams = [];
-    const windowKeyIndex = new Map<string, number>();
-    dedupedStreams.forEach(stream => {
+    const resolveWindowIdentity = (stream: (typeof liveStreams)[number]): string | null => {
       const rawWindowId =
         typeof stream.windowId === 'string'
           ? stream.windowId.trim()
           : typeof stream.windowId === 'number'
             ? String(stream.windowId)
             : '';
-      const appKey =
-        typeof stream.appId === 'string' && stream.appId.trim().length > 0
-          ? stream.appId.trim()
-          : 'unknown';
-      const windowKey = rawWindowId ? `${appKey}::${rawWindowId}` : null;
+      if (rawWindowId) {
+        return `window:${rawWindowId}`;
+      }
+
+      const rawStreamId =
+        typeof stream.streamId === 'string' ? stream.streamId.trim() : String(stream.streamId);
+      if (!rawStreamId) {
+        return null;
+      }
+
+      const browserTabMatch = rawStreamId.match(/^browser-tab:(\d+)$/i);
+      if (browserTabMatch?.[1]) {
+        return `browser-tab:${browserTabMatch[1]}`;
+      }
+
+      const windowMatch = rawStreamId.match(/window:(\d+)(?::|$)/i);
+      if (windowMatch?.[1]) {
+        return `window:${windowMatch[1]}`;
+      }
+
+      const directNumericMatch = rawStreamId.match(/^(\d+)$/);
+      if (directNumericMatch?.[1]) {
+        return `window:${directNumericMatch[1]}`;
+      }
+
+      const trailingNumericMatch = rawStreamId.match(/:(\d+)(?::\d+)?$/);
+      if (trailingNumericMatch?.[1]) {
+        return `window:${trailingNumericMatch[1]}`;
+      }
+
+      return null;
+    };
+
+    // Deduplicate by session-qualified stream key (defensive check).
+    // Some providers can reuse numeric streamIds across sessions.
+    const seenStreamKeys = new Set<string>();
+    const dedupedStreams = liveStreams.filter(stream => {
+      const sessionKey = stream.sessionId ?? 'unknown-session';
+      const streamKey = `${sessionKey}:${stream.streamId}`;
+      if (seenStreamKeys.has(streamKey)) {
+        console.warn(`[ChatDialog] Duplicate stream key detected: ${streamKey}`);
+        return false;
+      }
+      seenStreamKeys.add(streamKey);
+      return true;
+    });
+
+    const normalizedStreams: typeof liveStreams = [];
+    const windowKeyIndex = new Map<string, number>();
+    dedupedStreams.forEach(stream => {
+      const windowKey = resolveWindowIdentity(stream);
       if (!windowKey) {
         normalizedStreams.push(stream);
         return;
@@ -4326,8 +4394,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return sorted;
   }, [liveStreams]);
 
-  const deferredOrderedStreams = useDeferredValue(orderedStreams);
-
   // Handle pending expanded stream
   useEffect(() => {
     const pendingStreamId = pendingExpandedStreamRef.current;
@@ -4347,10 +4413,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const visibleStreams = useMemo(() => {
     chatDialogStreamLog('[ChatDialog] visibleStreams', {
       total: orderedStreams.length,
-      visible: deferredOrderedStreams.length,
+      visible: orderedStreams.length,
     });
-    return deferredOrderedStreams;
-  }, [deferredOrderedStreams, orderedStreams.length]);
+    return orderedStreams;
+  }, [orderedStreams]);
 
   const dockStreamsAvailable = visibleStreams.length > 0;
 
@@ -4796,7 +4862,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 if (!previewSessionId) return null;
                 return (
                   <CollapsedStreamPreview
-                    key={stream.streamId}
+                    key={`${previewSessionId}:${stream.streamId}`}
                     sessionId={previewSessionId}
                     streamId={stream.streamId}
                     onExpand={() => {
@@ -4958,7 +5024,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }`}
       >
         <ChatInputPanel
-          sessionId={sessionIdForStreams ?? sessionForTimeline.id}
+          sessionId={voiceSessionId}
           showUnsafeWarning={false}
           followUpMessage={message}
           placeholder={placeholder}

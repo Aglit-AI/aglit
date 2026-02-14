@@ -13,6 +13,7 @@ describe('toolReason utilities', () => {
   it('extracts reason strings from varied inputs', () => {
     // Strings, arrays, and objects should normalize to a single reason text.
     expect(extractReasonString('  hello  ')).toBe('hello');
+    expect(extractReasonString('Parent reason | Child detail')).toBe('Parent reason');
     expect(extractReasonString(['first', 'second'])).toBe('first second');
     expect(extractReasonString({ text: '  note  ' })).toBe('note');
     expect(extractReasonString('')).toBeNull();

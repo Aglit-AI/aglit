@@ -10,7 +10,6 @@ import {
   type ReactNode,
   memo,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -326,15 +325,10 @@ export const TodoListDialog = memo(function TodoListDialog({
   // Subscribe to live stream store for real-time updates during active sessions
   const storeStreams = useLiveStreamStore(state => (sessionId ? state.streams[sessionId] : null));
 
-  const [visibleCount, setVisibleCount] = useState(10);
   const [newTodoContent, setNewTodoContent] = useState('');
   const [isAddingTodo, setIsAddingTodo] = useState(false);
   const addTodoInputRef = useRef<HTMLInputElement>(null);
   const todoListRef = useRef<HTMLDivElement>(null);
-  const loadMoreRef = useRef<HTMLDivElement>(null);
-
-  // Lazy loading batch size
-  const LAZY_BATCH_SIZE = 10;
 
   // Scroll to bottom when dialog opens or todos change
   useLayoutEffect(() => {
@@ -348,38 +342,12 @@ export const TodoListDialog = memo(function TodoListDialog({
     }
   }, [isOpen, todos?.length]);
 
-  // Reset visible count when dialog closes
-  useEffect(() => {
-    if (!isOpen) {
-      setVisibleCount(LAZY_BATCH_SIZE);
-    }
-  }, [isOpen, LAZY_BATCH_SIZE]);
-
-  // IntersectionObserver for lazy loading more items when scrolling up
-  useEffect(() => {
-    if (!isOpen || !loadMoreRef.current) return;
-
-    const observer = new IntersectionObserver(
-      entries => {
-        if (entries[0]?.isIntersecting) {
-          setVisibleCount(prev => Math.min(prev + LAZY_BATCH_SIZE, todos?.length ?? 0));
-        }
-      },
-      { threshold: 0.1, root: todoListRef.current }
-    );
-
-    observer.observe(loadMoreRef.current);
-    return () => observer.disconnect();
-  }, [isOpen, todos?.length, LAZY_BATCH_SIZE]);
-
-  // Get visible todos - show last N items (lazy loaded as user scrolls up)
+  // Render all todos so scrolling behavior is deterministic.
   const visibleTodos = useMemo(() => {
     if (!todos || todos.length === 0) return [];
-    const startIndex = Math.max(0, todos.length - visibleCount);
-    return todos.slice(startIndex);
-  }, [todos, visibleCount]);
+    return todos;
+  }, [todos]);
 
-  const hasMoreToLoad = (todos?.length ?? 0) > visibleCount;
   const hasQueuedMessages = Array.isArray(todos) && todos.length > 0;
 
   /** Find live stream for a proof based on the tool execution's windowId */
@@ -558,19 +526,50 @@ export const TodoListDialog = memo(function TodoListDialog({
       title={t('chat.sessionTodoList')}
       maxWidth="xl"
       zIndex={100002}
-      contentClassName="px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col min-h-0 overflow-hidden"
+      contentScrollable={false}
+      contentClassName="px-3 sm:px-4 py-2.5 sm:py-3 flex min-h-0 flex-col"
+      footerClassName="border-t border-slate-800/70 bg-slate-950/90 px-3 sm:px-4 py-2.5 sm:py-3"
+      footer={
+        onAddTodo ? (
+          <div className="flex items-center gap-2">
+            <input
+              ref={addTodoInputRef}
+              type="text"
+              value={newTodoContent}
+              onChange={e => setNewTodoContent(e.target.value)}
+              onKeyDown={handleAddTodoKeyDown}
+              placeholder={t('chat.addTodoPlaceholder')}
+              disabled={isAddingTodo}
+              className="flex-1 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30 disabled:opacity-50"
+            />
+            <button
+              type="button"
+              onClick={() => void handleAddTodo()}
+              disabled={isAddingTodo || !newTodoContent.trim()}
+              className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {isAddingTodo ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  {t('chat.adding')}
+                </>
+              ) : (
+                <>
+                  <Plus className="h-3.5 w-3.5" />
+                  {t('chat.addTodo')}
+                </>
+              )}
+            </button>
+          </div>
+        ) : null
+      }
     >
-      <div className="flex flex-col flex-1 min-h-0">
+      <div className="flex min-h-0 flex-col">
         <p className="text-[11px] text-slate-200/80">{t('chat.todoListDescription')}</p>
-        <div className="mt-3 flex-1 min-h-0">
+        <div className="mt-3 min-h-0">
           {hasQueuedMessages ? (
-            <div className="h-full overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/60 flex flex-col">
-              <div ref={todoListRef} className="flex-1 min-h-0 overflow-y-auto">
-                {hasMoreToLoad && (
-                  <div ref={loadMoreRef} className="flex items-center justify-center py-1.5">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
-                  </div>
-                )}
+            <div className="flex min-h-[220px] max-h-[60vh] flex-col overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/60">
+              <div ref={todoListRef} className="min-h-0 grow overflow-y-scroll overscroll-contain">
                 <div className="space-y-1.5 p-2.5">
                   {visibleTodos.map(item => (
                     <TodoItemCard
@@ -607,39 +606,6 @@ export const TodoListDialog = memo(function TodoListDialog({
           )}
         </div>
       </div>
-      {/* Add Todo Input */}
-      {onAddTodo && (
-        <div className="mt-3 flex items-center gap-2 border-t border-slate-800/70 pt-3">
-          <input
-            ref={addTodoInputRef}
-            type="text"
-            value={newTodoContent}
-            onChange={e => setNewTodoContent(e.target.value)}
-            onKeyDown={handleAddTodoKeyDown}
-            placeholder={t('chat.addTodoPlaceholder')}
-            disabled={isAddingTodo}
-            className="flex-1 rounded-md border border-slate-700/60 bg-slate-900/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30 disabled:opacity-50"
-          />
-          <button
-            type="button"
-            onClick={() => void handleAddTodo()}
-            disabled={isAddingTodo || !newTodoContent.trim()}
-            className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {isAddingTodo ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                {t('chat.adding')}
-              </>
-            ) : (
-              <>
-                <Plus className="h-3.5 w-3.5" />
-                {t('chat.addTodo')}
-              </>
-            )}
-          </button>
-        </div>
-      )}
     </Dialog>
   );
 });

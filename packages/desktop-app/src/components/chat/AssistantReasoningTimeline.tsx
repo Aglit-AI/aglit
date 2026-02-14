@@ -216,11 +216,38 @@ export const AssistantReasoningTimeline = memo(
       () =>
         liveStreams
           .map(stream => {
-            const frameCount = Array.isArray(stream.frames) ? stream.frames.length : 0;
+            const frames = Array.isArray(stream.frames) ? stream.frames : [];
+            const frameCount = frames.length;
             const annotationCount = Array.isArray(stream.annotations)
               ? stream.annotations.length
               : 0;
-            return `${stream.streamId ?? ''}:${frameCount}:${annotationCount}`;
+            const lastFrame = frameCount > 0 ? frames[frameCount - 1] : null;
+            const lastFramePath =
+              lastFrame && typeof (lastFrame as { path?: unknown }).path === 'string'
+                ? ((lastFrame as { path: string }).path ?? '')
+                : '';
+            const lastFrameTimestamp =
+              lastFrame && typeof lastFrame.timestamp === 'number' ? lastFrame.timestamp : 0;
+            const updatedAt = typeof stream.updatedAt === 'number' ? stream.updatedAt : 0;
+            const timestamp = typeof stream.timestamp === 'number' ? stream.timestamp : 0;
+            const latestAnnotationTimestamp =
+              typeof stream.latestAnnotationTimestamp === 'number'
+                ? stream.latestAnnotationTimestamp
+                : 0;
+            return [
+              stream.sessionId ?? '',
+              stream.streamId ?? '',
+              stream.appId ?? '',
+              stream.windowId ?? '',
+              stream.status ?? '',
+              frameCount,
+              lastFrameTimestamp,
+              lastFramePath,
+              annotationCount,
+              latestAnnotationTimestamp,
+              updatedAt,
+              timestamp,
+            ].join(':');
           })
           .join('|'),
       [liveStreams]

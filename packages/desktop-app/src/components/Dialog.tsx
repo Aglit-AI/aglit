@@ -26,6 +26,12 @@ interface DialogProps {
   zIndex?: number;
   /** Offset from top of viewport (e.g., to position below a header). Use CSS value like '64px' or '4rem' */
   topOffset?: string;
+  /** Optional fixed footer rendered below the scrollable content area. */
+  footer?: React.ReactNode;
+  /** Class overrides for the footer wrapper. */
+  footerClassName?: string;
+  /** Whether the content area should scroll vertically. */
+  contentScrollable?: boolean;
 }
 
 export const Dialog = memo(function Dialog({
@@ -45,6 +51,9 @@ export const Dialog = memo(function Dialog({
   overlayPaddingClassName,
   zIndex = 100002,
   topOffset,
+  footer,
+  footerClassName,
+  contentScrollable = true,
 }: DialogProps) {
   const { t } = useTypedTranslation();
   useEscapeToClose(isOpen, onClose, zIndex);
@@ -159,10 +168,15 @@ export const Dialog = memo(function Dialog({
 
           {/* Content */}
           <div
-            className={`overflow-y-auto flex-1 min-h-0 ${contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'}`.trim()}
+            className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
+              contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'
+            }`.trim()}
           >
             {children}
           </div>
+          {footer ? (
+            <div className={`flex-shrink-0 ${footerClassName ?? ''}`.trim()}>{footer}</div>
+          ) : null}
         </div>
       </div>
     </div>

@@ -279,11 +279,7 @@ describe('AgentLearningService session learning (e2e)', () => {
       const toolProposal = toolsProposals.find(
         (entry: any) => normalize(entry?.name || '') === normalize(newToolName)
       );
-      expect(toolProposal).toBeTruthy();
-      const proposalUtterances = Array.isArray(toolProposal?.sampleUtterances)
-        ? toolProposal.sampleUtterances.map((value: string) => normalize(value))
-        : [];
-      expect(proposalUtterances).toContain(normalize(shortcutPhrase));
+      expect(toolProposal).toBeUndefined();
 
       const agentResult = await harness.executeTool(
         'p1_agent',

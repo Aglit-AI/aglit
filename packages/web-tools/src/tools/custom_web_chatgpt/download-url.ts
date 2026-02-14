@@ -35,6 +35,10 @@ const decodeEstuaryId = (idValue: string): string => {
 };
 
 const hasThumbnailMarker = (decodedId: string): boolean => /#thumbnail\b/i.test(decodedId);
+const removeThumbnailMarker = (decodedId: string): string => decodedId.replace(/#thumbnail\b/i, '');
+
+const hasSignedDownloadParams = (parsed: URL): boolean =>
+  ['sig', 'ts', 'cid', 'v', 'p'].some(param => parsed.searchParams.has(param));
 
 const normalizeEstuaryUrlForImageDownload = (url: string): string => {
   try {
@@ -45,8 +49,14 @@ const normalizeEstuaryUrlForImageDownload = (url: string): string => {
     const decodedId = decodeEstuaryId(idValue);
     if (hasThumbnailMarker(decodedId)) return url;
 
-    // ChatGPT estuary links without #thumbnail often resolve to metadata JSON.
-    // Prefer the explicit thumbnail variant for binary image downloads.
+    // Signed file_* estuary URLs (ts/sig/cid/...) can already be direct binaries.
+    // Keep them untouched and let candidate ordering try safer variants as fallbacks.
+    if (/^file_[^#]+$/i.test(decodedId) && hasSignedDownloadParams(parsed)) {
+      return url;
+    }
+
+    // Unsiged estuary links without #thumbnail often resolve to metadata JSON.
+    // Prefer an explicit thumbnail variant, but do not discard the original URL.
     if (/#file_[^#]+$/i.test(decodedId) || /^file_[^#]+$/i.test(decodedId)) {
       return setEstuaryId(parsed, `${decodedId}#thumbnail`);
     }
@@ -86,9 +96,37 @@ const isLikelyImageDownloadUrl = (url: string): boolean => {
     const parsed = new URL(url);
     const idValue = parsed.searchParams.get('id');
     if (!idValue) return false;
-    return hasThumbnailMarker(decodeEstuaryId(idValue));
+    const decodedId = decodeEstuaryId(idValue);
+    if (hasThumbnailMarker(decodedId)) return true;
+    if (/^file_[^#]+$/i.test(decodedId) && hasSignedDownloadParams(parsed)) return true;
+    return false;
   } catch {
     return false;
+  }
+};
+
+const expandEstuaryDownloadVariants = (url: string): string[] => {
+  if (!isEstuaryUrl(url)) return [url];
+  try {
+    const parsed = new URL(url);
+    const idValue = parsed.searchParams.get('id');
+    if (!idValue) return [url];
+    const decodedId = decodeEstuaryId(idValue);
+    const variants = [url];
+
+    const normalized = normalizeEstuaryUrlForImageDownload(url);
+    if (normalized !== url) variants.push(normalized);
+
+    if (hasThumbnailMarker(decodedId)) {
+      const strippedId = removeThumbnailMarker(decodedId);
+      if (strippedId && strippedId !== decodedId) {
+        variants.push(setEstuaryId(new URL(url), strippedId));
+      }
+    }
+
+    return dedupe(variants);
+  } catch {
+    return [url];
   }
 };
 
@@ -110,13 +148,13 @@ export const resolveChatgptDownloadCandidates = (params: {
   const primary = [params.candidate?.src, params.candidate?.href]
     .map(normalizeUrl)
     .filter((value): value is string => Boolean(value))
-    .map(normalizeChatgptDownloadUrl);
+    .flatMap(expandEstuaryDownloadVariants);
 
   const fallbacks = (params.imageUrls || [])
     .map(normalizeUrl)
     .filter((value): value is string => Boolean(value))
     .reverse()
-    .map(normalizeChatgptDownloadUrl);
+    .flatMap(expandEstuaryDownloadVariants);
 
   const combined = dedupe([...primary, ...fallbacks]);
   if (!combined.length) return [];

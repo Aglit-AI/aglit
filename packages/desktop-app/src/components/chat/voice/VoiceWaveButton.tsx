@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { Loader2 } from 'lucide-react';
 
@@ -94,6 +94,15 @@ export function VoiceWaveButton({
   // Detect when user is actually speaking (audio above threshold)
   const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 
+  useEffect(() => {
+    console.log('[VoiceWaveButton] state', {
+      disabled,
+      recordingState,
+      isVoiceMode,
+      isActive,
+    });
+  }, [disabled, recordingState, isVoiceMode, isActive]);
+
   // Animation state for smooth wave motion
   const [barHeights, setBarHeights] = useState<number[]>([0.3, 0.5, 0.6, 0.5, 0.3]);
   const animationRef = useRef<number>(0);
@@ -172,10 +181,20 @@ export function VoiceWaveButton({
     return 'rgba(239,68,68,0.4)'; // red
   };
 
+  const handleClick = useCallback(() => {
+    console.log('[VoiceWaveButton] click', {
+      disabled,
+      recordingState,
+      isVoiceMode,
+      isActive,
+    });
+    onClick();
+  }, [disabled, recordingState, isVoiceMode, isActive, onClick]);
+
   return (
     <button
-      onClick={onClick}
-      disabled={disabled || isProcessing}
+      onClick={handleClick}
+      disabled={disabled}
       className={`
         relative inline-flex items-center justify-center rounded-full
         transition-all duration-150 ease-out
@@ -189,7 +208,9 @@ export function VoiceWaveButton({
       aria-label={
         isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'
       }
-      title={isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'}
+      title={
+        isActive ? 'Switch to text mode' : isProcessing ? 'Processing...' : 'Switch to voice mode'
+      }
     >
       {/* Outer glow ring when recording or connecting */}
       {isActive && (

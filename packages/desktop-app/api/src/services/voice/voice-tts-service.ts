@@ -114,7 +114,7 @@ export function stripParentheticals(text: string): string {
 }
 
 function normalizeTtsTextForDedupe(text: string): string {
-  const cleaned = stripParentheticals(stripNamespaceMarkers(text));
+  const cleaned = stripNamespaceMarkers(text);
   return cleaned.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
@@ -423,8 +423,8 @@ class VoiceTTSService {
         // Strip action/emotion markers (e.g., ${action:typing}) - these control animations, not speech
         processedText = stripNamespaceMarkers(processedText);
 
-        // Strip parentheticals before TTS
-        const cleanedText = stripParentheticals(processedText);
+        // Keep spoken text aligned with visible bot text in voice chat.
+        const cleanedText = processedText.replace(/\s+/g, ' ').trim();
         if (!cleanedText) {
           item.resolve();
           continue;
@@ -520,6 +520,7 @@ class VoiceTTSService {
                 voice: pendingAudio.voice,
                 speed,
                 lang: pendingAudio.lang as KokoroLangCode,
+                preprocessText: false,
               }).catch(() => {});
             } else {
               cleanupTempTtsPath(pendingAudio.cachePath);
@@ -548,6 +549,7 @@ class VoiceTTSService {
                 voice: nextResolved.voice,
                 speed,
                 lang: nextResolved.lang as KokoroLangCode,
+                preprocessText: false,
               }).then(result => {
                 const audio =
                   result.success && fs.existsSync(nextCachePath)
@@ -582,6 +584,7 @@ class VoiceTTSService {
               voice,
               speed,
               lang: lang as KokoroLangCode,
+              preprocessText: false,
             });
             ttsLog(`⏱️ [TTS] synthesizeToFile ${Date.now() - synthStart}ms (voice=${voice})`);
             if (result.success && fs.existsSync(cachePath)) {
@@ -738,9 +741,9 @@ export async function prewarmTTSCache(
   let generated = 0;
 
   for (const phrase of phrasesToCache) {
-    // Strip action markers and parentheticals for caching consistency
+    // Strip action markers for caching consistency.
     const strippedMarkers = stripNamespaceMarkers(phrase);
-    const cleanedPhrase = stripParentheticals(strippedMarkers);
+    const cleanedPhrase = strippedMarkers.replace(/\s+/g, ' ').trim();
     if (!cleanedPhrase) continue;
 
     const cacheKey = getTTSCacheKey(cleanedPhrase, { voice, speed, lang });
@@ -758,6 +761,7 @@ export async function prewarmTTSCache(
         voice,
         speed,
         lang: lang as KokoroLangCode,
+        preprocessText: false,
       });
 
       if (result.success) {
@@ -791,8 +795,8 @@ export async function generateSpeechWithSentenceSplitting(
 ): Promise<{ success: boolean; error?: string }> {
   const { voice, speed, lang } = config;
 
-  // Strip markers and parentheticals, then split into sentences
-  const cleanedText = stripParentheticals(stripNamespaceMarkers(text));
+  // Strip action markers only so spoken output stays aligned with visible text.
+  const cleanedText = stripNamespaceMarkers(text).replace(/\s+/g, ' ').trim();
   const sentences = splitIntoSentenceChunks(cleanedText);
 
   if (sentences.length === 0) {
@@ -807,6 +811,7 @@ export async function generateSpeechWithSentenceSplitting(
       voice,
       speed,
       lang: lang as KokoroLangCode,
+      preprocessText: false,
     });
     return { success: result.success, error: result.error };
   }
@@ -845,6 +850,7 @@ export async function generateSpeechWithSentenceSplitting(
         voice,
         speed,
         lang: lang as KokoroLangCode,
+        preprocessText: false,
       }).then(result => ({ ...result, tempPath: nextTempPath }));
     }
 
@@ -855,6 +861,7 @@ export async function generateSpeechWithSentenceSplitting(
         voice,
         speed,
         lang: lang as KokoroLangCode,
+        preprocessText: false,
       });
       if (result.success && fs.existsSync(tempPath)) {
         audioChunks.push(fs.readFileSync(tempPath));

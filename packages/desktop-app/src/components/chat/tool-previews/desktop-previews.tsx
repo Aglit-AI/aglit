@@ -1,9 +1,10 @@
 import { memo } from 'react';
 
+import type { LiveStream } from '@aglit-ai/types';
 import { Monitor, MousePointer, Move, Scroll } from 'lucide-react';
 
-import { ScreenshotPreview } from './screenshot-preview';
 import { ToolLiveStreamPreview } from '../live-stream/ToolLiveStreamPreview';
+import { ScreenshotPreview } from './screenshot-preview';
 
 interface DesktopViewPreviewProps {
   reason?: string;
@@ -33,6 +34,10 @@ interface DesktopClickPreviewProps {
   overlay?: { xPercent: number; yPercent: number } | null;
   streamLabel?: string | null;
   streamIcon?: string | null;
+  streamId?: string | null;
+  streamSessionId?: string | null;
+  resolveStreamById?: (streamId: string) => LiveStream | null;
+  resolveAssetUrl?: (path: string) => string;
 }
 
 export const DesktopClickPreview = memo(
@@ -46,8 +51,12 @@ export const DesktopClickPreview = memo(
     overlay,
     streamLabel,
     streamIcon,
+    streamId,
+    streamSessionId,
+    resolveStreamById,
+    resolveAssetUrl,
   }: DesktopClickPreviewProps) => {
-    if (frameSrc) {
+    if (frameSrc || streamId) {
       return (
         <div className="space-y-2">
           <ToolLiveStreamPreview
@@ -56,6 +65,11 @@ export const DesktopClickPreview = memo(
             overlay={overlay ?? null}
             streamLabel={streamLabel ?? undefined}
             streamIcon={streamIcon ?? undefined}
+            streamId={streamId ?? undefined}
+            streamSessionId={streamSessionId ?? undefined}
+            resolveStreamById={resolveStreamById}
+            resolveAssetUrl={resolveAssetUrl}
+            preferLiveStreamFrames
             footer={
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
                 <span>

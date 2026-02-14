@@ -105,28 +105,37 @@ export function normalizeInputPath(filePath: string): string {
     return '';
   }
 
+  const finalizePath = (value: string): string => {
+    const collapsed = collapseDuplicateUserData(value);
+    if (!collapsed) {
+      return collapsed;
+    }
+    const normalized = path.normalize(collapsed);
+    return path.isAbsolute(normalized) ? path.resolve(normalized) : normalized;
+  };
+
   // Handle session asset URI scheme (both aglit-ai://session/ and aglit-ai-dev://session/)
   if (isAnySessionAssetUri(candidate)) {
-    return resolveSessionUri(candidate);
+    return finalizePath(resolveSessionUri(candidate));
   }
 
   if (candidate.startsWith('file://')) {
     try {
-      return fileURLToPath(candidate);
+      return finalizePath(fileURLToPath(candidate));
     } catch {
-      return candidate.replace(/^file:\/\//, '');
+      return finalizePath(candidate.replace(/^file:\/\//, ''));
     }
   }
 
   if (candidate.startsWith('~/')) {
     candidate = path.join(os.homedir(), candidate.slice(2));
-    return rebaseToUserDataPath(candidate);
+    return finalizePath(rebaseToUserDataPath(candidate));
   }
 
   // Handle relative references like ".aglit-ai/agents/..."
   if (candidate.startsWith('.aglit-ai/')) {
     candidate = path.join(os.homedir(), candidate);
-    return rebaseToUserDataPath(candidate);
+    return finalizePath(rebaseToUserDataPath(candidate));
   }
 
   if (candidate.startsWith('/session-assets/')) {
@@ -138,13 +147,8 @@ export function normalizeInputPath(filePath: string): string {
         const decodedAgent = decodeURIComponent(agentSegment);
         const decodedSession = decodeURIComponent(sessionSegment);
         const decodedRest = rest.map(segment => decodeURIComponent(segment));
-        return path.join(
-          basePath,
-          'agents',
-          decodedAgent,
-          'sessions',
-          decodedSession,
-          ...decodedRest
+        return finalizePath(
+          path.join(basePath, 'agents', decodedAgent, 'sessions', decodedSession, ...decodedRest)
         );
       }
     }
@@ -152,11 +156,10 @@ export function normalizeInputPath(filePath: string): string {
 
   // If path points directly into ~/.aglit-ai but user data dir is relocated, rebase it
   if (candidate.startsWith(path.join(os.homedir(), '.aglit-ai'))) {
-    return rebaseToUserDataPath(candidate);
+    return finalizePath(rebaseToUserDataPath(candidate));
   }
 
-  const collapsed = collapseDuplicateUserData(candidate);
-  return collapsed;
+  return finalizePath(candidate);
 }
 
 function resolveSessionUri(uri: string): string {
@@ -234,7 +237,7 @@ export function resolveAbsoluteFilePath(
   }
 
   if (path.isAbsolute(normalizedPath)) {
-    return normalizedPath;
+    return path.resolve(normalizedPath);
   }
 
   if (windowId) {

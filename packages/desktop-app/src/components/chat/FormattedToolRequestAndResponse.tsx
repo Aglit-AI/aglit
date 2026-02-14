@@ -464,6 +464,10 @@ function FormattedToolRequestAndResponseComponent({
   // When hideStreamPreview is true, don't resolve stream frames (for dialogs with separate stream view)
   const previewFrame = hideStreamPreview ? null : (previewResolution?.frame ?? null);
   const previewStream = hideStreamPreview ? null : (previewResolution?.stream ?? null);
+  const previewStreamId = hideStreamPreview
+    ? null
+    : (previewResolution?.streamId ?? previewStream?.streamId ?? null);
+  const previewStreamSessionId = hideStreamPreview ? null : (previewStream?.sessionId ?? null);
   const previewStreamLabel = hideStreamPreview
     ? null
     : previewStream
@@ -1012,6 +1016,10 @@ function FormattedToolRequestAndResponseComponent({
               streamOverlay={null}
               streamLabel={previewStreamLabel}
               streamIcon={previewStreamIcon}
+              streamId={previewStreamId}
+              streamSessionId={previewStreamSessionId}
+              resolveStreamById={resolveStreamById}
+              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           );
         }
@@ -1091,6 +1099,10 @@ function FormattedToolRequestAndResponseComponent({
                 overlay={overlay ?? null}
                 streamLabel={streamLabel}
                 streamIcon={streamIcon}
+                streamId={previewStreamId}
+                streamSessionId={previewStreamSessionId}
+                resolveStreamById={resolveStreamById}
+                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
               />
             );
           }
@@ -1105,6 +1117,10 @@ function FormattedToolRequestAndResponseComponent({
               overlay={overlay ?? null}
               streamLabel={streamLabel}
               streamIcon={streamIcon}
+              streamId={previewStreamId}
+              streamSessionId={previewStreamSessionId}
+              resolveStreamById={resolveStreamById}
+              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           );
         }

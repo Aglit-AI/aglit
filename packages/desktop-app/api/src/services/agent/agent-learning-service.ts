@@ -1,44 +1,29 @@
-import { randomUUID } from 'crypto';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 
 import {
   AgentConfig,
-  AgentExamplePhrase,
   AgentScenario,
   CallToolResult,
-  ToolId,
-  normalizeExamplePhraseList,
   sanitizeBugReports,
   SessionBugReport,
 } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
 
 import { emitEventToSession } from '../chat/chat-orchestrator-service';
-import { ChatHistoryService, readSessionConfig } from '../chat/chat-history-service';
+import { ChatHistoryService } from '../chat/chat-history-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { normalizeSampleUtterances } from '../tool/sample-utterance-matching-service';
-import { resolveToolDirectory } from '../tool/shared/tool-filesystem';
 import { ToolsProviderService } from '../tool/tools-provider-service';
-import { LocalToolsProviderService } from '../tool/local-tools-provider-service';
 import { AgentManagementService } from './agent-management-service';
 import { AgentScenarioService } from './agent-scenario-service';
-import { readAgentMemories, writeAgentMemories } from './agent-memory-storage';
-import { writeSuggestedPhrases } from './agent-suggested-phrases-storage';
 import { SystemSettingsService } from '../system-settings-service';
 import { EvaluationStorageService } from './evaluation-storage-service';
 
 const LEARNING_DB_NAME = 'agent-learning';
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
-const TOOL_FIX_COOLDOWN_MS = 5 * 60 * 1000;
-const MAX_EXAMPLE_PHRASES = 3;
-const MAX_INTRO_PHRASES = 2;
-const MAX_SHORTCUTS_PER_TOOL = 4;
-const MAX_SCENARIOS = 2;
-const MAX_CUSTOM_TOOLS = 2;
 const MAX_CONTEXT_MESSAGES = 24;
 const MAX_TOOL_SUMMARY = 16;
-const MAX_LEARNING_PROPOSALS = 50;
 
 interface PendingLearningSession {
   agentId: string;
@@ -78,19 +63,6 @@ interface LearningEvaluationOutput {
   bugs?: SessionBugReport[];
 }
 
-interface LearningToolProposal {
-  name?: string;
-  description?: string;
-  categories?: string[];
-  inputSchema?: Record<string, unknown>;
-  outputSchema?: Record<string, unknown>;
-  script?: string;
-  useTemplate?: 'typescript' | 'bash';
-  sampleUtterances?: string[];
-  appId?: string;
-  website?: string;
-}
-
 interface LearningOutput {
   memory?: string;
   examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
@@ -98,36 +70,6 @@ interface LearningOutput {
   shortcuts?: ShortcutSuggestion[];
   scenarios?: AgentScenario[];
   evaluation?: LearningEvaluationOutput;
-  customTools?: LearningToolProposal[];
-}
-
-interface LearningProposalsFile {
-  agents: AgentLearningProposal[];
-  tools: ToolLearningProposal[];
-  updatedAt?: string;
-}
-
-interface AgentLearningProposal {
-  id: string;
-  agentId: string;
-  agentName?: string;
-  sessionId?: string;
-  createdAt: string;
-  summary?: string;
-  memory?: string;
-  examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-  introductionPhrases?: string[];
-  shortcuts?: ShortcutSuggestion[];
-  scenarios?: Array<{ id: string; name: string; description?: string }>;
-}
-
-interface ToolLearningProposal extends LearningToolProposal {
-  id: string;
-  agentId: string;
-  agentName?: string;
-  sessionId?: string;
-  createdAt: string;
-  sampleUtterances?: string[];
 }
 
 interface ToolFailureRecord {
@@ -147,16 +89,12 @@ export class AgentLearningService {
   private intervalHandle: NodeJS.Timeout | null = null;
   private processing = false;
   private queueCache = new Map<string, AgentLearningQueue>();
-  private toolFixInFlight = new Set<string>();
-  private toolFixLastAttempt = new Map<string, number>();
   private immediateProcessingScheduled = false;
 
   constructor(
     @inject(delay(() => AgentManagementService)) private agentService: AgentManagementService,
     @inject(delay(() => ChatHistoryService)) private chatHistoryService: ChatHistoryService,
     @inject(delay(() => ToolsProviderService)) private toolsProvider: ToolsProviderService,
-    @inject(delay(() => LocalToolsProviderService))
-    private localToolsProvider: LocalToolsProviderService,
     @inject('StorageManager') private storageManager: FileStorageManager,
     @inject(delay(() => AgentScenarioService)) private scenarioService?: AgentScenarioService,
     @inject(delay(() => EvaluationStorageService))
@@ -278,124 +216,10 @@ export class AgentLearningService {
     }
   }
 
-  async handleToolFailure(failure: ToolFailureRecord): Promise<void> {
-    if (!failure.toolId || !failure.toolName) {
-      return;
-    }
-    if (!failure.sessionId) {
-      return;
-    }
-    const sessionId = failure.sessionId.trim();
-    if (!sessionId || sessionId.toLowerCase() === 'hidden') {
-      return;
-    }
-    const sessionPath = path.join(
-      this.storageManager.userDataPath,
-      'agents',
-      failure.agentId,
-      'sessions',
-      sessionId
-    );
-    const config = readSessionConfig(sessionPath);
-    const learningEligible =
-      config?.userInitiated === true &&
-      typeof config?.respondedAt === 'string' &&
-      config.respondedAt.trim().length > 0 &&
-      config.hiddenUntilUserMessage !== true;
-    if (!learningEligible) {
-      return;
-    }
-
-    const key = `${failure.agentId}:${failure.toolId}`;
-    if (this.toolFixInFlight.has(key)) {
-      return;
-    }
-
-    const lastAttempt = this.toolFixLastAttempt.get(key) ?? 0;
-    if (Date.now() - lastAttempt < TOOL_FIX_COOLDOWN_MS) {
-      return;
-    }
-
-    this.toolFixLastAttempt.set(key, Date.now());
-    this.toolFixInFlight.add(key);
-    try {
-      await this.attemptToolFix(failure);
-    } catch (error) {
-      console.warn('⚠️ [AgentLearning] Tool auto-fix failed:', error);
-    } finally {
-      this.toolFixInFlight.delete(key);
-    }
-  }
-
-  private async attemptToolFix(failure: ToolFailureRecord): Promise<void> {
-    const customTool =
-      (await this.localToolsProvider.findCustomTool(failure.toolId).catch(() => null)) ??
-      (await this.localToolsProvider.findCustomTool(failure.toolName).catch(() => null));
-    const toolBody = customTool?.tool?.body;
-    if (!customTool) {
-      return;
-    }
-
-    const toolId = customTool.id || failure.toolId;
-    const entryPoint =
-      toolBody &&
-      typeof toolBody === 'object' &&
-      'filePath' in toolBody &&
-      typeof (toolBody as { filePath?: unknown }).filePath === 'string'
-        ? (toolBody as { filePath: string }).filePath
-        : 'main.sh';
-    const toolDir = resolveToolDirectory(toolId);
-    if (!toolDir) {
-      return;
-    }
-
-    const absolutePath = path.join(toolDir, entryPoint);
-    let currentContent = '';
-    try {
-      currentContent = await fs.readFile(absolutePath, 'utf-8');
-    } catch {
-      return;
-    }
-
-    const agentConfig = await this.safeGetAgent(failure.agentId);
-    if (!agentConfig) {
-      return;
-    }
-
-    const prompt = this.buildToolFixPrompt({
-      toolId,
-      toolName: failure.toolName,
-      toolDisplayName: failure.toolDisplayName,
-      toolDescription: failure.toolDescription,
-      toolArgs: failure.toolArgs,
-      errorMessage: failure.errorMessage,
-      entryPoint,
-      currentContent,
-      toolReason: failure.toolReason,
-    });
-
-    const fixResult = await this.requestLearningOutput(agentConfig, prompt, 'tool-fix');
-    const parsed = this.parseLearningJson<{ action?: string; updatedContent?: string }>(fixResult);
-    if (!parsed || parsed.action !== 'update' || typeof parsed.updatedContent !== 'string') {
-      return;
-    }
-
-    const updatedContent = parsed.updatedContent.trim();
-    if (!updatedContent) {
-      return;
-    }
-
-    await fs.writeFile(absolutePath, `${updatedContent}\n`, 'utf-8');
-
-    if (failure.sessionId) {
-      emitEventToSession(failure.sessionId, {
-        type: 'agent_learning_updated',
-        agentId: failure.agentId,
-        sessionId: failure.sessionId,
-        updates: { toolFix: toolId },
-        timestamp: new Date().toISOString(),
-      });
-    }
+  async handleToolFailure(_failure: ToolFailureRecord): Promise<void> {
+    // Tool creation/update proposals and auto-fixes are intentionally disabled.
+    // Session-level debugging/fixes happen through the root agent + p1_code.
+    return;
   }
 
   private async processSessionLearning(
@@ -425,75 +249,9 @@ export class AgentLearningService {
       prompt,
       'session-learning'
     );
-    let output = this.parseLearningJson<LearningOutput>(learningResult) ?? {};
-
-    if (Object.keys(output).length === 0) {
-      output = this.buildFallbackLearningOutput(entry) ?? {};
-    }
-
-    await this.recordLearningProposals(agentConfig, entry, output);
+    const output = this.parseLearningJson<LearningOutput>(learningResult) ?? {};
 
     const updates: Record<string, unknown> = {};
-
-    const customToolUpdates = await this.applyCustomToolUpdates(agentConfig, output.customTools);
-
-    const updatedExamplePhrases = this.mergeExamplePhrases(
-      agentConfig.examplePhrases,
-      output.examplePhrases
-    );
-
-    const updatedIntroductionPhrases = this.mergeIntroductionPhrases(
-      agentConfig.introductionPhrases,
-      output.introductionPhrases
-    );
-
-    const shortcutSuggestions = [
-      ...(output.shortcuts || []),
-      ...(customToolUpdates.shortcuts || []),
-    ];
-
-    const toolContextUpdates = this.mergeShortcutContexts(agentConfig, shortcutSuggestions, [
-      ...customToolsUsed.map(tool => tool.id),
-      ...customToolUpdates.createdToolIds,
-    ]);
-
-    const scenarioUpdates = await this.applyScenarioUpdates(agentConfig.id, output.scenarios);
-
-    const needsAgentUpdate =
-      updatedExamplePhrases.changed ||
-      updatedIntroductionPhrases.changed ||
-      toolContextUpdates.changed ||
-      customToolUpdates.changed;
-
-    if (needsAgentUpdate) {
-      const updatePayload: Partial<AgentConfig> = {};
-      if (updatedExamplePhrases.changed) {
-        updatePayload.examplePhrases = updatedExamplePhrases.value;
-        updates.examplePhrases = updatedExamplePhrases.value.length;
-      }
-      if (updatedIntroductionPhrases.changed) {
-        updatePayload.introductionPhrases = updatedIntroductionPhrases.value;
-        updates.introductionPhrases = updatedIntroductionPhrases.value.length;
-      }
-      if (toolContextUpdates.changed) {
-        updatePayload.toolIdToAgentSpecificToolContext = toolContextUpdates.value;
-        updates.shortcuts = toolContextUpdates.count;
-      }
-      if (customToolUpdates.changed) {
-        updatePayload.toolIds = customToolUpdates.toolIds;
-        updates.customTools = customToolUpdates.created;
-      }
-
-      try {
-        await this.agentService.updateAgent(agentConfig.id, updatePayload);
-      } catch (error) {
-        console.warn('⚠️ [AgentLearning] Failed to persist agent updates:', error);
-      }
-    }
-
-    if (scenarioUpdates > 0) {
-      updates.scenarios = scenarioUpdates;
-    }
 
     const evaluationStored = await this.applyEvaluationUpdates(
       agentConfig,
@@ -506,273 +264,9 @@ export class AgentLearningService {
       updates.evaluation = true;
     }
 
-    const suggested = this.buildSuggestedPhrasesPayload(output, entry);
-    if (Object.keys(suggested).length > 0) {
-      await writeSuggestedPhrases(agentConfig.id, suggested);
-      updates.suggestedPhrases = true;
-    }
-
-    if (
-      typeof output.memory === 'string' &&
-      output.memory.trim().length > 0 &&
-      (!entry.memories || entry.memories.trim().length === 0)
-    ) {
-      const memory = output.memory.trim();
-      const existing = await readAgentMemories(agentConfig.id);
-      if (existing?.trim() !== memory) {
-        try {
-          await writeAgentMemories(agentConfig.id, memory);
-          updates.memories = true;
-        } catch (error) {
-          console.warn('⚠️ [AgentLearning] Failed to store memory:', error);
-        }
-      }
-    }
-
+    // Agent learning now only stores evaluations. It does not mutate agent config,
+    // memories, shortcuts/scenarios, or tool proposals.
     return { applied: Object.keys(updates).length > 0, updates };
-  }
-
-  private async applyCustomToolUpdates(
-    agentConfig: AgentConfig,
-    proposals?: LearningToolProposal[]
-  ): Promise<{
-    toolIds: ToolId[];
-    createdToolIds: ToolId[];
-    shortcuts: ShortcutSuggestion[];
-    created: number;
-    changed: boolean;
-  }> {
-    const existingToolIds = Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : [];
-    if (!proposals || proposals.length === 0) {
-      return {
-        toolIds: existingToolIds,
-        createdToolIds: [],
-        shortcuts: [],
-        created: 0,
-        changed: false,
-      };
-    }
-
-    return {
-      toolIds: existingToolIds,
-      createdToolIds: [],
-      shortcuts: [],
-      created: 0,
-      changed: false,
-    };
-  }
-
-  private async recordLearningProposals(
-    agentConfig: AgentConfig,
-    entry: PendingLearningSession,
-    output: LearningOutput
-  ): Promise<void> {
-    try {
-      const now = new Date().toISOString();
-      const agentProposal = this.buildAgentLearningProposal(agentConfig, entry, output, now);
-      const toolProposals = this.normalizeToolProposals(output.customTools).map(proposal => ({
-        ...proposal,
-        id: randomUUID(),
-        agentId: agentConfig.id,
-        agentName: agentConfig.name,
-        sessionId: entry.sessionId,
-        createdAt: now,
-      }));
-
-      if (!agentProposal && toolProposals.length === 0) {
-        return;
-      }
-
-      const stored = await this.loadLearningProposals();
-      const updatedAgents = agentProposal ? [agentProposal, ...stored.agents] : stored.agents;
-      const updatedTools =
-        toolProposals.length > 0 ? [...toolProposals, ...stored.tools] : stored.tools;
-
-      const next: LearningProposalsFile = {
-        agents: updatedAgents.slice(0, MAX_LEARNING_PROPOSALS),
-        tools: updatedTools.slice(0, MAX_LEARNING_PROPOSALS),
-        updatedAt: now,
-      };
-
-      await this.writeLearningProposalsFile(next);
-    } catch (error) {
-      console.warn('⚠️ [AgentLearning] Failed to store learning proposals:', error);
-    }
-  }
-
-  private buildAgentLearningProposal(
-    agentConfig: AgentConfig,
-    entry: PendingLearningSession,
-    output: LearningOutput,
-    createdAt: string
-  ): AgentLearningProposal | null {
-    const memory =
-      typeof output.memory === 'string' && output.memory.trim().length > 0
-        ? output.memory.trim()
-        : undefined;
-    const examplePhrases = normalizeExamplePhraseList(output.examplePhrases || []).slice(
-      0,
-      MAX_EXAMPLE_PHRASES
-    );
-    const introductionPhrases = (output.introductionPhrases || [])
-      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
-      .filter(Boolean)
-      .slice(0, MAX_INTRO_PHRASES);
-    const shortcuts = (output.shortcuts || [])
-      .map(shortcut => {
-        if (!shortcut?.toolId) {
-          return null;
-        }
-        const utterances = normalizeSampleUtterances(shortcut.utterances).map(
-          config => config.utterance
-        );
-        if (utterances.length === 0) {
-          return null;
-        }
-        const spokenOverview =
-          typeof shortcut.spokenOverview === 'string' ? shortcut.spokenOverview.trim() : undefined;
-        return {
-          toolId: shortcut.toolId,
-          utterances,
-          ...(spokenOverview ? { spokenOverview } : {}),
-        };
-      })
-      .filter(Boolean) as ShortcutSuggestion[];
-    const scenarios = (output.scenarios || [])
-      .map(scenario => {
-        if (!scenario?.id || !scenario?.name) {
-          return null;
-        }
-        return {
-          id: scenario.id,
-          name: scenario.name,
-          description:
-            typeof scenario.description === 'string' && scenario.description.trim()
-              ? scenario.description.trim()
-              : undefined,
-        };
-      })
-      .filter(Boolean)
-      .slice(0, MAX_SCENARIOS) as Array<{ id: string; name: string; description?: string }>;
-    const summary =
-      typeof entry.summary === 'string' && entry.summary.trim().length > 0
-        ? entry.summary.trim()
-        : undefined;
-
-    if (
-      !memory &&
-      examplePhrases.length === 0 &&
-      introductionPhrases.length === 0 &&
-      shortcuts.length === 0 &&
-      scenarios.length === 0 &&
-      !summary
-    ) {
-      return null;
-    }
-
-    return {
-      id: randomUUID(),
-      agentId: agentConfig.id,
-      agentName: agentConfig.name,
-      sessionId: entry.sessionId,
-      createdAt,
-      summary,
-      memory,
-      examplePhrases: examplePhrases.length > 0 ? examplePhrases : undefined,
-      introductionPhrases: introductionPhrases.length > 0 ? introductionPhrases : undefined,
-      shortcuts: shortcuts.length > 0 ? shortcuts : undefined,
-      scenarios: scenarios.length > 0 ? scenarios : undefined,
-    };
-  }
-
-  private normalizeToolProposals(proposals?: LearningToolProposal[]): LearningToolProposal[] {
-    if (!Array.isArray(proposals) || proposals.length === 0) {
-      return [];
-    }
-
-    const normalized: LearningToolProposal[] = [];
-    const seenNames = new Set<string>();
-
-    for (const proposal of proposals.slice(0, MAX_CUSTOM_TOOLS)) {
-      const name = typeof proposal.name === 'string' ? proposal.name.trim() : '';
-      const description =
-        typeof proposal.description === 'string' ? proposal.description.trim() : '';
-      const categories = Array.isArray(proposal.categories)
-        ? proposal.categories.filter(value => typeof value === 'string' && value.trim().length > 0)
-        : [];
-      const inputSchema =
-        proposal.inputSchema && typeof proposal.inputSchema === 'object'
-          ? (proposal.inputSchema as Record<string, unknown>)
-          : null;
-      const outputSchema =
-        proposal.outputSchema && typeof proposal.outputSchema === 'object'
-          ? (proposal.outputSchema as Record<string, unknown>)
-          : null;
-
-      if (!name || !description || categories.length === 0 || !inputSchema || !outputSchema) {
-        continue;
-      }
-
-      const normalizedName = name.toLowerCase();
-      if (seenNames.has(normalizedName)) {
-        continue;
-      }
-      seenNames.add(normalizedName);
-
-      const sampleUtterances = normalizeSampleUtterances(proposal.sampleUtterances).map(
-        entry => entry.utterance
-      );
-      const entry: LearningToolProposal = {
-        name,
-        description,
-        categories,
-        inputSchema,
-        outputSchema,
-        useTemplate: proposal.useTemplate === 'typescript' ? 'typescript' : 'bash',
-      };
-      if (typeof proposal.script === 'string' && proposal.script.trim()) {
-        entry.script = proposal.script.trim();
-      }
-      if (sampleUtterances.length > 0) {
-        entry.sampleUtterances = sampleUtterances;
-      }
-      if (typeof proposal.appId === 'string' && proposal.appId.trim()) {
-        entry.appId = proposal.appId.trim();
-      }
-      if (typeof proposal.website === 'string' && proposal.website.trim()) {
-        entry.website = proposal.website.trim();
-      }
-
-      normalized.push(entry);
-    }
-
-    return normalized;
-  }
-
-  private async loadLearningProposals(): Promise<LearningProposalsFile> {
-    const proposalsPath = this.getLearningProposalsPath();
-    try {
-      const raw = await fs.readFile(proposalsPath, 'utf8');
-      const parsed = JSON.parse(raw) as LearningProposalsFile;
-      return {
-        agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-        tools: Array.isArray(parsed.tools) ? parsed.tools : [],
-        updatedAt: parsed.updatedAt,
-      };
-    } catch {
-      return { agents: [], tools: [], updatedAt: new Date().toISOString() };
-    }
-  }
-
-  private async writeLearningProposalsFile(data: LearningProposalsFile): Promise<void> {
-    const proposalsPath = this.getLearningProposalsPath();
-    await fs.mkdir(path.dirname(proposalsPath), { recursive: true });
-    await fs.writeFile(proposalsPath, JSON.stringify(data, null, 2), 'utf8');
-  }
-
-  private getLearningProposalsPath(): string {
-    const baseDir = this.storageManager.userDataPath;
-    return path.join(baseDir, 'learning', 'proposals.json');
   }
 
   private async applyEvaluationUpdates(
@@ -901,11 +395,10 @@ export class AgentLearningService {
       .join('\n');
 
     return [
-      'You are the Agent Learning Service. Use the session data below to propose durable updates.',
+      'You are the Agent Learning Service. Produce only a concise session evaluation.',
       'Return JSON ONLY, no markdown.',
       'Output schema:',
       '{',
-      '  "memory": string | undefined,',
       '  "evaluation": {',
       '    "summary"?: string,',
       '    "feedback"?: string,',
@@ -914,22 +407,6 @@ export class AgentLearningService {
       '    "followUpSuggestions"?: string[],',
       '    "bugs"?: [{ "name": string, "description": string, "date": string, "stacktrace": string }]',
       '  } | undefined,',
-      '  "customTools": [{',
-      '    "name": string,',
-      '    "description": string,',
-      '    "categories": string[],',
-      '    "inputSchema": object,',
-      '    "outputSchema": object,',
-      '    "script"?: string,',
-      '    "useTemplate"?: "bash" | "typescript",',
-      '    "sampleUtterances"?: string[],',
-      '    "appId"?: string,',
-      '    "website"?: string',
-      '  }] | undefined,',
-      '  "examplePhrases": [{ "phrase": string, "tags"?: string[] }] | undefined,',
-      '  "introductionPhrases": string[] | undefined,',
-      '  "shortcuts": [{ "toolId": string, "utterances": string[], "spokenOverview"?: string }] | undefined,',
-      '  "scenarios": [{ "id": string, "name": string, "description"?: string, "toolId"?: string, "entryPoint"?: string, "variables"?: Record<string,string> }] | undefined',
       '}',
       '',
       `Agent: ${agent.name || agent.id}`,
@@ -939,45 +416,10 @@ export class AgentLearningService {
       messageText ? `Conversation:\n${messageText}` : null,
       toolText ? `Tools used:\n${toolText}` : null,
       customToolsUsed.length > 0
-        ? `Available custom tools for shortcuts/scenarios:\n${toolCatalog}`
-        : 'Available custom tools for shortcuts/scenarios: none',
-      `Constraints: examplePhrases <= ${MAX_EXAMPLE_PHRASES}, introductionPhrases <= ${MAX_INTRO_PHRASES}, shortcuts per tool <= ${MAX_SHORTCUTS_PER_TOOL}, scenarios <= ${MAX_SCENARIOS}, customTools <= ${MAX_CUSTOM_TOOLS}.`,
-      'Only propose shortcuts/scenarios for tools listed above or newly proposed tools.',
-      'Only propose a new custom tool when the session reveals a repeatable workflow.',
+        ? `Custom tools observed in session:\n${toolCatalog}`
+        : 'Custom tools observed in session: none',
+      'Do not propose tools, scenarios, shortcuts, memories, or phrase updates.',
       'Do not include testArgs or attempt to execute tools.',
-    ]
-      .filter(Boolean)
-      .join('\n');
-  }
-
-  private buildToolFixPrompt(params: {
-    toolId: string;
-    toolName: string;
-    toolDisplayName?: string;
-    toolDescription?: string;
-    toolArgs?: Record<string, any>;
-    errorMessage: string;
-    entryPoint: string;
-    currentContent: string;
-    toolReason?: string | null;
-  }): string {
-    const args = params.toolArgs ? JSON.stringify(params.toolArgs) : '{}';
-    return [
-      'You are a tool fixer. A custom tool failed; propose an updated entrypoint file.',
-      'Return JSON ONLY:',
-      '{ "action": "update" | "skip", "updatedContent"?: string }',
-      '',
-      `Tool ID: ${params.toolId}`,
-      `Tool Name: ${params.toolDisplayName || params.toolName}`,
-      params.toolDescription ? `Description: ${params.toolDescription}` : null,
-      params.toolReason ? `Tool reason: ${params.toolReason}` : null,
-      `Last arguments: ${args}`,
-      `Error: ${params.errorMessage}`,
-      `Entrypoint: ${params.entryPoint}`,
-      'Current file content:',
-      params.currentContent,
-      'If you can fix the failure, return action="update" and include the full updated file content.',
-      'If the failure is unrelated to code changes, return action="skip".',
     ]
       .filter(Boolean)
       .join('\n');
@@ -1068,24 +510,6 @@ export class AgentLearningService {
     }
   }
 
-  private buildFallbackLearningOutput(entry: PendingLearningSession): LearningOutput | null {
-    const examplePhrases = Array.isArray(entry.suggestedExamplePhrases)
-      ? entry.suggestedExamplePhrases
-      : undefined;
-    const introductionPhrases = entry.suggestedIntroductionPhrase
-      ? [entry.suggestedIntroductionPhrase]
-      : undefined;
-
-    if (!examplePhrases && !introductionPhrases) {
-      return null;
-    }
-
-    return {
-      examplePhrases,
-      introductionPhrases,
-    };
-  }
-
   private normalizeOverallScore(score: unknown): number | undefined {
     if (score === undefined || score === null || score === '') {
       return undefined;
@@ -1127,151 +551,6 @@ export class AgentLearningService {
     });
 
     return normalized.slice(0, 3);
-  }
-
-  private mergeExamplePhrases(
-    existing: AgentExamplePhrase[] | undefined,
-    incoming?: Array<{ phrase: string; tags?: string[] }>
-  ): { value: AgentExamplePhrase[]; changed: boolean } {
-    if (!incoming || incoming.length === 0) {
-      return { value: existing || [], changed: false };
-    }
-
-    const incomingNormalized = normalizeExamplePhraseList(incoming).slice(0, MAX_EXAMPLE_PHRASES);
-    const merged = normalizeExamplePhraseList([...(existing || []), ...incomingNormalized]);
-    const changed = JSON.stringify(merged) !== JSON.stringify(existing || []);
-    return { value: merged, changed };
-  }
-
-  private mergeIntroductionPhrases(
-    existing: string[] | undefined,
-    incoming?: string[]
-  ): { value: string[]; changed: boolean } {
-    if (!incoming || incoming.length === 0) {
-      return { value: existing || [], changed: false };
-    }
-
-    const combined = [...(incoming || []), ...(existing || [])]
-      .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
-      .filter(Boolean);
-    const seen = new Set<string>();
-    const normalized: string[] = [];
-    for (const phrase of combined) {
-      const key = phrase.toLowerCase();
-      if (seen.has(key)) {
-        continue;
-      }
-      seen.add(key);
-      normalized.push(phrase);
-      if (normalized.length >= MAX_INTRO_PHRASES) {
-        break;
-      }
-    }
-    const changed = JSON.stringify(normalized) !== JSON.stringify(existing || []);
-    return { value: normalized, changed };
-  }
-
-  private mergeShortcutContexts(
-    agentConfig: AgentConfig,
-    shortcuts?: ShortcutSuggestion[],
-    allowedToolIds: string[] = []
-  ): { value: AgentConfig['toolIdToAgentSpecificToolContext']; changed: boolean; count: number } {
-    if (!shortcuts || shortcuts.length === 0) {
-      return { value: agentConfig.toolIdToAgentSpecificToolContext, changed: false, count: 0 };
-    }
-
-    const allowedSet = new Set(allowedToolIds);
-    const contexts = { ...(agentConfig.toolIdToAgentSpecificToolContext || {}) };
-    let updatedCount = 0;
-
-    shortcuts.forEach(shortcut => {
-      if (!shortcut?.toolId || !allowedSet.has(shortcut.toolId)) {
-        return;
-      }
-      const normalizedUtterances = normalizeSampleUtterances(shortcut.utterances).slice(
-        0,
-        MAX_SHORTCUTS_PER_TOOL
-      );
-      if (normalizedUtterances.length === 0) {
-        return;
-      }
-      const spokenOverview =
-        typeof shortcut.spokenOverview === 'string' ? shortcut.spokenOverview.trim() : '';
-      const existingContext = contexts[shortcut.toolId] || {};
-      const combined = normalizeSampleUtterances([
-        ...(existingContext.sampleUtterances || []),
-        ...normalizedUtterances,
-      ]);
-      const nextContext = {
-        ...existingContext,
-        sampleUtterances: combined,
-      };
-      if (spokenOverview) {
-        nextContext.spokenOverview = spokenOverview;
-      }
-      contexts[shortcut.toolId] = nextContext;
-      updatedCount += combined.length;
-    });
-
-    const changed =
-      JSON.stringify(contexts) !==
-      JSON.stringify(agentConfig.toolIdToAgentSpecificToolContext || {});
-
-    return { value: contexts, changed, count: updatedCount };
-  }
-
-  private async applyScenarioUpdates(
-    agentId: string,
-    scenarios?: AgentScenario[]
-  ): Promise<number> {
-    if (!this.scenarioService || !scenarios || scenarios.length === 0) {
-      return 0;
-    }
-
-    let updated = 0;
-    for (const scenario of scenarios.slice(0, MAX_SCENARIOS)) {
-      if (!scenario?.id || !scenario?.name) {
-        continue;
-      }
-      try {
-        await this.scenarioService.upsert(agentId, scenario);
-        updated += 1;
-      } catch (error) {
-        console.warn('⚠️ [AgentLearning] Failed to upsert scenario:', error);
-      }
-    }
-    return updated;
-  }
-
-  private buildSuggestedPhrasesPayload(
-    output: LearningOutput | null,
-    entry: PendingLearningSession
-  ): {
-    examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-    introductionPhrase?: string;
-    sessionId?: string;
-  } {
-    const suggested: {
-      examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
-      introductionPhrase?: string;
-      sessionId?: string;
-    } = {};
-
-    const examplePhrases = output?.examplePhrases?.slice(0, MAX_EXAMPLE_PHRASES);
-    if (examplePhrases && examplePhrases.length > 0) {
-      suggested.examplePhrases = examplePhrases;
-    }
-
-    const introPhrase = output?.introductionPhrases?.[0];
-    if (introPhrase && introPhrase.trim().length > 0) {
-      suggested.introductionPhrase = introPhrase.trim();
-    }
-
-    if (entry.sessionId) {
-      suggested.sessionId = entry.sessionId;
-    }
-
-    return suggested;
   }
 
   private async getCustomToolsUsed(

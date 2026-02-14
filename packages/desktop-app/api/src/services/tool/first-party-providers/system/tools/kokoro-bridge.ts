@@ -9,6 +9,7 @@ import { getPythonEnv, fixVenvConfig } from '../../../../../utils/python-env';
 import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
+import { expandTechnicalSeparatorsForSpeech } from '../../../../voice/tts-speech-normalization';
 import {
   ensureKokoroMLXModels,
   getMLXAvailabilityDetails,
@@ -1158,6 +1159,9 @@ function preprocessText(text: string): string {
     // Case-insensitive replacement while preserving surrounding context
     processed = processed.replace(new RegExp(`\\b${formal}\\b`, 'gi'), casual);
   }
+
+  // Make technical strings easier to understand (foo.bar -> "foo dot bar", etc.)
+  processed = expandTechnicalSeparatorsForSpeech(processed);
 
   // Handle numbers with commas (e.g., 1,000 -> one thousand)
   processed = processed.replace(/(\d),(\d)/g, '$1$2');
@@ -2658,8 +2662,11 @@ export async function synthesizeToFile(
     voice?: string;
     speed?: number;
     lang?: KokoroLangCode;
+    preprocessText?: boolean;
   }
 ): Promise<{ success: boolean; error?: string }> {
+  const processedText =
+    options?.preprocessText === false ? String(text ?? '') : preprocessText(text);
   const voice = options?.voice ?? 'am_adam:0.5+af_nicole:0.5';
   const speed = options?.speed ?? 1.2;
   const lang = options?.lang ?? 'en-us';
@@ -2676,7 +2683,7 @@ export async function synthesizeToFile(
     }
     if (isMLXAvailable()) {
       const mlxStart = Date.now();
-      let mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+      let mlxResult = await synthesizeMLX(processedText, outputPath, { voice, speed, lang });
       if (!mlxResult && process.platform === 'darwin' && process.arch === 'arm64') {
         console.warn('⚠️ [KokoroBridge] MLX synthesis failed; attempting warmup+retry once...');
         try {
@@ -2684,7 +2691,7 @@ export async function synthesizeToFile(
         } catch (err) {
           console.warn('⚠️ [KokoroBridge] MLX warmup retry failed:', err);
         }
-        mlxResult = await synthesizeMLX(text, outputPath, { voice, speed, lang });
+        mlxResult = await synthesizeMLX(processedText, outputPath, { voice, speed, lang });
       }
       if (mlxResult) {
         console.log(
@@ -2719,14 +2726,14 @@ export async function synthesizeToFile(
     if (USE_PERSISTENT_TTS_SERVER) {
       const server = getKokoroServer();
       await server.start();
-      const result = await server.synthesize(text, outputPath, voice, speed, lang);
+      const result = await server.synthesize(processedText, outputPath, voice, speed, lang);
       if (result.error) {
         return { success: false, error: result.error };
       }
       return { success: true };
     } else {
       // Legacy path - use speak() and copy the file
-      const result = await speak({ text, voice, speed, lang });
+      const result = await speak({ text: processedText, voice, speed, lang });
       if (result.error || !result.outputPath) {
         return { success: false, error: result.error ?? 'No audio generated' };
       }
