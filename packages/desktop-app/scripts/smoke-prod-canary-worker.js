@@ -473,8 +473,7 @@ async function waitForSetupTerminalPattern({ local, windowId, pattern, timeoutMs
 
 async function sendProviderOAuthKickoffSequence({ local, windowId, providerId }) {
   const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-  const commands =
-    providerId === 'google' || providerId === 'gemini' ? ['/auth logout', '/auth', ''] : ['/auth'];
+  const commands = providerId === 'google' || providerId === 'gemini' ? ['/auth', ''] : ['/auth'];
   const baseDelayMs = process.platform === 'win32' ? 260 : 180;
   const stepDelayMs = process.platform === 'win32' ? 420 : 300;
 
@@ -556,6 +555,14 @@ async function runProviderOAuthLaunchCanary({ local }) {
       if (plainHistory.includes(expectedStubMarker)) {
         matchedReason = 'stub-marker';
         break;
+      }
+      if (
+        plainHistory.includes("'/auth' is not recognized as an internal or external command") ||
+        plainHistory.includes('/auth: command not found')
+      ) {
+        fail(
+          `provider OAuth canary sent /auth while terminal was not in provider CLI state (windowId=${windowId}). terminalTail="${plainHistory.slice(-800)}"`
+        );
       }
 
       const urls = extractUrlsFromText(plainHistory);

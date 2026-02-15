@@ -1,4 +1,4 @@
-import { spawn } from 'child_process';
+﻿import { spawn } from 'child_process';
 import * as http from 'http';
 import { Request, Response, Router } from 'express';
 import * as fs from 'fs';
@@ -46,11 +46,11 @@ const stopCodexIpv6Proxy = (reason?: string) => {
   try {
     server.close(() => {
       if (reason) {
-        console.log(`🔌 [Setup] Closed Codex IPv6 OAuth proxy (${reason})`);
+        console.log(`ðŸ”Œ [Setup] Closed Codex IPv6 OAuth proxy (${reason})`);
       }
     });
   } catch (error) {
-    console.warn('⚠️ [Setup] Failed to close Codex IPv6 OAuth proxy:', error);
+    console.warn('[WARN] [Setup] Failed to close Codex IPv6 OAuth proxy:', error);
   }
 };
 
@@ -101,9 +101,9 @@ const ensureCodexIpv6Proxy = () => {
 
   server.on('error', error => {
     if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
-      console.warn('⚠️ [Setup] Codex IPv6 OAuth proxy already in use, skipping.');
+      console.warn('[WARN] [Setup] Codex IPv6 OAuth proxy already in use, skipping.');
     } else {
-      console.warn('⚠️ [Setup] Codex IPv6 OAuth proxy failed to start:', error);
+      console.warn('[WARN] [Setup] Codex IPv6 OAuth proxy failed to start:', error);
     }
     codexIpv6Proxy = null;
   });
@@ -111,7 +111,7 @@ const ensureCodexIpv6Proxy = () => {
   server.listen(CODEX_OAUTH_PORT, CODEX_IPV6_HOST, () => {
     server.unref();
     console.log(
-      `🔌 [Setup] Codex IPv6 OAuth proxy listening on [${CODEX_IPV6_HOST}]:${CODEX_OAUTH_PORT}`
+      `ðŸ”Œ [Setup] Codex IPv6 OAuth proxy listening on [${CODEX_IPV6_HOST}]:${CODEX_OAUTH_PORT}`
     );
   });
 
@@ -213,7 +213,7 @@ const applyProviderAuthEnvironment = (
         }
       } catch (error) {
         console.warn(
-          `⚠️ [Setup] Failed to create legacy Gemini config alias at ${legacyGeminiDir}:`,
+          `[WARN] [Setup] Failed to create legacy Gemini config alias at ${legacyGeminiDir}:`,
           error
         );
       }
@@ -223,6 +223,8 @@ const applyProviderAuthEnvironment = (
     environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
     // Keep Gemini auth defaults pinned to Google OAuth during setup/login flows.
     environmentVars.GEMINI_DEFAULT_AUTH_TYPE = 'oauth-personal';
+    // Keep auth material scoped to userData instead of global OS keychain entries.
+    environmentVars.GEMINI_FORCE_FILE_STORAGE = 'true';
     environmentVars.HOME = geminiHomeDir;
     environmentVars.GEMINI_CLI_HOME = geminiHomeDir;
     if (process.platform === 'win32') {
@@ -281,73 +283,82 @@ const applyProviderAuthEnvironment = (
   }
 };
 
-const clearGeminiReloginArtifacts = () => {
+const getGeminiConfigDirs = (): string[] => {
   const geminiConfigDir = PathManager.getGeminiConfigDir();
+  const geminiHomeDir = path.dirname(geminiConfigDir);
+  const legacyGeminiDir = path.join(geminiHomeDir, '.gemini');
+  return Array.from(new Set([geminiConfigDir, legacyGeminiDir].map(dir => path.resolve(dir))));
+};
+
+const clearGeminiReloginArtifacts = () => {
   const authArtifacts = ['oauth_creds.json', 'google_accounts.json'];
   const removedArtifacts: string[] = [];
 
-  for (const artifact of authArtifacts) {
-    const artifactPath = path.join(geminiConfigDir, artifact);
-    try {
-      if (!fs.existsSync(artifactPath)) {
-        continue;
+  for (const configDir of getGeminiConfigDirs()) {
+    for (const artifact of authArtifacts) {
+      const artifactPath = path.join(configDir, artifact);
+      try {
+        if (!fs.existsSync(artifactPath)) {
+          continue;
+        }
+        fs.unlinkSync(artifactPath);
+        removedArtifacts.push(artifactPath);
+      } catch (error) {
+        console.warn(`⚠️ [Setup] Failed to clear Gemini relogin artifact ${artifactPath}:`, error);
       }
-      fs.unlinkSync(artifactPath);
-      removedArtifacts.push(artifactPath);
-    } catch (error) {
-      console.warn(`⚠️ [Setup] Failed to clear Gemini relogin artifact ${artifactPath}:`, error);
     }
   }
 
   if (removedArtifacts.length > 0) {
     console.info('[Setup] Cleared Gemini auth artifacts for relogin', {
-      geminiConfigDir,
+      configDirs: getGeminiConfigDirs(),
       removedArtifacts,
     });
   }
 };
 
 const ensureGeminiAuthAndUpdateSettings = () => {
-  const geminiConfigDir = PathManager.getGeminiConfigDir();
   try {
-    fs.mkdirSync(geminiConfigDir, { recursive: true, mode: 0o700 });
-    const settingsPath = path.join(geminiConfigDir, 'settings.json');
-    let settings: Record<string, any> = {};
-    if (fs.existsSync(settingsPath)) {
-      settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    }
+    for (const configDir of getGeminiConfigDirs()) {
+      fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      const settingsPath = path.join(configDir, 'settings.json');
+      let settings: Record<string, any> = {};
+      if (fs.existsSync(settingsPath)) {
+        settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+      }
 
-    let changed = false;
-    if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
-      settings.security = {
-        ...(settings.security ?? {}),
-        auth: {
-          ...(settings.security?.auth ?? {}),
-          selectedType: 'oauth-personal',
-        },
-      };
-      changed = true;
-    }
+      let changed = false;
+      if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
+        settings.security = {
+          ...(settings.security ?? {}),
+          auth: {
+            ...(settings.security?.auth ?? {}),
+            selectedType: 'oauth-personal',
+          },
+        };
+        changed = true;
+      }
 
-    // Gemini CLI must not self-update from customer machines; we ship the bundled runtime.
-    if (settings?.general?.enableAutoUpdate !== false) {
-      settings.general = {
-        ...(settings.general ?? {}),
-        enableAutoUpdate: false,
-      };
-      changed = true;
-    }
+      // Gemini CLI must not self-update from customer machines; we ship the bundled runtime.
+      if (settings?.general?.enableAutoUpdate !== false) {
+        settings.general = {
+          ...(settings.general ?? {}),
+          enableAutoUpdate: false,
+        };
+        changed = true;
+      }
 
-    if (settings?.general?.enableAutoUpdateNotification !== false) {
-      settings.general = {
-        ...(settings.general ?? {}),
-        enableAutoUpdateNotification: false,
-      };
-      changed = true;
-    }
+      if (settings?.general?.enableAutoUpdateNotification !== false) {
+        settings.general = {
+          ...(settings.general ?? {}),
+          enableAutoUpdateNotification: false,
+        };
+        changed = true;
+      }
 
-    if (changed) {
-      fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+      if (changed) {
+        fs.writeFileSync(settingsPath, JSON.stringify(settings, null, 2));
+      }
     }
   } catch (error) {
     console.warn('⚠️ [Setup] Failed to ensure Gemini auth/update settings:', error);
@@ -362,7 +373,7 @@ function resolveInstallerScript(scriptName: string): string | null {
   }
   const candidates = PathManager.getRuntimeScriptCandidates(scriptName);
   console.warn(
-    `⚠️ [Setup] Could not find installer script: ${scriptName}`,
+    `[WARN] [Setup] Could not find installer script: ${scriptName}`,
     `\n   runtimeCandidates: ${JSON.stringify(candidates)}`
   );
   return null;
@@ -420,7 +431,7 @@ async function checkSystemDependency(
     appendPath(nodeRuntimeDir);
   } catch (error) {
     console.warn(
-      `⚠️ [Setup] Failed to resolve Node runtime path for dependency check (${id}):`,
+      `[WARN] [Setup] Failed to resolve Node runtime path for dependency check (${id}):`,
       error
     );
   }
@@ -527,7 +538,7 @@ function ensureBootstrapScript(): string {
   try {
     nodeExecutable = PathManager.getNodeExecutablePath();
   } catch (error) {
-    console.warn('⚠️ [Setup] Failed to resolve bundled node executable:', error);
+    console.warn('[WARN] [Setup] Failed to resolve bundled node executable:', error);
   }
 
   const scriptContent = buildDependencyBootstrapScript({
@@ -545,7 +556,7 @@ function ensureBootstrapScript(): string {
   try {
     fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
   } catch (error) {
-    console.error('❌ [Setup] Failed to write dependency bootstrap script:', error);
+    console.error('âŒ [Setup] Failed to write dependency bootstrap script:', error);
     throw error;
   }
 
@@ -747,7 +758,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       });
       child.on('close', async code => {
         if (code !== 0) {
-          console.error(`❌ ${dependency.name} installation failed:`, errorOutput);
+          console.error(`âŒ ${dependency.name} installation failed:`, errorOutput);
         }
       });
 
@@ -799,7 +810,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         },
       });
     } catch (error) {
-      console.error('❌ [Setup] Failed to launch dependency bootstrap:', error);
+      console.error('âŒ [Setup] Failed to launch dependency bootstrap:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to run dependency bootstrap',
@@ -926,7 +937,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           } catch (error) {
             depState.status = 'failed';
             depState.error = error instanceof Error ? error.message : 'Installation failed';
-            console.error(`❌ [Setup] Background install of ${dep.name} failed:`, error);
+            console.error(`âŒ [Setup] Background install of ${dep.name} failed:`, error);
           }
         }
 
@@ -943,7 +954,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         );
       })();
     } catch (error) {
-      console.error('❌ [Setup] Failed to start background installation:', error);
+      console.error('âŒ [Setup] Failed to start background installation:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to start background installation',
@@ -1014,7 +1025,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         },
       });
     } catch (error) {
-      console.error('❌ [Setup] Failed to create setup terminal session:', error);
+      console.error('âŒ [Setup] Failed to create setup terminal session:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to create setup terminal session',
@@ -1062,7 +1073,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             })}\n\n`
           );
         } catch (error) {
-          console.warn(`⚠️ [Setup] Failed to write terminal chunk to SSE stream:`, error);
+          console.warn(`[WARN] [Setup] Failed to write terminal chunk to SSE stream:`, error);
         }
       },
       { replayBacklog: true }
@@ -1096,7 +1107,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       );
       res.json({ success: true, data: record });
     } catch (error) {
-      console.error('❌ [Setup] Failed to load terminal history:', error);
+      console.error('âŒ [Setup] Failed to load terminal history:', error);
       res.status(500).json({ success: false, error: 'Failed to load terminal history' });
     }
   };
@@ -1122,7 +1133,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       await activeTerminalService.writeToTerminal(windowId, data);
       res.json({ success: true });
     } catch (error) {
-      console.error(`❌ [Setup] Failed to send input to terminal ${windowId}:`, error);
+      console.error(`âŒ [Setup] Failed to send input to terminal ${windowId}:`, error);
       res.status(500).json({ error: 'Failed to send input' });
     }
   };
@@ -1151,7 +1162,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       }
       res.json({ success: true });
     } catch (error) {
-      console.error(`❌ [Setup] Failed to resize terminal ${windowId}:`, error);
+      console.error(`âŒ [Setup] Failed to resize terminal ${windowId}:`, error);
       res.status(500).json({ error: 'Failed to resize terminal' });
     }
   };
@@ -1324,7 +1335,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         const appInstallPath = PathManager.getAppInstallationPath();
         addNodePath(path.join(appInstallPath, 'node_modules'));
       } catch (error) {
-        console.warn('⚠️ [Setup] Failed to resolve app installation path for NODE_PATH:', error);
+        console.warn(
+          '[WARN] [Setup] Failed to resolve app installation path for NODE_PATH:',
+          error
+        );
       }
 
       addNodePath(path.join(process.cwd(), 'node_modules'));
@@ -1340,7 +1354,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       };
       // Force the `open` npm package to use the system browser on macOS.
       // Without this, OAuth flows may spawn new Electron windows instead.
-      // On Windows, do NOT set BROWSER — an empty BROWSER env var breaks the
+      // On Windows, do NOT set BROWSER â€” an empty BROWSER env var breaks the
       // `open` package and prevents the OAuth browser from launching.
       if (process.platform === 'darwin') {
         environmentVars.BROWSER = 'open';
@@ -1467,7 +1481,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             };
 
             const readyPattern =
-              /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|◇\s+Ready/i;
+              /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|â—‡\s+Ready/i;
             let readinessBuffer = '';
             try {
               readinessUnsubscribe = activeTerminalService.addRawStreamSubscriber(
@@ -1519,7 +1533,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         },
       });
     } catch (error) {
-      console.error('❌ [Setup] Failed to start provider login terminal:', error);
+      console.error('âŒ [Setup] Failed to start provider login terminal:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to start provider login',
