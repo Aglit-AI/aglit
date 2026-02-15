@@ -570,16 +570,11 @@ export function UnifiedSetupWizard({
 
   const handleStartGeminiQuickStart = useCallback(
     async (options?: { manual?: boolean }) => {
-      if (options?.manual && geminiTerminalWindowId) {
-        setGeminiErrorMessage(null);
-        sendGeminiAuthSequence('retry');
-        void checkGeminiReady();
-        return;
-      }
       if (geminiLaunching) {
         return;
       }
-      if (!options?.manual) {
+      const isManualRetry = options?.manual === true;
+      if (!isManualRetry) {
         geminiAutoLaunchAttemptedRef.current = true;
       }
       setGeminiLaunching(true);
@@ -589,7 +584,7 @@ export function UnifiedSetupWizard({
         await primeGeminiProviderDefaults();
         const response = await typedApi.post(
           '/system/setup/providers/{providerId}/login-terminal',
-          {},
+          { mode: isManualRetry ? 'relogin' : 'login' },
           { params: { providerId: 'gemini' } }
         );
 
@@ -602,6 +597,20 @@ export function UnifiedSetupWizard({
           throw new Error('Gemini login terminal did not return a valid window ID.');
         }
         setGeminiTerminalWindowId(windowId);
+
+        // Force-open a visible terminal window for the login flow so users always see it launch.
+        try {
+          await typedApi.post(
+            '/terminal/sessions/{sessionId}/open-window',
+            { displayName: 'Gemini Login' },
+            { params: { sessionId: windowId } }
+          );
+        } catch (openError) {
+          console.warn(
+            '[UnifiedSetupWizard] Failed to open visible Gemini terminal window:',
+            openError
+          );
+        }
       } catch (error) {
         const baseMessage =
           (error as Error)?.message || 'Unable to launch Gemini CLI login. Please try again.';
@@ -614,14 +623,7 @@ export function UnifiedSetupWizard({
         setGeminiLaunching(false);
       }
     },
-    [
-      checkGeminiReady,
-      geminiLaunching,
-      geminiTerminalWindowId,
-      isWindows,
-      primeGeminiProviderDefaults,
-      sendGeminiAuthSequence,
-    ]
+    [geminiLaunching, isWindows, primeGeminiProviderDefaults]
   );
 
   useEffect(() => {

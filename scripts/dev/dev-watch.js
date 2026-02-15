@@ -514,7 +514,12 @@ async function main() {
     );
 
     log('🔧 Verifying native dependencies...', colors.yellow);
-    await runCommand('node', ['scripts/tools/rebuild-native.js'], ROOT_DIR, 'ELECTRON-REBUILD');
+    await runCommand(
+      'pnpm',
+      ['--filter', '@aglit-ai/desktop-app', 'run', 'rebuild'],
+      ROOT_DIR,
+      'ELECTRON-REBUILD'
+    );
 
     // Start watchers with dependency order
     log('🎯 Starting development watchers...', colors.yellow);

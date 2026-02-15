@@ -25,12 +25,14 @@ async function main() {
   console.log(`   • electron version: ${electronVersion}`);
   console.log(`   • architecture: ${process.arch}`);
 
+  const onlyModules = ['better-sqlite3', 'node-pty', 'sharp'];
+
   await rebuild({
     buildPath: projectRoot,
     electronVersion,
     arch: process.arch,
     force: true,
-    onlyModules: ['better-sqlite3'],
+    onlyModules,
   });
 
   console.log('✅ [rebuild-native] Electron rebuild complete');

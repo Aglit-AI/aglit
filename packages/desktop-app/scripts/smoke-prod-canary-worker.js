@@ -97,6 +97,27 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function unwrapResponseBody(response) {
+  if (!response || typeof response !== 'object') {
+    return response;
+  }
+  if (Object.prototype.hasOwnProperty.call(response, 'data')) {
+    return response.data;
+  }
+  return response;
+}
+
+function unwrapSuccessData(response) {
+  const body = unwrapResponseBody(response);
+  if (!body || typeof body !== 'object') {
+    return body;
+  }
+  if (Object.prototype.hasOwnProperty.call(body, 'data')) {
+    return body.data;
+  }
+  return body;
+}
+
 function getEnvTimeoutMs(name, fallbackMs) {
   const raw = process.env[name];
   if (!raw) return fallbackMs;
@@ -208,6 +229,66 @@ async function canConnectTcp({ host, port, timeoutMs = 1500 }) {
       done(false);
     });
   });
+}
+
+async function runNodePtySetupCanary({ local }) {
+  const marker = `AGLIT_NODE_PTY_CANARY_${Date.now()}`;
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_NODE_PTY_TIMEOUT_MS', 15_000);
+
+  let windowId = '';
+  try {
+    const created = await local.POST('/system/setup/terminal', { body: {} });
+    const terminalData = unwrapSuccessData(created);
+    const candidateWindowId =
+      terminalData && typeof terminalData.windowId === 'string'
+        ? terminalData.windowId
+        : terminalData && typeof terminalData.sessionId === 'string'
+          ? terminalData.sessionId
+          : '';
+    if (!candidateWindowId) {
+      fail('node-pty canary could not resolve setup terminal windowId');
+    }
+    windowId = candidateWindowId;
+  } catch (error) {
+    fail(
+      `node-pty canary failed to create setup terminal: ${error && error.message ? error.message : String(error)}`
+    );
+  }
+
+  try {
+    await local.POST('/system/setup/terminal/{windowId}/input', {
+      params: { path: { windowId } },
+      body: { data: `echo ${marker}${lineBreak}` },
+    });
+  } catch (error) {
+    fail(
+      `node-pty canary failed to write terminal input for ${windowId}: ${error && error.message ? error.message : String(error)}`
+    );
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const history = await local.GET('/system/setup/terminal/{windowId}/history', {
+        params: { path: { windowId }, query: { sessionId: windowId } },
+      });
+      const historyData = unwrapSuccessData(history);
+      const content =
+        historyData && typeof historyData.content === 'string' ? historyData.content : '';
+      if (content.includes(marker)) {
+        ok(`node-pty setup terminal canary passed (${windowId})`);
+        return;
+      }
+    } catch {
+      // Retry until timeout.
+    }
+    await sleep(250);
+  }
+
+  fail(
+    `node-pty canary timed out waiting for terminal output marker in setup history (windowId=${windowId})`
+  );
 }
 
 function parseStartupProfilePort(smokeUserData) {
@@ -616,6 +697,9 @@ async function main() {
   const sessionId = `smoke-prod-canary-${Date.now()}`;
   const agentId = 'root-agent';
   const skipCustomCanary = (process.env.AGLIT_SMOKE_SKIP_CUSTOM_CANARY || '').trim() === '1';
+
+  // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
+  await runNodePtySetupCanary({ local });
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {
