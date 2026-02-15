@@ -524,6 +524,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     allowSketchCapture,
   } = props;
   const isPublicLayout = layout === 'public';
+  const useUniversalWindowedSizing = windowed || isPublicLayout;
   const hidePrewarmGreeting = Boolean(summonedViaWakeWord || summonMessage);
   const resolvedVoiceInputMode = voiceInputModeOverride ?? (windowed ? 'voice' : 'dictation');
   const resolvedAllowAppCapture = allowAppCapture ?? true;
@@ -2621,7 +2622,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   usePerformanceMonitor('ChatDialog');
   const inlineMode = isPublicLayout || Boolean(props.inlineModeOverride) || windowed;
   const [exampleCarouselVariant, setExampleCarouselVariant] = useState<'default' | 'compact'>(
-    windowed ? 'compact' : 'default'
+    useUniversalWindowedSizing ? 'compact' : 'default'
   );
 
   // For reasoning items, merge currentSession with conversationFromStore for the most complete view
@@ -4526,8 +4527,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Floating stream dock disabled - using collapsed previews instead
 
-  const mainPanelMaxHeightClass =
-    isPublicLayout || windowed ? 'max-h-full' : 'max-h-[calc(100vh-96px)]';
+  const mainPanelMaxHeightClass = useUniversalWindowedSizing
+    ? 'max-h-full'
+    : 'max-h-[calc(100vh-96px)]';
   const chromeClasses = useCardChrome
     ? 'border border-slate-700/60 bg-slate-950/90 shadow-[0_35px_120px_rgba(14,84,143,0.45)]'
     : '';
@@ -4927,14 +4929,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
         <div
           className={`flex flex-1 min-h-0 min-w-0 flex-col ${
-            windowed
-              ? 'px-1 pt-1 pb-1'
-              : isPublicLayout
-                ? 'px-1 pt-2 pb-4 sm:px-3 sm:pb-4'
-                : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
+            useUniversalWindowedSizing ? 'px-1 pt-1 pb-1' : 'px-1 pt-3 pb-3 sm:px-3 sm:pb-3'
           }`}
         >
-          <div className={`flex flex-1 min-h-0 flex-col ${windowed ? 'gap-0' : 'gap-3'}`}>
+          <div
+            className={`flex flex-1 min-h-0 flex-col ${
+              useUniversalWindowedSizing ? 'gap-0' : 'gap-3'
+            }`}
+          >
             {isVoiceMode ? (
               <>
                 <div
@@ -5038,11 +5040,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       <footer
         className={`flex-none border-t border-slate-800/60 bg-slate-900/80 pb-[env(safe-area-inset-bottom)] ${
-          windowed
-            ? 'px-2 py-2'
-            : isPublicLayout
-              ? 'px-3 sm:px-5 py-2 sm:py-3 flex flex-col justify-center gap-1'
-              : 'px-3 sm:px-5 py-3 sm:py-4'
+          useUniversalWindowedSizing ? 'px-2 py-2' : 'px-3 sm:px-5 py-3 sm:py-4'
         }`}
       >
         <ChatInputPanel
