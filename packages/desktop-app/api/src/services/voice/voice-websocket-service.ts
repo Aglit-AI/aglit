@@ -33,6 +33,7 @@ import { IncomingMessage } from 'http';
 import {
   getToolSchema,
   WELL_KNOWN_APP_IDS,
+  isHiddenAgentId,
   type LiveStream,
   type VisualFrame,
 } from '@aglit-ai/types';
@@ -5567,7 +5568,6 @@ class VoiceWebSocketService {
       }
       return trimmed;
     };
-
     const suggestedSessionId = sanitizeSessionId(opts?.suggestedSessionId);
     if (suggestedSessionId) {
       return {
@@ -5605,59 +5605,94 @@ class VoiceWebSocketService {
   private resolveAwaitingPrewarmRoute(
     session: VoiceSession
   ): { sessionId: string; agentId?: string } | null {
-    const preferredAgentId = session.config.activeAgentId || session.config.agentId;
-    if (!preferredAgentId) {
-      return null;
-    }
+    const sanitizeAgentId = (value?: string | null): string | null => {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        return null;
+      }
+      const normalized = trimmed.toLowerCase();
+      if (normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
+        return null;
+      }
+      return trimmed;
+    };
+
+    const preferredAgentId =
+      sanitizeAgentId(session.config.activeAgentId) || sanitizeAgentId(session.config.agentId);
 
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-      const sessionsRoot = storageManager.getFullFilePath(
-        ['agents', preferredAgentId, 'sessions'],
-        {
-          ensureParent: false,
-        }
-      );
-      if (!fs.existsSync(sessionsRoot)) {
-        return null;
-      }
+      const candidates: Array<{
+        agentId: string;
+        sessionId: string;
+        claimedAtMs: number;
+        updatedAtMs: number;
+      }> = [];
 
-      const candidates: Array<{ sessionId: string; claimedAtMs: number; updatedAtMs: number }> = [];
-      for (const entry of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
-        if (!entry.isDirectory()) {
-          continue;
+      const scanAgentSessions = (agentId: string): void => {
+        const sessionsRoot = storageManager.getFullFilePath(['agents', agentId, 'sessions'], {
+          ensureParent: false,
+        });
+        if (!fs.existsSync(sessionsRoot)) {
+          return;
         }
-        const sessionId = entry.name?.trim();
-        if (!sessionId || sessionId.toLowerCase() === 'wake-word-summon-listener') {
-          continue;
-        }
-        const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
-        if (!fs.existsSync(configPath)) {
-          continue;
-        }
-        try {
-          const rawConfig = fs.readFileSync(configPath, 'utf-8');
-          const parsedConfig = JSON.parse(rawConfig) as {
-            awaitingUserMessage?: boolean;
-            hiddenUntilUserMessage?: boolean;
-            prewarmClaimedAt?: string;
-            updatedAt?: string;
-          };
-          const awaitingPrewarm =
-            parsedConfig.awaitingUserMessage === true ||
-            parsedConfig.hiddenUntilUserMessage === true;
-          if (!awaitingPrewarm) {
+
+        for (const entry of fs.readdirSync(sessionsRoot, { withFileTypes: true })) {
+          if (!entry.isDirectory()) {
             continue;
           }
-          const claimedAtMs = Date.parse(parsedConfig.prewarmClaimedAt || '');
-          const updatedAtMs = Date.parse(parsedConfig.updatedAt || '');
-          candidates.push({
-            sessionId,
-            claimedAtMs: Number.isNaN(claimedAtMs) ? 0 : claimedAtMs,
-            updatedAtMs: Number.isNaN(updatedAtMs) ? 0 : updatedAtMs,
-          });
-        } catch {
-          continue;
+          const sessionId = entry.name?.trim();
+          if (!sessionId || sessionId.toLowerCase() === 'wake-word-summon-listener') {
+            continue;
+          }
+          const configPath = path.join(sessionsRoot, sessionId, 'session-config.json');
+          if (!fs.existsSync(configPath)) {
+            continue;
+          }
+
+          try {
+            const rawConfig = fs.readFileSync(configPath, 'utf-8');
+            const parsedConfig = JSON.parse(rawConfig) as {
+              awaitingUserMessage?: boolean;
+              hiddenUntilUserMessage?: boolean;
+              prewarmClaimedAt?: string;
+              updatedAt?: string;
+            };
+            const awaitingPrewarm =
+              parsedConfig.awaitingUserMessage === true ||
+              parsedConfig.hiddenUntilUserMessage === true;
+            if (!awaitingPrewarm) {
+              continue;
+            }
+            const claimedAtMs = Date.parse(parsedConfig.prewarmClaimedAt || '');
+            const updatedAtMs = Date.parse(parsedConfig.updatedAt || '');
+            candidates.push({
+              agentId,
+              sessionId,
+              claimedAtMs: Number.isNaN(claimedAtMs) ? 0 : claimedAtMs,
+              updatedAtMs: Number.isNaN(updatedAtMs) ? 0 : updatedAtMs,
+            });
+          } catch {
+            continue;
+          }
+        }
+      };
+
+      if (preferredAgentId) {
+        scanAgentSessions(preferredAgentId);
+      } else {
+        const agentsRoot = storageManager.getFullFilePath(['agents'], { ensureParent: false });
+        if (fs.existsSync(agentsRoot)) {
+          for (const agentEntry of fs.readdirSync(agentsRoot, { withFileTypes: true })) {
+            if (!agentEntry.isDirectory()) {
+              continue;
+            }
+            const agentId = sanitizeAgentId(agentEntry.name);
+            if (!agentId || isHiddenAgentId(agentId)) {
+              continue;
+            }
+            scanAgentSessions(agentId);
+          }
         }
       }
 
@@ -5666,22 +5701,22 @@ class VoiceWebSocketService {
       }
 
       candidates.sort((a, b) => {
-        if (a.claimedAtMs !== b.claimedAtMs) {
-          return b.claimedAtMs - a.claimedAtMs;
+        if (a.updatedAtMs !== b.updatedAtMs) {
+          return b.updatedAtMs - a.updatedAtMs;
         }
-        return b.updatedAtMs - a.updatedAtMs;
+        return b.claimedAtMs - a.claimedAtMs;
       });
 
       const selected = candidates[0];
       voiceLog(
-        `🧭 [WakeWord] Using awaiting-prewarm fallback route for ${preferredAgentId}: ${selected.sessionId}`
+        `[WakeWord] Using awaiting-prewarm fallback route for ${selected.agentId}: ${selected.sessionId}`
       );
       return {
         sessionId: selected.sessionId,
-        agentId: preferredAgentId,
+        agentId: selected.agentId,
       };
     } catch (error) {
-      voiceLog(`⚠️ [WakeWord] Failed to resolve awaiting-prewarm route:`, error);
+      voiceLog(`[WakeWord] Failed to resolve awaiting-prewarm route:`, error);
       return null;
     }
   }
@@ -5690,6 +5725,17 @@ class VoiceWebSocketService {
     session: VoiceSession
   ): { sessionId: string; agentId?: string } | null {
     const sanitizeSessionId = (value?: string | null): string | null => {
+      const trimmed = typeof value === 'string' ? value.trim() : '';
+      if (!trimmed) {
+        return null;
+      }
+      const normalized = trimmed.toLowerCase();
+      if (normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
+        return null;
+      }
+      return trimmed;
+    };
+    const sanitizeAgentId = (value?: string | null): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
       if (!trimmed) {
         return null;
@@ -5730,13 +5776,18 @@ class VoiceWebSocketService {
           if (sessionId) {
             return {
               sessionId,
-              agentId: exactMatch.agentId || session.config.activeAgentId || session.config.agentId,
+              agentId:
+                sanitizeAgentId(exactMatch.agentId) ||
+                sanitizeAgentId(session.config.activeAgentId) ||
+                sanitizeAgentId(session.config.agentId) ||
+                undefined,
             };
           }
         }
       }
 
-      const preferredAgentId = session.config.activeAgentId || session.config.agentId;
+      const preferredAgentId =
+        sanitizeAgentId(session.config.activeAgentId) || sanitizeAgentId(session.config.agentId);
       const candidates = allPending.filter(entry => {
         const sessionId = sanitizeSessionId(entry?.sessionId);
         if (!sessionId) {
@@ -5796,7 +5847,7 @@ class VoiceWebSocketService {
       const target = scoredCandidates[0];
       return {
         sessionId: target.sessionId,
-        agentId: target.entry.agentId || preferredAgentId,
+        agentId: sanitizeAgentId(target.entry.agentId) || preferredAgentId || undefined,
       };
     } catch (error) {
       voiceLog('⚠️ [WakeWord] Failed to resolve pending-approval fallback route:', error);

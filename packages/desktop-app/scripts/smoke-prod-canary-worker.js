@@ -8,6 +8,12 @@
  * - AGLIT_SDK_IPC_CONFIG_PATH
  * - AGLIT_SMOKE_USER_DATA_PATH (or AGLIT_USER_DATA_PATH)
  * - AGLIT_SMOKE_SERVER_PORT
+ *
+ * Optional env:
+ * - AGLIT_SMOKE_OAUTH_PROVIDER (default: gemini)
+ * - AGLIT_SMOKE_OAUTH_MODE (default: relogin)
+ * - AGLIT_SMOKE_OAUTH_TIMEOUT_MS
+ * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
  */
 
 const fs = require('fs');
@@ -196,10 +202,75 @@ function summarizeVoiceEvents(events) {
       const suffix = [];
       if (typeof e.wakeWord === 'string' && e.wakeWord) suffix.push(`wakeWord=${e.wakeWord}`);
       if (typeof e.text === 'string' && e.text) suffix.push(`text="${e.text.slice(0, 60)}"`);
+      if (e.fromWakeWord === true) suffix.push('fromWakeWord=true');
       if (typeof e.reason === 'string' && e.reason) suffix.push(`reason=${e.reason}`);
       return suffix.length > 0 ? `${e.type} (${suffix.join(', ')})` : e.type;
     })
     .join(' | ');
+}
+
+function resolveSessionIdFromInitResponse(response) {
+  const body = unwrapResponseBody(response);
+  const successData = unwrapSuccessData(response);
+  const candidates = [successData, body];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') {
+      continue;
+    }
+    if (typeof candidate.sessionId === 'string' && candidate.sessionId.trim().length > 0) {
+      return candidate.sessionId.trim();
+    }
+  }
+  return '';
+}
+
+async function ensureWakeWordRouteCanarySession({ local, smokeUserData, agentId }) {
+  let sessionId = '';
+  try {
+    const initResponse = await local.POST('/agents/{agentId}/sessions/init', {
+      params: { path: { agentId } },
+      body: {},
+    });
+    sessionId = resolveSessionIdFromInitResponse(initResponse);
+  } catch (error) {
+    throw new Error(
+      `failed to initialize wake-word route canary session: ${
+        error && error.message ? error.message : String(error)
+      }`
+    );
+  }
+
+  if (!sessionId) {
+    throw new Error('wake-word route canary could not resolve sessionId from /sessions/init');
+  }
+
+  const sessionDir = path.join(smokeUserData, 'agents', agentId, 'sessions', sessionId);
+  const configPath = path.join(sessionDir, 'session-config.json');
+  ensureDir(sessionDir);
+
+  let existingConfig = {};
+  if (fileExists(configPath)) {
+    try {
+      const raw = fs.readFileSync(configPath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        existingConfig = parsed;
+      }
+    } catch {}
+  }
+
+  const nowIso = new Date().toISOString();
+  const nextConfig = {
+    ...existingConfig,
+    awaitingUserMessage: true,
+    hiddenUntilUserMessage: true,
+    updatedAt: nowIso,
+  };
+  // Mark as unclaimed so resolveAwaitingPrewarmRoute can treat this as a fallback target.
+  delete nextConfig.prewarmClaimedAt;
+  fs.writeFileSync(configPath, `${JSON.stringify(nextConfig, null, 2)}\n`, 'utf8');
+
+  return { sessionId, configPath };
 }
 
 async function canConnectTcp({ host, port, timeoutMs = 1500 }) {
@@ -288,6 +359,178 @@ async function runNodePtySetupCanary({ local }) {
 
   fail(
     `node-pty canary timed out waiting for terminal output marker in setup history (windowId=${windowId})`
+  );
+}
+
+function stripAnsiSequences(value) {
+  if (typeof value !== 'string' || value.length === 0) {
+    return '';
+  }
+  return value
+    .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '')
+    .replace(/\u001b[@-_]/g, '');
+}
+
+function normalizeTerminalText(value) {
+  return stripAnsiSequences(typeof value === 'string' ? value : '')
+    .replace(/\r/g, '\n')
+    .replace(/\u0000/g, '')
+    .trim();
+}
+
+function extractUrlsFromText(value) {
+  const text = normalizeTerminalText(value);
+  if (!text) {
+    return [];
+  }
+  const matches = text.match(/https?:\/\/[^\s<>"'`]+/gi) || [];
+  const cleaned = matches.map(url => url.replace(/[),.;]+$/g, '').trim()).filter(Boolean);
+  return Array.from(new Set(cleaned));
+}
+
+function getProviderOAuthHostHints(providerId) {
+  switch ((providerId || '').toLowerCase()) {
+    case 'google':
+    case 'gemini':
+      return ['accounts.google.com', 'codeassist.google.com', 'oauth2.googleapis.com'];
+    case 'openai':
+    case 'codex':
+      return ['chatgpt.com', 'auth.openai.com', 'openai.com'];
+    case 'anthropic':
+    case 'claude':
+      return ['claude.ai', 'console.anthropic.com', 'api.anthropic.com'];
+    case 'qwen':
+      return ['chat.qwen.ai', 'www.aliyun.com', 'aliyun.com'];
+    default:
+      return [];
+  }
+}
+
+function urlMatchesHostHints(url, hostHints) {
+  if (!url || !Array.isArray(hostHints) || hostHints.length === 0) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    const host = parsed.host.toLowerCase();
+    return hostHints.some(hint => host === hint || host.endsWith(`.${hint}`));
+  } catch {
+    return false;
+  }
+}
+
+function resolveWindowIdFromTerminalInitResponse(response) {
+  const successData = unwrapSuccessData(response);
+  const body = unwrapResponseBody(response);
+  const candidates = [successData, body];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') {
+      continue;
+    }
+    if (typeof candidate.windowId === 'string' && candidate.windowId.trim().length > 0) {
+      return candidate.windowId.trim();
+    }
+    if (typeof candidate.sessionId === 'string' && candidate.sessionId.trim().length > 0) {
+      return candidate.sessionId.trim();
+    }
+  }
+  return '';
+}
+
+async function runProviderOAuthLaunchCanary({ local }) {
+  if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
+    ok('skipping provider OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
+    return;
+  }
+
+  const providerId = (process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'gemini').trim().toLowerCase();
+  if (!providerId) {
+    fail('provider OAuth canary requires a provider id');
+  }
+  const mode = (process.env.AGLIT_SMOKE_OAUTH_MODE || 'relogin').trim().toLowerCase();
+  const requestedMode = mode === 'login' ? 'login' : 'relogin';
+  const timeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_OAUTH_TIMEOUT_MS',
+    process.platform === 'win32' ? 90_000 : 60_000
+  );
+
+  let windowId = '';
+  try {
+    const loginResponse = await local.POST('/system/setup/providers/{providerId}/login-terminal', {
+      params: { path: { providerId } },
+      body: { mode: requestedMode },
+    });
+    windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);
+  } catch (error) {
+    fail(
+      `provider OAuth canary failed to launch ${providerId} login terminal: ${
+        error && error.message ? error.message : String(error)
+      }`
+    );
+  }
+  if (!windowId) {
+    fail(`provider OAuth canary could not resolve terminal windowId for provider=${providerId}`);
+  }
+
+  const expectedStubMarker = `AGLIT_TEST_OAUTH_OPENED ${providerId}`;
+  const hostHints = getProviderOAuthHostHints(providerId);
+  let matchedUrl = '';
+  let matchedReason = '';
+  let lastHistory = '';
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const history = await local.GET('/system/setup/terminal/{windowId}/history', {
+        params: { path: { windowId }, query: { sessionId: windowId } },
+      });
+      const historyData = unwrapSuccessData(history);
+      const content =
+        historyData && typeof historyData.content === 'string' ? historyData.content : '';
+      lastHistory = content;
+
+      const plainHistory = normalizeTerminalText(content);
+      if (plainHistory.includes(expectedStubMarker)) {
+        matchedReason = 'stub-marker';
+        break;
+      }
+
+      const urls = extractUrlsFromText(plainHistory);
+      const matchedProviderUrl =
+        hostHints.length > 0
+          ? urls.find(url => urlMatchesHostHints(url, hostHints))
+          : urls.find(url => !!url);
+      if (matchedProviderUrl) {
+        matchedUrl = matchedProviderUrl;
+        matchedReason = hostHints.length > 0 ? 'oauth-url' : 'any-url';
+        break;
+      }
+    } catch {
+      // Retry until timeout.
+    }
+    await sleep(350);
+  }
+
+  // Best-effort cleanup to avoid leaving a long-running auth terminal.
+  try {
+    await local.POST('/system/setup/terminal/{windowId}/input', {
+      params: { path: { windowId } },
+      body: { data: '\u0003' },
+    });
+  } catch {}
+
+  if (!matchedReason) {
+    const preview = normalizeTerminalText(lastHistory).slice(-800);
+    fail(
+      `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}"`
+    );
+  }
+
+  ok(
+    `provider OAuth canary passed (${providerId}, mode=${requestedMode}${
+      matchedUrl ? `, url=${matchedUrl}` : ''
+    })`
   );
 }
 
@@ -425,6 +668,7 @@ async function runVoiceWebSocketProbe({
         type: msg.type,
         wakeWord: typeof msg.wakeWord === 'string' ? msg.wakeWord : null,
         text: typeof msg.text === 'string' ? msg.text : null,
+        fromWakeWord: msg.fromWakeWord === true,
         reason: typeof msg.reason === 'string' ? msg.reason : null,
       };
       events.push(event);
@@ -700,6 +944,8 @@ async function main() {
 
   // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
   await runNodePtySetupCanary({ local });
+  // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
+  await runProviderOAuthLaunchCanary({ local });
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {
@@ -889,6 +1135,16 @@ async function main() {
   ok('voice websocket Whisper probe passed (transcription contains "hello")');
 
   // 4) Wake-word smart summon path: stream wake-word audio and require wake_word_detected.
+  ok('preparing wake-word route canary session state');
+  const wakeWordRouteCanary = await ensureWakeWordRouteCanarySession({
+    local,
+    smokeUserData,
+    agentId,
+  });
+  ok(
+    `prepared wake-word route canary session ${wakeWordRouteCanary.sessionId} (${wakeWordRouteCanary.configPath})`
+  );
+
   ok(`starting wake-word smart summon probe on ${wsUrl} (timeout=${wakeWordTimeoutMs}ms)`);
   const wakeWordProbe = await runVoiceWebSocketProbe({
     wsUrl,
@@ -907,7 +1163,12 @@ async function main() {
     // regressions where config refreshes reset wake-word capture state mid-utterance.
     configHeartbeatMs: 90,
     configHeartbeatCount: 80,
-    successPredicate: msg => msg.type === 'wake_word_detected',
+    successPredicate: (msg, events) => {
+      if (msg.type !== 'transcription' || msg.fromWakeWord !== true) {
+        return false;
+      }
+      return events.some(event => event.type === 'wake_word_detected');
+    },
   });
   if (!wakeWordProbe.ok) {
     fail(
@@ -917,6 +1178,17 @@ async function main() {
     );
   }
   ok('wake-word smart summon probe passed (wake_word_detected observed)');
+  const wakeWordRouteResolved = wakeWordProbe.events.some(
+    event => event.type === 'transcription' && event.fromWakeWord === true
+  );
+  if (!wakeWordRouteResolved) {
+    fail(
+      `wake-word route canary failed (missing fromWakeWord transcription after wake_word_detected). events=${summarizeVoiceEvents(
+        wakeWordProbe.events
+      )}`
+    );
+  }
+  ok('wake-word route canary passed (fromWakeWord transcription observed)');
 
   if (!skipCustomCanary) {
     // 5) Custom tools: create a JS custom tool and execute it.

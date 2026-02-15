@@ -5,6 +5,7 @@
  * - SDK IPC is available
  * - Kokoro TTS via p1_avatar action=speak (file output)
  * - Whisper STT via p1_office tool=transcribe (file mode)
+ * - Provider OAuth login terminal flow reaches a browser OAuth URL (Gemini by default)
  * - Voice websocket Whisper path (direct /voice/ws audio streaming -> transcription)
  * - Wake-word smart summon path (direct /voice/ws -> wake_word_detected)
  * - JS custom tools execute in production and can call nested tools via @aglit-ai/sdk
