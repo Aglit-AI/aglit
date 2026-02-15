@@ -1511,11 +1511,14 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
               );
             }
 
-            const fallbackMs = process.platform === 'win32' ? 9000 : 5000;
-            fallbackTimer = setTimeout(() => {
-              sendAuthSequence('fallback-timeout');
-            }, fallbackMs);
-            fallbackTimer.unref?.();
+            const enableFallback = !(providerId === 'google' || providerId === 'gemini');
+            if (enableFallback) {
+              const fallbackMs = process.platform === 'win32' ? 9000 : 5000;
+              fallbackTimer = setTimeout(() => {
+                sendAuthSequence('fallback-timeout');
+              }, fallbackMs);
+              fallbackTimer.unref?.();
+            }
           }
         } catch (writeError) {
           console.warn('[Setup] Failed to send provider login command to terminal:', writeError);

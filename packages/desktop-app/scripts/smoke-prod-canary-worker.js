@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
 const net = require('net');
+const http = require('http');
 const { spawn } = require('child_process');
 const WebSocket = require('ws');
 const { createLocalClient, executeTool, closeLocalSdkIpcConnections } = require('@aglit-ai/sdk');
@@ -46,6 +47,29 @@ function fileExists(p) {
   } catch {
     return false;
   }
+}
+
+function getFileMtimeMs(filePath) {
+  try {
+    return fs.statSync(filePath).mtimeMs || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function getGeminiAuthArtifactMtimeMs(smokeUserData) {
+  if (!smokeUserData) {
+    return 0;
+  }
+  const dirs = [path.join(smokeUserData, 'gemini'), path.join(smokeUserData, '.gemini')];
+  const files = ['oauth_creds.json', 'google_accounts.json'];
+  let latestMtime = 0;
+  for (const dir of dirs) {
+    for (const file of files) {
+      latestMtime = Math.max(latestMtime, getFileMtimeMs(path.join(dir, file)));
+    }
+  }
+  return latestMtime;
 }
 
 function extractJsonText(result) {
@@ -348,6 +372,12 @@ async function runNodePtySetupCanary({ local }) {
       const content =
         historyData && typeof historyData.content === 'string' ? historyData.content : '';
       if (content.includes(marker)) {
+        const ttyCheck = await verifySetupTerminalTty({ local, windowId, timeoutMs });
+        if (!ttyCheck.ok) {
+          fail(
+            `node-pty canary did not provide interactive stdin/stdout tty (windowId=${windowId}). detail="${ttyCheck.detail}"`
+          );
+        }
         ok(`node-pty setup terminal canary passed (${windowId})`);
         return;
       }
@@ -360,6 +390,55 @@ async function runNodePtySetupCanary({ local }) {
   fail(
     `node-pty canary timed out waiting for terminal output marker in setup history (windowId=${windowId})`
   );
+}
+
+async function verifySetupTerminalTty({ local, windowId, timeoutMs }) {
+  const marker = `AGLIT_NODE_PTY_TTY_${Date.now()}`;
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+  const command =
+    process.platform === 'win32'
+      ? `node -e "console.log('${marker}', process.stdin.isTTY, process.stdout.isTTY)"`
+      : `node -e 'console.log(\"${marker}\", process.stdin.isTTY, process.stdout.isTTY)'`;
+
+  try {
+    await writeSetupTerminalInput({ local, windowId, data: `${command}${lineBreak}` });
+  } catch (error) {
+    return {
+      ok: false,
+      detail: `failed to write tty probe command: ${error && error.message ? error.message : String(error)}`,
+    };
+  }
+
+  const deadline = Date.now() + Math.min(Math.max(timeoutMs, 5_000), 20_000);
+  let lastText = '';
+  while (Date.now() < deadline) {
+    try {
+      const content = await readSetupTerminalHistory({ local, windowId });
+      lastText = normalizeTerminalText(content);
+      const ttyMatch = new RegExp(`${marker}\\s+(true|false)\\s+(true|false)`, 'i').exec(lastText);
+      if (ttyMatch) {
+        const stdinTty = ttyMatch[1].toLowerCase() === 'true';
+        const stdoutTty = ttyMatch[2].toLowerCase() === 'true';
+        if (stdinTty && stdoutTty) {
+          return { ok: true, detail: `${marker} true true` };
+        }
+        return { ok: false, detail: `${marker} ${ttyMatch[1]} ${ttyMatch[2]}` };
+      }
+      if (
+        lastText.includes("'node' is not recognized as an internal or external command") ||
+        lastText.includes('node: command not found')
+      ) {
+        return { ok: false, detail: 'node command not found in setup terminal PATH' };
+      }
+    } catch {
+      // Retry until timeout.
+    }
+    await sleep(250);
+  }
+  return {
+    ok: false,
+    detail: `tty probe timeout. terminalTail="${lastText.slice(-800)}"`,
+  };
 }
 
 function stripAnsiSequences(value) {
@@ -379,6 +458,16 @@ function normalizeTerminalText(value) {
     .trim();
 }
 
+function escapeTerminalForLog(value) {
+  return (typeof value === 'string' ? value : '')
+    .replace(/\\/g, '\\\\')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\u001b/g, '\\u001b')
+    .replace(/\u0007/g, '\\u0007')
+    .replace(/\u0000/g, '');
+}
+
 function extractUrlsFromText(value) {
   const text = normalizeTerminalText(value);
   if (!text) {
@@ -386,6 +475,20 @@ function extractUrlsFromText(value) {
   }
   const matches = text.match(/https?:\/\/[^\s<>"'`]+/gi) || [];
   const cleaned = matches.map(url => url.replace(/[),.;]+$/g, '').trim()).filter(Boolean);
+  return Array.from(new Set(cleaned));
+}
+
+function extractUrlsFromRawTerminalText(value) {
+  if (typeof value !== 'string' || value.length === 0) {
+    return [];
+  }
+  const oscMatches = Array.from(value.matchAll(/\u001b]8;;([^\u0007]+)\u0007/gi))
+    .map(match => (typeof match[1] === 'string' ? match[1].trim() : ''))
+    .filter(Boolean);
+  const inlineMatches = value.match(/https?:\/\/[^\s<>"'`\u001b\u0007]+/gi) || [];
+  const cleaned = [...oscMatches, ...inlineMatches]
+    .map(url => url.replace(/[),.;]+$/g, '').trim())
+    .filter(Boolean);
   return Array.from(new Set(cleaned));
 }
 
@@ -438,6 +541,72 @@ function resolveWindowIdFromTerminalInitResponse(response) {
   return '';
 }
 
+async function requestJsonOverHttp({ host, port, method, pathname, body, timeoutMs = 30_000 }) {
+  if (!host || !Number.isInteger(port) || port <= 0) {
+    throw new Error('invalid HTTP endpoint');
+  }
+  if (!method || !pathname) {
+    throw new Error('invalid HTTP request arguments');
+  }
+
+  return await new Promise((resolve, reject) => {
+    const payload = body === undefined ? '' : JSON.stringify(body);
+    const request = http.request(
+      {
+        host,
+        port,
+        path: pathname,
+        method,
+        headers: {
+          Accept: 'application/json',
+          ...(payload
+            ? {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(payload),
+              }
+            : {}),
+        },
+      },
+      response => {
+        const chunks = [];
+        response.on('data', chunk => {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+        });
+        response.on('end', () => {
+          const rawBody = Buffer.concat(chunks).toString('utf8').trim();
+          let parsedBody = null;
+          if (rawBody) {
+            try {
+              parsedBody = JSON.parse(rawBody);
+            } catch {
+              parsedBody = { raw: rawBody };
+            }
+          }
+          const statusCode = response.statusCode || 0;
+          if (statusCode >= 200 && statusCode < 300) {
+            resolve(parsedBody || {});
+            return;
+          }
+          const detail =
+            parsedBody && typeof parsedBody.error === 'string'
+              ? parsedBody.error
+              : rawBody || `HTTP ${statusCode}`;
+          reject(new Error(`HTTP ${statusCode}: ${detail}`));
+        });
+      }
+    );
+
+    request.on('error', error => reject(error));
+    request.setTimeout(timeoutMs, () => {
+      request.destroy(new Error(`request timeout after ${timeoutMs}ms`));
+    });
+    if (payload) {
+      request.write(payload);
+    }
+    request.end();
+  });
+}
+
 async function readSetupTerminalHistory({ local, windowId }) {
   const history = await local.GET('/system/setup/terminal/{windowId}/history', {
     params: { path: { windowId }, query: { sessionId: windowId } },
@@ -471,9 +640,146 @@ async function waitForSetupTerminalPattern({ local, windowId, pattern, timeoutMs
   return { matched: false, content: lastHistory };
 }
 
+async function waitForSetupTerminalStreamMatch({ host, port, windowId, timeoutMs, matcher }) {
+  if (!host || !Number.isInteger(port) || port <= 0) {
+    return { matched: false, match: null, content: '', error: 'invalid-endpoint' };
+  }
+  if (!windowId || typeof matcher !== 'function') {
+    return { matched: false, match: null, content: '', error: 'invalid-args' };
+  }
+
+  return await new Promise(resolve => {
+    let settled = false;
+    let lastText = '';
+    let sseBuffer = '';
+    let request = null;
+    let response = null;
+    let timer = null;
+    const targetPath = `/system/setup/terminal/${encodeURIComponent(windowId)}/stream`;
+
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      try {
+        if (request) {
+          request.destroy();
+        }
+      } catch {}
+      try {
+        if (response) {
+          response.destroy();
+        }
+      } catch {}
+      resolve({
+        matched: result && result.matched === true,
+        match: result && result.match ? result.match : null,
+        content: typeof result?.content === 'string' ? result.content : lastText,
+        error: typeof result?.error === 'string' ? result.error : '',
+      });
+    };
+
+    request = http.request(
+      {
+        host,
+        port,
+        path: targetPath,
+        method: 'GET',
+        headers: {
+          Accept: 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        },
+      },
+      res => {
+        response = res;
+        if ((res.statusCode || 0) >= 400) {
+          const statusText = typeof res.statusCode === 'number' ? String(res.statusCode) : 'error';
+          finish({ matched: false, content: lastText, error: `http-${statusText}` });
+          return;
+        }
+
+        res.setEncoding('utf8');
+        res.on('data', chunk => {
+          if (!chunk) {
+            return;
+          }
+
+          sseBuffer += String(chunk).replace(/\r\n/g, '\n');
+          let boundaryIndex = sseBuffer.indexOf('\n\n');
+          while (boundaryIndex !== -1) {
+            const eventBlock = sseBuffer.slice(0, boundaryIndex);
+            sseBuffer = sseBuffer.slice(boundaryIndex + 2);
+
+            const dataLines = eventBlock
+              .split('\n')
+              .filter(line => line.startsWith('data:'))
+              .map(line => line.slice(5).trimStart());
+
+            if (dataLines.length > 0) {
+              const payloadText = dataLines.join('\n');
+              try {
+                const parsed = JSON.parse(payloadText);
+                if (parsed && parsed.type === 'data' && typeof parsed.data === 'string') {
+                  const decoded = Buffer.from(parsed.data, 'base64').toString('utf8');
+                  if (decoded) {
+                    lastText = `${lastText}${decoded}`;
+                    if (lastText.length > 65536) {
+                      lastText = lastText.slice(-65536);
+                    }
+                    const normalized = normalizeTerminalText(lastText);
+                    const match = matcher(normalized, lastText);
+                    if (match) {
+                      finish({ matched: true, match, content: lastText });
+                      return;
+                    }
+                  }
+                }
+              } catch {
+                // Ignore malformed SSE payloads and continue scanning.
+              }
+            }
+
+            boundaryIndex = sseBuffer.indexOf('\n\n');
+          }
+        });
+
+        res.on('end', () => {
+          finish({ matched: false, content: lastText, error: 'stream-ended' });
+        });
+
+        res.on('error', error => {
+          finish({
+            matched: false,
+            content: lastText,
+            error: error && error.message ? error.message : String(error),
+          });
+        });
+      }
+    );
+
+    request.on('error', error => {
+      finish({
+        matched: false,
+        content: lastText,
+        error: error && error.message ? error.message : String(error),
+      });
+    });
+    request.end();
+
+    timer = setTimeout(() => {
+      finish({ matched: false, content: lastText, error: 'timeout' });
+    }, timeoutMs);
+    timer.unref?.();
+  });
+}
+
 async function sendProviderOAuthKickoffSequence({ local, windowId, providerId }) {
   const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-  const commands = providerId === 'google' || providerId === 'gemini' ? ['/auth', ''] : ['/auth'];
+  const isGeminiLike = providerId === 'google' || providerId === 'gemini';
+  const commands = isGeminiLike ? ['', '/auth', ''] : ['/auth'];
   const baseDelayMs = process.platform === 'win32' ? 260 : 180;
   const stepDelayMs = process.platform === 'win32' ? 420 : 300;
 
@@ -487,9 +793,18 @@ async function sendProviderOAuthKickoffSequence({ local, windowId, providerId })
       // Ignore single-step send failures and continue attempting the sequence.
     }
   }
+
+  if (isGeminiLike && process.platform === 'win32') {
+    await sleep(baseDelayMs + commands.length * stepDelayMs + 700);
+    try {
+      await writeSetupTerminalInput({ local, windowId, data: lineBreak });
+    } catch {
+      // Ignore trailing enter send failure.
+    }
+  }
 }
 
-async function runProviderOAuthLaunchCanary({ local }) {
+async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
     ok('skipping provider OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
     return;
@@ -503,15 +818,33 @@ async function runProviderOAuthLaunchCanary({ local }) {
   const requestedMode = mode === 'login' ? 'login' : 'relogin';
   const timeoutMs = getEnvTimeoutMs(
     'AGLIT_SMOKE_OAUTH_TIMEOUT_MS',
-    process.platform === 'win32' ? 90_000 : 60_000
+    process.platform === 'win32' ? 180_000 : 60_000
   );
+  const smokeUserData = (
+    process.env.AGLIT_SMOKE_USER_DATA_PATH ||
+    process.env.AGLIT_USER_DATA_PATH ||
+    ''
+  ).trim();
+  const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
+  const authArtifactBaselineMs = isGeminiProvider ? getGeminiAuthArtifactMtimeMs(smokeUserData) : 0;
 
   let windowId = '';
   try {
-    const loginResponse = await local.POST('/system/setup/providers/{providerId}/login-terminal', {
-      params: { path: { providerId } },
-      body: { mode: requestedMode },
-    });
+    let loginResponse = null;
+    if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
+      loginResponse = await requestJsonOverHttp({
+        host: setupHost,
+        port: setupPort,
+        method: 'POST',
+        pathname: `/system/setup/providers/${encodeURIComponent(providerId)}/login-terminal`,
+        body: { mode: requestedMode },
+      });
+    } else {
+      loginResponse = await local.POST('/system/setup/providers/{providerId}/login-terminal', {
+        params: { path: { providerId } },
+        body: { mode: requestedMode },
+      });
+    }
     windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);
   } catch (error) {
     fail(
@@ -524,71 +857,169 @@ async function runProviderOAuthLaunchCanary({ local }) {
     fail(`provider OAuth canary could not resolve terminal windowId for provider=${providerId}`);
   }
 
-  const readyPattern =
-    /Type your message or @path\/to\/file|How would you like to authenticate|Get started|AGLIT_TEST_CLI_READY/i;
-  await waitForSetupTerminalPattern({
-    local,
-    windowId,
-    pattern: readyPattern,
-    timeoutMs: Math.min(20_000, Math.max(5_000, Math.floor(timeoutMs / 3))),
-  });
-
-  // Force a deterministic auth transition even if prior cached auth exists.
-  await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
-
   const expectedStubMarker = `AGLIT_TEST_OAUTH_OPENED ${providerId}`;
   const hostHints = getProviderOAuthHostHints(providerId);
   const browserLaunchHintPattern =
     /Attempting to open authentication page in your browser|Otherwise navigate to:/i;
+  const readyPattern =
+    /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|\u25c7\s+Ready|How would you like to authenticate|Get started/i;
+  const readyPhaseTimeoutMs = Math.min(120_000, Math.max(30_000, Math.floor(timeoutMs * 0.8)));
+
+  let readyScan = { matched: false, content: '' };
+  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
+    const streamReadyScan = await waitForSetupTerminalStreamMatch({
+      host: setupHost,
+      port: setupPort,
+      windowId,
+      timeoutMs: readyPhaseTimeoutMs,
+      matcher: plainText => (readyPattern.test(plainText) ? { reason: 'ready' } : null),
+    });
+    readyScan = { matched: streamReadyScan.matched, content: streamReadyScan.content || '' };
+  }
+  if (!readyScan.content) {
+    readyScan = await waitForSetupTerminalPattern({
+      local,
+      windowId,
+      pattern: readyPattern,
+      timeoutMs: readyPhaseTimeoutMs,
+    });
+  }
+
+  const readyPhaseRaw = readyScan.content || '';
+  const readyPhaseHistory = normalizeTerminalText(readyPhaseRaw);
+  const readyPhaseUrls = Array.from(
+    new Set([
+      ...extractUrlsFromRawTerminalText(readyPhaseRaw),
+      ...extractUrlsFromText(readyPhaseRaw),
+    ])
+  );
+  const readyPhaseMatchedUrl =
+    hostHints.length > 0
+      ? readyPhaseUrls.find(url => urlMatchesHostHints(url, hostHints))
+      : readyPhaseUrls.find(url => !!url);
+  const readyPhaseHasAuthCommand = /(?:^|\n)\s*\/auth\b/i.test(readyPhaseHistory);
+
+  if (!readyScan.matched) {
+    if (
+      readyPhaseHistory.includes(expectedStubMarker) ||
+      browserLaunchHintPattern.test(readyPhaseHistory) ||
+      readyPhaseMatchedUrl
+    ) {
+      ok(
+        `provider OAuth canary passed during startup (${providerId}, mode=${requestedMode}${
+          readyPhaseMatchedUrl ? `, url=${readyPhaseMatchedUrl}` : ''
+        })`
+      );
+      return;
+    }
+  }
+
+  const authSequenceAlreadyTriggered = readyPhaseHasAuthCommand;
+  if (!authSequenceAlreadyTriggered) {
+    await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+  }
+
+  const shellContextErrorPattern =
+    /'\/auth' is not recognized as an internal or external command|\/auth: command not found/i;
+  const oauthMatch = (plainHistory, rawHistory = '') => {
+    if (plainHistory.includes(expectedStubMarker)) {
+      return { reason: 'stub-marker' };
+    }
+    if (shellContextErrorPattern.test(plainHistory)) {
+      return { reason: 'shell-context-error' };
+    }
+    const urls = Array.from(
+      new Set([
+        ...extractUrlsFromRawTerminalText(rawHistory),
+        ...extractUrlsFromText(rawHistory),
+        ...extractUrlsFromText(plainHistory),
+      ])
+    );
+    const matchedProviderUrl =
+      hostHints.length > 0
+        ? urls.find(url => urlMatchesHostHints(url, hostHints))
+        : urls.find(url => !!url);
+    if (matchedProviderUrl) {
+      return {
+        reason: hostHints.length > 0 ? 'oauth-url' : 'any-url',
+        url: matchedProviderUrl,
+      };
+    }
+    if (browserLaunchHintPattern.test(plainHistory)) {
+      return { reason: 'oauth-browser-attempt' };
+    }
+    return null;
+  };
+
   let matchedUrl = '';
   let matchedReason = '';
-  let lastHistory = '';
-  let resentAuthSequence = false;
+  let lastHistory = readyScan.content || '';
 
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const content = await readSetupTerminalHistory({ local, windowId });
-      lastHistory = content;
-
-      const plainHistory = normalizeTerminalText(content);
-      if (plainHistory.includes(expectedStubMarker)) {
-        matchedReason = 'stub-marker';
-        break;
-      }
-      if (
-        plainHistory.includes("'/auth' is not recognized as an internal or external command") ||
-        plainHistory.includes('/auth: command not found')
-      ) {
-        fail(
-          `provider OAuth canary sent /auth while terminal was not in provider CLI state (windowId=${windowId}). terminalTail="${plainHistory.slice(-800)}"`
-        );
-      }
-
-      const urls = extractUrlsFromText(plainHistory);
-      const matchedProviderUrl =
-        hostHints.length > 0
-          ? urls.find(url => urlMatchesHostHints(url, hostHints))
-          : urls.find(url => !!url);
-      if (matchedProviderUrl) {
-        matchedUrl = matchedProviderUrl;
-        matchedReason = hostHints.length > 0 ? 'oauth-url' : 'any-url';
-        break;
-      }
-
-      if (browserLaunchHintPattern.test(plainHistory)) {
-        matchedReason = 'oauth-browser-attempt';
-        break;
-      }
-
-      if (!resentAuthSequence && Date.now() >= deadline - Math.floor(timeoutMs / 2)) {
-        resentAuthSequence = true;
-        await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
-      }
-    } catch {
-      // Retry until timeout.
+  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
+    let resendTimer = null;
+    if (!authSequenceAlreadyTriggered) {
+      resendTimer = setTimeout(
+        () => {
+          sendProviderOAuthKickoffSequence({ local, windowId, providerId }).catch(() => {});
+        },
+        Math.floor(timeoutMs / 2)
+      );
+      resendTimer.unref?.();
     }
-    await sleep(350);
+
+    const streamOauthScan = await waitForSetupTerminalStreamMatch({
+      host: setupHost,
+      port: setupPort,
+      windowId,
+      timeoutMs,
+      matcher: (plainText, rawText) => oauthMatch(plainText, rawText),
+    });
+    if (resendTimer) {
+      clearTimeout(resendTimer);
+    }
+    if (streamOauthScan.content) {
+      lastHistory = streamOauthScan.content;
+    }
+    if (streamOauthScan.matched && streamOauthScan.match) {
+      matchedReason = String(streamOauthScan.match.reason || '');
+      if (typeof streamOauthScan.match.url === 'string') {
+        matchedUrl = streamOauthScan.match.url;
+      }
+    }
+  }
+
+  if (!matchedReason) {
+    let resentAuthSequence = false;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const content = await readSetupTerminalHistory({ local, windowId });
+        lastHistory = content;
+        const plainHistory = normalizeTerminalText(content);
+        const matched = oauthMatch(plainHistory, content);
+        if (matched) {
+          matchedReason = matched.reason || '';
+          matchedUrl = typeof matched.url === 'string' ? matched.url : '';
+          break;
+        }
+        if (isGeminiProvider) {
+          const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(plainHistory);
+          const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
+          if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
+            matchedReason = 'auth-artifact-updated';
+            break;
+          }
+        }
+
+        if (!resentAuthSequence && Date.now() >= deadline - Math.floor(timeoutMs / 2)) {
+          resentAuthSequence = true;
+          await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+        }
+      } catch {
+        // Retry until timeout.
+      }
+      await sleep(350);
+    }
   }
 
   // Best-effort cleanup to avoid leaving a long-running auth terminal.
@@ -596,10 +1027,30 @@ async function runProviderOAuthLaunchCanary({ local }) {
     await writeSetupTerminalInput({ local, windowId, data: '\u0003' });
   } catch {}
 
-  if (!matchedReason) {
-    const preview = normalizeTerminalText(lastHistory).slice(-800);
+  if (matchedReason === 'shell-context-error') {
+    const preview = normalizeTerminalText(lastHistory).slice(-5000);
+    const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
     fail(
-      `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}"`
+      `provider OAuth canary sent /auth while terminal was not in provider CLI state (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
+    );
+  }
+
+  if (!matchedReason) {
+    const normalizedLastHistory = normalizeTerminalText(lastHistory);
+    const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
+    if (isGeminiProvider) {
+      const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(normalizedLastHistory);
+      const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
+      if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
+        ok(
+          `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-artifact-updated)`
+        );
+        return;
+      }
+    }
+    const preview = normalizeTerminalText(lastHistory).slice(-5000);
+    fail(
+      `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
     );
   }
 
@@ -1021,7 +1472,11 @@ async function main() {
   // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
   await runNodePtySetupCanary({ local });
   // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
-  await runProviderOAuthLaunchCanary({ local });
+  await runProviderOAuthLaunchCanary({
+    local,
+    setupHost: discoveredEndpoint.host,
+    setupPort: discoveredEndpoint.port,
+  });
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {

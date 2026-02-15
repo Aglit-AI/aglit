@@ -2016,8 +2016,9 @@ function generateReleaseNotes(version, { required = false } = {}) {
   return { notesPath, previousTag, compareLink };
 }
 
-async function createGitHubRelease(version, notesFilePath) {
+async function createGitHubRelease(version, notesFilePath, options = {}) {
   log('Creating GitHub release...');
+  const publish = options.publish !== false;
 
   const tagName = `v${version}`;
   const releaseName = `Desktop App v${version}`;
@@ -2095,11 +2096,21 @@ Automated release created from manual deployment.
     });
   }
 
-  // GitHub draft releases use an "untagged-..." prefix in download URLs.
-  // Runtime assets are version-addressed, so publish after upload.
-  run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
+  if (publish) {
+    // GitHub draft releases use an "untagged-..." prefix in download URLs.
+    // Runtime assets are version-addressed, so publish after upload.
+    run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
+    success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
+  } else {
+    log(`Release assets uploaded to draft ${tagName}; publish deferred until smoke checks finish.`);
+  }
 
-  success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
+  return {
+    tagName,
+    version,
+    url: `https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`,
+    published: publish,
+  };
 }
 
 function commitAndPush(version) {
@@ -2126,6 +2137,14 @@ function commitAndPush(version) {
   run(`git push origin ${tagName}`);
 
   success('Version committed and pushed');
+}
+
+function publishGitHubRelease(tagName) {
+  if (!tagName) {
+    throw new Error('Missing release tag name for publish step');
+  }
+  run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
+  success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
 }
 
 function showHelp() {
@@ -2347,20 +2366,46 @@ async function main() {
     // 3. Package installers (this also builds the app via pnpm run package)
     await packageInstallers({ noSign, version: newVersion });
 
-    // 3c. Post-package production smoke tests (must pass before creating a GitHub release).
-    await runPackagedSmokeTests({ version: newVersion });
-
-    const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
-
     if (buildOnly) {
+      // Build-only mode still enforces packaged smoke checks, but skips release uploads/publish.
+      await runPackagedSmokeTests({ version: newVersion });
       const releaseDir = getReleaseDir();
       success(`Build-only complete! Packaged version ${newVersion}.`);
       success(`Local artifacts: ${releaseDir}`);
       return;
     }
 
-    // 4. Create GitHub release
-    await createGitHubRelease(newVersion, notesPath);
+    const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
+
+    // 4. Run packaged smoke checks and release asset uploads concurrently.
+    // Final publish is gated on both succeeding.
+    log('Running packaged smoke tests and release asset uploads in parallel...');
+    const smokePromise = runPackagedSmokeTests({ version: newVersion });
+    const releaseUploadPromise = createGitHubRelease(newVersion, notesPath, { publish: false });
+
+    const [smokeResult, releaseUploadResult] = await Promise.allSettled([
+      smokePromise,
+      releaseUploadPromise,
+    ]);
+
+    const parallelErrors = [];
+    if (smokeResult.status === 'rejected') {
+      parallelErrors.push(
+        `packaged smoke tests failed: ${smokeResult.reason?.message || String(smokeResult.reason)}`
+      );
+    }
+    if (releaseUploadResult.status === 'rejected') {
+      parallelErrors.push(
+        `release asset upload failed: ${
+          releaseUploadResult.reason?.message || String(releaseUploadResult.reason)
+        }`
+      );
+    }
+    if (parallelErrors.length > 0) {
+      throw new Error(parallelErrors.join(' | '));
+    }
+
+    publishGitHubRelease(releaseUploadResult.value.tagName);
 
     // 5. Commit and push
     if (noBump) {
