@@ -126,6 +126,31 @@ interface TwoFactorChallengePayload {
 }
 
 const TWO_FACTOR_CODE_LENGTH = 6;
+const SESSION_VALIDATION_TRANSIENT_STATUSES = new Set([
+  0, 408, 425, 429, 500, 502, 503, 504, 522, 523, 524, 525, 530,
+]);
+const HTML_DOCUMENT_PREFIX_RE = /^\s*<(?:!doctype\s+html|html\b)/i;
+const USER_MODE_MAX_AUTO_RETRIES = 6;
+const PUBLIC_MODE_MAX_AUTO_RETRIES = 12;
+
+const isHtmlDocumentPayload = (value: string | null | undefined): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return HTML_DOCUMENT_PREFIX_RE.test(value.trim());
+};
+
+const sanitizeRemoteErrorMessage = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || isHtmlDocumentPayload(trimmed)) {
+    return null;
+  }
+  // Keep transient proxy errors concise in small mobile layouts.
+  return trimmed.length > 240 ? `${trimmed.slice(0, 237)}...` : trimmed;
+};
 
 const mapPlatformLabel = (platform: string): string | null => {
   const value = platform.toLowerCase();
@@ -350,9 +375,11 @@ export function RemoteChatPage() {
   );
   const clientInstanceIdRef = useRef<string>(getRemoteSessionClientId());
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
+  const isAuthenticatedRef = useRef(isAuthenticated);
   const requiresTwoFactorRef = useRef(requiresTwoFactor);
   const missingChallengeRetryRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
+  const validationRetryAttemptRef = useRef(0);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
@@ -685,6 +712,10 @@ export function RemoteChatPage() {
   // Keep requiresTwoFactorRef in sync with state so the callback can read
   // the latest value without needing requiresTwoFactor in the dependency array
   useEffect(() => {
+    isAuthenticatedRef.current = isAuthenticated;
+  }, [isAuthenticated]);
+
+  useEffect(() => {
     requiresTwoFactorRef.current = requiresTwoFactor;
   }, [requiresTwoFactor]);
 
@@ -693,6 +724,55 @@ export function RemoteChatPage() {
       if (!options?.silent) {
         setIsInitializing(true);
       }
+
+      const clearRetryState = () => {
+        validationRetryAttemptRef.current = 0;
+        if (retryTimerRef.current !== null) {
+          clearTimeout(retryTimerRef.current);
+          retryTimerRef.current = null;
+        }
+      };
+
+      const scheduleValidationRetry = ({
+        reason,
+        responseStatus,
+        isTimeout,
+      }: {
+        reason: string;
+        responseStatus?: number;
+        isTimeout?: boolean;
+      }): boolean => {
+        if (typeof window === 'undefined') {
+          return false;
+        }
+        if (retryTimerRef.current !== null) {
+          return true;
+        }
+
+        const maxAttempts = isPublicChat
+          ? PUBLIC_MODE_MAX_AUTO_RETRIES
+          : USER_MODE_MAX_AUTO_RETRIES;
+        const nextAttempt = validationRetryAttemptRef.current + 1;
+        if (nextAttempt > maxAttempts) {
+          return false;
+        }
+
+        validationRetryAttemptRef.current = nextAttempt;
+        const delayMs = Math.min(1200 * Math.pow(1.6, nextAttempt - 1), 10000);
+        console.warn('[RemoteChat] Session validation retry scheduled', {
+          reason,
+          responseStatus,
+          attempt: nextAttempt,
+          maxAttempts,
+          delayMs,
+          isTimeout: Boolean(isTimeout),
+        });
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          void runSessionValidation({ silent: true });
+        }, delayMs);
+        return true;
+      };
 
       try {
         const headers: Record<string, string> = {
@@ -750,11 +830,18 @@ export function RemoteChatPage() {
         }
 
         let payload: any = null;
+        let responseBodyText: string | null = null;
         try {
-          payload = await response.json();
+          responseBodyText = await response.text();
+          const trimmedBody = responseBodyText.trim();
+          if (trimmedBody.length > 0) {
+            payload = JSON.parse(trimmedBody);
+          }
         } catch {
           payload = null;
         }
+        const trimmedBody = typeof responseBodyText === 'string' ? responseBodyText.trim() : '';
+        const receivedHtmlDocument = isHtmlDocumentPayload(trimmedBody);
 
         if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
           setPublicChatAuthSessionId(payload.sessionId);
@@ -778,6 +865,7 @@ export function RemoteChatPage() {
           payload?.cryptoEnabled !== true &&
           !publicCryptoUpgradeAttemptedRef.current
         ) {
+          clearRetryState();
           publicCryptoUpgradeAttemptedRef.current = true;
           clearPublicChatAuthSessionId();
           setShowLoginDialog(true);
@@ -789,32 +877,66 @@ export function RemoteChatPage() {
           payload && typeof payload === 'object' && typeof payload.error === 'string'
             ? String(payload.error)
             : null;
-        const proxyErrorMessage =
+        const proxyErrorMessage = sanitizeRemoteErrorMessage(
           payload && typeof payload === 'object' && typeof payload.message === 'string'
             ? String(payload.message)
-            : null;
-        const proxyErrorHint =
+            : null
+        );
+        const proxyErrorHint = sanitizeRemoteErrorMessage(
           payload && typeof payload === 'object' && typeof payload.hint === 'string'
             ? String(payload.hint)
-            : null;
-        const looksLikeProxyError =
-          Boolean(proxyErrorCode) && Boolean(proxyErrorMessage) && payload?.authenticated !== true;
+            : null
+        );
+        const looksLikeProxyError = Boolean(proxyErrorCode) && payload?.authenticated !== true;
+        const normalizedProxyCode = proxyErrorCode?.toLowerCase() ?? '';
+        const isTransientProxyError =
+          normalizedProxyCode.includes('timeout') ||
+          normalizedProxyCode.includes('temporar') ||
+          normalizedProxyCode.includes('upstream') ||
+          normalizedProxyCode.includes('gateway') ||
+          normalizedProxyCode.includes('network');
+
+        if (
+          receivedHtmlDocument ||
+          SESSION_VALIDATION_TRANSIENT_STATUSES.has(response.status) ||
+          (looksLikeProxyError && isTransientProxyError)
+        ) {
+          const didScheduleRetry = scheduleValidationRetry({
+            reason: receivedHtmlDocument
+              ? 'html-response'
+              : looksLikeProxyError
+                ? `proxy-${normalizedProxyCode || 'error'}`
+                : 'transient-status',
+            responseStatus: response.status,
+          });
+          if (didScheduleRetry) {
+            if (requiresTwoFactorRef.current) {
+              setTwoFactorError('Connection interrupted. Retrying...');
+            } else if (!isAuthenticatedRef.current && !isPublicChat) {
+              setError('Connection interrupted. Retrying...');
+            }
+            return;
+          }
+        }
 
         if (looksLikeProxyError) {
-          const normalizedCode = proxyErrorCode?.toLowerCase() ?? '';
           if (
-            normalizedCode === 'auth_required' ||
+            normalizedProxyCode === 'auth_required' ||
             response.status === 401 ||
             response.status === 403
           ) {
+            clearRetryState();
             setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
-          } else if (normalizedCode.includes('tunnel')) {
+          } else if (normalizedProxyCode.includes('tunnel')) {
+            clearRetryState();
             const errorInfo = REMOTE_ACCESS_ERRORS.TUNNEL_UNREACHABLE;
             setError(
-              `${errorInfo.title} ${errorInfo.message}${proxyErrorHint ? ` ${proxyErrorHint}` : ''}`
+              `${errorInfo.title} ${errorInfo.message}${proxyErrorHint ? ` ${proxyErrorHint}` : ''}`.trim()
             );
           } else {
-            setError(`${proxyErrorMessage}${proxyErrorHint ? ` ${proxyErrorHint}` : ''}`);
+            clearRetryState();
+            const message = proxyErrorMessage || 'Unable to verify remote chat session.';
+            setError(`${message}${proxyErrorHint ? ` ${proxyErrorHint}` : ''}`.trim());
           }
           setRequiresTwoFactor(false);
           setIsAuthenticated(false);
@@ -832,6 +954,7 @@ export function RemoteChatPage() {
             payload.message.toLowerCase().includes('tunnel'));
 
         if (isDesktopUnavailable) {
+          clearRetryState();
           const errorInfo =
             response.status >= 500
               ? REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE
@@ -846,6 +969,7 @@ export function RemoteChatPage() {
         // If the response wasn't JSON, prefer showing a connectivity/auth message over the
         // public-chat API key prompt (which is not applicable in user-remote mode).
         if (!response.ok && payload === null) {
+          clearRetryState();
           if (response.status === 401 || response.status === 403) {
             setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
           } else {
@@ -862,6 +986,7 @@ export function RemoteChatPage() {
         }
 
         if (response.ok && payload === null) {
+          clearRetryState();
           const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
           setError(`${errorInfo.title} ${errorInfo.message}`);
           setRequiresTwoFactor(false);
@@ -900,6 +1025,7 @@ export function RemoteChatPage() {
                 errorMessage.includes('Encryption key not found') ||
                 errorMessage.includes('complete 2FA setup')
               ) {
+                clearRetryState();
                 console.log('[RemoteChat] Encryption keys missing, redirecting to 2FA');
                 clearRemoteSessionToken();
                 setRemoteSessionId(null);
@@ -922,6 +1048,7 @@ export function RemoteChatPage() {
             console.warn('[RemoteChat] Failed to check encryption keys:', keyError);
           }
           if (!hasKeys) {
+            clearRetryState();
             console.log('[RemoteChat] Server authenticated but no encryption keys, need 2FA');
             clearRemoteSessionToken();
             setRemoteSessionId(null);
@@ -953,6 +1080,7 @@ export function RemoteChatPage() {
               try {
                 const keyInfo = await getEncryptionKeyInfo();
                 if (keyInfo && keyInfo.publicKeyBase64 !== serverStoredClientKey) {
+                  clearRetryState();
                   console.warn('[RemoteChat] Client encryption key mismatch - reauth required', {
                     localKeyPrefix: keyInfo.publicKeyBase64.slice(0, 20),
                     serverKeyPrefix: serverStoredClientKey.slice(0, 20),
@@ -976,10 +1104,7 @@ export function RemoteChatPage() {
           }
 
           setError(null);
-          if (retryTimerRef.current !== null) {
-            clearTimeout(retryTimerRef.current);
-            retryTimerRef.current = null;
-          }
+          clearRetryState();
           encryptionRepairAttemptedRef.current = false;
           setIsAuthenticated(true);
           setShowLoginDialog(false);
@@ -1024,6 +1149,7 @@ export function RemoteChatPage() {
         }
 
         if (requiresTwoFactorAuth) {
+          clearRetryState();
           if (
             reason === 'invalid_session' ||
             reason === 'revoked' ||
@@ -1077,6 +1203,7 @@ export function RemoteChatPage() {
         }
 
         if (payload?.requiresApiKey === true) {
+          clearRetryState();
           if (!isPublicChat) {
             const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
             setError(`${errorInfo.title} ${errorInfo.message}`);
@@ -1103,6 +1230,7 @@ export function RemoteChatPage() {
         ) {
           const hasKey = await hasCryptoKey(payload.sessionId);
           if (!hasKey) {
+            clearRetryState();
             clearPublicChatAuthSessionId();
             setShowLoginDialog(true);
             setIsAuthenticated(false);
@@ -1111,16 +1239,14 @@ export function RemoteChatPage() {
         }
 
         if (payload?.requiresApiKey === false) {
+          clearRetryState();
           setError(null);
-          if (retryTimerRef.current !== null) {
-            clearTimeout(retryTimerRef.current);
-            retryTimerRef.current = null;
-          }
           setIsAuthenticated(true);
           setShowLoginDialog(false);
           return;
         }
 
+        clearRetryState();
         setIsAuthenticated(false);
         if (isPublicChat) {
           setShowLoginDialog(true);
@@ -1135,42 +1261,50 @@ export function RemoteChatPage() {
         const isNetworkError =
           isTimeout ||
           (validationError instanceof TypeError && /fetch|network/i.test(validationError.message));
-        const scheduleRetry = () => {
-          if (retryTimerRef.current !== null) {
+
+        if (isNetworkError) {
+          const didScheduleRetry = scheduleValidationRetry({
+            reason: 'network-error',
+            isTimeout,
+          });
+          if (didScheduleRetry) {
+            if (requiresTwoFactorRef.current) {
+              setTwoFactorError(
+                isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
+              );
+            } else if (!isAuthenticatedRef.current && !isPublicChat) {
+              setError(
+                isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
+              );
+            }
             return;
           }
-          retryTimerRef.current = window.setTimeout(() => {
-            retryTimerRef.current = null;
-            void runSessionValidation({ silent: true });
-          }, 5000);
-        };
+        }
 
-        // On network error while on 2FA screen, stay on 2FA and show error + schedule retry
-        if (isNetworkError && requiresTwoFactorRef.current) {
-          console.log('[RemoteChat] Network error on 2FA screen, will auto-retry in 5s');
+        clearRetryState();
+
+        if (requiresTwoFactorRef.current) {
           setTwoFactorError(
-            isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
+            isTimeout
+              ? 'Connection timed out. Request a new code if this continues.'
+              : 'Connection lost. Request a new code if this continues.'
           );
-          // Auto-retry after 5 seconds
-          scheduleRetry();
+          return;
+        }
+
+        if (isNetworkError && isAuthenticatedRef.current) {
+          // Preserve the existing chat view if we were already connected.
+          return;
+        }
+
+        setIsAuthenticated(false);
+        setRequiresTwoFactor(false);
+        if (isPublicChat) {
+          setShowLoginDialog(true);
         } else {
-          // Default behavior: show login dialog or desktop unreachable error
-          setIsAuthenticated(false);
-          setRequiresTwoFactor(false);
-          if (isPublicChat) {
-            setShowLoginDialog(true);
-            // Only auto-retry for public chat - users can dismiss and retry manually
-            if (isNetworkError) {
-              scheduleRetry();
-            }
-          } else {
-            // For user-remote mode, show desktop unreachable error
-            // Don't auto-retry to avoid infinite request spam when desktop is offline
-            // User can close the chat and try again from the mobile app's home screen
-            const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
-            setError(`${errorInfo.title} ${errorInfo.message}`);
-            setShowLoginDialog(false);
-          }
+          const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
+          setError(`${errorInfo.title} ${errorInfo.message}`);
+          setShowLoginDialog(false);
         }
       } finally {
         if (!options?.silent) {
@@ -1180,6 +1314,16 @@ export function RemoteChatPage() {
     },
     [remoteChatAuthPath, isPublicChat]
   );
+
+  useEffect(() => {
+    return () => {
+      if (retryTimerRef.current !== null) {
+        clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = null;
+      }
+      validationRetryAttemptRef.current = 0;
+    };
+  }, []);
 
   // Auto-request 2FA challenge if we're on 2FA screen but don't have a challenge yet
   useEffect(() => {
@@ -1531,11 +1675,19 @@ export function RemoteChatPage() {
         }
 
         let payload: any = null;
+        let responseBodyText: string | null = null;
         try {
-          payload = await response.json();
+          responseBodyText = await response.text();
+          const trimmedBody = responseBodyText.trim();
+          if (trimmedBody.length > 0) {
+            payload = JSON.parse(trimmedBody);
+          }
         } catch {
           payload = null;
         }
+        const responseMessage = sanitizeRemoteErrorMessage(
+          payload && typeof payload?.message === 'string' ? payload.message : null
+        );
 
         if (response.ok && payload?.authenticated) {
           const sessionToken =
@@ -1640,16 +1792,16 @@ export function RemoteChatPage() {
 
         const reason = payload?.reason ?? null;
         if (reason === 'invalid_code') {
-          setTwoFactorError(payload?.message ?? 'Invalid code. Please try again.');
+          setTwoFactorError(responseMessage ?? 'Invalid code. Please try again.');
         } else if (
           reason === 'challenge_expired' ||
           reason === 'challenge_not_found' ||
           reason === 'challenge_revoked'
         ) {
-          setTwoFactorError(payload?.message ?? 'Code expired. Request a new one.');
+          setTwoFactorError(responseMessage ?? 'Code expired. Request a new one.');
           void runSessionValidation({ silent: true });
         } else {
-          setTwoFactorError(payload?.message ?? 'Unable to verify the code. Please try again.');
+          setTwoFactorError(responseMessage ?? 'Unable to verify the code. Please try again.');
         }
       } catch (error) {
         console.error('Failed to verify two-factor code:', error);
