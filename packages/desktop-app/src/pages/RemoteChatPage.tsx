@@ -466,6 +466,7 @@ export function RemoteChatPage() {
   const pendingScenarioIdRef = useRef<string | null>(null);
   const sessionIdParamRef = useRef<string | null>(null);
   const explicitSessionIdsRef = useRef<Set<string>>(new Set());
+  const fetchedAgentIdsRef = useRef<Set<string>>(new Set());
   const encryptionRepairAttemptedRef = useRef(false);
   const publicCryptoUpgradeAttemptedRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
@@ -2532,7 +2533,9 @@ export function RemoteChatPage() {
     };
   }, [sessionIdParam, agentId, isAuthenticated]);
 
-  // Load agent info from API if not injected (fallback)
+  // Load agent info from API if not injected (fallback).
+  // Always hydrate at least once per agent ID so wakeWords and provider settings
+  // are fresh even when local cache restores a partial agent shape.
   useEffect(() => {
     if (!isAuthenticated) {
       return;
@@ -2540,14 +2543,6 @@ export function RemoteChatPage() {
 
     if (hasInjectedAgent) {
       return; // Already hydrated from server-rendered payload
-    }
-
-    const hasAgentWithProvider =
-      agent &&
-      typeof agent.providerSettings?.chatProvider === 'string' &&
-      agent.providerSettings.chatProvider.trim().length > 0;
-    if (hasAgentWithProvider) {
-      return; // Already hydrated with full agent data
     }
 
     const loadAgent = async () => {
@@ -2574,6 +2569,25 @@ export function RemoteChatPage() {
           return;
         }
 
+        const normalizedCurrentAgentId =
+          typeof agent?.id === 'string' && agent.id.trim().length > 0 ? agent.id.trim() : null;
+        const hasCurrentAgentWithVoiceConfig =
+          normalizedCurrentAgentId === effectiveId &&
+          typeof agent?.providerSettings?.chatProvider === 'string' &&
+          agent.providerSettings.chatProvider.trim().length > 0 &&
+          Array.isArray(agent?.wakeWords);
+        if (hasCurrentAgentWithVoiceConfig) {
+          fetchedAgentIdsRef.current.add(effectiveId);
+          setIsInitializing(false);
+          return;
+        }
+
+        if (fetchedAgentIdsRef.current.has(effectiveId)) {
+          setIsInitializing(false);
+          return;
+        }
+        fetchedAgentIdsRef.current.add(effectiveId);
+
         setAgentId(effectiveId);
 
         const response = await executeTool({
@@ -2589,9 +2603,17 @@ export function RemoteChatPage() {
 
         if (resolvedAgent) {
           setAgent(normalizeAgentForRemoteChat(resolvedAgent));
+        } else {
+          fetchedAgentIdsRef.current.delete(effectiveId);
         }
         setIsInitializing(false);
       } catch (error) {
+        const fallbackId =
+          (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null) ??
+          null;
+        if (fallbackId) {
+          fetchedAgentIdsRef.current.delete(fallbackId);
+        }
         console.error('Failed to load agent:', error);
         setError('Failed to load chat interface. Please check the URL and try again.');
         setIsInitializing(false);
@@ -2599,7 +2621,7 @@ export function RemoteChatPage() {
     };
 
     loadAgent();
-  }, [isAuthenticated, agent, hasInjectedAgent]);
+  }, [isAuthenticated, agent, hasInjectedAgent, agentId]);
 
   // Get live streams for the current session (subscribe directly to the store)
   const [liveStreamMap, setLiveStreamMap] = useState<Record<string, LiveStream> | null>(() => {

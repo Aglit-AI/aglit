@@ -206,8 +206,13 @@ const buildConfigPayload = (
   wakeWords: string[]
 ): Record<string, unknown> => {
   const isWakeWordSummonListener = primarySub.agentId === 'wake-word-summon-listener';
+  const context = chatAPI.getContext();
+  const isRemoteContext = context === 'user-remote' || context === 'public-remote';
   const shouldDisableWakeWord =
-    !isWakeWordSummonListener && primarySub.serverLoop && state.connectionReasons.has('voiceChat');
+    !isRemoteContext &&
+    !isWakeWordSummonListener &&
+    primarySub.serverLoop &&
+    state.connectionReasons.has('voiceChat');
 
   return {
     // Persist user utterance clips when the user has explicitly enabled continuous
