@@ -2,19 +2,21 @@ type AnywhereAccessMobileStepProps = {
   acknowledged: boolean;
   onOpenIos: () => void;
   onOpenAndroid: () => void;
+  advanceLabel?: string;
 };
 
 export function AnywhereAccessMobileStep({
   acknowledged,
   onOpenIos,
   onOpenAndroid,
+  advanceLabel = 'Continue',
 }: AnywhereAccessMobileStepProps) {
   return (
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div>
         <p className="text-lg font-semibold text-slate-100">Download Anywhere Access mobile app</p>
         <p className="mt-1 text-slate-300">
-          Optional. Install on iOS or Android, or press Continue to skip.
+          Optional. Install on iOS or Android, or press {advanceLabel} to skip.
         </p>
       </div>
 

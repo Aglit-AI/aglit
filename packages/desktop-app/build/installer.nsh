@@ -20,6 +20,60 @@
   Sleep 3000
 !macroend
 
+!macro CleanupLegacyInstallDir targetDir
+  Push $0
+  StrCpy $0 "${targetDir}"
+  ${if} "$0" != ""
+  ${andIf} "$0" != "$INSTDIR"
+    DetailPrint `Checking legacy install dir: $0`
+
+    ${if} ${FileExists} "$0\Uninstall ${PRODUCT_NAME}.exe"
+      DetailPrint `Running legacy uninstaller: $0\Uninstall ${PRODUCT_NAME}.exe`
+      ExecWait '"$0\Uninstall ${PRODUCT_NAME}.exe" /S _?=$0'
+    ${elseif} ${FileExists} "$0\Uninstall Aglit.AI.exe"
+      DetailPrint `Running legacy uninstaller: $0\Uninstall Aglit.AI.exe`
+      ExecWait '"$0\Uninstall Aglit.AI.exe" /S _?=$0'
+    ${elseif} ${FileExists} "$0\Uninstall.exe"
+      DetailPrint `Running legacy uninstaller: $0\Uninstall.exe`
+      ExecWait '"$0\Uninstall.exe" /S _?=$0'
+    ${endif}
+
+    # Best-effort cleanup in case uninstaller is missing/corrupt or partially removed.
+    RMDir /r "$0"
+  ${endif}
+
+  Pop $0
+!macroend
+
+!macro CleanupLegacyUpdaterCache
+  # Remove stale updater cache dirs that can trap users on an old/corrupted pending installer.
+  RMDir /r "$LOCALAPPDATA\@aglit-aidesktop-app-updater\pending"
+  RMDir /r "$LOCALAPPDATA\@aglit-ai-updater\pending"
+  Delete "$LOCALAPPDATA\@aglit-aidesktop-app-updater\installer-version.json"
+  Delete "$LOCALAPPDATA\@aglit-ai-updater\installer-version.json"
+!macroend
+
+!macro CleanupLegacyRegistryKeys
+  # Remove stale uninstall keys from legacy product naming variants.
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Aglit.AI"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\AglitAI"
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\Aglit.AI"
+  DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\AglitAI"
+!macroend
+
+!macro CleanupLegacyInstalls
+  # Legacy per-user install locations.
+  !insertmacro CleanupLegacyInstallDir "$LOCALAPPDATA\Programs\Aglit.AI"
+  !insertmacro CleanupLegacyInstallDir "$LOCALAPPDATA\Programs\AglitAI"
+  !insertmacro CleanupLegacyInstallDir "$LOCALAPPDATA\Aglit.AI"
+  !insertmacro CleanupLegacyInstallDir "$LOCALAPPDATA\AglitAI"
+
+  # Legacy all-users locations.
+  !insertmacro CleanupLegacyInstallDir "$PROGRAMFILES\Aglit.AI"
+  !insertmacro CleanupLegacyInstallDir "$PROGRAMFILES\AglitAI"
+  !insertmacro CleanupLegacyInstallDir "$PROGRAMFILES\Aglit AI"
+!macroend
+
 !macro SeedWindowsUpdaterCache cacheDirName
   Push $0
   Push $1
@@ -46,6 +100,11 @@
 !macroend
 
 !macro customInstall
+  # Always pre-clean stale/corrupted legacy installs and updater state first.
+  !insertmacro CleanupLegacyInstalls
+  !insertmacro CleanupLegacyUpdaterCache
+  !insertmacro CleanupLegacyRegistryKeys
+
   # Seed differential-update baseline on first install from the installer binary itself.
   !insertmacro SeedWindowsUpdaterCache "@aglit-aidesktop-app-updater"
   !insertmacro SeedWindowsUpdaterCache "@aglit-ai-updater"
@@ -70,4 +129,21 @@
   CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
   CreateDirectory "$SMPROGRAMS\${PRODUCT_NAME}"
   CreateShortCut "$SMPROGRAMS\${PRODUCT_NAME}\${PRODUCT_NAME}.lnk" "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+!macroend
+
+!macro customUnInstall
+  # Ensure any lingering app/background processes are terminated before uninstall cleanup.
+  !insertmacro customCheckAppRunning
+
+  # Remove stale shortcuts from legacy naming variants.
+  Delete "$DESKTOP\${PRODUCT_NAME}.lnk"
+  Delete "$SMPROGRAMS\${PRODUCT_NAME}.lnk"
+  Delete "$SMPROGRAMS\Aglit AI.lnk"
+  Delete "$SMPROGRAMS\Aglit.AI.lnk"
+  RMDir /r "$SMPROGRAMS\${PRODUCT_NAME}"
+
+  # Remove legacy install remnants and stale updater cache.
+  !insertmacro CleanupLegacyInstalls
+  !insertmacro CleanupLegacyUpdaterCache
+  !insertmacro CleanupLegacyRegistryKeys
 !macroend

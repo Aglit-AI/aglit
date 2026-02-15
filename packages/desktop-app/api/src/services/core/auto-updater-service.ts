@@ -163,7 +163,6 @@ export class AutoUpdaterService extends EventEmitter {
       console.warn('⚠️ Custom auto-update feed URL is empty, skipping override.');
       return false;
     }
-
     try {
       // Validate URL - throws if invalid
       new URL(trimmedUrl);
@@ -938,8 +937,15 @@ export class AutoUpdaterService extends EventEmitter {
       console.log(
         `🚀 [AutoUpdater] Launching pending installer (${silent ? 'silent' : 'interactive'}).`
       );
-      this.launchWindowsInstallerWithPreKill(installerPath, { silent, relaunchExePath });
-      return true;
+      const launched = this.launchWindowsInstallerWithPreKill(installerPath, {
+        silent,
+        relaunchExePath,
+      });
+      if (!launched) {
+        this.windowsInstallerLaunchInProgress = false;
+        windowsInstallerLaunchGlobalInProgress = false;
+      }
+      return launched;
     } catch (error) {
       this.windowsInstallerLaunchInProgress = false;
       windowsInstallerLaunchGlobalInProgress = false;
@@ -2627,12 +2633,17 @@ export class AutoUpdaterService extends EventEmitter {
         this.windowsInstallerLaunchInProgress = true;
         windowsInstallerLaunchGlobalInProgress = true;
         console.log('🪟 [AutoUpdater] Launching Windows installer via helper...');
-        this.launchWindowsInstallerWithPreKill(pending.installerPath, {
+        const launched = this.launchWindowsInstallerWithPreKill(pending.installerPath, {
           // Use silent mode in helper path so install is deterministic when app exits first.
           silent: true,
           relaunchExePath: process.execPath,
         });
-        return true;
+        if (!launched) {
+          this.windowsInstallerLaunchInProgress = false;
+          windowsInstallerLaunchGlobalInProgress = false;
+          this.emitUpdateError(new Error('Failed to launch Windows installer helper.'));
+        }
+        return launched;
       }
     }
 
@@ -2743,15 +2754,16 @@ export class AutoUpdaterService extends EventEmitter {
   private launchWindowsInstallerWithPreKill(
     installerPath: string,
     { silent, relaunchExePath }: { silent: boolean; relaunchExePath?: string | null }
-  ): void {
+  ): boolean {
     if (process.platform !== 'win32') {
-      return;
+      return false;
     }
 
     if (!fs.existsSync(installerPath)) {
       this.windowsInstallerLaunchInProgress = false;
+      windowsInstallerLaunchGlobalInProgress = false;
       console.warn(`⚠️ [AutoUpdater] Installer not found at ${installerPath}`);
-      return;
+      return false;
     }
 
     const args = silent ? ['--updated', '/S'] : ['--updated'];
@@ -2774,21 +2786,27 @@ export class AutoUpdaterService extends EventEmitter {
       "Get-Process | Where-Object { ($_.Path -and ($_.Path -like '*\\\\Aglit AI\\\\*' -or $_.Path -like '*\\\\Aglit.AI\\\\*')) -or ($_.CommandLine -and $_.CommandLine -like '*Aglit AI*') } | Stop-Process -Force -ErrorAction SilentlyContinue;",
       "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine -like '*\\\\Aglit AI\\\\chrome-native-host\\\\*' } | ForEach-Object { try { Stop-Process -Id $_.ProcessId -Force -ErrorAction Stop } catch {} };",
       `$installerProc = Start-Process -FilePath ${quotedInstaller} -ArgumentList ${argumentListLiteral} -PassThru -Wait -ErrorAction SilentlyContinue;`,
-      'if ($installerProc -and $installerProc.ExitCode -eq 0) {',
       `  $relaunchPath = ${quotedRelaunchPath};`,
-      '  if ($relaunchPath -and (Test-Path $relaunchPath)) {',
-      '    Start-Sleep -Milliseconds 1200;',
-      '    Start-Process -FilePath $relaunchPath -ErrorAction SilentlyContinue;',
+      "  $candidatePaths = @($relaunchPath, (Join-Path $env:LOCALAPPDATA 'Programs\\Aglit AI\\Aglit AI.exe'), (Join-Path $env:ProgramFiles 'Aglit AI\\Aglit AI.exe'));",
+      "  if ($env:'ProgramFiles(x86)') { $candidatePaths += (Join-Path $env:'ProgramFiles(x86)' 'Aglit AI\\Aglit AI.exe') }",
+      '  $candidatePaths = $candidatePaths | Where-Object { $_ -and $_.Trim().Length -gt 0 } | Select-Object -Unique;',
+      '  $launched = $false;',
+      '  for ($attempt = 0; $attempt -lt 24 -and -not $launched; $attempt++) {',
+      '    foreach ($candidate in $candidatePaths) {',
+      '      if (Test-Path $candidate) {',
+      '        try {',
+      '          Start-Sleep -Milliseconds 250;',
+      '          Start-Process -FilePath $candidate -ErrorAction Stop;',
+      '          $launched = $true;',
+      '          break;',
+      '        } catch {}',
+      '      }',
+      '    }',
+      '    if (-not $launched) { Start-Sleep -Milliseconds 400 }',
       '  }',
-      '} else {',
-      `  $relaunchPath = ${quotedRelaunchPath};`,
-      '  if ($relaunchPath -and (Test-Path $relaunchPath)) {',
-      '    Start-Sleep -Milliseconds 800;',
-      '    Start-Process -FilePath $relaunchPath -ErrorAction SilentlyContinue;',
-      '  }',
-      '}',
     ].join(' ');
 
+    let helperLaunched = false;
     try {
       const child = spawn(
         'powershell.exe',
@@ -2796,16 +2814,25 @@ export class AutoUpdaterService extends EventEmitter {
         { detached: true, stdio: 'ignore', windowsHide: true }
       );
       child.unref();
+      helperLaunched = true;
     } catch (error) {
       this.windowsInstallerLaunchInProgress = false;
       windowsInstallerLaunchGlobalInProgress = false;
-      console.warn('⚠️ [AutoUpdater] Failed to launch installer helper:', error);
+      console.warn('[AutoUpdater] Failed to launch installer helper:', error);
+      return false;
     }
 
-    setTimeout(() => {
-      console.log('🔄 Exiting app for Windows installer...');
-      app.exit(0);
-    }, 500);
+    if (helperLaunched) {
+      setTimeout(() => {
+        console.log('[AutoUpdater] Exiting app for Windows installer...');
+        app.exit(0);
+      }, 500);
+      return true;
+    }
+
+    this.windowsInstallerLaunchInProgress = false;
+    windowsInstallerLaunchGlobalInProgress = false;
+    return false;
   }
 
   /**

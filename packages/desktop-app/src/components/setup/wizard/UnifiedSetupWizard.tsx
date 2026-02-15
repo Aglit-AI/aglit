@@ -77,6 +77,8 @@ export function UnifiedSetupWizard({
 
   const chromeJsPollingRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const chromeExtensionStatusInFlightRef = useRef(false);
+  const chromeExtensionStatusRef = useRef<any | null>(null);
+  const chromeExtensionStatusPromiseRef = useRef<Promise<any | null> | null>(null);
   const autoOpenCheckedRef = useRef(false);
   const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
   const geminiAutoLaunchAttemptedRef = useRef(false);
@@ -121,7 +123,7 @@ export function UnifiedSetupWizard({
       setGeminiReady(ready);
       return ready;
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to check Gemini status:', error);
+      console.warn('[UnifiedSetupWizard] Failed to check Gemini status:', error);
       return false;
     }
   }, []);
@@ -146,34 +148,46 @@ export function UnifiedSetupWizard({
   }, []);
 
   const refreshChromeExtensionStatus = useCallback(async () => {
-    if (chromeExtensionStatusInFlightRef.current) {
-      return chromeExtensionStatus;
+    if (chromeExtensionStatusPromiseRef.current) {
+      return chromeExtensionStatusPromiseRef.current;
     }
-    chromeExtensionStatusInFlightRef.current = true;
-    try {
-      await typedApi.post('/system/chrome-extension-ensure', undefined as never);
-      const response = (await typedApi.get('/system/chrome-extension-status')) as any;
 
-      if (
-        response?.extensionInstalled &&
-        response?.connected === false &&
-        response?.nativeHostManifestExists === false
-      ) {
-        try {
-          await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
-        } catch (error) {
-          console.warn('⚠️ [UnifiedSetupWizard] Failed to install native host:', error);
+    const request = (async () => {
+      chromeExtensionStatusInFlightRef.current = true;
+      try {
+        await typedApi.post('/system/chrome-extension-ensure', undefined as never);
+        const response = (await typedApi.get('/system/chrome-extension-status')) as any;
+
+        if (
+          response?.extensionInstalled &&
+          response?.connected === false &&
+          response?.nativeHostManifestExists === false
+        ) {
+          try {
+            await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
+          } catch (error) {
+            console.warn('⚠️ [UnifiedSetupWizard] Failed to install native host:', error);
+          }
         }
-      }
 
-      setChromeExtensionStatus(response);
-      return response;
-    } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Chrome extension status check failed:', error);
-      return null;
-    } finally {
-      chromeExtensionStatusInFlightRef.current = false;
-    }
+        chromeExtensionStatusRef.current = response;
+        setChromeExtensionStatus(response);
+        return response;
+      } catch (error) {
+        console.warn('⚠️ [UnifiedSetupWizard] Chrome extension status check failed:', error);
+        return chromeExtensionStatusRef.current;
+      } finally {
+        chromeExtensionStatusInFlightRef.current = false;
+        chromeExtensionStatusPromiseRef.current = null;
+      }
+    })();
+
+    chromeExtensionStatusPromiseRef.current = request;
+    return request;
+  }, []);
+
+  useEffect(() => {
+    chromeExtensionStatusRef.current = chromeExtensionStatus;
   }, [chromeExtensionStatus]);
 
   const checkChromeJsStatus = useCallback(async () => {
@@ -186,7 +200,7 @@ export function UnifiedSetupWizard({
       setChromeJsStatus(next);
       return next;
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Chrome JS access check failed:', error);
+      console.warn('[UnifiedSetupWizard] Chrome JS access check failed:', error);
       return chromeJsStatus;
     }
   }, [chromeJsStatus]);
@@ -469,15 +483,44 @@ export function UnifiedSetupWizard({
     }
   }, [isOpen]);
 
+  const sendGeminiAuthSequence = useCallback(
+    (reason: 'initial' | 'retry') => {
+      const lineBreak = isWindows ? '\r\n' : '\r';
+      const commands = ['', '', '/auth', 'auth', ''];
+      const baseDelay = reason === 'retry' ? 120 : 220;
+      const stepDelay = isWindows ? 420 : 320;
+
+      commands.forEach((command, index) => {
+        const payload = command ? `${command}${lineBreak}` : lineBreak;
+        setTimeout(
+          () => {
+            geminiTerminalState.sendInput?.(payload);
+          },
+          baseDelay + index * stepDelay
+        );
+      });
+
+      if (isWindows) {
+        setTimeout(
+          () => {
+            geminiTerminalState.sendInput?.(lineBreak);
+          },
+          baseDelay + commands.length * stepDelay + 650
+        );
+      }
+    },
+    [geminiTerminalState.sendInput, isWindows]
+  );
+
   useEffect(() => {
     if (!isOpen || currentStepKey !== 'gemini' || !geminiTerminalWindowId) {
       return;
     }
     const timer = setTimeout(() => {
-      geminiTerminalState.sendInput?.('\r');
-    }, 400);
+      sendGeminiAuthSequence('initial');
+    }, 450);
     return () => clearTimeout(timer);
-  }, [currentStepKey, geminiTerminalState.sendInput, geminiTerminalWindowId, isOpen]);
+  }, [currentStepKey, geminiTerminalWindowId, isOpen, sendGeminiAuthSequence]);
 
   useEffect(() => {
     if (!isOpen || currentStepKey !== 'gemini' || geminiTerminalState.status !== 'ended') {
@@ -508,8 +551,31 @@ export function UnifiedSetupWizard({
     refreshChromeExtensionStatus,
   ]);
 
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const refreshOnFocus = () => {
+      if (currentStepKey === 'chrome-extension') {
+        void refreshChromeExtensionStatus();
+      } else if (currentStepKey === 'gemini') {
+        void checkGeminiReady();
+      }
+    };
+
+    window.addEventListener('focus', refreshOnFocus);
+    return () => window.removeEventListener('focus', refreshOnFocus);
+  }, [checkGeminiReady, currentStepKey, isOpen, refreshChromeExtensionStatus]);
+
   const handleStartGeminiQuickStart = useCallback(
     async (options?: { manual?: boolean }) => {
+      if (options?.manual && geminiTerminalWindowId) {
+        setGeminiErrorMessage(null);
+        sendGeminiAuthSequence('retry');
+        void checkGeminiReady();
+        return;
+      }
       if (geminiLaunching) {
         return;
       }
@@ -548,7 +614,14 @@ export function UnifiedSetupWizard({
         setGeminiLaunching(false);
       }
     },
-    [geminiLaunching, isWindows, primeGeminiProviderDefaults]
+    [
+      checkGeminiReady,
+      geminiLaunching,
+      geminiTerminalWindowId,
+      isWindows,
+      primeGeminiProviderDefaults,
+      sendGeminiAuthSequence,
+    ]
   );
 
   useEffect(() => {
@@ -568,7 +641,7 @@ export function UnifiedSetupWizard({
     try {
       await window.electronAPI?.openExternal?.(CHROME_EXTENSION_STORE_URL);
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to open Chrome Web Store:', error);
+      console.warn('[UnifiedSetupWizard] Failed to open Chrome Web Store:', error);
     }
   }, []);
 
@@ -576,7 +649,7 @@ export function UnifiedSetupWizard({
     try {
       await copyToClipboard(CHROME_EXTENSION_STORE_URL);
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to copy Chrome Web Store URL:', error);
+      console.warn('[UnifiedSetupWizard] Failed to copy Chrome Web Store URL:', error);
     }
   }, []);
 
@@ -598,13 +671,24 @@ export function UnifiedSetupWizard({
     } catch {
       await window.electronAPI?.openExternal?.(detailsUrl);
     }
-  }, [chromeExtensionStatus?.extensionId, getChromeExtensionDetailsUrl, isWindows]);
+    setTimeout(() => {
+      void refreshChromeExtensionStatus();
+    }, 900);
+    setTimeout(() => {
+      void refreshChromeExtensionStatus();
+    }, 2500);
+  }, [
+    chromeExtensionStatus?.extensionId,
+    getChromeExtensionDetailsUrl,
+    isWindows,
+    refreshChromeExtensionStatus,
+  ]);
 
   const handleCopyChromeExtensionDetailsUrl = useCallback(async () => {
     try {
       await copyToClipboard(getChromeExtensionDetailsUrl());
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to copy extension details URL:', error);
+      console.warn('[UnifiedSetupWizard] Failed to copy extension details URL:', error);
     }
   }, [getChromeExtensionDetailsUrl]);
 
@@ -612,7 +696,7 @@ export function UnifiedSetupWizard({
     try {
       await copyToClipboard('chrome://extensions/');
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to copy chrome://extensions URL:', error);
+      console.warn('[UnifiedSetupWizard] Failed to copy chrome://extensions URL:', error);
     }
   }, []);
 
@@ -636,7 +720,7 @@ export function UnifiedSetupWizard({
       await typedApi.post('/system/chrome-extension-download', undefined as never);
       setEnterpriseMaintenanceSkipped(true);
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Chrome extension download failed:', error);
+      console.warn('[UnifiedSetupWizard] Chrome extension download failed:', error);
     } finally {
       setChromeExtensionDownloadBusy(false);
     }
@@ -662,7 +746,7 @@ export function UnifiedSetupWizard({
         }
       }, 1500);
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Chrome JS setup failed:', error);
+      console.warn('[UnifiedSetupWizard] Chrome JS setup failed:', error);
     }
   }, [checkChromeJsStatus]);
 
@@ -676,7 +760,7 @@ export function UnifiedSetupWizard({
     try {
       await window.electronAPI?.openExternal?.(IOS_APP_STORE_URL);
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to open iOS App Store URL:', error);
+      console.warn('[UnifiedSetupWizard] Failed to open iOS App Store URL:', error);
     }
   }, []);
 
@@ -685,7 +769,7 @@ export function UnifiedSetupWizard({
     try {
       await window.electronAPI?.openExternal?.(ANDROID_PLAY_STORE_URL);
     } catch (error) {
-      console.warn('⚠️ [UnifiedSetupWizard] Failed to open Google Play URL:', error);
+      console.warn('[UnifiedSetupWizard] Failed to open Google Play URL:', error);
     }
   }, []);
 
@@ -796,6 +880,9 @@ export function UnifiedSetupWizard({
             onCopyDetails={() => {
               void handleCopyChromeExtensionDetailsUrl();
             }}
+            onRefreshStatus={() => {
+              void refreshChromeExtensionStatus();
+            }}
             onEnableFallback={() => {
               setShowChromeJsFallbackStep(true);
               setCurrentStepKey('chrome-js-fallback');
@@ -823,12 +910,14 @@ export function UnifiedSetupWizard({
             enabled={wakeWordSummonEnabled}
             skipped={smartSummonsSkipped}
             onEnable={handleEnableSmartSummons}
+            advanceLabel={isLastStep ? 'Finish setup' : 'Continue'}
           />
         );
       case 'anywhere-access-mobile':
         return (
           <AnywhereAccessMobileStep
             acknowledged={anywhereAccessMobileSkipped}
+            advanceLabel={isLastStep ? 'Finish setup' : 'Continue'}
             onOpenIos={() => {
               void handleOpenIosStore();
             }}
@@ -892,6 +981,7 @@ export function UnifiedSetupWizard({
     handleStartChromeJsSetup,
     handleStartGeminiQuickStart,
     isChromeExtensionReady,
+    isLastStep,
     isWindows,
     refreshChromeExtensionStatus,
     smartSummonsSkipped,

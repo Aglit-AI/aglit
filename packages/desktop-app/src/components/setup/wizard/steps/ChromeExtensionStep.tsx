@@ -5,6 +5,7 @@ type ChromeExtensionStepProps = {
   onCopyWebStore: () => void;
   onOpenDetails: () => void;
   onCopyDetails: () => void;
+  onRefreshStatus: () => void;
   onEnableFallback: () => void;
 };
 
@@ -15,6 +16,7 @@ export function ChromeExtensionStep({
   onCopyWebStore,
   onOpenDetails,
   onCopyDetails,
+  onRefreshStatus,
   onEnableFallback,
 }: ChromeExtensionStepProps) {
   return (
@@ -22,7 +24,9 @@ export function ChromeExtensionStep({
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-lg font-semibold text-slate-100">Chrome extension</p>
-          <p className="mt-1 text-slate-300">Complete these two steps, then press Continue.</p>
+          <p className="mt-1 text-slate-300">
+            Complete these two steps, then use Verify setup or continue below.
+          </p>
         </div>
         <button
           type="button"
@@ -88,17 +92,24 @@ export function ChromeExtensionStep({
             >
               Copy link
             </button>
+            <button
+              type="button"
+              onClick={onRefreshStatus}
+              className="inline-flex items-center justify-center rounded-full border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-100 transition hover:border-emerald-400/70 hover:bg-emerald-500/25"
+            >
+              Verify setup
+            </button>
           </div>
 
           <details className="mt-2">
             <summary className="cursor-pointer text-xs font-medium text-slate-200 underline underline-offset-2">
               Show screenshot
             </summary>
-            <div className="mt-2 overflow-hidden rounded-md border border-slate-700/70">
+            <div className="mt-2 overflow-auto rounded-md border border-slate-700/70">
               <img
                 src="/chrome-extension-user-scripts.png"
                 alt="Chrome extension details page with Allow user scripts toggle"
-                className="h-[280px] w-full object-cover object-center"
+                className="max-h-[240px] w-full object-contain bg-slate-900"
               />
             </div>
           </details>

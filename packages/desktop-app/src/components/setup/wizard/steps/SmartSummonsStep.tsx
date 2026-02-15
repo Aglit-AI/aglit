@@ -2,15 +2,22 @@ type SmartSummonsStepProps = {
   enabled: boolean;
   skipped: boolean;
   onEnable: () => void;
+  advanceLabel?: string;
 };
 
-export function SmartSummonsStep({ enabled, skipped, onEnable }: SmartSummonsStepProps) {
+export function SmartSummonsStep({
+  enabled,
+  skipped,
+  onEnable,
+  advanceLabel = 'Continue',
+}: SmartSummonsStepProps) {
   return (
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div>
         <p className="text-lg font-semibold text-slate-100">Enable Smart Summons</p>
         <p className="mt-1 text-slate-300">
-          Optional. Enable wake words to summon assistants hands-free, or press Continue to skip.
+          Optional. Enable wake words to summon assistants hands-free, or press {advanceLabel} to
+          skip.
         </p>
       </div>
 
