@@ -617,6 +617,9 @@ function getRequiredModuleForVenv(venvName) {
   if (venvName === 'whisper') {
     return process.platform === 'darwin' ? 'mlx_whisper' : 'whisper';
   }
+  if (venvName === 'kokoro-tts' && process.platform !== 'darwin') {
+    return 'kokoro_onnx';
+  }
   return null;
 }
 
@@ -626,9 +629,10 @@ function verifyVenvDependencies(venvName, venvPath) {
     return true;
   }
 
-  // Prefer a filesystem check over running Python. Running the venv python can be slow on first
-  // launch (codesign/quarantine checks, cold start), and a short spawnSync timeout can produce
-  // flaky false negatives.
+  // Prefer a filesystem check first to avoid unnecessary process launches.
+  // On Windows we still require a runtime probe because stale pyvenv.cfg can pass
+  // file checks while failing at runtime once PYTHONHOME is set to bundled python.
+  let moduleFoundOnDisk = false;
   try {
     const sitePackagesCandidates = [];
     if (process.platform === 'win32') {
@@ -647,11 +651,18 @@ function verifyVenvDependencies(venvName, venvPath) {
     for (const sitePackages of sitePackagesCandidates) {
       const initPath = path.join(sitePackages, requiredModule, '__init__.py');
       if (fs.existsSync(initPath)) {
-        return true;
+        moduleFoundOnDisk = true;
+        break;
       }
     }
   } catch {
     // Fall through to Python-based check.
+  }
+
+  const needsRuntimeProbe =
+    process.platform === 'win32' || process.env.AGLIT_FORCE_VENV_RUNTIME_PROBE === '1';
+  if (moduleFoundOnDisk && !needsRuntimeProbe) {
+    return true;
   }
 
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
@@ -665,7 +676,7 @@ function verifyVenvDependencies(venvName, venvPath) {
     pythonPath,
     [
       '-c',
-      `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`,
+      `import importlib.util, sys; import encodings; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`,
     ],
     {
       encoding: 'utf8',
@@ -680,7 +691,9 @@ function verifyVenvDependencies(venvName, venvPath) {
   }
 
   const stderr = (result.stderr || '').trim();
-  log(`❌ ${venvName} extracted but ${requiredModule} import failed${stderr ? `: ${stderr}` : ''}`);
+  log(
+    `❌ ${venvName} extracted but runtime probe failed (${requiredModule})${stderr ? `: ${stderr}` : ''}`
+  );
   return false;
 }
 
@@ -704,13 +717,17 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
     // Windows venvs ship a real python.exe and do not rely on relative symlinks.
     // The symlink repair logic below is POSIX-specific.
     if (isWindows) {
+      const usesBundledPython = isUsingBundledPython(pythonPath, destDir);
       const result = spawnSync(pythonPath, ['--version'], {
         encoding: 'utf8',
         timeout: 5000,
         env: getBundledPythonEnv(),
       });
-      if (result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
+      if (usesBundledPython && result.status === 0 && verifyVenvDependencies(venvName, venvPath)) {
         return { extracted: false, skipped: true };
+      }
+      if (!usesBundledPython) {
+        log(`⚠️  [win32] ${venvName} is not pinned to bundled python, re-extracting...`);
       }
 
       log(`⚠️  [win32] ${venvName} invalid, re-extracting...`);

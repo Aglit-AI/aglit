@@ -185,23 +185,47 @@ export function fixVenvConfig(venvName: string): void {
 
   const content = fs.readFileSync(pyvenvCfgPath, 'utf-8');
 
-  // Check if the config has paths for a different platform
+  const readConfigValue = (key: string): string => {
+    const pattern = new RegExp(`^\\s*${key}\\s*=\\s*(.+)$`, 'mi');
+    const match = content.match(pattern);
+    return match ? match[1].trim() : '';
+  };
+
+  const normalizeForCompare = (value: string): string => {
+    if (!value) return '';
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+
+  // Check if the config has paths for a different platform.
   const isWindowsConfig = content.includes(':\\') || content.includes('C:');
   const isMacConfig = content.includes('/opt/homebrew') || content.includes('/Users/');
   const isLinuxConfig = content.includes('/usr/') || content.includes('/home/');
 
   const currentPlatform = process.platform;
-  const configNeedsFix =
+  const platformMismatch =
     (currentPlatform === 'win32' && !isWindowsConfig) ||
     (currentPlatform === 'darwin' && !isMacConfig && !isLinuxConfig) ||
     (currentPlatform === 'linux' && !isLinuxConfig && !isMacConfig);
+
+  const bundledPython = getBundledPython311();
+  const bundledPythonHome = bundledPython ? path.dirname(bundledPython) : '';
+  const cfgHome = readConfigValue('home');
+  const cfgExecutable = readConfigValue('executable');
+  const bundledMismatch =
+    !!bundledPython &&
+    (normalizeForCompare(cfgHome) !== normalizeForCompare(bundledPythonHome) ||
+      normalizeForCompare(cfgExecutable) !== normalizeForCompare(bundledPython));
+
+  const configNeedsFix = platformMismatch || bundledMismatch;
 
   if (!configNeedsFix) {
     return; // Config matches current platform
   }
 
-  // Find Python 3.11 or 3.12 (required for ML package compatibility)
-  const pythonPath = findPython311();
+  // Prefer bundled Python when available so packaged runs don't drift to system interpreters.
+  // Fall back to system Python only in dev if bundled Python is unavailable.
+  const pythonPath = bundledPython || findPython311();
   if (!pythonPath) {
     const message = PathManager.isDevMode()
       ? `[python-env] Python 3.11/3.12 not found on system. Cannot fix venv config for ${venvName}. ` +

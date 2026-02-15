@@ -22,7 +22,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const net = require('net');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 
 function fail(message) {
   console.error(`\n[smoke-prod-canary] FAIL: ${message}`);
@@ -93,6 +93,111 @@ function resolveLinuxExecFromResources(resourcesRoot) {
     if (fileExists(c)) return c;
   }
   return null;
+}
+
+function resolveBundledNodeRuntime(resourcesRoot) {
+  const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const candidates = [
+    path.join(resourcesRoot, 'runtime', executableName),
+    path.join(resourcesRoot, 'app.asar.unpacked', 'runtime', executableName),
+    path.join(resourcesRoot, 'app.asar.unpacked', 'dist-electron', 'runtime', executableName),
+    path.join(resourcesRoot, 'app', 'dist-electron', 'runtime', executableName),
+  ];
+  return candidates.find(fileExists) || '';
+}
+
+function resolveBundledExtractVenvsScript(resourcesRoot) {
+  const candidates = [
+    path.join(
+      resourcesRoot,
+      'app.asar.unpacked',
+      'dist-electron',
+      'desktop-app',
+      'scripts',
+      'extract-bundled-venvs.js'
+    ),
+  ];
+  return candidates.find(fileExists) || '';
+}
+
+function runBundledVenvExtraction({ resourcesRoot, smokeUserData, runtimeAssetBaseUrl }) {
+  const nodePath = resolveBundledNodeRuntime(resourcesRoot);
+  const scriptPath = resolveBundledExtractVenvsScript(resourcesRoot);
+  if (!nodePath || !scriptPath) {
+    fail(
+      `cannot prepare Windows legacy canary state; missing runtime node/script (node=${nodePath || 'missing'}, script=${scriptPath || 'missing'})`
+    );
+  }
+
+  const extractionEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    AGLIT_USER_DATA_PATH: smokeUserData,
+    AGLIT_AI_PATH: resourcesRoot,
+    ...(runtimeAssetBaseUrl ? { AGLIT_RUNTIME_ASSET_BASE_URL: runtimeAssetBaseUrl } : {}),
+  };
+  const seeded = spawnSync(nodePath, [scriptPath], {
+    env: extractionEnv,
+    cwd: os.tmpdir(),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (seeded.status !== 0) {
+    const detail = `${seeded.stderr || ''}${seeded.stdout || ''}`.trim().slice(-2000);
+    fail(
+      `failed to seed bundled venvs for Windows legacy canary (exit=${seeded.status}): ${detail}`
+    );
+  }
+}
+
+function poisonWindowsPyvenvCfg(smokeUserData, venvName) {
+  const venvPath = path.join(smokeUserData, 'python-venvs', 'win32', venvName);
+  const cfgPath = path.join(venvPath, 'pyvenv.cfg');
+  if (!fileExists(cfgPath)) {
+    return false;
+  }
+
+  const legacyPython = 'C:\\Legacy\\Python311\\python.exe';
+  const legacyHome = 'C:\\Legacy\\Python311';
+  const legacyCommand = `${legacyPython} -m venv ${venvPath}`;
+  const lines = fs.readFileSync(cfgPath, 'utf8').replace(/\r/g, '').split('\n');
+  const rewritten = [];
+  let sawHome = false;
+  let sawExecutable = false;
+  let sawCommand = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim().toLowerCase();
+    if (trimmed.startsWith('home =')) {
+      rewritten.push(`home = ${legacyHome}`);
+      sawHome = true;
+      continue;
+    }
+    if (trimmed.startsWith('executable =')) {
+      rewritten.push(`executable = ${legacyPython}`);
+      sawExecutable = true;
+      continue;
+    }
+    if (trimmed.startsWith('command =')) {
+      rewritten.push(`command = ${legacyCommand}`);
+      sawCommand = true;
+      continue;
+    }
+    rewritten.push(line);
+  }
+  if (!sawHome) rewritten.push(`home = ${legacyHome}`);
+  if (!sawExecutable) rewritten.push(`executable = ${legacyPython}`);
+  if (!sawCommand) rewritten.push(`command = ${legacyCommand}`);
+
+  fs.writeFileSync(cfgPath, `${rewritten.filter(Boolean).join('\n')}\n`, 'utf8');
+  return true;
+}
+
+function shouldSimulateWindowsLegacyVenvCanary() {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+  return (process.env.AGLIT_SMOKE_WINDOWS_LEGACY_VENV_CANARY || '1').trim() !== '0';
 }
 
 async function main() {
@@ -171,6 +276,22 @@ async function main() {
     PORT: String(serverPort),
   };
 
+  if (shouldSimulateWindowsLegacyVenvCanary()) {
+    ok('preparing Windows legacy pyvenv.cfg canary state');
+    runBundledVenvExtraction({
+      resourcesRoot: resolvedResourcesRoot,
+      smokeUserData,
+      runtimeAssetBaseUrl,
+    });
+    let poisoned = 0;
+    poisoned += poisonWindowsPyvenvCfg(smokeUserData, 'whisper') ? 1 : 0;
+    poisoned += poisonWindowsPyvenvCfg(smokeUserData, 'kokoro-tts') ? 1 : 0;
+    if (poisoned === 0) {
+      fail('failed to create simulated stale pyvenv.cfg state for whisper/kokoro-tts');
+    }
+    ok(`simulated stale pyvenv.cfg for ${poisoned} Windows venv(s)`);
+  }
+
   ok(`launching packaged app: ${appExecPath}`);
   // IMPORTANT: run with a cwd that is NOT inside the repo. Many path resolvers include
   // fallback probes like ./dist-electron which can cause the packaged app to accidentally
@@ -210,7 +331,6 @@ async function main() {
 
     // Run the canary checks from a separate Node process. In-process SDK IPC calls can wedge
     // while this parent process is supervising Electron startup.
-    const { spawnSync } = require('child_process');
     const workerPath = path.join(__dirname, 'smoke-prod-canary-worker.js');
     const worker = spawnSync(process.execPath, [workerPath], {
       env: {

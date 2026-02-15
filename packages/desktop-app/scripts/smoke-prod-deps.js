@@ -144,6 +144,21 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) 
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    let output = '';
+    const appendOutput = chunk => {
+      const text = chunk.toString();
+      output = `${output}${text}`;
+      if (output.length > 8000) {
+        output = output.slice(output.length - 8000);
+      }
+    };
+    child.stdout?.on('data', appendOutput);
+    child.stderr?.on('data', appendOutput);
+    child.stdin?.on('error', err => {
+      if (err && err.code === 'EPIPE') {
+        return;
+      }
+    });
 
     let resolved = false;
     const done = result => {
@@ -156,7 +171,10 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) 
     };
 
     const timer = setTimeout(() => {
-      done({ ok: false, error: `timeout after ${timeoutMs}ms` });
+      done({
+        ok: false,
+        error: `timeout after ${timeoutMs}ms${output ? `; output=${output.slice(-2000)}` : ''}`,
+      });
     }, timeoutMs);
 
     const rl = readline.createInterface({ input: child.stdout });
@@ -164,11 +182,6 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) 
       try {
         const obj = JSON.parse(line);
         if (obj && obj.ready) {
-          // Ping + shutdown to validate protocol works.
-          try {
-            child.stdin.write(`${JSON.stringify({ id: 'smoke-ping', cmd: 'ping' })}\n`);
-            child.stdin.write(`${JSON.stringify({ id: 'smoke-shutdown', cmd: 'shutdown' })}\n`);
-          } catch {}
           clearTimeout(timer);
           done({ ok: true });
         } else if (obj && obj.fatal) {
@@ -182,13 +195,19 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) 
 
     child.on('error', err => {
       clearTimeout(timer);
-      done({ ok: false, error: err.message });
+      done({
+        ok: false,
+        error: `${err.message}${output ? `; output=${output.slice(-2000)}` : ''}`,
+      });
     });
 
     child.on('exit', (code, signal) => {
       if (resolved) return;
       clearTimeout(timer);
-      done({ ok: false, error: `exited early (code=${code}, signal=${signal})` });
+      done({
+        ok: false,
+        error: `exited early (code=${code}, signal=${signal})${output ? `; output=${output.slice(-2000)}` : ''}`,
+      });
     });
   });
 }
@@ -249,6 +268,37 @@ async function waitForKokoroHelperReady({ helperPath, metalDir, modelDir, timeou
       done({ ok: false, error: `exited early (code=${code}, signal=${signal})` });
     });
   });
+}
+
+function getVenvPythonPath({ smokeUserData, venvName }) {
+  const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+  const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+  return path.join(smokeUserData, 'python-venvs', process.platform, venvName, binDir, pythonBin);
+}
+
+function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome }) {
+  if (!fileExists(pythonPath)) {
+    fail(`python executable missing at ${pythonPath}`);
+  }
+  const env = {
+    ...process.env,
+    ...(bundledPythonHome ? { PYTHONHOME: bundledPythonHome } : {}),
+  };
+  try {
+    execFileSync(pythonPath, ['-c', `import encodings, ${moduleName}; print('ok')`], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    const detail =
+      error && typeof error === 'object' && 'stderr' in error && error.stderr
+        ? String(error.stderr).trim()
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    fail(`${moduleName} import probe failed for ${pythonPath}: ${detail}`);
+  }
 }
 
 async function waitForCloudflaredTunnelReady({ cloudflaredPath, timeoutMs }) {
@@ -520,70 +570,83 @@ async function main() {
   }
   ok('mime/lite import works from @google/gemini-cli-core context');
 
-  // 3) Kokoro helper artifacts exist and (if models are present) can reach ready.
-  if (process.platform === 'darwin') {
-    // Reuse the isolated userData directory created above so runtime checks share state.
-    process.env.AGLIT_USER_DATA_PATH = smokeUserData;
-    process.env.AGLIT_AI_PATH = resourcesRoot;
+  // 3) Validate bundled venv extraction + runtime probes (all OSes).
+  process.env.AGLIT_USER_DATA_PATH = smokeUserData;
+  process.env.AGLIT_AI_PATH = resourcesRoot;
 
-    const extractScript = path.resolve(
-      runtimeRoot,
-      'dist-electron',
-      'desktop-app',
-      'scripts',
-      'extract-bundled-venvs.js'
-    );
-    if (!fileExists(extractScript)) {
-      fail(`extract-bundled-venvs missing at ${extractScript}`);
+  const extractScript = path.resolve(
+    runtimeRoot,
+    'dist-electron',
+    'desktop-app',
+    'scripts',
+    'extract-bundled-venvs.js'
+  );
+  if (!fileExists(extractScript)) {
+    fail(`extract-bundled-venvs missing at ${extractScript}`);
+  }
+
+  try {
+    const extractVenvs = require(extractScript);
+    if (typeof extractVenvs.main !== 'function') {
+      fail(`extract-bundled-venvs does not export main(): ${extractScript}`);
     }
+    await extractVenvs.main();
+    ok('bundled python venv extraction completed');
+  } catch (error) {
+    fail(`venv extraction failed: ${error && error.stack ? error.stack : String(error)}`);
+  }
 
-    // 3a) Extract bundled/runtime-downloaded venvs, then boot the Whisper server.
-    try {
-      const extractVenvs = require(extractScript);
-      if (typeof extractVenvs.main !== 'function') {
-        fail(`extract-bundled-venvs does not export main(): ${extractScript}`);
-      }
-      await extractVenvs.main();
-      ok('bundled python venv extraction completed');
-    } catch (error) {
-      fail(`venv extraction failed: ${error && error.stack ? error.stack : String(error)}`);
-    }
-
-    const whisperPython = path.join(
-      smokeUserData,
-      'python-venvs',
-      'darwin',
-      'whisper',
-      'bin',
-      'python3'
-    );
-    const whisperScript = path.resolve(
-      runtimeRoot,
-      'dist-electron',
-      'desktop-app',
-      'scripts',
-      'whisper_server.py'
-    );
-
-    if (!fileExists(whisperPython)) {
-      fail(`whisper python missing after extraction at ${whisperPython}`);
-    }
-    if (!fileExists(whisperScript)) {
-      fail(`whisper_server.py missing at ${whisperScript}`);
-    }
-
-    // python-build-standalone needs PYTHONHOME so the stdlib can be found reliably.
-    const bundledPythonHome = path.join(resourcesRoot, 'python-standalone', 'python');
+  const bundledPythonHomeCandidate = path.join(resourcesRoot, 'python-standalone', 'python');
+  const bundledPythonCheckBin =
+    process.platform === 'win32' ? 'python.exe' : path.join('bin', 'python3.11');
+  const bundledPythonHome = fileExists(path.join(bundledPythonHomeCandidate, bundledPythonCheckBin))
+    ? bundledPythonHomeCandidate
+    : '';
+  if (bundledPythonHome) {
+    // python-build-standalone needs PYTHONHOME so stdlib imports resolve reliably.
     process.env.PYTHONHOME = bundledPythonHome;
+  }
 
-    const whisperResult = await waitForWhisperServerReady({
-      pythonPath: whisperPython,
-      scriptPath: whisperScript,
-      timeoutMs: 180000,
+  const whisperPython = getVenvPythonPath({ smokeUserData, venvName: 'whisper' });
+  const whisperScript = path.resolve(
+    runtimeRoot,
+    'dist-electron',
+    'desktop-app',
+    'scripts',
+    'whisper_server.py'
+  );
+  if (!fileExists(whisperPython)) {
+    fail(`whisper python missing after extraction at ${whisperPython}`);
+  }
+  if (!fileExists(whisperScript)) {
+    fail(`whisper_server.py missing at ${whisperScript}`);
+  }
+  const whisperModule = process.platform === 'darwin' ? 'mlx_whisper' : 'whisper';
+  runPythonImportProbe({
+    pythonPath: whisperPython,
+    moduleName: whisperModule,
+    bundledPythonHome,
+  });
+  ok(`whisper python runtime import probe passed (${whisperModule})`);
+
+  const whisperResult = await waitForWhisperServerReady({
+    pythonPath: whisperPython,
+    scriptPath: whisperScript,
+    timeoutMs: process.platform === 'win32' ? 240000 : 180000,
+  });
+  if (!whisperResult.ok) fail(`whisper server failed to become ready: ${whisperResult.error}`);
+  ok('whisper server reached ready');
+
+  if (process.platform !== 'darwin') {
+    const kokoroPython = getVenvPythonPath({ smokeUserData, venvName: 'kokoro-tts' });
+    runPythonImportProbe({
+      pythonPath: kokoroPython,
+      moduleName: 'kokoro_onnx',
+      bundledPythonHome,
     });
-    if (!whisperResult.ok) fail(`whisper server failed to become ready: ${whisperResult.error}`);
-    ok('whisper server reached ready');
-
+    ok('kokoro python runtime import probe passed (kokoro_onnx)');
+    console.log('[smoke-prod-deps] SKIP: kokoro helper check only runs on darwin');
+  } else {
     // 3b) Kokoro helper artifacts exist and can reach ready.
     const helperPath = path.resolve(
       runtimeRoot,
@@ -709,8 +772,6 @@ async function main() {
       );
       console.log(`[smoke-prod-deps] SKIP: expected ${modelFile} and ${voicesFile}`);
     }
-  } else {
-    console.log('[smoke-prod-deps] SKIP: kokoro helper check only runs on darwin');
   }
 
   console.log('\n[smoke-prod-deps] PASS');
