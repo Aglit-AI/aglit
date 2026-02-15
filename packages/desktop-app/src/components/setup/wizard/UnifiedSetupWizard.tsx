@@ -597,20 +597,6 @@ export function UnifiedSetupWizard({
           throw new Error('Gemini login terminal did not return a valid window ID.');
         }
         setGeminiTerminalWindowId(windowId);
-
-        // Force-open a visible terminal window for the login flow so users always see it launch.
-        try {
-          await typedApi.post(
-            '/terminal/sessions/{sessionId}/open-window',
-            { displayName: 'Gemini Login' },
-            { params: { sessionId: windowId } }
-          );
-        } catch (openError) {
-          console.warn(
-            '[UnifiedSetupWizard] Failed to open visible Gemini terminal window:',
-            openError
-          );
-        }
       } catch (error) {
         const baseMessage =
           (error as Error)?.message || 'Unable to launch Gemini CLI login. Please try again.';
