@@ -114,6 +114,14 @@ const normalizeAgentId = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const normalizeDeviceId = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
 const getRemoteAgentId = (): string | null => {
   if (typeof window === 'undefined') {
     return null;
@@ -124,24 +132,47 @@ const getRemoteAgentId = (): string | null => {
   );
 };
 
+const getRemoteDeviceId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const queryDeviceId = normalizeDeviceId(params.get('deviceId'));
+    if (queryDeviceId) {
+      return queryDeviceId;
+    }
+  } catch {
+    /* ignore */
+  }
+  return (
+    normalizeDeviceId((window as any).__AGLIT_REMOTE_DEVICE_ID__) ||
+    normalizeDeviceId(readMetaContent('aglit-remote-device-id'))
+  );
+};
+
 const ensureRemoteAgentQuery = (value: string): string => {
   if (typeof window === 'undefined') {
     return value;
   }
   const agentId = getRemoteAgentId();
-  if (!agentId) {
+  const deviceId = getRemoteDeviceId();
+  if (!agentId && !deviceId) {
     return value;
   }
 
   const appendParam = (pathname: string, search: string, hash: string): string => {
     const params = new URLSearchParams(search ? search.replace(/^\?/, '') : '');
     const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
-    if (hasAgentParam) {
-      return `${pathname}${search ? `?${params.toString()}` : ''}${hash}`;
+    const hasDeviceParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'deviceid');
+    if (agentId && !hasAgentParam) {
+      params.append('agentId', agentId);
     }
-    params.append('agentId', agentId);
+    if (deviceId && !hasDeviceParam) {
+      params.append('deviceId', deviceId);
+    }
     const query = params.toString();
-    return `${pathname}?${query}${hash}`;
+    return `${pathname}${query ? `?${query}` : ''}${hash}`;
   };
 
   if (/^https?:\/\//i.test(value)) {
@@ -151,10 +182,16 @@ const ensureRemoteAgentQuery = (value: string): string => {
         return value;
       }
       const params = url.searchParams;
-      if (Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid')) {
-        return value;
+      const hasAgentParam = Array.from(params.keys()).some(key => key.toLowerCase() === 'agentid');
+      const hasDeviceParam = Array.from(params.keys()).some(
+        key => key.toLowerCase() === 'deviceid'
+      );
+      if (agentId && !hasAgentParam) {
+        params.append('agentId', agentId);
       }
-      params.append('agentId', agentId);
+      if (deviceId && !hasDeviceParam) {
+        params.append('deviceId', deviceId);
+      }
       url.search = params.toString();
       return url.toString();
     } catch {

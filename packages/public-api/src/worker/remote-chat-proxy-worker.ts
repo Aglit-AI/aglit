@@ -191,6 +191,30 @@ const SAFE_COOKIE_NAMES = new Set([
 ]);
 const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
 const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
+const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:';
+const REMOTE_SESSION_DEVICE_TTL_SECONDS = 7 * 24 * 60 * 60;
+
+const toHex = (bytes: ArrayBuffer): string =>
+  Array.from(new Uint8Array(bytes))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+
+const hashRemoteSessionToken = async (token: string): Promise<string | null> => {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
+    return toHex(digest);
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to hash remote session token', error);
+    return null;
+  }
+};
+
+const buildRemoteSessionDeviceKey = (userId: string, tokenHash: string): string =>
+  `${REMOTE_SESSION_DEVICE_PREFIX}${userId}:${tokenHash}`;
 
 const buildChallengeDeviceKey = (userId: string, challengeId: string): string =>
   `${CHALLENGE_DEVICE_PREFIX}${userId}:${challengeId}`;
@@ -227,14 +251,85 @@ const loadChallengeDeviceMapping = async (
     return null;
   }
   try {
-    const stored = await env.USER_SESSIONS.get(buildChallengeDeviceKey(userId, challengeId), {
-      type: 'json',
-    } as any);
+    const stored = await env.USER_SESSIONS.get(
+      buildChallengeDeviceKey(userId, challengeId),
+      'json'
+    );
     if (stored && typeof (stored as any).deviceId === 'string') {
       return String((stored as any).deviceId);
     }
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to load challenge->device mapping', error);
+  }
+  return null;
+};
+
+const storeRemoteSessionDeviceMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  sessionToken: string,
+  deviceId: string
+): Promise<void> => {
+  if (!env.USER_SESSIONS) {
+    return;
+  }
+  const tokenHash = await hashRemoteSessionToken(sessionToken);
+  if (!tokenHash) {
+    return;
+  }
+  try {
+    await env.USER_SESSIONS.put(
+      buildRemoteSessionDeviceKey(userId, tokenHash),
+      JSON.stringify({
+        deviceId,
+        storedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: REMOTE_SESSION_DEVICE_TTL_SECONDS }
+    );
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to persist remote-session->device mapping', error);
+  }
+};
+
+const loadRemoteSessionDeviceMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  sessionToken: string
+): Promise<string | null> => {
+  if (!env.USER_SESSIONS) {
+    return null;
+  }
+  const tokenHash = await hashRemoteSessionToken(sessionToken);
+  if (!tokenHash) {
+    return null;
+  }
+  try {
+    const stored = await env.USER_SESSIONS.get(
+      buildRemoteSessionDeviceKey(userId, tokenHash),
+      'json'
+    );
+    if (stored && typeof (stored as any).deviceId === 'string') {
+      return String((stored as any).deviceId);
+    }
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to load remote-session->device mapping', error);
+  }
+  return null;
+};
+
+const extractChallengeIdFromAuthPayload = (payload: unknown): string | null => {
+  if (!isRecord(payload)) {
+    return null;
+  }
+  if (typeof payload.challengeId === 'string' && payload.challengeId.trim().length > 0) {
+    return payload.challengeId.trim();
+  }
+  if (
+    isRecord(payload.challenge) &&
+    typeof payload.challenge.challengeId === 'string' &&
+    payload.challenge.challengeId.trim().length > 0
+  ) {
+    return payload.challenge.challengeId.trim();
   }
   return null;
 };
@@ -2324,12 +2419,13 @@ const serveStaticChatPage = async (
   options: {
     scope: ChatScope;
     agentId: string | null;
+    deviceId: string | null;
     authenticatedUser: AuthenticatedUser;
     nonce: string;
     url: URL;
   }
 ): Promise<Response> => {
-  const { scope, agentId, authenticatedUser, nonce, url } = options;
+  const { scope, agentId, deviceId, authenticatedUser, nonce, url } = options;
   const env = getRemoteEnv(c);
 
   const devOrigins = parseAllowedOrigins(env);
@@ -2379,6 +2475,7 @@ const serveStaticChatPage = async (
       window.__CHAT_MODE__ = ${JSON.stringify(scope)};
       window.__REMOTE_CHAT_SCOPE__ = ${JSON.stringify(scope)};
       window.__AGENT_ID__ = ${safeJson(agentId)};
+      window.__AGLIT_REMOTE_DEVICE_ID__ = ${safeJson(deviceId)};
       window.__REMOTE_CHAT_BASE_PATH__ = ${safeJson(basePath)};
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${safeJson(apiPath)};
       window.__API_BASE_URL__ = ${safeJson(apiBaseUrl)};
@@ -2388,12 +2485,15 @@ const serveStaticChatPage = async (
   const agentMetaTag = agentId
     ? `<meta name="aglit-remote-agent-id" content="${escapeHtml(agentId)}">`
     : '';
+  const deviceMetaTag = deviceId
+    ? `<meta name="aglit-remote-device-id" content="${escapeHtml(deviceId)}">`
+    : '';
 
   let html = baseHtml;
   html = rewriteAssetUrls(html, agentId, basePath);
   html = rewriteInternalApiUrls(html, basePath, apiPath, agentId);
   html = rewriteApiBaseBootstrap(html, apiBaseUrl, apiPath);
-  const headInjection = `${agentMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
+  const headInjection = `${agentMetaTag}\n${deviceMetaTag}\n${bootstrapStyle}\n${bootstrapScript}`;
   if (/<head[^>]*>/i.test(html)) {
     html = html.replace(/(<head[^>]*>)/i, `$1${headInjection}`);
   } else {
@@ -2410,6 +2510,7 @@ const serveStaticChatPage = async (
   const allowedOrigins = parseAllowedOrigins(env);
   applySecurityHeaders(headers, nonce, allowedOrigins);
   setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
+  setDeviceContextCookie(headers, deviceId, hasDevOrigins(allowedOrigins));
 
   return new Response(html, { status: 200, headers });
 };
@@ -2464,15 +2565,23 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     parseCookieValue(cookieHeader, 'aglit_remote_session_token');
   const remoteSessionFromHeader =
     c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
-  const hasRemoteSession = Boolean(remoteSessionFromCookie || remoteSessionFromHeader);
+  const remoteSessionToken =
+    (remoteSessionFromHeader && remoteSessionFromHeader.trim()) ||
+    (remoteSessionFromCookie && remoteSessionFromCookie.trim()) ||
+    null;
+  const hasRemoteSession = Boolean(remoteSessionToken);
   const compositeAgentId = agentIdFromQuery || agentIdFromCookie;
   const requestedDeviceIdFromQuery = url.searchParams.get('deviceId')?.trim() || null;
   if (requestedDeviceIdFromQuery) {
     url.searchParams.delete('deviceId');
   }
-  // Keep device routing sticky only when we already have a remote session.
-  const requestedDeviceId =
-    requestedDeviceIdFromQuery || (hasRemoteSession ? deviceIdFromCookie : null);
+  const isAuthVerifyRequest = isAuthRequest && c.req.raw.method === 'POST';
+  // Keep device routing sticky when we already have a remote session.
+  // Also keep it sticky for auth verification POSTs so a selected desktop stays pinned
+  // between challenge request and code verification.
+  let requestedDeviceId =
+    requestedDeviceIdFromQuery ||
+    (hasRemoteSession || isAuthVerifyRequest ? deviceIdFromCookie : null);
 
   // Parse composite agent ID to extract original agentId and deviceId for multi-device routing
   // Note: deviceId is parsed here for logging but actual routing is done in resolveAgentBaseUrl
@@ -2623,6 +2732,17 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  if (!requestedDeviceIdFromQuery && remoteSessionToken) {
+    const mappedDeviceId = await loadRemoteSessionDeviceMapping(
+      getRemoteEnv(c),
+      user.id,
+      remoteSessionToken
+    );
+    if (mappedDeviceId) {
+      requestedDeviceId = mappedDeviceId;
+    }
+  }
+
   const normalizeAuthProxyResponse = async (
     response: Response,
     device: DeviceRegistration | null,
@@ -2660,14 +2780,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       const enriched = isRecord(parsed) ? attachDeviceInfoToAuthPayload(parsed, device) : parsed;
       if (device?.deviceId && isRecord(parsed)) {
-        const challengeId =
-          typeof parsed.challengeId === 'string'
-            ? parsed.challengeId.trim()
-            : isRecord(parsed.challenge) && typeof parsed.challenge.challengeId === 'string'
-              ? parsed.challenge.challengeId.trim()
-              : '';
+        const challengeId = extractChallengeIdFromAuthPayload(parsed) ?? '';
         if (challengeId) {
           await storeChallengeDeviceMapping(getRemoteEnv(c), userId, challengeId, device.deviceId);
+        }
+        const sessionToken =
+          typeof parsed.sessionToken === 'string' ? parsed.sessionToken.trim() : '';
+        if (sessionToken) {
+          await storeRemoteSessionDeviceMapping(
+            getRemoteEnv(c),
+            userId,
+            sessionToken,
+            device.deviceId
+          );
         }
       }
       const headers = new Headers(response.headers);
@@ -2782,9 +2907,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       try {
         const decoded = new TextDecoder().decode(authBodyBuffer);
         const parsedBody = decoded ? JSON.parse(decoded) : null;
-        if (parsedBody && typeof parsedBody.challengeId === 'string') {
-          challengeDeviceId = parsedBody.challengeId.trim();
-        }
+        challengeDeviceId = extractChallengeIdFromAuthPayload(parsedBody);
       } catch (error) {
         console.warn('[RemoteChatProxy] Failed to parse auth body for challengeId', error);
       }
@@ -2936,6 +3059,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return await serveStaticChatPage(c, {
         scope,
         agentId,
+        deviceId: requestedDeviceId,
         authenticatedUser,
         nonce,
         url,
@@ -3637,6 +3761,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         if (agentIdFromQuery) {
           setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsHtml));
         }
+        if (requestedDeviceId) {
+          setDeviceContextCookie(
+            mutableHeaders,
+            requestedDeviceId,
+            hasDevOrigins(allowedOriginsHtml)
+          );
+        }
         return new Response(finalizedHtml, {
           status: response.status,
           statusText: response.statusText,
@@ -3698,6 +3829,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       applyCorsHeaders(mutableHeaders, requestOrigin, env);
       if (agentIdFromQuery) {
         setAgentContextCookie(mutableHeaders, agentId, hasDevOrigins(allowedOriginsForCookie));
+      }
+      if (requestedDeviceId) {
+        setDeviceContextCookie(
+          mutableHeaders,
+          requestedDeviceId,
+          hasDevOrigins(allowedOriginsForCookie)
+        );
       }
       return new Response(responseBody, {
         status: response.status,

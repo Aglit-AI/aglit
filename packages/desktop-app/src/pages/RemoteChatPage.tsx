@@ -137,6 +137,8 @@ const REMOTE_CHAT_CACHE_KEY_PREFIX = 'aglit:remote-chat-cache:v1';
 const DESKTOP_RESTART_NOTICE = 'Desktop app disconnected. Reconnecting automatically...';
 const DESKTOP_RESTART_ERROR =
   'Desktop app appears to have restarted or crashed. Open the desktop app again, then retry.';
+const DESKTOP_RECONNECT_NOTICE =
+  'Desktop app temporarily unavailable. Reconnecting automatically...';
 
 interface RemoteChatCachedState {
   version: number;
@@ -303,18 +305,6 @@ const detectMobileEmbed = (): boolean => {
   return false;
 };
 
-/**
- * Detect if we're embedded (mobile or iframe).
- */
-const detectEmbedded = (): boolean => {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  const isMobile = detectMobileEmbed();
-  const isInIframe = window.parent && window.parent !== window;
-  return isMobile || isInIframe;
-};
-
 const normalizeExamplePhrases = (input: unknown): ApiAgent['examplePhrases'] => {
   if (!Array.isArray(input)) {
     return [];
@@ -433,7 +423,6 @@ export function RemoteChatPage() {
   const [persistedSnapshotConfig, setPersistedSnapshotConfig] =
     useState<RemoteChatConfigPayload | null>(null);
   const [isMobileEmbed, setIsMobileEmbed] = useState(detectMobileEmbed);
-  const [isEmbedded, setIsEmbedded] = useState(detectEmbedded);
   const [requiresTwoFactor, setRequiresTwoFactor] = useState(false);
   const [twoFactorChallenge, setTwoFactorChallenge] = useState<TwoFactorChallengePayload | null>(
     null
@@ -513,20 +502,20 @@ export function RemoteChatPage() {
   }, []);
 
   useEffect(() => {
-    if (typeof document === 'undefined' || !isEmbedded) {
+    if (typeof document === 'undefined') {
       return;
     }
     const html = document.documentElement;
     const body = document.body;
     const previousHtmlBg = html.style.backgroundColor;
     const previousBodyBg = body.style.backgroundColor;
-    html.style.backgroundColor = 'transparent';
-    body.style.backgroundColor = 'transparent';
+    html.style.backgroundColor = '#020617';
+    body.style.backgroundColor = '#020617';
     return () => {
       html.style.backgroundColor = previousHtmlBg;
       body.style.backgroundColor = previousBodyBg;
     };
-  }, [isEmbedded]);
+  }, []);
 
   // Restore signing keys from React Native SecureStore (injected via mobile bridge)
   // This enables cross-reinstall authentication by importing persisted keys
@@ -665,9 +654,7 @@ export function RemoteChatPage() {
       return;
     }
     const isMobile = detectMobileEmbed();
-    const isInIframe = window.parent && window.parent !== window;
     setIsMobileEmbed(isMobile);
-    setIsEmbedded(isMobile || isInIframe);
   }, []);
 
   useEffect(() => {
@@ -1010,6 +997,34 @@ export function RemoteChatPage() {
         return true;
       };
 
+      const keepSessionAndRetry = ({
+        reason,
+        responseStatus,
+        notice,
+      }: {
+        reason: string;
+        responseStatus?: number;
+        notice?: string;
+      }): boolean => {
+        if (!isAuthenticatedRef.current) {
+          return false;
+        }
+
+        setError(null);
+        setConnectionNotice(notice ?? DESKTOP_RECONNECT_NOTICE);
+
+        const didScheduleRetry = scheduleValidationRetry({ reason, responseStatus });
+        if (!didScheduleRetry) {
+          // Keep trying in the background for already-connected chats.
+          validationRetryAttemptRef.current = 0;
+          scheduleValidationRetry({
+            reason: `${reason}-persistent`,
+            responseStatus,
+          });
+        }
+        return true;
+      };
+
       try {
         const headers: Record<string, string> = {
           ...getRemoteUserAuthHeaders(),
@@ -1237,6 +1252,14 @@ export function RemoteChatPage() {
             payload.message.toLowerCase().includes('tunnel'));
 
         if (isDesktopUnavailable) {
+          if (
+            keepSessionAndRetry({
+              reason: 'desktop-unavailable',
+              responseStatus: response.status,
+            })
+          ) {
+            return;
+          }
           clearRetryState();
           const errorInfo =
             response.status >= 500
@@ -1252,6 +1275,14 @@ export function RemoteChatPage() {
         // If the response wasn't JSON, prefer showing a connectivity/auth message over the
         // public-chat API key prompt (which is not applicable in user-remote mode).
         if (!response.ok && payload === null) {
+          if (
+            keepSessionAndRetry({
+              reason: 'non-json-error-response',
+              responseStatus: response.status,
+            })
+          ) {
+            return;
+          }
           clearRetryState();
           if (response.status === 401 || response.status === 403) {
             setError('Sign in required. Open app.aglit.ai, sign in again, then reload this page.');
@@ -1269,6 +1300,14 @@ export function RemoteChatPage() {
         }
 
         if (response.ok && payload === null) {
+          if (
+            keepSessionAndRetry({
+              reason: 'non-json-success-response',
+              responseStatus: response.status,
+            })
+          ) {
+            return;
+          }
           clearRetryState();
           const errorInfo = REMOTE_ACCESS_ERRORS.DESKTOP_UNREACHABLE;
           setError(`${errorInfo.title} ${errorInfo.message}`);
@@ -1562,6 +1601,16 @@ export function RemoteChatPage() {
                 isTimeout ? 'Connection timed out. Retrying...' : 'Connection lost. Retrying...'
               );
             }
+            return;
+          }
+          if (
+            keepSessionAndRetry({
+              reason: 'network-error',
+              notice: isTimeout
+                ? 'Connection timed out. Reconnecting in the background...'
+                : 'Connection lost. Reconnecting in the background...',
+            })
+          ) {
             return;
           }
         }
@@ -2138,9 +2187,6 @@ export function RemoteChatPage() {
       let didUpdate = false;
       setSessionIdParam(prev => {
         const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
-        if (normalizedPrev && normalizedPrev.length > 0 && normalizedPrev !== trimmed) {
-          return prev;
-        }
         if (normalizedPrev !== trimmed) {
           didUpdate = true;
         }
@@ -2156,6 +2202,7 @@ export function RemoteChatPage() {
         return;
       }
 
+      explicitSessionIdsRef.current.add(trimmed);
       sessionIdParamRef.current = trimmed;
 
       if (pendingScenarioIdRef.current && agent) {
@@ -2181,13 +2228,35 @@ export function RemoteChatPage() {
         const currentUrl = new URL(window.location.href);
         const existing = currentUrl.searchParams.get('sessionId');
         if (existing === trimmed) {
-          return;
+          // Still notify host contexts so native clients can persist session continuity.
+        } else {
+          currentUrl.searchParams.set('sessionId', trimmed);
+          const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+          window.history.replaceState({}, '', nextUrl);
         }
-        currentUrl.searchParams.set('sessionId', trimmed);
-        const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
-        window.history.replaceState({}, '', nextUrl);
       } catch (error) {
         console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
+      }
+
+      const hostMessage = {
+        type: 'remoteChatSessionChanged',
+        sessionId: trimmed,
+        agentId: agent?.id || agentId || null,
+      };
+      try {
+        const bridge = (window as any).ReactNativeWebView;
+        if (bridge && typeof bridge.postMessage === 'function') {
+          bridge.postMessage(JSON.stringify(hostMessage));
+        }
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to notify native host about session change', error);
+      }
+      try {
+        if (window.parent && window.parent !== window) {
+          window.parent.postMessage(hostMessage, '*');
+        }
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to post session change to parent', error);
       }
     },
     [agent, agentId, sessionContextParam]
@@ -2892,7 +2961,7 @@ export function RemoteChatPage() {
 
   // Render session dialog full screen; embedded views keep transparent background
   const hasMainContent = isAuthenticated && agent && agentId;
-  const showBackground = !isEmbedded;
+  const showBackground = true;
 
   // Previously showed a blocking "Loading conversation" screen when preloading sessions.
   // This caused a flicker after sending messages, so keep the chat visible instead.
@@ -2936,7 +3005,7 @@ export function RemoteChatPage() {
             agentConfigOverride={agent}
             useOverlayChrome={false}
             useCardChrome={false}
-            containerClassName="flex flex-1 min-h-0 max-h-full bg-transparent"
+            containerClassName="flex flex-1 min-h-0 max-h-full bg-slate-950"
             layout="public"
             allowAgentNavigation={false}
             headerVariant="publicChat"

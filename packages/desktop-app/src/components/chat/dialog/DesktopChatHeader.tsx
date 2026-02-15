@@ -78,7 +78,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const safeAreaClass = isPublicChat
     ? 'pt-[env(safe-area-inset-top)] pl-[env(safe-area-inset-left)]'
     : '';
-  const headerBackgroundClass = isPublicChat ? 'bg-[#0b1224]' : 'bg-slate-900/70';
+  const headerBackgroundClass = 'bg-slate-900/70';
   const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
   const noDrag = isWindowed ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined;
 

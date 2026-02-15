@@ -580,4 +580,308 @@ describe('Remote chat proxy session sync security', () => {
     expect(attemptCount).toBe(2);
     fetchSpy.mockRestore();
   });
+
+  it('routes auth verify POST to pinned device cookie even without remote session', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-mac',
+            deviceName: 'Mac',
+            tunnelUrl: 'https://mac-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://win-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const proxiedAuthUrls: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.includes('/remote-access/user/api/chats/auth')) {
+        proxiedAuthUrls.push(url);
+        return new Response(JSON.stringify({ authenticated: true, sessionId: 's1' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/auth',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          Cookie: 'aglit_chat_device_id=device-win',
+        },
+        body: JSON.stringify({
+          challengeId: 'challenge-1',
+          code: '123456',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(proxiedAuthUrls).toHaveLength(1);
+    expect(proxiedAuthUrls[0]).toContain('https://win-tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+
+  it('routes auth verify POST by challenge mapping when body has nested challenge shape', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-mac',
+            deviceName: 'Mac',
+            tunnelUrl: 'https://mac-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://win-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+    await env.USER_SESSIONS.put(
+      'challenge-device:google_123:challenge-nested',
+      JSON.stringify({ deviceId: 'device-mac' })
+    );
+
+    const proxiedAuthUrls: string[] = [];
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+      if (url.includes('/remote-access/user/api/chats/auth')) {
+        proxiedAuthUrls.push(url);
+        return new Response(JSON.stringify({ authenticated: true, sessionId: 's2' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+    const response = await app.request(
+      '/remote-access/user/api/chats/auth',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          challenge: { challengeId: 'challenge-nested' },
+          code: '123456',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(proxiedAuthUrls).toHaveLength(1);
+    expect(proxiedAuthUrls[0]).toContain('https://mac-tunnel.example.com');
+    fetchSpy.mockRestore();
+  });
+
+  it('routes subsequent requests by remote session token mapping when device cookie is missing', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'user:google_123',
+      JSON.stringify({
+        id: 'google_123',
+        userId: 'public-user-123',
+        email: 'user@example.com',
+        firstName: 'Test',
+        lastName: 'User',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('user@example.com', 'google_123');
+    await env.USER_TUNNELS.put(
+      'google_123',
+      JSON.stringify({
+        userId: 'google_123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-mac',
+            deviceName: 'Mac',
+            tunnelUrl: 'https://mac-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://win-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const agentFetchOrigins: string[] = [];
+    const proxiedCameraOrigins: string[] = [];
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+
+      if (url.includes('/remote-access/user/api/chats/auth')) {
+        return new Response(
+          JSON.stringify({
+            authenticated: true,
+            sessionId: 'remote-session-id',
+            sessionToken: 'mapped-session-token',
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      if (url.endsWith('/remote-access/user/api/agents')) {
+        agentFetchOrigins.push(url);
+        return new Response(JSON.stringify({ agents: [{ id: 'agent-1' }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      if (url.includes('/remote-access/user/api/chats/session-1/remote-camera/start')) {
+        proxiedCameraOrigins.push(url);
+        return new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const app = createApp();
+
+    const authResponse = await app.request(
+      '/remote-access/user/api/chats/auth?deviceId=device-win',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          challengeId: 'challenge-abc',
+          code: '123456',
+        }),
+      },
+      env
+    );
+    expect(authResponse.status).toBe(200);
+
+    const cameraResponse = await app.request(
+      '/remote-access/user/api/chats/session-1/remote-camera/start?agentId=agent-1',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer access-token',
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'X-Aglit-Remote-Session': 'mapped-session-token',
+        },
+        body: JSON.stringify({
+          streamId: 'stream-1',
+          fps: 1,
+        }),
+      },
+      env
+    );
+
+    expect(cameraResponse.status).toBe(200);
+    expect(agentFetchOrigins.some(url => url.includes('https://win-tunnel.example.com'))).toBe(
+      true
+    );
+    expect(proxiedCameraOrigins.some(url => url.includes('https://win-tunnel.example.com'))).toBe(
+      true
+    );
+    fetchSpy.mockRestore();
+  });
 });
