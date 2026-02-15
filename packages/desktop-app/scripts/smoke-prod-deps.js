@@ -129,7 +129,7 @@ function downloadFile(url, destination, depth = 0) {
   });
 }
 
-async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) {
+async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs, cwd }) {
   return new Promise(resolve => {
     const env = {
       ...process.env,
@@ -142,6 +142,7 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs }) 
 
     const child = spawn(pythonPath, [scriptPath], {
       env,
+      cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let output = '';
@@ -276,7 +277,7 @@ function getVenvPythonPath({ smokeUserData, venvName }) {
   return path.join(smokeUserData, 'python-venvs', process.platform, venvName, binDir, pythonBin);
 }
 
-function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome }) {
+function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome, cwd }) {
   if (!fileExists(pythonPath)) {
     fail(`python executable missing at ${pythonPath}`);
   }
@@ -287,6 +288,7 @@ function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome }) {
   try {
     execFileSync(pythonPath, ['-c', `import encodings, ${moduleName}; print('ok')`], {
       env,
+      cwd,
       stdio: ['ignore', 'pipe', 'pipe'],
       encoding: 'utf8',
     });
@@ -626,6 +628,7 @@ async function main() {
     pythonPath: whisperPython,
     moduleName: whisperModule,
     bundledPythonHome,
+    cwd: smokeUserData,
   });
   ok(`whisper python runtime import probe passed (${whisperModule})`);
 
@@ -633,6 +636,7 @@ async function main() {
     pythonPath: whisperPython,
     scriptPath: whisperScript,
     timeoutMs: process.platform === 'win32' ? 240000 : 180000,
+    cwd: smokeUserData,
   });
   if (!whisperResult.ok) fail(`whisper server failed to become ready: ${whisperResult.error}`);
   ok('whisper server reached ready');
@@ -643,6 +647,7 @@ async function main() {
       pythonPath: kokoroPython,
       moduleName: 'kokoro_onnx',
       bundledPythonHome,
+      cwd: smokeUserData,
     });
     ok('kokoro python runtime import probe passed (kokoro_onnx)');
     console.log('[smoke-prod-deps] SKIP: kokoro helper check only runs on darwin');
