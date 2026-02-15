@@ -243,7 +243,6 @@ function preparePackagedLikeResources(runtimeContainerDir) {
 
   const linkedDirs = [
     ['python-standalone', path.join(PACKAGE_DIR, 'resources', 'python-standalone')],
-    ['sparkle-cli', path.join(PACKAGE_DIR, 'resources', 'sparkle-cli')],
     ['assets', path.join(PACKAGE_DIR, 'resources', 'assets')],
     ['vision', path.join(PACKAGE_DIR, 'resources', 'vision')],
     ['audio-runtime', path.join(PACKAGE_DIR, 'resources', 'audio-runtime')],

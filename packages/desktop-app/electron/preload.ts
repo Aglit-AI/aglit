@@ -321,22 +321,34 @@ contextBridge.exposeInMainWorld('electronAPI', {
     installUpdate: () => ipcRenderer.invoke('updater:install-update'),
     getStatus: () => ipcRenderer.invoke('updater:get-status'),
     onUpdateChecking: (callback: () => void) => {
-      ipcRenderer.on('update-checking', callback);
+      const listener = () => callback();
+      ipcRenderer.on('update-checking', listener);
+      return () => ipcRenderer.removeListener('update-checking', listener);
     },
     onUpdateAvailable: (callback: (info: any) => void) => {
-      ipcRenderer.on('update-available', (_event, info) => callback(info));
+      const listener = (_event: Electron.IpcRendererEvent, info: any) => callback(info);
+      ipcRenderer.on('update-available', listener);
+      return () => ipcRenderer.removeListener('update-available', listener);
     },
     onUpdateNotAvailable: (callback: () => void) => {
-      ipcRenderer.on('update-not-available', callback);
+      const listener = () => callback();
+      ipcRenderer.on('update-not-available', listener);
+      return () => ipcRenderer.removeListener('update-not-available', listener);
     },
     onUpdateDownloaded: (callback: (info: any) => void) => {
-      ipcRenderer.on('update-downloaded', (_event, info) => callback(info));
+      const listener = (_event: Electron.IpcRendererEvent, info: any) => callback(info);
+      ipcRenderer.on('update-downloaded', listener);
+      return () => ipcRenderer.removeListener('update-downloaded', listener);
     },
     onDownloadProgress: (callback: (progress: any) => void) => {
-      ipcRenderer.on('update-download-progress', (_event, progress) => callback(progress));
+      const listener = (_event: Electron.IpcRendererEvent, progress: any) => callback(progress);
+      ipcRenderer.on('update-download-progress', listener);
+      return () => ipcRenderer.removeListener('update-download-progress', listener);
     },
     onUpdateError: (callback: (error: any) => void) => {
-      ipcRenderer.on('update-error', (_event, error) => callback(error));
+      const listener = (_event: Electron.IpcRendererEvent, error: any) => callback(error);
+      ipcRenderer.on('update-error', listener);
+      return () => ipcRenderer.removeListener('update-error', listener);
     },
     removeAllListeners: () => {
       ipcRenderer.removeAllListeners('update-checking');

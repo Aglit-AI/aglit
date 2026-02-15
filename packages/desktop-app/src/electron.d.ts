@@ -111,7 +111,7 @@ interface ElectronAPI {
       data?: { isChecking: boolean; updateDownloaded: boolean; version?: string };
       error?: string;
     }>;
-    onUpdateChecking: (callback: () => void) => void;
+    onUpdateChecking: (callback: () => void) => () => void;
     onUpdateAvailable: (
       callback: (info: {
         version: string;
@@ -120,11 +120,11 @@ interface ElectronAPI {
         releaseDate?: string;
         isRequired?: boolean;
       }) => void
-    ) => void;
-    onUpdateNotAvailable: (callback: () => void) => void;
+    ) => () => void;
+    onUpdateNotAvailable: (callback: () => void) => () => void;
     onUpdateDownloaded: (
       callback: (info: { version: string; releaseNotes?: string }) => void
-    ) => void;
+    ) => () => void;
     onDownloadProgress: (
       callback: (progress: {
         bytesPerSecond: number;
@@ -132,8 +132,8 @@ interface ElectronAPI {
         transferred: number;
         total: number;
       }) => void
-    ) => void;
-    onUpdateError: (callback: (error: { message: string }) => void) => void;
+    ) => () => void;
+    onUpdateError: (callback: (error: { message: string }) => void) => () => void;
     removeAllListeners: () => void;
   };
 

@@ -8,7 +8,6 @@ import { execSync, spawn } from 'node:child_process';
 import log from 'electron-log/main';
 import { NodeHttpExecutor } from './node-http-executor';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
-import { SparkleCli, type SparkleCliResult } from './sparkle-cli';
 
 const VERSION_FILE = 'last-version.txt';
 const UPDATE_READY_DELAY_MS = 5000; // 5 seconds delay to allow file system to sync
@@ -17,8 +16,6 @@ const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
 const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB safety guard
 const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB safety guard for full mac downloads
 const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
-const DEFAULT_DEV_SPARKLE_FEED_URL =
-  'https://github.com/Aglit-AI/desktop-app-release-mac/releases/latest/download/appcast.xml';
 const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
@@ -68,14 +65,6 @@ export class AutoUpdaterService extends EventEmitter {
   private lastSuccessfulRepoSlug: string | null = null;
   private customFeedBaseUrl: string | null = null;
   private customFeedChannel: string | null = null;
-  private sparkleCli = new SparkleCli();
-  private sparkleEnabled = false;
-  private sparkleFeedUrl: string | null = null;
-  private sparkleAllowMajorUpgrades = false;
-  private sparkleDeferredInstallPending = false;
-  private sparkleProgressTimer: NodeJS.Timeout | null = null;
-  private sparkleProgressLastBytes: number | null = null;
-  private sparkleProgressLastTs: number | null = null;
   private maxUpdateDownloadBytes = this.resolveMaxUpdateDownloadBytes();
   private maxMacFullUpdateBytes = this.resolveMaxMacFullUpdateBytes();
   private nodeHttpExecutor = new NodeHttpExecutor();
@@ -116,16 +105,6 @@ export class AutoUpdaterService extends EventEmitter {
       log.debug('🧪 [AutoUpdater] Debug logging enabled');
     }
 
-    if (this.shouldEnableSparkle(runningInDev)) {
-      this.sparkleEnabled = true;
-      this.autoUpdaterEnabled = true;
-      this.sparkleAllowMajorUpgrades = this.resolveSparkleAllowMajorUpgrades();
-      this.sparkleFeedUrl = this.resolveSparkleFeedUrl();
-      console.log(
-        `✨ [AutoUpdater] Sparkle enabled (feed: ${this.sparkleFeedUrl ?? 'Info.plist'})`
-      );
-      return;
-    }
     const customFeedUrl =
       process.env.AGLIT_UPDATE_FEED_URL ||
       process.env.AGLIT_DEV_UPDATE_FEED_URL ||
@@ -866,7 +845,7 @@ export class AutoUpdaterService extends EventEmitter {
   }
 
   public maybeInstallPendingUpdateOnStartup(): void {
-    if (!this.autoUpdaterEnabled || this.sparkleEnabled || process.platform !== 'win32') {
+    if (!this.autoUpdaterEnabled || process.platform !== 'win32') {
       return;
     }
 
@@ -1163,9 +1142,6 @@ export class AutoUpdaterService extends EventEmitter {
       customFeedBaseUrl: this.customFeedBaseUrl,
       customFeedChannel: this.customFeedChannel,
       repoSlug: this.activeRepoSlug ?? this.lastSuccessfulRepoSlug,
-      sparkleEnabled: this.sparkleEnabled,
-      sparkleFeedUrl: this.sparkleFeedUrl,
-      sparkleCliPath: this.sparkleCli.resolvePath(),
       disableDifferentialDownload: (autoUpdater as { disableDifferentialDownload?: boolean })
         .disableDifferentialDownload,
     });
@@ -1198,92 +1174,6 @@ export class AutoUpdaterService extends EventEmitter {
       return DEFAULT_MAX_MAC_FULL_UPDATE_BYTES;
     }
     return parsed;
-  }
-
-  private shouldEnableSparkle(runningInDev: boolean): boolean {
-    if (process.platform !== 'darwin') {
-      return false;
-    }
-
-    // In local dev, always exercise the Sparkle path to mirror production behavior.
-    if (!runningInDev && process.env.AGLIT_DISABLE_SPARKLE === '1') {
-      return false;
-    }
-
-    if (!this.sparkleCli.isAvailable()) {
-      return false;
-    }
-
-    const appBundlePath = this.resolveSparkleAppBundlePath();
-    if (!appBundlePath) {
-      console.warn('⚠️ [AutoUpdater] Sparkle app bundle path not found');
-      return false;
-    }
-
-    return true;
-  }
-
-  private resolveSparkleAllowMajorUpgrades(): boolean {
-    return (process.env.AGLIT_SPARKLE_ALLOW_MAJOR_UPGRADES || '').trim() === '1';
-  }
-
-  private resolveSparkleFeedUrl(): string | null {
-    const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
-    const raw = (
-      process.env.AGLIT_SPARKLE_FEED_URL ||
-      process.env.AGLIT_SPARKLE_UPDATE_URL ||
-      ''
-    ).trim();
-    if (!runningInDev && raw) {
-      try {
-        return new URL(raw).toString();
-      } catch (error) {
-        console.warn('⚠️ [AutoUpdater] Invalid Sparkle feed URL override:', error);
-      }
-    }
-
-    const appBundlePath = this.resolveSparkleAppBundlePath();
-    if (!appBundlePath) {
-      return runningInDev ? DEFAULT_DEV_SPARKLE_FEED_URL : null;
-    }
-    const infoPlistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
-    if (!fs.existsSync(infoPlistPath)) {
-      return runningInDev ? DEFAULT_DEV_SPARKLE_FEED_URL : null;
-    }
-    const infoPlistFeedUrl = this.readInfoPlistValue(infoPlistPath, 'SUFeedURL');
-    if (infoPlistFeedUrl) {
-      return infoPlistFeedUrl;
-    }
-    return runningInDev ? DEFAULT_DEV_SPARKLE_FEED_URL : null;
-  }
-
-  private resolveSparkleAppBundlePath(): string | null {
-    const override = (process.env.AGLIT_SPARKLE_APP_BUNDLE_PATH || '').trim();
-    if (override && fs.existsSync(override)) {
-      return override;
-    }
-
-    const execPath = app.getPath('exe');
-    const marker = '.app/Contents/';
-    if (execPath.includes(marker)) {
-      return `${execPath.split(marker)[0]}.app`;
-    }
-
-    return null;
-  }
-
-  private readInfoPlistValue(infoPlistPath: string, key: string): string | null {
-    try {
-      const contents = fs.readFileSync(infoPlistPath, 'utf8');
-      const keyRegex = new RegExp(`<key>\\s*${key}\\s*<\\/key>\\s*<string>([^<]*)<\\/string>`);
-      const match = contents.match(keyRegex);
-      if (match && match[1]) {
-        return match[1].trim();
-      }
-    } catch (error) {
-      console.warn(`⚠️ [AutoUpdater] Failed to read Info.plist (${key}):`, error);
-    }
-    return null;
   }
 
   private resolveUpdateConfigPath(): string | null {
@@ -1541,647 +1431,6 @@ export class AutoUpdaterService extends EventEmitter {
       console.warn(`⚠️ [AutoUpdater] GET preflight failed for ${url}:`, error);
       return false;
     }
-  }
-
-  private async checkForUpdatesWithSparkle(): Promise<void> {
-    const appBundlePath = this.resolveSparkleAppBundlePath();
-    if (!appBundlePath) {
-      this.emitUpdateError(new Error('Sparkle app bundle path not found'));
-      return;
-    }
-
-    this.emitCheckingForUpdate();
-
-    let parsedInfo: UpdateInfo | null = null;
-    try {
-      const appcastXml = await this.fetchSparkleAppcast();
-      if (appcastXml) {
-        parsedInfo = this.parseSparkleAppcast(appcastXml);
-      }
-    } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Failed to parse Sparkle appcast:', error);
-    }
-
-    try {
-      const args = this.buildSparkleArgs({
-        appBundlePath,
-        probe: true,
-        interactive: false,
-      });
-      const result = await this.sparkleCli.run(args);
-
-      if (result.status === 'update-available') {
-        if (parsedInfo?.version && this.isNewerThanCurrentVersion(parsedInfo.version)) {
-          this.emitUpdateAvailable(parsedInfo);
-          return;
-        }
-
-        if (parsedInfo?.version) {
-          console.log(
-            `⏭️ [AutoUpdater] Ignoring Sparkle update marker because appcast version (${parsedInfo.version}) is not newer than current (${app.getVersion()}).`
-          );
-          this.emitUpdateNotAvailable({ version: app.getVersion() });
-          return;
-        }
-
-        this.emitUpdateError(
-          new Error(
-            'Sparkle reported an available update, but appcast metadata did not include a valid newer version.'
-          )
-        );
-        return;
-      }
-
-      if (result.status === 'major-upgrade') {
-        if (this.sparkleAllowMajorUpgrades) {
-          if (parsedInfo?.version && this.isNewerThanCurrentVersion(parsedInfo.version)) {
-            this.emitUpdateAvailable(parsedInfo);
-            return;
-          }
-
-          if (parsedInfo?.version) {
-            this.emitUpdateNotAvailable({ version: app.getVersion() });
-            return;
-          }
-
-          this.emitUpdateError(
-            new Error(
-              'Sparkle reported a major upgrade, but appcast metadata did not include a valid newer version.'
-            )
-          );
-          return;
-        }
-        console.log('⚠️ [AutoUpdater] Major upgrade available but not allowed');
-        this.emitUpdateNotAvailable(parsedInfo ?? { version: app.getVersion() });
-        return;
-      }
-
-      if (this.shouldTreatSparkleCheckAsNonFatal(result.status)) {
-        console.warn(
-          `⚠️ [AutoUpdater] Sparkle check is non-fatal during background probe (status=${result.status}).`
-        );
-        this.emitUpdateNotAvailable(parsedInfo ?? { version: app.getVersion() });
-        return;
-      }
-
-      if (result.status === 'error') {
-        if (parsedInfo?.version && this.isNewerThanCurrentVersion(parsedInfo.version)) {
-          console.warn(
-            '⚠️ [AutoUpdater] Sparkle CLI check failed; falling back to parsed appcast update metadata.'
-          );
-          this.emitUpdateAvailable(parsedInfo);
-          return;
-        }
-        this.emitUpdateError(new Error(this.formatSparkleFailureMessage('check', result)));
-        return;
-      }
-
-      this.emitUpdateNotAvailable(parsedInfo ?? { version: app.getVersion() });
-    } catch (error) {
-      this.emitUpdateError(error as Error);
-    }
-  }
-
-  private shouldTreatSparkleCheckAsNonFatal(status: SparkleCliResult['status']): boolean {
-    return (
-      status === 'interaction-required' ||
-      status === 'permission-required' ||
-      status === 'permission-denied' ||
-      status === 'cancelled'
-    );
-  }
-
-  private formatSparkleFailureMessage(
-    action: 'check' | 'download' | 'install',
-    result: Pick<SparkleCliResult, 'status' | 'code' | 'stderr' | 'stdout'>
-  ): string {
-    const stderr = (result.stderr || '').trim();
-    const stdout = (result.stdout || '').trim();
-    const compact = (value: string): string =>
-      value.length > 320 ? `${value.slice(0, 320)}...` : value;
-
-    const fragments = [
-      `Sparkle ${action} failed`,
-      `status=${result.status}`,
-      `code=${result.code ?? 'null'}`,
-      `feed=${this.sparkleFeedUrl || 'Info.plist'}`,
-      `cli=${this.sparkleCli.resolvePath() || 'missing'}`,
-    ];
-
-    if (stderr) {
-      fragments.push(`stderr=${compact(stderr.replace(/\s+/g, ' '))}`);
-    } else if (stdout) {
-      fragments.push(`stdout=${compact(stdout.replace(/\s+/g, ' '))}`);
-    }
-
-    return fragments.join(' | ');
-  }
-
-  private readMacBundleIdentifier(appBundlePath: string): string | null {
-    if (process.platform !== 'darwin') {
-      return null;
-    }
-    try {
-      const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
-      if (!fs.existsSync(plistPath)) {
-        return null;
-      }
-      const raw = fs.readFileSync(plistPath, 'utf8');
-      const match = raw.match(
-        /<key>\s*CFBundleIdentifier\s*<\/key>\s*<string>\s*([^<\n]+)\s*<\/string>/i
-      );
-      return match?.[1]?.trim() || null;
-    } catch {
-      return null;
-    }
-  }
-
-  private stopSparkleProgressMonitor(): void {
-    if (this.sparkleProgressTimer) {
-      clearInterval(this.sparkleProgressTimer);
-      this.sparkleProgressTimer = null;
-    }
-    this.sparkleProgressLastBytes = null;
-    this.sparkleProgressLastTs = null;
-  }
-
-  private startSparkleProgressMonitor(options: {
-    appBundlePath: string;
-    totalBytes: number | null;
-  }): void {
-    this.stopSparkleProgressMonitor();
-
-    const total = options.totalBytes && options.totalBytes > 0 ? options.totalBytes : 0;
-    // Prefer Electron's cache path, which already resolves to:
-    // macOS: ~/Library/Caches/<bundleId>
-    // This avoids parsing Info.plist (can be binary plist and not UTF-8).
-    let appCacheRoot: string | null = null;
-    try {
-      // Electron supports app.getPath('cache') in practice, but some @types/electron versions
-      // don't include it in the PathName union.
-      const candidate = app.getPath('cache' as any);
-      appCacheRoot =
-        typeof candidate === 'string' && candidate.trim().length > 0 ? candidate : null;
-    } catch {
-      appCacheRoot = null;
-    }
-
-    // Fallback to bundle identifier parsing if needed (best-effort).
-    if (!appCacheRoot) {
-      const bundleId = this.readMacBundleIdentifier(options.appBundlePath);
-      if (bundleId) {
-        appCacheRoot = path.join(os.homedir(), 'Library', 'Caches', bundleId);
-      }
-    }
-
-    if (!appCacheRoot) {
-      // Still send a 0% progress event so the UI flips into a downloading state.
-      this.sendToRenderer('update-download-progress', {
-        bytesPerSecond: 0,
-        percent: 0,
-        transferred: 0,
-        total,
-      });
-      return;
-    }
-
-    const sparkleRoot = path.join(appCacheRoot, 'org.sparkle-project.Sparkle');
-    // Sparkle commonly writes downloads somewhere under:
-    //   ~/Library/Caches/<bundleId>/org.sparkle-project.Sparkle/...
-    // but the exact subdirectory can vary (and may include nested folders). Monitor the
-    // whole subtree so we don't miss in-progress downloads.
-    const candidateDirs = [sparkleRoot];
-
-    const findLargestRecentFile = (
-      dir: string,
-      maxDepth: number
-    ): { size: number; mtime: number } => {
-      let bestSize = 0;
-      let bestMtime = 0;
-
-      const walk = (current: string, depth: number) => {
-        if (depth > maxDepth) {
-          return;
-        }
-        let entries: fs.Dirent[] = [];
-        try {
-          entries = fs.readdirSync(current, { withFileTypes: true });
-        } catch {
-          return;
-        }
-        for (const entry of entries) {
-          const filePath = path.join(current, entry.name);
-          try {
-            if (entry.isDirectory()) {
-              walk(filePath, depth + 1);
-              continue;
-            }
-            if (!entry.isFile()) {
-              continue;
-            }
-            const stat = fs.statSync(filePath);
-            const size = stat.size || 0;
-            const mtime = stat.mtimeMs || 0;
-            // Prefer the most recently modified sizable file.
-            if (mtime > bestMtime || (mtime === bestMtime && size > bestSize)) {
-              bestMtime = mtime;
-              bestSize = size;
-            }
-          } catch {
-            // ignore
-          }
-        }
-      };
-
-      walk(dir, 0);
-      return { size: bestSize, mtime: bestMtime };
-    };
-
-    const emitProgress = (transferred: number, now: number) => {
-      const lastBytes = this.sparkleProgressLastBytes;
-      const lastTs = this.sparkleProgressLastTs;
-      let bytesPerSecond = 0;
-      if (lastBytes != null && lastTs != null && now > lastTs) {
-        const deltaBytes = transferred - lastBytes;
-        const deltaS = (now - lastTs) / 1000;
-        if (deltaBytes > 0 && deltaS > 0) {
-          bytesPerSecond = deltaBytes / deltaS;
-        }
-      }
-      this.sparkleProgressLastBytes = transferred;
-      this.sparkleProgressLastTs = now;
-
-      const percent = (() => {
-        if (transferred <= 0) return 0;
-        if (total <= 0) return 1;
-        // Keep the UI from appearing "stuck" at 0% while bytes are flowing.
-        return Math.min(99, Math.max(1, (transferred / total) * 100));
-      })();
-      const progress = {
-        bytesPerSecond,
-        percent,
-        transferred,
-        total,
-      };
-      this.emit('download-progress', progress);
-      this.sendToRenderer('update-download-progress', progress);
-    };
-
-    // Kick an initial signal to flip UI state immediately.
-    emitProgress(0, Date.now());
-
-    this.sparkleProgressTimer = setInterval(() => {
-      try {
-        let bestSize = 0;
-        let bestMtime = 0;
-        for (const dir of candidateDirs) {
-          if (!fs.existsSync(dir)) continue;
-          const candidate = findLargestRecentFile(dir, 5);
-          if (
-            candidate.mtime > bestMtime ||
-            (candidate.mtime === bestMtime && candidate.size > bestSize)
-          ) {
-            bestMtime = candidate.mtime;
-            bestSize = candidate.size;
-          }
-        }
-
-        // Only emit if we have movement or at least know total to keep UI live.
-        const now = Date.now();
-        emitProgress(bestSize, now);
-      } catch {
-        // Ignore monitor failures; Sparkle download may still complete.
-      }
-    }, 500);
-    this.sparkleProgressTimer.unref?.();
-  }
-
-  private async downloadUpdateWithSparkle(): Promise<void> {
-    const appBundlePath = this.resolveSparkleAppBundlePath();
-    if (!appBundlePath) {
-      this.emitUpdateError(new Error('Sparkle app bundle path not found'));
-      return;
-    }
-
-    this.sparkleDeferredInstallPending = false;
-    this.isDownloadingUpdate = true;
-    console.log('📥 [AutoUpdater] Starting Sparkle update download...');
-
-    try {
-      // Sparkle doesn't provide native progress callbacks to Node here; we approximate by
-      // monitoring Sparkle's on-disk cache so the UI can show download feedback.
-      this.startSparkleProgressMonitor({
-        appBundlePath,
-        totalBytes: this.availableUpdateSizeBytes,
-      });
-
-      const args = this.buildSparkleArgs({
-        appBundlePath,
-        probe: false,
-        interactive: true,
-        deferInstall: true,
-      });
-      const result = await this.sparkleCli.run(args, 15 * 60 * 1000);
-      this.stopSparkleProgressMonitor();
-
-      if (result.status === 'update-available' || result.status === 'interaction-required') {
-        const appcastXml = await this.fetchSparkleAppcast();
-        const parsedInfo = appcastXml ? this.parseSparkleAppcast(appcastXml) : null;
-        const candidateInfo = parsedInfo ?? this.availableUpdateInfo;
-        if (!candidateInfo?.version || !this.isNewerThanCurrentVersion(candidateInfo.version)) {
-          this.emitUpdateError(
-            new Error(
-              'Sparkle did not provide a newer downloadable update. Please check for updates again.'
-            )
-          );
-          return;
-        }
-
-        this.availableUpdateInfo = candidateInfo;
-        this.availableUpdateSizeBytes = this.extractUpdateSizeBytes(this.availableUpdateInfo);
-        this.updateDownloaded = true;
-        this.sparkleDeferredInstallPending = true;
-        this.isDownloadingUpdate = false;
-        this.emit('update-downloaded', this.availableUpdateInfo);
-        this.sendToRenderer('update-downloaded', {
-          version: this.availableUpdateInfo.version,
-          releaseNotes: this.availableUpdateInfo?.releaseNotes,
-        });
-
-        if (this.autoInstallAfterDownload) {
-          setTimeout(() => {
-            this.installUpdate();
-          }, UPDATE_READY_DELAY_MS);
-        }
-
-        return;
-      }
-
-      if (result.status === 'major-upgrade') {
-        if (this.sparkleAllowMajorUpgrades) {
-          this.updateDownloaded = true;
-          this.isDownloadingUpdate = false;
-          this.emit('update-downloaded', this.availableUpdateInfo ?? { version: app.getVersion() });
-          this.sendToRenderer('update-downloaded', {
-            version: this.availableUpdateInfo?.version ?? app.getVersion(),
-          });
-          return;
-        }
-        this.emitUpdateError(new Error('Major update requires manual approval.'));
-        return;
-      }
-
-      if (result.status === 'permission-required') {
-        this.isDownloadingUpdate = false;
-        this.emitUpdateError(
-          new Error(result.stderr || 'Sparkle requires permission to download the update.')
-        );
-        return;
-      }
-
-      if (result.status === 'permission-denied') {
-        this.isDownloadingUpdate = false;
-        this.emitUpdateError(new Error(result.stderr || 'Sparkle permission denied for update.'));
-        return;
-      }
-
-      if (result.status === 'cancelled') {
-        this.isDownloadingUpdate = false;
-        const reason = result.stderr?.trim() || 'Sparkle update download was cancelled.';
-        this.emitUpdateError(new Error(reason));
-        return;
-      }
-
-      if (result.status === 'no-update') {
-        this.isDownloadingUpdate = false;
-        this.emitUpdateError(
-          new Error(
-            'Sparkle reported no downloadable update. Please check for updates again and retry.'
-          )
-        );
-        return;
-      }
-
-      if (result.status === 'error') {
-        this.isDownloadingUpdate = false;
-        this.emitUpdateError(new Error(result.stderr || 'Sparkle update download failed'));
-        return;
-      }
-
-      this.isDownloadingUpdate = false;
-      this.emitUpdateError(new Error(this.formatSparkleFailureMessage('download', result)));
-    } catch (error) {
-      this.stopSparkleProgressMonitor();
-      this.isDownloadingUpdate = false;
-      this.emitUpdateError(error as Error);
-    }
-  }
-
-  private installUpdateWithSparkle(): boolean {
-    if (!this.updateDownloaded) {
-      this.emitUpdateError(
-        new Error('No downloaded update is ready to install. Please download the update first.')
-      );
-      return false;
-    }
-
-    const appBundlePath = this.resolveSparkleAppBundlePath();
-    if (!appBundlePath) {
-      this.emitUpdateError(new Error('Sparkle app bundle path not found'));
-      return false;
-    }
-
-    console.log('🚀 [AutoUpdater] Installing update via Sparkle...');
-
-    if (process.platform === 'darwin') {
-      try {
-        console.log('🔄 Syncing file system before Sparkle install...');
-        execSync('sync', { encoding: 'utf8', stdio: 'pipe' });
-        console.log('✅ File system sync complete');
-      } catch (error) {
-        console.warn('⚠️ File system sync failed, continuing anyway:', error);
-      }
-    }
-
-    setImmediate(() => {
-      if (!this.sparkleDeferredInstallPending) {
-        const args = this.buildSparkleArgs({
-          appBundlePath,
-          probe: false,
-          interactive: true,
-          deferInstall: false,
-          installNow: true,
-        });
-
-        void this.sparkleCli.run(args, 15 * 60 * 1000).catch(error => {
-          this.emitUpdateError(error as Error);
-        });
-      }
-
-      try {
-        app.removeAllListeners('window-all-closed');
-        const browserWindows = BrowserWindow.getAllWindows();
-        console.log(
-          `🪟 Closing ${browserWindows.length} browser window(s) before Sparkle install...`
-        );
-        for (const browserWindow of browserWindows) {
-          browserWindow.removeAllListeners('close');
-          browserWindow.close();
-        }
-      } catch (error) {
-        console.warn('⚠️ Failed to close windows before Sparkle install:', error);
-      }
-
-      setTimeout(() => {
-        console.log('📦 Quitting app to allow Sparkle to install...');
-        app.quit();
-      }, 250);
-    });
-    return true;
-  }
-
-  private buildSparkleArgs({
-    appBundlePath,
-    probe,
-    interactive,
-    deferInstall,
-    installNow,
-  }: {
-    appBundlePath: string;
-    probe: boolean;
-    interactive: boolean;
-    deferInstall?: boolean;
-    installNow?: boolean;
-  }): string[] {
-    const args: string[] = [];
-
-    if (probe) {
-      args.push('--probe');
-    }
-
-    if (installNow) {
-      args.push('--install');
-    }
-
-    if (!probe) {
-      args.push('--check-immediately');
-    }
-    args.push('--user-agent-name', 'Aglit AI');
-
-    if (this.sparkleAllowMajorUpgrades) {
-      args.push('--allow-major-upgrades');
-    }
-
-    const channels = (process.env.AGLIT_SPARKLE_CHANNELS || process.env.AGLIT_UPDATE_CHANNEL || '')
-      .trim()
-      .toLowerCase();
-    if (channels && channels !== 'latest') {
-      args.push('--channels', channels);
-    }
-
-    if (this.sparkleFeedUrl) {
-      args.push('--feed-url', this.sparkleFeedUrl);
-    }
-
-    if (interactive) {
-      args.push('--interactive');
-    }
-
-    if (deferInstall) {
-      args.push('--defer-install');
-    }
-
-    args.push(appBundlePath);
-    return args;
-  }
-
-  private async fetchSparkleAppcast(): Promise<string | null> {
-    const feedUrl = this.sparkleFeedUrl;
-    if (!feedUrl) {
-      return null;
-    }
-
-    try {
-      const response = await fetch(feedUrl, {
-        headers: {
-          Accept: 'application/rss+xml, application/xml, text/xml',
-        },
-      });
-      if (!response.ok) {
-        console.warn(`⚠️ [AutoUpdater] Sparkle appcast fetch failed: ${response.status}`);
-        return null;
-      }
-      const lengthHeader = response.headers.get('content-length');
-      const length = lengthHeader ? Number(lengthHeader) : null;
-      if (length && length > MAX_UPDATE_METADATA_BYTES) {
-        console.warn(`⚠️ [AutoUpdater] Sparkle appcast too large (${this.formatBytes(length)}).`);
-        return null;
-      }
-      return await response.text();
-    } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Sparkle appcast fetch error:', error);
-      return null;
-    }
-  }
-
-  private parseSparkleAppcast(xml: string): UpdateInfo | null {
-    const itemMatch = xml.match(/<item\b[^>]*>[\s\S]*?<\/item>/i);
-    if (!itemMatch) {
-      return null;
-    }
-    const item = itemMatch[0];
-    const enclosureMatch = item.match(/<enclosure\b[^>]*>/i);
-    const enclosureTag = enclosureMatch?.[0] ?? '';
-
-    const version =
-      this.extractSparkleAttr(enclosureTag, 'sparkle:shortVersionString') ||
-      this.extractSparkleTag(item, 'sparkle:shortVersionString') ||
-      this.extractSparkleAttr(enclosureTag, 'sparkle:version') ||
-      this.extractSparkleTag(item, 'sparkle:version');
-
-    if (!version) {
-      return null;
-    }
-
-    const size = Number(this.extractSparkleAttr(enclosureTag, 'length') || '0') || undefined;
-    const url = this.extractSparkleAttr(enclosureTag, 'url') || undefined;
-
-    const releaseNotesLink = this.extractSparkleTag(item, 'sparkle:releaseNotesLink');
-    const description = this.extractSparkleTag(item, 'description');
-    const releaseNotes = releaseNotesLink || description;
-
-    const releaseName = this.extractSparkleTag(item, 'title');
-    const releaseDate = this.extractSparkleTag(item, 'pubDate');
-
-    const info: UpdateInfo = {
-      version,
-      releaseNotes,
-      releaseName,
-      releaseDate,
-      files: [
-        {
-          url,
-          size,
-        },
-      ],
-    };
-
-    return info;
-  }
-
-  private extractSparkleAttr(tag: string, attr: string): string | null {
-    if (!tag) return null;
-    const regex = new RegExp(`${attr}=\"([^\"]+)\"`, 'i');
-    const match = tag.match(regex);
-    return match?.[1]?.trim() ?? null;
-  }
-
-  private extractSparkleTag(source: string, tag: string): string | null {
-    const regex = new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i');
-    const match = source.match(regex);
-    if (!match || !match[1]) return null;
-    const value = match[1].replace(/<!\\[CDATA\\[|\\]\\]>/g, '').trim();
-    return value.length > 0 ? value : null;
   }
 
   private isLikelyMetadataContentType(contentType: string): boolean {
@@ -2472,11 +1721,6 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    if (this.sparkleEnabled) {
-      await this.checkForUpdatesWithSparkle();
-      return;
-    }
-
     if (this.customFeedActive) {
       const preflightOk = await this.preflightCustomFeed();
       if (!preflightOk) {
@@ -2551,11 +1795,6 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
-    if (this.sparkleEnabled) {
-      await this.downloadUpdateWithSparkle();
-      return;
-    }
-
     if (!options?.isRetry) {
       this.resetDownloadRetryState();
     }
@@ -2612,10 +1851,6 @@ export class AutoUpdaterService extends EventEmitter {
       this.autoInstallTimer = null;
     }
 
-    if (this.sparkleEnabled) {
-      return this.installUpdateWithSparkle();
-    }
-
     if (!this.updateDownloaded) {
       this.emitUpdateError(
         new Error('No downloaded update is ready to install. Please download the update first.')
@@ -2634,8 +1869,8 @@ export class AutoUpdaterService extends EventEmitter {
         windowsInstallerLaunchGlobalInProgress = true;
         console.log('🪟 [AutoUpdater] Launching Windows installer via helper...');
         const launched = this.launchWindowsInstallerWithPreKill(pending.installerPath, {
-          // Use silent mode in helper path so install is deterministic when app exits first.
-          silent: true,
+          // Keep installer UI visible so users can track progress during update install.
+          silent: false,
           relaunchExePath: process.execPath,
         });
         if (!launched) {

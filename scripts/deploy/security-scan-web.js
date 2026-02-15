@@ -46,8 +46,6 @@ const FORBIDDEN_EXTENSIONS = new Set([
 
 // Key-name based checks (applies when these names appear in bundled text).
 const HIGH_RISK_KEYS = [
-  'AGLIT_SPARKLE_PRIVATE_KEY',
-  'SPARKLE_PRIVATE_KEY',
   'APPLE_APP_SPECIFIC_PASSWORD',
   'GOOGLE_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',

@@ -668,7 +668,6 @@ export class PathManager {
    * Canonical relative layout under this root:
    * - python-standalone/python
    * - python-venvs/<platform>
-   * - sparkle-cli
    * - assets
    *
    * Runtime roots:
@@ -680,7 +679,6 @@ export class PathManager {
       return (
         fs.existsSync(path.join(root, 'python-standalone')) ||
         fs.existsSync(path.join(root, 'python-venvs')) ||
-        fs.existsSync(path.join(root, 'sparkle-cli')) ||
         fs.existsSync(path.join(root, 'assets'))
       );
     };

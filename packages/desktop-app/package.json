@@ -367,13 +367,6 @@
         "filter": [
           "**/*"
         ]
-      },
-      {
-        "from": "resources/sparkle-cli",
-        "to": "sparkle-cli",
-        "filter": [
-          "**/*"
-        ]
       }
     ],
     "files": [
@@ -430,6 +423,12 @@
         }
       ],
       "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        },
         {
           "target": "dmg",
           "arch": [

@@ -95,7 +95,7 @@ export const useAutoUpdater = () => {
 
     setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
     // Immediately flip any "available" notification into a "downloading" state so the UI shows
-    // a progress bar even if the backend takes a moment to emit progress events (Sparkle on macOS).
+    // a progress bar even if the backend takes a moment to emit progress events.
     setNotifications(prev => {
       let convertedAvailable = false;
       const updated = prev.map(n => {
@@ -181,123 +181,147 @@ export const useAutoUpdater = () => {
     if (!isElectron) return;
 
     const { updater } = window.electronAPI;
+    const cleanupCallbacks: Array<() => void> = [];
+    const trackCleanup = (cleanup?: (() => void) | void) => {
+      if (typeof cleanup === 'function') {
+        cleanupCallbacks.push(cleanup);
+      }
+    };
 
     // Update checking
-    updater.onUpdateChecking(() => {
-      addNotification({
-        type: 'checking',
-      });
-      setUpdateStatus(prev => ({ ...prev, isChecking: true }));
-    });
+    trackCleanup(
+      updater.onUpdateChecking(() => {
+        addNotification({
+          type: 'checking',
+        });
+        setUpdateStatus(prev => ({ ...prev, isChecking: true }));
+      })
+    );
 
     // Update available
-    updater.onUpdateAvailable((updateInfo: UpdateInfo) => {
-      addNotification({
-        type: 'available',
-        updateInfo,
-      });
-      setUpdateStatus(prev => ({
-        ...prev,
-        isChecking: false,
-        version: updateInfo.version,
-        isRequired: updateInfo.isRequired,
-      }));
-    });
+    trackCleanup(
+      updater.onUpdateAvailable((updateInfo: UpdateInfo) => {
+        addNotification({
+          type: 'available',
+          updateInfo,
+        });
+        setUpdateStatus(prev => ({
+          ...prev,
+          isChecking: false,
+          version: updateInfo.version,
+          isRequired: updateInfo.isRequired,
+        }));
+      })
+    );
 
     // Update not available
-    updater.onUpdateNotAvailable(() => {
-      setUpdateStatus(prev => ({
-        ...prev,
-        isChecking: false,
-        isDownloading: false,
-        updateDownloaded: false,
-        version: undefined,
-      }));
-      setNotifications(prev =>
-        prev.filter(
-          notification =>
-            notification.type !== 'available' &&
-            notification.type !== 'downloading' &&
-            notification.type !== 'downloaded'
-        )
-      );
-      // Don't show notification for "no update available" to avoid spam
-    });
+    trackCleanup(
+      updater.onUpdateNotAvailable(() => {
+        setUpdateStatus(prev => ({
+          ...prev,
+          isChecking: false,
+          isDownloading: false,
+          updateDownloaded: false,
+          version: undefined,
+        }));
+        setNotifications(prev =>
+          prev.filter(
+            notification =>
+              notification.type !== 'available' &&
+              notification.type !== 'downloading' &&
+              notification.type !== 'downloaded'
+          )
+        );
+        // Don't show notification for "no update available" to avoid spam
+      })
+    );
 
     // Download progress
-    updater.onDownloadProgress((progress: UpdateProgress) => {
-      setNotifications(prev => {
-        let updatedAny = false;
-        const updated = prev.map(n => {
-          if (n.type === 'downloading') {
-            updatedAny = true;
-            return { ...n, progress };
+    trackCleanup(
+      updater.onDownloadProgress((progress: UpdateProgress) => {
+        setNotifications(prev => {
+          let updatedAny = false;
+          const updated = prev.map(n => {
+            if (n.type === 'downloading') {
+              updatedAny = true;
+              return { ...n, progress };
+            }
+            if (n.type === 'available') {
+              updatedAny = true;
+              return { ...n, type: 'downloading' as const, progress };
+            }
+            return n;
+          });
+
+          if (updatedAny) {
+            return updated;
           }
-          if (n.type === 'available') {
-            updatedAny = true;
-            return { ...n, type: 'downloading' as const, progress };
-          }
-          return n;
+
+          return [
+            ...updated,
+            {
+              id: createUpdateNotificationId(),
+              type: 'downloading',
+              progress,
+            },
+          ];
         });
-
-        if (updatedAny) {
-          return updated;
-        }
-
-        return [
-          ...updated,
-          {
-            id: createUpdateNotificationId(),
-            type: 'downloading',
-            progress,
-          },
-        ];
-      });
-      setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
-    });
+        setUpdateStatus(prev => ({ ...prev, isDownloading: true }));
+      })
+    );
 
     // Update downloaded
-    updater.onUpdateDownloaded((updateInfo: UpdateInfo) => {
-      setNotifications(prev => {
-        // Check if there's already a downloading notification to convert
-        const hasDownloading = prev.some(n => n.type === 'downloading');
-        if (hasDownloading) {
-          // Convert the downloading notification to downloaded
-          return prev.map(n =>
-            n.type === 'downloading' ? { ...n, type: 'downloaded', updateInfo } : n
-          );
-        } else {
-          // No downloading notification (e.g., app restarted with cached update)
-          // Remove any stale available notifications and add a fresh downloaded one
-          const filtered = prev.filter(n => n.type !== 'available');
-          const id = createUpdateNotificationId();
-          return [...filtered, { id, type: 'downloaded' as const, updateInfo }];
-        }
-      });
-      setUpdateStatus(prev => ({
-        ...prev,
-        updateDownloaded: true,
-        isDownloading: false,
-      }));
-    });
+    trackCleanup(
+      updater.onUpdateDownloaded((updateInfo: UpdateInfo) => {
+        setNotifications(prev => {
+          // Check if there's already a downloading notification to convert
+          const hasDownloading = prev.some(n => n.type === 'downloading');
+          if (hasDownloading) {
+            // Convert the downloading notification to downloaded
+            return prev.map(n =>
+              n.type === 'downloading' ? { ...n, type: 'downloaded', updateInfo } : n
+            );
+          } else {
+            // No downloading notification (e.g., app restarted with cached update)
+            // Remove any stale available notifications and add a fresh downloaded one
+            const filtered = prev.filter(n => n.type !== 'available');
+            const id = createUpdateNotificationId();
+            return [...filtered, { id, type: 'downloaded' as const, updateInfo }];
+          }
+        });
+        setUpdateStatus(prev => ({
+          ...prev,
+          updateDownloaded: true,
+          isDownloading: false,
+        }));
+      })
+    );
 
     // Update error
-    updater.onUpdateError((error: { message: string }) => {
-      addNotification({
-        type: 'error',
-        error: error.message,
-      });
-      setUpdateStatus(prev => ({
-        ...prev,
-        isChecking: false,
-        isDownloading: false,
-        updateDownloaded: false,
-      }));
-    });
+    trackCleanup(
+      updater.onUpdateError((error: { message: string }) => {
+        addNotification({
+          type: 'error',
+          error: error.message,
+        });
+        setUpdateStatus(prev => ({
+          ...prev,
+          isChecking: false,
+          isDownloading: false,
+          updateDownloaded: false,
+        }));
+      })
+    );
 
     // Cleanup listeners on unmount
     return () => {
-      updater.removeAllListeners();
+      cleanupCallbacks.forEach(callback => {
+        try {
+          callback();
+        } catch {
+          // Ignore cleanup errors.
+        }
+      });
     };
   }, [isElectron, addNotification]);
 

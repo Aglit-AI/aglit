@@ -6,7 +6,6 @@
  */
 
 const path = require('path');
-const { spawn } = require('child_process');
 
 const timerStarts = new Map();
 const ts = () => new Date().toISOString();
@@ -22,39 +21,6 @@ const endTimer = label => {
   const duration = start ? `${((Date.now() - start) / 1000).toFixed(1)}s` : 'unknown';
   log(`✅ END ${label} (${duration})`);
 };
-
-function shouldRunParallelSparkleGeneration() {
-  if (process.platform !== 'darwin') {
-    return false;
-  }
-  if ((process.env.AGLIT_PARALLEL_SPARKLE || '').trim() !== '1') {
-    return false;
-  }
-  if ((process.env.AGLIT_DISABLE_SPARKLE || '').trim() === '1') {
-    return false;
-  }
-  if (!(process.env.AGLIT_DEPLOY_VERSION || '').trim()) {
-    return false;
-  }
-  return true;
-}
-
-function startParallelSparkleGeneration() {
-  const scriptPath = path.join(__dirname, 'generate-sparkle-artifacts.js');
-  log('✨ Starting parallel Sparkle artifact generation...');
-  const child = spawn(process.execPath, [scriptPath], {
-    cwd: path.join(__dirname, '..'),
-    env: process.env,
-    stdio: 'inherit',
-  });
-
-  const done = new Promise(resolve => {
-    child.on('close', code => resolve({ code: Number(code || 0) }));
-    child.on('error', error => resolve({ code: 1, error }));
-  });
-
-  return { child, done };
-}
 
 exports.default = async function notarizing(context) {
   const { electronPlatformName, appOutDir } = context;
@@ -97,9 +63,6 @@ exports.default = async function notarizing(context) {
 
   const appName = context.packager.appInfo.productFilename;
   const appPath = path.join(appOutDir, `${appName}.app`);
-  const parallelSparkleTask = shouldRunParallelSparkleGeneration()
-    ? startParallelSparkleGeneration()
-    : null;
 
   startTimer('notarization');
   log('🔐 Starting notarization...');
@@ -146,18 +109,6 @@ exports.default = async function notarizing(context) {
 
       endTimer(`notarization attempt ${attempt}`);
       log('✅ Notarization submitted and completed successfully!');
-      if (parallelSparkleTask) {
-        log('⏳ Waiting for parallel Sparkle generation...');
-        const sparkleResult = await parallelSparkleTask.done;
-        if (sparkleResult.code === 0) {
-          log('✅ Parallel Sparkle generation completed.');
-        } else {
-          const reason = sparkleResult.error
-            ? String(sparkleResult.error?.message || sparkleResult.error)
-            : `exit code ${sparkleResult.code}`;
-          warn(`⚠️ Parallel Sparkle generation failed (${reason}). Deploy script will retry.`);
-        }
-      }
       endTimer('notarization');
       return;
     } catch (error) {

@@ -52,7 +52,6 @@ function ensureDevRuntimeLayout(appName) {
       path.join(resourcesPath, 'python-standalone'),
     ],
     [path.join(PACKAGE_DIR, 'resources', 'python-venvs'), path.join(resourcesPath, 'python-venvs')],
-    [path.join(PACKAGE_DIR, 'resources', 'sparkle-cli'), path.join(resourcesPath, 'sparkle-cli')],
     [path.join(PACKAGE_DIR, 'resources', 'assets'), path.join(resourcesPath, 'assets')],
     [path.join(PACKAGE_DIR, 'resources', 'vision'), path.join(resourcesPath, 'vision')],
     [

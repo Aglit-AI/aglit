@@ -78,20 +78,6 @@ module.exports = async function beforePack(context) {
     process.exit(1);
   }
 
-  if (process.platform === 'darwin' && process.env.AGLIT_DISABLE_SPARKLE !== '1') {
-    try {
-      startTimer('ensure sparkle tools');
-      log('✨ Ensuring Sparkle tools are available...');
-      const { ensureSparkleTools } = require('./ensure-sparkle-cli');
-      ensureSparkleTools();
-      endTimer('ensure sparkle tools');
-    } catch (error) {
-      err('\n❌ PACKAGING ABORTED: Sparkle tools setup failed');
-      err(error.message || error);
-      process.exit(1);
-    }
-  }
-
   // Ensure the Electron main bundle isn't truncated before packaging
   const mainPath = path.join(
     __dirname,

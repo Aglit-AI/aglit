@@ -134,47 +134,6 @@ module.exports = async function afterPack(context) {
       endTimer('runtime installers');
     }
 
-    // Ensure Sparkle.framework is embedded for Sparkle CLI updates
-    if (context.electronPlatformName === 'darwin' && process.env.AGLIT_DISABLE_SPARKLE !== '1') {
-      startTimer('sparkle framework embed');
-      const appPath = path.join(
-        context.appOutDir,
-        `${context.packager.appInfo.productFilename}.app`
-      );
-      const sparkleFrameworkSrc = path.join(
-        appPath,
-        'Contents',
-        'Resources',
-        'sparkle-cli',
-        'sparkle.app',
-        'Contents',
-        'Frameworks',
-        'Sparkle.framework'
-      );
-      const sparkleFrameworkDest = path.join(
-        appPath,
-        'Contents',
-        'Frameworks',
-        'Sparkle.framework'
-      );
-
-      if (fs.existsSync(sparkleFrameworkSrc)) {
-        fs.rmSync(sparkleFrameworkDest, { recursive: true, force: true });
-        fs.mkdirSync(path.dirname(sparkleFrameworkDest), { recursive: true });
-        fs.cpSync(sparkleFrameworkSrc, sparkleFrameworkDest, {
-          recursive: true,
-          dereference: false,
-          // Preserve original relative symlink targets inside the framework.
-          // Without this, Node rewrites them to absolute paths and codesign fails.
-          verbatimSymlinks: true,
-        });
-        log('✅ Sparkle.framework embedded into app bundle');
-      } else {
-        warn(`⚠️  Sparkle.framework not found at ${sparkleFrameworkSrc}`);
-      }
-      endTimer('sparkle framework embed');
-    }
-
     // Skip re-signing on macOS - electron-builder handles proper code signing
     // Re-signing with ad-hoc would break notarization
     if (process.platform === 'darwin') {

@@ -36,21 +36,7 @@ const resolveReleaseRepo = () => {
 const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
-const SPARKLE_RESOURCES_DIR = path.join(__dirname, '..', 'resources', 'sparkle-cli');
-const SPARKLE_GENERATE_APPCAST = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_appcast');
-const SPARKLE_GENERATE_KEYS = path.join(SPARKLE_RESOURCES_DIR, 'bin', 'generate_keys');
-const SPARKLE_ZIP_SUFFIX = process.env.AGLIT_SPARKLE_ZIP_SUFFIX || '-sparkle.zip';
-const SPARKLE_DELTA_COMPRESSION = (process.env.AGLIT_SPARKLE_DELTA_COMPRESSION || '').trim();
-// Sparkle delta generation can be extremely slow for our large .app payloads (big app.asar).
-// Default to *no deltas* unless explicitly enabled via env var.
-// Sparkle works fine without deltas; it will download the full sparkle zip.
-const DEFAULT_SPARKLE_MAX_DELTAS = process.platform === 'darwin' ? '0' : '1';
-const SPARKLE_ZIP_PREFIX = process.env.AGLIT_SPARKLE_ZIP_PREFIX || 'Aglit.AI';
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
-const SPARKLE_APPCAST_CACHE_DIR =
-  process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Caches', 'Sparkle_generate_appcast')
-    : null;
 
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
@@ -192,56 +178,6 @@ function log(message) {
 
 function quote(value) {
   return `"${String(value).replace(/"/g, '\\"')}"`;
-}
-
-function shouldCleanSparkleCache() {
-  if (process.platform !== 'darwin') {
-    return false;
-  }
-  if ((process.env.AGLIT_KEEP_SPARKLE_CACHE || '').trim() === '1') {
-    return false;
-  }
-  const explicit = (process.env.AGLIT_CLEAN_SPARKLE_CACHE || '').trim();
-  if (!explicit) {
-    // Default to cleaning on macOS; Sparkle's cache can grow extremely large.
-    return true;
-  }
-  return explicit === '1' || explicit.toLowerCase() === 'true';
-}
-
-function cleanupSparkleCache({ reason = '' } = {}) {
-  if (!shouldCleanSparkleCache()) {
-    return;
-  }
-  if (!SPARKLE_APPCAST_CACHE_DIR) {
-    return;
-  }
-  try {
-    if (!fs.existsSync(SPARKLE_APPCAST_CACHE_DIR)) {
-      return;
-    }
-    log(
-      `🧹 Cleaning Sparkle generate_appcast cache${
-        reason ? ` (${reason})` : ''
-      }: ${SPARKLE_APPCAST_CACHE_DIR}`
-    );
-    fs.rmSync(SPARKLE_APPCAST_CACHE_DIR, { recursive: true, force: true });
-    log('✅ Sparkle cache cleaned');
-  } catch (error) {
-    log(
-      `⚠️  Failed to clean Sparkle cache at ${SPARKLE_APPCAST_CACHE_DIR}: ${
-        error?.message || String(error)
-      }`
-    );
-  }
-}
-
-function clearXattrsRecursive(targetPath, { fatal = false } = {}) {
-  // macOS xattr doesn't support recursive flags consistently across environments.
-  // Always do a recursive clear via find/xargs to avoid noisy failures.
-  const command = `find ${quote(targetPath)} -print0 | xargs -0 xattr -c`;
-  if (fatal) run(command);
-  else tryRun(command, { silent: true });
 }
 
 function tryRun(command, options = {}) {
@@ -1069,721 +1005,6 @@ function buildApp() {
   success('Application built and validated successfully');
 }
 
-function ensureSparkleTools() {
-  if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
-    return;
-  }
-
-  const sparkleScript = path.join(__dirname, 'ensure-sparkle-cli.js');
-  run(`node "${sparkleScript}"`, { stdio: 'inherit' });
-
-  if (!fs.existsSync(SPARKLE_GENERATE_APPCAST)) {
-    error(`Sparkle generate_appcast not found at ${SPARKLE_GENERATE_APPCAST}`);
-    process.exit(1);
-  }
-}
-
-function maybeFetchPreviousSparkleZip({ previousVersion, releaseDir }) {
-  if (!previousVersion) {
-    return false;
-  }
-  if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
-    return false;
-  }
-  const maxDeltasRaw = (process.env.AGLIT_SPARKLE_MAX_DELTAS || DEFAULT_SPARKLE_MAX_DELTAS).trim();
-  const maxDeltas = Number.parseInt(maxDeltasRaw, 10);
-  if (Number.isFinite(maxDeltas) && maxDeltas <= 0) {
-    log(`Skipping previous Sparkle asset download (maximum deltas=${maxDeltasRaw}).`);
-    return false;
-  }
-  if (process.env.AGLIT_SPARKLE_FETCH_PREVIOUS === '0') {
-    log('Skipping previous Sparkle asset download (AGLIT_SPARKLE_FETCH_PREVIOUS=0).');
-    return false;
-  }
-
-  const pattern =
-    process.env.AGLIT_SPARKLE_PREVIOUS_ASSET_PATTERN ||
-    `${SPARKLE_ZIP_PREFIX}-${previousVersion}-mac-*${SPARKLE_ZIP_SUFFIX}`;
-  const tag = process.env.AGLIT_SPARKLE_PREVIOUS_TAG || `v${previousVersion}`;
-  const cleanupNonSparkleZips = () => {
-    const extraZips = fs
-      .readdirSync(releaseDir)
-      .filter(
-        file =>
-          file.includes(previousVersion) &&
-          file.toLowerCase().endsWith('.zip') &&
-          !file.endsWith(SPARKLE_ZIP_SUFFIX)
-      );
-    for (const file of extraZips) {
-      try {
-        fs.rmSync(path.join(releaseDir, file), { force: true });
-      } catch {}
-    }
-  };
-
-  log(`Fetching previous Sparkle asset (${pattern}) from ${RELEASE_REPO} ${tag}...`);
-  tryRun(
-    `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${pattern}" --skip-existing`,
-    { stdio: 'inherit' }
-  );
-
-  const listSparkleFiles = () =>
-    fs
-      .readdirSync(releaseDir)
-      .filter(file => file.includes(previousVersion) && file.endsWith(SPARKLE_ZIP_SUFFIX));
-  const splitSparkleFilesByValidity = files => {
-    const valid = [];
-    const invalid = [];
-    for (const file of files) {
-      const fullPath = path.join(releaseDir, file);
-      if (verifySparkleZipExtractable(fullPath)) {
-        valid.push(file);
-      } else {
-        invalid.push(file);
-      }
-    }
-    return { valid, invalid };
-  };
-
-  let sparkleFiles = listSparkleFiles();
-  if (sparkleFiles.length > 0) {
-    let { valid, invalid } = splitSparkleFilesByValidity(sparkleFiles);
-    if (invalid.length > 0) {
-      for (const file of invalid) {
-        try {
-          fs.rmSync(path.join(releaseDir, file), { force: true });
-        } catch {}
-      }
-      log(`⚠️ Previous Sparkle zips failed extraction. Re-downloading with --clobber...`);
-      tryRun(
-        `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${pattern}" --clobber`,
-        { stdio: 'inherit' }
-      );
-      sparkleFiles = listSparkleFiles();
-      ({ valid, invalid } = splitSparkleFilesByValidity(sparkleFiles));
-    }
-
-    if (invalid.length > 0) {
-      log(`⚠️ Attempting to repair ${invalid.length} invalid Sparkle zip(s)...`);
-      for (const file of invalid) {
-        repairSparkleZip(path.join(releaseDir, file));
-      }
-      sparkleFiles = listSparkleFiles();
-      ({ valid, invalid } = splitSparkleFilesByValidity(sparkleFiles));
-    }
-
-    for (const file of invalid) {
-      try {
-        fs.rmSync(path.join(releaseDir, file), { force: true });
-      } catch {}
-    }
-
-    if (valid.length > 0) {
-      cleanupNonSparkleZips();
-      return true;
-    }
-
-    log(
-      `⚠️ Previous Sparkle assets for ${previousVersion} are invalid after retry/repair. ` +
-        'Falling back to standard zip conversion.'
-    );
-  }
-
-  const fallbackPattern =
-    process.env.AGLIT_SPARKLE_PREVIOUS_FALLBACK_PATTERN ||
-    `${SPARKLE_ZIP_PREFIX}-${previousVersion}-mac-*.zip`;
-  log(`⚠️ No Sparkle zips found for ${previousVersion}. Falling back to ${fallbackPattern}...`);
-  const fallbackOk = tryRun(
-    `gh release download ${tag} --repo ${RELEASE_REPO} --dir "${releaseDir}" --pattern "${fallbackPattern}" --skip-existing`,
-    { stdio: 'inherit' }
-  );
-
-  if (!fallbackOk) {
-    log(
-      `⚠️ Unable to download previous assets for ${previousVersion}. ` +
-        'Deltas will not be generated.'
-    );
-    return false;
-  }
-
-  const fallbackZips = fs
-    .readdirSync(releaseDir)
-    .filter(
-      file =>
-        file.includes(previousVersion) &&
-        file.toLowerCase().endsWith('.zip') &&
-        !file.endsWith(SPARKLE_ZIP_SUFFIX)
-    );
-
-  if (fallbackZips.length === 0) {
-    return false;
-  }
-
-  let converted = 0;
-  for (const zipName of fallbackZips) {
-    const zipPath = path.join(releaseDir, zipName);
-    if (convertElectronBuilderZipToSparkleZip(zipPath, { version: previousVersion, releaseDir })) {
-      const sparkleZipPath = zipPath.replace(/\.zip$/i, SPARKLE_ZIP_SUFFIX);
-      repairSparkleZip(sparkleZipPath);
-      converted += 1;
-    }
-  }
-
-  if (converted > 0) {
-    cleanupNonSparkleZips();
-  }
-
-  return converted > 0;
-}
-
-function verifySparkleZipExtractable(zipPath) {
-  if (!fs.existsSync(zipPath)) {
-    return false;
-  }
-  if (tryRun(`unzip -t ${quote(zipPath)}`, { silent: true })) {
-    return true;
-  }
-  return false;
-}
-
-function repairSparkleZip(zipPath) {
-  if (!fs.existsSync(zipPath)) {
-    return false;
-  }
-  if (verifySparkleZipExtractable(zipPath)) {
-    return true;
-  }
-
-  log(`⚠️ Repairing Sparkle zip (ditto failed): ${path.basename(zipPath)}`);
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-repair-'));
-  let extracted = tryRun(`unzip -q ${quote(zipPath)} -d ${quote(tempDir)}`);
-  if (!extracted) {
-    extracted = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
-  }
-  if (!extracted) {
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {}
-    return false;
-  }
-
-  const appCandidates = fs
-    .readdirSync(tempDir, { withFileTypes: true })
-    .filter(entry => entry.isDirectory() && entry.name.endsWith('.app'))
-    .map(entry => entry.name);
-  const appPath = appCandidates.length > 0 ? path.join(tempDir, appCandidates[0]) : null;
-  if (!appPath) {
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {}
-    return false;
-  }
-
-  clearXattrsRecursive(appPath);
-  tryRun(`find ${quote(tempDir)} -name "__MACOSX" -prune -exec rm -rf {} +`);
-
-  const zipOk = tryRun(
-    `ditto -c -k ${SPARKLE_DITTO_ZIP_FLAGS} ${quote(appPath)} ${quote(zipPath)}`
-  );
-
-  try {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  } catch {}
-
-  if (!zipOk) {
-    return false;
-  }
-  return verifySparkleZipExtractable(zipPath);
-}
-
-function convertElectronBuilderZipToSparkleZip(zipPath, { version, releaseDir }) {
-  const zipName = path.basename(zipPath);
-  const match = zipName.match(/-mac-([^.]+)\.zip$/i);
-  const arch = match?.[1] || 'universal';
-  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-prev-'));
-
-  log(`Extracting previous zip ${zipName} for Sparkle delta generation...`);
-  let extractOk = tryRun(
-    `ditto -xk ${SPARKLE_DITTO_COPY_FLAGS} ${quote(zipPath)} ${quote(tempDir)}`
-  );
-  if (!extractOk) {
-    extractOk = tryRun(`ditto -xk ${quote(zipPath)} ${quote(tempDir)}`);
-  }
-  if (!extractOk) {
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {}
-    return false;
-  }
-
-  let appPath = null;
-  const candidates = fs.readdirSync(tempDir);
-  for (const entry of candidates) {
-    if (entry.endsWith('.app')) {
-      appPath = path.join(tempDir, entry);
-      break;
-    }
-  }
-
-  if (!appPath) {
-    log(`⚠️ No .app found in ${zipName}; skipping Sparkle conversion.`);
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {}
-    return false;
-  }
-
-  log(`Sanitizing extended attributes for previous app (${zipName})...`);
-  clearXattrsRecursive(appPath);
-
-  const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${arch}${SPARKLE_ZIP_SUFFIX}`;
-  const sparkleZipPath = path.join(releaseDir, sparkleZipName);
-
-  log(`Creating fallback Sparkle zip: ${sparkleZipName}`);
-  const zipOk = tryRun(
-    `ditto -c -k ${SPARKLE_DITTO_ZIP_FLAGS} ${quote(appPath)} ${quote(sparkleZipPath)}`
-  );
-
-  try {
-    fs.rmSync(tempDir, { recursive: true, force: true });
-  } catch {}
-
-  if (zipOk) {
-    try {
-      fs.rmSync(zipPath, { force: true });
-    } catch {}
-  }
-
-  return zipOk;
-}
-function findMacAppBundles(releaseDir) {
-  const bundles = [];
-  const entries = fs.readdirSync(releaseDir, { withFileTypes: true });
-
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !entry.name.startsWith('mac-')) {
-      continue;
-    }
-
-    const macDir = path.join(releaseDir, entry.name);
-    const appCandidates = fs
-      .readdirSync(macDir, { withFileTypes: true })
-      .filter(child => child.isDirectory() && child.name.endsWith('.app'))
-      .map(child => child.name);
-
-    if (appCandidates.length === 0) {
-      continue;
-    }
-
-    const appName = appCandidates[0];
-    const arch = entry.name.replace(/^mac-/, '') || 'universal';
-    bundles.push({ appName, appPath: path.join(macDir, appName), arch });
-  }
-
-  return bundles;
-}
-
-const SPARKLE_DITTO_COPY_FLAGS = '--noextattr --noqtn';
-const SPARKLE_DITTO_ZIP_FLAGS = '--noextattr --noqtn --sequesterRsrc --keepParent';
-
-function createSparkleZips(version, { releaseDir, sparkleDir }) {
-  if (process.platform !== 'darwin') {
-    return [];
-  }
-
-  const bundles = findMacAppBundles(releaseDir);
-  if (bundles.length === 0) {
-    error('No macOS app bundles found for Sparkle packaging.');
-    process.exit(1);
-  }
-
-  const readPlistValue = (plistPath, key) => {
-    try {
-      const out = execSync(`/usr/libexec/PlistBuddy -c "Print :${key}" "${plistPath}"`, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-      return String(out || '').trim();
-    } catch {
-      return '';
-    }
-  };
-
-  const sparkleZipPaths = [];
-
-  for (const bundle of bundles) {
-    // Fail fast if the packaged app bundle doesn't match the version we're about to publish.
-    // If we proceed, Sparkle appcast generation can fail with "duplicate updates" (same bundle
-    // version across different archive filenames) or ship incorrect version metadata.
-    const infoPlistPath = path.join(bundle.appPath, 'Contents', 'Info.plist');
-    if (fs.existsSync(infoPlistPath)) {
-      const bundleShortVersion = readPlistValue(infoPlistPath, 'CFBundleShortVersionString');
-      const bundleVersion = readPlistValue(infoPlistPath, 'CFBundleVersion');
-      if (bundleShortVersion && bundleShortVersion !== version) {
-        error(
-          `Packaged app CFBundleShortVersionString (${bundleShortVersion}) does not match deploy version (${version}).`
-        );
-        error(`App bundle: ${bundle.appPath}`);
-        process.exit(1);
-      }
-      if (bundleVersion && bundleVersion !== version) {
-        error(
-          `Packaged app CFBundleVersion (${bundleVersion}) does not match deploy version (${version}).`
-        );
-        error(`App bundle: ${bundle.appPath}`);
-        process.exit(1);
-      }
-    }
-
-    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-sparkle-'));
-    const stagingAppPath = path.join(tempDir, bundle.appName);
-
-    // Copy without extended attributes to avoid Sparkle delta failures.
-    if (
-      !tryRun(`ditto ${SPARKLE_DITTO_COPY_FLAGS} ${quote(bundle.appPath)} ${quote(stagingAppPath)}`)
-    ) {
-      // Fallback if ditto doesn't recognize the flags.
-      run(`ditto ${quote(bundle.appPath)} ${quote(stagingAppPath)}`);
-    }
-
-    log(`Sanitizing extended attributes for ${bundle.appName} (${bundle.arch})...`);
-    clearXattrsRecursive(stagingAppPath, { fatal: false });
-
-    const sparkleZipName = `${SPARKLE_ZIP_PREFIX}-${version}-mac-${bundle.arch}${SPARKLE_ZIP_SUFFIX}`;
-    const sparkleZipPath = path.join(sparkleDir, sparkleZipName);
-
-    log(`Creating Sparkle zip: ${sparkleZipName}`);
-    run(`ditto -c -k ${SPARKLE_DITTO_ZIP_FLAGS} ${quote(stagingAppPath)} ${quote(sparkleZipPath)}`);
-
-    sparkleZipPaths.push(sparkleZipPath);
-
-    try {
-      fs.rmSync(tempDir, { recursive: true, force: true });
-    } catch {}
-  }
-
-  return sparkleZipPaths;
-}
-
-function copySparkleArtifacts({ sparkleDir, releaseDir, version }) {
-  const files = fs.readdirSync(sparkleDir);
-  for (const file of files) {
-    const lower = file.toLowerCase();
-    if (
-      lower.endsWith('appcast.xml') ||
-      lower.endsWith('.delta') ||
-      lower.endsWith('.delta.zip') ||
-      (lower.endsWith('.zip') && file.includes(`-${version}-`))
-    ) {
-      fs.copyFileSync(path.join(sparkleDir, file), path.join(releaseDir, file));
-    }
-  }
-}
-
-function hasSparkleArtifacts(version, { previousVersion, releaseDir }) {
-  if (!fs.existsSync(releaseDir)) {
-    return false;
-  }
-
-  const files = fs.readdirSync(releaseDir);
-  const hasAppcast = files.some(file => file.toLowerCase().endsWith('appcast.xml'));
-  const hasSparkleZip = files.some(
-    file => file.includes(`-${version}-`) && file.endsWith(SPARKLE_ZIP_SUFFIX)
-  );
-  const hasDelta = files.some(file => {
-    const lower = file.toLowerCase();
-    return (
-      file.includes(`${version}-`) && (lower.endsWith('.delta') || lower.endsWith('.delta.zip'))
-    );
-  });
-  const maxDeltasRaw = (process.env.AGLIT_SPARKLE_MAX_DELTAS || DEFAULT_SPARKLE_MAX_DELTAS).trim();
-  const maxDeltas = Number.parseInt(maxDeltasRaw, 10);
-  const needsDelta = Boolean(
-    Number.isFinite(maxDeltas) && maxDeltas > 0 && previousVersion && previousVersion !== version
-  );
-
-  return hasAppcast && hasSparkleZip && (!needsDelta || hasDelta);
-}
-
-function generateSparkleAppcast(version, { previousVersion } = {}) {
-  if (process.platform !== 'darwin' || process.env.AGLIT_DISABLE_SPARKLE === '1') {
-    return;
-  }
-
-  ensureSparkleTools();
-
-  const releaseDir = getReleaseDir();
-  if (!fs.existsSync(releaseDir)) {
-    error('Release directory missing for Sparkle appcast generation.');
-    process.exit(1);
-  }
-
-  if (hasSparkleArtifacts(version, { previousVersion, releaseDir })) {
-    log('Sparkle artifacts already exist; skipping regeneration.');
-    return;
-  }
-
-  const sparkleDir = path.join(releaseDir, 'sparkle');
-  fs.rmSync(sparkleDir, { recursive: true, force: true });
-  fs.mkdirSync(sparkleDir, { recursive: true });
-
-  // Only fetch previous Sparkle zips when delta generation is enabled.
-  // When deltas are disabled (max deltas=0), fetching previous assets just increases deploy time
-  // and can create confusing "duplicate update" failures if a stale app bundle is present.
-  maybeFetchPreviousSparkleZip({ previousVersion, releaseDir: sparkleDir });
-
-  const sparkleZips = createSparkleZips(version, { releaseDir, sparkleDir });
-  if (sparkleZips.length === 0) {
-    error('No Sparkle zips generated for appcast.');
-    process.exit(1);
-  }
-
-  const rawDownloadUrlPrefix =
-    process.env.AGLIT_SPARKLE_DOWNLOAD_URL_PREFIX ||
-    `https://github.com/${RELEASE_REPO}/releases/download/v${version}`;
-  const downloadUrlPrefix = rawDownloadUrlPrefix.replace(/\/?$/, '/');
-
-  const keyFileOverride = process.env.AGLIT_SPARKLE_KEY_FILE || process.env.SPARKLE_KEY_FILE || '';
-  const privateKey = process.env.AGLIT_SPARKLE_PRIVATE_KEY || process.env.SPARKLE_PRIVATE_KEY || '';
-  const signingModeOverride = (process.env.AGLIT_SPARKLE_SIGNING_MODE || '').trim().toLowerCase();
-
-  const resolvePackagedMacAppBundle = () => {
-    const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-    return path.join(getReleaseDir(), `mac-${arch}`, 'Aglit AI.app');
-  };
-
-  const readSparklePublicKeyFromApp = appBundlePath => {
-    try {
-      const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
-      if (!fs.existsSync(plistPath)) return '';
-      const value = execSync(`/usr/libexec/PlistBuddy -c "Print :SUPublicEDKey" "${plistPath}"`, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      return value;
-    } catch {
-      return '';
-    }
-  };
-
-  const readSparklePublicKeyFromKeychain = () => {
-    try {
-      const out = execSync(`"${SPARKLE_GENERATE_KEYS}" -p`, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      // generate_keys prints the public key on the last line.
-      const lines = out
-        .split(/\r?\n/)
-        .map(l => l.trim())
-        .filter(Boolean);
-      return lines[lines.length - 1] || '';
-    } catch {
-      return '';
-    }
-  };
-
-  const deriveSparklePublicKeyFromPrivateKeyText = keyText => {
-    // Sparkle's exported private key (generate_keys -x) is base64 encoding of the 32-byte seed.
-    // Some setups may provide a 64-byte secret key; support both.
-    const nacl = require('tweetnacl');
-    const trimmed = String(keyText || '').trim();
-    if (!trimmed) return '';
-    const bytes = Buffer.from(trimmed, 'base64');
-    if (bytes.length !== 32 && bytes.length !== 64) {
-      throw new Error(
-        `Unexpected Sparkle private key length (${bytes.length} bytes after base64 decode)`
-      );
-    }
-    const kp =
-      bytes.length === 32
-        ? nacl.sign.keyPair.fromSeed(new Uint8Array(bytes))
-        : nacl.sign.keyPair.fromSecretKey(new Uint8Array(bytes));
-    return Buffer.from(kp.publicKey).toString('base64');
-  };
-
-  const packagedAppPath = resolvePackagedMacAppBundle();
-  const appPublicKey = readSparklePublicKeyFromApp(packagedAppPath);
-  const keychainPublicKey = readSparklePublicKeyFromKeychain();
-
-  const appMatchesKeychainKey = Boolean(
-    appPublicKey && keychainPublicKey && appPublicKey === keychainPublicKey
-  );
-
-  const resolveFileSigningCandidate = () => {
-    let keyPath = (keyFileOverride || '').trim();
-    let tempKeyPath = null;
-    if (!keyPath) {
-      const pk = String(privateKey || '').trim();
-      if (!pk) {
-        return { keyPath: null, tempKeyPath: null, derivedPublicKey: '' };
-      }
-      tempKeyPath = path.join(os.tmpdir(), `sparkle-key-${Date.now()}.txt`);
-      fs.writeFileSync(tempKeyPath, pk, { mode: 0o600 });
-      keyPath = tempKeyPath;
-    }
-
-    const keyText = fs.readFileSync(keyPath, 'utf8');
-    const derivedPublicKey = deriveSparklePublicKeyFromPrivateKeyText(keyText);
-    return { keyPath, tempKeyPath, derivedPublicKey };
-  };
-
-  const exportKeychainPrivateKeyToTempFile = () => {
-    const tmp = path.join(os.tmpdir(), `sparkle-keychain-export-${Date.now()}.txt`);
-    execSync(`"${SPARKLE_GENERATE_KEYS}" -x "${tmp}"`, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'ignore', 'ignore'],
-    });
-    return tmp;
-  };
-
-  const fileCandidate = resolveFileSigningCandidate();
-  const fileKeyMatchesApp = Boolean(
-    appPublicKey &&
-    fileCandidate.keyPath &&
-    fileCandidate.derivedPublicKey &&
-    appPublicKey === fileCandidate.derivedPublicKey
-  );
-
-  let signingMode = 'file';
-  let keyPath = '';
-  let tempKeyPath = null;
-
-  if (signingModeOverride === 'file') {
-    signingMode = 'file';
-  } else if (signingModeOverride === 'keychain') {
-    signingMode = 'keychain';
-  } else if (fileKeyMatchesApp) {
-    signingMode = 'file';
-  } else if (appMatchesKeychainKey) {
-    signingMode = 'keychain';
-  } else {
-    signingMode = 'file';
-  }
-
-  log(
-    `Sparkle signing mode: ${signingMode} (override=${signingModeOverride || 'none'}, ` +
-      `appKey=${appPublicKey ? 'yes' : 'no'}, fileKeyMatchesApp=${fileKeyMatchesApp}, keychainKeyMatchesApp=${appMatchesKeychainKey})`
-  );
-
-  if (signingMode === 'file') {
-    if (!fileCandidate.keyPath) {
-      if (appMatchesKeychainKey) {
-        signingMode = 'keychain';
-      } else {
-        error(
-          'Missing Sparkle signing key. Set AGLIT_SPARKLE_PRIVATE_KEY/AGLIT_SPARKLE_KEY_FILE, or ensure the Sparkle key exists in your Keychain.'
-        );
-        process.exit(1);
-      }
-    } else if (appPublicKey && fileCandidate.derivedPublicKey && !fileKeyMatchesApp) {
-      // Do not sign with a mismatched file key. Prefer keychain if that matches.
-      if (appMatchesKeychainKey) {
-        warn(
-          `⚠️  Sparkle file key does not match packaged SUPublicEDKey; using Keychain key instead.\n` +
-            `    appKey=${appPublicKey}\n` +
-            `    fileKey=${fileCandidate.derivedPublicKey}\n` +
-            `    keychainKey=${keychainPublicKey}`
-        );
-        signingMode = 'keychain';
-      } else {
-        error('Sparkle signing key mismatch detected.');
-        error(
-          `Packaged app SUPublicEDKey (${appPublicKey}) does not match derived public key (${fileCandidate.derivedPublicKey}).`
-        );
-        error(
-          'Fix: use a Sparkle signing private key that matches the app key, or update the app SUPublicEDKey (breaking existing installs).'
-        );
-        process.exit(1);
-      }
-    } else {
-      keyPath = fileCandidate.keyPath;
-      tempKeyPath = fileCandidate.tempKeyPath;
-    }
-  }
-
-  if (signingMode === 'keychain') {
-    // Validate the packaged app key matches the keychain public key (when available).
-    if (appPublicKey && keychainPublicKey && appPublicKey !== keychainPublicKey) {
-      error('Sparkle keychain signing mismatch detected.');
-      error(
-        `Packaged app SUPublicEDKey (${appPublicKey}) does not match keychain public key (${keychainPublicKey}).`
-      );
-      error('Fix: update the app SUPublicEDKey, or sign using a matching private key file.');
-      process.exit(1);
-    }
-
-    // Avoid Keychain access prompts by exporting the keychain key to a temp file and using file signing.
-    try {
-      const exportedKeyPath = exportKeychainPrivateKeyToTempFile();
-      const exportedText = fs.readFileSync(exportedKeyPath, 'utf8');
-      const exportedPublicKey = deriveSparklePublicKeyFromPrivateKeyText(exportedText);
-      if (appPublicKey && exportedPublicKey && appPublicKey !== exportedPublicKey) {
-        throw new Error('exported key does not match packaged SUPublicEDKey');
-      }
-      signingMode = 'file';
-      keyPath = exportedKeyPath;
-      tempKeyPath = exportedKeyPath;
-      log('Sparkle keychain export successful; using file signing to avoid Keychain prompts.');
-    } catch (err) {
-      warn(
-        `⚠️  Failed to export Sparkle keychain key for non-interactive signing; using Keychain signing. (${err.message || err})`
-      );
-    }
-  }
-
-  const args = [`"${SPARKLE_GENERATE_APPCAST}"`];
-  if (signingMode === 'file') {
-    args.push(`--ed-key-file "${keyPath}"`);
-  }
-  args.push(
-    `--download-url-prefix "${downloadUrlPrefix}"`,
-    `--maximum-deltas "${process.env.AGLIT_SPARKLE_MAX_DELTAS || DEFAULT_SPARKLE_MAX_DELTAS}"`,
-    `"${sparkleDir}"`
-  );
-  if (SPARKLE_DELTA_COMPRESSION) {
-    args.splice(args.length - 1, 0, `--delta-compression "${SPARKLE_DELTA_COMPRESSION}"`);
-  }
-
-  log('Generating Sparkle appcast + delta updates...');
-  run(args.join(' '), { stdio: 'inherit' });
-
-  // generate_appcast needs previous Sparkle zips present to compute delta metadata; that also causes it
-  // to emit additional <item> entries with URLs that incorrectly share the latest download prefix.
-  // Our release strategy is "each version has its own GitHub release asset folder", so older items
-  // would 404. Keep only the latest item in appcast.xml while preserving delta metadata inside it.
-  try {
-    const appcastPath = path.join(sparkleDir, 'appcast.xml');
-    if (fs.existsSync(appcastPath)) {
-      const xml = fs.readFileSync(appcastPath, 'utf8');
-      const firstItemStart = xml.indexOf('<item>');
-      const firstItemEnd = firstItemStart === -1 ? -1 : xml.indexOf('</item>', firstItemStart);
-      const channelCloseIdx = xml.lastIndexOf('</channel>');
-      if (firstItemStart !== -1 && firstItemEnd !== -1 && channelCloseIdx !== -1) {
-        const head = xml.slice(0, firstItemStart);
-        const firstItem = xml.slice(firstItemStart, firstItemEnd + '</item>'.length);
-        const tail = xml.slice(channelCloseIdx);
-        fs.writeFileSync(appcastPath, head + firstItem + '\n' + tail, 'utf8');
-      } else {
-        warn(
-          `⚠️  Sparkle appcast.xml did not match expected structure; leaving as-is: ${appcastPath}`
-        );
-      }
-    }
-  } catch (err) {
-    warn(`⚠️  Failed to normalize Sparkle appcast.xml: ${err.message || err}`);
-  }
-
-  copySparkleArtifacts({ sparkleDir, releaseDir, version });
-  cleanupSparkleCache({ reason: 'after generate_appcast' });
-
-  if (tempKeyPath) {
-    try {
-      fs.rmSync(tempKeyPath, { force: true });
-    } catch {}
-  }
-}
-
 const FORBIDDEN_BUNDLED_ENV_FILES = [
   '.env',
   '.env.production',
@@ -1802,8 +1023,6 @@ const HIGH_RISK_ENV_KEY_REGEXES = [
 ];
 
 const HIGH_RISK_ENV_KEYS = new Set([
-  'AGLIT_SPARKLE_PRIVATE_KEY',
-  'SPARKLE_PRIVATE_KEY',
   'APPLE_APP_SPECIFIC_PASSWORD',
   'GOOGLE_CLIENT_SECRET',
   'STRIPE_SECRET_KEY',
@@ -2145,7 +1364,7 @@ async function assertNoPersonalIdentifiers({ releaseDir }) {
   success('Verified app.asar does not contain forbidden personal identifiers');
 }
 
-async function packageInstallers({ noSign = false, version = '', previousVersion = '' } = {}) {
+async function packageInstallers({ noSign = false, version = '' } = {}) {
   // Determine target based on platform
   const platform = process.platform;
   const targets =
@@ -2187,13 +1406,6 @@ async function packageInstallers({ noSign = false, version = '', previousVersion
   }
 
   const env = { ...process.env };
-  if (platform === 'darwin' && version) {
-    env.AGLIT_PARALLEL_SPARKLE = '1';
-    env.AGLIT_DEPLOY_VERSION = version;
-    if (previousVersion) {
-      env.AGLIT_SPARKLE_PREVIOUS_VERSION = previousVersion;
-    }
-  }
   if (noSign) {
     env.APPLE_SKIP_NOTARIZE = '1';
     env.SKIP_CODE_SIGNING = '1';
@@ -2212,6 +1424,9 @@ async function packageInstallers({ noSign = false, version = '', previousVersion
   if (platform === 'win32') {
     ensureWindowsBlockmaps(releaseDir);
     validateWindowsReleaseArtifacts(releaseDir);
+  }
+  if (platform === 'darwin') {
+    validateMacReleaseArtifacts(releaseDir, version);
   }
 
   success('Installers packaged successfully');
@@ -2436,6 +1651,24 @@ function validateWindowsReleaseArtifacts(releaseDir) {
   }
 }
 
+function validateMacReleaseArtifacts(releaseDir, version) {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const zipName = `Aglit.AI-${version}-mac-${arch}.zip`;
+  const requiredFiles = [zipName, `${zipName}.blockmap`, 'latest-mac.yml'];
+
+  for (const fileName of requiredFiles) {
+    const filePath = path.join(releaseDir, fileName);
+    if (!fs.existsSync(filePath)) {
+      error(`Missing macOS updater artifact: ${filePath}`);
+      process.exit(1);
+    }
+  }
+}
+
 function generateReleaseNotes(version, { required = false } = {}) {
   log('Generating release notes...');
   let previousTag = null;
@@ -2594,10 +1827,10 @@ Automated release created from manual deployment.
       if (process.platform === 'darwin') {
         return (
           lower.endsWith('.dmg') ||
-          file.endsWith(SPARKLE_ZIP_SUFFIX) ||
-          lower.endsWith('.delta') ||
-          lower.endsWith('.delta.zip') ||
-          lower.endsWith('appcast.xml')
+          lower.endsWith('.zip') ||
+          lower.endsWith('.zip.blockmap') ||
+          lower === 'latest-mac.yml' ||
+          lower.endsWith('latest-mac.yml')
         );
       }
       return (
@@ -2605,9 +1838,6 @@ Automated release created from manual deployment.
         lower.endsWith('.zip') ||
         lower.endsWith('.zip.blockmap') ||
         lower.endsWith('.exe.blockmap') ||
-        lower.endsWith('.delta') ||
-        lower.endsWith('.delta.zip') ||
-        lower.endsWith('appcast.xml') ||
         lower.endsWith('.exe') ||
         lower.endsWith('.appimage') ||
         lower.endsWith('.yml')
@@ -2616,14 +1846,8 @@ Automated release created from manual deployment.
 
     const uploadConcurrency = parseUploadConcurrency();
     const installerPaths = installerFiles.map(file => path.join(releaseDir, file));
-    const appcastPaths = installerPaths.filter(filePath =>
-      filePath.toLowerCase().endsWith('appcast.xml')
-    );
-    const nonAppcastPaths = installerPaths.filter(
-      filePath => !filePath.toLowerCase().endsWith('appcast.xml')
-    );
 
-    await uploadAssetsInParallel(tagName, nonAppcastPaths, {
+    await uploadAssetsInParallel(tagName, installerPaths, {
       concurrency: uploadConcurrency,
       label: 'installer',
     });
@@ -2635,15 +1859,10 @@ Automated release created from manual deployment.
       concurrency: uploadConcurrency,
       label: 'runtime asset',
     });
-
-    // Always upload appcast last so clients never fetch a feed before assets exist.
-    await uploadAssetsInParallel(tagName, appcastPaths, { concurrency: 1, label: 'appcast' });
   }
 
-  // GitHub draft releases use an "untagged-..." download URL prefix, which breaks:
-  // 1) Sparkle appcast enclosure URLs (we publish /download/vX/)
-  // 2) runtime asset downloads that are version-addressed.
-  // So: always publish the release once assets/appcast are uploaded.
+  // GitHub draft releases use an "untagged-..." prefix in download URLs.
+  // Runtime assets are version-addressed, so publish after upload.
   run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
 
   success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
@@ -2799,8 +2018,6 @@ async function main() {
   }
   if (buildOnly) {
     log('🏗️  BUILD-ONLY MODE - Will build/package locally; skipping GitHub release and git pushes');
-    // Avoid parallel Sparkle generation (afterSign hook) during local validation runs.
-    process.env.AGLIT_DISABLE_SPARKLE = '1';
   }
 
   // Check if we're in the right directory
@@ -2871,9 +2088,6 @@ async function main() {
 
     // 2. Bump version
     const currentVersion = getCurrentVersion();
-    const previousVersion = noBump
-      ? process.env.AGLIT_SPARKLE_PREVIOUS_VERSION || currentVersion
-      : currentVersion;
     const newVersion = noBump ? currentVersion : bumpVersion(versionType);
     const allowVersionReuse = (process.env.AGLIT_ALLOW_VERSION_REUSE || '').trim() === '1';
     if (!buildOnly && noBump && !allowVersionReuse) {
@@ -2892,20 +2106,10 @@ async function main() {
     }
 
     // 3. Package installers (this also builds the app via pnpm run package)
-    await packageInstallers({ noSign, version: newVersion, previousVersion });
+    await packageInstallers({ noSign, version: newVersion });
 
     // 3c. Post-package production smoke tests (must pass before creating a GitHub release).
     await runPackagedSmokeTests({ version: newVersion });
-
-    // 3b. Generate Sparkle appcast + deltas (macOS only)
-    // Build-only runs are intended for local packaging validation and should not
-    // fail due to Sparkle appcast/delta generation (which can be disk/network heavy).
-    if (!buildOnly) {
-      generateSparkleAppcast(newVersion, { previousVersion });
-    } else {
-      log('Skipping Sparkle appcast/delta generation (--build-only).');
-      cleanupSparkleCache({ reason: 'after build-only packaging' });
-    }
 
     const { notesPath } = generateReleaseNotes(newVersion, { required: isRequired });
 
@@ -2930,7 +2134,6 @@ async function main() {
 
     success(`Deployment complete! Version ${newVersion} released.`);
     success(`View release: https://github.com/${RELEASE_REPO}/releases`);
-    cleanupSparkleCache({ reason: 'after deploy' });
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);
@@ -2949,7 +2152,4 @@ module.exports = {
   packageInstallers,
   createGitHubRelease,
   generateReleaseNotes,
-  generateSparkleAppcast,
-  cleanupSparkleCache,
-  ensureSparkleTools,
 };
