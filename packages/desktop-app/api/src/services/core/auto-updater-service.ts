@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, spawnSync } from 'node:child_process';
 import log from 'electron-log/main';
 import { NodeHttpExecutor } from './node-http-executor';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
@@ -897,6 +897,9 @@ export class AutoUpdaterService extends EventEmitter {
       return;
     }
 
+    // If a previous installer process is still alive, it can block retries.
+    this.terminateStalePendingInstallerProcess(pending.installerPath);
+
     const state = this.readPendingInstallState();
     if (pending.version && state.version === pending.version) {
       const lastAttemptAt = state.lastAttemptAt ? Date.parse(state.lastAttemptAt) : 0;
@@ -1003,6 +1006,64 @@ export class AutoUpdaterService extends EventEmitter {
         error: error instanceof Error ? error.message : String(error),
       });
       return false;
+    }
+  }
+
+  private terminateStalePendingInstallerProcess(installerPath: string): void {
+    if (process.platform !== 'win32' || !installerPath) {
+      return;
+    }
+
+    const normalizedInstallerPath = path.resolve(installerPath).toLowerCase().replace(/\//g, '\\');
+    const escapedInstallerPath = normalizedInstallerPath.replace(/'/g, "''");
+
+    try {
+      const result = spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          [
+            `$targetPath = '${escapedInstallerPath}'`,
+            '$killed = @()',
+            '$procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
+            "  $exePath = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant().Replace('/', '\\') } else { '' }",
+            "  $cmdLine = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant().Replace('/', '\\') } else { '' }",
+            '  ($exePath -and $exePath -eq $targetPath) -or ($cmdLine -and $cmdLine.Contains($targetPath))',
+            '}',
+            'foreach ($proc in $procs) {',
+            '  try {',
+            '    Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop',
+            '    $killed += $proc.ProcessId',
+            '  } catch {}',
+            '}',
+            '$killed -join ","',
+          ].join('; '),
+        ],
+        {
+          windowsHide: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          encoding: 'utf8',
+        }
+      );
+
+      const killedPids = String(result.stdout || '')
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean);
+      if (killedPids.length > 0) {
+        this.appendUpdaterInstallTrace('Killed stale pending installer process', {
+          installerPath: normalizedInstallerPath,
+          killedPids,
+        });
+      }
+    } catch (error) {
+      this.appendUpdaterInstallTrace('Failed to kill stale pending installer process', {
+        installerPath: normalizedInstallerPath,
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -1931,6 +1992,13 @@ export class AutoUpdaterService extends EventEmitter {
       return false;
     }
 
+    if (process.platform === 'win32') {
+      const pending = this.getPendingWindowsUpdate();
+      if (pending?.installerPath) {
+        this.terminateStalePendingInstallerProcess(pending.installerPath);
+      }
+    }
+
     console.log('[AutoUpdater] Installing update and restarting via electron-updater...');
     this.appendUpdaterInstallTrace('installUpdate() invoking autoUpdater.quitAndInstall', {
       platform: process.platform,
@@ -2393,6 +2461,9 @@ export class AutoUpdaterService extends EventEmitter {
       console.log('🔧 Auto-updater not enabled; skipping scheduling.');
       return;
     }
+
+    // Recover pending Windows updates before scheduling fresh checks.
+    this.maybeInstallPendingUpdateOnStartup();
 
     // Check for updates on startup
     this.checkForUpdatesOnStartup();

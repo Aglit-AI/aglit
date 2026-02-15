@@ -5,7 +5,7 @@
  * Builds installers and creates draft GitHub releases
  */
 
-const { execSync, spawn } = require('child_process');
+const { execSync, spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -736,6 +736,60 @@ function removeReleaseDir(releaseDir) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
   const fallbackDir = `${releaseDir}-stale-${timestamp}`;
   fs.renameSync(releaseDir, fallbackDir);
+}
+
+function stopWindowsReleaseAglitProcesses(releaseDir) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const normalizedReleaseDir = path.resolve(releaseDir).toLowerCase().replace(/\//g, '\\');
+  const escapedReleaseDir = normalizedReleaseDir.replace(/'/g, "''");
+
+  try {
+    const result = spawnSync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        [
+          `$releaseRoot = '${escapedReleaseDir}'`,
+          '$killed = @()',
+          '$targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
+          "  $name = if ($_.Name) { $_.Name } else { '' }",
+          "  if ($name -notlike 'Aglit AI*.exe' -and $name -notlike 'Aglit.AI-*.exe') { return $false }",
+          "  $exePath = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant().Replace('/', '\\') } else { '' }",
+          "  $cmdLine = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant().Replace('/', '\\') } else { '' }",
+          '  (($exePath -and $exePath.Contains($releaseRoot)) -or ($cmdLine -and $cmdLine.Contains($releaseRoot)))',
+          '}',
+          'foreach ($target in $targets) {',
+          '  try {',
+          '    Stop-Process -Id $target.ProcessId -Force -ErrorAction Stop',
+          "    $killed += ($target.Name + ':' + $target.ProcessId)",
+          '  } catch {}',
+          '}',
+          '$killed -join ","',
+        ].join('; '),
+      ],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        encoding: 'utf8',
+      }
+    );
+
+    const killed = String(result.stdout || '')
+      .split(',')
+      .map(value => value.trim())
+      .filter(Boolean);
+    if (killed.length > 0) {
+      log(`Stopped canary/unpacked app processes for release cleanup: ${killed.join(', ')}`);
+    }
+  } catch (error) {
+    log(`⚠️ Failed to stop release-scoped app processes: ${error?.message || String(error)}`);
+  }
 }
 
 function runGit(command, { silent = true } = {}) {
@@ -1614,13 +1668,8 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
   // Clean release directory
   let releaseDir = getReleaseDir();
   if (process.platform === 'win32' && process.env.AGLIT_DEPLOY_KILL_APP === '1') {
-    // Best-effort: stop any running app instances that could lock the release dir.
-    try {
-      execSync('taskkill /F /IM "Aglit AI.exe" /T', { stdio: 'ignore' });
-    } catch {}
-    try {
-      execSync('taskkill /F /IM "Aglit AI (Dev).exe" /T', { stdio: 'ignore' });
-    } catch {}
+    // Best-effort: stop only canary/unpacked app instances under the release dir.
+    stopWindowsReleaseAglitProcesses(releaseDir);
   }
   try {
     removeReleaseDir(releaseDir);
