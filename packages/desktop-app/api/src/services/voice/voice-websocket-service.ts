@@ -3278,9 +3278,10 @@ class VoiceWebSocketService {
 
         if (wakeWordDetected) {
           // Wake word detected - trigger the handler.
+          const matchedWakeWord = normalizedWakeWord.canonicalWord || wakeWordResult.matchedWord!;
           this.triggerWakeWordDetection(
             session,
-            wakeWordResult.matchedWord!,
+            matchedWakeWord,
             text,
             wakeWordResult.matchIndex || 0
           );
@@ -6164,6 +6165,15 @@ class VoiceWebSocketService {
       const target = route || this.resolveInvocationRoute(session);
       console.log('🎤 [VoiceWS:processWakeWordUtterance] Resolved target:', target);
       if (!target?.sessionId) {
+        if (session.config.sessionId === 'wake-word-summon-listener') {
+          voiceLog(`👂 [WakeWord] Summon-listener wake word handled without invocation target`);
+          this.sendJson(session.ws, {
+            type: 'wake_word_listening',
+            active: true,
+            wakeWords: session.wakeWords,
+          });
+          return;
+        }
         console.warn('🎤 [VoiceWS:processWakeWordUtterance] No target session, skipping invoke');
         voiceLog(`⚠️ [WakeWord] No target session for wake-word utterance; skipping invoke`);
         return;

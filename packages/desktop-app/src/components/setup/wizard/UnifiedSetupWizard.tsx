@@ -866,6 +866,7 @@ export function UnifiedSetupWizard({
       case 'chrome-extension':
         return (
           <ChromeExtensionStep
+            isWindows={isWindows}
             isReady={isChromeExtensionReady}
             statusNote={chromeExtensionStatusNote}
             onOpenWebStore={() => {
