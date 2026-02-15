@@ -19,7 +19,7 @@ const LOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
   // Send two blank lines first so terminals at an idle prompt register input.
   claude: ['', '', '', '/login', ''],
   codex: ['/login', 'login'],
-  gemini: ['', '', '/auth', ''],
+  gemini: ['', '/auth', ''],
   qwen: ['', '', '/auth', ''],
 };
 
@@ -27,7 +27,7 @@ const RELOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
   // Keep the same sequence unless the CLI supports an explicit logout command.
   claude: ['', '', '', '/login', ''],
   codex: ['/logout', '', '/login', 'login'],
-  gemini: ['', '', '/auth', ''],
+  gemini: ['', '/auth', ''],
   qwen: ['', '', '/auth', ''],
 };
 

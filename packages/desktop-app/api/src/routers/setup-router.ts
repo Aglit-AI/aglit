@@ -221,6 +221,8 @@ const applyProviderAuthEnvironment = (
 
     environmentVars.GEMINI_CONFIG_DIR = geminiConfigDir;
     environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
+    // Keep Gemini auth defaults pinned to Google OAuth during setup/login flows.
+    environmentVars.GEMINI_DEFAULT_AUTH_TYPE = 'oauth-personal';
     environmentVars.HOME = geminiHomeDir;
     environmentVars.GEMINI_CLI_HOME = geminiHomeDir;
     if (process.platform === 'win32') {
@@ -1420,7 +1422,10 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
                 }
               }, delayMs);
             };
-            const authInputs = ['', '', '/auth', 'auth', ''];
+            const authInputs =
+              providerId === 'google' || providerId === 'gemini'
+                ? ['', '/auth', '']
+                : ['', '', '/auth', 'auth', ''];
             let sequenceSent = false;
             let readinessUnsubscribe: (() => void) | null = null;
             let fallbackTimer: NodeJS.Timeout | null = null;

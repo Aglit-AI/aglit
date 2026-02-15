@@ -486,7 +486,7 @@ export function UnifiedSetupWizard({
   const sendGeminiAuthSequence = useCallback(
     (reason: 'initial' | 'retry') => {
       const lineBreak = isWindows ? '\r\n' : '\r';
-      const commands = ['', '', '/auth', 'auth', ''];
+      const commands = ['', '/auth', ''];
       const baseDelay = reason === 'retry' ? 120 : 220;
       const stepDelay = isWindows ? 420 : 320;
 
