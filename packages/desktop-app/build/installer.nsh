@@ -6,17 +6,12 @@
   # WMIC is best-effort only; explicit taskkill calls below are the primary path.
   nsExec::ExecToLog `%SYSTEMROOT%\System32\wbem\wmic.exe process where "ExecutablePath like '%\\Aglit AI\\%'" call terminate`
   nsExec::ExecToLog `%SYSTEMROOT%\System32\wbem\wmic.exe process where "ExecutablePath like '%\\Aglit.AI\\%'" call terminate`
-  !ifdef INSTALL_MODE_PER_ALL_USERS
-    nsExec::ExecToLog `taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}"`
-    nsExec::ExecToLog `taskkill /f /t /im "Aglit AI.exe"`
-    nsExec::ExecToLog `taskkill /f /t /im "Aglit.AI.exe"`
-    nsExec::ExecToLog `taskkill /f /t /im "chrome-native-host.exe"`
-  !else
-    nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}" /fi "USERNAME eq %USERNAME%"`
-    nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "Aglit AI.exe" /fi "USERNAME eq %USERNAME%"`
-    nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "Aglit.AI.exe" /fi "USERNAME eq %USERNAME%"`
-    nsExec::ExecToLog `%SYSTEMROOT%\System32\cmd.exe /c taskkill /f /t /im "chrome-native-host.exe" /fi "USERNAME eq %USERNAME%"`
-  !endif
+  nsExec::ExecToLog `taskkill /f /t /im "${APP_EXECUTABLE_FILENAME}"`
+  nsExec::ExecToLog `taskkill /f /t /im "Aglit AI.exe"`
+  nsExec::ExecToLog `taskkill /f /t /im "Aglit AI (Dev).exe"`
+  nsExec::ExecToLog `taskkill /f /t /im "Aglit.AI.exe"`
+  nsExec::ExecToLog `taskkill /f /t /im "AglitAI.exe"`
+  nsExec::ExecToLog `taskkill /f /t /im "chrome-native-host.exe"`
   Sleep 3000
 !macroend
 
