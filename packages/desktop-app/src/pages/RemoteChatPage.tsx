@@ -305,6 +305,38 @@ const detectMobileEmbed = (): boolean => {
   return false;
 };
 
+const decodePathToken = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const decoded = decodeURIComponent(trimmed).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return trimmed;
+  }
+};
+
+const extractChatRouteParams = (
+  pathname: string | null | undefined
+): { agentId: string | null; sessionId: string | null } => {
+  if (typeof pathname !== 'string' || pathname.trim().length === 0) {
+    return { agentId: null, sessionId: null };
+  }
+  const match = pathname.match(/^\/agents\/([^/]+)\/chats(?:\/([^/]+))?(?:\/|$)/i);
+  if (!match) {
+    return { agentId: null, sessionId: null };
+  }
+  return {
+    agentId: decodePathToken(match[1]),
+    sessionId: decodePathToken(match[2]),
+  };
+};
+
 const normalizeExamplePhrases = (input: unknown): ApiAgent['examplePhrases'] => {
   if (!Array.isArray(input)) {
     return [];
@@ -820,13 +852,16 @@ export function RemoteChatPage() {
     }
 
     const params = new URLSearchParams(window.location.search);
+    const pathParams = extractChatRouteParams(window.location.pathname);
     const queryAgentId = params.get('agent')?.trim() || null;
     const querySessionId = params.get('sessionId')?.trim() || null;
+    const requestedAgentId = queryAgentId || pathParams.agentId;
+    const requestedSessionId = querySessionId || pathParams.sessionId;
     const keys = Array.from(
       new Set([
-        buildRemoteChatCacheKey(cacheScope, queryAgentId, querySessionId),
-        buildRemoteChatCacheKey(cacheScope, queryAgentId, null),
-        buildRemoteChatCacheKey(cacheScope, null, querySessionId),
+        buildRemoteChatCacheKey(cacheScope, requestedAgentId, requestedSessionId),
+        buildRemoteChatCacheKey(cacheScope, requestedAgentId, null),
+        buildRemoteChatCacheKey(cacheScope, null, requestedSessionId),
         buildRemoteChatCacheKey(cacheScope, null, null),
       ])
     );
@@ -855,14 +890,14 @@ export function RemoteChatPage() {
           typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0
             ? parsed.sessionId.trim()
             : null;
-        if (queryAgentId && cachedAgentId && cachedAgentId !== queryAgentId) {
+        if (requestedAgentId && cachedAgentId && cachedAgentId !== requestedAgentId) {
           continue;
         }
-        if (querySessionId && cachedSessionId && cachedSessionId !== querySessionId) {
+        if (requestedSessionId && cachedSessionId && cachedSessionId !== requestedSessionId) {
           continue;
         }
 
-        if (!queryAgentId && cachedAgentId) {
+        if (!requestedAgentId && cachedAgentId) {
           setAgentId(prev => (prev && prev.trim().length > 0 ? prev : cachedAgentId));
         }
         if (parsed.agent) {
@@ -877,7 +912,7 @@ export function RemoteChatPage() {
         if (parsed.initialSessionSnapshot) {
           setInitialSessionSnapshot(prev => prev ?? parsed.initialSessionSnapshot);
         }
-        if (!querySessionId && cachedSessionId) {
+        if (!requestedSessionId && cachedSessionId) {
           explicitSessionIdsRef.current.add(cachedSessionId);
           setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : cachedSessionId));
         }
@@ -2455,6 +2490,7 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const pathParams = extractChatRouteParams(window.location.pathname);
     const forkParam = params.get('forkSession');
     const normalizedForkParam = forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null;
     if (normalizedForkParam) {
@@ -2463,7 +2499,7 @@ export function RemoteChatPage() {
     setForkSessionId(normalizedForkParam);
     const sessionParam = params.get('sessionId');
     const normalizedSessionParam =
-      sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : null;
+      sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : pathParams.sessionId;
     if (normalizedSessionParam) {
       explicitSessionIdsRef.current.add(normalizedSessionParam);
     }
@@ -2623,8 +2659,8 @@ export function RemoteChatPage() {
             ? ((window as any).__AGENT_ID__ as string).trim()
             : null;
         const queryId = new URLSearchParams(window.location.search).get('agent');
-        const pathIdMatch = window.location.pathname.match(/\/agents\/([^/]+)\/chats/i);
-        const derivedPathId = pathIdMatch && pathIdMatch[1] ? pathIdMatch[1].trim() : null;
+        const pathParams = extractChatRouteParams(window.location.pathname);
+        const derivedPathId = pathParams.agentId;
         const fallbackId =
           typeof queryId === 'string' && queryId.trim().length > 0 ? queryId.trim() : null;
         const effectiveId = (injectedId || derivedPathId || fallbackId || '').trim();
