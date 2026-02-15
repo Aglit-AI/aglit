@@ -438,6 +438,58 @@ function resolveWindowIdFromTerminalInitResponse(response) {
   return '';
 }
 
+async function readSetupTerminalHistory({ local, windowId }) {
+  const history = await local.GET('/system/setup/terminal/{windowId}/history', {
+    params: { path: { windowId }, query: { sessionId: windowId } },
+  });
+  const historyData = unwrapSuccessData(history);
+  return historyData && typeof historyData.content === 'string' ? historyData.content : '';
+}
+
+async function writeSetupTerminalInput({ local, windowId, data }) {
+  await local.POST('/system/setup/terminal/{windowId}/input', {
+    params: { path: { windowId } },
+    body: { data },
+  });
+}
+
+async function waitForSetupTerminalPattern({ local, windowId, pattern, timeoutMs }) {
+  const deadline = Date.now() + timeoutMs;
+  let lastHistory = '';
+  while (Date.now() < deadline) {
+    try {
+      const content = await readSetupTerminalHistory({ local, windowId });
+      lastHistory = content;
+      if (pattern.test(normalizeTerminalText(content))) {
+        return { matched: true, content };
+      }
+    } catch {
+      // Retry.
+    }
+    await sleep(300);
+  }
+  return { matched: false, content: lastHistory };
+}
+
+async function sendProviderOAuthKickoffSequence({ local, windowId, providerId }) {
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+  const commands =
+    providerId === 'google' || providerId === 'gemini' ? ['/auth logout', '/auth', ''] : ['/auth'];
+  const baseDelayMs = process.platform === 'win32' ? 260 : 180;
+  const stepDelayMs = process.platform === 'win32' ? 420 : 300;
+
+  for (let index = 0; index < commands.length; index += 1) {
+    const command = commands[index];
+    const payload = command ? `${command}${lineBreak}` : lineBreak;
+    await sleep(baseDelayMs + index * stepDelayMs);
+    try {
+      await writeSetupTerminalInput({ local, windowId, data: payload });
+    } catch {
+      // Ignore single-step send failures and continue attempting the sequence.
+    }
+  }
+}
+
 async function runProviderOAuthLaunchCanary({ local }) {
   if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
     ok('skipping provider OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
@@ -473,21 +525,31 @@ async function runProviderOAuthLaunchCanary({ local }) {
     fail(`provider OAuth canary could not resolve terminal windowId for provider=${providerId}`);
   }
 
+  const readyPattern =
+    /Type your message or @path\/to\/file|How would you like to authenticate|Get started|AGLIT_TEST_CLI_READY/i;
+  await waitForSetupTerminalPattern({
+    local,
+    windowId,
+    pattern: readyPattern,
+    timeoutMs: Math.min(20_000, Math.max(5_000, Math.floor(timeoutMs / 3))),
+  });
+
+  // Force a deterministic auth transition even if prior cached auth exists.
+  await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+
   const expectedStubMarker = `AGLIT_TEST_OAUTH_OPENED ${providerId}`;
   const hostHints = getProviderOAuthHostHints(providerId);
+  const browserLaunchHintPattern =
+    /Attempting to open authentication page in your browser|Otherwise navigate to:/i;
   let matchedUrl = '';
   let matchedReason = '';
   let lastHistory = '';
+  let resentAuthSequence = false;
 
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const history = await local.GET('/system/setup/terminal/{windowId}/history', {
-        params: { path: { windowId }, query: { sessionId: windowId } },
-      });
-      const historyData = unwrapSuccessData(history);
-      const content =
-        historyData && typeof historyData.content === 'string' ? historyData.content : '';
+      const content = await readSetupTerminalHistory({ local, windowId });
       lastHistory = content;
 
       const plainHistory = normalizeTerminalText(content);
@@ -506,6 +568,16 @@ async function runProviderOAuthLaunchCanary({ local }) {
         matchedReason = hostHints.length > 0 ? 'oauth-url' : 'any-url';
         break;
       }
+
+      if (browserLaunchHintPattern.test(plainHistory)) {
+        matchedReason = 'oauth-browser-attempt';
+        break;
+      }
+
+      if (!resentAuthSequence && Date.now() >= deadline - Math.floor(timeoutMs / 2)) {
+        resentAuthSequence = true;
+        await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+      }
     } catch {
       // Retry until timeout.
     }
@@ -514,10 +586,7 @@ async function runProviderOAuthLaunchCanary({ local }) {
 
   // Best-effort cleanup to avoid leaving a long-running auth terminal.
   try {
-    await local.POST('/system/setup/terminal/{windowId}/input', {
-      params: { path: { windowId } },
-      body: { data: '\u0003' },
-    });
+    await writeSetupTerminalInput({ local, windowId, data: '\u0003' });
   } catch {}
 
   if (!matchedReason) {
