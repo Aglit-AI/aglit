@@ -132,6 +132,76 @@ const SESSION_VALIDATION_TRANSIENT_STATUSES = new Set([
 const HTML_DOCUMENT_PREFIX_RE = /^\s*<(?:!doctype\s+html|html\b)/i;
 const USER_MODE_MAX_AUTO_RETRIES = 6;
 const PUBLIC_MODE_MAX_AUTO_RETRIES = 12;
+const REMOTE_CHAT_CACHE_VERSION = 1;
+const REMOTE_CHAT_CACHE_KEY_PREFIX = 'aglit:remote-chat-cache:v1';
+const DESKTOP_RESTART_NOTICE = 'Desktop app disconnected. Reconnecting automatically...';
+const DESKTOP_RESTART_ERROR =
+  'Desktop app appears to have restarted or crashed. Open the desktop app again, then retry.';
+
+interface RemoteChatCachedState {
+  version: number;
+  scope: 'user' | 'public';
+  savedAt: number;
+  agentId: string | null;
+  sessionId: string | null;
+  chatMode: ChatUIMode;
+  agent: ApiAgent | null;
+  config: RemoteChatConfigPayload | null;
+  initialSessionSnapshot: SessionConversation | null;
+}
+
+const buildRemoteChatCacheKey = (
+  scope: 'user' | 'public',
+  agentId: string | null,
+  sessionId: string | null
+): string => {
+  const normalizedAgent =
+    typeof agentId === 'string' && agentId.trim().length > 0 ? agentId : 'any';
+  const normalizedSession =
+    typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId : 'latest';
+  return `${REMOTE_CHAT_CACHE_KEY_PREFIX}:${scope}:${normalizedAgent}:${normalizedSession}`;
+};
+
+const sanitizeConfigForCache = (
+  config: RemoteChatConfigPayload | null
+): RemoteChatConfigPayload | null => {
+  if (!config) {
+    return null;
+  }
+  return {
+    preferences: config.preferences,
+    initialMessage: config.initialMessage ?? null,
+    customThemeCss: config.customThemeCss ?? null,
+    requireApiKey: config.requireApiKey,
+    activeSessionId: config.activeSessionId ?? null,
+    defaultVoiceMode: config.defaultVoiceMode,
+  };
+};
+
+const sanitizeConversationForCache = (
+  conversation: SessionConversation | null
+): SessionConversation | null => {
+  if (!conversation) {
+    return null;
+  }
+  return {
+    ...conversation,
+    messages: Array.isArray(conversation.messages) ? conversation.messages.slice(-80) : [],
+    toolExecutions: Array.isArray(conversation.toolExecutions)
+      ? conversation.toolExecutions.slice(-120)
+      : [],
+  };
+};
+
+const isOriginUnregisteredMessage = (...parts: Array<string | null | undefined>): boolean => {
+  return parts.some(part => {
+    if (typeof part !== 'string') {
+      return false;
+    }
+    const normalized = part.toLowerCase();
+    return normalized.includes('origin') && normalized.includes('unregistered');
+  });
+};
 
 const isHtmlDocumentPayload = (value: string | null | undefined): boolean => {
   if (typeof value !== 'string') {
@@ -345,6 +415,7 @@ export function RemoteChatPage() {
   const [agent, setAgent] = useState<ApiAgent | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [connectionNotice, setConnectionNotice] = useState<string | null>(null);
 
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
@@ -400,6 +471,7 @@ export function RemoteChatPage() {
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
+  const cacheHydratedRef = useRef(false);
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
   const [signingKeysRestored, setSigningKeysRestored] = useState(() => {
@@ -700,6 +772,10 @@ export function RemoteChatPage() {
     () => typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public',
     []
   );
+  const cacheScope = useMemo<'user' | 'public'>(
+    () => (isPublicChat ? 'public' : 'user'),
+    [isPublicChat]
+  );
 
   const remoteChatAuthPath = useMemo(
     () => `${remoteChatApiBasePath}/chats/auth`,
@@ -718,6 +794,134 @@ export function RemoteChatPage() {
   useEffect(() => {
     requiresTwoFactorRef.current = requiresTwoFactor;
   }, [requiresTwoFactor]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || cacheHydratedRef.current) {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const queryAgentId = params.get('agent')?.trim() || null;
+    const querySessionId = params.get('sessionId')?.trim() || null;
+    const keys = Array.from(
+      new Set([
+        buildRemoteChatCacheKey(cacheScope, queryAgentId, querySessionId),
+        buildRemoteChatCacheKey(cacheScope, queryAgentId, null),
+        buildRemoteChatCacheKey(cacheScope, null, querySessionId),
+        buildRemoteChatCacheKey(cacheScope, null, null),
+      ])
+    );
+
+    let restored = false;
+    for (const key of keys) {
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) {
+          continue;
+        }
+        const parsed = JSON.parse(raw) as RemoteChatCachedState;
+        if (
+          !parsed ||
+          parsed.version !== REMOTE_CHAT_CACHE_VERSION ||
+          parsed.scope !== cacheScope
+        ) {
+          continue;
+        }
+
+        const cachedAgentId =
+          typeof parsed.agentId === 'string' && parsed.agentId.trim().length > 0
+            ? parsed.agentId.trim()
+            : null;
+        const cachedSessionId =
+          typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0
+            ? parsed.sessionId.trim()
+            : null;
+        if (queryAgentId && cachedAgentId && cachedAgentId !== queryAgentId) {
+          continue;
+        }
+        if (querySessionId && cachedSessionId && cachedSessionId !== querySessionId) {
+          continue;
+        }
+
+        if (!queryAgentId && cachedAgentId) {
+          setAgentId(prev => (prev && prev.trim().length > 0 ? prev : cachedAgentId));
+        }
+        if (parsed.agent) {
+          const normalized = normalizeAgentForRemoteChat(parsed.agent);
+          if (normalized) {
+            setAgent(prev => prev ?? normalized);
+          }
+        }
+        if (parsed.config) {
+          setPersistedSnapshotConfig(prev => prev ?? parsed.config);
+        }
+        if (parsed.initialSessionSnapshot) {
+          setInitialSessionSnapshot(prev => prev ?? parsed.initialSessionSnapshot);
+        }
+        if (!querySessionId && cachedSessionId) {
+          explicitSessionIdsRef.current.add(cachedSessionId);
+          setSessionIdParam(prev => (prev && prev.trim().length > 0 ? prev : cachedSessionId));
+        }
+        if (!hasExplicitModeParamRef.current && parsed.chatMode === 'voice') {
+          setChatModeParam('voice');
+        }
+        restored = true;
+        break;
+      } catch (cacheError) {
+        console.warn('[RemoteChatPage] Failed to restore cached chat state:', cacheError);
+      }
+    }
+
+    cacheHydratedRef.current = true;
+    if (restored) {
+      console.log('[RemoteChatPage] Restored cached chat state');
+    }
+  }, [cacheScope]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (!agent && !persistedSnapshotConfig && !initialSessionSnapshot) {
+      return;
+    }
+
+    const payload: RemoteChatCachedState = {
+      version: REMOTE_CHAT_CACHE_VERSION,
+      scope: cacheScope,
+      savedAt: Date.now(),
+      agentId,
+      sessionId: sessionIdParam,
+      chatMode: chatModeParam,
+      agent,
+      config: sanitizeConfigForCache(persistedSnapshotConfig),
+      initialSessionSnapshot: sanitizeConversationForCache(initialSessionSnapshot),
+    };
+
+    const keys = Array.from(
+      new Set([
+        buildRemoteChatCacheKey(cacheScope, agentId, sessionIdParam),
+        buildRemoteChatCacheKey(cacheScope, agentId, null),
+        buildRemoteChatCacheKey(cacheScope, null, sessionIdParam),
+        buildRemoteChatCacheKey(cacheScope, null, null),
+      ])
+    );
+
+    try {
+      const serialized = JSON.stringify(payload);
+      keys.forEach(key => window.localStorage.setItem(key, serialized));
+    } catch (cacheError) {
+      console.warn('[RemoteChatPage] Failed to persist cached chat state:', cacheError);
+    }
+  }, [
+    cacheScope,
+    agentId,
+    sessionIdParam,
+    chatModeParam,
+    agent,
+    persistedSnapshotConfig,
+    initialSessionSnapshot,
+  ]);
 
   const runSessionValidation = useCallback(
     async (options?: { silent?: boolean; forceChallengeReset?: boolean }) => {
@@ -895,6 +1099,53 @@ export function RemoteChatPage() {
           normalizedProxyCode.includes('upstream') ||
           normalizedProxyCode.includes('gateway') ||
           normalizedProxyCode.includes('network');
+        const isOriginUnregistered =
+          response.status === 530 ||
+          isOriginUnregisteredMessage(
+            proxyErrorCode,
+            proxyErrorMessage,
+            proxyErrorHint,
+            trimmedBody
+          );
+
+        if (isOriginUnregistered) {
+          const didScheduleRetry = scheduleValidationRetry({
+            reason: 'origin-unregistered',
+            responseStatus: response.status,
+          });
+
+          if (isAuthenticatedRef.current) {
+            setError(null);
+            setConnectionNotice(DESKTOP_RESTART_NOTICE);
+
+            if (!didScheduleRetry) {
+              // Keep retrying while preserving the current chat when desktop restarts.
+              validationRetryAttemptRef.current = 0;
+              scheduleValidationRetry({
+                reason: 'origin-unregistered-persistent',
+                responseStatus: response.status,
+              });
+            }
+            return;
+          }
+
+          if (didScheduleRetry) {
+            if (requiresTwoFactorRef.current) {
+              setTwoFactorError('Desktop app is restarting. Retrying...');
+            } else if (!isPublicChat) {
+              setError(DESKTOP_RESTART_ERROR);
+            }
+            return;
+          }
+
+          clearRetryState();
+          setConnectionNotice(null);
+          setError(DESKTOP_RESTART_ERROR);
+          setRequiresTwoFactor(false);
+          setIsAuthenticated(false);
+          setShowLoginDialog(false);
+          return;
+        }
 
         if (
           receivedHtmlDocument ||
@@ -1104,6 +1355,7 @@ export function RemoteChatPage() {
           }
 
           setError(null);
+          setConnectionNotice(null);
           clearRetryState();
           encryptionRepairAttemptedRef.current = false;
           setIsAuthenticated(true);
@@ -1241,6 +1493,7 @@ export function RemoteChatPage() {
         if (payload?.requiresApiKey === false) {
           clearRetryState();
           setError(null);
+          setConnectionNotice(null);
           setIsAuthenticated(true);
           setShowLoginDialog(false);
           return;
@@ -1294,6 +1547,11 @@ export function RemoteChatPage() {
 
         if (isNetworkError && isAuthenticatedRef.current) {
           // Preserve the existing chat view if we were already connected.
+          setConnectionNotice(
+            isTimeout
+              ? 'Connection timed out. Retrying in the background...'
+              : 'Connection lost. Retrying in the background...'
+          );
           return;
         }
 
@@ -2592,6 +2850,11 @@ export function RemoteChatPage() {
       className={`remote-chat-page safe-area-container flex min-h-screen w-full flex-col ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
+      {connectionNotice && hasMainContent ? (
+        <div className="mx-3 mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+          {connectionNotice}
+        </div>
+      ) : null}
 
       {showSessionLoading ? (
         <div className="flex flex-1 items-center justify-center">
