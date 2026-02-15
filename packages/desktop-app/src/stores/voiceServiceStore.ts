@@ -204,37 +204,40 @@ const buildConfigPayload = (
   state: VoiceServiceState,
   primarySub: AgentSubscription,
   wakeWords: string[]
-): Record<string, unknown> => ({
-  // Persist user utterance clips when the user has explicitly enabled continuous
-  // listening (wake word summon) or explicitly opened voice chat.
-  //
-  // This does not change wake word/VAD behavior; it only enables server-side
-  // audio persistence for each VAD-delimited utterance.
-  saveUserAudioClips:
-    state.connectionReasons.has('voiceChat') || state.connectionReasons.has('wakeWordSummon'),
-  type: 'config',
-  sessionId: primarySub.sessionId,
-  agentId: primarySub.agentId,
-  agentName: primarySub.agentName,
-  wakeWords: canonicalizeWakeWords(wakeWords),
-  serverLoop: primarySub.serverLoop,
-  summonedViaWakeWord: primarySub.summonedViaWakeWord === true,
-  interactiveLearningEnabled: state.interactiveLearningEnabled,
-  diarize: state.interactiveLearningDiarizationEnabled,
-  sampleRate: state.sampleRate,
-  // Send null explicitly to clear (don't use ?? undefined which omits the key)
-  activeSessionId: state.activeSessionId,
-  activeAgentId: state.activeAgentId,
-  ttsVoice:
-    primarySub.agentId === 'wake-word-summon-listener'
-      ? undefined
-      : (primarySub.ttsVoice ?? DEFAULT_TTS_VOICE),
-  ttsSpeed:
-    primarySub.agentId === 'wake-word-summon-listener'
-      ? undefined
-      : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
-  speakReasoningEnabled: useProviderSettingsStore.getState().speakReasoningEnabled,
-});
+): Record<string, unknown> => {
+  const isWakeWordSummonListener = primarySub.agentId === 'wake-word-summon-listener';
+  const shouldDisableWakeWord =
+    !isWakeWordSummonListener && primarySub.serverLoop && state.connectionReasons.has('voiceChat');
+
+  return {
+    // Persist user utterance clips when the user has explicitly enabled continuous
+    // listening (wake word summon) or explicitly opened voice chat.
+    //
+    // This does not change wake word/VAD behavior; it only enables server-side
+    // audio persistence for each VAD-delimited utterance.
+    saveUserAudioClips:
+      state.connectionReasons.has('voiceChat') || state.connectionReasons.has('wakeWordSummon'),
+    type: 'config',
+    sessionId: primarySub.sessionId,
+    agentId: primarySub.agentId,
+    agentName: primarySub.agentName,
+    wakeWords: canonicalizeWakeWords(wakeWords),
+    serverLoop: primarySub.serverLoop,
+    summonedViaWakeWord: primarySub.summonedViaWakeWord === true,
+    // Keep summon-listener wake-word gating enabled, but disable it for active
+    // server-loop voice chats so users can speak immediately in both dev/prod.
+    disableWakeWord: shouldDisableWakeWord,
+    interactiveLearningEnabled: state.interactiveLearningEnabled,
+    diarize: state.interactiveLearningDiarizationEnabled,
+    sampleRate: state.sampleRate,
+    // Send null explicitly to clear (don't use ?? undefined which omits the key)
+    activeSessionId: state.activeSessionId,
+    activeAgentId: state.activeAgentId,
+    ttsVoice: isWakeWordSummonListener ? undefined : (primarySub.ttsVoice ?? DEFAULT_TTS_VOICE),
+    ttsSpeed: isWakeWordSummonListener ? undefined : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
+    speakReasoningEnabled: useProviderSettingsStore.getState().speakReasoningEnabled,
+  };
+};
 
 const normalizeVoiceSessionId = (sessionId?: string | null): string => {
   const trimmed = typeof sessionId === 'string' ? sessionId.trim() : '';
