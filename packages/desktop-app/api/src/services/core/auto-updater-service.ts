@@ -2173,7 +2173,7 @@ export class AutoUpdaterService extends EventEmitter {
       '}',
       `$relaunchPath = '${escapedRelaunchPath}'`,
       "  $candidatePaths = @($relaunchPath, (Join-Path $env:LOCALAPPDATA 'Programs\\Aglit AI\\Aglit AI.exe'), (Join-Path $env:ProgramFiles 'Aglit AI\\Aglit AI.exe'))",
-      "  if ($env:'ProgramFiles(x86)') { $candidatePaths += (Join-Path $env:'ProgramFiles(x86)' 'Aglit AI\\Aglit AI.exe') }",
+      "  if (${env:ProgramFiles(x86)}) { $candidatePaths += (Join-Path ${env:ProgramFiles(x86)} 'Aglit AI\\Aglit AI.exe') }",
       '  $candidatePaths = $candidatePaths | Where-Object { $_ -and $_.Trim().Length -gt 0 } | Select-Object -Unique',
       "  Write-Trace ('Relaunch candidates: ' + ($candidatePaths -join '; '))",
       '  $launched = $false',
