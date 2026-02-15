@@ -7,6 +7,8 @@ const DEFAULT_PROVIDER_ENTRY_PACKAGES = [
   '@qwen-code/qwen-code',
   '@google/gemini-cli',
   '@google/gemini-cli-core',
+  // Required at runtime for Anywhere Access tunnels and smoke checks.
+  'cloudflared',
 ];
 
 function packageNameToSegments(packageName) {
