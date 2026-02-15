@@ -2233,9 +2233,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!voiceSessionId) return;
     setUIConfig(voiceSessionId, {
       voiceServerLoopEnabled,
-      isCompact: windowed,
+      isCompact: useUniversalWindowedSizing,
     });
-  }, [voiceSessionId, voiceServerLoopEnabled, windowed, setUIConfig]);
+  }, [voiceSessionId, voiceServerLoopEnabled, useUniversalWindowedSizing, setUIConfig]);
 
   // Sync greeting trigger to voiceSessionStore
   useEffect(() => {
@@ -2852,6 +2852,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    if (useUniversalWindowedSizing) {
+      setExampleCarouselVariant(prev => (prev === 'compact' ? prev : 'compact'));
+      return;
+    }
+
     const rect = timelineContainerRef.current?.getBoundingClientRect();
     const containerHeight = rect?.height ?? window.innerHeight;
     const viewportHeight = window.innerHeight;
@@ -2865,7 +2870,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const next = shouldCompact ? 'compact' : 'default';
       return prev === next ? prev : next;
     });
-  }, [layout]);
+  }, [layout, useUniversalWindowedSizing]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -4844,7 +4849,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ) : null}
 
       {isPublicLayout && errorBanner ? (
-        <div className="px-3 pt-3 sm:px-4">
+        <div className="px-3 pt-3">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100 shadow-sm">
             <div className="flex-1 text-left">{errorBanner}</div>
             <button
@@ -4867,7 +4872,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               isVoiceMode
                 ? 'absolute top-2 right-2 z-20 left-2 pointer-events-auto'
                 : isPublicLayout || windowed
-                  ? 'flex justify-start px-3 sm:px-4 pt-3 pb-2'
+                  ? 'flex justify-start px-3 pt-3 pb-2'
                   : 'flex justify-start pl-2 pr-2 pt-2 pb-2'
             }
           >
@@ -4988,6 +4993,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                         sessionIdForStreams ? () => void reconnectSession() : undefined
                       }
                       onOpenTodoDialog={handleOpenTodoDialog}
+                      compactSizing={useUniversalWindowedSizing}
                     />
                   </div>
                 ) : null}
@@ -5031,6 +5037,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     sessionIdForStreams ? () => void reconnectSession() : undefined
                   }
                   onOpenTodoDialog={handleOpenTodoDialog}
+                  compactSizing={useUniversalWindowedSizing}
                 />
               </div>
             )}

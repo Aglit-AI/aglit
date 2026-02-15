@@ -136,6 +136,7 @@ interface MessageItemProps {
   agentName?: string | null;
   pendingToolApproval?: SessionPausedAction | null;
   approvingToolId?: string | null;
+  compactSpacing?: boolean;
 }
 
 const AttachmentList = ({
@@ -217,6 +218,7 @@ export const MessageItem = memo(function MessageItem({
   agentName,
   pendingToolApproval,
   approvingToolId,
+  compactSpacing = false,
 }: MessageItemProps) {
   const message = item.data;
   const tools = (message.tools || []) as ToolExecutionRecord[];
@@ -249,8 +251,12 @@ export const MessageItem = memo(function MessageItem({
     : [];
   const containerClass =
     isAssistantMessage || isSystemMessage
-      ? 'flex justify-start px-1 sm:px-3'
-      : 'flex justify-end px-1 sm:px-3';
+      ? compactSpacing
+        ? 'flex justify-start px-1'
+        : 'flex justify-start px-1 sm:px-3'
+      : compactSpacing
+        ? 'flex justify-end px-1'
+        : 'flex justify-end px-1 sm:px-3';
   const baseBubbleClass = isAssistantMessage
     ? 'w-full rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-shadow'
     : 'w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words relative overflow-hidden';

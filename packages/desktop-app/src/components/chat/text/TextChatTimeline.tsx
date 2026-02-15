@@ -984,6 +984,8 @@ interface TextChatTimelineProps {
   onOpenTodoDialog?: () => void;
   /** Hide prewarm greeting messages (e.g., smart summons). */
   hidePrewarmGreeting?: boolean;
+  /** Force compact timeline spacing regardless of viewport breakpoints. */
+  compactSizing?: boolean;
 }
 
 export type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -1367,6 +1369,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onAssistantDialogOpen,
   onOpenTodoDialog,
   hidePrewarmGreeting = false,
+  compactSizing = false,
 }: TextChatTimelineProps) {
   // ============================================================================
   // Store reads - session data
@@ -1668,6 +1671,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     (hasUserMessage || Boolean(streamingText?.trim().length));
 
   const isCompactExampleCarousel = exampleCarouselVariant === 'compact';
+  const timelineMessagePaddingClass = compactSizing ? 'px-1' : 'px-1 sm:px-3';
+  const timelineEmptyStatePaddingClass = compactSizing ? 'px-4 py-4' : 'px-4 py-4 sm:px-6 sm:py-4';
+  const timelineEmptyStateGapClass = compactSizing ? 'gap-2' : 'gap-2 sm:gap-4';
+  const timelineEmptyStateInnerPaddingClass = compactSizing ? 'px-2' : 'px-2 sm:px-0';
+  const timelineConversationPaddingClass = compactSizing
+    ? 'pt-4 pb-1'
+    : 'pt-4 pb-1 sm:pt-4 sm:pb-3';
+  const assistantDialogTimelineClass = compactSizing
+    ? 'max-h-[70vh]'
+    : 'max-h-[70vh] sm:max-h-[76vh]';
   const examplePhraseCount = trimmedExamplePhrases.length;
   const targetVisibleCount = isCompactExampleCarousel ? 1 : 3;
   const visibleExampleCount = Math.min(
@@ -2126,6 +2139,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         agentName={agentName}
         pendingToolApproval={pendingToolApproval}
         approvingToolId={approvingToolId}
+        compactSpacing={compactSizing}
       />
     );
   };
@@ -2186,7 +2200,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
     const pendingApprovalBanner =
       pendingApproval && onOpenApprovalDialog ? (
-        <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
+        <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
           <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div>
               <p className="text-sm font-semibold text-white">
@@ -2213,7 +2227,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
-        <div className="mt-4 flex w-full justify-start px-1 sm:px-3">
+        <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
               <Bot size={14} className="text-emerald-400" />
@@ -2244,10 +2258,12 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
 
     return (
-      <div className="flex w-full h-full flex-col items-start justify-start px-4 py-4 text-left text-slate-300 sm:px-6 sm:py-4 overflow-y-auto">
-        <div className="flex flex-col items-start gap-2 sm:gap-4 my-auto w-full">
+      <div
+        className={`flex w-full h-full flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
+      >
+        <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
           {prewarmGreeting && !shouldHidePrewarmGreeting ? (
-            <div className="w-full max-w-2xl mx-auto px-2 sm:px-0">
+            <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {prewarmGreeting}
               </div>
@@ -2256,7 +2272,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
             <div
               ref={exampleCarouselContainerRef}
-              className="w-full max-w-2xl px-2 sm:px-0 mx-auto"
+              className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}
             >
               {useSwipeableCarousel ? (
                 /* Swipeable horizontal carousel with dots - used when narrow or compact */
@@ -2380,7 +2396,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Show pending approval banner at bottom when there's a pending tool
   // Shows even when approval dialog is open (visible behind the dialog)
   const pendingApprovalBannerElement = pendingApproval ? (
-    <div className="pb-2 last:pb-0 flex w-full justify-start px-1 sm:px-3">
+    <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
       <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
           <p className="text-sm font-semibold text-white">
@@ -2440,7 +2456,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const streamingTextElement =
     hasStreamingText && cleanStreamingText ? (
       <div className="pb-2 last:pb-0">
-        <div className="flex justify-start px-1 sm:px-3">
+        <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
           <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
             <div className="relative z-10">
               <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
@@ -2464,7 +2480,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const showThinkingBanner = showStreamingBanner && !shouldShowPendingApprovalBanner;
   const thinkingText = 'thinking…';
   const thinkingBannerElement = showThinkingBanner ? (
-    <div className="pb-2 last:pb-0 flex w-full justify-start px-1 sm:px-3">
+    <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
       <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
           <Bot size={14} className="text-emerald-400" />
@@ -2497,7 +2513,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         ref={attachScrollContainer}
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
-        <div className="flex flex-col justify-end min-h-full pt-4 pb-1 sm:pt-4 sm:pb-3">
+        <div className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}>
           {renderedItems}
           {streamingTextElement}
           {thinkingBannerElement}
@@ -2519,9 +2535,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           }
           onToolClick={setSelectedTool}
           onOpenTodoDialog={onOpenTodoDialog}
-          compact={!isDialogOpen}
+          compact={compactSizing || !isDialogOpen}
           scrollRef={assistantDialogScrollRef}
-          timelineClassName="max-h-[70vh] sm:max-h-[76vh]"
+          timelineClassName={assistantDialogTimelineClass}
           pendingToolApproval={pendingToolApproval}
           approvingToolId={approvingToolId}
         />
