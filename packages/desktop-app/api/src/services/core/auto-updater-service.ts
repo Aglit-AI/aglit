@@ -89,7 +89,7 @@ export class AutoUpdaterService extends EventEmitter {
   private setupAutoUpdater(): void {
     // Configure auto-updater
     autoUpdater.autoDownload = false; // Don't auto-download by default, let user control via settings
-    autoUpdater.autoInstallOnAppQuit = process.platform !== 'win32';
+    autoUpdater.autoInstallOnAppQuit = true;
     this.defaultHttpExecutor = (autoUpdater as { httpExecutor?: unknown }).httpExecutor ?? null;
 
     const runningInDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
@@ -1914,7 +1914,7 @@ export class AutoUpdaterService extends EventEmitter {
 
   public installUpdate(): boolean {
     if (!this.autoUpdaterEnabled) {
-      console.log('🔧 Auto-updater not enabled; skipping install.');
+      console.log('[AutoUpdater] Auto-updater not enabled; skipping install.');
       return false;
     }
 
@@ -1931,129 +1931,24 @@ export class AutoUpdaterService extends EventEmitter {
       return false;
     }
 
-    if (process.platform === 'win32') {
-      const pending = this.getPendingWindowsUpdate();
-      if (pending?.installerPath) {
-        if (this.windowsInstallerLaunchInProgress || windowsInstallerLaunchGlobalInProgress) {
-          console.log('⏸️ [AutoUpdater] Windows installer launch already in progress; skipping.');
-          this.appendUpdaterInstallTrace('installUpdate() skipped; launch already in progress', {
-            installerPath: pending.installerPath,
-          });
-          return false;
-        }
-        this.windowsInstallerLaunchInProgress = true;
-        windowsInstallerLaunchGlobalInProgress = true;
-        console.log('🪟 [AutoUpdater] Launching Windows installer via helper...');
-        this.appendUpdaterInstallTrace('installUpdate() launching Windows installer via helper', {
-          installerPath: pending.installerPath,
-          version: pending.version ?? null,
-        });
-        const launched = this.launchWindowsInstallerWithPreKill(pending.installerPath, {
-          // Keep installer UI visible so users can track progress during update install.
-          silent: false,
-          relaunchExePath: process.execPath,
-        });
-        if (!launched) {
-          this.windowsInstallerLaunchInProgress = false;
-          windowsInstallerLaunchGlobalInProgress = false;
-          this.emitUpdateError(new Error('Failed to launch Windows installer helper.'));
-          this.appendUpdaterInstallTrace(
-            'installUpdate() failed to launch Windows installer helper',
-            {
-              installerPath: pending.installerPath,
-            }
-          );
-        }
-        return launched;
-      }
+    console.log('[AutoUpdater] Installing update and restarting via electron-updater...');
+    this.appendUpdaterInstallTrace('installUpdate() invoking autoUpdater.quitAndInstall', {
+      platform: process.platform,
+      availableVersion: this.availableVersion,
+      updateDownloaded: this.updateDownloaded,
+    });
 
-      this.appendUpdaterInstallTrace(
-        'installUpdate() has no pending installer info; using quitAndInstall',
-        {
-          updateDownloaded: this.updateDownloaded,
-        }
-      );
-    }
-
-    console.log('🚀 Installing update and restarting...');
-
-    const isWindows = process.platform === 'win32';
-
-    // Force file system sync on macOS before installing
-    // This helps prevent the race condition where ShipIt tries to verify
-    // the extracted app before file system operations are complete
-    if (process.platform === 'darwin') {
-      try {
-        console.log('🔄 Syncing file system before update install...');
-        execSync('sync', { encoding: 'utf8', stdio: 'pipe' });
-        console.log('✅ File system sync complete');
-      } catch (error) {
-        console.warn('⚠️ File system sync failed, continuing anyway:', error);
-      }
-    }
-
-    // Use setImmediate to allow IPC response to complete before quitting
-    // IMPORTANT: On macOS (especially Apple Silicon), we must properly close all windows
-    // and remove the window-all-closed listener before calling quitAndInstall.
-    // See: https://github.com/electron/electron/issues/41888
-    // See: https://github.com/electron-userland/electron-builder/issues/1604
+    // Let electron-updater own process shutdown + relaunch behavior.
     setImmediate(() => {
       try {
-        // Remove window-all-closed listener to prevent it from blocking quit
-        app.removeAllListeners('window-all-closed');
-
-        // Close all browser windows properly
-        const browserWindows = BrowserWindow.getAllWindows();
-        console.log(
-          `🪟 Closing ${browserWindows.length} browser window(s) before update install...`
-        );
-        for (const browserWindow of browserWindows) {
-          browserWindow.removeAllListeners('close');
-          if (isWindows) {
-            browserWindow.destroy();
-          } else {
-            browserWindow.close();
-          }
-        }
-
-        // Small delay to ensure windows are closed before calling quitAndInstall
-        setTimeout(() => {
-          if (isWindows) {
-            this.forceTerminateWindowsAppProcesses();
-          }
-
-          console.log('📦 Calling autoUpdater.quitAndInstall...');
-          // isSilent=false shows installer UI, isForceRunAfter=true restarts app after install
-          autoUpdater.quitAndInstall(false, true);
-
-          if (process.platform === 'darwin') {
-            // On macOS, quitAndInstall may not actually quit the app.
-            // Squirrel.Mac's ShipIt helper will fail if the app is still running.
-            // We MUST force exit the app so ShipIt can replace the bundle.
-            // Using app.exit() instead of app.quit() to force immediate termination.
-            setTimeout(() => {
-              console.log('🔄 Force exiting app to let Squirrel complete installation...');
-              app.exit(0);
-            }, 500);
-          } else if (isWindows) {
-            // On Windows, NSIS will refuse to proceed if the app is still running.
-            setTimeout(() => {
-              console.log('🔄 Force exiting app to let NSIS complete installation...');
-              app.exit(0);
-            }, 1500);
-          }
-        }, 500);
-      } catch (error) {
-        console.error('❌ Error during quitAndInstall preparation:', error);
-        // Fallback: try quitAndInstall anyway
+        // isSilent=false shows installer UI, isForceRunAfter=true relaunches app after install.
         autoUpdater.quitAndInstall(false, true);
+      } catch (error) {
+        console.error('[AutoUpdater] Error while invoking quitAndInstall:', error);
+        this.emitUpdateError(error instanceof Error ? error : new Error(String(error)));
       }
     });
 
-    // Note: We intentionally do NOT have a fallback force-quit here.
-    // On macOS, Squirrel.Mac needs time to extract and install the update.
-    // A forced quit would interrupt this process and leave the app un-updated.
-    // If quitAndInstall truly fails, the user can manually quit and reopen.
     return true;
   }
 
@@ -2489,9 +2384,6 @@ export class AutoUpdaterService extends EventEmitter {
       console.log('🔧 Auto-updater not enabled; skipping scheduling.');
       return;
     }
-
-    // If a pending update exists (downloaded but not installed), attempt to finish it.
-    this.maybeInstallPendingUpdateOnStartup();
 
     // Check for updates on startup
     this.checkForUpdatesOnStartup();
