@@ -278,6 +278,7 @@ export class DesktopProvider {
       // Read-only actions (view, screenshot, list, etc.) run without locking.
       const DESKTOP_LOCKED_ACTIONS = new Set([
         'click',
+        'key',
         'type',
         'scroll',
         'move_cursor',
@@ -851,7 +852,7 @@ export class DesktopProvider {
         toolName === 'p1_desktop' && ['view', 'screenshot'].includes(action ?? '');
       const isInputInteraction =
         toolName === 'p1_desktop' &&
-        ['click', 'type', 'scroll', 'drag', 'move_cursor'].includes(action ?? '');
+        ['click', 'key', 'type', 'scroll', 'drag', 'move_cursor'].includes(action ?? '');
       if (isWindowInteraction || isInputInteraction) {
         const appId =
           (meta.appId as string) || (meta.desktopAppleBundleId as string) || args?.appId;

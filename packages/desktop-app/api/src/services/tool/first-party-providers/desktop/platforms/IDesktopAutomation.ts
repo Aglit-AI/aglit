@@ -24,7 +24,13 @@ export interface IDesktopAutomation {
   /**
    * Click at specific screen coordinates
    */
-  click(x: number, y: number, clickType: ClickType): Promise<void>;
+  click(x: number, y: number, clickType: ClickType, holdMs?: number): Promise<void>;
+
+  /**
+   * Send a single key event to the active desktop target.
+   * Used to build higher-level key actions such as hold/release/chords.
+   */
+  keyEvent(key: string, direction: 'down' | 'up', modifiers?: KeyModifierState): Promise<void>;
 
   /**
    * Type text with optional delay between characters
@@ -222,7 +228,7 @@ export interface IDesktopAutomation {
   sendKeyToProcess?(
     pid: number,
     keyCode: number,
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+    modifiers?: KeyModifierState
   ): Promise<{ success: boolean; error?: string }>;
 
   /**
@@ -252,6 +258,13 @@ export interface IDesktopAutomation {
       background?: boolean;
     }
   ): Promise<{ success: boolean; error?: string }>;
+}
+
+export interface KeyModifierState {
+  shift?: boolean;
+  control?: boolean;
+  option?: boolean;
+  command?: boolean;
 }
 
 /**

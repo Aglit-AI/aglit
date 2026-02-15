@@ -16,6 +16,7 @@
  * - stop_recording: Stop screen recording
  * - accessibility: Get accessibility tree
  * - click: Mouse click
+ * - key: Keyboard key events (press/down/up/chords)
  * - type: Keyboard input
  * - scroll: Mouse scroll
  * - move_cursor: Move mouse cursor
@@ -96,6 +97,7 @@ const ALL_DESKTOP_ACTIONS = [
   'restart_capture_helper',
   'accessibility',
   'click',
+  'key',
   'type',
   'scroll',
   'move_cursor',
@@ -379,6 +381,23 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
         const result = await harness.executeTool(
           'p1_desktop',
           { action: 'click', x: 50, y: 50, clickType: 'left' },
+          testAgentId
+        );
+
+        expect(result.success).toBe(true);
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'action: key - should perform a key chord press',
+      async () => {
+        requireReady(serverAvailable, 'Server not available (pnpm run dev required)');
+        requireReady(testAgentId, 'Test agent unavailable');
+
+        const result = await harness.executeTool(
+          'p1_desktop',
+          { action: 'key', appId: 'desktop', keys: ['a', 'd'], event: 'press', holdMs: 80 },
           testAgentId
         );
 
@@ -689,6 +708,7 @@ describe('Desktop Tool (p1_desktop) Comprehensive E2E Tests', () => {
         'restart_capture_helper',
         'accessibility',
         'click',
+        'key',
         'type',
         'scroll',
         'move_cursor',

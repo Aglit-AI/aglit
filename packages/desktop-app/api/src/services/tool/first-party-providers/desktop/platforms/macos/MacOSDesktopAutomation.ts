@@ -1,7 +1,7 @@
 import * as os from 'os';
 import { exec, spawn } from 'child_process';
 import { promisify } from 'util';
-import { IDesktopAutomation, AutomationMethod } from '../IDesktopAutomation';
+import { IDesktopAutomation, AutomationMethod, KeyModifierState } from '../IDesktopAutomation';
 import { perfLog } from '../../../../../../utils/perf-log';
 import {
   AccessibilityTreeRequest,
@@ -82,12 +82,17 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
   /**
    * Click at a specific coordinate on the screen.
    */
-  async click(x: number, y: number, clickType: ClickType = 'left'): Promise<void> {
+  async click(
+    x: number,
+    y: number,
+    clickType: ClickType = 'left',
+    holdMs: number = 0
+  ): Promise<void> {
     // FIX: Return type to Promise<void>
     this.ensureMacPlatform();
     await this.prewarm();
     try {
-      await this.runSwift(buildMouseClickStatements(x, y, clickType), 3000);
+      await this.runSwift(buildMouseClickStatements(x, y, clickType, holdMs), 3000);
       return; // FIX: Return void
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] Click failed at ${x},${y}:`, error);
@@ -118,10 +123,7 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
    * Send a key code with optional modifiers to the frontmost application.
    * Uses Swift/CoreGraphics to post key events globally.
    */
-  async sendKey(
-    keyCode: number,
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
-  ): Promise<void> {
+  async sendKey(keyCode: number, modifiers?: KeyModifierState): Promise<void> {
     this.ensureMacPlatform();
     await this.prewarm();
     try {
@@ -133,6 +135,31 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     } catch (error) {
       console.error(`❌ [MacOSDesktopAutomation] sendKey failed (keyCode: ${keyCode}):`, error);
       throw error; // Re-throw so the caller knows it failed
+    }
+  }
+
+  async keyEvent(
+    key: string,
+    direction: 'down' | 'up',
+    modifiers?: KeyModifierState
+  ): Promise<void> {
+    this.ensureMacPlatform();
+    await this.prewarm();
+    const keyCode = resolveMacVirtualKeyCode(key);
+    try {
+      const result = await this.runSwift(
+        buildKeyEventStatements(keyCode, direction, modifiers),
+        5000
+      );
+      if (!result.includes('OK')) {
+        throw new Error(`keyEvent did not complete successfully: ${result}`);
+      }
+    } catch (error) {
+      console.error(
+        `❌ [MacOSDesktopAutomation] keyEvent failed (key: ${key}, direction: ${direction}):`,
+        error
+      );
+      throw error;
     }
   }
 
@@ -1919,12 +1946,107 @@ function formatPoint(value: number): string {
   return Number.isFinite(value) ? value.toFixed(2) : '0.0';
 }
 
-function buildMouseClickStatements(x: number, y: number, clickType: ClickType): SwiftStatement[] {
+function resolveMacVirtualKeyCode(rawKey: string): number {
+  const normalized = rawKey.trim().toLowerCase();
+  const map: Record<string, number> = {
+    a: 0,
+    s: 1,
+    d: 2,
+    f: 3,
+    h: 4,
+    g: 5,
+    z: 6,
+    x: 7,
+    c: 8,
+    v: 9,
+    b: 11,
+    q: 12,
+    w: 13,
+    e: 14,
+    r: 15,
+    y: 16,
+    t: 17,
+    '1': 18,
+    '2': 19,
+    '3': 20,
+    '4': 21,
+    '6': 22,
+    '5': 23,
+    '=': 24,
+    '9': 25,
+    '7': 26,
+    '-': 27,
+    '8': 28,
+    '0': 29,
+    ']': 30,
+    o: 31,
+    u: 32,
+    '[': 33,
+    i: 34,
+    p: 35,
+    enter: 36,
+    return: 36,
+    l: 37,
+    j: 38,
+    "'": 39,
+    k: 40,
+    ';': 41,
+    '\\': 42,
+    ',': 43,
+    '/': 44,
+    n: 45,
+    m: 46,
+    '.': 47,
+    tab: 48,
+    space: 49,
+    '`': 50,
+    delete: 51,
+    backspace: 51,
+    escape: 53,
+    esc: 53,
+    command: 55,
+    cmd: 55,
+    shift: 56,
+    option: 58,
+    alt: 58,
+    control: 59,
+    ctrl: 59,
+    right_shift: 60,
+    right_option: 61,
+    right_alt: 61,
+    right_control: 62,
+    home: 115,
+    pageup: 116,
+    pagedown: 121,
+    end: 119,
+    left: 123,
+    leftarrow: 123,
+    right: 124,
+    rightarrow: 124,
+    down: 125,
+    downarrow: 125,
+    up: 126,
+    uparrow: 126,
+  };
+  const keyCode = map[normalized];
+  if (typeof keyCode !== 'number') {
+    throw new Error(`Unsupported key "${rawKey}" for macOS desktop automation`);
+  }
+  return keyCode;
+}
+
+function buildMouseClickStatements(
+  x: number,
+  y: number,
+  clickType: ClickType,
+  holdMs: number = 0
+): SwiftStatement[] {
   const button = clickType === 'right' ? 'CGMouseButton.right' : 'CGMouseButton.left';
   const downEvent =
     clickType === 'right' ? 'CGEventType.rightMouseDown' : 'CGEventType.leftMouseDown';
   const upEvent = clickType === 'right' ? 'CGEventType.rightMouseUp' : 'CGEventType.leftMouseUp';
   const clickCount = clickType === 'double' ? 2 : 1;
+  const holdMicros = Math.max(0, Math.round(holdMs * 1000));
 
   return [
     `let targetPoint = CGPoint(x: ${formatPoint(x)}, y: ${formatPoint(y)})`,
@@ -1937,10 +2059,12 @@ function buildMouseClickStatements(x: number, y: number, clickType: ClickType): 
     '    downEvent.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))',
     '    downEvent.post(tap: CGEventTapLocation.cghidEventTap)',
     '  }',
+    `  if ${holdMicros} > 0 { usleep(${holdMicros}) }`,
     `  if let upEvent = CGEvent(mouseEventSource: source, mouseType: ${upEvent}, mouseCursorPosition: targetPoint, mouseButton: ${button}) {`,
     '    upEvent.setIntegerValueField(.mouseEventClickState, value: Int64(clickIndex))',
     '    upEvent.post(tap: CGEventTapLocation.cghidEventTap)',
     '  }',
+    `  if clickIndex < ${clickCount} { usleep(50000) }`,
     '}',
   ];
 }
@@ -2077,10 +2201,7 @@ function buildTypingStatements(text: string, delayMs: number): SwiftStatement[] 
   ];
 }
 
-function buildKeyPressStatements(
-  keyCode: number,
-  modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
-): SwiftStatement[] {
+function buildKeyPressStatements(keyCode: number, modifiers?: KeyModifierState): SwiftStatement[] {
   // Build the modifier flags
   let flags = 0;
   if (modifiers?.shift) flags |= 0x00020000; // kCGEventFlagMaskShift
@@ -2110,6 +2231,31 @@ function buildKeyPressStatements(
     '}',
     'keyUp.flags = flags',
     'keyUp.post(tap: CGEventTapLocation.cghidEventTap)',
+    'print("OK")',
+  ];
+}
+
+function buildKeyEventStatements(
+  keyCode: number,
+  direction: 'down' | 'up',
+  modifiers?: KeyModifierState
+): SwiftStatement[] {
+  let flags = 0;
+  if (modifiers?.shift) flags |= 0x00020000;
+  if (modifiers?.control) flags |= 0x00040000;
+  if (modifiers?.option) flags |= 0x00080000;
+  if (modifiers?.command) flags |= 0x00100000;
+
+  return [
+    `let keyCode: CGKeyCode = ${keyCode}`,
+    `let flags: CGEventFlags = CGEventFlags(rawValue: ${flags})`,
+    `let isKeyDown = ${direction === 'down' ? 'true' : 'false'}`,
+    'guard let event = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: isKeyDown) else {',
+    '  fputs("ERROR: Failed to create key event\\n", stderr)',
+    '  exit(1)',
+    '}',
+    'event.flags = flags',
+    'event.post(tap: CGEventTapLocation.cghidEventTap)',
     'print("OK")',
   ];
 }

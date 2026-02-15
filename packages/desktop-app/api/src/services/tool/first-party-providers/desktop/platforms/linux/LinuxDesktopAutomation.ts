@@ -1,6 +1,6 @@
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { IDesktopAutomation } from '../IDesktopAutomation';
+import { IDesktopAutomation, KeyModifierState } from '../IDesktopAutomation';
 import {
   DesktopWindow,
   DisplayInfo,
@@ -116,7 +116,7 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     }
   }
 
-  async click(x: number, y: number, clickType: ClickType): Promise<void> {
+  async click(x: number, y: number, clickType: ClickType, holdMs: number = 0): Promise<void> {
     const robot = await this.getRobot();
 
     // Move mouse to position first
@@ -125,18 +125,49 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
     // Small delay to ensure mouse movement completes
     await new Promise(resolve => setTimeout(resolve, 10));
 
+    const holdDuration = Math.max(0, Math.round(holdMs));
+    const clickButton = clickType === 'right' ? 'right' : 'left';
+
+    if (holdDuration > 0) {
+      const clickCount = clickType === 'double' ? 2 : 1;
+      for (let index = 0; index < clickCount; index += 1) {
+        robot.mouseToggle('down', clickButton);
+        await new Promise(resolve => setTimeout(resolve, holdDuration));
+        robot.mouseToggle('up', clickButton);
+        if (index < clickCount - 1) {
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
+      }
+      return;
+    }
+
     switch (clickType) {
       case 'right':
         robot.mouseClick('right');
-        break;
+        return;
       case 'double':
         robot.mouseClick('left', true); // double click
-        break;
+        return;
       case 'left':
       default:
         robot.mouseClick('left');
-        break;
+        return;
     }
+  }
+
+  async keyEvent(
+    key: string,
+    direction: 'down' | 'up',
+    modifiers?: KeyModifierState
+  ): Promise<void> {
+    const robot = await this.getRobot();
+    const normalizedKey = this.normalizeRobotKey(key);
+    const normalizedModifiers = this.normalizeRobotModifiers(modifiers);
+    if (normalizedModifiers.length > 0) {
+      robot.keyToggle(normalizedKey, direction, normalizedModifiers);
+      return;
+    }
+    robot.keyToggle(normalizedKey, direction);
   }
 
   async type(text: string, delay: number = 0): Promise<void> {
@@ -484,5 +515,75 @@ export class LinuxDesktopAutomation implements IDesktopAutomation {
       );
       return [];
     }
+  }
+
+  private normalizeRobotKey(rawKey: string): string {
+    const normalized = rawKey.trim().toLowerCase();
+    const keyAliases: Record<string, string> = {
+      esc: 'escape',
+      escape: 'escape',
+      return: 'enter',
+      enter: 'enter',
+      spacebar: 'space',
+      space: 'space',
+      leftarrow: 'left',
+      rightarrow: 'right',
+      uparrow: 'up',
+      downarrow: 'down',
+      pgup: 'pageup',
+      pgdn: 'pagedown',
+      option: 'alt',
+      alt: 'alt',
+      ctrl: 'control',
+      control: 'control',
+      cmd: 'command',
+      command: 'command',
+      meta: 'command',
+    };
+
+    if (keyAliases[normalized]) {
+      return keyAliases[normalized];
+    }
+    if (/^[a-z0-9]$/.test(normalized)) {
+      return normalized;
+    }
+    if (/^f([1-9]|1[0-2])$/.test(normalized)) {
+      return normalized;
+    }
+
+    const supported = new Set([
+      'tab',
+      'backspace',
+      'delete',
+      'home',
+      'end',
+      'pageup',
+      'pagedown',
+      'up',
+      'down',
+      'left',
+      'right',
+      'shift',
+      'control',
+      'alt',
+      'command',
+    ]);
+    if (supported.has(normalized)) {
+      return normalized;
+    }
+
+    throw new Error(`Unsupported key "${rawKey}" for Linux desktop automation`);
+  }
+
+  private normalizeRobotModifiers(modifiers?: KeyModifierState): string[] {
+    if (!modifiers) {
+      return [];
+    }
+    const values: string[] = [];
+    if (modifiers.shift) values.push('shift');
+    if (modifiers.control) values.push('control');
+    if (modifiers.option) values.push('alt');
+    if (modifiers.command) values.push('command');
+    return values;
   }
 }

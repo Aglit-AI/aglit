@@ -66,6 +66,18 @@ export class DesktopClickTool extends BaseDesktopTool {
       throw new Error('clickType must be one of: left, right, double, touchpad_expand');
     }
 
+    if (args.holdMs !== undefined) {
+      if (typeof args.holdMs !== 'number' || !Number.isFinite(args.holdMs)) {
+        throw new Error('holdMs must be a finite number');
+      }
+      if (args.holdMs < 0 || args.holdMs > 10000) {
+        throw new Error('holdMs must be between 0 and 10000 milliseconds');
+      }
+      if (args.clickType === 'touchpad_expand' && args.holdMs > 0) {
+        throw new Error('holdMs is not supported with touchpad_expand');
+      }
+    }
+
     // windowId is optional - if not provided, we'll use the frontmost window
     const normalizedWindow = this.normalizeWindowId(args.windowId);
     if (args.windowId !== undefined && normalizedWindow === undefined) {
@@ -99,6 +111,9 @@ export class DesktopClickTool extends BaseDesktopTool {
           'Drag operations only support left click (default). Remove clickType or set to "left"'
         );
       }
+      if (args.holdMs !== undefined) {
+        throw new Error('holdMs cannot be combined with dragToX/dragToY');
+      }
     }
 
     // Validate release parameter (only relevant when drag coordinates provided)
@@ -124,12 +139,14 @@ export class DesktopClickTool extends BaseDesktopTool {
         typeof args.coordinateSystem === 'string'
           ? (args.coordinateSystem as string).toLowerCase()
           : undefined;
+      const holdMs = args.holdMs !== undefined ? Math.round(args.holdMs) : 0;
 
       if (isDesktopTarget) {
         return this.executeDesktopSurfaceClick({
           x: args.x,
           y: args.y,
           clickType,
+          holdMs,
           context,
           agentId: normalizedContext.agentId,
           sessionId: normalizedContext.sessionId,
@@ -425,6 +442,7 @@ export class DesktopClickTool extends BaseDesktopTool {
               : null;
           const allowBackground =
             !isDragOperation &&
+            holdMs <= 0 &&
             targetPid !== null &&
             backgroundClickType !== null &&
             isBackgroundInputAllowed({ appId, appName, action: 'click' });
@@ -491,7 +509,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           return;
         }
 
-        await this.desktopService.click(screenX, screenY, clickType);
+        await this.desktopService.click(screenX, screenY, clickType, holdMs);
         method = this.desktopService.getAutomationMethod();
         inputMode = 'foreground';
         console.log(`✅ [DesktopClick] Click performed using ${method}`);
@@ -543,6 +561,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           `**Bundle ID:** ${appId}\n` +
           (windowId ? `**Window ID:** ${windowId}\n` : '') +
           `**Type:** ${isDragOperation ? 'drag' : clickType}\n` +
+          (!isDragOperation && holdMs > 0 ? `**Hold:** ${holdMs}ms\n` : '') +
           `**Method:** ${method}\n` +
           `**Focus:** ${
             !focusAttempted
@@ -563,6 +582,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           x: screenX,
           y: screenY,
           clickType: isDragOperation ? 'drag' : clickType,
+          holdMs: !isDragOperation ? holdMs : undefined,
           method,
           focusAttempted,
           focusSucceeded,
@@ -606,7 +626,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       // Build toolReason for app click or drag
       const toolReason = isDragOperation
         ? `Drag from (${screenX}, ${screenY}) to (${dragEndScreenX}, ${dragEndScreenY}) in ${appName || appId}`
-        : `Click at (${screenX}, ${screenY}) in ${appName || appId}`;
+        : `Click at (${screenX}, ${screenY}) in ${appName || appId}${holdMs > 0 ? ` (hold ${holdMs}ms)` : ''}`;
 
       const finalResult = (
         annotation
@@ -643,6 +663,7 @@ export class DesktopClickTool extends BaseDesktopTool {
         x: args.x,
         y: args.y,
         clickType: args.clickType,
+        holdMs: args.holdMs,
       });
     }
   }
@@ -718,11 +739,12 @@ export class DesktopClickTool extends BaseDesktopTool {
     x: number;
     y: number;
     clickType: ClickActionType;
+    holdMs?: number;
     context?: ToolExecutionContext;
     agentId: string;
     sessionId: string;
   }): Promise<CallToolResult> {
-    const { x, y, clickType, context, agentId, sessionId } = params;
+    const { x, y, clickType, holdMs = 0, context, agentId, sessionId } = params;
 
     const validation = await this.desktopService.validateCoordinates(x, y);
     if (!validation.valid) {
@@ -737,13 +759,14 @@ export class DesktopClickTool extends BaseDesktopTool {
       await this.desktopService.touchpadExpand(x, y);
       method = 'touchpad_expand';
     } else {
-      await this.desktopService.click(x, y, clickType);
+      await this.desktopService.click(x, y, clickType, holdMs);
       method = this.desktopService.getAutomationMethod();
     }
 
     const summary =
       `Click performed on desktop at screen (${x}, ${y})\n\n` +
       `**Type:** ${clickType}\n` +
+      (holdMs > 0 ? `**Hold:** ${holdMs}ms\n` : '') +
       `**Method:** ${method}\n`;
 
     const metadata = {
@@ -754,6 +777,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       y,
       screenCoordinates: { x, y },
       clickType,
+      holdMs,
       visualTarget: 'desktop',
       method,
     };

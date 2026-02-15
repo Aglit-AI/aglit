@@ -45,6 +45,7 @@ p1_desktop:
             restart_capture_helper,
             accessibility,
             click,
+            key,
             type,
             scroll,
             move_cursor,
@@ -88,6 +89,35 @@ p1_desktop:
       release:
         type: boolean
         description: "Whether to release mouse button after."
+      holdMs:
+        type: number
+        description: "For click/key press actions, hold duration in milliseconds before release."
+      # Key params
+      key:
+        type: string
+        description: "Single key to send (for action=key)."
+      keys:
+        type: array
+        items:
+          type: string
+        description: "Key chord/sequence to send together (for action=key)."
+      event:
+        type: string
+        enum: [ press, tap, down, up ]
+        description: "Key event mode for action=key."
+      modifiers:
+        type: object
+        properties:
+          shift:
+            type: boolean
+          control:
+            type: boolean
+          option:
+            type: boolean
+          command:
+            type: boolean
+        additionalProperties: false
+        description: "Modifier keys to hold while dispatching key events."
       # Type params
       text:
         type: string

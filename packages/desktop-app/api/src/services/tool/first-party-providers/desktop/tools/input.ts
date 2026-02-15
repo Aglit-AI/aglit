@@ -9,10 +9,12 @@ import { DragTool } from './drag';
 import { GetCursorPositionTool } from './get-cursor-position';
 import { MoveCursorTool } from './move-cursor';
 import { DesktopScrollTool } from './scroll';
+import { DesktopKeyTool } from './key';
 import { DesktopTypeTool } from './type';
 
 type DesktopInputAction =
   | 'click'
+  | 'key'
   | 'type'
   | 'scroll'
   | 'drag'
@@ -55,6 +57,7 @@ const attachResult = (result: CallToolResult, payload: Record<string, any>): Cal
 
 export class DesktopInputTool extends BaseDesktopTool {
   private readonly clickTool: DesktopClickTool;
+  private readonly keyTool: DesktopKeyTool;
   private readonly typeTool: DesktopTypeTool;
   private readonly scrollTool: DesktopScrollTool;
   private readonly dragTool: DragTool;
@@ -64,6 +67,7 @@ export class DesktopInputTool extends BaseDesktopTool {
   constructor(desktopService: DesktopService) {
     super(desktopService);
     this.clickTool = new DesktopClickTool(desktopService);
+    this.keyTool = new DesktopKeyTool(desktopService);
     this.typeTool = new DesktopTypeTool(desktopService);
     this.scrollTool = new DesktopScrollTool(desktopService);
     this.dragTool = new DragTool(desktopService);
@@ -84,7 +88,7 @@ export class DesktopInputTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Perform desktop input actions. Actions: click, type, scroll, drag, move_cursor, get_cursor_position.';
+    return 'Perform desktop input actions. Actions: click, key, type, scroll, drag, move_cursor, get_cursor_position.';
   }
 
   get categories(): string[] {
@@ -106,7 +110,10 @@ export class DesktopInputTool extends BaseDesktopTool {
     }
   }
 
-  async execute(args: Record<string, any>, context?: ToolExecutionContext): Promise<CallToolResult> {
+  async execute(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
     const action = args.action as DesktopInputAction;
 
     switch (action) {
@@ -119,6 +126,17 @@ export class DesktopInputTool extends BaseDesktopTool {
           x: meta.x ?? args.x ?? undefined,
           y: meta.y ?? args.y ?? undefined,
           screenshotPath: meta.screenshotPath ?? undefined,
+        });
+      }
+
+      case 'key': {
+        const keyResult = await this.keyTool.execute({ ...args, action: undefined }, context);
+        const meta = extractMetaPayload(keyResult);
+        return attachResult(keyResult, {
+          success: !keyResult.isError,
+          operation: 'keyed',
+          keys: meta.keys ?? args.keys ?? (args.key ? [args.key] : undefined),
+          event: meta.event ?? args.event ?? 'press',
         });
       }
 

@@ -22,6 +22,7 @@ import { DesktopSelectMenuItemTool } from './select-menu-item';
 import { DesktopSetBoundsTool } from './set-window-bounds';
 import { StartRecordingTool } from './start-recording';
 import { StopRecordingTool } from './stop-recording';
+import { DesktopKeyTool } from './key';
 import { DesktopTypeTool } from './type';
 import { DesktopViewTool } from './view-application';
 import { DesktopAccessibilityTreeTool } from './get-accessibility-tree';
@@ -149,6 +150,7 @@ type DesktopWindowAction =
   | 'restart_capture_helper'
   // Input actions (merged from p1_desktop_input)
   | 'click'
+  | 'key'
   | 'type'
   | 'scroll'
   | 'drag'
@@ -232,6 +234,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   private readonly accessibilityTool: DesktopAccessibilityTreeTool;
   // Input tools (merged from p1_desktop_input)
   private readonly clickTool: DesktopClickTool;
+  private readonly keyTool: DesktopKeyTool;
   private readonly typeTool: DesktopTypeTool;
   private readonly scrollTool: DesktopScrollTool;
   private readonly dragTool: DragTool;
@@ -256,6 +259,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
     this.accessibilityTool = new DesktopAccessibilityTreeTool(desktopService);
     // Input tools
     this.clickTool = new DesktopClickTool(desktopService);
+    this.keyTool = new DesktopKeyTool(desktopService);
     this.typeTool = new DesktopTypeTool(desktopService);
     this.scrollTool = new DesktopScrollTool(desktopService);
     this.dragTool = new DragTool(desktopService);
@@ -280,7 +284,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
   }
 
   get categories(): string[] {
@@ -620,6 +624,10 @@ export class DesktopWindowTool extends BaseDesktopTool {
       // Input actions (merged from p1_desktop_input)
       case 'click': {
         return this.clickTool.execute({ ...args, action: undefined }, context);
+      }
+
+      case 'key': {
+        return this.keyTool.execute({ ...args, action: undefined }, context);
       }
 
       case 'type': {

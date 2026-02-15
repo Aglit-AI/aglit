@@ -11,6 +11,7 @@ import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants'
 import {
   IDesktopAutomation,
   AutomationMethod,
+  KeyModifierState,
 } from '../tool/first-party-providers/desktop/platforms/IDesktopAutomation';
 import { LinuxDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/linux/LinuxDesktopAutomation';
 import { MacOSDesktopAutomation } from '../tool/first-party-providers/desktop/platforms/macos/MacOSDesktopAutomation';
@@ -165,6 +166,7 @@ const automationHasMethod = <K extends keyof IDesktopAutomation>(
 };
 
 type DesktopKey = 'escape';
+export type DesktopKeyAction = 'press' | 'down' | 'up';
 
 const DESKTOP_KEY_CODE_MAP: Record<DesktopKey, Partial<Record<AutomationMethod, number>>> = {
   escape: {
@@ -175,6 +177,8 @@ const DESKTOP_KEY_CODE_MAP: Record<DesktopKey, Partial<Record<AutomationMethod, 
 
 const escapeAppleScriptLiteral = (value: string): string =>
   value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+
+const DEFAULT_KEY_HOLD_MS = 120;
 
 export type DesktopStreamCaptureTarget =
   | { type: 'display'; displayId: number | string }
@@ -2434,13 +2438,13 @@ export class DesktopService {
    * Click at screen coordinates
    * Delegates to platform-specific automation implementation
    */
-  async click(x: number, y: number, clickType: ClickActionType): Promise<void> {
+  async click(x: number, y: number, clickType: ClickActionType, holdMs?: number): Promise<void> {
     if (clickType === 'touchpad_expand') {
       await this.touchpadExpand(x, y);
       return;
     }
 
-    return await this.automation.click(x, y, clickType);
+    return await this.automation.click(x, y, clickType, holdMs);
   }
 
   /**
@@ -2471,15 +2475,58 @@ export class DesktopService {
    * @param keyCode - The virtual key code (e.g., 36 for Return, 5 for G)
    * @param modifiers - Optional modifier keys
    */
-  async sendKey(
-    keyCode: number,
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
-  ): Promise<void> {
+  async sendKey(keyCode: number, modifiers?: KeyModifierState): Promise<void> {
     const macAutomation = this.getMacAutomation();
     if (!macAutomation || typeof macAutomation.sendKey !== 'function') {
       throw new Error('sendKey is only supported on macOS');
     }
     return await macAutomation.sendKey(keyCode, modifiers);
+  }
+
+  async sendKeyAction(options: {
+    keys: string[];
+    action?: DesktopKeyAction;
+    holdMs?: number;
+    modifiers?: KeyModifierState;
+  }): Promise<void> {
+    const keys = options.keys
+      .map(key => (typeof key === 'string' ? key.trim().toLowerCase() : ''))
+      .filter(key => key.length > 0);
+    if (keys.length === 0) {
+      throw new Error('At least one key is required');
+    }
+
+    const action = options.action ?? 'press';
+    const modifiers = options.modifiers;
+    const holdMs = Math.max(0, Math.round(options.holdMs ?? DEFAULT_KEY_HOLD_MS));
+
+    if (action === 'down') {
+      await this.sendModifierEvents('down', modifiers);
+      for (const key of keys) {
+        await this.automation.keyEvent(key, 'down');
+      }
+      return;
+    }
+
+    if (action === 'up') {
+      for (const key of [...keys].reverse()) {
+        await this.automation.keyEvent(key, 'up');
+      }
+      await this.sendModifierEvents('up', modifiers);
+      return;
+    }
+
+    await this.sendModifierEvents('down', modifiers);
+    for (const key of keys) {
+      await this.automation.keyEvent(key, 'down');
+    }
+    if (holdMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, holdMs));
+    }
+    for (const key of [...keys].reverse()) {
+      await this.automation.keyEvent(key, 'up');
+    }
+    await this.sendModifierEvents('up', modifiers);
   }
 
   // =============================================================================
@@ -2571,7 +2618,7 @@ export class DesktopService {
   async sendKeyToProcess(
     pid: number,
     keyCode: number,
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean }
+    modifiers?: KeyModifierState
   ): Promise<{ success: boolean; error?: string }> {
     if (!automationHasMethod(this.automation, 'sendKeyToProcess')) {
       return {
@@ -2698,7 +2745,7 @@ export class DesktopService {
     appId?: string | null;
     windowId?: number | null;
     pid?: number | null;
-    modifiers?: { shift?: boolean; control?: boolean; option?: boolean; command?: boolean };
+    modifiers?: KeyModifierState;
   }): Promise<boolean> {
     if (!automationHasMethod(this.automation, 'sendKeyToProcess')) {
       throw new Error('Key input automation is not available on this platform');
@@ -2852,6 +2899,25 @@ export class DesktopService {
       throw new Error(`Key "${key}" is not supported for automation method ${method}`);
     }
     return keyCode;
+  }
+
+  private async sendModifierEvents(direction: 'down' | 'up', modifiers?: KeyModifierState) {
+    if (!modifiers) {
+      return;
+    }
+
+    const ordered: Array<{ enabled: boolean | undefined; key: string }> = [
+      { enabled: modifiers.command, key: 'command' },
+      { enabled: modifiers.control, key: 'control' },
+      { enabled: modifiers.option, key: 'option' },
+      { enabled: modifiers.shift, key: 'shift' },
+    ];
+
+    const active = ordered.filter(entry => entry.enabled);
+    const sequence = direction === 'down' ? active : [...active].reverse();
+    for (const entry of sequence) {
+      await this.automation.keyEvent(entry.key, direction);
+    }
   }
 
   private async resolveTargetPid(options: {
