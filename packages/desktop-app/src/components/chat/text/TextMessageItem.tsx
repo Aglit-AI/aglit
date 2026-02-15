@@ -347,11 +347,15 @@ export const MessageItem = memo(function MessageItem({
       (isSessionActive && !isLatestAssistant) ||
       (!isSessionActive && !shouldGlow));
   const thoughtClampClass = isThought ? 'line-clamp-3' : '';
+  const assistantMessageTextClass = compactSpacing ? 'text-base leading-relaxed' : 'text-sm';
+  const userMessageTextClass = compactSpacing
+    ? 'text-sky-100 text-base leading-relaxed'
+    : 'text-sky-100 text-sm';
   const assistantTextBaseClass = isFinalMessage
-    ? 'text-white text-sm'
+    ? `text-white ${assistantMessageTextClass}`
     : showAssistantThinkingStyle
-      ? 'text-slate-200/85 text-sm italic'
-      : 'text-slate-100 text-sm';
+      ? `text-slate-200/85 ${assistantMessageTextClass} italic`
+      : `text-slate-100 ${assistantMessageTextClass}`;
   const assistantTextClass = [
     assistantTextBaseClass,
     shouldGlow ? 'assistant-text-glow italic' : '',
@@ -574,7 +578,7 @@ export const MessageItem = memo(function MessageItem({
             {truncateToOneLine ? (
               <div
                 className={`overflow-hidden whitespace-nowrap text-clip ${
-                  isAssistantMessage ? assistantTruncatedTextClass : 'text-sky-100 text-sm'
+                  isAssistantMessage ? assistantTruncatedTextClass : userMessageTextClass
                 }`}
               >
                 {isAssistantMessage && shouldGlow ? (
@@ -587,14 +591,14 @@ export const MessageItem = memo(function MessageItem({
               <MarkdownRenderer
                 content={renderedContent}
                 className={`prose prose-invert prose-xs max-w-none break-words ${thoughtClampClass} ${
-                  isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
+                  isAssistantMessage ? assistantTextClass : userMessageTextClass
                 }`}
                 enableBreaks
               />
             ) : (
               <div
                 className={`whitespace-pre-wrap break-words ${thoughtClampClass} ${
-                  isAssistantMessage ? assistantTextClass : 'text-sky-100 text-sm'
+                  isAssistantMessage ? assistantTextClass : userMessageTextClass
                 }`}
               >
                 {isThinkingAssistant

@@ -4894,6 +4894,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     key={`${previewSessionId}:${stream.streamId}`}
                     sessionId={previewSessionId}
                     streamId={stream.streamId}
+                    emphasized={useUniversalWindowedSizing}
                     onExpand={() => {
                       const electronAPI = (
                         window as {

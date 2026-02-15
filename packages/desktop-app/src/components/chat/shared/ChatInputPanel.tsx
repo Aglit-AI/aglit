@@ -293,15 +293,21 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     setQueueDialogOpen(false);
   }, []);
 
-  const textareaBaseClasses =
-    'flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
+  const isInlineLayout = layout === 'inline';
+  const textareaBaseClasses = `flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto ${
+    isInlineLayout ? 'text-base' : 'text-sm'
+  }`;
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
-    ? 'min-h-[2rem] max-h-[6rem] px-3 py-1.5 overflow-y-auto'
-    : 'h-8 px-3 py-1.5 overflow-hidden';
-
-  const isInlineLayout = layout === 'inline';
+    ? isInlineLayout
+      ? 'min-h-[2.5rem] max-h-[7rem] px-3 py-2 overflow-y-auto'
+      : 'min-h-[2rem] max-h-[6rem] px-3 py-1.5 overflow-y-auto'
+    : isInlineLayout
+      ? 'h-10 px-3 py-2 overflow-hidden'
+      : 'h-8 px-3 py-1.5 overflow-hidden';
   const hasAttachment = Boolean(pendingAttachment);
+  const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
+  const actionIconSize = isInlineLayout ? 15 : 14;
 
   const attachedInput = useMemo(() => {
     if (!pendingAttachment) {
@@ -401,7 +407,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   };
 
   return (
-    <div className={`flex-shrink-0 ${isInlineLayout ? 'space-y-1 pb-2' : 'space-y-4'}`}>
+    <div className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}>
       {/* Provider selector */}
       {provider?.onProviderChange && provider.currentProvider && (
         <div className="flex flex-col gap-2">
@@ -428,7 +434,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         </div>
       )}
 
-      <div className={isInlineLayout ? 'space-y-1' : 'space-y-2'}>
+      <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
         {quotaNotice && (
           <button
             type="button"
@@ -518,7 +524,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 disabled={false}
                 recordingState={recordingState}
                 audioLevel={audioLevel}
-                size={32}
+                size={isInlineLayout ? 36 : 32}
                 isVoiceMode={isVoiceMode}
               />
             }
@@ -540,12 +546,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               <button
                 onClick={todo.onEnqueueClick}
                 disabled={todo.queueDisabled}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+                className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60`}
                 type="button"
                 aria-label={t('chat.addToQueue')}
                 title={t('chat.addMessageToQueue')}
               >
-                <Plus size={14} />
+                <Plus size={actionIconSize} />
               </button>
             )}
 
@@ -554,7 +560,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               <button
                 onClick={handleQueueButton}
                 disabled={todo.queueing}
-                className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`relative inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border transition-all disabled:cursor-not-allowed disabled:opacity-60 ${
                   (todo.queuedPendingCount ?? 0) > 0
                     ? 'border-sky-400/60 bg-sky-500/20 text-sky-300 animate-pulse shadow-[0_0_20px_rgba(56,189,248,0.4)]'
                     : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
@@ -566,7 +572,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 {todo.queueing ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
-                  <ListChecks size={14} />
+                  <ListChecks size={actionIconSize} />
                 )}
                 {(todo.queuedPendingCount ?? 0) > 0 ? (
                   <span className="absolute -right-1 -top-1 inline-flex min-h-[16px] min-w-[16px] items-center justify-center rounded-full bg-sky-400 px-0.5 text-[10px] font-semibold text-slate-900 shadow-[0_0_8px_rgba(56,189,248,0.45)]">
@@ -580,17 +586,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             {onAbort ? (
               <button
                 onClick={onAbort}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all"
+                className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all`}
                 type="button"
                 aria-label={t('chat.terminateRequest')}
               >
-                <span className="h-2.5 w-2.5 rounded-sm bg-white" />
+                <span
+                  className={`${isInlineLayout ? 'h-3 w-3' : 'h-2.5 w-2.5'} rounded-sm bg-white`}
+                />
               </button>
             ) : (
               <button
                 onClick={onSendClick}
                 disabled={followUpDisabled}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+                className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
                   followUpDisabled
                     ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
                     : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
@@ -598,7 +606,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 type="button"
                 aria-label={t('chat.sendFollowUp')}
               >
-                <Send size={14} />
+                <Send size={actionIconSize} />
               </button>
             )}
           </div>

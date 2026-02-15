@@ -496,6 +496,21 @@ export function RemoteChatPage() {
     analyticsService.trackPageView(path);
   }, [agentId, sessionIdParam]);
 
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const html = document.documentElement;
+    const previousFontSize = html.style.fontSize;
+    const previousTextSizeAdjust = html.style.webkitTextSizeAdjust;
+    html.style.fontSize = '16px';
+    html.style.webkitTextSizeAdjust = '100%';
+    return () => {
+      html.style.fontSize = previousFontSize;
+      html.style.webkitTextSizeAdjust = previousTextSizeAdjust;
+    };
+  }, []);
+
   // Restore signing keys from React Native SecureStore (injected via mobile bridge)
   // This enables cross-reinstall authentication by importing persisted keys
   // Signing keys are device-based - no sessionId required in the key object

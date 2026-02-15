@@ -1,21 +1,22 @@
 import { memo, useCallback } from 'react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
-import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
 import { LiveStreamWindow } from './LiveStreamWindow';
+import { PREVIEW_COMPACT_HEIGHT, PREVIEW_MAX_WIDTH_COMPACT } from './live-stream-props';
 
 interface CollapsedStreamPreviewProps {
   sessionId: string;
   streamId: string;
   onExpand: () => void;
+  emphasized?: boolean;
 }
 
-// Preview dimensions - derived from inner size + scale
-const SCALE = 0.5;
 const INNER_WIDTH = PREVIEW_MAX_WIDTH_COMPACT;
 const INNER_HEIGHT = PREVIEW_COMPACT_HEIGHT;
-const PREVIEW_WIDTH = Math.ceil(INNER_WIDTH * SCALE);
-const PREVIEW_HEIGHT = Math.ceil(INNER_HEIGHT * SCALE);
+const DEFAULT_SCALE = 0.5;
+const EMPHASIZED_SCALE = 0.72;
+const DEFAULT_MAX_WIDTH = 240;
+const EMPHASIZED_MAX_WIDTH = 320;
 
 // Inner dimensions - sized to the viewport at the given scale
 
@@ -23,9 +24,10 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   sessionId,
   streamId,
   onExpand,
+  emphasized = false,
 }: CollapsedStreamPreviewProps) {
   const liveEntry = useLiveStreamStore(
-    useCallback((state) => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
+    useCallback(state => state.streams[sessionId]?.[streamId] ?? null, [sessionId, streamId])
   );
 
   if (!liveEntry) return null;
@@ -33,17 +35,23 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
   const { appName, windowName } = liveEntry;
   const displayAppName = appName || 'Live Stream';
   const displayWindowName = windowName && windowName !== appName ? windowName : null;
+  const scale = emphasized ? EMPHASIZED_SCALE : DEFAULT_SCALE;
+  const previewWidth = Math.ceil(INNER_WIDTH * scale);
+  const previewHeight = Math.ceil(INNER_HEIGHT * scale);
+  const maxWidth = emphasized ? EMPHASIZED_MAX_WIDTH : DEFAULT_MAX_WIDTH;
 
   return (
     <button
       onClick={onExpand}
-      className="group flex items-center gap-2 rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 p-1 transition-all duration-200 hover:border-slate-500/70 flex-shrink-0"
-      style={{ maxWidth: 240 }}
+      className={`group flex items-center rounded-lg bg-slate-800/80 hover:bg-slate-700/90 border border-slate-600/50 transition-all duration-200 hover:border-slate-500/70 flex-shrink-0 ${
+        emphasized ? 'gap-3 p-1.5' : 'gap-2 p-1'
+      }`}
+      style={{ maxWidth }}
     >
       {/* Preview container - fixed size, clips the scaled content */}
       <div
         className="relative flex-shrink-0 overflow-hidden rounded bg-slate-900"
-        style={{ width: PREVIEW_WIDTH, height: PREVIEW_HEIGHT }}
+        style={{ width: previewWidth, height: previewHeight }}
       >
         {/* Scaled inner container - rendered larger then scaled down */}
         <div
@@ -51,7 +59,7 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
           style={{
             width: INNER_WIDTH,
             height: INNER_HEIGHT,
-            transform: `scale(${SCALE})`,
+            transform: `scale(${scale})`,
             transformOrigin: 'top left',
           }}
         >
@@ -68,11 +76,19 @@ export const CollapsedStreamPreview = memo(function CollapsedStreamPreview({
 
       {/* Labels on the right */}
       <div className="flex-1 min-w-0 flex flex-col items-start">
-        <span className="truncate w-full text-left text-[12px] text-slate-300 group-hover:text-white">
+        <span
+          className={`truncate w-full text-left text-slate-300 group-hover:text-white ${
+            emphasized ? 'text-sm' : 'text-[12px]'
+          }`}
+        >
           {displayAppName}
         </span>
         {displayWindowName ? (
-          <span className="truncate w-full text-left text-[11px] text-slate-500 group-hover:text-slate-400">
+          <span
+            className={`truncate w-full text-left text-slate-500 group-hover:text-slate-400 ${
+              emphasized ? 'text-xs' : 'text-[11px]'
+            }`}
+          >
             {displayWindowName}
           </span>
         ) : null}
