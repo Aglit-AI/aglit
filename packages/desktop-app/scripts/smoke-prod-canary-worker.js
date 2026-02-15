@@ -837,12 +837,12 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
         port: setupPort,
         method: 'POST',
         pathname: `/system/setup/providers/${encodeURIComponent(providerId)}/login-terminal`,
-        body: { mode: requestedMode },
+        body: { mode: requestedMode, headlessNoShell: true },
       });
     } else {
       loginResponse = await local.POST('/system/setup/providers/{providerId}/login-terminal', {
         params: { path: { providerId } },
-        body: { mode: requestedMode },
+        body: { mode: requestedMode, headlessNoShell: true },
       });
     }
     windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);

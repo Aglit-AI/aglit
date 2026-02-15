@@ -2385,6 +2385,8 @@ This README is generated once per session and provides guidance for analyzing te
     command?: string;
     workingDirectory?: string;
     environment?: Record<string, string>;
+    shellBinary?: string;
+    shellArgs?: string[];
   }): { windowId: string; streamId: string } {
     const windowId = this.generateTerminalId();
     const sessionId = windowId; // Use same ID for simplicity
@@ -2426,7 +2428,7 @@ This README is generated once per session and provides guidance for analyzing te
       createdAt: new Date(),
       lastActivity: new Date(),
       isActive: true,
-      shell: this.getDefaultShell(),
+      shell: options?.shellBinary || this.getDefaultShell(),
       headless: true,
       allowedReadDirectories: [workingDirectory, os.homedir()],
       allowedWriteDirectories: [workingDirectory, os.homedir()],
@@ -2447,7 +2449,14 @@ This README is generated once per session and provides guidance for analyzing te
     // Initialize PTY
     const autoRunCommand = options?.command;
     try {
-      this.ensurePty(session, autoRunCommand ? { autoRunCommand } : undefined);
+      const ensureOptions: TerminalSecurityOptions & { shellArgs?: string[] } = {};
+      if (autoRunCommand) {
+        ensureOptions.autoRunCommand = autoRunCommand;
+      }
+      if (Array.isArray(options?.shellArgs) && options.shellArgs.length > 0) {
+        ensureOptions.shellArgs = options.shellArgs;
+      }
+      this.ensurePty(session, Object.keys(ensureOptions).length > 0 ? ensureOptions : undefined);
     } catch (error) {
       this.sessions.delete(windowId);
       this.sessionIdByTerminal.delete(windowId);
@@ -2950,7 +2959,7 @@ This README is generated once per session and provides guidance for analyzing te
 
   private ensurePty(
     session: TerminalSession,
-    options?: TerminalSecurityOptions
+    options?: TerminalSecurityOptions & { shellArgs?: string[] }
   ): PtyProcess | undefined {
     if (session.executionMode === 'container') {
       return this.ensureContainerPty(session, options);
@@ -2998,8 +3007,11 @@ This README is generated once per session and provides guidance for analyzing te
     const spawnErrors: string[] = [];
 
     for (const shellBinary of shellCandidates) {
-      const initialArgs: string[] = [...this.getShellLoginArgs()];
-      if (options?.autoRunCommand) {
+      const hasDirectShellArgs = Array.isArray(options?.shellArgs) && options.shellArgs.length > 0;
+      const initialArgs: string[] = hasDirectShellArgs
+        ? [...(options?.shellArgs || [])]
+        : [...this.getShellLoginArgs()];
+      if (!hasDirectShellArgs && options?.autoRunCommand) {
         initialArgs.push(...this.getShellExecArgs(options.autoRunCommand, shellBinary));
       }
 

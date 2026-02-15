@@ -572,8 +572,10 @@ async function startSetupTerminalSession(params: {
   workingDirectory?: string;
   environment?: Record<string, string>;
   prefaceLines?: string[];
+  shellBinary?: string;
+  shellArgs?: string[];
 }): Promise<{ sessionId: string; windowId: string; streamId: string }> {
-  const { command, workingDirectory, environment, prefaceLines } = params;
+  const { command, workingDirectory, environment, prefaceLines, shellBinary, shellArgs } = params;
   let activeTerminalService = params.terminalService;
   if (!activeTerminalService) {
     try {
@@ -599,6 +601,8 @@ async function startSetupTerminalSession(params: {
     command,
     workingDirectory: cwd,
     environment: env,
+    shellBinary,
+    shellArgs,
   });
 
   if (Array.isArray(prefaceLines) && prefaceLines.length > 0) {
@@ -1254,6 +1258,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       let command: string;
       let extraPathDir: string | null = null;
+      let directShellBinary: string | null = null;
+      let directShellArgs: string[] = [];
 
       const testCliPathRaw =
         typeof req.body?.testCliPath === 'string' ? req.body.testCliPath.trim() : '';
@@ -1269,25 +1275,37 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           return;
         }
         command = wrapWithNode(resolvedTestPath);
+        directShellBinary = nodeExecutable;
+        directShellArgs = [resolvedTestPath];
       } else if (providerId === 'anthropic' || providerId === 'claude') {
         const cliPath = PathManager.getClaudeCliPath();
         command = wrapWithNode(cliPath);
+        directShellBinary = nodeExecutable;
+        directShellArgs = [cliPath];
       } else if (providerId === 'openai' || providerId === 'codex') {
         const cliPath = PathManager.getCodexCliPath();
         const codexBinary = resolveCodexBinary(cliPath);
         if (codexBinary) {
           command = `"${codexBinary.binaryPath}"`;
           extraPathDir = codexBinary.pathDir ?? null;
+          directShellBinary = codexBinary.binaryPath;
+          directShellArgs = [];
         } else {
           command = wrapWithNode(cliPath);
+          directShellBinary = nodeExecutable;
+          directShellArgs = [cliPath];
         }
       } else if (providerId === 'google' || providerId === 'gemini') {
         ensureGeminiAuthAndUpdateSettings();
         const cliPath = PathManager.getGeminiCliPath();
         command = wrapWithNode(cliPath);
+        directShellBinary = nodeExecutable;
+        directShellArgs = [cliPath];
       } else if (providerId === 'qwen') {
         const cliPath = PathManager.getQwenCliPath();
         command = wrapWithNode(cliPath);
+        directShellBinary = nodeExecutable;
+        directShellArgs = [cliPath];
       } else {
         res.status(400).json({
           success: false,
@@ -1375,12 +1393,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         ensureCodexIpv6Proxy();
       }
 
-      // Don't pass the command - let it start an interactive shell
-      // Then we'll write the command to the terminal
+      const headlessNoShellRequested = req.body?.headlessNoShell === true;
+      const shouldStartCliDirectly =
+        headlessNoShellRequested &&
+        (providerId === 'google' || providerId === 'gemini') &&
+        !!directShellBinary;
+
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,
+        shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
+        shellArgs: shouldStartCliDirectly ? directShellArgs : undefined,
       });
       attachSetupAuthDebugLogger({
         terminalService: activeTerminalService,
@@ -1401,7 +1425,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       setTimeout(() => {
         try {
           const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-          activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
+          if (!shouldStartCliDirectly) {
+            activeTerminalService.writeToTerminal(windowId, `${launchCommand}${lineBreak}`);
+          }
           if (providerId === 'claude') {
             const claudeBreak = '\r';
             const send = (payload: string, delayMs: number, label: string) => {
