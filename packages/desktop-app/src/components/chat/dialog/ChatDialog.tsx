@@ -5383,7 +5383,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         resolveStreamById={timelineStreamResolver ?? undefined}
         onStreamPreviewClick={handleReasoningStreamPreview}
         onToolClick={setReasoningSelectedTool}
-        compact={windowed}
+        compact={useUniversalWindowedSizing}
         scrollRef={assistantReasoningScrollRef}
         pendingToolApproval={pendingToolApproval}
         approvingToolId={approvingToolId}
@@ -5502,12 +5502,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const expandedStreamDialog = activeStream ? (
     <div
       className={`${
-        windowed ? 'absolute inset-0' : 'fixed inset-0'
+        useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
       } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm`}
     >
       <div
         className={`relative w-full overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl ${
-          windowed
+          useUniversalWindowedSizing
             ? 'h-full max-h-full m-0 rounded-none'
             : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
         }`}

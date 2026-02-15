@@ -59,20 +59,21 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
   const isPublicChat = variant === 'publicChat';
   const isWindowed = variant === 'windowed';
+  const useCompactSizing = isPublicChat || isWindowed;
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
   const publishDisabled = publishLoading || !allowSessionActions;
   const showAutopilotToggle = typeof onAutopilotToggle === 'function';
-  const iconSize = isPublicChat ? 'h-8 w-8' : isWindowed ? 'h-9 w-9' : 'h-12 w-12';
-  const iconInnerSize = isPublicChat ? 'h-4 w-4' : 'h-5 w-5';
+  const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-12 w-12';
+  const iconInnerSize = useCompactSizing ? 'h-4 w-4' : 'h-5 w-5';
   const iconRounding = 'rounded-xl';
   const headerPadding = isPublicChat
     ? 'px-3 sm:px-5 py-2 sm:py-3'
     : isWindowed
       ? 'px-3 py-2'
       : 'px-6 py-4';
-  const textSize = isPublicChat ? 'text-base' : isWindowed ? 'text-sm' : 'text-xl';
-  const stackSpacing = isPublicChat ? 'space-y-0' : 'space-y-1';
+  const textSize = useCompactSizing ? 'text-sm' : 'text-xl';
+  const stackSpacing = useCompactSizing ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
   const headerContentGap = isPublicChat ? (showBackButton ? 'gap-2' : 'gap-2') : 'gap-3';
 
