@@ -2379,6 +2379,10 @@ const serveStaticChatPage = async (
   html = injectRemoteUserBootstrap(html, authenticatedUser, { nonce });
 
   const headers = new Headers({ 'Content-Type': 'text/html; charset=UTF-8' });
+  // Remote chat shell should always be fresh so clients pick up the newest asset hashes.
+  headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+  headers.set('Pragma', 'no-cache');
+  headers.set('Expires', '0');
   const allowedOrigins = parseAllowedOrigins(env);
   applySecurityHeaders(headers, nonce, allowedOrigins);
   setAgentContextCookie(headers, agentId, hasDevOrigins(allowedOrigins));
@@ -3586,6 +3590,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           ? injectRemoteUserBootstrap(rewrittenHtml, authenticatedUser, { nonce })
           : addNonceToInlineScripts(rewrittenHtml, nonce);
         mutableHeaders.delete('content-length');
+        mutableHeaders.set('cache-control', 'no-store, no-cache, must-revalidate, max-age=0');
+        mutableHeaders.set('pragma', 'no-cache');
+        mutableHeaders.set('expires', '0');
         const allowedOriginsHtml = parseAllowedOrigins(env);
         applySecurityHeaders(mutableHeaders, nonce, allowedOriginsHtml);
         applyCorsHeaders(mutableHeaders, requestOrigin, env);
