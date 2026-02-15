@@ -20,6 +20,7 @@ const { fileURLToPath } = require('url');
 const { spawn, spawnSync } = require('child_process');
 
 const MAX_REDIRECTS = 5;
+const EXTRACT_VISION_VENV_ON_STARTUP = process.env.AGLIT_EXTRACT_VISION_VENV_ON_STARTUP === '1';
 
 /**
  * Get the app installation path (where bundled resources live)
@@ -923,6 +924,12 @@ async function main() {
   const extractionPromises = [];
 
   for (const bundle of bundles) {
+    if (bundle?.name === 'vision' && !EXTRACT_VISION_VENV_ON_STARTUP) {
+      log('Skipping optional vision venv extraction on startup');
+      extractionPromises.push(Promise.resolve({ extracted: false, skipped: true, failed: false }));
+      continue;
+    }
+
     extractionPromises.push(
       (async () => {
         const archivePath = await ensureArchiveAvailable(bundle, bundlePath, cacheDir, baseUrl);

@@ -32,6 +32,7 @@ const MIN_ARCHIVE_BYTES = 1024 * 1024; // Ignore obviously broken bundles (<1MB)
 const REQUIRED_VENVS = new Set(['whisper']);
 const ALLOW_STALE_VENV_ARCHIVES = process.env.AGLIT_ALLOW_STALE_VENV_ARCHIVES === '1';
 const SKIP_VENV_IMPORT_CHECK = process.env.AGLIT_SKIP_VENV_IMPORT_CHECK === '1';
+const BUNDLE_VISION_VENV = process.env.AGLIT_BUNDLE_VISION_VENV === '1';
 
 const VENV_ASSET_OVERRIDES = {
   whisper: 'stt.tar.gz',
@@ -611,6 +612,9 @@ function getPlatform() {
 }
 
 function shouldBundleVenv(venvName, platform) {
+  if (venvName === 'vision' && !BUNDLE_VISION_VENV) {
+    return false;
+  }
   const config = VENV_CONFIGS[venvName];
   if (!config) return false;
   if (config.platforms === null) return true;

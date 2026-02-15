@@ -6383,7 +6383,9 @@ if (shouldStartElectronApp) {
 
       await processPendingDeepLinks();
 
-      ensureVisionRuntimeInBackground('electron-startup');
+      if (String(process.env.AGLIT_PREWARM_VISION_ON_STARTUP || '').trim() === '1') {
+        ensureVisionRuntimeInBackground('electron-startup');
+      }
     } catch (error) {
       console.error('❌ Failed to initialize application:', error);
       if (!isMCPOnly) {
@@ -6406,7 +6408,9 @@ if (shouldStartElectronApp) {
       await initializeServices();
       servicesInitialized = true; // Mark as initialized
       console.log('✅ MCP Server started successfully in Node.js mode');
-      ensureVisionRuntimeInBackground('node-startup');
+      if (String(process.env.AGLIT_PREWARM_VISION_ON_STARTUP || '').trim() === '1') {
+        ensureVisionRuntimeInBackground('node-startup');
+      }
       // Keep process running for Claude Desktop stdio communication
     } catch (error) {
       console.error('❌ Failed to initialize MCP server:', error);

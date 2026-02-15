@@ -94,6 +94,8 @@ const resolveDisplayOrdinalFromCandidates = (...candidates: unknown[]): number |
 };
 
 const DESKTOP_SURFACE_TOOL_IDS = new Set<string>(['p1_desktop']);
+const shouldPrewarmVisionOnStartup = () =>
+  String(process.env.AGLIT_PREWARM_VISION_ON_STARTUP || '').trim() === '1';
 
 @singleton()
 export class DesktopProvider {
@@ -921,6 +923,9 @@ export class DesktopProvider {
     }
   }
   private prewarmVisionWorker(): void {
+    if (!shouldPrewarmVisionOnStartup()) {
+      return;
+    }
     try {
       const visionService = container.resolve(ScreenVisionService);
       visionService.prewarmWorker();
