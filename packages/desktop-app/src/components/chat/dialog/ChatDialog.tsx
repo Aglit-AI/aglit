@@ -5511,12 +5511,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <div
       className={`${
         useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
-      } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm`}
+      } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]`}
     >
       <div
         className={`relative w-full overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl ${
           useUniversalWindowedSizing
-            ? 'h-full max-h-full m-0 rounded-none'
+            ? isPublicLayout
+              ? 'h-full max-h-[calc(100vh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] m-2 rounded-2xl'
+              : 'h-full max-h-full m-0 rounded-none'
             : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
         }`}
       >

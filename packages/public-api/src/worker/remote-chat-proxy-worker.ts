@@ -658,6 +658,7 @@ const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
 const ACCESS_TOKEN_EXPIRES_COOKIE = 'aglit_access_token_expires_at';
 const AGENT_ID_COOKIE = 'aglit_chat_agent_id';
+const DEVICE_ID_COOKIE = 'aglit_chat_device_id';
 
 const parseCookieValue = (cookieHeader: string | null | undefined, name: string): string | null => {
   if (!cookieHeader) {
@@ -1843,6 +1844,29 @@ const setAgentContextCookie = (
   console.log('[RemoteChatProxy] Setting agent context cookie', { agentId, isDev });
 };
 
+const setDeviceContextCookie = (
+  headers: Headers,
+  deviceId: string | null,
+  isDev: boolean = false
+) => {
+  if (!deviceId) {
+    return;
+  }
+  const encoded = encodeURIComponent(deviceId);
+  const secureFlag = isDev ? '' : ' Secure;';
+  const cookieValue = `${DEVICE_ID_COOKIE}=${encoded}; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=86400`;
+  headers.append('Set-Cookie', cookieValue);
+  console.log('[RemoteChatProxy] Setting device context cookie', { deviceId, isDev });
+};
+
+const clearDeviceContextCookie = (headers: Headers, isDev: boolean = false) => {
+  const secureFlag = isDev ? '' : ' Secure;';
+  headers.append(
+    'Set-Cookie',
+    `${DEVICE_ID_COOKIE}=; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
+  );
+};
+
 const getTunnelRegistration = async (
   c: HonoRequestContext,
   userId: string
@@ -2434,11 +2458,21 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentIdFromQuery = url.searchParams.get('agentId')?.trim() || null;
   const cookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
   const agentIdFromCookie = parseCookieValue(cookieHeader, AGENT_ID_COOKIE) ?? null;
+  const deviceIdFromCookie = parseCookieValue(cookieHeader, DEVICE_ID_COOKIE)?.trim() || null;
+  const remoteSessionFromCookie =
+    parseCookieValue(cookieHeader, 'aglit_remote_session') ??
+    parseCookieValue(cookieHeader, 'aglit_remote_session_token');
+  const remoteSessionFromHeader =
+    c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
+  const hasRemoteSession = Boolean(remoteSessionFromCookie || remoteSessionFromHeader);
   const compositeAgentId = agentIdFromQuery || agentIdFromCookie;
-  const requestedDeviceId = url.searchParams.get('deviceId')?.trim() || null;
-  if (requestedDeviceId) {
+  const requestedDeviceIdFromQuery = url.searchParams.get('deviceId')?.trim() || null;
+  if (requestedDeviceIdFromQuery) {
     url.searchParams.delete('deviceId');
   }
+  // Keep device routing sticky only when we already have a remote session.
+  const requestedDeviceId =
+    requestedDeviceIdFromQuery || (hasRemoteSession ? deviceIdFromCookie : null);
 
   // Parse composite agent ID to extract original agentId and deviceId for multi-device routing
   // Note: deviceId is parsed here for logging but actual routing is done in resolveAgentBaseUrl
@@ -2498,6 +2532,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       origin: c.req.header('origin') ?? null,
       agentIdParam: url.searchParams.get('agentId'),
       requestedDeviceId,
+      requestedDeviceIdFromQuery,
+      hasRemoteSession,
     });
   }
 
@@ -2592,6 +2628,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     device: DeviceRegistration | null,
     userId: string
   ): Promise<Response> => {
+    const allowedOrigins = parseAllowedOrigins(getRemoteEnv(c));
+    const isDevCookie = hasDevOrigins(allowedOrigins);
     const contentType = response.headers.get('content-type') ?? '';
     const isJson = contentType.toLowerCase().includes('application/json');
     const bodyText = await response.text().catch(() => '');
@@ -2635,6 +2673,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const headers = new Headers(response.headers);
       headers.set('content-type', 'application/json; charset=UTF-8');
       headers.delete('content-length');
+      setDeviceContextCookie(headers, device?.deviceId ?? null, isDevCookie);
       return new Response(JSON.stringify(enriched ?? {}), {
         status: response.status,
         headers,
@@ -2732,6 +2771,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const orderedDevices = orderDevicesForFallback(enabledDevices);
     const isVerifyRequest = authMethod === 'POST';
     let devicesToTry = orderedDevices;
+    const isDevCookie = hasDevOrigins(parseAllowedOrigins(env));
+    const requestedDeviceSource = requestedDeviceIdFromQuery
+      ? 'query'
+      : requestedDeviceId
+        ? 'cookie'
+        : null;
     let challengeDeviceId: string | null = null;
     if (isVerifyRequest && authBodyBuffer) {
       try {
@@ -2762,39 +2807,32 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (!requestedDevice) {
         console.warn('[RemoteChatProxy] Requested device not found.', {
           requestedDeviceId,
+          requestedDeviceSource,
           availableDevices: enabledDevices.map(d => d.deviceId),
         });
-        if (isVerifyRequest) {
-          return respondWithError(
-            c,
-            {
-              status: 404,
-              code: 'device_not_found',
-              title: 'Device not found',
-              message: 'The requested desktop device is no longer available.',
-              hint: 'Open the desktop app to re-enable Anywhere Access, then request a new code.',
-              actions: [{ label: 'Retry', href: c.req.url, primary: true }],
-            },
-            nonce
-          );
+        const response = respondWithError(
+          c,
+          {
+            status: 404,
+            code: 'device_not_found',
+            title: 'Device not found',
+            message:
+              requestedDeviceSource === 'cookie'
+                ? 'Your previous desktop device is no longer available. Open that desktop app again, or request a new verification code.'
+                : 'The requested desktop device is no longer available.',
+            hint: 'Open the desktop app to re-enable Anywhere Access, then request a new code.',
+            actions: [{ label: 'Retry', href: c.req.url, primary: true }],
+          },
+          nonce
+        );
+        if (requestedDeviceSource === 'cookie') {
+          clearDeviceContextCookie(response.headers, isDevCookie);
         }
-      } else if (isVerifyRequest) {
-        devicesToTry = [requestedDevice];
+        return response;
       } else {
-        devicesToTry = [
-          requestedDevice,
-          ...orderedDevices.filter(device => device.deviceId !== requestedDevice.deviceId),
-        ];
-      }
-    } else if (enabledDevices.length > 1) {
-      const randomDevice = enabledDevices[Math.floor(Math.random() * enabledDevices.length)];
-      if (randomDevice) {
-        devicesToTry = isVerifyRequest
-          ? [randomDevice]
-          : [
-              randomDevice,
-              ...orderedDevices.filter(device => device.deviceId !== randomDevice.deviceId),
-            ];
+        // Device was explicitly requested (query param or sticky cookie): never hop to another
+        // desktop implicitly, even on reconnect retries.
+        devicesToTry = [requestedDevice];
       }
     }
     const forwardedPath = '/remote-access/user/api/chats/auth';

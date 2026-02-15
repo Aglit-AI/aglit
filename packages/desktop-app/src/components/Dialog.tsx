@@ -141,7 +141,9 @@ export const Dialog = memo(function Dialog({
         ? 'bg-black/40 backdrop-blur-none'
         : 'bg-transparent backdrop-blur-none';
 
-  const overlayPadding = overlayPaddingClassName ?? 'p-2 sm:p-4';
+  const overlayPadding =
+    overlayPaddingClassName ??
+    'px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]';
 
   const dialogContent = (
     <div

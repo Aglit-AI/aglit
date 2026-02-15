@@ -218,6 +218,7 @@ packages/device-tools/src/tools/custom_*/metadata.json
 packages/device-tools/src/tools/custom_*/shared/
 
 .gemini/
+.codex-home/
 gha-creds-*.json
 
 # Swift build artifacts for native helpers

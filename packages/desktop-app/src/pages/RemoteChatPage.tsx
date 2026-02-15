@@ -511,6 +511,22 @@ export function RemoteChatPage() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof document === 'undefined' || !isEmbedded) {
+      return;
+    }
+    const html = document.documentElement;
+    const body = document.body;
+    const previousHtmlBg = html.style.backgroundColor;
+    const previousBodyBg = body.style.backgroundColor;
+    html.style.backgroundColor = 'transparent';
+    body.style.backgroundColor = 'transparent';
+    return () => {
+      html.style.backgroundColor = previousHtmlBg;
+      body.style.backgroundColor = previousBodyBg;
+    };
+  }, [isEmbedded]);
+
   // Restore signing keys from React Native SecureStore (injected via mobile bridge)
   // This enables cross-reinstall authentication by importing persisted keys
   // Signing keys are device-based - no sessionId required in the key object
@@ -2852,9 +2868,9 @@ export function RemoteChatPage() {
     );
   }
 
-  // Render session dialog full screen; embedded views use transparent bg until content loads
+  // Render session dialog full screen; embedded views keep transparent background
   const hasMainContent = isAuthenticated && agent && agentId;
-  const showBackground = !isEmbedded || hasMainContent;
+  const showBackground = !isEmbedded;
 
   // Previously showed a blocking "Loading conversation" screen when preloading sessions.
   // This caused a flicker after sending messages, so keep the chat visible instead.

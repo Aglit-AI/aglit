@@ -82,7 +82,7 @@ export function AssistantReasoningDialog({
       maxWidth={compact ? 'xl' : '3xl'}
       showCloseButton={false}
       headerContent={null}
-      overlayPaddingClassName={compact ? 'p-2 sm:p-4' : 'p-2 sm:p-4'}
+      overlayPaddingClassName="px-2 sm:px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]"
       contentClassName="p-0"
       className={
         compact
