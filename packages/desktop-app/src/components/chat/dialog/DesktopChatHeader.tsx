@@ -67,15 +67,11 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const iconSize = useCompactSizing ? 'h-9 w-9' : 'h-12 w-12';
   const iconInnerSize = useCompactSizing ? 'h-4 w-4' : 'h-5 w-5';
   const iconRounding = 'rounded-xl';
-  const headerPadding = isPublicChat
-    ? 'px-3 sm:px-5 py-2 sm:py-3'
-    : isWindowed
-      ? 'px-3 py-2'
-      : 'px-6 py-4';
+  const headerPadding = useCompactSizing ? 'px-3 py-2' : 'px-6 py-4';
   const textSize = useCompactSizing ? 'text-sm' : 'text-xl';
   const stackSpacing = useCompactSizing ? 'space-y-0' : 'space-y-1';
   const showBackButton = isPublicChat && typeof onBack === 'function';
-  const headerContentGap = isPublicChat ? (showBackButton ? 'gap-2' : 'gap-2') : 'gap-3';
+  const headerContentGap = useCompactSizing ? (showBackButton ? 'gap-2' : 'gap-3') : 'gap-3';
 
   const headerHeightClass = isPublicChat || isWindowed ? 'flex items-center' : '';
   // Add safe area padding for phone island/notch on public chat
@@ -192,7 +188,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 ) : null}
               </div>
               <p
-                className={`leading-tight truncate ${isPublicChat ? 'text-[10px] text-slate-400/80' : 'text-xs text-slate-400'}`}
+                className={`leading-tight truncate ${useCompactSizing ? 'text-xs text-slate-400/80' : 'text-xs text-slate-400'}`}
                 title={subtitleText}
               >
                 {subtitleText}
