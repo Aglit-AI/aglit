@@ -358,6 +358,7 @@ export function RemoteChatPage() {
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
   const hasExplicitModeParamRef = useRef(false);
+  const hasParsedInitialUrlParamsRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
   const [chatModeParam, setChatModeParam] = useState<ChatUIMode>('text');
@@ -634,6 +635,9 @@ export function RemoteChatPage() {
 
   useEffect(() => {
     if (typeof window === 'undefined') {
+      return;
+    }
+    if (!hasParsedInitialUrlParamsRef.current) {
       return;
     }
     const params = new URLSearchParams(window.location.search);
@@ -2002,6 +2006,7 @@ export function RemoteChatPage() {
       setSessionExampleFilterParam(normalized.length > 0 ? normalized : null);
       console.log('[RemoteChatPage] Normalized example phrase filters:', normalized);
     }
+    hasParsedInitialUrlParamsRef.current = true;
   }, []);
 
   // Allow local debugging: seed remote user token from query string (?accessToken=...)

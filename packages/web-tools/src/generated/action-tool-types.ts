@@ -722,6 +722,74 @@ export interface GoogleCalendarToolOutput {
   error?: string;
 }
 
+export interface GoogleSheetsGeminiToolInput {
+  /** Action to perform. */
+  action:
+    | 'open'
+    | 'open_sheet'
+    | 'open_gemini'
+    | 'switch_account'
+    | 'ask_gemini'
+    | 'format_sheet'
+    | 'analyze_sheet'
+    | 'modify_sheet';
+  /** Spreadsheet task request to send to Gemini. Required for ask_gemini, format_sheet, and modify_sheet. */
+  prompt?: string;
+  /** Google Sheet URL to target. Defaults to the shared blockchain sheet. */
+  sheetUrl?: string;
+  /** For Gemini actions, open the sheet before asking Gemini (default: true). */
+  openSheetFirst?: boolean;
+  /** Wait for Gemini response when proxying prompts (default: true). */
+  waitForResponse?: boolean;
+  /** Timeout for Gemini response wait in milliseconds. */
+  responseTimeoutMs?: number;
+  /** Pass-through flag for custom_web_gemini to use browser action APIs for input. */
+  useBrowserActions?: boolean;
+  /** Reuse an existing browser window ID for the sheet tab. */
+  sheetWindowId?: string;
+  /** Reuse an existing browser window ID for Gemini. */
+  geminiWindowId?: string;
+  /** Fallback window ID alias (applies to sheet window). */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface GoogleSheetsGeminiToolOutput {
+  success?: boolean;
+  action?: string;
+  prompt?: string;
+  geminiPrompt?: string;
+  sheetUrl?: string;
+  sheetWindowId?: string;
+  geminiWindowId?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  tabId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+    indexPath?: string;
+    indexUri?: string;
+    windowId?: string;
+  };
+  /** Action-specific result data. */
+  data?: Record<string, unknown> & {
+    sent?: boolean;
+    method?: string;
+    response?: string;
+  };
+  error?: string;
+}
+
 export interface GrokToolInput {
   /** Action to perform on Grok. */
   action:
@@ -2299,6 +2367,10 @@ export type CustomGoogleToolResponse = GoogleToolOutput;
 export type CustomGoogleCalendarToolRequest = GoogleCalendarToolInput;
 
 export type CustomGoogleCalendarToolResponse = GoogleCalendarToolOutput;
+
+export type CustomGoogleSheetsToolRequest = GoogleSheetsGeminiToolInput;
+
+export type CustomGoogleSheetsToolResponse = GoogleSheetsGeminiToolOutput;
 
 export type CustomGrokToolRequest = GrokToolInput;
 
