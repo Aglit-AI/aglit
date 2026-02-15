@@ -2015,6 +2015,21 @@ export class AutoUpdaterService extends EventEmitter {
       isInstallingUpdate: Boolean((app as any).isInstallingUpdate),
     });
 
+    if (process.platform === 'win32') {
+      const forceExitTimer = setTimeout(() => {
+        if ((app as any).isInstallingUpdate) {
+          this.appendUpdaterInstallTrace(
+            'Forcing app exit after quitAndInstall grace period to unblock installer',
+            {
+              gracePeriodMs: 15000,
+            }
+          );
+          app.exit(0);
+        }
+      }, 15000);
+      forceExitTimer.unref?.();
+    }
+
     // Let electron-updater own process shutdown + relaunch behavior.
     setImmediate(() => {
       try {

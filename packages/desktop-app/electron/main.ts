@@ -3801,6 +3801,7 @@ async function initializeServices() {
       }
       taskScheduler.start();
       app?.on?.('before-quit', async () => {
+        const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
         if (proactiveIdlePollInterval) {
           clearInterval(proactiveIdlePollInterval);
           proactiveIdlePollInterval = null;
@@ -3820,22 +3821,27 @@ async function initializeServices() {
           console.warn('⚠️ [App] Failed to stop evaluation publisher:', error);
         }
 
-        // Shut down remote access resources (gateway proxies, tunnels, heartbeats)
-        try {
-          const remoteAccessService = container.resolve(RemoteAccessService);
-          await remoteAccessService.shutdown();
-        } catch (error) {
-          console.warn(
-            '⚠️ [App] Failed to shutdown remote access service:',
-            error instanceof Error ? error.message : error
-          );
-        }
+        if (!isInstallingUpdate) {
+          // Shut down remote access resources (gateway proxies, tunnels, heartbeats).
+          // Skip this on update installs to avoid delaying process exit and blocking NSIS.
+          try {
+            const remoteAccessService = container.resolve(RemoteAccessService);
+            await remoteAccessService.shutdown();
+          } catch (error) {
+            console.warn(
+              '⚠️ [App] Failed to shutdown remote access service:',
+              error instanceof Error ? error.message : error
+            );
+          }
 
-        try {
-          const homeAssistantService = container.resolve(HomeAssistantService);
-          await homeAssistantService.stop();
-        } catch (error) {
-          console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
+          try {
+            const homeAssistantService = container.resolve(HomeAssistantService);
+            await homeAssistantService.stop();
+          } catch (error) {
+            console.warn('⚠️ [App] Failed to stop Home Assistant:', error);
+          }
+        } else {
+          console.log('⏭️ [App] Skipping remote shutdown during updater install');
         }
 
         stopSdkXpcBroker();
@@ -6737,6 +6743,7 @@ if (shouldStartElectronApp) {
   app.on('before-quit', async () => {
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
+    const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
     try {
       destroyStatusTray();
       // Unregister all global shortcuts
@@ -6773,20 +6780,26 @@ if (shouldStartElectronApp) {
         console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
       }
 
-      const hasWindowRecordingService =
-        container.isRegistered('WindowRecordingService') ||
-        container.isRegistered(WindowRecordingService);
-      if (hasWindowRecordingService) {
-        try {
-          const windowRecordingService = container.isRegistered('WindowRecordingService')
-            ? container.resolve<WindowRecordingService>('WindowRecordingService')
-            : container.resolve(WindowRecordingService);
-          if (typeof windowRecordingService.shutdown === 'function') {
-            await windowRecordingService.shutdown();
+      if (!isInstallingUpdate) {
+        const hasWindowRecordingService =
+          container.isRegistered('WindowRecordingService') ||
+          container.isRegistered(WindowRecordingService);
+        if (hasWindowRecordingService) {
+          try {
+            const windowRecordingService = container.isRegistered('WindowRecordingService')
+              ? container.resolve<WindowRecordingService>('WindowRecordingService')
+              : container.resolve(WindowRecordingService);
+            if (typeof windowRecordingService.shutdown === 'function') {
+              await windowRecordingService.shutdown();
+            }
+          } catch (error) {
+            console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
           }
-        } catch (error) {
-          console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
         }
+      } else {
+        console.log(
+          '⏭️ [DesktopApp] Skipping WindowRecordingService shutdown during updater install'
+        );
       }
     } catch (error) {
       // Ignore cleanup errors on exit
