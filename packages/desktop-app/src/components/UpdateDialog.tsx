@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import React, { memo, useEffect, useRef, useState } from 'react';
+import React, { memo, useEffect, useState } from 'react';
 
 import {
   AlertCircle,
@@ -44,9 +44,6 @@ export const UpdateDialog = memo(function UpdateDialog({
 }: UpdateDialogProps) {
   const { t } = useTypedTranslation();
   const [isProcessing, setIsProcessing] = useState(false);
-  const [displayProgressPercent, setDisplayProgressPercent] = useState(0);
-  const latestRealPercentRef = useRef(0);
-  const lastRealProgressAtRef = useRef(0);
 
   // Reset processing state when dialog opens/closes or phases change
   useEffect(() => {
@@ -58,58 +55,6 @@ export const UpdateDialog = memo(function UpdateDialog({
       setIsProcessing(false);
     }
   }, [error, isDownloading, isDownloaded]);
-
-  useEffect(() => {
-    if (!isDownloading) {
-      setDisplayProgressPercent(0);
-      latestRealPercentRef.current = 0;
-      lastRealProgressAtRef.current = 0;
-      return;
-    }
-
-    const realPercent = Number(progress?.percent);
-    if (Number.isFinite(realPercent) && realPercent >= 0) {
-      const clamped = Math.min(99, Math.max(0, realPercent));
-      latestRealPercentRef.current = clamped;
-      lastRealProgressAtRef.current = Date.now();
-      setDisplayProgressPercent(prev => Math.max(prev, clamped));
-      return;
-    }
-
-    // Track initial download start so we can detect stale progress streams.
-    if (lastRealProgressAtRef.current === 0) {
-      lastRealProgressAtRef.current = Date.now();
-    }
-  }, [isDownloading, progress?.percent]);
-
-  useEffect(() => {
-    if (!isDownloading) {
-      return;
-    }
-
-    const STALL_DELAY_MS = 4000;
-    const TICK_MS = 900;
-
-    const timer = window.setInterval(() => {
-      const stalledForMs = Date.now() - lastRealProgressAtRef.current;
-      if (stalledForMs < STALL_DELAY_MS) {
-        return;
-      }
-
-      setDisplayProgressPercent(prev => {
-        const base = Math.max(prev, latestRealPercentRef.current);
-        const cap = latestRealPercentRef.current > 0 ? 99 : 88;
-        if (base >= cap) {
-          return base;
-        }
-
-        const step = base < 20 ? 1.6 : base < 45 ? 1.1 : base < 70 ? 0.7 : 0.3;
-        return Math.min(cap, Number((base + step).toFixed(2)));
-      });
-    }, TICK_MS);
-
-    return () => window.clearInterval(timer);
-  }, [isDownloading]);
 
   // Guard against backend no-op responses that never emit a state event.
   useEffect(() => {
@@ -162,8 +107,8 @@ export const UpdateDialog = memo(function UpdateDialog({
   const renderContent = () => {
     const effectiveProgressPercent =
       progress && Number.isFinite(progress.percent)
-        ? Math.max(displayProgressPercent, Math.min(99, Math.max(0, progress.percent)))
-        : displayProgressPercent;
+        ? Math.min(100, Math.max(0, progress.percent))
+        : 0;
 
     if (error) {
       return (

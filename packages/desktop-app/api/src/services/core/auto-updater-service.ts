@@ -1938,6 +1938,15 @@ export class AutoUpdaterService extends EventEmitter {
       updateDownloaded: this.updateDownloaded,
     });
 
+    // electron-updater's quitAndInstall() can close windows before app's before-quit event.
+    // Mark quit intent up-front so our close handlers don't treat this like a normal hide-to-tray close.
+    (app as any).isQuitting = true;
+    (app as any).isInstallingUpdate = true;
+    this.appendUpdaterInstallTrace('Marked app quitting/install flags before quitAndInstall', {
+      isQuitting: Boolean((app as any).isQuitting),
+      isInstallingUpdate: Boolean((app as any).isInstallingUpdate),
+    });
+
     // Let electron-updater own process shutdown + relaunch behavior.
     setImmediate(() => {
       try {
