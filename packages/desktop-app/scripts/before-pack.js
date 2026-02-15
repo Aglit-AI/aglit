@@ -226,6 +226,7 @@ module.exports = async function beforePack(context) {
   } else {
     warn('  ⚠️  cloudflared not found in root node_modules');
   }
+  ensureBundledCloudflaredBinary({ cloudflaredTarget });
   endTimer('copy cloudflared');
 
   // Ensure critical runtime packages are present in local node_modules.
@@ -467,6 +468,58 @@ function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageNa
     errorOnExist: false,
   });
   log(`  ✅ Copied ${packageName}`);
+}
+
+function ensureBundledCloudflaredBinary({ cloudflaredTarget }) {
+  if (!fs.existsSync(cloudflaredTarget)) {
+    warn('  ⚠️  Skipping cloudflared binary install: package directory missing');
+    return;
+  }
+
+  const binaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const binaryPath = path.join(cloudflaredTarget, 'bin', binaryName);
+  if (fs.existsSync(binaryPath)) {
+    log(`  ✅ cloudflared binary already exists: ${binaryName}`);
+    return;
+  }
+
+  const installerCliPath = path.join(cloudflaredTarget, 'lib', 'cloudflared.js');
+  if (!fs.existsSync(installerCliPath)) {
+    throw new Error(
+      `cloudflared installer missing at ${installerCliPath}; cannot bundle cloudflared binary`
+    );
+  }
+
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || 'latest';
+  log(`  📥 Installing cloudflared binary (${requestedVersion})...`);
+  const result = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
+    cwd: cloudflaredTarget,
+    env: {
+      ...process.env,
+      // Force install path inside packaged node_modules so runtime resolution is deterministic.
+      CLOUDFLARED_BIN: binaryPath,
+    },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+
+  if (result.status !== 0 || !fs.existsSync(binaryPath)) {
+    throw new Error(
+      `Failed to install cloudflared binary for packaging.\n` +
+        `stdout:\n${(result.stdout || '').trim()}\n` +
+        `stderr:\n${(result.stderr || '').trim()}`
+    );
+  }
+
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(binaryPath, 0o755);
+    } catch (error) {
+      warn(`  ⚠️  Unable to chmod cloudflared binary executable: ${error.message}`);
+    }
+  }
+
+  log(`  ✅ Installed cloudflared binary: ${binaryPath}`);
 }
 
 function validateCriticalBundledDeps({ packageNodeModules }) {
