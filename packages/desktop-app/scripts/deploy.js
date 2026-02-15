@@ -37,6 +37,11 @@ const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
+const DEPLOY_LOCK_DIR = path.join(REPO_ROOT, '.deploy-locks');
+const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `desktop-app-deploy-${process.platform}.lock`);
+const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
+const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
 
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
@@ -55,6 +60,9 @@ function resolveDeployLogDir() {
 let DEPLOY_LOG_DIR = resolveDeployLogDir();
 let DEPLOY_LOG_PATH = path.join(DEPLOY_LOG_DIR, 'deploy.log');
 let FILE_LOGGING_DISABLED = false;
+let DEPLOY_LOCK_HELD = false;
+let DEPLOY_LOCK_HEARTBEAT_TIMER = null;
+let DEPLOY_LOCK_SIGNAL_HANDLERS_REGISTERED = false;
 
 function setFallbackDeployLogDir(reason) {
   // Keep it deterministic and inside the repo so it's writable in restricted environments.
@@ -97,6 +105,157 @@ function getReleaseDir() {
 function setReleaseDir(dir) {
   ACTIVE_RELEASE_DIR = dir;
   process.env.AGLIT_RELEASE_DIR = dir;
+}
+
+function isPositiveInteger(value) {
+  return Number.isInteger(value) && value > 0;
+}
+
+function parseOptionalInt(value, fallback = 0) {
+  const parsed = Number.parseInt(String(value || '').trim(), 10);
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    return fallback;
+  }
+  return parsed;
+}
+
+function processExists(pid) {
+  if (!isPositiveInteger(pid)) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM means the process exists but we cannot signal it.
+    return error && error.code === 'EPERM';
+  }
+}
+
+function readDeployLock() {
+  if (!fs.existsSync(DEPLOY_LOCK_PATH)) {
+    return null;
+  }
+  try {
+    return JSON.parse(fs.readFileSync(DEPLOY_LOCK_PATH, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeDeployLock(lockData) {
+  fs.mkdirSync(DEPLOY_LOCK_DIR, { recursive: true });
+  fs.writeFileSync(DEPLOY_LOCK_PATH, JSON.stringify(lockData, null, 2) + '\n', 'utf8');
+}
+
+function releaseDeployLock() {
+  if (DEPLOY_LOCK_HEARTBEAT_TIMER) {
+    clearInterval(DEPLOY_LOCK_HEARTBEAT_TIMER);
+    DEPLOY_LOCK_HEARTBEAT_TIMER = null;
+  }
+  if (!DEPLOY_LOCK_HELD) {
+    return;
+  }
+
+  try {
+    const current = readDeployLock();
+    if (!current || current.pid === process.pid) {
+      fs.rmSync(DEPLOY_LOCK_PATH, { force: true });
+    }
+  } catch {}
+  DEPLOY_LOCK_HELD = false;
+}
+
+function startDeployLockHeartbeat() {
+  if (!DEPLOY_LOCK_HELD || DEPLOY_LOCK_HEARTBEAT_TIMER) {
+    return;
+  }
+
+  DEPLOY_LOCK_HEARTBEAT_TIMER = setInterval(() => {
+    try {
+      const current = readDeployLock();
+      if (!current || current.pid !== process.pid) {
+        return;
+      }
+      writeDeployLock({
+        ...current,
+        heartbeatAt: new Date().toISOString(),
+      });
+    } catch {}
+  }, 15000);
+}
+
+function registerDeployLockSignalHandlers() {
+  if (DEPLOY_LOCK_SIGNAL_HANDLERS_REGISTERED) {
+    return;
+  }
+  DEPLOY_LOCK_SIGNAL_HANDLERS_REGISTERED = true;
+
+  process.on('exit', () => {
+    releaseDeployLock();
+  });
+
+  const terminate = signal => {
+    error(`Received ${signal}. Releasing deploy lock and exiting.`);
+    releaseDeployLock();
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  };
+
+  process.on('SIGINT', () => terminate('SIGINT'));
+  process.on('SIGTERM', () => terminate('SIGTERM'));
+}
+
+function acquireDeployLock({ forceUnlock = false } = {}) {
+  const staleMs = parseOptionalInt(
+    process.env.AGLIT_DEPLOY_LOCK_STALE_MS,
+    DEFAULT_DEPLOY_LOCK_STALE_MS
+  );
+  const existingLock = readDeployLock();
+  if (existingLock) {
+    const lockPid = Number(existingLock.pid);
+    const lockStartedAtMs = Date.parse(existingLock.startedAt || '');
+    const lockHeartbeatAtMs = Date.parse(existingLock.heartbeatAt || '');
+    const lockRefMs = Number.isFinite(lockHeartbeatAtMs)
+      ? lockHeartbeatAtMs
+      : Number.isFinite(lockStartedAtMs)
+        ? lockStartedAtMs
+        : 0;
+    const lockAgeMs = lockRefMs > 0 ? Date.now() - lockRefMs : Number.POSITIVE_INFINITY;
+    const lockProcessAlive = processExists(lockPid);
+    const lockIsStale = !lockProcessAlive || lockAgeMs > staleMs;
+
+    if (!forceUnlock && !lockIsStale) {
+      const lockSummary = [
+        `pid=${existingLock.pid || 'unknown'}`,
+        `startedAt=${existingLock.startedAt || 'unknown'}`,
+        `heartbeatAt=${existingLock.heartbeatAt || 'unknown'}`,
+        `host=${existingLock.hostname || 'unknown'}`,
+      ].join(', ');
+      error(`Another deploy is already running (${lockSummary}).`);
+      error('If that process is gone, re-run with --force-unlock.');
+      process.exit(1);
+    }
+
+    log(
+      `Removing stale/existing deploy lock (forceUnlock=${forceUnlock ? 'yes' : 'no'}): ${DEPLOY_LOCK_PATH}`
+    );
+    try {
+      fs.rmSync(DEPLOY_LOCK_PATH, { force: true });
+    } catch {}
+  }
+
+  writeDeployLock({
+    pid: process.pid,
+    platform: process.platform,
+    hostname: os.hostname(),
+    cwd: process.cwd(),
+    command: process.argv.join(' '),
+    startedAt: new Date().toISOString(),
+    heartbeatAt: new Date().toISOString(),
+  });
+  DEPLOY_LOCK_HELD = true;
+  startDeployLockHeartbeat();
+  log(`Acquired deploy lock: ${DEPLOY_LOCK_PATH}`);
 }
 
 // Ensure log directory exists
@@ -357,6 +516,33 @@ function run(command, options = {}) {
   }
 }
 
+function terminateChildProcess(child) {
+  if (!child || !isPositiveInteger(child.pid)) {
+    return;
+  }
+
+  try {
+    if (process.platform === 'win32') {
+      execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: 'ignore' });
+      return;
+    }
+  } catch {}
+
+  try {
+    child.kill('SIGKILL');
+  } catch {}
+}
+
+function resolveAsyncCommandTimeoutMs(options = {}) {
+  if (typeof options.timeoutMs === 'number' && options.timeoutMs >= 0) {
+    return options.timeoutMs;
+  }
+  return parseOptionalInt(
+    process.env.AGLIT_DEPLOY_COMMAND_TIMEOUT_MS,
+    DEFAULT_ASYNC_COMMAND_TIMEOUT_MS
+  );
+}
+
 function runAsync(command, options = {}) {
   log(`Running: ${command}`);
   return new Promise((resolve, reject) => {
@@ -369,6 +555,24 @@ function runAsync(command, options = {}) {
 
     let stdout = '';
     let stderr = '';
+    let timedOut = false;
+    const timeoutMs = resolveAsyncCommandTimeoutMs(options);
+    const commandLabel = options.label || command;
+    const commandStartMs = Date.now();
+    let timeoutTimer = null;
+
+    if (timeoutMs > 0) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        const elapsedMs = Date.now() - commandStartMs;
+        error(
+          `Command timed out after ${(elapsedMs / 1000).toFixed(1)}s (limit ${(
+            timeoutMs / 1000
+          ).toFixed(1)}s): ${commandLabel}`
+        );
+        terminateChildProcess(child);
+      }, timeoutMs);
+    }
 
     child.stdout.on('data', chunk => {
       const text = chunk.toString();
@@ -389,12 +593,22 @@ function runAsync(command, options = {}) {
     });
 
     child.on('error', err => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+      }
       error(`Command failed to start: ${command}`);
       error(err.message);
       reject(err);
     });
 
     child.on('close', code => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+      }
+      if (timedOut) {
+        reject(new Error(`Command timed out: ${commandLabel}`));
+        return;
+      }
       if (code === 0) {
         resolve(stdout);
         return;
@@ -415,6 +629,18 @@ function parseUploadConcurrency() {
   }
   // Keep this bounded to avoid API throttling.
   return Math.min(raw, 4);
+}
+
+function parseReleaseUploadTimeoutMs() {
+  const raw = parseOptionalInt(
+    process.env.AGLIT_RELEASE_UPLOAD_TIMEOUT_MS,
+    DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS
+  );
+  if (!Number.isFinite(raw) || raw < 0) {
+    return DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS;
+  }
+  // Cap at 4 hours to avoid effectively infinite hangs.
+  return Math.min(raw, 4 * 60 * 60 * 1000);
 }
 
 async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label } = {}) {
@@ -450,6 +676,12 @@ async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label 
   }
 
   const workerCount = Math.max(1, Math.min(concurrency || 2, uploadablePaths.length));
+  const uploadTimeoutMs = parseReleaseUploadTimeoutMs();
+  log(
+    `Uploading ${uploadablePaths.length} asset(s) with concurrency=${workerCount}, timeout=${(
+      uploadTimeoutMs / 1000
+    ).toFixed(0)}s per asset`
+  );
   let cursor = 0;
   const workers = Array.from({ length: workerCount }, async () => {
     while (cursor < uploadablePaths.length) {
@@ -466,6 +698,8 @@ async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label 
         `gh release upload ${tagName} "${assetPath}" --repo ${RELEASE_REPO} --clobber`,
         {
           stdio: 'inherit',
+          timeoutMs: uploadTimeoutMs,
+          label: `gh release upload ${name}`,
         }
       );
     }
@@ -1910,6 +2144,7 @@ Version Types:
 		  --build-only    - Build + package locally; skip GitHub release and git pushes
 		  --sign          - With --build-only, force codesign + notarization (slower)
 		  --no-sign       - Skip codesign + notarization (fast local build)
+		  --force-unlock  - Remove stale deploy lock before starting
 		  --security-scan - Scan existing local release artifacts for leaked credentials (no build/publish)
 		  --no-bump       - Keep current package.json version (no version bump commit)
 		  --no-pull       - Skip syncing with origin before deploying
@@ -1954,6 +2189,7 @@ async function main() {
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
   const noPull = args.includes('--no-pull');
+  const forceUnlock = args.includes('--force-unlock');
   const forceSignInBuildOnly =
     args.includes('--sign') || (process.env.AGLIT_BUILD_ONLY_SIGN || '').trim() === '1';
 
@@ -2043,6 +2279,9 @@ async function main() {
   }
 
   try {
+    registerDeployLockSignalHandlers();
+    acquireDeployLock({ forceUnlock });
+
     const branch = getCurrentBranch();
     if (!noPull) {
       syncWithOrigin(branch);
@@ -2137,6 +2376,8 @@ async function main() {
   } catch (err) {
     error(`Deployment failed: ${err.message}`);
     process.exit(1);
+  } finally {
+    releaseDeployLock();
   }
 }
 
