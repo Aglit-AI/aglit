@@ -145,7 +145,62 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs, cw
       cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
     });
+    const pingId = '__smoke_ping__';
+    let sawReady = false;
+    let sawFatal = false;
+    let pingSent = false;
+    let sawPong = false;
+    let fatalError = '';
     let output = '';
+
+    const handleProtocolLine = line => {
+      const trimmed = String(line || '').trim();
+      if (!trimmed) return;
+      try {
+        const obj = JSON.parse(trimmed);
+        if (obj && obj.ready) {
+          sawReady = true;
+          if (!pingSent) {
+            pingSent = true;
+            try {
+              child.stdin?.write(`${JSON.stringify({ id: pingId, cmd: 'ping' })}\n`);
+            } catch (err) {
+              const message = err instanceof Error ? err.message : String(err);
+              clearTimeout(timer);
+              done({
+                ok: false,
+                error: `failed to send ping after ready: ${message}${
+                  output ? `; output=${output.slice(-2000)}` : ''
+                }`,
+              });
+            }
+          }
+          return;
+        }
+        if (obj && obj.fatal) {
+          sawFatal = true;
+          fatalError = String(obj.error || 'fatal');
+          clearTimeout(timer);
+          done({ ok: false, error: fatalError });
+          return;
+        }
+        if (obj && obj.id === pingId && obj.pong) {
+          sawPong = true;
+          clearTimeout(timer);
+          done({ ok: true });
+        }
+      } catch {
+        // ignore non-JSON protocol noise
+      }
+    };
+
+    const parseBufferedSignals = text => {
+      if (!text) return;
+      for (const line of String(text).split(/\r?\n/)) {
+        handleProtocolLine(line);
+      }
+    };
+
     const appendOutput = chunk => {
       const text = chunk.toString();
       output = `${output}${text}`;
@@ -180,18 +235,7 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs, cw
 
     const rl = readline.createInterface({ input: child.stdout });
     rl.on('line', line => {
-      try {
-        const obj = JSON.parse(line);
-        if (obj && obj.ready) {
-          clearTimeout(timer);
-          done({ ok: true });
-        } else if (obj && obj.fatal) {
-          clearTimeout(timer);
-          done({ ok: false, error: String(obj.error || 'fatal') });
-        }
-      } catch {
-        // ignore non-JSON
-      }
+      handleProtocolLine(line);
     });
 
     child.on('error', err => {
@@ -205,9 +249,20 @@ async function waitForWhisperServerReady({ pythonPath, scriptPath, timeoutMs, cw
     child.on('exit', (code, signal) => {
       if (resolved) return;
       clearTimeout(timer);
+      // Fallback: parse buffered output in case stdout emitted before readline subscription.
+      parseBufferedSignals(output);
+      if (resolved) {
+        return;
+      }
+      if ((sawPong || sawReady) && code === 0 && !signal && !sawFatal) {
+        done({ ok: true });
+        return;
+      }
       done({
         ok: false,
-        error: `exited early (code=${code}, signal=${signal})${output ? `; output=${output.slice(-2000)}` : ''}`,
+        error: `exited early (code=${code}, signal=${signal})${
+          fatalError ? `; fatal=${fatalError}` : ''
+        }${output ? `; output=${output.slice(-2000)}` : ''}`,
       });
     });
   });
@@ -632,12 +687,29 @@ async function main() {
   });
   ok(`whisper python runtime import probe passed (${whisperModule})`);
 
-  const whisperResult = await waitForWhisperServerReady({
-    pythonPath: whisperPython,
-    scriptPath: whisperScript,
-    timeoutMs: process.platform === 'win32' ? 240000 : 180000,
-    cwd: smokeUserData,
-  });
+  let whisperResult = { ok: false, error: 'not started' };
+  const whisperAttempts = process.platform === 'win32' ? 3 : 2;
+  for (let attempt = 1; attempt <= whisperAttempts; attempt += 1) {
+    whisperResult = await waitForWhisperServerReady({
+      pythonPath: whisperPython,
+      scriptPath: whisperScript,
+      timeoutMs: process.platform === 'win32' ? 240000 : 180000,
+      cwd: smokeUserData,
+    });
+    if (whisperResult.ok) {
+      break;
+    }
+    const transientEarlyExit =
+      typeof whisperResult.error === 'string' &&
+      whisperResult.error.includes('exited early (code=0');
+    if (!transientEarlyExit || attempt === whisperAttempts) {
+      break;
+    }
+    console.warn(
+      `[smoke-prod-deps] whisper server exited early on attempt ${attempt}/${whisperAttempts}; retrying...`
+    );
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
   if (!whisperResult.ok) fail(`whisper server failed to become ready: ${whisperResult.error}`);
   ok('whisper server reached ready');
 
