@@ -1680,6 +1680,9 @@ ${toolsList}
           try {
             const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
             if (entry.role === 'user') {
+              if (this.isConversationEntryHidden(entry)) {
+                continue;
+              }
               hasUserMessage = true;
               if (!firstUserMessage) {
                 const text = this.extractTextContent(entry.content);

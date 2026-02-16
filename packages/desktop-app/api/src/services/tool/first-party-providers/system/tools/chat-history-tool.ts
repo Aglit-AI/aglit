@@ -282,10 +282,26 @@ export class ChatHistoryTool extends BaseTool {
     const includeHidden = args.includeHidden === true;
 
     const hasRealUserMessage = (conversation: SessionConversation): boolean => {
-      if ((conversation.messages ?? []).some(message => message.role === 'user')) {
+      const sessionContext =
+        conversation.sessionContext && typeof conversation.sessionContext === 'object'
+          ? (conversation.sessionContext as Record<string, unknown>)
+          : undefined;
+
+      if (
+        (conversation.messages ?? []).some(
+          message => message.role === 'user' && message.hidden !== true
+        )
+      ) {
         return true;
       }
-      const sessionContext = conversation.sessionContext as Record<string, unknown> | undefined;
+
+      if (
+        sessionContext?.hiddenUntilUserMessage === true ||
+        sessionContext?.awaitingUserMessage === true
+      ) {
+        return false;
+      }
+
       const firstUserMessage =
         typeof sessionContext?.firstUserMessage === 'string'
           ? sessionContext.firstUserMessage.trim()
