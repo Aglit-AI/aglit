@@ -748,7 +748,7 @@ $Result | ConvertTo-Json -Compress
     }
 
     const maxDepth = Math.max(1, Math.min(request.maxDepth ?? 3, 6));
-    const includeAttributes = request.includeAttributes !== false;
+    const includeAttributes = request.includeAttributes !== false ? '$true' : '$false';
     const script = String.raw`
 $Result = @{ success = $false; error = $null; tree = $null; windowId = $null }
 try {

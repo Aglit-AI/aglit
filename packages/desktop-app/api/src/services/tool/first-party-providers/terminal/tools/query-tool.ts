@@ -35,6 +35,7 @@ const READ_ONLY_BASE_COMMANDS = new Set([
   'ls',
   'll',
   'la',
+  'dir',
   'tree',
   'exa',
   'eza',
@@ -47,6 +48,8 @@ const READ_ONLY_BASE_COMMANDS = new Set([
   'grep',
   'egrep',
   'fgrep',
+  'findstr',
+  'select-string',
   'rg',
   'ripgrep',
   'ag',
@@ -58,6 +61,7 @@ const READ_ONLY_BASE_COMMANDS = new Set([
   'du',
   'df',
   'which',
+  'where',
   'whereis',
   'type',
   'command',
@@ -329,9 +333,9 @@ The command was rejected because it is not a safe read-only operation.
 
 **Allowed operations:**
 - File viewing: cat, head, tail, less, more, bat
-- Listing: ls, tree, find, fd, locate
-- Search: grep, rg, ag, ack
-- File info: file, stat, wc, du, df, which
+- Listing: ls, dir, tree, find, fd, locate
+- Search: grep, findstr, rg, ag, ack
+- File info: file, stat, wc, du, df, which, where
 - Git read-only: git status, git log, git diff, git show, git blame, git branch, git ls-files
 - Text processing: sort, uniq, cut, tr, jq, yq
 - Pipes between read-only commands are allowed

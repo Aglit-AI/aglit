@@ -5,6 +5,7 @@ import { CallToolResult } from '@aglit-ai/types';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
+import { resolveTerminalIdSelection } from '../terminal-history-service';
 import { TypeTool } from './type-tool';
 
 /**
@@ -54,6 +55,57 @@ async function findContextFile(
 export class ChangeDirectoryTool {
   private readonly typeTool = new TypeTool();
 
+  private normalizeWindowId(value: unknown): string | undefined {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return String(Math.trunc(value));
+    }
+    return undefined;
+  }
+
+  private getShellFlavor(
+    terminalService: TerminalService,
+    resolvedWindowId?: string
+  ): 'powershell' | 'cmd' | 'sh' {
+    if (!resolvedWindowId) {
+      return process.platform === 'win32' ? 'cmd' : 'sh';
+    }
+    const shell = terminalService.getSession(resolvedWindowId)?.shell?.toLowerCase() || '';
+    if (shell.includes('powershell') || shell.includes('pwsh')) {
+      return 'powershell';
+    }
+    if (shell.includes('bash') || shell.includes('zsh') || shell.includes('/bin/')) {
+      return 'sh';
+    }
+    if (shell.includes('cmd')) {
+      return 'cmd';
+    }
+    if (process.platform === 'win32') {
+      return 'cmd';
+    }
+    return 'sh';
+  }
+
+  private buildChangeDirectoryCommand(
+    targetPath: string,
+    shell: 'powershell' | 'cmd' | 'sh'
+  ): string {
+    if (shell === 'powershell') {
+      const escaped = targetPath.replace(/'/g, "''");
+      return `Set-Location -LiteralPath '${escaped}'`;
+    }
+    if (shell === 'cmd') {
+      // Windows paths cannot include a double quote character, so simple escaping is enough here.
+      const escaped = targetPath.replace(/"/g, '""');
+      return `cd /d "${escaped}"`;
+    }
+    const escaped = targetPath.replace(/'/g, "'\\''");
+    return `cd -- '${escaped}'`;
+  }
+
   async execute(
     terminalService: TerminalService,
     args: any,
@@ -76,24 +128,39 @@ export class ChangeDirectoryTool {
       };
     }
 
-    // Always single-quote the path and escape any single quotes within it
-    // This prevents shell interpretation of special characters
-    const quotedPath = `'${targetPath.replace(/'/g, "'\\''")}'`;
+    const requestedWindowId = this.normalizeWindowId(args.windowId);
+    const contextWindowId = this.normalizeWindowId(context?.windowId);
+    const conversationSessionId = context?.sessionId?.trim();
+    const resolvedWindowId =
+      resolveTerminalIdSelection(terminalService, {
+        requestedId: requestedWindowId,
+        contextTerminalId: contextWindowId,
+        conversationSessionId,
+      }) ||
+      requestedWindowId ||
+      contextWindowId;
+    const shellFlavor = this.getShellFlavor(terminalService, resolvedWindowId);
+    const command = this.buildChangeDirectoryCommand(targetPath, shellFlavor);
 
     // Run cd via the type tool
     const typeResult = await this.typeTool.execute(
       terminalService,
       {
-        text: `cd ${quotedPath}`,
+        text: command,
         submit_command: true,
         interpret_escape_sequences: false,
-        windowId: args.windowId,
+        windowId: resolvedWindowId ?? args.windowId,
       },
       context
     );
 
     // Search for context files
-    const resolvedPath = path.resolve(targetPath);
+    const sessionWorkingDirectory = resolvedWindowId
+      ? terminalService.getSession(resolvedWindowId)?.workingDirectory
+      : undefined;
+    const resolvedPath = path.isAbsolute(targetPath)
+      ? path.resolve(targetPath)
+      : path.resolve(sessionWorkingDirectory || process.cwd(), targetPath);
     let contextFile: { filePath: string; content: string } | null = null;
     try {
       contextFile = await findContextFile(resolvedPath);

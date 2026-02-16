@@ -56,6 +56,10 @@ export class DesktopAccessibilityTreeTool extends BaseDesktopTool {
         throw new Error('maxDepth must be between 1 and 10');
       }
     }
+
+    if (args.includeAttributes !== undefined && typeof args.includeAttributes !== 'boolean') {
+      throw new Error('includeAttributes must be a boolean when provided');
+    }
   }
 
   async execute(args: any, _context?: ToolExecutionContext): Promise<CallToolResult> {
