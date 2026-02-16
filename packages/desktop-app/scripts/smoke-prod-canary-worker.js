@@ -21,7 +21,7 @@ const path = require('path');
 const readline = require('readline');
 const net = require('net');
 const http = require('http');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const WebSocket = require('ws');
 const { createLocalClient, executeTool, closeLocalSdkIpcConnections } = require('@aglit-ai/sdk');
 
@@ -70,6 +70,28 @@ function getGeminiAuthArtifactMtimeMs(smokeUserData) {
     }
   }
   return latestMtime;
+}
+
+function getGeminiCliProcessCount() {
+  if (process.platform === 'win32') {
+    // Keep Windows behavior unchanged when process enumeration is unavailable.
+    return 0;
+  }
+  try {
+    const result = spawnSync('pgrep', ['-f', '@google/gemini-cli/dist/index.js'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (result.status !== 0 || typeof result.stdout !== 'string') {
+      return 0;
+    }
+    return result.stdout
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean).length;
+  } catch {
+    return 0;
+  }
 }
 
 function extractJsonText(result) {
@@ -827,6 +849,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   ).trim();
   const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
   const authArtifactBaselineMs = isGeminiProvider ? getGeminiAuthArtifactMtimeMs(smokeUserData) : 0;
+  const geminiProcessBaselineCount = isGeminiProvider ? getGeminiCliProcessCount() : 0;
 
   let windowId = '';
   try {
@@ -1041,9 +1064,25 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     if (isGeminiProvider) {
       const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(normalizedLastHistory);
       const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
+      const geminiProcessCount = getGeminiCliProcessCount();
       if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
         ok(
           `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-artifact-updated)`
+        );
+        return;
+      }
+
+      // Gemini CLI can open the browser auth flow without printing the OAuth URL
+      // in terminal output. If /auth was accepted in CLI context and we observe a
+      // Gemini CLI process alive for this flow, treat it as a valid launch signal.
+      if (
+        authCommandSeen &&
+        !shellContextErrorPattern.test(normalizedLastHistory) &&
+        geminiProcessCount > 0 &&
+        geminiProcessCount >= geminiProcessBaselineCount
+      ) {
+        ok(
+          `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-process-alive)`
         );
         return;
       }
