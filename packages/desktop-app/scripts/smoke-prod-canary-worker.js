@@ -49,6 +49,126 @@ function fileExists(p) {
   }
 }
 
+function parseRelativeImportSpecifiers(sourceText) {
+  const specs = new Set();
+  const patterns = [
+    /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]/g,
+    /import\(\s*['"](\.[^'"]+)['"]\s*\)/g,
+    /require\(\s*['"](\.[^'"]+)['"]\s*\)/g,
+  ];
+  for (const pattern of patterns) {
+    let match;
+    while ((match = pattern.exec(sourceText))) {
+      if (match[1]) specs.add(match[1]);
+    }
+  }
+  return Array.from(specs);
+}
+
+function resolveRelativeImportPath(fromFilePath, specifier) {
+  const base = path.resolve(path.dirname(fromFilePath), specifier);
+  const ext = path.extname(base).toLowerCase();
+  const candidates =
+    ext.length > 0 ? [base] : [`${base}.js`, `${base}.json`, path.join(base, 'index.js')];
+  for (const candidate of candidates) {
+    if (fileExists(candidate)) return candidate;
+  }
+  return null;
+}
+
+function findMissingRelativeJsModules(entryFilePath) {
+  const missing = [];
+  const visited = new Set();
+  const queue = [entryFilePath];
+
+  while (queue.length > 0) {
+    const currentFilePath = queue.pop();
+    if (!currentFilePath || visited.has(currentFilePath)) continue;
+    visited.add(currentFilePath);
+
+    if (!fileExists(currentFilePath)) {
+      missing.push({
+        from: currentFilePath,
+        specifier: '(entry)',
+        expectedPath: currentFilePath,
+      });
+      continue;
+    }
+
+    let sourceText = '';
+    try {
+      sourceText = fs.readFileSync(currentFilePath, 'utf8');
+    } catch {
+      continue;
+    }
+
+    const relativeSpecifiers = parseRelativeImportSpecifiers(sourceText);
+    for (const specifier of relativeSpecifiers) {
+      const resolvedPath = resolveRelativeImportPath(currentFilePath, specifier);
+      if (!resolvedPath) {
+        missing.push({
+          from: currentFilePath,
+          specifier,
+          expectedPath: path.resolve(path.dirname(currentFilePath), specifier),
+        });
+        continue;
+      }
+      if (resolvedPath.endsWith('.js') && !visited.has(resolvedPath)) {
+        queue.push(resolvedPath);
+      }
+    }
+  }
+
+  return missing;
+}
+
+function assertBundledCustomToolRuntimeModules(resourcesRoot, toolIds) {
+  const webToolsRoot = path.join(resourcesRoot, 'action-tools', 'web-tools');
+  if (!fileExists(webToolsRoot)) {
+    fail(`packaged web-tools directory missing for runtime module checks: ${webToolsRoot}`);
+  }
+
+  for (const toolId of toolIds) {
+    const toolRoot = path.join(webToolsRoot, toolId);
+    if (!fileExists(toolRoot)) {
+      fail(`packaged custom tool directory missing: ${toolRoot}`);
+    }
+
+    const metadataPath = path.join(toolRoot, 'metadata.json');
+    if (!fileExists(metadataPath)) {
+      fail(`packaged custom tool metadata missing: ${metadataPath}`);
+    }
+
+    let entryPoint = 'main.js';
+    try {
+      const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
+      if (metadata && typeof metadata.entryPoint === 'string' && metadata.entryPoint.trim()) {
+        entryPoint = metadata.entryPoint.trim();
+      }
+    } catch (error) {
+      fail(
+        `failed to parse packaged custom tool metadata for ${toolId}: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+
+    const entryPath = path.join(toolRoot, entryPoint);
+    const missingModules = findMissingRelativeJsModules(entryPath);
+    if (missingModules.length > 0) {
+      const details = missingModules
+        .slice(0, 6)
+        .map(item => {
+          const fromRel = path.relative(toolRoot, item.from) || path.basename(item.from);
+          const expectedRel = path.relative(toolRoot, item.expectedPath) || item.expectedPath;
+          return `${fromRel} -> ${item.specifier} (expected ${expectedRel})`;
+        })
+        .join('; ');
+      fail(`packaged custom tool module graph invalid for ${toolId}: ${details}`);
+    }
+  }
+
+  ok(`packaged custom tool module graph check passed (${toolIds.join(', ')})`);
+}
+
 function getFileMtimeMs(filePath) {
   try {
     return fs.statSync(filePath).mtimeMs || 0;
@@ -1640,6 +1760,18 @@ async function main() {
       'custom_web_gemini',
       'custom_web_foxnews',
     ];
+    const packagedResourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+    if (packagedResourcesRoot) {
+      assertBundledCustomToolRuntimeModules(
+        path.resolve(packagedResourcesRoot),
+        requiredBundledCustomTools
+      );
+    } else {
+      ok(
+        'skipping packaged custom-tool module graph check (AGLIT_SMOKE_APP_RESOURCES_ROOT is unset)'
+      );
+    }
+
     const userToolsResponse = await local.GET('/user/tools');
     const discoveredToolIds = extractToolIdsFromListPayload(
       (userToolsResponse && userToolsResponse.data) || userToolsResponse

@@ -261,6 +261,33 @@ const transpileTsToJs = (inputPath: string, outputPath: string) => {
   fs.writeFileSync(outputPath, output, 'utf-8');
 };
 
+const transpileToolSupportTsFiles = (toolDir: string) => {
+  if (!fs.existsSync(toolDir)) return;
+
+  const stack = [toolDir];
+  while (stack.length > 0) {
+    const currentDir = stack.pop();
+    if (!currentDir) continue;
+
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (!entry.name.endsWith('.ts')) continue;
+      if (entry.name === 'main.ts') continue;
+      if (entry.name.endsWith('.d.ts')) continue;
+      if (/\.(e2e\.)?test\.ts$/i.test(entry.name)) continue;
+
+      const outputPath = fullPath.replace(/\.ts$/, '.js');
+      transpileTsToJs(fullPath, outputPath);
+    }
+  }
+};
+
 const copySharedWithJs = (targetDir: string) => {
   copyDir(sharedRoot, targetDir);
   if (!fs.existsSync(targetDir)) return;
@@ -378,6 +405,9 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
 
   // Copy any extra support files alongside main.js/metadata.json (e.g. python helpers).
   copyToolSupportFiles(srcToolDir, distToolDir);
+  // Support modules are often authored in TypeScript and imported by main.js.
+  // Ensure sibling .js files exist in dist so packaged runtime imports resolve.
+  transpileToolSupportTsFiles(distToolDir);
 
   // Keep source and dist shared runtimes in sync so HMR/dev and packaged execution
   // both use the same shared runtime behavior.
