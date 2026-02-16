@@ -77,8 +77,18 @@ export class TerminalSessionTool {
       if (typeof args.text !== 'string' || args.text.length === 0) {
         throw new Error('text is required and must be a non-empty string for type action.');
       }
-      if (typeof args.submit_command !== 'boolean') {
-        throw new Error('submit_command must be a boolean for type action.');
+      if (args.submit_command !== undefined && typeof args.submit_command !== 'boolean') {
+        throw new Error('submit_command must be a boolean for type action when provided.');
+      }
+      if (args.submitCommand !== undefined && typeof args.submitCommand !== 'boolean') {
+        throw new Error('submitCommand must be a boolean for type action when provided.');
+      }
+      if (
+        typeof args.submit_command === 'boolean' &&
+        typeof args.submitCommand === 'boolean' &&
+        args.submit_command !== args.submitCommand
+      ) {
+        throw new Error('submit_command and submitCommand conflict for type action.');
       }
     }
     if (action === 'query') {
@@ -101,6 +111,23 @@ export class TerminalSessionTool {
     }
   }
 
+  private normalizeTypeArgs(args: Record<string, any>): Record<string, any> {
+    const normalized = { ...args };
+    if (
+      typeof normalized.submit_command !== 'boolean' &&
+      typeof normalized.submitCommand === 'boolean'
+    ) {
+      normalized.submit_command = normalized.submitCommand;
+    }
+    if (typeof normalized.submit_command !== 'boolean') {
+      normalized.submit_command = true;
+    }
+    if ('submitCommand' in normalized) {
+      delete normalized.submitCommand;
+    }
+    return normalized;
+  }
+
   async execute(
     terminalService: TerminalService,
     args: Record<string, any>,
@@ -119,7 +146,11 @@ export class TerminalSessionTool {
         break;
       }
       case 'type':
-        result = await this.typeTool.execute(terminalService, rest, context);
+        result = await this.typeTool.execute(
+          terminalService,
+          this.normalizeTypeArgs(rest),
+          context
+        );
         break;
       case 'list': {
         const listArgs: Record<string, any> = { ...rest };

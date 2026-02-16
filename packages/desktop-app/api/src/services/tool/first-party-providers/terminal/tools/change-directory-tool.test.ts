@@ -1,5 +1,8 @@
 const { ReadableStream } = require('node:stream/web');
 const { MessageChannel, MessagePort } = require('node:worker_threads');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 
 if (!(global as any).ReadableStream) {
   (global as any).ReadableStream = ReadableStream;
@@ -14,6 +17,18 @@ if (!(global as any).MessageChannel) {
 const { ChangeDirectoryTool } = require('./change-directory-tool');
 
 describe('ChangeDirectoryTool', () => {
+  let tempRoot: string;
+
+  beforeEach(() => {
+    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-cd-tool-'));
+  });
+
+  afterEach(() => {
+    if (tempRoot && fs.existsSync(tempRoot)) {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
   const makeTypeResult = () => ({
     content: [{ type: 'text', text: 'ok' }],
     isError: false,
@@ -110,5 +125,65 @@ describe('ChangeDirectoryTool', () => {
       }),
       { sessionId: 'session-3' }
     );
+  });
+
+  it('adds a concise p1_code hint when repo instructions are present', async () => {
+    const tool = new ChangeDirectoryTool();
+    jest.spyOn((tool as any).typeTool, 'execute').mockResolvedValue(makeTypeResult());
+
+    const repoDir = path.join(tempRoot, 'repo-with-instructions');
+    fs.mkdirSync(repoDir, { recursive: true });
+    const instructionContent = '# AGENTS.md\n' + 'very long content\n'.repeat(500);
+    fs.writeFileSync(path.join(repoDir, 'AGENTS.md'), instructionContent, 'utf8');
+
+    const terminalService = {
+      getLatestTerminalId: jest.fn().mockReturnValue(undefined),
+      getSession: jest.fn().mockReturnValue({
+        shell: '/bin/bash',
+        workingDirectory: tempRoot,
+      }),
+    } as any;
+
+    const result = await tool.execute(
+      terminalService,
+      { path: repoDir, windowId: 'terminal-4' },
+      { sessionId: 'session-4' }
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('Repo Instructions Detected');
+    expect(text).toContain('AGENTS.md');
+    expect(text).toContain('p1_code');
+    expect(text).not.toContain(instructionContent);
+    expect(result._meta?.contextFile).toContain('AGENTS.md');
+    expect(result._meta?.contextFileName).toBe('AGENTS.md');
+    expect(result._meta?.action).toBe('change_directory');
+  });
+
+  it('detects lowercase instruction files', async () => {
+    const tool = new ChangeDirectoryTool();
+    jest.spyOn((tool as any).typeTool, 'execute').mockResolvedValue(makeTypeResult());
+
+    const repoDir = path.join(tempRoot, 'repo-lowercase');
+    fs.mkdirSync(repoDir, { recursive: true });
+    fs.writeFileSync(path.join(repoDir, 'agents.md'), '# lowercase file', 'utf8');
+
+    const terminalService = {
+      getLatestTerminalId: jest.fn().mockReturnValue(undefined),
+      getSession: jest.fn().mockReturnValue({
+        shell: '/bin/bash',
+        workingDirectory: tempRoot,
+      }),
+    } as any;
+
+    const result = await tool.execute(
+      terminalService,
+      { path: repoDir, windowId: 'terminal-5' },
+      { sessionId: 'session-5' }
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('agents.md');
+    expect(result._meta?.contextFileName).toBe('agents.md');
   });
 });

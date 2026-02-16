@@ -175,6 +175,30 @@ const ANSI_ESCAPE_REGEX =
   // eslint-disable-next-line no-control-regex
   /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
 const stripAnsi = (value: string): string => value.replace(ANSI_ESCAPE_REGEX, '');
+const BACKLOG_FALLBACK_MAX_LINES = 180;
+const BACKLOG_FALLBACK_MAX_CHARS = 8000;
+
+function trimBacklogForFallback(value: string): { output: string; truncated: boolean } {
+  const normalized = stripAnsi(value).replace(/\r\n/g, '\n').trimEnd();
+  if (!normalized) {
+    return { output: '', truncated: false };
+  }
+
+  const lines = normalized.split('\n');
+  const usedLineTrim = lines.length > BACKLOG_FALLBACK_MAX_LINES;
+  let tail = (usedLineTrim ? lines.slice(-BACKLOG_FALLBACK_MAX_LINES) : lines).join('\n');
+  let truncated = usedLineTrim;
+
+  if (tail.length > BACKLOG_FALLBACK_MAX_CHARS) {
+    tail = tail.slice(-BACKLOG_FALLBACK_MAX_CHARS);
+    truncated = true;
+  }
+
+  return {
+    output: tail,
+    truncated,
+  };
+}
 
 export interface QueryValidationResult {
   valid: boolean;
@@ -463,6 +487,29 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         sendResult && typeof sendResult.output === 'string'
           ? stripAnsi(sendResult.output).trimEnd()
           : '';
+      let backlogFallbackOutput = '';
+      let backlogFallbackTrimmed = false;
+      if (!normalizedOutput) {
+        try {
+          const backlogSnapshot = await terminalService.getTerminalBacklogSnapshot(
+            resolvedTerminalId,
+            resolvedSessionId,
+            session.agentId
+          );
+          if (typeof backlogSnapshot === 'string' && backlogSnapshot.trim().length > 0) {
+            const trimmedBacklog = trimBacklogForFallback(backlogSnapshot);
+            backlogFallbackOutput = trimmedBacklog.output;
+            backlogFallbackTrimmed = trimmedBacklog.truncated;
+          }
+        } catch (backlogError) {
+          console.warn(
+            `⚠️ [QueryTool] Failed to load backlog fallback for ${resolvedTerminalId}:`,
+            backlogError
+          );
+        }
+      }
+      const outputFromBacklogFallback = !normalizedOutput && backlogFallbackOutput.length > 0;
+      const resolvedOutput = normalizedOutput || backlogFallbackOutput;
 
       // Re-fetch session to get updated state
       const updatedSession = terminalService.getSession(resolvedTerminalId);
@@ -480,7 +527,7 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           /\bC:\\\\Users\\b/i.test(trimmedCommand) ||
           /\bC:\\\\\b/i.test(trimmedCommand) ||
           /\s\/\b/.test(trimmedCommand);
-        const isLikelySlow = duration >= 5000 && normalizedOutput.length === 0;
+        const isLikelySlow = duration >= 5000 && resolvedOutput.length === 0;
         if (!isLikelySlow && !(isRecursiveSearch && isWideSearch)) {
           return '';
         }
@@ -504,8 +551,15 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       };
 
       let outputSection = '';
-      if (normalizedOutput.length > 0) {
-        outputSection = `\n\n**Output**\n\`\`\`\n${normalizedOutput}\n\`\`\``;
+      if (resolvedOutput.length > 0) {
+        const heading = outputFromBacklogFallback
+          ? '**Output (from terminal backlog)**'
+          : '**Output**';
+        const trimmedNote =
+          outputFromBacklogFallback && backlogFallbackTrimmed
+            ? '\n\n_Backlog output trimmed to recent content._'
+            : '';
+        outputSection = `\n\n${heading}\n\`\`\`\n${resolvedOutput}\n\`\`\`${trimmedNote}`;
       } else {
         outputSection = '\n\n_No output captured._';
       }
@@ -539,11 +593,13 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           action: 'query',
           timedOut,
           timeoutMs,
+          outputFromBacklogFallback,
+          backlogFallbackTrimmed,
           processStatus,
           isProcessRunning,
           result: {
             windowId: resolvedTerminalId,
-            output: normalizedOutput || undefined,
+            output: resolvedOutput || undefined,
             processStatus,
             isProcessRunning,
           },

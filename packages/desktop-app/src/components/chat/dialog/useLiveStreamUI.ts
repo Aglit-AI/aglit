@@ -39,6 +39,28 @@ interface UseLiveStreamUIResult {
   setExpandedStreamStartFrame: React.Dispatch<React.SetStateAction<number | null>>;
 }
 
+export function resolveOpenStreamState(
+  streamId: string,
+  liveStreams: Array<Pick<LiveStream, 'streamId'>>
+): { activeStreamId: string | null; pendingStreamId: string | null } {
+  const streamExists = liveStreams.some(stream => stream.streamId === streamId);
+  if (streamExists) {
+    return { activeStreamId: streamId, pendingStreamId: null };
+  }
+  return { activeStreamId: null, pendingStreamId: streamId };
+}
+
+export function resolvePendingStreamActivation(
+  pendingStreamId: string | null,
+  liveStreams: Array<Pick<LiveStream, 'streamId'>>
+): string | null {
+  if (!pendingStreamId) {
+    return null;
+  }
+  const streamExists = liveStreams.some(stream => stream.streamId === pendingStreamId);
+  return streamExists ? pendingStreamId : null;
+}
+
 export function useLiveStreamUI({
   initialActiveStreamId = null,
   sessionId,
@@ -50,13 +72,28 @@ export function useLiveStreamUI({
   const [expandedStreamStartFrame, setExpandedStreamStartFrame] = useState<number | null>(null);
 
   const pendingExpandedStreamRef = useRef<string | null>(null);
+  const openStreamOrQueue = useCallback(
+    (streamId: string) => {
+      const { activeStreamId: nextActiveStreamId, pendingStreamId } = resolveOpenStreamState(
+        streamId,
+        liveStreams
+      );
+      if (nextActiveStreamId) {
+        pendingExpandedStreamRef.current = null;
+        setActiveStreamId(nextActiveStreamId);
+        return;
+      }
+      pendingExpandedStreamRef.current = pendingStreamId;
+    },
+    [liveStreams]
+  );
 
   // Set active stream ID from prop when opening from overlay stream click
   useEffect(() => {
     if (initialActiveStreamId && isOpen) {
-      setActiveStreamId(initialActiveStreamId);
+      openStreamOrQueue(initialActiveStreamId);
     }
-  }, [initialActiveStreamId, isOpen]);
+  }, [initialActiveStreamId, isOpen, openStreamOrQueue]);
 
   // Reset layout state when session changes
   useEffect(() => {
@@ -80,6 +117,19 @@ export function useLiveStreamUI({
     }
   }, [activeStreamId, liveStreams]);
 
+  // Promote queued stream once it becomes available.
+  useEffect(() => {
+    const activatedStreamId = resolvePendingStreamActivation(
+      pendingExpandedStreamRef.current,
+      liveStreams
+    );
+    if (!activatedStreamId) {
+      return;
+    }
+    setActiveStreamId(activatedStreamId);
+    pendingExpandedStreamRef.current = null;
+  }, [liveStreams]);
+
   // Listen for live stream expand/collapse events from tools
   useEffect(() => {
     if (!sessionId) {
@@ -88,10 +138,11 @@ export function useLiveStreamUI({
 
     const handleEvent = (e: CustomEvent<{ type: string; streamId?: string | null }>) => {
       if (e.detail?.type === 'live_stream_expand' && e.detail.streamId) {
-        setActiveStreamId(e.detail.streamId);
+        openStreamOrQueue(e.detail.streamId);
       } else if (e.detail?.type === 'live_stream_collapse') {
         setActiveStreamId(null);
         setExpandedStreamStartFrame(null);
+        pendingExpandedStreamRef.current = null;
       }
     };
 
@@ -101,11 +152,14 @@ export function useLiveStreamUI({
     return () => {
       window.removeEventListener(eventName as any, handleEvent as any);
     };
-  }, [sessionId]);
+  }, [openStreamOrQueue, sessionId]);
 
-  const handleOpenLiveStream = useCallback((_sessionIdArg: string, streamId: string) => {
-    setActiveStreamId(streamId);
-  }, []);
+  const handleOpenLiveStream = useCallback(
+    (_sessionIdArg: string, streamId: string) => {
+      openStreamOrQueue(streamId);
+    },
+    [openStreamOrQueue]
+  );
 
   const handleCloseLiveStream = useCallback(() => {
     setActiveStreamId(null);

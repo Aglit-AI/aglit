@@ -938,8 +938,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // Restore dialog first (overlay is closing)
         setAvatarOverlayActive(false);
         avatarOverlayEnabledRef.current = false;
-        // Then expand the stream
-        setActiveStreamId(data.streamId);
+        // Then expand or queue the stream (avoid blank state while stream hydrates)
+        handleOpenLiveStream(data.sessionId ?? sessionId ?? '', data.streamId);
       }
     });
 

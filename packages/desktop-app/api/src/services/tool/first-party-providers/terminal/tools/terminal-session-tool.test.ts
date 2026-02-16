@@ -1,0 +1,89 @@
+const { ReadableStream } = require('node:stream/web');
+const { MessageChannel, MessagePort } = require('node:worker_threads');
+
+if (!(global as any).ReadableStream) {
+  (global as any).ReadableStream = ReadableStream;
+}
+if (!(global as any).MessagePort) {
+  (global as any).MessagePort = MessagePort;
+}
+if (!(global as any).MessageChannel) {
+  (global as any).MessageChannel = MessageChannel;
+}
+
+import { TerminalSessionTool } from './terminal-session-tool';
+
+describe('TerminalSessionTool type argument normalization', () => {
+  const makeResult = () => ({
+    content: [{ type: 'text', text: 'ok' }],
+    isError: false,
+    _meta: {},
+  });
+
+  it('defaults submit_command to true when omitted', async () => {
+    const tool = new TerminalSessionTool();
+    const executeMock = jest
+      .spyOn((tool as any).typeTool, 'execute')
+      .mockResolvedValue(makeResult());
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'type',
+        text: 'echo "hello"',
+        windowId: 'terminal-1',
+      },
+      { sessionId: 'session-1' } as any
+    );
+
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        text: 'echo "hello"',
+        submit_command: true,
+        windowId: 'terminal-1',
+      }),
+      { sessionId: 'session-1' }
+    );
+  });
+
+  it('maps submitCommand alias to submit_command', async () => {
+    const tool = new TerminalSessionTool();
+    const executeMock = jest
+      .spyOn((tool as any).typeTool, 'execute')
+      .mockResolvedValue(makeResult());
+
+    await tool.execute(
+      {} as any,
+      {
+        action: 'type',
+        text: 'echo "alias"',
+        submitCommand: false,
+        windowId: 'terminal-2',
+      },
+      { sessionId: 'session-2' } as any
+    );
+
+    expect(executeMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        text: 'echo "alias"',
+        submit_command: false,
+        windowId: 'terminal-2',
+      }),
+      { sessionId: 'session-2' }
+    );
+  });
+
+  it('rejects conflicting submit flags', async () => {
+    const tool = new TerminalSessionTool();
+    expect(() =>
+      tool.validateArgs({
+        action: 'type',
+        text: 'echo test',
+        submit_command: true,
+        submitCommand: false,
+      } as any)
+    ).toThrow('conflict');
+  });
+});

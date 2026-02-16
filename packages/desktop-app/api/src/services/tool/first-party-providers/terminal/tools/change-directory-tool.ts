@@ -12,7 +12,42 @@ import { TypeTool } from './type-tool';
  * Context file names to search for, in priority order.
  * First match wins.
  */
-const CONTEXT_FILE_NAMES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md'];
+const CONTEXT_FILE_NAMES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md', 'CODEX.md'];
+const CONTEXT_FILE_NAME_SET = new Set(CONTEXT_FILE_NAMES.map(name => name.toLowerCase()));
+const CONTEXT_FILE_PRIORITIES = new Map(
+  CONTEXT_FILE_NAMES.map((name, index) => [name.toLowerCase(), index])
+);
+
+/**
+ * Find the highest-priority context file in a directory.
+ */
+async function findContextFileInDirectory(
+  directory: string
+): Promise<{ filePath: string; fileName: string } | null> {
+  try {
+    const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+    const files = entries
+      .filter(entry => entry.isFile() && CONTEXT_FILE_NAME_SET.has(entry.name.toLowerCase()))
+      .map(entry => entry.name)
+      .sort((a, b) => {
+        const aPriority = CONTEXT_FILE_PRIORITIES.get(a.toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        const bPriority = CONTEXT_FILE_PRIORITIES.get(b.toLowerCase()) ?? Number.MAX_SAFE_INTEGER;
+        return aPriority - bPriority;
+      });
+
+    if (files.length === 0) {
+      return null;
+    }
+
+    const fileName = files[0];
+    return {
+      fileName,
+      filePath: path.join(directory, fileName),
+    };
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Walk up from the given directory looking for context files.
@@ -20,20 +55,14 @@ const CONTEXT_FILE_NAMES = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md'];
  */
 async function findContextFile(
   startDir: string
-): Promise<{ filePath: string; content: string } | null> {
+): Promise<{ filePath: string; fileName: string } | null> {
   let currentDir = path.resolve(startDir);
   const root = path.parse(currentDir).root;
 
   while (currentDir !== root) {
-    for (const fileName of CONTEXT_FILE_NAMES) {
-      const filePath = path.join(currentDir, fileName);
-      try {
-        await fs.promises.access(filePath, fs.constants.R_OK);
-        const content = await fs.promises.readFile(filePath, 'utf-8');
-        return { filePath, content };
-      } catch {
-        continue;
-      }
+    const contextFile = await findContextFileInDirectory(currentDir);
+    if (contextFile) {
+      return contextFile;
     }
 
     // Stop at project root (.git)
@@ -161,28 +190,37 @@ export class ChangeDirectoryTool {
     const resolvedPath = path.isAbsolute(targetPath)
       ? path.resolve(targetPath)
       : path.resolve(sessionWorkingDirectory || process.cwd(), targetPath);
-    let contextFile: { filePath: string; content: string } | null = null;
+    let contextFile: { filePath: string; fileName: string } | null = null;
     try {
       contextFile = await findContextFile(resolvedPath);
     } catch {
       // Ignore errors
     }
 
-    // Append context to the response
+    // Append concise context hints (do not include full instruction file contents).
     const content = typeResult.content;
-    if (contextFile) {
-      const contextSection = `\n\n---\n\n**Project Context** (from \`${contextFile.filePath}\`)\n\n${contextFile.content}`;
+    const appendText = (text: string): void => {
       if (Array.isArray(content) && content.length > 0 && content[0].type === 'text') {
-        (content[0] as { type: 'text'; text: string }).text += contextSection;
+        (content[0] as { type: 'text'; text: string }).text += text;
       }
+    };
+
+    if (contextFile) {
+      const contextSection =
+        '\n\n---\n\n' +
+        `**Repo Instructions Detected:** \`${contextFile.fileName}\` at \`${contextFile.filePath}\`\n` +
+        '**Hint:** This repo has agent instructions. For repository code changes, prefer `p1_code` and delegate implementation there so edits/tests follow the repo guidance.';
+      appendText(contextSection);
       if (typeResult._meta) {
         typeResult._meta.contextFile = contextFile.filePath;
+        typeResult._meta.contextFileName = contextFile.fileName;
         typeResult._meta.action = 'change_directory';
       }
     } else {
       const noContextSection = `\n\n_No project context file found (searched for: ${CONTEXT_FILE_NAMES.join(', ')})_`;
-      if (Array.isArray(content) && content.length > 0 && content[0].type === 'text') {
-        (content[0] as { type: 'text'; text: string }).text += noContextSection;
+      appendText(noContextSection);
+      if (typeResult._meta) {
+        typeResult._meta.action = 'change_directory';
       }
     }
 

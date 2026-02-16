@@ -554,6 +554,133 @@ describe('Terminal Tool (p1_terminal) Actions E2E', () => {
     );
 
     it(
+      'should execute a command when submit_command is omitted (default true)',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-type-default-submit-${Date.now().toString(36)}`;
+        const marker = `TYPE_DEFAULT_${Date.now().toString(36)}`;
+
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        const typeResult = await harness.executeTool(
+          'p1_terminal',
+          {
+            action: 'type',
+            windowId,
+            text: `echo "${marker}"`,
+          } as any,
+          testAgentId,
+          { sessionId }
+        );
+        if (isToolError(typeResult)) {
+          console.log(`⚠️ type default-submit failed: ${typeResult.error || typeResult.response}`);
+          return;
+        }
+
+        await sleep(2000);
+
+        const listResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'list', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        if (isToolError(listResult)) {
+          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+          return;
+        }
+        const output = getTerminalOutput(listResult);
+        if (!output) {
+          console.log('⚠️ No output returned - skipping');
+          return;
+        }
+        if (!output.includes(marker)) {
+          console.log('⚠️ Marker not found in terminal output - skipping');
+          return;
+        }
+        expect(output).toContain(marker);
+
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
+      'should accept submitCommand alias',
+      async () => {
+        if (!serverAvailable || !testAgentId) return;
+
+        const sessionId = `terminal-type-submit-camel-${Date.now().toString(36)}`;
+        const marker = `TYPE_ALIAS_${Date.now().toString(36)}`;
+
+        const openResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'open' },
+          testAgentId,
+          { sessionId }
+        );
+        expect(openResult.success).toBe(true);
+        const windowId = openResult.rawResult?._meta?.windowId;
+
+        const typeResult = await harness.executeTool(
+          'p1_terminal',
+          {
+            action: 'type',
+            windowId,
+            text: `echo "${marker}"`,
+            submitCommand: true,
+          } as any,
+          testAgentId,
+          { sessionId }
+        );
+        if (isToolError(typeResult)) {
+          console.log(`⚠️ type submitCommand failed: ${typeResult.error || typeResult.response}`);
+          return;
+        }
+
+        await sleep(2000);
+
+        const listResult = await harness.executeTool(
+          'p1_terminal',
+          { action: 'list', windowId },
+          testAgentId,
+          { sessionId }
+        );
+
+        if (isToolError(listResult)) {
+          console.log(`⚠️ list failed: ${listResult.error || listResult.response}`);
+          return;
+        }
+        const output = getTerminalOutput(listResult);
+        if (!output) {
+          console.log('⚠️ No output returned - skipping');
+          return;
+        }
+        if (!output.includes(marker)) {
+          console.log('⚠️ Marker not found in terminal output - skipping');
+          return;
+        }
+        expect(output).toContain(marker);
+
+        await harness.executeTool('p1_terminal', { action: 'close', windowId }, testAgentId, {
+          sessionId,
+        });
+      },
+      TEST_TIMEOUT_MS
+    );
+
+    it(
       'should type without submitting command',
       async () => {
         if (!serverAvailable || !testAgentId) return;

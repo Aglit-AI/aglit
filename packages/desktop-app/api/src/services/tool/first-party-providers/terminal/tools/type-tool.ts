@@ -53,11 +53,35 @@ export class TypeTool {
     if (typeof args.text !== 'string' || args.text.length === 0) {
       throw new Error('text is required and must be a non-empty string.');
     }
-    if (typeof args.submit_command !== 'boolean') {
+    if (args.submit_command !== undefined && typeof args.submit_command !== 'boolean') {
       throw new Error(
-        'submit_command is required and must be a boolean (true to execute, false for partial input).'
+        'submit_command must be a boolean when provided (true to execute, false for partial input).'
       );
     }
+    if (args.submitCommand !== undefined && typeof args.submitCommand !== 'boolean') {
+      throw new Error('submitCommand must be a boolean when provided.');
+    }
+    if (
+      typeof args.submit_command === 'boolean' &&
+      typeof args.submitCommand === 'boolean' &&
+      args.submit_command !== args.submitCommand
+    ) {
+      throw new Error('submit_command and submitCommand conflict.');
+    }
+  }
+
+  private resolveSubmitCommand(rawArgs: Record<string, unknown>, rawText: string): boolean {
+    if (typeof rawArgs.submit_command === 'boolean') {
+      return rawArgs.submit_command;
+    }
+    if (typeof rawArgs.submitCommand === 'boolean') {
+      return rawArgs.submitCommand;
+    }
+    // Default to execution for command-like input to avoid stalled terminal loops.
+    if (rawText.includes('\n') || rawText.includes('\r')) {
+      return false;
+    }
+    return true;
   }
 
   async execute(
@@ -139,7 +163,7 @@ export class TypeTool {
       // (e.g., in ripgrep commands), the shell won't expand ~ and the command fails.
       // Keep absolute paths as-is so shell commands work correctly.
       const rawText = rawTextInput;
-      const submitCommand = args.submit_command === true;
+      const submitCommand = this.resolveSubmitCommand(rawArgs, rawText);
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
       const processedInput = interpretEscapeSequences
@@ -396,7 +420,7 @@ Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then atta
     }
 
     // Process the text for OSA
-    const submitCommand = args.submit_command === true;
+    const submitCommand = this.resolveSubmitCommand(args, rawText);
     const interpretEscapeSequences = args.interpret_escape_sequences !== false;
     // Append \r to execute the command when submit_command is true
     const textToProcess = submitCommand ? `${rawText}\r` : rawText;
