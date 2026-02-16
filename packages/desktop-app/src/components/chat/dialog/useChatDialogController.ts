@@ -2988,6 +2988,7 @@ export function useChatDialogController({
 
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
+  const pendingApprovalHydrationAttemptAtRef = useRef<Record<string, number>>({});
   const streamHydrationOpenRef = useRef(false);
 
   const resolvedApiAgent = useMemo<Agent | ApiAgent | null>(() => {
@@ -8082,71 +8083,108 @@ export function useChatDialogController({
 
   // Recovery: restore pending approval dialog after SSE reconnection or component remount.
   // When hasPendingApproval is true from the store but local pendingToolApproval is null,
-  // restore from store/global event state first, then fall back to the event buffer.
+  // restore from current/store/event state first, then force one hydration pull.
   useEffect(() => {
-    if (pendingToolApproval || !storeActiveSession?.hasPendingApproval) {
-      return;
-    }
-    const storePausedAction = storeActiveSession.pausedAction;
-    if (storePausedAction && storePausedAction.status === 'pending') {
-      if (!wasResolvedApproval(storePausedAction.id)) {
-        setPendingToolApproval({
-          ...storePausedAction,
-          createdAt: ensureDate(storePausedAction.createdAt),
-          updatedAt: storePausedAction.updatedAt
-            ? ensureDate(storePausedAction.updatedAt)
-            : undefined,
-        });
-      }
-      return;
-    }
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
       return;
     }
-    const events = sessionEventsManager.getSessionEvents(targetSessionId) as StreamEvent[];
-    if (!events || events.length === 0) {
+    if (!storeActiveSession?.hasPendingApproval) {
+      delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
       return;
     }
-    // Scan backward for the most recent paused_action_created event
-    for (let i = events.length - 1; i >= 0; i--) {
-      const event = events[i] as { type?: string; data?: unknown };
-      if (event.type === 'paused_action_created' && event.data && typeof event.data === 'object') {
-        const rawPausedAction = event.data as SessionPausedAction;
-        if (wasResolvedApproval(rawPausedAction.id)) {
+    if (pendingToolApproval) {
+      return;
+    }
+
+    const restorePendingApproval = (candidate: SessionPausedAction | null | undefined): boolean => {
+      if (!candidate || candidate.status !== 'pending') {
+        return false;
+      }
+      if (wasResolvedApproval(candidate.id)) {
+        return false;
+      }
+      setPendingToolApproval({
+        ...candidate,
+        createdAt: ensureDate(candidate.createdAt),
+        updatedAt: candidate.updatedAt ? ensureDate(candidate.updatedAt) : undefined,
+      });
+      return true;
+    };
+
+    if (restorePendingApproval(currentSession?.pausedAction)) {
+      return;
+    }
+
+    if (restorePendingApproval(storeActiveSession.pausedAction)) {
+      return;
+    }
+
+    const events = sessionEventsManager.getSessionEvents(targetSessionId) as StreamEvent[];
+    if (events && events.length > 0) {
+      // Scan backward for the most recent paused_action_created event
+      for (let i = events.length - 1; i >= 0; i--) {
+        const event = events[i] as { type?: string; data?: unknown };
+        if (
+          event.type === 'paused_action_created' &&
+          event.data &&
+          typeof event.data === 'object'
+        ) {
+          const rawPausedAction = event.data as SessionPausedAction;
+          if (wasResolvedApproval(rawPausedAction.id)) {
+            continue;
+          }
+          if (rawPausedAction.status === 'pending') {
+            console.log(
+              `[ChatDialogController] Recovering pending approval from event buffer:`,
+              rawPausedAction.id
+            );
+            setPendingToolApproval({
+              ...rawPausedAction,
+              createdAt: ensureDate(rawPausedAction.createdAt),
+              updatedAt: rawPausedAction.updatedAt
+                ? ensureDate(rawPausedAction.updatedAt)
+                : undefined,
+            });
+            return;
+          }
+        }
+        if (
+          event.type === 'paused_action_resolved' &&
+          event.data &&
+          typeof event.data === 'object'
+        ) {
+          const resolvedAction = event.data as SessionPausedAction;
+          rememberResolvedApproval(resolvedAction.id);
           continue;
         }
-        if (rawPausedAction.status === 'pending') {
-          console.log(
-            `🔄 [ChatDialogController] Recovering pending approval from event buffer:`,
-            rawPausedAction.id
-          );
-          setPendingToolApproval({
-            ...rawPausedAction,
-            createdAt: ensureDate(rawPausedAction.createdAt),
-            updatedAt: rawPausedAction.updatedAt
-              ? ensureDate(rawPausedAction.updatedAt)
-              : undefined,
-          });
-          break;
-        }
-      }
-      if (event.type === 'paused_action_resolved' && event.data && typeof event.data === 'object') {
-        const resolvedAction = event.data as SessionPausedAction;
-        rememberResolvedApproval(resolvedAction.id);
-        continue;
       }
     }
+
+    // Remote reconnect race fallback: we may have hasPendingApproval=true but no paused action payload.
+    if (!isOpen) {
+      return;
+    }
+    const now = Date.now();
+    const lastAttemptAt = pendingApprovalHydrationAttemptAtRef.current[targetSessionId] ?? 0;
+    if (now - lastAttemptAt < 4000) {
+      return;
+    }
+    pendingApprovalHydrationAttemptAtRef.current[targetSessionId] = now;
+    void hydrateSession(targetSessionId, { force: true });
   }, [
     pendingToolApproval,
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.pausedAction,
+    currentSession?.pausedAction,
     sessionId,
     initialSession?.id,
     storeSessionKey,
     rememberResolvedApproval,
     wasResolvedApproval,
+    hydrateSession,
+    isOpen,
   ]);
 
   // Cross-window sync: Subscribe to shared conversation store
