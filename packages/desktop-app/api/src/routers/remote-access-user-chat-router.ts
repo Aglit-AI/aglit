@@ -23,6 +23,7 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { PausedToolService, toSessionPausedAction } from '../services/agent/paused-tool-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
+import { RemoteCameraService } from '../services/core/camera/remote-camera-service.js';
 import { RemoteAccessService } from '../services/remote/remote-access-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import { DesktopAppProfileService } from '../services/profile/desktop-app-profile-service.js';
@@ -112,6 +113,77 @@ const replayPendingApprovalEvents = ({
         event: {
           type: 'paused_action_created',
           data: pausedAction,
+        },
+      });
+      safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
+    }
+  }
+};
+
+const replayPendingRemoteCameraEvents = ({
+  sessions,
+  safeWrite,
+  serializeEvent,
+  remoteCameraService,
+}: {
+  sessions: ActiveSessionSnapshot[];
+  safeWrite: (data: string) => boolean;
+  serializeEvent: (payload: any) => any;
+  remoteCameraService: RemoteCameraService;
+}): void => {
+  const pendingStreamsBySession: Map<
+    string,
+    ReturnType<RemoteCameraService['listStreams']>
+  > = new Map();
+  try {
+    for (const stream of remoteCameraService.listStreams()) {
+      if (stream.status !== 'pending') {
+        continue;
+      }
+      const sessionId = typeof stream.sessionId === 'string' ? stream.sessionId.trim() : '';
+      if (!sessionId) {
+        continue;
+      }
+      const existing = pendingStreamsBySession.get(sessionId) ?? [];
+      existing.push(stream);
+      pendingStreamsBySession.set(sessionId, existing);
+    }
+  } catch (error) {
+    console.warn(
+      '⚠️ [UserChat] Failed to list pending remote camera streams during active stream replay:',
+      error
+    );
+    return;
+  }
+
+  for (const session of sessions) {
+    const sessionId =
+      typeof session.sessionId === 'string' && session.sessionId.trim().length > 0
+        ? session.sessionId.trim()
+        : null;
+    if (!sessionId) {
+      continue;
+    }
+    const pendingStreams = pendingStreamsBySession.get(sessionId);
+    if (!pendingStreams || pendingStreams.length === 0) {
+      continue;
+    }
+
+    for (const stream of pendingStreams) {
+      const payload = serializeEvent({
+        type: 'session_event',
+        sessionId,
+        agentId: session.agentId,
+        event: {
+          type: 'remote_camera_request',
+          data: {
+            streamId: stream.streamId,
+            fps: stream.fps,
+            width: stream.width,
+            height: stream.height,
+            label: stream.label,
+            facingMode: stream.facingMode,
+          },
         },
       });
       safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
@@ -1868,6 +1940,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
     const remoteSessionService = container.resolve(RemoteSessionService);
     const pausedToolService = container.resolve(PausedToolService);
+    let remoteCameraService: RemoteCameraService | null = null;
+    try {
+      remoteCameraService = container.resolve(RemoteCameraService);
+    } catch (error) {
+      console.warn(
+        '⚠️ [UserChat] RemoteCameraService unavailable for active stream replay:',
+        error
+      );
+    }
     const encryptionKey = req.encryptionKey ?? null;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -1931,6 +2012,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       serializeEvent,
       pausedToolService,
     });
+    if (remoteCameraService) {
+      replayPendingRemoteCameraEvents({
+        sessions: initialSessions,
+        safeWrite,
+        serializeEvent,
+        remoteCameraService,
+      });
+    }
 
     const subscriber = (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => {
       const sessionsPayload = serializeEvent({

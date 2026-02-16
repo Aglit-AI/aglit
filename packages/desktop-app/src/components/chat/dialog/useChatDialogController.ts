@@ -253,6 +253,20 @@ const BORDER_DRAWING_TOOLS = new Set([
 ]);
 const TOOL_APPROVAL_TOUCH_ID_TTL_MS = 30000;
 const QUEUED_MESSAGE_DEDUPE_WINDOW_MS = 3000;
+const QUEUED_TODO_REFRESH_CACHE_MS = 1500;
+const QUEUED_TODO_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+const STREAM_STALE_BASE_MS = 15000;
+const STREAM_STALE_WITH_TEXT_MS = 20000;
+
+type QueuedTodoSnapshot = {
+  items: SessionTodoItem[];
+  pendingCount: number;
+  fetchedAt: number;
+};
+
+const queuedTodoRefreshInflight = new Map<string, Promise<QueuedTodoSnapshot | null>>();
+const queuedTodoRefreshCache = new Map<string, QueuedTodoSnapshot>();
+
 const isWindowsPlatform = (): boolean => {
   if (typeof navigator === 'undefined') {
     return false;
@@ -1845,6 +1859,7 @@ export function useChatDialogController({
     // Clear stale session data when the session ID changes to avoid old messages flashing.
     setCurrentSession(null);
     setStreamingOutput('');
+    syntheticFillerTextRef.current = null;
     streamingBufferRef.current = '';
   }, [currentSession?.id, normalizeSessionId, sessionId]);
 
@@ -1977,11 +1992,23 @@ export function useChatDialogController({
   // Buffer for throttled streaming output updates (reduces UI flashing)
   const streamingBufferRef = useRef('');
   const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syntheticFillerTextRef = useRef<string | null>(null);
+  const isSyntheticFillerOutput = useCallback((value: string | null | undefined): boolean => {
+    if (typeof value !== 'string') {
+      return false;
+    }
+    const marker = syntheticFillerTextRef.current;
+    if (!marker) {
+      return false;
+    }
+    return value.trim() === marker.trim();
+  }, []);
 
   // Filler phrase timer - shows filler text after 3 seconds if no streaming text
   // Uses agent's configured filler phrases (no filler shown if agent has none configured)
   const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const FILLER_DELAY_MS = 3000;
+  const [streamHealthTick, setStreamHealthTick] = useState(0);
 
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const resolvedApprovalIdsRef = useRef<string[]>([]);
@@ -2323,6 +2350,7 @@ export function useChatDialogController({
       setCurrentSession(null);
     }
     setStreamingOutput('');
+    syntheticFillerTextRef.current = null;
     streamingBufferRef.current = '';
     if (streamingThrottleRef.current) {
       clearTimeout(streamingThrottleRef.current);
@@ -2517,31 +2545,62 @@ export function useChatDialogController({
         setQueuedPendingCount(pendingCount);
       };
 
-      // Use p1_todo tool to load todos (HTTP route was removed)
+      const refreshKey = `${agentId ?? 'unknown'}:${activeSessionId}`;
+      for (const [key, snapshot] of queuedTodoRefreshCache.entries()) {
+        if (Date.now() - snapshot.fetchedAt > QUEUED_TODO_CACHE_MAX_AGE_MS) {
+          queuedTodoRefreshCache.delete(key);
+        }
+      }
+      const cachedSnapshot = queuedTodoRefreshCache.get(refreshKey);
+      if (cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < QUEUED_TODO_REFRESH_CACHE_MS) {
+        updateFromResult(cachedSnapshot.items, cachedSnapshot.pendingCount);
+        return;
+      }
+
       try {
-        const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
-          agentId,
-          sessionId: activeSessionId,
-          source: 'user',
-          userInitiated: true,
-        });
-        if (result.success && result.data) {
-          const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
-          const summary = (result.data as any).summary;
-          const summaryPending = summary?.pending;
-          const summaryInProgress = summary?.inProgress;
-          // Normalize to the same "remaining" semantics used in TodoListDialog:
-          // pending + inProgress (processing is counted as inProgress server-side).
-          const pendingCount =
-            typeof (result.data as any).pending === 'number'
-              ? (result.data as any).pending
-              : typeof summaryPending === 'number' && typeof summaryInProgress === 'number'
-                ? summaryPending + summaryInProgress
-                : typeof summaryPending === 'number'
-                  ? summaryPending
-                  : undefined;
-          const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
-          updateFromResult(todos, pendingCount);
+        let inflight = queuedTodoRefreshInflight.get(refreshKey);
+        if (!inflight) {
+          inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
+            const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
+              agentId,
+              sessionId: activeSessionId,
+              source: 'user',
+              userInitiated: true,
+            });
+            if (!result.success || !result.data) {
+              return null;
+            }
+            const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
+            const summary = (result.data as any).summary;
+            const summaryPending = summary?.pending;
+            const summaryInProgress = summary?.inProgress;
+            // Normalize to the same "remaining" semantics used in TodoListDialog:
+            // pending + inProgress (processing is counted as inProgress server-side).
+            const pendingCount =
+              typeof (result.data as any).pending === 'number'
+                ? (result.data as any).pending
+                : typeof summaryPending === 'number' && typeof summaryInProgress === 'number'
+                  ? summaryPending + summaryInProgress
+                  : typeof summaryPending === 'number'
+                    ? summaryPending
+                    : undefined;
+            const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
+            const snapshot: QueuedTodoSnapshot = {
+              items: todos,
+              pendingCount:
+                typeof pendingCount === 'number' ? pendingCount : computeRemainingCount(todos),
+              fetchedAt: Date.now(),
+            };
+            queuedTodoRefreshCache.set(refreshKey, snapshot);
+            return snapshot;
+          })().finally(() => {
+            queuedTodoRefreshInflight.delete(refreshKey);
+          });
+          queuedTodoRefreshInflight.set(refreshKey, inflight);
+        }
+        const snapshot = await inflight;
+        if (snapshot) {
+          updateFromResult(snapshot.items, snapshot.pendingCount);
         }
       } catch (error) {
         console.warn('⚠️ [ChatDialog] Failed to refresh todos:', error);
@@ -2615,20 +2674,31 @@ export function useChatDialogController({
     return lastLiveStreamMapRef.current ?? null;
   }, [liveStreamMapRaw]);
 
-  const updateStreamingOutput = useCallback((updater: (prev: string) => string) => {
-    setStreamingOutput(prev => {
-      const next = updater(prev);
-      // Also clear the buffer when resetting streaming output
-      if (next === '') {
-        streamingBufferRef.current = '';
-        if (streamingThrottleRef.current) {
-          clearTimeout(streamingThrottleRef.current);
-          streamingThrottleRef.current = null;
+  const updateStreamingOutput = useCallback(
+    (updater: (prev: string) => string) => {
+      setStreamingOutput(prev => {
+        const normalizedPrev = isSyntheticFillerOutput(prev) ? '' : prev;
+        const next = updater(normalizedPrev);
+        if (next !== prev && syntheticFillerTextRef.current) {
+          const marker = syntheticFillerTextRef.current.trim();
+          if (next.trim() !== marker) {
+            syntheticFillerTextRef.current = null;
+          }
         }
-      }
-      return next;
-    });
-  }, []);
+        // Also clear the buffer when resetting streaming output
+        if (next === '') {
+          streamingBufferRef.current = '';
+          syntheticFillerTextRef.current = null;
+          if (streamingThrottleRef.current) {
+            clearTimeout(streamingThrottleRef.current);
+            streamingThrottleRef.current = null;
+          }
+        }
+        return next;
+      });
+    },
+    [isSyntheticFillerOutput]
+  );
 
   const liveStreamsRunning = useMemo(() => {
     if (!liveStreamMap) {
@@ -2671,16 +2741,23 @@ export function useChatDialogController({
       return false;
     }
 
+    const hasMeaningfulLocalOutput =
+      typeof streamingOutput === 'string' &&
+      streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(streamingOutput);
     const streamingLastActivity =
       storeActiveSession.streamingUpdatedAt ?? storeActiveSession.lastActivity ?? 0;
+    const staleThresholdMs = hasMeaningfulLocalOutput
+      ? STREAM_STALE_WITH_TEXT_MS
+      : STREAM_STALE_BASE_MS;
     const isStreamingStale =
-      streamingLastActivity > 0 && Date.now() - streamingLastActivity > 15000;
+      streamingLastActivity > 0 && Date.now() - streamingLastActivity > staleThresholdMs;
 
     if (storeActiveSession.isStreaming) {
       // Guard against stuck "streaming" state with no recent activity.
       if (
         isStreamingStale &&
-        !streamingOutput &&
+        !hasMeaningfulLocalOutput &&
         !streamingBufferRef.current &&
         !liveStreamsRunning
       ) {
@@ -2691,9 +2768,10 @@ export function useChatDialogController({
 
     const hasStreamingOutput =
       typeof storeActiveSession.streamingOutput === 'string' &&
-      storeActiveSession.streamingOutput.length > 0;
+      storeActiveSession.streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(storeActiveSession.streamingOutput);
 
-    return hasStreamingOutput;
+    return hasStreamingOutput || hasMeaningfulLocalOutput;
   }, [
     locallyAborted,
     isStoppedSession,
@@ -2705,7 +2783,83 @@ export function useChatDialogController({
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.isStreaming,
     storeActiveSession?.streamingOutput,
+    storeActiveSession?.streamingUpdatedAt,
+    storeActiveSession?.lastActivity,
     liveStreamsRunning,
+    streamingOutput,
+    isSyntheticFillerOutput,
+    streamHealthTick,
+  ]);
+
+  useEffect(() => {
+    if (
+      !storeActiveSession?.isStreaming ||
+      storeActiveSession.hasPendingApproval ||
+      isStoppedSession
+    ) {
+      return;
+    }
+    const interval = window.setInterval(() => {
+      setStreamHealthTick(prev => prev + 1);
+    }, 5000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [isStoppedSession, storeActiveSession?.hasPendingApproval, storeActiveSession?.isStreaming]);
+
+  useEffect(() => {
+    if (
+      !storeSessionKey ||
+      !storeActiveSession?.isStreaming ||
+      storeActiveSession.hasPendingApproval
+    ) {
+      return;
+    }
+    const streamingLastActivity =
+      storeActiveSession.streamingUpdatedAt ?? storeActiveSession.lastActivity ?? 0;
+    if (streamingLastActivity <= 0) {
+      return;
+    }
+    const hasMeaningfulLocalOutput =
+      typeof streamingOutput === 'string' &&
+      streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(streamingOutput);
+    const staleThresholdMs = hasMeaningfulLocalOutput
+      ? STREAM_STALE_WITH_TEXT_MS
+      : STREAM_STALE_BASE_MS;
+    const staleForMs = Date.now() - streamingLastActivity;
+    if (
+      staleForMs <= staleThresholdMs ||
+      liveStreamsRunning ||
+      Boolean(streamingBufferRef.current)
+    ) {
+      return;
+    }
+    console.warn('[ChatDialogController] Clearing stale streaming session state', {
+      sessionId: storeSessionKey,
+      staleForMs,
+      staleThresholdMs,
+      streamingUpdatedAt: storeActiveSession.streamingUpdatedAt,
+      lastActivity: storeActiveSession.lastActivity,
+    });
+    markSessionActive(storeSessionKey, {
+      isStreaming: false,
+      lastActivity: Date.now(),
+    });
+    if (isSyntheticFillerOutput(streamingOutput)) {
+      syntheticFillerTextRef.current = null;
+      setStreamingOutput('');
+    }
+  }, [
+    isSyntheticFillerOutput,
+    liveStreamsRunning,
+    markSessionActive,
+    storeActiveSession?.hasPendingApproval,
+    storeActiveSession?.isStreaming,
+    storeActiveSession?.lastActivity,
+    storeActiveSession?.streamingUpdatedAt,
+    storeSessionKey,
+    streamHealthTick,
     streamingOutput,
   ]);
 
@@ -4042,6 +4196,12 @@ export function useChatDialogController({
       return;
     }
 
+    if (!effectiveLoading && isSyntheticFillerOutput(streamingOutput)) {
+      syntheticFillerTextRef.current = null;
+      setStreamingOutput('');
+      return;
+    }
+
     // Skip if no filler phrases configured
     if (!fillerPhrases?.length) {
       return;
@@ -4054,6 +4214,7 @@ export function useChatDialogController({
         if (!streamingBufferRef.current) {
           const filler = getAgentFillerPhrase(fillerPhrases);
           if (filler) {
+            syntheticFillerTextRef.current = filler;
             setStreamingOutput(filler);
           }
         }
@@ -4066,7 +4227,7 @@ export function useChatDialogController({
         fillerTimerRef.current = null;
       }
     };
-  }, [effectiveLoading, streamingOutput, fillerPhrases, sessionId]);
+  }, [effectiveLoading, fillerPhrases, isSyntheticFillerOutput, sessionId, streamingOutput]);
 
   // Proactively hydrate live streams when an active session has too few frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
@@ -4125,6 +4286,7 @@ export function useChatDialogController({
       if (currentSession?.id && normalizeSessionId(currentSession.id) !== trimmed) {
         setCurrentSession(null);
         setStreamingOutput('');
+        syntheticFillerTextRef.current = null;
         streamingBufferRef.current = '';
       }
 
@@ -5522,6 +5684,7 @@ export function useChatDialogController({
 
         // Clear streaming output after saving it as a message
         setStreamingOutput('');
+        syntheticFillerTextRef.current = null;
 
         // Hydrate session first, then streams after backend finalization completes
         void hydrateSession(trackedSessionId, { force: true }).then(() => {
@@ -6481,6 +6644,9 @@ export function useChatDialogController({
             streamingThrottleRef.current = setTimeout(() => {
               const bufferedText = streamingBufferRef.current;
               if (bufferedText) {
+                if (!isSyntheticFillerOutput(bufferedText)) {
+                  syntheticFillerTextRef.current = null;
+                }
                 setStreamingOutput(bufferedText);
               }
               streamingThrottleRef.current = null;
@@ -8380,6 +8546,7 @@ export function useChatDialogController({
     // This ensures the UI responds instantly to the stop action
     setLoading(false);
     setStreamingOutput('');
+    syntheticFillerTextRef.current = null;
     setStopLatchActive(false);
     if (stopLatchTimerRef.current) {
       clearTimeout(stopLatchTimerRef.current);

@@ -79,6 +79,23 @@ function normalizeDesktopFps(fps: unknown): number | undefined {
   return Math.max(1, Math.min(30, rounded));
 }
 
+function isNoDesktopCameraDevicesError(error: unknown): boolean {
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : error && typeof error === 'object' && 'message' in error
+          ? String((error as any).message ?? '')
+          : '';
+  const normalized = message.trim().toLowerCase();
+  return (
+    normalized.includes('no camera devices available') ||
+    normalized.includes('no camera devices') ||
+    normalized.includes('no camera device')
+  );
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -280,15 +297,35 @@ export class CameraTool extends BaseTool {
           });
         }
 
-        const started = await this.cameraService.startStream({
-          agentId: context.agentId,
-          sessionId: context.sessionId,
-          deviceId: args.deviceId,
-          fps: normalizeDesktopFps(args.fps),
-          width: args.width,
-          height: args.height,
-          label: args.label,
-        });
+        let started;
+        try {
+          started = await this.cameraService.startStream({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            deviceId: args.deviceId,
+            fps: normalizeDesktopFps(args.fps),
+            width: args.width,
+            height: args.height,
+            label: args.label,
+          });
+        } catch (error) {
+          // If desktop capture was explicitly requested but no local camera exists,
+          // transparently fall back to remote capture (phone/browser camera) for remote chats.
+          if (
+            source === 'desktop' &&
+            this.remoteCameraService &&
+            isNoDesktopCameraDevicesError(error)
+          ) {
+            console.warn(
+              `📷 [CameraTool] Desktop camera unavailable for session ${context.sessionId}; falling back to remote capture.`
+            );
+            return this.executeRemote('capture', args, context);
+          }
+          return this.createErrorResult(
+            error instanceof Error ? error.message : 'Failed to start camera stream',
+            { windowId: 'system' }
+          );
+        }
 
         // Give the camera a moment to warm up so "latestFrame*" typically points at a real frame.
         const stream = await waitForWarmFrame({
