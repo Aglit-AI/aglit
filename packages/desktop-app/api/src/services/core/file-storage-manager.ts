@@ -1,33 +1,51 @@
 import { StorageInterface } from '@aglit-ai/types';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 
+const RENAME_RETRY_LIMIT = 6;
+const RENAME_RETRY_DELAY_MS = 40;
+const RETRYABLE_RENAME_ERRORS = new Set(['EPERM', 'EBUSY', 'EACCES', 'ENOENT']);
+
+const isRetryableRenameError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === 'string' && RETRYABLE_RENAME_ERRORS.has(code);
+};
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve, ms);
+  });
+
 /**
- * Rename with retry for Windows, where EPERM errors occur transiently due to
- * antivirus scanners or file-system locking semantics.
+ * Rename with retry where transient lock errors can occur.
  */
 async function renameWithRetry(
   src: string,
   dest: string,
-  retries = 3,
-  delayMs = 100
+  retries = RENAME_RETRY_LIMIT,
+  delayMs = RENAME_RETRY_DELAY_MS
 ): Promise<void> {
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
       await fsPromises.rename(src, dest);
       return;
-    } catch (err: any) {
-      if (attempt < retries && process.platform === 'win32' && err?.code === 'EPERM') {
-        await new Promise(r => setTimeout(r, delayMs * (attempt + 1)));
+    } catch (error) {
+      lastError = error;
+      if (attempt < retries && isRetryableRenameError(error)) {
+        await sleep(delayMs * (attempt + 1));
         continue;
       }
-      throw err;
+      throw error;
     }
   }
+  throw lastError ?? new Error('Failed to rename temporary file');
 }
 
 @singleton()
@@ -36,6 +54,7 @@ export class FileStorageManager implements StorageInterface {
   private isElectronContext: boolean;
   private isDevelopment: boolean;
   private readonly suppressLogs: boolean;
+  private readonly writeQueue = new Map<string, Promise<void>>();
 
   constructor() {
     // Detect environment
@@ -51,7 +70,7 @@ export class FileStorageManager implements StorageInterface {
     this.ensureDirectory(this.userDataRoot);
 
     if (!this.suppressLogs) {
-      console.log('🗄️ [FileStorageManager] Initialized with paths:', {
+      console.log('[FileStorageManager] Initialized with paths:', {
         isElectronContext: this.isElectronContext,
         isDevelopment: this.isDevelopment,
         userData: this.userDataRoot,
@@ -64,7 +83,7 @@ export class FileStorageManager implements StorageInterface {
       // Check if we're running in Electron by trying to access the app module
       const { app } = require('electron');
       return !!app;
-    } catch (error) {
+    } catch {
       // Not in Electron context (standalone Node.js)
       return false;
     }
@@ -74,17 +93,14 @@ export class FileStorageManager implements StorageInterface {
     try {
       return PathManager.getUserDataPath();
     } catch (error) {
-      console.warn(
-        '⚠️ [StorageManager] PathManager.getUserDataPath() failed, falling back:',
-        error
-      );
+      console.warn('[StorageManager] PathManager.getUserDataPath() failed, falling back:', error);
 
       if (this.isElectronContext && !this.isDevelopment) {
         try {
           const { app } = require('electron');
           return app.getPath('userData');
         } catch (electronError) {
-          console.warn('🗄️ [StorageManager] Failed to get Electron userData path:', electronError);
+          console.warn('[StorageManager] Failed to get Electron userData path:', electronError);
         }
       }
 
@@ -100,11 +116,11 @@ export class FileStorageManager implements StorageInterface {
       if (!fs.existsSync(targetPath)) {
         fs.mkdirSync(targetPath, { recursive: true });
         if (!this.suppressLogs) {
-          console.log(`🗄️ [FileStorageManager] Created directory: ${targetPath}`);
+          console.log(`[FileStorageManager] Created directory: ${targetPath}`);
         }
       }
     } catch (error) {
-      console.error(`🗄️ [FileStorageManager] Failed to create directory ${targetPath}:`, error);
+      console.error(`[FileStorageManager] Failed to create directory ${targetPath}:`, error);
     }
   }
 
@@ -142,7 +158,7 @@ export class FileStorageManager implements StorageInterface {
       // Return value for key, or null if key doesn't exist
       return dbContent[key] || null;
     } catch (error) {
-      console.error(`🗄️ [FileStorageManager] Failed to get ${database}.${key}:`, error);
+      console.error(`[FileStorageManager] Failed to get ${database}.${key}:`, error);
       return null;
     }
   }
@@ -159,53 +175,63 @@ export class FileStorageManager implements StorageInterface {
       const normalizedDatabase = this.normalizeDatabaseName(database);
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
       if (!this.suppressLogs) {
-        console.log(`🗄️ [FileStorageManager] put() called - database: ${database}, key: ${key}`);
-        console.log(`🗄️ [FileStorageManager] Full path: ${dbPath}`);
+        console.log(`[FileStorageManager] put() called - database: ${database}, key: ${key}`);
+        console.log(`[FileStorageManager] Full path: ${dbPath}`);
       }
 
-      // Ensure parent directory exists
-      await fsPromises.mkdir(path.dirname(dbPath), { recursive: true });
-      if (!this.suppressLogs) {
-        console.log(`🗄️ [FileStorageManager] Created directory: ${path.dirname(dbPath)}`);
-      }
-
-      // Read existing database content or create empty object
-      let dbContent: Record<string, any> = {};
-      if (await this.fileExists(dbPath)) {
-        try {
-          const data = await fsPromises.readFile(dbPath, 'utf8');
-          dbContent = JSON.parse(data);
-        } catch (parseError) {
-          console.warn(
-            `🗄️ [StorageManager] Failed to parse ${database}.json, creating new:`,
-            parseError
-          );
-          dbContent = {};
+      await this.enqueueWrite(dbPath, async () => {
+        // Ensure parent directory exists
+        await fsPromises.mkdir(path.dirname(dbPath), { recursive: true });
+        if (!this.suppressLogs) {
+          console.log(`[FileStorageManager] Created directory: ${path.dirname(dbPath)}`);
         }
-      }
 
-      // Update the key
-      dbContent[key] = value;
+        // Read existing database content or create empty object
+        let dbContent: Record<string, any> = {};
+        if (await this.fileExists(dbPath)) {
+          try {
+            const data = await fsPromises.readFile(dbPath, 'utf8');
+            dbContent = JSON.parse(data);
+          } catch (parseError) {
+            console.warn(
+              `[StorageManager] Failed to parse ${database}.json, creating new:`,
+              parseError
+            );
+            dbContent = {};
+          }
+        }
 
-      // Write to a temporary file first to avoid readers seeing partial content
-      const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-      const serialized = JSON.stringify(dbContent, null, 2);
+        // Update the key
+        dbContent[key] = value;
 
-      try {
+        // Write to a temporary file first to avoid readers seeing partial content
+        const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+        const serialized = JSON.stringify(dbContent, null, 2);
+
         await fsPromises.writeFile(tempPath, serialized, 'utf8');
-        await renameWithRetry(tempPath, dbPath);
-      } catch (writeError) {
-        await fsPromises.rm(tempPath, { force: true }).catch(() => {
-          // Ignore cleanup errors
-        });
-        throw writeError;
-      }
+        try {
+          await renameWithRetry(tempPath, dbPath);
+        } catch (renameError) {
+          // Best-effort fallback when rename remains locked.
+          await fsPromises.writeFile(dbPath, serialized, 'utf8');
+          if (!this.suppressLogs) {
+            console.warn(
+              `[FileStorageManager] rename() fallback used for ${database}.${key}:`,
+              renameError
+            );
+          }
+        } finally {
+          await fsPromises.rm(tempPath, { force: true }).catch(() => {
+            // Ignore cleanup errors
+          });
+        }
+      });
 
       if (!this.suppressLogs) {
-        console.log(`✅ [FileStorageManager] Successfully saved ${database}.${key} to ${dbPath}`);
+        console.log(`[FileStorageManager] Successfully saved ${database}.${key} to ${dbPath}`);
       }
     } catch (error) {
-      console.error(`❌ [FileStorageManager] Failed to put ${database}.${key}:`, error);
+      console.error(`[FileStorageManager] Failed to put ${database}.${key}:`, error);
       throw error;
     }
   }
@@ -221,50 +247,59 @@ export class FileStorageManager implements StorageInterface {
       const normalizedDatabase = this.normalizeDatabaseName(database);
       const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
-      // Read existing database content
-      if (!(await this.fileExists(dbPath))) {
-        if (!this.suppressLogs) {
-          console.log(
-            `🗄️ [FileStorageManager] Database ${database} does not exist, delete is no-op`
-          );
+      await this.enqueueWrite(dbPath, async () => {
+        // Read existing database content
+        if (!(await this.fileExists(dbPath))) {
+          if (!this.suppressLogs) {
+            console.log(
+              `[FileStorageManager] Database ${database} does not exist, delete is no-op`
+            );
+          }
+          return;
         }
-        return;
-      }
 
-      let dbContent: Record<string, any> = {};
-      try {
-        const data = await fsPromises.readFile(dbPath, 'utf8');
-        dbContent = JSON.parse(data);
-      } catch (parseError) {
-        console.warn(
-          `🗄️ [FileStorageManager] Failed to parse ${database}.json for delete:`,
-          parseError
-        );
-        return;
-      }
+        let dbContent: Record<string, any> = {};
+        try {
+          const data = await fsPromises.readFile(dbPath, 'utf8');
+          dbContent = JSON.parse(data);
+        } catch (parseError) {
+          console.warn(
+            `[FileStorageManager] Failed to parse ${database}.json for delete:`,
+            parseError
+          );
+          return;
+        }
 
-      // Delete the key
-      delete dbContent[key];
+        // Delete the key
+        delete dbContent[key];
 
-      // Write to a temporary file first to avoid readers seeing partial content (atomic write)
-      const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
-      const serialized = JSON.stringify(dbContent, null, 2);
+        // Write to a temporary file first to avoid readers seeing partial content (atomic write)
+        const tempPath = `${dbPath}.${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`;
+        const serialized = JSON.stringify(dbContent, null, 2);
 
-      try {
         await fsPromises.writeFile(tempPath, serialized, 'utf8');
-        await renameWithRetry(tempPath, dbPath);
-      } catch (writeError) {
-        await fsPromises.rm(tempPath, { force: true }).catch(() => {
-          // Ignore cleanup errors
-        });
-        throw writeError;
-      }
+        try {
+          await renameWithRetry(tempPath, dbPath);
+        } catch (renameError) {
+          await fsPromises.writeFile(dbPath, serialized, 'utf8');
+          if (!this.suppressLogs) {
+            console.warn(
+              `[FileStorageManager] rename() fallback used for delete ${database}.${key}:`,
+              renameError
+            );
+          }
+        } finally {
+          await fsPromises.rm(tempPath, { force: true }).catch(() => {
+            // Ignore cleanup errors
+          });
+        }
+      });
 
       if (!this.suppressLogs) {
-        console.log(`🗄️ [FileStorageManager] Deleted ${database}.${key}`);
+        console.log(`[FileStorageManager] Deleted ${database}.${key}`);
       }
     } catch (error) {
-      console.error(`🗄️ [FileStorageManager] Failed to delete ${database}.${key}:`, error);
+      console.error(`[FileStorageManager] Failed to delete ${database}.${key}:`, error);
       throw error;
     }
   }
@@ -277,7 +312,8 @@ export class FileStorageManager implements StorageInterface {
    */
   async list(database: string, prefix?: string): Promise<string[]> {
     try {
-      const dbPath = path.join(this.userDataRoot, `${database}.json`);
+      const normalizedDatabase = this.normalizeDatabaseName(database);
+      const dbPath = path.join(this.userDataRoot, `${normalizedDatabase}.json`);
 
       // Return empty array if database file doesn't exist
       if (!(await this.fileExists(dbPath))) {
@@ -293,14 +329,31 @@ export class FileStorageManager implements StorageInterface {
 
       // Filter by prefix if provided
       if (prefix) {
-        keys = keys.filter(key => key.startsWith(prefix));
+        keys = keys.filter(entryKey => entryKey.startsWith(prefix));
       }
 
       return keys;
     } catch (error) {
-      console.error(`🗄️ [FileStorageManager] Failed to list keys for ${database}:`, error);
+      console.error(`[FileStorageManager] Failed to list keys for ${database}:`, error);
       return [];
     }
+  }
+
+  private enqueueWrite(filePath: string, writer: () => Promise<void>): Promise<void> {
+    const previous = this.writeQueue.get(filePath) ?? Promise.resolve();
+    const next = previous
+      .catch(() => {
+        // Keep queue progressing after failures.
+      })
+      .then(writer);
+
+    this.writeQueue.set(filePath, next);
+
+    return next.finally(() => {
+      if (this.writeQueue.get(filePath) === next) {
+        this.writeQueue.delete(filePath);
+      }
+    });
   }
 
   /**
@@ -320,9 +373,9 @@ export class FileStorageManager implements StorageInterface {
    */
   async health(): Promise<boolean> {
     try {
-      return this.fileExists(this.userDataRoot);
+      return await this.fileExists(this.userDataRoot);
     } catch (error) {
-      console.error('🗄️ [FileStorageManager] Health check failed:', error);
+      console.error('[FileStorageManager] Health check failed:', error);
       return false;
     }
   }

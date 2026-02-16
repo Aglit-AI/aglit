@@ -56,6 +56,7 @@ const STATE_VERSION = 1;
 const STORAGE_DB = 'security/remoteAccess';
 const STORAGE_KEY = 'twoFactorState';
 const SESSION_LIFETIME_MS = 100 * 365.25 * 24 * 60 * 60 * 1000; // 100 years
+const SESSION_ACTIVITY_PERSIST_INTERVAL_MS = 15 * 1000; // 15 seconds
 const CHALLENGE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
 const MAX_CHALLENGE_ATTEMPTS = 6;
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes - nonces expire after this time
@@ -338,16 +339,26 @@ export class RemoteSessionService {
       return { session: null, reason: 'expired' };
     }
 
+    const previousActivity = {
+      lastAccessedAt: matched.lastAccessedAt,
+      ipAddress: matched.ipAddress,
+      userAgent: matched.userAgent,
+      userAgentSummary: matched.userAgentSummary,
+      expiresAt: matched.expiresAt,
+    };
+
     matched.lastAccessedAt = nowIso;
     this.applyIpMetadata(matched, context.ipAddress);
     matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
     matched.userAgentSummary =
       this.inferUserAgentSummary(matched.userAgent) ?? matched.userAgentSummary ?? null;
-    matched.expiresAt = this.calculateSessionExpiry();
+    matched.expiresAt = matched.expiresAt ?? this.calculateSessionExpiry();
 
-    this.markDirty();
-    await this.persistState();
-    this.emitSummaryUpdate();
+    if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
+      this.markDirty();
+      await this.persistState();
+      this.emitSummaryUpdate();
+    }
 
     return { session: this.toClientSession(matched) };
   }
@@ -412,16 +423,26 @@ export class RemoteSessionService {
       return { session: null, reason: 'expired' };
     }
 
+    const previousActivity = {
+      lastAccessedAt: matched.lastAccessedAt,
+      ipAddress: matched.ipAddress,
+      userAgent: matched.userAgent,
+      userAgentSummary: matched.userAgentSummary,
+      expiresAt: matched.expiresAt,
+    };
+
     matched.lastAccessedAt = nowIso;
     this.applyIpMetadata(matched, context.ipAddress);
     matched.userAgent = this.sanitizeUserAgent(context.userAgent) ?? matched.userAgent ?? null;
     matched.userAgentSummary =
       this.inferUserAgentSummary(matched.userAgent) ?? matched.userAgentSummary ?? null;
-    matched.expiresAt = this.calculateSessionExpiry();
+    matched.expiresAt = matched.expiresAt ?? this.calculateSessionExpiry();
 
-    this.markDirty();
-    await this.persistState();
-    this.emitSummaryUpdate();
+    if (this.shouldPersistSessionActivity(previousActivity, matched, nowMs)) {
+      this.markDirty();
+      await this.persistState();
+      this.emitSummaryUpdate();
+    }
 
     return { session: this.toClientSession(matched) };
   }
@@ -438,6 +459,7 @@ export class RemoteSessionService {
 
     const normalizedEmail = this.normalizeEmail(context.userEmail);
     const nowIso = this.now();
+    const nowMs = Date.now();
     const signature = context.signature.trim();
     const nonce = context.nonce.trim();
     const logPrefix = '[RemoteSessionService] Signature lookup';
@@ -526,17 +548,27 @@ export class RemoteSessionService {
         source: context.source,
       });
 
+      const previousActivity = {
+        lastAccessedAt: session.lastAccessedAt,
+        ipAddress: session.ipAddress,
+        userAgent: session.userAgent,
+        userAgentSummary: session.userAgentSummary,
+        expiresAt: session.expiresAt,
+      };
+
       session.lastAccessedAt = nowIso;
       this.applyIpMetadata(session, context.ipAddress);
       const sanitizedUA = this.sanitizeUserAgent(context.userAgent) ?? null;
       session.userAgent = sanitizedUA ?? session.userAgent ?? null;
       session.userAgentSummary =
         this.inferUserAgentSummary(session.userAgent) ?? session.userAgentSummary ?? null;
-      session.expiresAt = this.calculateSessionExpiry();
+      session.expiresAt = session.expiresAt ?? this.calculateSessionExpiry();
 
-      this.markDirty();
-      await this.persistState();
-      this.emitSummaryUpdate();
+      if (this.shouldPersistSessionActivity(previousActivity, session, nowMs)) {
+        this.markDirty();
+        await this.persistState();
+        this.emitSummaryUpdate();
+      }
 
       return { session: this.toClientSession(session) };
     }
@@ -1477,6 +1509,40 @@ export class RemoteSessionService {
     }
 
     return { sessions, challenges };
+  }
+
+  private shouldPersistSessionActivity(
+    previous: {
+      lastAccessedAt?: string | null;
+      ipAddress?: string | null;
+      userAgent?: string | null;
+      userAgentSummary?: string | null;
+      expiresAt?: string | null;
+    },
+    current: StoredSession,
+    nowMs: number
+  ): boolean {
+    if ((previous.ipAddress ?? null) !== (current.ipAddress ?? null)) {
+      return true;
+    }
+    if ((previous.userAgent ?? null) !== (current.userAgent ?? null)) {
+      return true;
+    }
+    if ((previous.userAgentSummary ?? null) !== (current.userAgentSummary ?? null)) {
+      return true;
+    }
+    if ((previous.expiresAt ?? null) !== (current.expiresAt ?? null)) {
+      return true;
+    }
+
+    const previousAccessMs =
+      typeof previous.lastAccessedAt === 'string'
+        ? Date.parse(previous.lastAccessedAt)
+        : Number.NaN;
+    if (!Number.isFinite(previousAccessMs)) {
+      return true;
+    }
+    return nowMs - previousAccessMs >= SESSION_ACTIVITY_PERSIST_INTERVAL_MS;
   }
 
   private calculateSessionExpiry(): string | null {
