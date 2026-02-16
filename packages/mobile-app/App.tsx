@@ -968,6 +968,18 @@ const shouldInterceptWebBackNavigation = (url: string): boolean => {
   }
 };
 
+const normalizeAgentIdForMatch = (agentId?: string | null): string | null => {
+  if (typeof agentId !== 'string') {
+    return null;
+  }
+  const trimmed = agentId.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const atIndex = trimmed.indexOf('@');
+  return atIndex >= 0 ? trimmed.slice(0, atIndex) : trimmed;
+};
+
 type FetchRetryOptions = {
   attempts?: number;
   retryDelayMs?: number;
@@ -4534,6 +4546,35 @@ true;
 
       if (parsed.type === 'mobileBackTapped') {
         closeChatModal();
+        return;
+      }
+
+      if (parsed.type === 'remoteChatSessionChanged') {
+        const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+        const nextAgentId = normalizeAgentIdForMatch(
+          typeof parsed.agentId === 'string' ? parsed.agentId : null
+        );
+
+        if (!nextSessionId) {
+          return;
+        }
+
+        setActiveChat(previous => {
+          if (!previous) {
+            return previous;
+          }
+          const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
+          if (nextAgentId && previousAgentId && nextAgentId !== previousAgentId) {
+            return previous;
+          }
+          if (previous.sessionId === nextSessionId) {
+            return previous;
+          }
+          return {
+            ...previous,
+            sessionId: nextSessionId,
+          };
+        });
         return;
       }
 
