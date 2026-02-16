@@ -3690,20 +3690,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
   const handleAutoApproveToggle = useCallback(
     async (enabled: boolean) => {
-      const targetSessionId =
-        pendingToolApproval?.sessionId ?? currentSession?.id ?? sessionId ?? null;
-      if (targetSessionId) {
-        updateLocalSessionContext(targetSessionId, { autoApproveTools: enabled });
-      }
       await handleAutoApproveChange(enabled);
     },
-    [
-      currentSession?.id,
-      handleAutoApproveChange,
-      pendingToolApproval?.sessionId,
-      sessionId,
-      updateLocalSessionContext,
-    ]
+    [handleAutoApproveChange]
   );
   const handleAutopilotConfirmClose = useCallback((allowed: boolean) => {
     if (autopilotConfirmResolverRef.current) {
@@ -4977,6 +4966,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       onRejectTool={toolId => requestToolRejection(toolId)}
                       onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                       streamingText={streamingOutput}
+                      isRequestInFlight={loading}
                       showHiddenMessages={showHiddenMessages}
                       userMessageSentCounter={userMessageSentCounter}
                       onExamplePhraseSelect={onExamplePhraseSelect}
@@ -5020,6 +5010,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                   // Optional UI props
                   streamingText={streamingOutput}
+                  isRequestInFlight={loading}
                   showHiddenMessages={showHiddenMessages}
                   userMessageSentCounter={userMessageSentCounter}
                   // Optional callbacks and dialog state

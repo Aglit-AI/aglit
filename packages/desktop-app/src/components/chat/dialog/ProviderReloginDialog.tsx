@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
 import { getProviderLogoFile, providerDisplayLabel } from '@aglit-ai/types';
@@ -27,6 +27,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
   onAuthenticated,
   onClose,
 }: ProviderReloginDialogProps) {
+  const autoLaunchKeyRef = useRef<string | null>(null);
   const refreshProviders = useProviderSettingsStore(state => state.refresh);
   const [showCli, setShowCli] = useState(false);
   const providerLabel = useMemo(() => providerDisplayLabel(provider), [provider]);
@@ -44,9 +45,14 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
 
   useEffect(() => {
     if (isOpen) {
-      void launch(provider, mode);
+      const launchKey = `${provider}:${mode}`;
+      if (autoLaunchKeyRef.current !== launchKey) {
+        autoLaunchKeyRef.current = launchKey;
+        void launch(provider, mode);
+      }
       return;
     }
+    autoLaunchKeyRef.current = null;
     reset();
     setShowCli(false);
   }, [isOpen, launch, mode, provider, reset]);

@@ -139,6 +139,19 @@ const DESKTOP_RESTART_ERROR =
   'Desktop app appears to have restarted or crashed. Open the desktop app again, then retry.';
 const DESKTOP_RECONNECT_NOTICE =
   'Desktop app temporarily unavailable. Reconnecting automatically...';
+const RECONNECTABLE_AUTH_REASONS = new Set([
+  'challenge_required',
+  'missing_session',
+  'invalid_session',
+  'signature_required',
+  'signing_key_missing',
+  'no_signing_key',
+  'invalid_signature',
+  'signature_expired',
+  'invalid_timestamp',
+  'nonce_reused',
+]);
+const MAX_RECONNECTABLE_AUTH_RETRIES = 4;
 
 interface RemoteChatCachedState {
   version: number;
@@ -472,6 +485,9 @@ export function RemoteChatPage() {
   const missingChallengeRetryRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
   const validationRetryAttemptRef = useRef(0);
+  const reconnectableAuthRetryRef = useRef(0);
+  const validationInFlightRef = useRef(false);
+  const validationLastStartedAtRef = useRef(0);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
@@ -978,7 +994,24 @@ export function RemoteChatPage() {
   ]);
 
   const runSessionValidation = useCallback(
-    async (options?: { silent?: boolean; forceChallengeReset?: boolean }) => {
+    async (options?: {
+      silent?: boolean;
+      forceChallengeReset?: boolean;
+      bypassInFlightGuard?: boolean;
+    }) => {
+      const bypassInFlightGuard = options?.bypassInFlightGuard === true;
+      if (!bypassInFlightGuard && validationInFlightRef.current) {
+        return;
+      }
+      if (!bypassInFlightGuard && options?.silent) {
+        const elapsedMs = Date.now() - validationLastStartedAtRef.current;
+        if (elapsedMs < 1200) {
+          return;
+        }
+      }
+      validationInFlightRef.current = true;
+      validationLastStartedAtRef.current = Date.now();
+
       if (!options?.silent) {
         setIsInitializing(true);
       }
@@ -1353,10 +1386,9 @@ export function RemoteChatPage() {
         }
 
         if (payload?.authenticated) {
+          reconnectableAuthRetryRef.current = 0;
           if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
             setRemoteSessionToken(payload.sessionToken.trim());
-          } else {
-            clearRemoteSessionToken();
           }
           const sessionIdFromPayload =
             typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
@@ -1499,7 +1531,7 @@ export function RemoteChatPage() {
           encryptionRepairAttemptedRef.current = true;
           try {
             await setServerEncryptionPublicKey(String(payload.serverEncryptionPublicKey));
-            await runSessionValidation({ silent: true });
+            await runSessionValidation({ silent: true, bypassInFlightGuard: true });
             return;
           } catch (repairError) {
             console.warn('[RemoteChat] Failed to repair encryption keys:', repairError);
@@ -1507,6 +1539,29 @@ export function RemoteChatPage() {
         }
 
         if (requiresTwoFactorAuth) {
+          if (
+            isAuthenticatedRef.current &&
+            reason &&
+            RECONNECTABLE_AUTH_REASONS.has(reason) &&
+            reconnectableAuthRetryRef.current < MAX_RECONNECTABLE_AUTH_RETRIES
+          ) {
+            reconnectableAuthRetryRef.current += 1;
+            setError(null);
+            setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+            const didScheduleRetry = scheduleValidationRetry({
+              reason: `reconnectable-auth-${reason}`,
+              responseStatus: response.status,
+            });
+            if (!didScheduleRetry && typeof window !== 'undefined') {
+              const delayMs = Math.min(1000 * reconnectableAuthRetryRef.current, 5000);
+              retryTimerRef.current = window.setTimeout(() => {
+                retryTimerRef.current = null;
+                void runSessionValidation({ silent: true });
+              }, delayMs);
+            }
+            return;
+          }
+          reconnectableAuthRetryRef.current = 0;
           clearRetryState();
           if (
             reason === 'invalid_session' ||
@@ -1681,6 +1736,7 @@ export function RemoteChatPage() {
           setShowLoginDialog(false);
         }
       } finally {
+        validationInFlightRef.current = false;
         if (!options?.silent) {
           setIsInitializing(false);
         }
@@ -1803,6 +1859,13 @@ export function RemoteChatPage() {
         setTwoFactorError(null);
         setTwoFactorChallenge(null);
         setError('Session expired. Re-enter the API key to continue.');
+        return;
+      }
+
+      if (isAuthenticatedRef.current && reason && RECONNECTABLE_AUTH_REASONS.has(reason)) {
+        setError(null);
+        setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+        void runSessionValidation({ silent: true });
         return;
       }
 

@@ -232,6 +232,10 @@ async function main() {
 
   const serverPort = await pickFreePort();
   if (!serverPort) fail('failed to resolve a free SERVER_PORT');
+  const remoteAccessPort = await pickFreePort();
+  if (!remoteAccessPort) fail('failed to resolve a free REMOTE_ACCESS_SERVER_PORT');
+  const remoteChatPort = await pickFreePort();
+  if (!remoteChatPort) fail('failed to resolve a free REMOTE_CHAT_PORT');
 
   let appExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
   if (!appExecPath) {
@@ -256,6 +260,8 @@ async function main() {
     NODE_ENV: 'production',
     // Prevent single-instance enforcement from killing this smoke run if a user has the app open.
     AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
+    // Never kill other running instances during smoke startup (including the user's production app).
+    AGLIT_DISABLE_STARTUP_PORT_CLEANUP: '1',
     // Avoid binding remote-access ports during smoke tests.
     AGLIT_REMOTE_ACCESS_ENABLED: '0',
     // Keep SDK IPC on socket/pipe for automated smoke runs (XPC may require interactive approval).
@@ -275,6 +281,8 @@ async function main() {
     // Avoid port conflicts with any other local instance.
     SERVER_PORT: String(serverPort),
     PORT: String(serverPort),
+    REMOTE_ACCESS_SERVER_PORT: String(remoteAccessPort),
+    REMOTE_CHAT_PORT: String(remoteChatPort),
   };
 
   if (shouldSimulateWindowsLegacyVenvCanary()) {

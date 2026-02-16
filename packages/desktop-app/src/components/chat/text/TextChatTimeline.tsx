@@ -972,6 +972,7 @@ interface TextChatTimelineProps {
   streamingText?: string;
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
+  isRequestInFlight?: boolean;
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect?: (phrase: string) => void;
@@ -1358,6 +1359,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   streamingText,
   showHiddenMessages = false,
   userMessageSentCounter,
+  isRequestInFlight = false,
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect,
@@ -1471,20 +1473,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // ============================================================================
   // Store reads - session streaming state
   // ============================================================================
-  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
-  const endedSessions = useSessionStreamingStore(state => state.endedSessions);
-
-  const { isSessionActive, wasSessionManuallyStopped } = useMemo(() => {
-    const activeSession = activeSessions[sessionId];
-    const isEnded = Boolean(endedSessions[sessionId]);
-    const isStopped = Boolean(activeSession?.status === 'stopped') && !isEnded;
-    // Check !isEnded for both status and streaming - if session is marked ended,
-    // it should never show as active even if isStreaming flag wasn't cleared
-    return {
-      isSessionActive: Boolean(activeSession?.status === 'active') && !isEnded,
-      wasSessionManuallyStopped: isStopped,
-    };
-  }, [activeSessions, endedSessions, sessionId]);
+  const activeSession = useSessionStreamingStore(state =>
+    sessionId ? state.activeSessions[sessionId] : undefined
+  );
+  const isEnded = useSessionStreamingStore(state =>
+    sessionId ? Boolean(state.endedSessions[sessionId]) : false
+  );
+  // Use the store's canonical activity check (includes streaming + grace windows)
+  // so remote chat behavior matches desktop during reconnect/race windows.
+  const isSessionActive = useSessionStreamingStore(state =>
+    sessionId ? state.isActive(sessionId) : false
+  );
+  const wasSessionManuallyStopped =
+    Boolean(activeSession?.status === 'stopped') && !isEnded && !isSessionActive;
 
   // ============================================================================
   // Derived state - timeline items and latest assistant message
@@ -1663,9 +1664,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       ? session.sessionContext.prewarmGreeting.trim()
       : '';
   const hasUserMessage = hasVisibleUserMessage;
+  const hasLocalPendingRequest = isRequestInFlight && hasUserMessage;
   // Show the thinking banner when session is active but no messages have arrived yet
   const showStreamingBanner =
-    isSessionActive &&
+    (isSessionActive || hasLocalPendingRequest) &&
     !wasSessionManuallyStopped &&
     !isAwaitingUserMessage &&
     (hasUserMessage || Boolean(streamingText?.trim().length));
@@ -2297,9 +2299,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                               key={`${startIdx + idx}-${phrase}`}
                               type="button"
                               onClick={() => handlePhraseSelect(phrase)}
-                              className={`w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left ${
-                                isCompactExampleCarousel ? 'text-xs' : 'text-sm'
-                              }`}
+                              className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
                             >
                               "{phrase}"
                             </button>

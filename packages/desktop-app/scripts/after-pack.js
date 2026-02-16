@@ -33,6 +33,75 @@ const endTimer = label => {
   log(`✅ END ${label} (${duration})`);
 };
 
+/**
+ * ShipIt applies quarantine/xattr changes during macOS update install.
+ * If bundled files are read-only (mode 0444), ShipIt can fail with EPERM and abort update.
+ * Ensure unpacked runtime payload files are user-writable before signing/zipping.
+ */
+const normalizeMacUpdaterWritablePermissions = appPath => {
+  const unpackedBinDir = path.join(
+    appPath,
+    'Contents',
+    'Resources',
+    'app.asar.unpacked',
+    'dist-electron',
+    'desktop-app',
+    'bin'
+  );
+
+  if (!fs.existsSync(unpackedBinDir)) {
+    log(`ℹ️  Updater permission normalization skipped (missing ${unpackedBinDir})`);
+    return;
+  }
+
+  let updatedCount = 0;
+
+  const ensureUserWritable = targetPath => {
+    let stat;
+    try {
+      stat = fs.lstatSync(targetPath);
+    } catch (readError) {
+      warn(`⚠️  Failed to stat ${targetPath}: ${readError.message}`);
+      return;
+    }
+
+    if (stat.isSymbolicLink()) {
+      return;
+    }
+
+    const currentMode = stat.mode & 0o777;
+    if ((currentMode & 0o200) === 0) {
+      try {
+        fs.chmodSync(targetPath, currentMode | 0o200);
+        updatedCount += 1;
+      } catch (chmodError) {
+        warn(`⚠️  Failed to chmod ${targetPath}: ${chmodError.message}`);
+      }
+    }
+
+    if (!stat.isDirectory()) {
+      return;
+    }
+
+    let entries = [];
+    try {
+      entries = fs.readdirSync(targetPath);
+    } catch (readdirError) {
+      warn(`⚠️  Failed to read ${targetPath}: ${readdirError.message}`);
+      return;
+    }
+
+    for (const entry of entries) {
+      ensureUserWritable(path.join(targetPath, entry));
+    }
+  };
+
+  ensureUserWritable(unpackedBinDir);
+  log(
+    `🔧 Normalized writable permissions for updater compatibility (updated ${updatedCount} paths)`
+  );
+};
+
 module.exports = async function afterPack(context) {
   startTimer('afterPack');
   log('🔧 Running afterPack hook...');
@@ -138,6 +207,16 @@ module.exports = async function afterPack(context) {
     // Re-signing with ad-hoc would break notarization
     if (process.platform === 'darwin') {
       log('✅ Skipping ad-hoc re-sign (electron-builder handles proper signing)');
+    }
+
+    if (context.electronPlatformName === 'darwin') {
+      startTimer('normalize updater file permissions');
+      const appPath = path.join(
+        context.appOutDir,
+        `${context.packager.appInfo.productFilename}.app`
+      );
+      normalizeMacUpdaterWritablePermissions(appPath);
+      endTimer('normalize updater file permissions');
     }
 
     // Sign vendor binaries for notarization (needed for browser tools)
