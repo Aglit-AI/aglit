@@ -30,6 +30,7 @@ const DEFAULT_SERVER_ATTEMPTS = 3;
 const DEFAULT_SERVER_DELAY_MS = 1000;
 const STRICT_SERVER_ENV = 'AGLIT_E2E_STRICT_SERVER';
 const IPC_HEALTH_ENV = 'AGLIT_E2E_IPC_HEALTH';
+const ROOT_AGENT_ID = 'root-agent';
 
 function readBooleanEnv(name: string, defaultValue: boolean): boolean {
   const raw = process.env[name];
@@ -572,7 +573,9 @@ export class TestHarness {
     }
 
     console.log(`   Created test agent: ${createdAgentId}`);
-    this.createdAgents.push(createdAgentId);
+    if (createdAgentId.trim().toLowerCase() !== ROOT_AGENT_ID) {
+      this.createdAgents.push(createdAgentId);
+    }
 
     return { id: createdAgentId, name: config.name };
   }
@@ -581,6 +584,9 @@ export class TestHarness {
    * Delete an agent using the p1_agent tool via root-agent.
    */
   async deleteAgent(agentId: string): Promise<void> {
+    if (!agentId || agentId.trim().toLowerCase() === ROOT_AGENT_ID) {
+      return;
+    }
     try {
       const result = await this.executeTool(
         'p1_agent',
@@ -598,6 +604,20 @@ export class TestHarness {
     }
   }
 
+  private deleteAgentDirectoryFallback(agentId: string): void {
+    if (!agentId || agentId.trim().toLowerCase() === ROOT_AGENT_ID) {
+      return;
+    }
+    const userDataPath = process.env.AGLIT_USER_DATA_PATH ?? getDefaultUserDataPath();
+    const agentPath = path.join(userDataPath, 'agents', agentId);
+    try {
+      fs.rmSync(agentPath, { recursive: true, force: true });
+      console.log(`   Deleted test agent directory fallback: ${agentId}`);
+    } catch {
+      // Ignore fallback cleanup errors.
+    }
+  }
+
   /**
    * Clean up all agents created during the test.
    */
@@ -609,23 +629,26 @@ export class TestHarness {
 
     const sessionIds = Array.from(this.trackedSessionIds);
     this.trackedSessionIds.clear();
+    const preserveDebugChats = this.keepDebugChats;
+    const agentsToDelete = Array.from(
+      new Set(this.createdAgents.filter(agentId => agentId.trim().toLowerCase() !== ROOT_AGENT_ID))
+    );
 
-    if (this.keepDebugChats) {
-      if (sessionIds.length > 0 || this.createdAgents.length > 0) {
-        console.log(
-          `[TestHarness] Preserving debug artifacts (sessions=${sessionIds.length}, agents=${this.createdAgents.length}). ` +
-            'Set AGLIT_E2E_KEEP_DEBUG_CHATS=0 to restore automatic cleanup.'
-        );
-      }
-      this.createdAgents = [];
-      this.createdCustomTools = [];
-      TestHarness.activeHarnesses.delete(this);
-      closeLocalSdkIpcConnections?.();
-      return;
+    if (preserveDebugChats && (sessionIds.length > 0 || this.createdCustomTools.length > 0)) {
+      console.log(
+        `[TestHarness] Preserving debug session artifacts (sessions=${sessionIds.length}, customTools=${this.createdCustomTools.length}). ` +
+          'Set AGLIT_E2E_KEEP_DEBUG_CHATS=0 to restore automatic session/tool cleanup.'
+      );
+    }
+    if (agentsToDelete.length > 0) {
+      console.log(`[TestHarness] Cleaning up ${agentsToDelete.length} test agent(s).`);
     }
 
     const serverHealthy = await this.checkServerHealth().catch(() => false);
     if (!serverHealthy) {
+      for (const agentId of agentsToDelete) {
+        this.deleteAgentDirectoryFallback(agentId);
+      }
       this.createdAgents = [];
       this.createdCustomTools = [];
       TestHarness.activeHarnesses.delete(this);
@@ -633,23 +656,28 @@ export class TestHarness {
       return;
     }
 
-    for (const sessionId of sessionIds) {
-      try {
-        await this.deleteBrowserSessionResources(sessionId);
-        await this.deleteDesktopSessionResources(sessionId);
-        await this.deleteTerminalSessionResources(sessionId);
-      } catch {
-        // Swallow cleanup errors to avoid masking test failures.
+    if (!preserveDebugChats) {
+      for (const sessionId of sessionIds) {
+        try {
+          await this.deleteBrowserSessionResources(sessionId);
+          await this.deleteDesktopSessionResources(sessionId);
+          await this.deleteTerminalSessionResources(sessionId);
+        } catch {
+          // Swallow cleanup errors to avoid masking test failures.
+        }
       }
     }
 
-    for (const agentId of this.createdAgents) {
+    for (const agentId of agentsToDelete) {
       await this.deleteAgent(agentId);
+      this.deleteAgentDirectoryFallback(agentId);
     }
     this.createdAgents = [];
 
-    for (const tool of this.createdCustomTools) {
-      await this.deleteCustomTool(tool.toolId, tool.version);
+    if (!preserveDebugChats) {
+      for (const tool of this.createdCustomTools) {
+        await this.deleteCustomTool(tool.toolId, tool.version);
+      }
     }
     this.createdCustomTools = [];
 

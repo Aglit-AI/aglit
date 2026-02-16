@@ -9,7 +9,7 @@ import { getPythonEnv, fixVenvConfig } from '../../../../../utils/python-env';
 import { withWindowsHideSpawn } from '../../../../../utils/subprocess';
 import { setTimeout as delay } from 'timers/promises';
 import { execFile } from 'child_process';
-import { expandTechnicalSeparatorsForSpeech } from '../../../../voice/tts-speech-normalization';
+import { expandTechnicalSeparatorsForSpeech } from '../../../../voice/speech-text-normalizer';
 import {
   ensureKokoroMLXModels,
   getMLXAvailabilityDetails,

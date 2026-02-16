@@ -348,7 +348,7 @@ describe('AvatarTool', () => {
   });
 
   describe('speak action motion params', () => {
-    it('requires speak_action (or animation) for speak', async () => {
+    it('defaults speak_action when motion metadata is omitted', async () => {
       const result = await tool.execute(
         {
           action: 'speak',
@@ -360,13 +360,13 @@ describe('AvatarTool', () => {
         { sessionId: 'test-session', agentId: 'test-agent' }
       );
 
-      expect(result.isError).toBe(true);
-      const content = result.content as any[];
-      const textContent = content.find(c => c.type === 'text');
-      expect(textContent?.text).toContain('speak_action parameter is required for action=speak');
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      expect(meta?.result?.speak_action).toBe('nod');
+      expect(meta?.result?.speak_emotion).toBe('happy');
     });
 
-    it('requires speak_emotion (or emotion) for speak', async () => {
+    it('defaults speak_emotion when emotion metadata is omitted', async () => {
       const result = await tool.execute(
         {
           action: 'speak',
@@ -378,10 +378,10 @@ describe('AvatarTool', () => {
         { sessionId: 'test-session', agentId: 'test-agent' }
       );
 
-      expect(result.isError).toBe(true);
-      const content = result.content as any[];
-      const textContent = content.find(c => c.type === 'text');
-      expect(textContent?.text).toContain('speak_emotion parameter is required for action=speak');
+      expect(result.isError).toBe(false);
+      const meta = (result as any)._meta;
+      expect(meta?.result?.speak_action).toBe('wave');
+      expect(meta?.result?.speak_emotion).toBe('neutral');
     });
 
     it('applies dedicated speak_action and speak_emotion params', async () => {

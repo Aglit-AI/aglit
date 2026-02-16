@@ -30,7 +30,11 @@ import {
 } from '@aglit-ai/types';
 
 import { normalizeToolIdentifier } from '../toolIdentifiers';
-import { resolveToolReason } from '../utils/toolReason';
+import {
+  resolvePendingApprovalRequest,
+  resolvePendingToolReason,
+  resolveToolReason,
+} from '../utils/toolReason';
 import { UserInfoForSubstitution, stripAllTTSFormatting } from '../utils/ttsTextUtils';
 import { AvatarScene } from './AvatarScene';
 import { BodyMimicCapture } from './BodyMimicCapture';
@@ -1648,6 +1652,12 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   }, [effectivelySpeaking, spokenDialogHold, spokenDialogPendingPlayback]);
 
   const errorDialogText = effectiveVoiceError ? `Error: ${effectiveVoiceError}` : '';
+  const approvalDialogText =
+    showApprovalActions && effectivePendingApproval
+      ? (resolvePendingApprovalRequest(effectivePendingApproval) ??
+        resolvePendingToolReason(effectivePendingApproval) ??
+        '')
+      : '';
   const shouldHoldSpokenDialog =
     Boolean(spokenDialogHold) && (effectivelySpeaking || spokenDialogPendingPlayback);
   const dialogSourceText = shouldHoldSpokenDialog ? spokenDialogHold! : resolvedDialogText;
@@ -1657,7 +1667,11 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   });
   const awaitingUserMessage = conversation?.sessionContext?.awaitingUserMessage === true;
   const shouldShowFillerText =
-    !displayDialogText && effectiveIsLoading && isWaitingForResponse && !awaitingUserMessage;
+    !approvalDialogText &&
+    !displayDialogText &&
+    effectiveIsLoading &&
+    isWaitingForResponse &&
+    !awaitingUserMessage;
   const fillerText = shouldShowFillerText
     ? stripAllTTSFormatting(
         getAgentFillerPhrase(fillerPhrases) ?? 'Give me a second...',
@@ -1665,8 +1679,10 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         { preserveWhitespace: true }
       )
     : '';
-  const isItalicDialogText = !errorDialogText && dialogSourceKind !== 'spoken' && !fillerText;
-  const effectiveDialogText = errorDialogText || displayDialogText || fillerText || '';
+  const isItalicDialogText =
+    !errorDialogText && !approvalDialogText && dialogSourceKind !== 'spoken' && !fillerText;
+  const effectiveDialogText =
+    errorDialogText || approvalDialogText || displayDialogText || fillerText || '';
 
   useEffect(() => {
     if (!VOICE_DEBUG) {

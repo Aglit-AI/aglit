@@ -70,6 +70,17 @@ describe('pendingApprovalRecovery', () => {
     expect(candidate?.tool?.resolvedId).toBe('p1_code');
   });
 
+  it('does not recover from tool executions when fallback is disabled', () => {
+    const candidate = selectPendingApprovalCandidate({
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      toolExecutions: [buildExecution({ id: 'pending-exec' })],
+      allowToolExecutionFallback: false,
+    });
+
+    expect(candidate).toBeNull();
+  });
+
   it('ignores created events that were later resolved in the same buffer', () => {
     const keep = buildPausedAction({ id: 'keep' });
     const drop = buildPausedAction({ id: 'drop' });
@@ -100,6 +111,26 @@ describe('pendingApprovalRecovery', () => {
       agentId: 'agent-1',
       sessionId: 'session-1',
       isResolvedApproval: id => id === 'resolved-id',
+    });
+
+    expect(candidate).toBeNull();
+  });
+
+  it('does not resurrect tool execution fallback when buffered events resolved the same id', () => {
+    const candidate = selectPendingApprovalCandidate({
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      toolExecutions: [buildExecution({ id: 'approval-1' })],
+      bufferedEvents: [
+        {
+          type: 'paused_action_resolved',
+          data: buildPausedAction({
+            id: 'approval-1',
+            status: 'approved',
+            updatedAt: new Date('2026-02-16T08:00:10.000Z'),
+          }),
+        },
+      ],
     });
 
     expect(candidate).toBeNull();

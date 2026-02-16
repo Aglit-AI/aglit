@@ -48,6 +48,8 @@ type WakeWordAgent = {
   wakeWords: string[];
 };
 
+const ROOT_AGENT_ID = 'root-agent';
+
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
 const AUTO_WAKE_WORD_BLOCKLIST = new Set([
   'voice',
@@ -261,12 +263,36 @@ export function WakeWordSummonListener() {
       }
       const wakeWordDataSnapshot = wakeWordDataRef.current;
       const normalized = normalizeWakeWord(wakeWord);
+      const chooseBestMatch = (matches: WakeWordAgent[]): WakeWordAgent => {
+        if (matches.length <= 1) {
+          return matches[0]!;
+        }
+
+        // "Hey Lucas"/Lucas should always prioritize the canonical root agent when ambiguous.
+        const isLucasLike = normalized.includes('lucas') || LUCAS_FUZZY_PATTERNS.has(normalized);
+        if (isLucasLike) {
+          const rootMatch = matches.find(match => match.id === ROOT_AGENT_ID);
+          if (rootMatch) {
+            return rootMatch;
+          }
+
+          const lucasNamedMatch = matches.find(match =>
+            normalizeWakeWord(match.name ?? '').includes('lucas')
+          );
+          if (lucasNamedMatch) {
+            return lucasNamedMatch;
+          }
+        }
+
+        return matches[0]!;
+      };
+
       const directMatches = wakeWordDataSnapshot.wakeWordToAgents.get(normalized);
       if (directMatches && directMatches.length > 0) {
-        return directMatches[0];
+        return chooseBestMatch(directMatches);
       }
       if (wakeWordDataSnapshot.lucasAgents.length > 0 && LUCAS_FUZZY_PATTERNS.has(normalized)) {
-        return wakeWordDataSnapshot.lucasAgents[0];
+        return chooseBestMatch(wakeWordDataSnapshot.lucasAgents);
       }
       return null;
     },

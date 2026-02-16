@@ -23,6 +23,7 @@ import {
 import { ROOT_AGENT_FILLER_PHRASES } from '../agent/system/root-agent';
 import { container } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
+import { normalizeSpeechTextForTts } from './speech-text-normalizer';
 
 // ─── Logging ──────────────────────────────────────────────────────────────────
 
@@ -423,15 +424,22 @@ class VoiceTTSService {
         // Strip action/emotion markers (e.g., ${action:typing}) - these control animations, not speech
         processedText = stripNamespaceMarkers(processedText);
 
-        // Keep spoken text aligned with visible bot text in voice chat.
+        // Keep visible text aligned with bot text in voice chat.
         const cleanedText = processedText.replace(/\s+/g, ' ').trim();
         if (!cleanedText) {
           item.resolve();
           continue;
         }
 
+        // Normalize technical strings specifically for speech synthesis.
+        const normalizedSpeechText = normalizeSpeechTextForTts(cleanedText);
+        if (!normalizedSpeechText) {
+          item.resolve();
+          continue;
+        }
+
         // Split speech items into sentences for lower UPL
-        const chunks = splitIntoSentenceChunks(cleanedText);
+        const chunks = splitIntoSentenceChunks(normalizedSpeechText);
 
         if (chunks.length === 0) {
           item.resolve();

@@ -782,9 +782,16 @@ const composeToolReason = (reason: string, parentReason?: string): string => {
   if (!parentReason) {
     return normalizedReason;
   }
-  // For custom tools, keep child tool calls pinned to the parent reason to avoid
-  // per-subtool reason churn in chat/live-stream UI.
-  return parentReason;
+  const normalizedParentReason = parentReason.trim();
+  if (!normalizedReason) {
+    return normalizedParentReason;
+  }
+  if (normalizedReason.toLowerCase() === normalizedParentReason.toLowerCase()) {
+    return normalizedParentReason;
+  }
+  // Keep child-level reason detail so long-running custom tools show progress
+  // instead of repeating the same parent reason for every sub-step.
+  return normalizedReason;
 };
 
 export const composeToolReasonForTest = composeToolReason;
@@ -877,6 +884,9 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       ...(request.hiddenFromConversation === true ? { hiddenFromConversation: true } : {}),
     },
     context: { agentId, sessionId },
+    // AgentManagementService currently reads hidden flags from _meta.
+    // Keep params.hiddenFromConversation for backward compatibility.
+    ...(request.hiddenFromConversation === true ? { _meta: { hiddenFromConversation: true } } : {}),
   };
 
   const debug =

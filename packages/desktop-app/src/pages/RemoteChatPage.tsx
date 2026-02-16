@@ -510,6 +510,7 @@ export function RemoteChatPage() {
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
+  const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
   const cacheHydratedRef = useRef(false);
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
@@ -2707,19 +2708,23 @@ export function RemoteChatPage() {
   useEffect(() => {
     if (!sessionIdParam || !agentId) {
       setInitialSessionSnapshot(null);
+      setIsInitialSessionSnapshotLoading(false);
       return;
     }
     if (!explicitSessionIdsRef.current.has(sessionIdParam)) {
       setInitialSessionSnapshot(null);
+      setIsInitialSessionSnapshotLoading(false);
       return;
     }
     if (!isAuthenticated) {
+      setIsInitialSessionSnapshotLoading(false);
       return;
     }
 
     let cancelled = false;
 
     const fetchConversation = async () => {
+      setIsInitialSessionSnapshotLoading(true);
       try {
         // Use the unified ChatAPI which handles signing headers automatically
         const chatApi = getChatAPI();
@@ -2742,6 +2747,10 @@ export function RemoteChatPage() {
         }
         console.warn('[RemoteChatPage] Failed to preload session conversation:', error);
         setInitialSessionSnapshot(null);
+      } finally {
+        if (!cancelled) {
+          setIsInitialSessionSnapshotLoading(false);
+        }
       }
     };
 
@@ -3113,9 +3122,15 @@ export function RemoteChatPage() {
   const hasMainContent = isAuthenticated && agent && agentId;
   const showBackground = true;
 
-  // Previously showed a blocking "Loading conversation" screen when preloading sessions.
-  // This caused a flicker after sending messages, so keep the chat visible instead.
-  const showSessionLoading = false;
+  // Show a scoped loading state only while fetching an explicitly selected session.
+  // This avoids empty-state/example-phrase flashes on old-session clicks without
+  // reintroducing loading flicker on normal in-session sends.
+  const showSessionLoading = Boolean(
+    sessionIdParam &&
+    explicitSessionIdsRef.current.has(sessionIdParam) &&
+    isInitialSessionSnapshotLoading &&
+    !initialSessionSnapshot
+  );
 
   return (
     <div

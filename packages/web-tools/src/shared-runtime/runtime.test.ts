@@ -92,12 +92,18 @@ describe('web tool runtime wrapper', () => {
     expect(persisted.customToolId).toBe('unknown-web-tool');
   });
 
-  it('uses parent reason for child tool calls when provided', () => {
-    expect(composeToolReasonForTest('Child action detail', 'Parent reason')).toBe('Parent reason');
+  it('uses child reason for child tool calls when provided', () => {
+    expect(composeToolReasonForTest('Child action detail', 'Parent reason')).toBe(
+      'Child action detail'
+    );
   });
 
   it('uses child reason when no parent reason is set', () => {
     expect(composeToolReasonForTest('Child action detail')).toBe('Child action detail');
+  });
+
+  it('falls back to parent reason when child reason is blank', () => {
+    expect(composeToolReasonForTest('   ', 'Parent reason')).toBe('Parent reason');
   });
 
   it('resolves relative select_file paths from the active session root when available', () => {

@@ -348,6 +348,9 @@ type AvatarAnimation =
   | 'typing'
   | 'running';
 
+const DEFAULT_SPEAK_ACTION: AvatarAnimation = 'nod';
+const DEFAULT_SPEAK_EMOTION: AvatarEmotion = 'neutral';
+
 interface BackgroundConfig {
   type: 'color' | 'image';
   color?: string;
@@ -714,26 +717,14 @@ export class AvatarTool extends BaseTool {
         });
       }
 
-      const resolvedSpeakAction = speak_action ?? dip_action ?? animation;
-      const resolvedSpeakEmotion = speak_emotion ?? dip_emotion ?? emotion;
-
-      if (action === 'speak' && !resolvedSpeakAction) {
-        return this.createErrorResult(
-          'speak_action parameter is required for action=speak (or provide animation/dip_action)',
-          {
-            windowId: 'system',
-          }
-        );
-      }
-
-      if (action === 'speak' && !resolvedSpeakEmotion) {
-        return this.createErrorResult(
-          'speak_emotion parameter is required for action=speak (or provide emotion/dip_emotion)',
-          {
-            windowId: 'system',
-          }
-        );
-      }
+      const resolvedSpeakAction: AvatarAnimation | undefined =
+        action === 'speak'
+          ? (speak_action ?? dip_action ?? animation ?? DEFAULT_SPEAK_ACTION)
+          : (speak_action ?? dip_action ?? animation);
+      const resolvedSpeakEmotion: AvatarEmotion | undefined =
+        action === 'speak'
+          ? (speak_emotion ?? dip_emotion ?? emotion ?? DEFAULT_SPEAK_EMOTION)
+          : (speak_emotion ?? dip_emotion ?? emotion);
 
       if (action === 'look_at' && !target) {
         return this.createErrorResult('target parameter is required for action=look_at', {
@@ -957,8 +948,8 @@ export class AvatarTool extends BaseTool {
         case 'speak': {
           // Substitute variables in text (e.g., ${name} -> "John Doe", ${firstName || 'there'} -> "John")
           const processedText = await substituteVariables(text!);
-          const speakAnimation = speak_action ?? dip_action ?? animation;
-          const speakEmotion = speak_emotion ?? dip_emotion ?? emotion;
+          const speakAnimation = resolvedSpeakAction;
+          const speakEmotion = resolvedSpeakEmotion;
           const shouldUseDipMotion =
             motion_engine === 'dip' ||
             Boolean(dip_path || dip_payload || dip_action || dip_emotion);

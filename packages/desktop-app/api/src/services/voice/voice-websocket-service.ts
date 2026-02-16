@@ -5485,6 +5485,21 @@ class VoiceWebSocketService {
       voiceLog(`👂 [WakeWord] Duplicate wake_word_detected event suppressed`);
     }
 
+    // The summon-listener session should only detect and dispatch.
+    // The actual utterance processing happens after the UI opens/binds a real chat session.
+    if (this.isWakeWordSummonListenerSession(session)) {
+      voiceLog(
+        `👂 [WakeWord] Summon-listener detected wake word; deferring utterance processing to summoned session`
+      );
+      session.wakeWordDetected = false;
+      this.sendJson(session.ws, {
+        type: 'wake_word_listening',
+        active: true,
+        wakeWords: session.wakeWords,
+      });
+      return;
+    }
+
     // Process immediately - the transcription already has the complete query
     const fallbackRoute = this.resolveInvocationRoute(session);
     void this.processWakeWordUtterance(session, fullText.trim(), fallbackRoute ?? undefined);
@@ -5517,9 +5532,29 @@ class VoiceWebSocketService {
       voiceLog(`👂 [WakeWord] Duplicate post-detect wake_word_detected event suppressed`);
     }
 
+    // The summon-listener session should never consume prewarmed routes directly.
+    if (this.isWakeWordSummonListenerSession(session)) {
+      voiceLog(
+        `👂 [WakeWord] Summon-listener post-detect finalized; deferring utterance processing to summoned session`
+      );
+      session.wakeWordDetected = false;
+      this.sendJson(session.ws, {
+        type: 'wake_word_listening',
+        active: true,
+        wakeWords: session.wakeWords,
+      });
+      return;
+    }
+
     // Process the utterance
     const route = this.resolveInvocationRoute(session);
     void this.processWakeWordUtterance(session, fullText.trim(), route ?? undefined);
+  }
+
+  private isWakeWordSummonListenerSession(session: VoiceSession): boolean {
+    const sessionId = (session.config.sessionId || '').trim().toLowerCase();
+    const agentId = (session.config.agentId || '').trim().toLowerCase();
+    return sessionId === 'wake-word-summon-listener' || agentId === 'wake-word-summon-listener';
   }
 
   private emitWakeWordDetected(

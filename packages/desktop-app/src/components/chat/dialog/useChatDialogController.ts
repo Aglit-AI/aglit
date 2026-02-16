@@ -2097,6 +2097,9 @@ export function useChatDialogController({
       currentPausedAction: currentSession?.pausedAction,
       toolExecutions: currentSession?.toolExecutions ?? [],
       isResolvedApproval: wasResolvedApproval,
+      allowToolExecutionFallback:
+        currentSession?.sessionContext?.hasPendingApproval === true ||
+        currentSession?.pausedAction?.status === 'pending',
     });
     if (!candidate) {
       return;
@@ -8615,6 +8618,11 @@ export function useChatDialogController({
       toolExecutions: currentSession?.toolExecutions ?? [],
       bufferedEvents: events,
       isResolvedApproval: wasResolvedApproval,
+      allowToolExecutionFallback:
+        storeActiveSession?.hasPendingApproval === true ||
+        currentSession?.sessionContext?.hasPendingApproval === true ||
+        currentSession?.pausedAction?.status === 'pending' ||
+        storeActiveSession?.pausedAction?.status === 'pending',
     });
     if (recoveredApproval) {
       delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];

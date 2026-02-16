@@ -2711,7 +2711,12 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
                 agentId,
                 toolName: 'p1_avatar',
                 sessionId: actualSessionId,
-                args: { action: 'speak', text: spokenOverview },
+                args: {
+                  action: 'speak',
+                  text: spokenOverview,
+                  speak_action: 'nod',
+                  speak_emotion: 'neutral',
+                },
                 toolReason: 'Shortcut overview',
               });
               if (overviewResult.error) {

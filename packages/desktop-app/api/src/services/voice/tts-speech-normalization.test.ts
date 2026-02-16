@@ -1,7 +1,10 @@
 /// <reference types="jest" />
 /** @jest-environment node */
 
-import { expandTechnicalSeparatorsForSpeech } from './tts-speech-normalization';
+import {
+  expandTechnicalSeparatorsForSpeech,
+  normalizeSpeechTextForTts,
+} from './speech-text-normalizer';
 
 describe('tts speech normalization', () => {
   it('speaks dot-separated tokens explicitly', () => {
@@ -25,6 +28,12 @@ describe('tts speech normalization', () => {
   it('spells out AI as letters', () => {
     expect(expandTechnicalSeparatorsForSpeech('Open the AI settings')).toBe(
       'Open the A I settings'
+    );
+  });
+
+  it('normalizes Meshy.ai in approval-style text', () => {
+    expect(normalizeSpeechTextForTts('I need to use Meshy.ai to generate this model.')).toBe(
+      'I need to use Meshy dot A I to generate this model.'
     );
   });
 });

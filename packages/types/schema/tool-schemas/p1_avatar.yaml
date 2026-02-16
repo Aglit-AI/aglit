@@ -103,11 +103,11 @@ p1_avatar:
             celebrate,
             listening
           ]
-        description: "Animation to play while action=speak (required for speak; animation is accepted as compatibility fallback)."
+        description: "Animation to play while action=speak (preferred; falls back to animation/dip_action, then a default)."
       speak_emotion:
         type: string
         enum: [ neutral, happy, sad, angry, surprised, thinking, confused ]
-        description: "Emotion to apply while action=speak (required for speak; emotion is accepted as compatibility fallback)."
+        description: "Emotion to apply while action=speak (preferred; falls back to emotion/dip_emotion, then neutral)."
       motion_engine:
         type: string
         enum: [ native, dip ]

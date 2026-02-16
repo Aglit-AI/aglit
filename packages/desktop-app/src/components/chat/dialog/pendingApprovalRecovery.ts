@@ -13,6 +13,7 @@ type SelectPendingApprovalCandidateParams = {
   toolExecutions?: ToolExecutionRecord[];
   bufferedEvents?: StreamEventLike[];
   isResolvedApproval?: (id: string) => boolean;
+  allowToolExecutionFallback?: boolean;
 };
 
 const toDate = (value: unknown): Date => {
@@ -100,6 +101,9 @@ export const buildPendingApprovalFromExecution = ({
   sessionId?: string | null;
   isResolvedApproval: (id: string) => boolean;
 }): SessionPausedAction | null => {
+  if (execution.hiddenFromConversation === true) {
+    return null;
+  }
   if (!requiresApproval(execution) || execution.approvalStatus !== 'pending') {
     return null;
   }
@@ -163,47 +167,66 @@ export const selectPendingApprovalCandidate = ({
   toolExecutions = [],
   bufferedEvents = [],
   isResolvedApproval = () => false,
+  allowToolExecutionFallback = true,
 }: SelectPendingApprovalCandidateParams): SessionPausedAction | null => {
-  const currentCandidate = toPendingPausedAction(currentPausedAction, isResolvedApproval);
-  if (currentCandidate) {
-    return currentCandidate;
-  }
-
-  const storeCandidate = toPendingPausedAction(storePausedAction, isResolvedApproval);
-  if (storeCandidate) {
-    return storeCandidate;
-  }
-
-  for (let index = toolExecutions.length - 1; index >= 0; index -= 1) {
-    const execution = toolExecutions[index];
-    const candidate = buildPendingApprovalFromExecution({
-      execution,
-      agentId,
-      sessionId,
-      isResolvedApproval,
-    });
-    if (candidate) {
-      return candidate;
-    }
-  }
-
   const resolvedIdsFromEvents = new Set<string>();
   for (let index = bufferedEvents.length - 1; index >= 0; index -= 1) {
     const event = bufferedEvents[index];
     const type = typeof event?.type === 'string' ? event.type.trim().toLowerCase() : '';
-    if (type === 'paused_action_resolved') {
-      const resolvedId = extractPausedActionId(event.data);
-      if (resolvedId) {
-        resolvedIdsFromEvents.add(resolvedId);
-      }
+    if (type !== 'paused_action_resolved') {
       continue;
     }
+    const resolvedId = extractPausedActionId(event.data);
+    if (resolvedId) {
+      resolvedIdsFromEvents.add(resolvedId);
+    }
+  }
+
+  const currentCandidate = toPendingPausedAction(
+    currentPausedAction,
+    isResolvedApproval,
+    resolvedIdsFromEvents
+  );
+  if (currentCandidate) {
+    return currentCandidate;
+  }
+
+  const storeCandidate = toPendingPausedAction(
+    storePausedAction,
+    isResolvedApproval,
+    resolvedIdsFromEvents
+  );
+  if (storeCandidate) {
+    return storeCandidate;
+  }
+
+  for (let index = bufferedEvents.length - 1; index >= 0; index -= 1) {
+    const event = bufferedEvents[index];
+    const type = typeof event?.type === 'string' ? event.type.trim().toLowerCase() : '';
     if (type !== 'paused_action_created') {
       continue;
     }
     const candidate = toPendingPausedAction(event.data, isResolvedApproval, resolvedIdsFromEvents);
     if (candidate) {
       return candidate;
+    }
+  }
+
+  if (allowToolExecutionFallback) {
+    const isResolved = (id: string): boolean => {
+      return resolvedIdsFromEvents.has(id) || isResolvedApproval(id);
+    };
+    for (let index = toolExecutions.length - 1; index >= 0; index -= 1) {
+      const execution = toolExecutions[index];
+      const candidate = buildPendingApprovalFromExecution({
+        execution,
+        agentId,
+        sessionId,
+        isResolvedApproval: isResolved,
+      });
+      if (candidate) {
+        return candidate;
+      }
     }
   }
 

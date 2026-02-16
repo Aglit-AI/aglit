@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { RegisteredEndpoint } from '@aglit-ai/types';
-import { expandTechnicalSeparatorsForSpeech } from '../../../../voice/tts-speech-normalization';
+import { normalizeSpeechTextForTts } from '../../../../voice/speech-text-normalizer';
 
 const CUSTOM_TTS_TIMEOUT_MS = 7000;
 
@@ -58,7 +58,7 @@ export async function speakWithCustomEndpoint(
   outputPath?: string
 ): Promise<SpeakWithCustomEndpointResult> {
   const synthesizeUrl = `${endpoint.endpointUrl.replace(/\/$/, '')}/v1/tts/synthesize`;
-  const normalizedText = expandTechnicalSeparatorsForSpeech(text);
+  const normalizedText = normalizeSpeechTextForTts(text);
 
   // Build request body
   const requestBody: CustomTTSRequest = {
