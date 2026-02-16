@@ -870,6 +870,9 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const toolArgs: ToolArguments = {
     ...requestArgs,
     x_aglit_ai_tool_reason: composeToolReason(request.reason, parentReason),
+    // Child tool calls are executed under an already-approved custom tool invocation.
+    // Mark them as user-initiated so they don't trigger nested approval loops.
+    __userInitiated: true,
   };
 
   const apiKey = resolveApiKey();

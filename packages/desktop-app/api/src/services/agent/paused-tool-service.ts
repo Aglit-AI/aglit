@@ -292,7 +292,9 @@ export class PausedToolService {
       return [];
     }
     const all = Array.from(this.pendingApprovals.values());
-    const filtered = all.filter(entry => entry.sessionId === sessionId);
+    const filtered = all.filter(
+      entry => entry.sessionId === sessionId && entry.status === 'pending'
+    );
     if (process.env.AGLIT_DEBUG_APPROVALS === '1') {
       const sampleSessionIds = all.slice(0, 20).map(entry => entry.sessionId);
       console.log(`🔍 [PausedToolService] listPendingApprovalsForSession(${sessionId}):`, {
@@ -307,7 +309,7 @@ export class PausedToolService {
 
   /** Debug: list all pending approvals regardless of session */
   listAllPendingApprovals(): PendingApprovalEntry[] {
-    return Array.from(this.pendingApprovals.values());
+    return Array.from(this.pendingApprovals.values()).filter(entry => entry.status === 'pending');
   }
 
   clearPendingApprovals(): void {

@@ -94,4 +94,18 @@ describe('PausedToolService pending-approval session sync', () => {
     expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(1);
     expect(service.listPendingApprovalsForSession('session-1')[0]?.id).toBe('approval-live');
   });
+
+  it('filters out resolved approvals from pending session queries', async () => {
+    const { storage } = createStorageMock();
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    service.registerPendingApproval(buildEntry({ id: 'approval-pending', status: 'pending' }));
+    service.registerPendingApproval(buildEntry({ id: 'approval-resolved', status: 'pending' }));
+    service.resolvePendingApproval('approval-resolved', { status: 'approved' });
+
+    const pending = service.listPendingApprovalsForSession('session-1');
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.id).toBe('approval-pending');
+  });
 });
