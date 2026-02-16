@@ -634,6 +634,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedPendingCount,
     queueing,
     refreshQueuedMessages,
+    hasOlderHistory,
+    loadingOlderHistory,
+    loadOlderHistory,
     awaitingUserMessage,
     ensureSessionForVoice,
     syncSessionId,
@@ -5025,6 +5028,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       exampleCarouselVariant={exampleCarouselVariant}
                       isDialogOpen={isOpen}
                       isSessionHydrating={hydratingSession}
+                      hasOlderHistory={hasOlderHistory}
+                      loadingOlderHistory={loadingOlderHistory}
+                      onLoadOlderHistory={loadOlderHistory}
                       hidePrewarmGreeting={hidePrewarmGreeting}
                       onOpenApprovalDialog={
                         effectivePendingApproval?.status === 'pending'
@@ -5071,6 +5077,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   exampleCarouselVariant={exampleCarouselVariant}
                   isDialogOpen={isOpen}
                   isSessionHydrating={hydratingSession}
+                  hasOlderHistory={hasOlderHistory}
+                  loadingOlderHistory={loadingOlderHistory}
+                  onLoadOlderHistory={loadOlderHistory}
                   hidePrewarmGreeting={hidePrewarmGreeting}
                   onOpenApprovalDialog={
                     effectivePendingApproval?.status === 'pending'

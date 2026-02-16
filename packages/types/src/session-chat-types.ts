@@ -200,7 +200,14 @@ export interface SessionRecording {
  */
 export interface SessionContext {
   project?: string; // Working directory/project path
+  totalMessages?: number; // Total number of persisted conversation messages
+  loadedMessageCount?: number; // Number of messages loaded in the current response window
+  hasOlderMessages?: boolean; // Whether older messages are available beyond the current window
+  nextMessageOffset?: number; // Newest-offset to request for older messages
   totalToolCalls?: number; // Total number of tool executions
+  loadedToolExecutionCount?: number; // Number of tool executions loaded in the current response window
+  hasOlderToolExecutions?: boolean; // Whether older tool executions are available beyond the current window
+  nextToolExecutionOffset?: number; // Newest-offset to request for older tool executions
   hasError?: boolean; // Whether any tool execution failed
   hasPendingApproval?: boolean; // Whether any tool execution is awaiting approval
   providerSettings?: ProviderModelSettings; // Preferred chat/vision provider+model for this session

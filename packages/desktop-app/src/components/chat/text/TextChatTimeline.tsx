@@ -974,6 +974,9 @@ interface TextChatTimelineProps {
   userMessageSentCounter?: number;
   isRequestInFlight?: boolean;
   isSessionHydrating?: boolean;
+  hasOlderHistory?: boolean;
+  loadingOlderHistory?: boolean;
+  onLoadOlderHistory?: () => Promise<void> | void;
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect?: (phrase: string) => void;
@@ -1362,6 +1365,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   userMessageSentCounter,
   isRequestInFlight = false,
   isSessionHydrating = false,
+  hasOlderHistory = false,
+  loadingOlderHistory = false,
+  onLoadOlderHistory,
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect,
@@ -1534,6 +1540,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   } = controller;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const updateIsAtBottomRef = useRef<() => void>(() => {});
+  const olderHistoryRestoreRef = useRef<{
+    previousScrollHeight: number;
+    previousScrollTop: number;
+    pending: boolean;
+  } | null>(null);
   const displayItems = useMemo(() => {
     if (!items.length) {
       return items;
@@ -2034,6 +2045,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     previousItemCountRef.current = displayItems.length;
   }, [displayItems.length, isAtBottom, scrollToTimelineEnd]);
 
+  useLayoutEffect(() => {
+    const restoreState = olderHistoryRestoreRef.current;
+    const container = scrollContainerRef.current;
+    if (!restoreState || !restoreState.pending || !container || loadingOlderHistory) {
+      return;
+    }
+
+    const heightDelta = container.scrollHeight - restoreState.previousScrollHeight;
+    if (heightDelta > 0) {
+      container.scrollTop = restoreState.previousScrollTop + heightDelta;
+    }
+    olderHistoryRestoreRef.current = null;
+  }, [displayItems.length, loadingOlderHistory]);
+
   useEffect(() => {
     if (!isAtBottom || !displayItems.length || !scrollContainerRef.current) {
       return;
@@ -2177,6 +2202,23 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       handleScroll();
     });
   }, []);
+
+  const handleLoadOlderHistory = useCallback(async () => {
+    if (!onLoadOlderHistory || loadingOlderHistory) {
+      return;
+    }
+
+    const container = scrollContainerRef.current;
+    if (container) {
+      olderHistoryRestoreRef.current = {
+        previousScrollHeight: container.scrollHeight,
+        previousScrollTop: container.scrollTop,
+        pending: true,
+      };
+    }
+
+    await Promise.resolve(onLoadOlderHistory());
+  }, [loadingOlderHistory, onLoadOlderHistory]);
 
   useEffect(() => {
     return () => {
@@ -2528,6 +2570,18 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
         <div className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}>
+          {(hasOlderHistory || loadingOlderHistory) && onLoadOlderHistory ? (
+            <div className={`pb-3 flex w-full justify-center ${timelineMessagePaddingClass}`}>
+              <button
+                type="button"
+                onClick={() => void handleLoadOlderHistory()}
+                disabled={loadingOlderHistory}
+                className="rounded-full border border-slate-700/80 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loadingOlderHistory ? 'Loading older history…' : 'Load older history'}
+              </button>
+            </div>
+          ) : null}
           {renderedItems}
           {streamingTextElement}
           {thinkingBannerElement}

@@ -116,6 +116,46 @@ type ConversationHydrationOptions = {
   includeMessages: boolean;
   includeToolExecutions: boolean;
   includeFullToolData: boolean;
+  messageLimit?: number;
+  messageOffset?: number;
+  toolExecutionLimit?: number;
+  toolExecutionOffset?: number;
+};
+
+const toNonNegativeInt = (value: unknown, fallback = 0): number => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  const normalized = Math.trunc(value);
+  return normalized >= 0 ? normalized : fallback;
+};
+
+const paginateFromNewest = <T>(
+  items: T[],
+  options: { limit?: number; offset?: number }
+): { items: T[]; hasOlder: boolean; nextOffset: number } => {
+  const offset = toNonNegativeInt(options.offset, 0);
+  const requestedLimit =
+    options.limit === undefined ? null : Math.max(0, toNonNegativeInt(options.limit, 0));
+  const total = items.length;
+  const effectiveEnd = Math.max(0, total - offset);
+
+  if (requestedLimit !== null && requestedLimit === 0) {
+    return { items: [], hasOlder: effectiveEnd > 0, nextOffset: offset };
+  }
+
+  const start =
+    requestedLimit === null
+      ? 0
+      : Math.max(0, Math.min(effectiveEnd, effectiveEnd - requestedLimit));
+  const pagedItems = items.slice(start, effectiveEnd);
+  const hasOlder = start > 0;
+
+  return {
+    items: pagedItems,
+    hasOlder,
+    nextOffset: offset + pagedItems.length,
+  };
 };
 
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
@@ -326,6 +366,10 @@ export class ChatHistoryService {
       includeMessages: options.includeMessages ?? true,
       includeToolExecutions: options.includeToolExecutions ?? true,
       includeFullToolData: options.includeFullToolData ?? true,
+      messageLimit: options.messageLimit,
+      messageOffset: options.messageOffset,
+      toolExecutionLimit: options.toolExecutionLimit,
+      toolExecutionOffset: options.toolExecutionOffset,
     };
     const sessionPath = this.storageManager.getFullFilePath([
       'agents',
@@ -361,7 +405,14 @@ export class ChatHistoryService {
         toolExecutions: [],
         pausedAction: null,
         sessionContext: {
+          totalMessages: 0,
+          loadedMessageCount: 0,
+          hasOlderMessages: false,
+          nextMessageOffset: 0,
           totalToolCalls: 0,
+          loadedToolExecutionCount: 0,
+          hasOlderToolExecutions: false,
+          nextToolExecutionOffset: 0,
           hasError: false,
           providerSettings: extractedInfo.providerSettings,
           hasPendingApproval: false,
@@ -623,6 +674,11 @@ export class ChatHistoryService {
     const startTime = Date.now();
     const { sessionId, agentId, sessionPath, createdAt, hasToolUseData, hasTerminalData } =
       metadata;
+    const hasPagedRequest =
+      options.messageLimit !== undefined ||
+      toNonNegativeInt(options.messageOffset, 0) > 0 ||
+      options.toolExecutionLimit !== undefined ||
+      toNonNegativeInt(options.toolExecutionOffset, 0) > 0;
 
     // Check conversation cache first (based on file mtime)
     const currentMtime = this.getSessionLastModified(sessionPath);
@@ -637,7 +693,10 @@ export class ChatHistoryService {
         cached.includesFullToolData;
 
       if (canServeMessages && canServeToolExecutions && canServeFullToolData) {
-        return this.projectConversationForOptions(cached.conversation, options);
+        return this.projectConversationForOptions(cached.conversation, options, {
+          totalMessages: cached.conversation.messages.length,
+          totalToolExecutions: cached.conversation.toolExecutions.length,
+        });
       }
     }
 
@@ -864,9 +923,20 @@ export class ChatHistoryService {
       return null;
     }
 
+    const totalToolExecutions = shouldHideUntilUserMessage ? 0 : allToolExecutions.length;
+    const pagedToolExecutions = paginateFromNewest(
+      shouldHideUntilUserMessage ? [] : allToolExecutions,
+      {
+        limit: options.toolExecutionLimit,
+        offset: options.toolExecutionOffset,
+      }
+    );
     const toolExecutions =
       options.includeToolExecutions && !shouldHideUntilUserMessage
-        ? this.stripFullToolDataForProjection(allToolExecutions, options.includeFullToolData)
+        ? this.stripFullToolDataForProjection(
+            pagedToolExecutions.items,
+            options.includeFullToolData
+          )
         : [];
 
     // Always check allToolExecutions for paused action, even when not including full tool data
@@ -922,7 +992,13 @@ export class ChatHistoryService {
     }
 
     // Use messages based on options
-    let messages = options.includeMessages && !shouldHideUntilUserMessage ? allMessages : [];
+    const totalMessages = shouldHideUntilUserMessage ? 0 : allMessages.length;
+    const pagedMessages = paginateFromNewest(shouldHideUntilUserMessage ? [] : allMessages, {
+      limit: options.messageLimit,
+      offset: options.messageOffset,
+    });
+    let messages =
+      options.includeMessages && !shouldHideUntilUserMessage ? pagedMessages.items : [];
 
     // Treat both "unknown" and explicit MCP providers as external MCP
     const providerKey = providerSettings?.chatProvider
@@ -1001,7 +1077,14 @@ ${toolsList}
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
     const sessionContext = {
-      totalToolCalls: allToolExecutions.length,
+      totalMessages,
+      loadedMessageCount: messages.length,
+      hasOlderMessages: options.includeMessages ? pagedMessages.hasOlder : false,
+      nextMessageOffset: options.includeMessages ? pagedMessages.nextOffset : 0,
+      totalToolCalls: totalToolExecutions,
+      loadedToolExecutionCount: toolExecutions.length,
+      hasOlderToolExecutions: options.includeToolExecutions ? pagedToolExecutions.hasOlder : false,
+      nextToolExecutionOffset: options.includeToolExecutions ? pagedToolExecutions.nextOffset : 0,
       hasError: allToolExecutions.some(t => t.isError),
       providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
@@ -1054,38 +1137,60 @@ ${toolsList}
       conversation.bugs = finalizationMetadata.bugs;
     }
 
-    // Cache the full conversation for future requests
-    // LRU-style cleanup: remove oldest entries if cache is too large
-    if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
-      const firstKey = this.conversationCache.keys().next().value;
-      if (firstKey) {
-        this.conversationCache.delete(firstKey);
+    // Cache only non-windowed responses to avoid polluting cache with partial windows.
+    if (!hasPagedRequest) {
+      // LRU-style cleanup: remove oldest entries if cache is too large
+      if (this.conversationCache.size >= ChatHistoryService.CONVERSATION_CACHE_MAX_SIZE) {
+        const firstKey = this.conversationCache.keys().next().value;
+        if (firstKey) {
+          this.conversationCache.delete(firstKey);
+        }
       }
+      this.conversationCache.set(sessionId, {
+        conversation,
+        mtime: currentMtime,
+        includesMessages: options.includeMessages,
+        includesToolExecutions: options.includeToolExecutions,
+        includesFullToolData: options.includeToolExecutions && options.includeFullToolData,
+      });
     }
-    this.conversationCache.set(sessionId, {
-      conversation,
-      mtime: currentMtime,
-      includesMessages: options.includeMessages,
-      includesToolExecutions: options.includeToolExecutions,
-      includesFullToolData: options.includeToolExecutions && options.includeFullToolData,
-    });
 
     return conversation;
   }
 
   private projectConversationForOptions(
     conversation: SessionConversation,
-    options: ConversationHydrationOptions
+    options: ConversationHydrationOptions,
+    totals?: { totalMessages: number; totalToolExecutions: number }
   ): SessionConversation {
+    const totalMessages = totals?.totalMessages ?? conversation.messages.length;
+    const totalToolExecutions = totals?.totalToolExecutions ?? conversation.toolExecutions.length;
+    const pagedMessages = paginateFromNewest(conversation.messages, {
+      limit: options.messageLimit,
+      offset: options.messageOffset,
+    });
+    const pagedTools = paginateFromNewest(conversation.toolExecutions, {
+      limit: options.toolExecutionLimit,
+      offset: options.toolExecutionOffset,
+    });
+
     return {
       ...conversation,
-      messages: options.includeMessages ? conversation.messages : [],
+      messages: options.includeMessages ? pagedMessages.items : [],
       toolExecutions: options.includeToolExecutions
-        ? this.stripFullToolDataForProjection(
-            conversation.toolExecutions,
-            options.includeFullToolData
-          )
+        ? this.stripFullToolDataForProjection(pagedTools.items, options.includeFullToolData)
         : [],
+      sessionContext: {
+        ...(conversation.sessionContext ?? {}),
+        totalMessages,
+        loadedMessageCount: options.includeMessages ? pagedMessages.items.length : 0,
+        hasOlderMessages: options.includeMessages ? pagedMessages.hasOlder : false,
+        nextMessageOffset: options.includeMessages ? pagedMessages.nextOffset : 0,
+        totalToolCalls: totalToolExecutions,
+        loadedToolExecutionCount: options.includeToolExecutions ? pagedTools.items.length : 0,
+        hasOlderToolExecutions: options.includeToolExecutions ? pagedTools.hasOlder : false,
+        nextToolExecutionOffset: options.includeToolExecutions ? pagedTools.nextOffset : 0,
+      },
     };
   }
 

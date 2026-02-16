@@ -449,6 +449,17 @@ export class ChatHistoryTool extends BaseTool {
       typeof args.includeToolExecutions === 'boolean' ? args.includeToolExecutions : true;
     const includeFullToolData =
       typeof args.includeFullToolData === 'boolean' ? args.includeFullToolData : true;
+    const parseNonNegativeInt = (value: unknown): number | undefined => {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return undefined;
+      }
+      const normalized = Math.trunc(value);
+      return normalized >= 0 ? normalized : undefined;
+    };
+    const messageLimit = parseNonNegativeInt(args.messageLimit);
+    const messageOffset = parseNonNegativeInt(args.messageOffset) ?? 0;
+    const toolExecutionLimit = parseNonNegativeInt(args.toolExecutionLimit);
+    const toolExecutionOffset = parseNonNegativeInt(args.toolExecutionOffset) ?? 0;
 
     if (!sessionId || !agentId) {
       return this.createErrorResult('sessionId and agentId are required for get.');
@@ -458,6 +469,10 @@ export class ChatHistoryTool extends BaseTool {
       includeMessages,
       includeToolExecutions,
       includeFullToolData,
+      messageLimit,
+      messageOffset,
+      toolExecutionLimit,
+      toolExecutionOffset,
     });
     if (!conversation) {
       return this.createErrorResult(`Session not found: ${sessionId}`);

@@ -195,6 +195,18 @@ p1_chat:
           includeFullToolData:
             type: boolean
             description: Hydrate full tool-use JSON payloads for each tool execution (default true).
+          messageLimit:
+            type: number
+            description: Number of newest messages to include.
+          messageOffset:
+            type: number
+            description: Newest-offset for message pagination (0 = latest).
+          toolExecutionLimit:
+            type: number
+            description: Number of newest tool executions to include.
+          toolExecutionOffset:
+            type: number
+            description: Newest-offset for tool pagination (0 = latest).
       - type: object
         additionalProperties: false
         required: [ action, query ]

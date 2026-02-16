@@ -78,6 +78,8 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
+const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
+const OLDER_SESSION_HISTORY_PAGE_SIZE = 80;
 const QUOTA_ERROR_TOKENS = [
   'quota exceeded',
   'resource exhausted',
@@ -944,6 +946,26 @@ type SessionContextSnapshot = {
   liveStreamSnapshots?: Record<string, LiveStream>;
 };
 
+type SessionHistoryPaginationState = {
+  loadedMessages: number;
+  loadedToolExecutions: number;
+  totalMessages: number;
+  totalToolExecutions: number;
+  hasOlderMessages: boolean;
+  hasOlderToolExecutions: boolean;
+  loadingOlder: boolean;
+};
+
+const defaultHistoryPaginationState = (): SessionHistoryPaginationState => ({
+  loadedMessages: 0,
+  loadedToolExecutions: 0,
+  totalMessages: 0,
+  totalToolExecutions: 0,
+  hasOlderMessages: false,
+  hasOlderToolExecutions: false,
+  loadingOlder: false,
+});
+
 const ensureDate = (value: Date | string | number): Date => {
   if (value instanceof Date) {
     return value;
@@ -1741,6 +1763,9 @@ type ChatDialogController = {
   queueing: boolean;
   wasManuallyStoppedSession: boolean;
   hydratingSession: boolean;
+  hasOlderHistory: boolean;
+  loadingOlderHistory: boolean;
+  loadOlderHistory: () => Promise<void>;
   stopLatchActive: boolean;
   awaitingUserMessage: boolean;
   /** Ensure a chat session exists for voice mode; returns the sessionId */
@@ -2109,6 +2134,9 @@ export function useChatDialogController({
   const previousIsOpenRef = useRef(false);
   const sessionResetOpenRef = useRef(false);
   const hydratedSessionsRef = useRef<Set<string>>(new Set());
+  const [historyPaginationBySession, setHistoryPaginationBySession] = useState<
+    Record<string, SessionHistoryPaginationState>
+  >({});
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
@@ -4071,6 +4099,59 @@ export function useChatDialogController({
     ]
   );
 
+  const deriveHistoryPaginationState = useCallback(
+    (
+      conversation: SessionConversation,
+      current?: SessionHistoryPaginationState
+    ): SessionHistoryPaginationState => {
+      const context = conversation.sessionContext ?? {};
+      const totalMessages =
+        typeof context.totalMessages === 'number' && Number.isFinite(context.totalMessages)
+          ? Math.max(0, Math.trunc(context.totalMessages))
+          : (conversation.messages?.length ?? 0);
+      const totalToolExecutions =
+        typeof context.totalToolCalls === 'number' && Number.isFinite(context.totalToolCalls)
+          ? Math.max(0, Math.trunc(context.totalToolCalls))
+          : (conversation.toolExecutions?.length ?? 0);
+      const loadedMessages =
+        typeof context.nextMessageOffset === 'number' && Number.isFinite(context.nextMessageOffset)
+          ? Math.max(0, Math.trunc(context.nextMessageOffset))
+          : typeof context.loadedMessageCount === 'number' &&
+              Number.isFinite(context.loadedMessageCount)
+            ? Math.max(0, Math.trunc(context.loadedMessageCount))
+            : (conversation.messages?.length ?? 0);
+      const loadedToolExecutions =
+        typeof context.nextToolExecutionOffset === 'number' &&
+        Number.isFinite(context.nextToolExecutionOffset)
+          ? Math.max(0, Math.trunc(context.nextToolExecutionOffset))
+          : typeof context.loadedToolExecutionCount === 'number' &&
+              Number.isFinite(context.loadedToolExecutionCount)
+            ? Math.max(0, Math.trunc(context.loadedToolExecutionCount))
+            : (conversation.toolExecutions?.length ?? 0);
+      const hasOlderMessages =
+        typeof context.hasOlderMessages === 'boolean'
+          ? context.hasOlderMessages
+          : loadedMessages < totalMessages;
+      const hasOlderToolExecutions =
+        typeof context.hasOlderToolExecutions === 'boolean'
+          ? context.hasOlderToolExecutions
+          : loadedToolExecutions < totalToolExecutions;
+
+      return {
+        loadedMessages: current ? Math.max(current.loadedMessages, loadedMessages) : loadedMessages,
+        loadedToolExecutions: current
+          ? Math.max(current.loadedToolExecutions, loadedToolExecutions)
+          : loadedToolExecutions,
+        totalMessages,
+        totalToolExecutions,
+        hasOlderMessages,
+        hasOlderToolExecutions,
+        loadingOlder: current?.loadingOlder === true,
+      };
+    },
+    []
+  );
+
   const hydrateSession = useCallback(
     async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId || !agentId) {
@@ -4110,6 +4191,10 @@ export function useChatDialogController({
             includeMessages: true,
             includeToolExecutions: true,
             includeFullToolData: false,
+            messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            messageOffset: 0,
+            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            toolExecutionOffset: 0,
           },
           'UI: Hydrate session history'
         );
@@ -4119,6 +4204,13 @@ export function useChatDialogController({
             hydratedSessionsRef.current.add(targetSessionId);
             hydrationRetryAttemptsRef.current[targetSessionId] = 0;
             initializeSessionFromConversation(conversation, { fromServer: true });
+            setHistoryPaginationBySession(prev => ({
+              ...prev,
+              [targetSessionId]: deriveHistoryPaginationState(
+                conversation,
+                prev[targetSessionId] ?? defaultHistoryPaginationState()
+              ),
+            }));
             const streamsAgentId = conversation.agentId ?? agentId;
             if (streamsAgentId) {
               void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
@@ -4158,8 +4250,251 @@ export function useChatDialogController({
         setHydratingSession(anyHydrating);
       }
     },
-    [agentId, hydrateSessionLiveStreams, initializeSessionFromConversation]
+    [
+      agentId,
+      deriveHistoryPaginationState,
+      hydrateSessionLiveStreams,
+      initializeSessionFromConversation,
+    ]
   );
+
+  const loadOlderHistory = useCallback(async () => {
+    const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+    const targetAgentId = currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
+    if (!targetSessionId || !targetAgentId) {
+      return;
+    }
+
+    const currentPaging =
+      historyPaginationBySession[targetSessionId] ?? defaultHistoryPaginationState();
+    const shouldLoadMessages = currentPaging.hasOlderMessages;
+    const shouldLoadTools = currentPaging.hasOlderToolExecutions;
+
+    if (currentPaging.loadingOlder || (!shouldLoadMessages && !shouldLoadTools)) {
+      return;
+    }
+
+    setHistoryPaginationBySession(prev => ({
+      ...prev,
+      [targetSessionId]: {
+        ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
+        loadingOlder: true,
+      },
+    }));
+
+    try {
+      const result = await p1_chatTools.chat(
+        {
+          action: 'get',
+          sessionId: targetSessionId,
+          agentId: targetAgentId,
+          includeMessages: shouldLoadMessages,
+          includeToolExecutions: shouldLoadTools,
+          includeFullToolData: false,
+          ...(shouldLoadMessages
+            ? {
+                messageLimit: OLDER_SESSION_HISTORY_PAGE_SIZE,
+                messageOffset: currentPaging.loadedMessages,
+              }
+            : {}),
+          ...(shouldLoadTools
+            ? {
+                toolExecutionLimit: OLDER_SESSION_HISTORY_PAGE_SIZE,
+                toolExecutionOffset: currentPaging.loadedToolExecutions,
+              }
+            : {}),
+        },
+        'UI: Load older session history'
+      );
+
+      if (!result.success || !result.data) {
+        return;
+      }
+
+      const olderChunk = (result.data as any).conversation as SessionConversation | undefined;
+      if (!olderChunk) {
+        return;
+      }
+
+      const storeState = useSessionConversationStore.getState();
+      const existingConversation = (
+        sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId
+          ? currentSession
+          : storeState.getConversation(targetSessionId)
+      ) as SessionConversation | null;
+      const baseConversation = existingConversation ?? olderChunk;
+
+      const buildMessageKey = (message: SessionMessage): string => {
+        const timestamp = ensureDate(message.timestamp).getTime();
+        const toolUseId = typeof message.toolUseId === 'string' ? message.toolUseId : '';
+        const content =
+          typeof message.content === 'string' ? message.content : String(message.content ?? '');
+        const explicitId =
+          typeof (message as { id?: string }).id === 'string'
+            ? ((message as { id?: string }).id as string)
+            : '';
+        return `${message.role}:${timestamp}:${toolUseId}:${explicitId}:${content}`;
+      };
+      const buildToolKey = (tool: ToolExecutionRecord): string => {
+        if (typeof tool.id === 'string' && tool.id.trim().length > 0) {
+          return `id:${tool.id.trim()}`;
+        }
+        return `${tool.toolName}:${ensureDate(tool.timestamp).getTime()}`;
+      };
+
+      const existingMessages = existingConversation?.messages ?? [];
+      const seenMessageKeys = new Set(existingMessages.map(buildMessageKey));
+      const olderMessages = (olderChunk.messages ?? []).filter(message => {
+        const key = buildMessageKey(message);
+        if (seenMessageKeys.has(key)) {
+          return false;
+        }
+        seenMessageKeys.add(key);
+        return true;
+      });
+
+      const existingTools = existingConversation?.toolExecutions ?? [];
+      const seenToolKeys = new Set(existingTools.map(buildToolKey));
+      const olderTools = (olderChunk.toolExecutions ?? []).filter(tool => {
+        const key = buildToolKey(tool);
+        if (seenToolKeys.has(key)) {
+          return false;
+        }
+        seenToolKeys.add(key);
+        return true;
+      });
+
+      const mergedMessages = [...olderMessages, ...existingMessages];
+      const mergedTools = dedupeToolExecutions(
+        [...olderTools, ...existingTools],
+        baseConversation.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
+      );
+      const mergedContext = mergeSessionContext(
+        baseConversation.sessionContext,
+        olderChunk.sessionContext
+      ) ?? {
+        ...(baseConversation.sessionContext ?? {}),
+        ...(olderChunk.sessionContext ?? {}),
+      };
+      const mergedLastActivity =
+        ensureDate(baseConversation.lastActivity).getTime() >=
+        ensureDate(olderChunk.lastActivity).getTime()
+          ? ensureDate(baseConversation.lastActivity)
+          : ensureDate(olderChunk.lastActivity);
+
+      const mergedConversation = sanitizeConversationUserMessages(
+        dedupeSessionToolExecutions({
+          ...baseConversation,
+          title: baseConversation.title || olderChunk.title,
+          lastActivity: mergedLastActivity,
+          messages: mergedMessages,
+          toolExecutions: mergedTools,
+          pausedAction: baseConversation.pausedAction ?? olderChunk.pausedAction ?? null,
+          sessionContext: mergedContext,
+          liveStreamSnapshots:
+            baseConversation.liveStreamSnapshots ?? olderChunk.liveStreamSnapshots,
+          followUpSuggestions:
+            baseConversation.followUpSuggestions ?? olderChunk.followUpSuggestions,
+          bugs: baseConversation.bugs ?? olderChunk.bugs,
+        })
+      );
+
+      const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
+      const olderEvents = conversationToEvents(olderChunk);
+      const seenEventMessages = new Set(
+        existingEvents
+          .filter(event => event.kind === 'message')
+          .map(event => buildMessageKey(event.message))
+      );
+      const seenEventTools = new Set(
+        existingEvents
+          .filter(event => event.kind === 'tool_snapshot')
+          .map(event => buildToolKey(event.record))
+      );
+      const seenPausedEvents = new Set(
+        existingEvents
+          .filter(
+            event => event.kind === 'paused_action' || event.kind === 'paused_action_resolved'
+          )
+          .map(event => `${event.kind}:${event.action.id}:${event.action.status}`)
+      );
+      let mergedEvents = existingEvents;
+      olderEvents.forEach(event => {
+        if (event.kind === 'message') {
+          const key = buildMessageKey(event.message);
+          if (seenEventMessages.has(key)) {
+            return;
+          }
+          seenEventMessages.add(key);
+          mergedEvents = insertSessionEventByTimestamp(mergedEvents, event);
+          return;
+        }
+        if (event.kind === 'tool_snapshot') {
+          const key = buildToolKey(event.record);
+          if (seenEventTools.has(key)) {
+            return;
+          }
+          seenEventTools.add(key);
+          mergedEvents = insertSessionEventByTimestamp(mergedEvents, event);
+          return;
+        }
+        if (event.kind === 'paused_action' || event.kind === 'paused_action_resolved') {
+          const key = `${event.kind}:${event.action.id}:${event.action.status}`;
+          if (seenPausedEvents.has(key)) {
+            return;
+          }
+          seenPausedEvents.add(key);
+          mergedEvents = insertSessionEventByTimestamp(mergedEvents, event);
+        }
+      });
+      sessionEventsRef.current[targetSessionId] = mergedEvents;
+
+      const context = sessionContextRef.current[targetSessionId];
+      if (context) {
+        sessionContextRef.current[targetSessionId] = {
+          ...context,
+          sessionContext: mergedConversation.sessionContext,
+          title: mergedConversation.title,
+          liveStreamSnapshots: mergedConversation.liveStreamSnapshots,
+        };
+      }
+
+      storeState.updateConversation(targetSessionId, mergedConversation);
+      if (sessionIdRef.current === targetSessionId) {
+        setCurrentSession(prev =>
+          prev && prev.id === targetSessionId ? mergedConversation : prev
+        );
+      }
+
+      setHistoryPaginationBySession(prev => ({
+        ...prev,
+        [targetSessionId]: {
+          ...deriveHistoryPaginationState(
+            mergedConversation,
+            prev[targetSessionId] ?? defaultHistoryPaginationState()
+          ),
+          loadingOlder: false,
+        },
+      }));
+    } catch (error) {
+      console.warn('⚠️ Failed to load older session history:', error);
+    } finally {
+      setHistoryPaginationBySession(prev => ({
+        ...prev,
+        [targetSessionId]: {
+          ...(prev[targetSessionId] ?? defaultHistoryPaginationState()),
+          loadingOlder: false,
+        },
+      }));
+    }
+  }, [
+    agentId,
+    currentSession,
+    deriveHistoryPaginationState,
+    historyPaginationBySession,
+    resolvedAgent?.id,
+    sessionId,
+  ]);
 
   // Effect to manage filler phrase timer (text mode only)
   // Voice server loop mode handles filler server-side via voice-websocket-service.ts
@@ -4762,8 +5097,21 @@ export function useChatDialogController({
     }
 
     initializeSessionFromConversation(initialSession, { fromServer: true });
+    setHistoryPaginationBySession(prev => ({
+      ...prev,
+      [normalizedInitialSessionId]: deriveHistoryPaginationState(
+        initialSession,
+        prev[normalizedInitialSessionId] ?? defaultHistoryPaginationState()
+      ),
+    }));
     setSessionId(normalizedInitialSessionId);
-  }, [initialSession, isOpen, initializeSessionFromConversation, normalizeSessionId]);
+  }, [
+    deriveHistoryPaginationState,
+    initialSession,
+    isOpen,
+    initializeSessionFromConversation,
+    normalizeSessionId,
+  ]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -4789,6 +5137,13 @@ export function useChatDialogController({
     if (sharedConversation && (sharedConversation.messages?.length ?? 0) > 0) {
       hydratedSessionsRef.current.add(targetSessionId);
       initializeSessionFromConversation(sharedConversation, { fromServer: true });
+      setHistoryPaginationBySession(prev => ({
+        ...prev,
+        [targetSessionId]: deriveHistoryPaginationState(
+          sharedConversation,
+          prev[targetSessionId] ?? defaultHistoryPaginationState()
+        ),
+      }));
       return;
     }
 
@@ -4798,6 +5153,7 @@ export function useChatDialogController({
     currentSession?.messages?.length,
     currentSession?.toolExecutions?.length,
     hydrateSession,
+    deriveHistoryPaginationState,
     initializeSessionFromConversation,
     initialSession?.id,
     isOpen,
@@ -8526,6 +8882,13 @@ export function useChatDialogController({
   const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
   const canSend = Boolean(message.trim()) && !queueSubmitting;
   const sessionMessages = currentSession?.messages ?? [];
+  const activeHistoryPaging =
+    currentSession?.id && historyPaginationBySession[currentSession.id]
+      ? historyPaginationBySession[currentSession.id]
+      : defaultHistoryPaginationState();
+  const hasOlderHistory =
+    activeHistoryPaging.hasOlderMessages || activeHistoryPaging.hasOlderToolExecutions;
+  const loadingOlderHistory = activeHistoryPaging.loadingOlder;
   const approvalToolName =
     pendingToolApproval?.tool?.name ?? pendingToolApproval?.tool?.resolvedId ?? 'Tool Request';
 
@@ -8632,6 +8995,9 @@ export function useChatDialogController({
     // Report as manually stopped immediately when locally aborted
     wasManuallyStoppedSession: wasManuallyStoppedSession || locallyAborted,
     hydratingSession,
+    hasOlderHistory,
+    loadingOlderHistory,
+    loadOlderHistory,
     stopLatchActive,
     awaitingUserMessage,
     ensureSessionForVoice,
