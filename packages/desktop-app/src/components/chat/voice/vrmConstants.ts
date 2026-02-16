@@ -18,6 +18,7 @@ export type AvatarAnimation =
   | 'idle'
   | 'walk'
   | 'walking'
+  | 'jump'
   | 'wave'
   | 'greeting'
   | 'nod'
@@ -112,6 +113,7 @@ export const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
 export const ANIMATION_FILES: Record<string, string> = {
   walk: 'models/walking.fbx',
   walking: 'models/walking.fbx',
+  jump: 'models/jump.fbx',
   greeting: 'models/greeting.fbx',
   wave: 'models/greeting.fbx',
   dance: 'models/samba_dancing.fbx',
@@ -134,6 +136,7 @@ export const ANIMATION_FILES: Record<string, string> = {
 export const ONE_TIME_ANIMATIONS = [
   'greeting',
   'wave',
+  'jump',
   'nod',
   'head_nod_yes',
   'shake_head',
@@ -181,6 +184,27 @@ export const VISEMES_V0_PRESET = ['a', 'i', 'u', 'e', 'o'] as const;
  * VRM 0.0 display viseme names (rarely used for access)
  */
 export const VISEMES_V0_NAME = ['A', 'I', 'U', 'E', 'O'] as const;
+
+export type CanonicalViseme = 'aa' | 'ih' | 'ou' | 'ee' | 'oh';
+
+export const CANONICAL_VISEMES: CanonicalViseme[] = ['aa', 'ih', 'ou', 'ee', 'oh'];
+
+export const CANONICAL_VISEME_CANDIDATES: Record<CanonicalViseme, string[]> = {
+  aa: ['aa', 'a', 'A', 'Fcl_MTH_A'],
+  ih: ['ih', 'i', 'I', 'Fcl_MTH_I'],
+  ou: ['ou', 'u', 'U', 'Fcl_MTH_U'],
+  ee: ['ee', 'e', 'E', 'Fcl_MTH_E'],
+  oh: ['oh', 'o', 'O', 'Fcl_MTH_O'],
+};
+
+export const ALL_VISEME_EXPRESSION_NAMES = Array.from(
+  new Set([
+    ...VISEMES_V1,
+    ...VISEMES_V0_PRESET,
+    ...VISEMES_V0_NAME,
+    ...Object.values(CANONICAL_VISEME_CANDIDATES).flat(),
+  ])
+);
 
 /**
  * Mapping from our viseme names to VRM 1.0 expression names

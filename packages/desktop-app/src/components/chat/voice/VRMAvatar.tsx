@@ -1,5 +1,3 @@
-import { getAssetPath } from '@/utils/assets';
-
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 
 import { VRM, VRMHumanBoneName, VRMLoaderPlugin } from '@pixiv/three-vrm';
@@ -15,41 +13,49 @@ import {
   preloadAnimation,
   setCachedAnimation,
 } from './animationCache';
+import { getAnimationUrl, loadMixamoAnimation } from './vrmAnimationUtils';
+import { parseHexColor } from './vrmColor';
+import {
+  getGameplayFlags,
+  getObjectMaterials,
+  getSpawnedRootIdFromObject,
+  INTERACTION_DISTANCE,
+  INTERACTION_PULSE_DURATION_MS,
+  JUMP_GRAVITY,
+  JUMP_TAKEOFF_SPEED,
+} from './vrmGameplay';
+import {
+  ALL_VISEME_EXPRESSION_NAMES,
+  CANONICAL_VISEMES,
+  CANONICAL_VISEME_CANDIDATES,
+  EMOTION_BLEND_SHAPES,
+  FACE_SHAPE_MAP,
+  HOLD_ANIMATIONS,
+  IDLE_POSE,
+  IPA_TO_VISEME,
+  ONE_TIME_ANIMATIONS,
+  type AnimationRefs,
+  type AvatarAnimation,
+  type AvatarEmotion,
+  type CanonicalViseme,
+  type PhonemeScheduleEntry,
+  VISEMES_V0_NAME,
+  VISEMES_V0_PRESET,
+  VISEMES_V1,
+} from './vrmConstants';
+import {
+  AVATAR_BASE_POSITION_Z,
+  AVATAR_BASE_ROTATION_Y,
+  CAMERA_BASE_DISTANCE,
+  getCameraOffset,
+} from './vrmSceneConstants';
+import { resolveAvatarCollisionXZ } from './vrmWorldCollision';
+import { AvatarWorldPhysics } from './vrmWorldPhysics';
 import type { MotionFrame, SceneState } from './useAvatarController';
 
 // Re-export animation cache functions for external use
 export { preloadAnimation, getCachedAnimation, clearAnimationCache };
-
-type AvatarEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised' | 'thinking' | 'confused';
-type AvatarAnimation =
-  | 'idle'
-  | 'walk'
-  | 'walking'
-  | 'jump'
-  | 'wave'
-  | 'greeting'
-  | 'nod'
-  | 'head_nod_yes'
-  | 'shake_head'
-  | 'shake_head_no'
-  | 'arm_stretching'
-  | 'neck_stretching'
-  | 'thinking'
-  | 'dance'
-  | 'celebrate'
-  | 'listening'
-  | 'typing'
-  | 'running';
-
-/** Phoneme timing for lip sync */
-export interface PhonemeScheduleEntry {
-  /** IPA phoneme (e.g., "ə", "oʊ", "h") */
-  phoneme: string;
-  /** Start time in seconds from audio start */
-  start: number;
-  /** End time in seconds from audio start */
-  end: number;
-}
+export type { PhonemeScheduleEntry } from './vrmConstants';
 
 interface VRMAvatarProps {
   modelPath: string;
@@ -81,26 +87,6 @@ interface VRMAvatarProps {
   /** Called when a one-time animation (greeting, wave, etc.) finishes */
   onAnimationComplete?: (animation: AvatarAnimation) => void;
 }
-
-// Use refs for frequently changing values to avoid re-renders
-interface AnimationRefs {
-  isSpeaking: boolean;
-  audioLevel: number;
-  currentAnimation: AvatarAnimation;
-  phonemeSchedule: PhonemeScheduleEntry[] | null;
-  audioStartTime: number | null;
-}
-
-const AVATAR_BASE_ROTATION_Y = Math.PI / 4;
-const AVATAR_BASE_POSITION_Z = 0.3;
-const CAMERA_BASE_DISTANCE = 1.2;
-const CAMERA_BASE_AZIMUTH = -2.364;
-const CAMERA_BASE_POLAR = 1.5449;
-
-const getCameraOffset = (distance: number) =>
-  new THREE.Vector3().setFromSpherical(
-    new THREE.Spherical(distance, CAMERA_BASE_POLAR, CAMERA_BASE_AZIMUTH)
-  );
 
 /**
  * Detect if we're in a mobile WebView where blob URLs may be restricted.
@@ -267,361 +253,13 @@ function applyMobilePatchesOnce(): void {
   };
 }
 
-// Idle pose bone rotations to get out of T-pose (in radians)
-// These rotate the arms down to a natural standing position
-const IDLE_POSE: Record<string, { x?: number; y?: number; z?: number }> = {
-  // Arms down at sides (rotate ~70 degrees from T-pose)
-  leftUpperArm: { x: 0.08, z: 1.15 }, // Slightly forward + down
-  rightUpperArm: { x: 0.08, z: -1.15 }, // Slightly forward + down (opposite)
-  // Slight bend in elbows
-  leftLowerArm: { y: 0.18, z: 0.05 },
-  rightLowerArm: { y: -0.18, z: -0.05 },
-  // Relax wrists inward
-  leftHand: { y: 0.08, z: 0.04 },
-  rightHand: { y: -0.08, z: -0.04 },
-  // Slight natural spine curve
-  spine: { x: 0.02 },
-  chest: { x: -0.02 },
-};
-
-// Mixamo bone name mapping to VRM humanoid names
-const MIXAMO_VRM_RIG_MAP: Record<string, string> = {
-  mixamorigHips: 'hips',
-  mixamorigSpine: 'spine',
-  mixamorigSpine1: 'chest',
-  mixamorigSpine2: 'upperChest',
-  mixamorigNeck: 'neck',
-  mixamorigHead: 'head',
-  mixamorigLeftShoulder: 'leftShoulder',
-  mixamorigLeftArm: 'leftUpperArm',
-  mixamorigLeftForeArm: 'leftLowerArm',
-  mixamorigLeftHand: 'leftHand',
-  mixamorigRightShoulder: 'rightShoulder',
-  mixamorigRightArm: 'rightUpperArm',
-  mixamorigRightForeArm: 'rightLowerArm',
-  mixamorigRightHand: 'rightHand',
-  mixamorigLeftUpLeg: 'leftUpperLeg',
-  mixamorigLeftLeg: 'leftLowerLeg',
-  mixamorigLeftFoot: 'leftFoot',
-  mixamorigLeftToeBase: 'leftToes',
-  mixamorigRightUpLeg: 'rightUpperLeg',
-  mixamorigRightLeg: 'rightLowerLeg',
-  mixamorigRightFoot: 'rightFoot',
-  mixamorigRightToeBase: 'rightToes',
-};
-
-// Animation file paths (relative to public folder, without leading slash for getAssetPath)
-// Note: 'idle' is NOT included here - we use procedural idle pose instead for consistency
-const ANIMATION_FILES: Record<string, string> = {
-  walk: 'models/walking.fbx',
-  walking: 'models/walking.fbx',
-  jump: 'models/jump.fbx',
-  greeting: 'models/greeting.fbx',
-  wave: 'models/greeting.fbx',
-  dance: 'models/samba_dancing.fbx',
-  celebrate: 'models/samba_dancing.fbx', // Same as dance
-  nod: 'models/head_nod_yes.fbx',
-  head_nod_yes: 'models/head_nod_yes.fbx',
-  shake_head: 'models/shake_head_no.fbx',
-  shake_head_no: 'models/shake_head_no.fbx',
-  arm_stretching: 'models/arm_stretching.fbx',
-  neck_stretching: 'models/neck_stretching.fbx',
-  running: 'models/running.fbx',
-  typing: 'models/typing.fbx',
-  thinking: 'models/thinking.fbx',
-  listening: 'models/listening.fbx', // Attentive pose while actively listening to user
-};
-
-/**
- * Get the full animation URL, applying remote access prefix if needed.
- */
-function getAnimationUrl(animation: string): string | null {
-  const relativePath = ANIMATION_FILES[animation];
-  if (!relativePath) return null;
-  return getAssetPath(relativePath);
-}
-
-/**
- * Convert Mixamo FBX animation to VRM-compatible animation clip
- */
-function loadMixamoAnimation(fbxAsset: THREE.Group, vrm: VRM): THREE.AnimationClip | null {
-  const clip =
-    THREE.AnimationClip.findByName(fbxAsset.animations, 'mixamo.com') || fbxAsset.animations[0];
-  if (!clip) return null;
-
-  const tracks: THREE.KeyframeTrack[] = [];
-  const restRotationInverse = new THREE.Quaternion();
-  const parentRestWorldRotation = new THREE.Quaternion();
-  const _quatA = new THREE.Quaternion();
-  const isVrm0 = vrm.meta?.metaVersion !== '1';
-
-  clip.tracks.forEach(track => {
-    const trackSplitted = track.name.split('.');
-    const mixamoRigName = trackSplitted[0];
-    const vrmBoneName = MIXAMO_VRM_RIG_MAP[mixamoRigName];
-    if (!vrmBoneName) return;
-
-    const vrmBoneNode = vrm.humanoid?.getNormalizedBoneNode(vrmBoneName as VRMHumanBoneName);
-    const vrmNodeName = vrmBoneNode?.name;
-    const mixamoRigNode = fbxAsset.getObjectByName(mixamoRigName);
-
-    if (!vrmNodeName || !mixamoRigNode) return;
-
-    const propertyName = trackSplitted[1];
-
-    // Rest pose rotations from Mixamo skeleton
-    mixamoRigNode.getWorldQuaternion(restRotationInverse).invert();
-    if (mixamoRigNode.parent) {
-      mixamoRigNode.parent.getWorldQuaternion(parentRestWorldRotation);
-    }
-
-    if (track instanceof THREE.QuaternionKeyframeTrack) {
-      const values = track.values.slice();
-      for (let i = 0; i < values.length; i += 4) {
-        _quatA.fromArray(values, i);
-        _quatA.premultiply(parentRestWorldRotation).multiply(restRotationInverse);
-        _quatA.toArray(values, i);
-      }
-
-      tracks.push(
-        new THREE.QuaternionKeyframeTrack(
-          `${vrmNodeName}.${propertyName}`,
-          track.times,
-          values.map((v, i) => (isVrm0 && i % 2 === 0 ? -v : v))
-        )
-      );
-    } else if (track instanceof THREE.VectorKeyframeTrack) {
-      // Skip position tracks entirely to prevent avatar from drifting
-      // Only rotation animations are applied - avatar stays in place
-      // This prevents the "sinking" issue where hips get pulled to wrong Y position
-    }
-  });
-
-  return new THREE.AnimationClip('vrmAnimation', clip.duration, tracks);
-}
-
-// Emotion to expression mapping (v3 API uses lowercase expression names)
-const EMOTION_BLEND_SHAPES: Record<AvatarEmotion, Record<string, number>> = {
-  neutral: {},
-  happy: { happy: 0.7, aa: 0.3 },
-  sad: { sad: 0.8 },
-  angry: { angry: 0.8 },
-  surprised: { surprised: 0.5, aa: 0.4 },
-  thinking: { blink: 0.3 },
-  confused: { blink: 0.2, oh: 0.3 },
-};
-
-// Viseme mapping for lip sync
-// VRM 1.0 uses: aa, ih, ou, ee, oh
-// VRM 0.0 presetNames: a, i, u, e, o (lowercase single letters)
-// VRM 0.0 display names: A, I, U, E, O (uppercase - rarely used for access)
-// We'll try all variants and use whichever exists
-const VISEMES_V1 = ['aa', 'ih', 'ou', 'ee', 'oh'];
-const VISEMES_V0_PRESET = ['a', 'i', 'u', 'e', 'o']; // presetName (most common)
-const VISEMES_V0_NAME = ['A', 'I', 'U', 'E', 'O']; // display name
-type CanonicalViseme = 'aa' | 'ih' | 'ou' | 'ee' | 'oh';
-const CANONICAL_VISEMES: CanonicalViseme[] = ['aa', 'ih', 'ou', 'ee', 'oh'];
-const CANONICAL_VISEME_CANDIDATES: Record<CanonicalViseme, string[]> = {
-  aa: ['aa', 'a', 'A', 'Fcl_MTH_A'],
-  ih: ['ih', 'i', 'I', 'Fcl_MTH_I'],
-  ou: ['ou', 'u', 'U', 'Fcl_MTH_U'],
-  ee: ['ee', 'e', 'E', 'Fcl_MTH_E'],
-  oh: ['oh', 'o', 'O', 'Fcl_MTH_O'],
-};
-const ALL_VISEME_EXPRESSION_NAMES = Array.from(
-  new Set([
-    ...VISEMES_V1,
-    ...VISEMES_V0_PRESET,
-    ...VISEMES_V0_NAME,
-    ...Object.values(CANONICAL_VISEME_CANDIDATES).flat(),
-  ])
-);
-
-// IPA phoneme to VRM viseme mapping for phoneme-timed lip sync
-// Maps IPA symbols to the nearest VRM viseme shape
-const IPA_TO_VISEME: Record<string, string> = {
-  // Open vowels -> 'aa' (wide open mouth)
-  ɑ: 'aa',
-  æ: 'aa',
-  ʌ: 'aa',
-  a: 'aa',
-  ɐ: 'aa',
-
-  // Schwa and reduced vowels -> 'aa' (relaxed, slightly open)
-  ə: 'aa',
-  ɜ: 'aa',
-  ɚ: 'aa',
-  ɝ: 'aa',
-
-  // Rounded back vowels -> 'oh' (rounded lips)
-  ɔ: 'oh',
-  o: 'oh',
-  ɒ: 'oh',
-
-  // Front vowels -> 'ee' (spread lips)
-  i: 'ee',
-  e: 'ee',
-  ɛ: 'ee',
-  ɪ: 'ih',
-
-  // Back rounded vowels -> 'ou' (rounded, protruded)
-  u: 'ou',
-  ʊ: 'ou',
-  ɵ: 'ou',
-  ʉ: 'ou',
-
-  // Mid vowels
-  ɘ: 'ih',
-  ɤ: 'ih',
-  ø: 'oh',
-  œ: 'oh',
-  y: 'ou',
-  ʏ: 'ou',
-
-  // Diphthongs (use the most prominent vowel)
-  aɪ: 'aa',
-  aʊ: 'aa',
-  eɪ: 'ee',
-  oʊ: 'oh',
-  ɔɪ: 'oh',
-  ɪə: 'ih',
-  eə: 'ee',
-  ʊə: 'ou',
-  aɪə: 'aa',
-  aʊə: 'aa',
-
-  // Bilabial consonants -> 'closed' / minimal (lips together)
-  p: 'ih',
-  b: 'ih',
-  m: 'ih',
-
-  // Labiodental consonants -> slight open (teeth on lip)
-  f: 'ih',
-  v: 'ih',
-
-  // Dental consonants
-  θ: 'ih',
-  ð: 'ih',
-
-  // Alveolar consonants
-  t: 'ih',
-  d: 'ih',
-  n: 'ih',
-  s: 'ih',
-  z: 'ih',
-  l: 'ih',
-  ɾ: 'ih',
-
-  // Postalveolar consonants
-  ʃ: 'ou',
-  ʒ: 'ou',
-  tʃ: 'ou',
-  dʒ: 'ou',
-
-  // Retroflex
-  ɹ: 'ih',
-  ɻ: 'ih',
-
-  // Velar consonants
-  k: 'ih',
-  g: 'ih',
-  ŋ: 'ih',
-
-  // Glottal
-  h: 'aa',
-  ʔ: 'ih',
-
-  // Approximants
-  w: 'ou',
-  j: 'ee',
-  ɥ: 'ou',
-
-  // Japanese/Korean-specific (for multi-language support)
-  ɯ: 'ou',
-  ɰ: 'ih',
-
-  // Chinese-specific tones (ignored, just map the vowels)
-  ü: 'ou',
-
-  // Default fallback
-  O: 'oh', // Misaki outputs uppercase O sometimes
-};
-
-// Helper to parse hex color string to THREE.Color
-function parseHexColor(hex: string): THREE.Color {
-  // Remove # prefix if present, handle 0x prefix
-  const cleanHex = hex.replace(/^#/, '').replace(/^0x/i, '');
-  return new THREE.Color(parseInt(cleanHex, 16));
-}
-
-const NON_PICKUP_OBJECT_PREFIXES = [
-  'office-floor',
-  'office-back-wall',
-  'office-side-wall',
-  'office-window',
-  'office-window-frame',
-  'office-rear-window',
-  'office-rear-window-frame',
-  'office-rug',
-  'office-desk',
-  'office-monitor',
-  'office-monitor-stand',
-  'office-bookshelf',
-  'office-door',
-];
-const NON_INTERACTIVE_OBJECT_PREFIXES = [
-  'office-floor',
-  'office-back-wall',
-  'office-side-wall',
-  'office-rug',
-];
-
-const JUMP_TAKEOFF_SPEED = 3.1;
-const JUMP_GRAVITY = 8.6;
-const INTERACTION_DISTANCE = 1.2;
-const INTERACTION_PULSE_DURATION_MS = 420;
-
-function getSpawnedRootIdFromObject(object: THREE.Object3D | null): string | null {
-  let node: THREE.Object3D | null = object;
-  while (node) {
-    if (typeof node.userData?.spawnedRootId === 'string') {
-      return node.userData.spawnedRootId;
-    }
-    node = node.parent;
-  }
-  return null;
-}
-
-function getObjectMaterials(root: THREE.Object3D): THREE.Material[] {
-  const materials: THREE.Material[] = [];
-  root.traverse(node => {
-    if (!(node as THREE.Mesh).isMesh) return;
-    const mesh = node as THREE.Mesh;
-    if (!mesh.material) return;
-    if (Array.isArray(mesh.material)) {
-      materials.push(...mesh.material);
-    } else {
-      materials.push(mesh.material);
-    }
-  });
-  return materials;
-}
-
-function getGameplayFlags(
-  id: string,
-  objConfig: any
-): { pickable: boolean; interactable: boolean } {
-  const nonPickable = NON_PICKUP_OBJECT_PREFIXES.some(prefix => id.startsWith(prefix));
-  const nonInteractive = NON_INTERACTIVE_OBJECT_PREFIXES.some(prefix => id.startsWith(prefix));
-  const pickableOverride =
-    typeof objConfig?.pickable === 'boolean' ? objConfig.pickable : undefined;
-  const interactableOverride =
-    typeof objConfig?.interactable === 'boolean' ? objConfig.interactable : undefined;
-
-  const pickable = pickableOverride ?? (!nonPickable && objConfig?.type !== 'plane');
-  const interactable = interactableOverride ?? !nonInteractive;
-  return { pickable, interactable };
-}
+const AVATAR_COLLIDER_RADIUS = 0.2;
+const AVATAR_COLLIDER_HEIGHT = 1.65;
+const MOVE_MAX_SPEED = 0.82;
+const MOVE_STOP_DISTANCE = 0.045;
+const MOVE_SETTLE_DURATION_S = 0.36;
+const CAMERA_FOLLOW_STIFFNESS = 9.5;
+const CAMERA_POSITION_STIFFNESS = 12.5;
 
 export const VRMAvatar = memo(function VRMAvatar({
   modelPath,
@@ -700,7 +338,11 @@ export const VRMAvatar = memo(function VRMAvatar({
   const moveFollowTargetRef = useRef(new THREE.Vector3());
   const moveCameraOffsetRef = useRef(new THREE.Vector3());
   const moveDesiredCameraPosRef = useRef(new THREE.Vector3());
+  const movePrevControlsTargetRef = useRef(new THREE.Vector3());
   const moveSpeedRef = useRef(0); // smoothed scalar speed for ease-in/out
+  const moveBlockedFramesRef = useRef(0);
+  const moveWasActiveRef = useRef(false);
+  const moveSettleUntilRef = useRef(0);
 
   // Mixamo animation refs
   const mixerRef = useRef<THREE.AnimationMixer | null>(null);
@@ -708,6 +350,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   const fadingActionRef = useRef<THREE.AnimationAction | null>(null);
   const fbxLoaderRef = useRef<FBXLoader | null>(null);
   const loadedAnimationsRef = useRef<Map<string, THREE.AnimationClip>>(new Map());
+  const currentClipAnimationRef = useRef<AvatarAnimation | null>(null);
   const jumpClipRef = useRef<THREE.AnimationClip | null>(null);
   const jumpClipLoadPromiseRef = useRef<Promise<THREE.AnimationClip | null> | null>(null);
   const jumpActionRef = useRef<THREE.AnimationAction | null>(null);
@@ -778,6 +421,12 @@ export const VRMAvatar = memo(function VRMAvatar({
   const interactionTmpForwardRef = useRef(new THREE.Vector3());
   const heldObjectOffsetRef = useRef(new THREE.Vector3(0.08, -0.06, 0.1));
   const heldObjectRotationRef = useRef(new THREE.Euler(-0.2, 0.9, 0));
+  const worldPhysicsRef = useRef<AvatarWorldPhysics | null>(null);
+  const worldPhysicsSyncPendingRef = useRef(true);
+
+  const markWorldCollisionDirty = useCallback(() => {
+    worldPhysicsSyncPendingRef.current = true;
+  }, []);
 
   // Keep refs in sync with props
   useEffect(() => {
@@ -929,10 +578,14 @@ export const VRMAvatar = memo(function VRMAvatar({
   const applyObjectGameplayMetadata = useCallback(
     (obj: THREE.Object3D, id: string, objConfig: any) => {
       const flags = getGameplayFlags(id, objConfig);
+      const spawnedType = typeof objConfig?.type === 'string' ? objConfig.type : undefined;
       objectGameplayRef.current.set(id, flags);
       obj.traverse(node => {
         node.userData.spawnedRootId = id;
         node.userData.avatarGameplay = flags;
+        if (spawnedType) {
+          node.userData.spawnedType = spawnedType;
+        }
       });
     },
     []
@@ -1037,9 +690,10 @@ export const VRMAvatar = memo(function VRMAvatar({
       heldObject.position.y = Math.max(0.03, size.y * 0.5);
       heldObject.rotation.y += Math.PI * 0.12;
       setSelectedObjectId(heldId);
+      markWorldCollisionDirty();
       return true;
     },
-    [setSelectedObjectId]
+    [markWorldCollisionDirty, setSelectedObjectId]
   );
 
   const pickUpObject = useCallback(
@@ -1065,9 +719,10 @@ export const VRMAvatar = memo(function VRMAvatar({
       object.rotation.copy(heldObjectRotationRef.current);
       heldObjectIdRef.current = id;
       setSelectedObjectId(id);
+      markWorldCollisionDirty();
       return true;
     },
-    [dropHeldObject, setSelectedObjectId]
+    [dropHeldObject, markWorldCollisionDirty, setSelectedObjectId]
   );
 
   const triggerObjectInteraction = useCallback(
@@ -1177,6 +832,13 @@ export const VRMAvatar = memo(function VRMAvatar({
   // Initialize Three.js scene
   const initScene = useCallback(() => {
     if (!containerRef.current) return;
+
+    worldPhysicsRef.current?.dispose();
+    worldPhysicsRef.current = new AvatarWorldPhysics({
+      avatarRadius: AVATAR_COLLIDER_RADIUS,
+      avatarHeight: AVATAR_COLLIDER_HEIGHT,
+    });
+    worldPhysicsSyncPendingRef.current = true;
 
     const container = containerRef.current;
     const width = container.clientWidth;
@@ -1314,7 +976,39 @@ export const VRMAvatar = memo(function VRMAvatar({
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
       const point = new THREE.Vector3();
       if (raycaster.ray.intersectPlane(plane, point)) {
-        cb({ x: point.x, y: 0, z: point.z });
+        const avatarPos = vrmRef.current?.scene?.position ?? point;
+        let targetX = point.x;
+        let targetZ = point.z;
+        const worldPhysics = worldPhysicsRef.current;
+        const synced =
+          worldPhysics?.syncStaticColliders({
+            spawnedObjects: spawnedObjectsRef.current,
+            heldObjectId: heldObjectIdRef.current,
+          }) ?? false;
+        if (synced) {
+          const projected = worldPhysics?.moveAvatar({
+            currentX: avatarPos.x,
+            currentZ: avatarPos.z,
+            deltaX: point.x - avatarPos.x,
+            deltaZ: point.z - avatarPos.z,
+          });
+          if (projected) {
+            targetX = projected.x;
+            targetZ = projected.z;
+          }
+        } else {
+          const resolved = resolveAvatarCollisionXZ({
+            currentPosition: avatarPos,
+            desiredPosition: point,
+            avatarRadius: AVATAR_COLLIDER_RADIUS,
+            avatarHeight: AVATAR_COLLIDER_HEIGHT,
+            spawnedObjects: spawnedObjectsRef.current,
+            heldObjectId: heldObjectIdRef.current,
+          });
+          targetX = resolved.x;
+          targetZ = resolved.z;
+        }
+        cb({ x: targetX, y: 0, z: targetZ });
       }
     };
     const handlePointerDown = () => {
@@ -1454,6 +1148,9 @@ export const VRMAvatar = memo(function VRMAvatar({
       heldObjectIdRef.current = null;
       interactionEffectsRef.current.clear();
       objectGameplayRef.current.clear();
+      worldPhysicsRef.current?.dispose();
+      worldPhysicsRef.current = null;
+      worldPhysicsSyncPendingRef.current = true;
 
       if ((window as any).__AGLIT_CAPTURE_AVATAR_VIEW__) {
         delete (window as any).__AGLIT_CAPTURE_AVATAR_VIEW__;
@@ -1614,6 +1311,7 @@ export const VRMAvatar = memo(function VRMAvatar({
           mixerRef.current = null;
         }
         currentActionRef.current = null;
+        currentClipAnimationRef.current = null;
         loadedAnimationsRef.current.clear();
 
         vrm.scene.rotation.y = AVATAR_BASE_ROTATION_Y;
@@ -1948,29 +1646,112 @@ export const VRMAvatar = memo(function VRMAvatar({
 
       vrm.scene.position.y = breathingOffset + talkBob + jumpOffsetRef.current;
 
+      if (worldPhysicsSyncPendingRef.current && worldPhysicsRef.current) {
+        const synced = worldPhysicsRef.current.syncStaticColliders({
+          spawnedObjects: spawnedObjectsRef.current,
+          heldObjectId: heldObjectIdRef.current,
+        });
+        if (synced) {
+          worldPhysicsSyncPendingRef.current = false;
+        }
+      }
+
       // Click-to-move locomotion (XZ plane). Y is controlled by breathing/talk bob above.
       const target = moveTargetRef.current;
       if (target) {
         const dx = target.x - vrm.scene.position.x;
         const dz = target.z - vrm.scene.position.z;
         const dist = Math.hypot(dx, dz);
-        const maxSpeed = 0.75; // units/sec
-        if (dist < 0.03) {
+        const stopDistance = Math.max(MOVE_STOP_DISTANCE, Math.min(0.075, moveSpeedRef.current * 0.09));
+        if (dist <= stopDistance) {
+          vrm.scene.position.x = target.x;
+          vrm.scene.position.z = target.z;
           moveSpeedRef.current = 0;
           moveTargetRef.current = null;
+          moveBlockedFramesRef.current = 0;
+          moveWasActiveRef.current = false;
+          moveSettleUntilRef.current = time + MOVE_SETTLE_DURATION_S;
           try {
             onMoveCompleteRef.current?.();
           } catch {
             // ignore
           }
         } else if (dist > 0) {
-          // Smooth acceleration/deceleration for less "teleporty" starts/stops.
-          const targetSpeed = dist < 0.25 ? maxSpeed * (dist / 0.25) : maxSpeed;
-          const alpha = 0.12;
-          moveSpeedRef.current += alpha * (targetSpeed - moveSpeedRef.current);
+          moveWasActiveRef.current = true;
+          const targetSpeed = dist < 0.26 ? MOVE_MAX_SPEED * (dist / 0.26) : MOVE_MAX_SPEED;
+          const speedStiffness = targetSpeed > moveSpeedRef.current ? 8.5 : 13.5;
+          const speedAlpha = 1 - Math.exp(-Math.max(0, delta) * speedStiffness);
+          moveSpeedRef.current += (targetSpeed - moveSpeedRef.current) * speedAlpha;
           const step = Math.min(dist, moveSpeedRef.current * Math.max(0, delta));
-          vrm.scene.position.x += (dx / dist) * step;
-          vrm.scene.position.z += (dz / dist) * step;
+          const prevX = vrm.scene.position.x;
+          const prevZ = vrm.scene.position.z;
+          const desiredDeltaX = (dx / dist) * step;
+          const desiredDeltaZ = (dz / dist) * step;
+
+          let nextX = prevX + desiredDeltaX;
+          let nextZ = prevZ + desiredDeltaZ;
+          let blockedByCollision = false;
+
+          const worldPhysics = worldPhysicsRef.current;
+          const physicsMove = worldPhysics?.moveAvatar({
+            currentX: prevX,
+            currentZ: prevZ,
+            deltaX: desiredDeltaX,
+            deltaZ: desiredDeltaZ,
+          });
+          if (physicsMove) {
+            nextX = physicsMove.x;
+            nextZ = physicsMove.z;
+            blockedByCollision = physicsMove.blocked;
+          } else {
+            const desiredPos = moveTmpTargetRef.current.set(nextX, vrm.scene.position.y, nextZ);
+            const resolvedPos = resolveAvatarCollisionXZ({
+              currentPosition: vrm.scene.position,
+              desiredPosition: desiredPos,
+              avatarRadius: AVATAR_COLLIDER_RADIUS,
+              avatarHeight: AVATAR_COLLIDER_HEIGHT,
+              spawnedObjects: spawnedObjectsRef.current,
+              heldObjectId: heldObjectIdRef.current,
+            });
+            nextX = resolvedPos.x;
+            nextZ = resolvedPos.z;
+          }
+
+          vrm.scene.position.x = nextX;
+          vrm.scene.position.z = nextZ;
+
+          const remainingDist = Math.hypot(target.x - nextX, target.z - nextZ);
+          if (
+            remainingDist <= MOVE_STOP_DISTANCE ||
+            (remainingDist > dist + 0.01 && dist < 0.2)
+          ) {
+            vrm.scene.position.x = target.x;
+            vrm.scene.position.z = target.z;
+            moveSpeedRef.current = 0;
+            moveTargetRef.current = null;
+            moveBlockedFramesRef.current = 0;
+            moveWasActiveRef.current = false;
+            moveSettleUntilRef.current = time + MOVE_SETTLE_DURATION_S;
+            try {
+              onMoveCompleteRef.current?.();
+            } catch {
+              // ignore
+            }
+          }
+
+          const movedStep = Math.hypot(vrm.scene.position.x - prevX, vrm.scene.position.z - prevZ);
+          if ((movedStep < 0.0006 || blockedByCollision) && dist > 0.08) {
+            moveBlockedFramesRef.current += 1;
+            if (moveBlockedFramesRef.current > 18) {
+              moveTargetRef.current = null;
+              moveSpeedRef.current = 0;
+              moveBlockedFramesRef.current = 0;
+              moveWasActiveRef.current = false;
+              moveSettleUntilRef.current = time + MOVE_SETTLE_DURATION_S;
+            }
+          } else {
+            moveBlockedFramesRef.current = 0;
+          }
 
           // Turn the body to face movement direction (smoothly).
           const lookTarget = moveTmpTargetRef.current.set(target.x, vrm.scene.position.y, target.z);
@@ -1984,19 +1765,34 @@ export const VRMAvatar = memo(function VRMAvatar({
           const camera = cameraRef.current;
           if (controls && camera && !isUserCameraControlRef.current) {
             moveFollowTargetRef.current.set(vrm.scene.position.x, 1.0, vrm.scene.position.z);
-            // Preserve the user's current orbit offset by translating the camera with the target.
-            // This avoids the "swinging around" feeling when only the target moves.
-            moveCameraOffsetRef.current.copy(camera.position).sub(controls.target);
+            movePrevControlsTargetRef.current.copy(controls.target);
+            // Preserve the current orbit vector while we move the target.
+            moveCameraOffsetRef.current.copy(camera.position).sub(movePrevControlsTargetRef.current);
 
-            controls.target.lerp(moveFollowTargetRef.current, 0.12);
+            const targetFollowAlpha = 1 - Math.exp(-Math.max(0, delta) * CAMERA_FOLLOW_STIFFNESS);
+            controls.target.lerp(moveFollowTargetRef.current, targetFollowAlpha);
+            const clampedDistance = THREE.MathUtils.clamp(
+              moveCameraOffsetRef.current.length(),
+              controls.minDistance + 0.02,
+              controls.maxDistance - 0.02
+            );
+            if (clampedDistance > 0.0001) {
+              moveCameraOffsetRef.current.setLength(clampedDistance);
+            }
             moveDesiredCameraPosRef.current.copy(controls.target).add(moveCameraOffsetRef.current);
-            camera.position.lerp(moveDesiredCameraPosRef.current, 0.12);
+            const cameraFollowAlpha = 1 - Math.exp(-Math.max(0, delta) * CAMERA_POSITION_STIFFNESS);
+            camera.position.lerp(moveDesiredCameraPosRef.current, cameraFollowAlpha);
             controls.update();
           }
         }
       } else {
         // Return to the default "desk-facing" pose when not moving.
+        if (moveWasActiveRef.current) {
+          moveSettleUntilRef.current = time + MOVE_SETTLE_DURATION_S;
+          moveWasActiveRef.current = false;
+        }
         moveSpeedRef.current = 0;
+        moveBlockedFramesRef.current = 0;
         vrm.scene.quaternion.slerp(moveBaseQuatRef.current, 0.04);
       }
 
@@ -2039,20 +1835,26 @@ export const VRMAvatar = memo(function VRMAvatar({
       // Smoothly blend to procedural idle pose
       // Use inverse of fading weight as blend factor (0 = full FBX, 1 = full procedural)
       const blendFactor = fadingIsActive ? 1 - fadingWeight : 1;
+      const settleBlend = THREE.MathUtils.clamp(
+        (moveSettleUntilRef.current - time) / MOVE_SETTLE_DURATION_S,
+        0,
+        1
+      );
+      const proceduralBlend = Math.min(1, blendFactor + settleBlend * 0.7);
 
-      if (!currentIsActive && vrm.humanoid && blendFactor > 0) {
+      if (!currentIsActive && vrm.humanoid && proceduralBlend > 0) {
         Object.entries(IDLE_POSE).forEach(([boneName, rotation]) => {
           const boneNode = vrm.humanoid?.getNormalizedBoneNode(boneName as VRMHumanBoneName);
           if (boneNode) {
             // Interpolate towards target rotation
             if (rotation.x !== undefined) {
-              boneNode.rotation.x += (rotation.x - boneNode.rotation.x) * blendFactor * 0.15;
+              boneNode.rotation.x += (rotation.x - boneNode.rotation.x) * proceduralBlend * 0.15;
             }
             if (rotation.y !== undefined) {
-              boneNode.rotation.y += (rotation.y - boneNode.rotation.y) * blendFactor * 0.15;
+              boneNode.rotation.y += (rotation.y - boneNode.rotation.y) * proceduralBlend * 0.15;
             }
             if (rotation.z !== undefined) {
-              boneNode.rotation.z += (rotation.z - boneNode.rotation.z) * blendFactor * 0.15;
+              boneNode.rotation.z += (rotation.z - boneNode.rotation.z) * proceduralBlend * 0.15;
             }
           }
         });
@@ -2072,10 +1874,16 @@ export const VRMAvatar = memo(function VRMAvatar({
           const idleSway =
             (Math.sin(time * 0.55 + phases.idle) * 0.022 +
               Math.sin(time * 1.05 + phases.idle * 0.6) * 0.01) *
-            blendFactor;
-          const idleBreath = Math.sin(time * 1.2 + phases.breath) * 0.017 * blendFactor;
-          const shoulderRoll = Math.sin(time * 0.92 + phases.shoulder) * 0.013 * blendFactor;
-          const weightShift = Math.sin(time * 0.43 + phases.idle * 1.4) * 0.018 * blendFactor;
+            proceduralBlend;
+          const idleBreath = Math.sin(time * 1.2 + phases.breath) * 0.017 * proceduralBlend;
+          const shoulderRoll =
+            (Math.sin(time * 0.92 + phases.shoulder) * 0.013 +
+              Math.sin(time * 6.1 + phases.idle * 0.3) * 0.005 * settleBlend) *
+            proceduralBlend;
+          const weightShift =
+            (Math.sin(time * 0.43 + phases.idle * 1.4) * 0.018 +
+              Math.sin(time * 5.4 + phases.idle * 0.8) * 0.006 * settleBlend) *
+            proceduralBlend;
 
           if (hips) {
             hips.rotation.y += (idleSway * 0.45 - hips.rotation.y) * 0.03;
@@ -2317,21 +2125,8 @@ export const VRMAvatar = memo(function VRMAvatar({
       if (mimicFrame) {
         // Apply face blendshapes
         if (mimicFrame.face && vrm.expressionManager) {
-          // Map common ARKit blendshapes to VRM expressions
-          const faceShapeMap: Record<string, string> = {
-            eyeBlinkLeft: 'blinkLeft',
-            eyeBlinkRight: 'blinkRight',
-            jawOpen: 'aa',
-            mouthSmileLeft: 'happy',
-            mouthSmileRight: 'happy',
-            mouthFunnel: 'oh',
-            mouthPucker: 'ou',
-            browDownLeft: 'angry',
-            browDownRight: 'angry',
-          };
-
           Object.entries(mimicFrame.face).forEach(([shapeName, value]) => {
-            const vrmExpression = faceShapeMap[shapeName] || shapeName.toLowerCase();
+            const vrmExpression = FACE_SHAPE_MAP[shapeName] || shapeName.toLowerCase();
             try {
               vrm.expressionManager?.setValue(vrmExpression, value);
             } catch {
@@ -2434,9 +2229,15 @@ export const VRMAvatar = memo(function VRMAvatar({
       // No FBX file for this animation (e.g., 'idle'), use procedural animation
       if (currentActionRef.current) {
         // Track the fading action so we don't apply procedural pose until it's done
+        const previousAnimation = currentClipAnimationRef.current;
         fadingActionRef.current = currentActionRef.current;
-        currentActionRef.current.fadeOut(0.8);
+        const fadeOutSeconds =
+          previousAnimation === 'walking' || previousAnimation === 'walk' || previousAnimation === 'running'
+            ? 0.22
+            : 0.8;
+        currentActionRef.current.fadeOut(fadeOutSeconds);
         currentActionRef.current = null;
+        currentClipAnimationRef.current = null;
       }
       return;
     }
@@ -2491,25 +2292,8 @@ export const VRMAvatar = memo(function VRMAvatar({
       const action = mixerRef.current.clipAction(clip);
       action.reset();
 
-      // Some animations should play once (not loop)
-      const oneTimeAnimations = [
-        'greeting',
-        'wave',
-        'jump',
-        'nod',
-        'head_nod_yes',
-        'shake_head',
-        'shake_head_no',
-        'dance',
-        'celebrate',
-        'arm_stretching',
-        'neck_stretching',
-      ];
-      // Hold animations play once and hold at the final pose (don't return to idle)
-      // Used for poses that should persist while a condition is true (e.g., thinking while waiting)
-      const holdAnimations = ['thinking', 'listening'];
-      const isOneTime = oneTimeAnimations.includes(animation);
-      const isHold = holdAnimations.includes(animation);
+      const isOneTime = (ONE_TIME_ANIMATIONS as readonly string[]).includes(animation);
+      const isHold = (HOLD_ANIMATIONS as readonly string[]).includes(animation);
       const shouldLoopOneShot = Boolean(animationLoop) && isOneTime && !isHold;
       if (isHold) {
         action.setLoop(THREE.LoopOnce, 1);
@@ -2527,6 +2311,7 @@ export const VRMAvatar = memo(function VRMAvatar({
       action.fadeIn(fadeInSeconds);
       action.play();
       currentActionRef.current = action;
+      currentClipAnimationRef.current = animation;
 
       // Listen for animation finish on one-time animations (NOT hold animations)
       // Hold animations stay in their final pose until explicitly changed
@@ -2541,6 +2326,7 @@ export const VRMAvatar = memo(function VRMAvatar({
             fadingActionRef.current = action;
             action.fadeOut(1.2); // Slow fade for smooth transition to idle
             currentActionRef.current = null;
+            currentClipAnimationRef.current = null;
             onAnimationComplete?.(finishedAnimation);
           }
         };
@@ -2693,6 +2479,7 @@ export const VRMAvatar = memo(function VRMAvatar({
                   applyObjectGameplayMetadata(stlMesh, id, objConfig);
                   scene.add(stlMesh);
                   currentObjects.set(id, stlMesh);
+                  markWorldCollisionDirty();
                 },
                 undefined,
                 undefined
@@ -2732,6 +2519,7 @@ export const VRMAvatar = memo(function VRMAvatar({
                   applyObjectGameplayMetadata(model, id, objConfig);
                   scene.add(model);
                   currentObjects.set(id, model);
+                  markWorldCollisionDirty();
                 },
                 undefined,
                 undefined
@@ -2775,9 +2563,10 @@ export const VRMAvatar = memo(function VRMAvatar({
         applyObjectGameplayMetadata(mesh, id, objConfig);
         scene.add(mesh);
         currentObjects.set(id, mesh);
+        markWorldCollisionDirty();
       }
     },
-    [applyObjectGameplayMetadata]
+    [applyObjectGameplayMetadata, markWorldCollisionDirty]
   );
 
   // Process deferred object creation queue (2 objects per frame)
@@ -2814,6 +2603,7 @@ export const VRMAvatar = memo(function VRMAvatar({
     const scene = sceneRef.current;
     const currentObjects = spawnedObjectsRef.current;
     const desiredObjects = new Map(sceneState.spawnedObjects.map(obj => [obj.id, obj]));
+    let hasColliderRelevantChanges = false;
 
     // Cancel any pending object creation
     if (objectCreationFrameRef.current) {
@@ -2843,6 +2633,7 @@ export const VRMAvatar = memo(function VRMAvatar({
           materials.forEach((m: THREE.Material) => m.dispose());
         }
         currentObjects.delete(id);
+        hasColliderRelevantChanges = true;
       }
     });
 
@@ -2873,16 +2664,21 @@ export const VRMAvatar = memo(function VRMAvatar({
             objConfig.scale.z ?? 1
           );
         }
+        hasColliderRelevantChanges = true;
         return;
       }
 
       // Queue for deferred creation
       objectCreationQueueRef.current.push({ id, config: objConfig });
+      hasColliderRelevantChanges = true;
     });
 
     // Start processing the queue
     if (objectCreationQueueRef.current.length > 0) {
       objectCreationFrameRef.current = requestAnimationFrame(processObjectQueue);
+    }
+    if (hasColliderRelevantChanges) {
+      markWorldCollisionDirty();
     }
 
     return () => {
@@ -2893,6 +2689,7 @@ export const VRMAvatar = memo(function VRMAvatar({
   }, [
     applyObjectGameplayMetadata,
     isSceneReady,
+    markWorldCollisionDirty,
     processObjectQueue,
     sceneState?.spawnedObjects,
     setSelectedObjectId,
@@ -3046,13 +2843,15 @@ export const VRMAvatar = memo(function VRMAvatar({
       if (plantLeaves) {
         plantLeaves.position.set(deskCenterX - 0.4, deskTopY + 0.23, deskCenterZ + 0.1);
       }
+
+      markWorldCollisionDirty();
     };
 
     // Start with initial delay for object creation
     timeoutId = setTimeout(positionDeskObjects, 200);
 
     return () => clearTimeout(timeoutId);
-  }, [isVRMLoaded]);
+  }, [isVRMLoaded, markWorldCollisionDirty]);
 
   // Apply material modifications to avatar
   useEffect(() => {

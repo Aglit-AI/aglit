@@ -502,6 +502,7 @@ export function RemoteChatPage() {
   >(null);
   const pendingScenarioIdRef = useRef<string | null>(null);
   const sessionIdParamRef = useRef<string | null>(null);
+  const hasObservedChatSessionIdRef = useRef(false);
   const explicitSessionIdsRef = useRef<Set<string>>(new Set());
   const fetchedAgentIdsRef = useRef<Set<string>>(new Set());
   const encryptionRepairAttemptedRef = useRef(false);
@@ -2274,14 +2275,83 @@ export function RemoteChatPage() {
 
   const handleSessionIdChange = useCallback(
     (nextSessionId: string | null) => {
-      if (typeof nextSessionId !== 'string') {
-        return;
-      }
-      const trimmed = nextSessionId.trim();
+      const trimmed = typeof nextSessionId === 'string' ? nextSessionId.trim() : '';
+
+      const notifyHostSessionChange = (sessionId: string | null) => {
+        if (typeof window === 'undefined') {
+          return;
+        }
+        const hostMessage = {
+          type: 'remoteChatSessionChanged',
+          sessionId,
+          agentId: agent?.id || agentId || null,
+        };
+        try {
+          const bridge = (window as any).ReactNativeWebView;
+          if (bridge && typeof bridge.postMessage === 'function') {
+            bridge.postMessage(JSON.stringify(hostMessage));
+          }
+        } catch (error) {
+          console.warn('[RemoteChatPage] Failed to notify native host about session change', error);
+        }
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(hostMessage, '*');
+          }
+        } catch (error) {
+          console.warn('[RemoteChatPage] Failed to post session change to parent', error);
+        }
+      };
+
       if (!trimmed) {
+        let urlHasSessionId = false;
+        if (typeof window !== 'undefined') {
+          try {
+            const currentUrl = new URL(window.location.href);
+            const urlSessionId = currentUrl.searchParams.get('sessionId');
+            urlHasSessionId = typeof urlSessionId === 'string' && urlSessionId.trim().length > 0;
+          } catch {
+            // Ignore URL parse errors and fall through.
+          }
+        }
+
+        // Ignore early empty updates while bootstrapping a session-backed chat.
+        if (!hasObservedChatSessionIdRef.current && urlHasSessionId) {
+          return;
+        }
+
+        let didClear = false;
+        setSessionIdParam(prev => {
+          const hadSession = typeof prev === 'string' && prev.trim().length > 0;
+          if (hadSession) {
+            didClear = true;
+          }
+          return null;
+        });
+
+        sessionIdParamRef.current = null;
+        if (!didClear) {
+          return;
+        }
+
+        if (typeof window !== 'undefined') {
+          try {
+            const currentUrl = new URL(window.location.href);
+            if (currentUrl.searchParams.has('sessionId')) {
+              currentUrl.searchParams.delete('sessionId');
+              const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
+              window.history.replaceState({}, '', nextUrl);
+            }
+          } catch (error) {
+            console.warn('[RemoteChatPage] Failed to clear sessionId in URL', error);
+          }
+        }
+
+        notifyHostSessionChange(null);
         return;
       }
 
+      hasObservedChatSessionIdRef.current = true;
       let didUpdate = false;
       setSessionIdParam(prev => {
         const normalizedPrev = typeof prev === 'string' ? prev.trim() : '';
@@ -2336,26 +2406,7 @@ export function RemoteChatPage() {
         console.warn('[RemoteChatPage] Failed to update sessionId in URL', error);
       }
 
-      const hostMessage = {
-        type: 'remoteChatSessionChanged',
-        sessionId: trimmed,
-        agentId: agent?.id || agentId || null,
-      };
-      try {
-        const bridge = (window as any).ReactNativeWebView;
-        if (bridge && typeof bridge.postMessage === 'function') {
-          bridge.postMessage(JSON.stringify(hostMessage));
-        }
-      } catch (error) {
-        console.warn('[RemoteChatPage] Failed to notify native host about session change', error);
-      }
-      try {
-        if (window.parent && window.parent !== window) {
-          window.parent.postMessage(hostMessage, '*');
-        }
-      } catch (error) {
-        console.warn('[RemoteChatPage] Failed to post session change to parent', error);
-      }
+      notifyHostSessionChange(trimmed);
     },
     [agent, agentId, sessionContextParam]
   );

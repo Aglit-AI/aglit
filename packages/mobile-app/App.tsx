@@ -4555,10 +4555,6 @@ true;
           typeof parsed.agentId === 'string' ? parsed.agentId : null
         );
 
-        if (!nextSessionId) {
-          return;
-        }
-
         setActiveChat(previous => {
           if (!previous) {
             return previous;
@@ -4566,6 +4562,15 @@ true;
           const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
           if (nextAgentId && previousAgentId && nextAgentId !== previousAgentId) {
             return previous;
+          }
+          if (!nextSessionId) {
+            if (!previous.sessionId) {
+              return previous;
+            }
+            return {
+              ...previous,
+              sessionId: undefined,
+            };
           }
           if (previous.sessionId === nextSessionId) {
             return previous;

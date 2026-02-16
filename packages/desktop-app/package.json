@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "3.0.77",
+  "version": "3.0.78",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -104,6 +104,7 @@
     "@aglit-ai/types": "workspace:*",
     "@anthropic-ai/claude-code": "^2.1.25",
     "@anthropic-ai/sdk": "^0.71.2",
+    "@dimforge/rapier3d-compat": "^0.12.0",
     "@electron/asar": "^3.2.0",
     "@excalidraw/excalidraw": "^0.18.0",
     "@google/gemini-cli": "^0.26.0",
