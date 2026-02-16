@@ -428,6 +428,7 @@ function broadcastSessionEventGlobally(
     'agent_learning_updated',
     'paused_action_created',
     'paused_action_resolved',
+    'remote_camera_request',
     'session_stop',
     'session_finalized',
     'session_resumed', // Prewarm-resume: triggers per-session subscription on frontend

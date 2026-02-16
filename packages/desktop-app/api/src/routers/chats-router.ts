@@ -120,6 +120,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const storageManager =
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(PausedToolService);
+  const remoteCameraService = container.resolve(RemoteCameraService);
   const toolsProviderService =
     deps.toolsProviderService ||
     (() => {
@@ -540,6 +541,37 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           message: 'Session is idle, waiting for activity',
         });
 
+        // Replay pending remote camera requests for idle sessions too.
+        // This recovers camera prompts when a one-shot request was missed and the
+        // provider invocation is no longer active.
+        try {
+          const pendingRemoteCameraStreams = remoteCameraService
+            .listStreams()
+            .filter(stream => stream.sessionId === sessionId && stream.status === 'pending');
+          for (const stream of pendingRemoteCameraStreams) {
+            console.log(
+              `[SSE] Replaying remote_camera_request for idle session ${sessionId}: ${stream.streamId}`
+            );
+            sessionEventSubscriber({
+              type: 'remote_camera_request',
+              sessionId,
+              data: {
+                streamId: stream.streamId,
+                fps: stream.fps,
+                width: stream.width,
+                height: stream.height,
+                label: stream.label,
+                facingMode: stream.facingMode,
+              },
+            });
+          }
+        } catch (cameraReplayError) {
+          console.warn(
+            `[SessionEventsStream] Failed to replay idle pending remote camera requests for ${sessionId}:`,
+            cameraReplayError
+          );
+        }
+
         // Subscribe to global events to forward events for this session
         // and to detect when it becomes active
         globalEventHandler = (
@@ -646,7 +678,35 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
             approvalError
           );
         }
-
+        // Replay pending remote camera requests so clients can recover after SSE reconnects.
+        // Without this replay, dropped one-shot events leave streams stuck in "pending".
+        try {
+          const pendingRemoteCameraStreams = remoteCameraService
+            .listStreams()
+            .filter(stream => stream.sessionId === sessionId && stream.status === 'pending');
+          for (const stream of pendingRemoteCameraStreams) {
+            console.log(
+              `[SSE] Replaying remote_camera_request for ${sessionId}: ${stream.streamId}`
+            );
+            sessionEventSubscriber({
+              type: 'remote_camera_request',
+              sessionId,
+              data: {
+                streamId: stream.streamId,
+                fps: stream.fps,
+                width: stream.width,
+                height: stream.height,
+                label: stream.label,
+                facingMode: stream.facingMode,
+              },
+            });
+          }
+        } catch (cameraReplayError) {
+          console.warn(
+            `[SessionEventsStream] Failed to replay pending remote camera requests for ${sessionId}:`,
+            cameraReplayError
+          );
+        }
         // Also subscribe to global events to catch session_stop events
         globalEventHandler = (
           eventSessionId: string,
@@ -997,7 +1057,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   ]);
 
   // Remote camera routes (for desktop UI camera capture)
-  const remoteCameraService = container.resolve(RemoteCameraService);
 
   const startRemoteCameraHandler = async (req: Request, res: Response) => {
     try {

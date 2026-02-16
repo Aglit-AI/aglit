@@ -219,13 +219,28 @@ const AGLIT_APP_ID = 'ai.aglit.desktop';
 const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
 const ELECTRON_DEV_APP_ID = 'com.github.electron';
 
-const isAglitWindow = (win: { appId?: string; ownerName?: string }): boolean => {
+const isAglitWindow = (win: {
+  appId?: string;
+  ownerName?: string;
+  ownerProcessId?: number;
+  title?: string;
+}): boolean => {
   const appIdLower = win.appId?.toLowerCase() ?? '';
   const ownerLower = win.ownerName?.toLowerCase() ?? '';
+  const titleLower = win.title?.toLowerCase() ?? '';
+  const normalizedAppId = appIdLower.replace(/\//g, '\\');
+
+  // Strong signal on Windows: Aglit overlay windows belong to our own process.
+  if (typeof win.ownerProcessId === 'number' && win.ownerProcessId === process.pid) {
+    return true;
+  }
   if (appIdLower === AGLIT_APP_ID) return true;
   if (DEV_APP_ID && appIdLower === DEV_APP_ID) return true;
   if (appIdLower === ELECTRON_DEV_APP_ID) return true;
   if (ownerLower === 'electron') return true;
+  if (normalizedAppId.includes('\\aglit ai.exe')) return true;
+  if (ownerLower === 'aglit ai' || ownerLower === 'aglit') return true;
+  if (titleLower.includes('aglit session')) return true;
   return false;
 };
 

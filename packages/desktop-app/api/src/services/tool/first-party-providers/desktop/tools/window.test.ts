@@ -117,4 +117,42 @@ describe('DesktopWindowTool app selection', () => {
     expect(forwardedArgs.appId).toBe('chrome.exe');
     expect(forwardedArgs.windowId).toBe('5');
   });
+
+  it('skips Aglit window during frontmost fallback on Windows-style appId paths', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 3,
+          appId: 'C:\\Users\\Allen\\AppData\\Local\\Programs\\Aglit AI\\Aglit AI.exe',
+          ownerName: 'Aglit AI',
+          title: 'Aglit AI',
+          isFrontmost: true,
+          zOrderIndex: 0,
+        }),
+        makeWindow({
+          id: 9,
+          appId: 'C:\\Windows\\System32\\notepad.exe',
+          ownerName: 'Notepad',
+          title: 'deploy-log.txt - Notepad',
+          isFrontmost: false,
+          zOrderIndex: 1,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const viewExecute = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'ok' }],
+      isError: false,
+      _meta: {},
+    });
+    (tool as any).viewTool = { execute: viewExecute };
+
+    await tool.execute({ action: 'view' });
+
+    const [forwardedArgs] = viewExecute.mock.calls[0];
+    expect(forwardedArgs.appId).toContain('notepad.exe');
+    expect(forwardedArgs.windowId).toBe('9');
+  });
 });

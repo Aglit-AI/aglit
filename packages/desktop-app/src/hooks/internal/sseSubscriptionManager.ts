@@ -1070,6 +1070,14 @@ class SSESubscriptionManager {
       }
       // Always forward resolution events for the same reason as creation events.
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);
+    } else if (eventType === 'remote_camera_request') {
+      // Camera requests must be resilient to per-session SSE reconnect races.
+      // Always forward from global stream so the UI can show permission prompts.
+      if (session) {
+        session.lastActivity = Date.now();
+      }
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
+      this.notifyListeners(true);
     } else if (!hasSessionSubscription) {
       // Forward other events only if no per-session SSE subscription exists.
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);

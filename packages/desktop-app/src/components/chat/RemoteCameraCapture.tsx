@@ -551,6 +551,17 @@ export function RemoteCameraProvider({
     ) => {
       console.log('[RemoteCamera] 📷 Received global event:', e.detail?.type, e.detail);
       if (e.detail?.type === 'remote_camera_request') {
+        const targetSessionId =
+          typeof e.detail.sessionId === 'string' && e.detail.sessionId.trim().length > 0
+            ? e.detail.sessionId.trim()
+            : null;
+        const currentSessionId =
+          typeof sessionIdRef.current === 'string' && sessionIdRef.current.trim().length > 0
+            ? sessionIdRef.current.trim()
+            : null;
+        if (targetSessionId && currentSessionId && targetSessionId !== currentSessionId) {
+          return;
+        }
         const data = e.detail.data as RemoteCameraRequest | undefined;
         console.log('[RemoteCamera] 📷 Global camera request data:', data);
         if (data?.streamId) {
