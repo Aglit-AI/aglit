@@ -36,6 +36,7 @@ const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
 const ONE_DAY_IN_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_LOG_RETENTION_DAYS = 7;
+const WINDOWS_APP_USER_MODEL_ID = 'ai.aglit.desktop';
 let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
@@ -656,6 +657,9 @@ try {
   // This must happen before any getPath() calls
   const appNameSuffix = isDevModeEarly() ? ' (Dev)' : '';
   app.setName(`Aglit AI${appNameSuffix}`);
+  if (process.platform === 'win32' && typeof app.setAppUserModelId === 'function') {
+    app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+  }
 
   // Allow overriding Electron's userData directory for smoke tests and power users.
   // This must be set before any app.getPath('userData') calls (and before Electron spawns
@@ -6143,118 +6147,57 @@ if (shouldStartElectronApp) {
         }
       });
 
-      // Extract bundled Python venvs in background (don't block startup)
-      // On Windows, extracting/downloading venv bundles can block the Electron main thread for tens
-      // of seconds before any window is created. Run extraction in a detached child Node process.
-      const spawnExtractBundledVenvs = () => {
-        const start = Date.now();
+      // Extract bundled Python venvs in the background (non-blocking).
+      // Keep this in-process so failures are visible in main logs on every platform.
+      void (async () => {
+        const extractStart = Date.now();
+        appendStartupProfile('extractBundledVenvs_start');
         try {
-          const executableName = process.platform === 'win32' ? 'node.exe' : 'node';
-          const nodeCandidates = [
-            path.join(process.resourcesPath, 'runtime', executableName),
-            path.join(process.resourcesPath, 'app.asar.unpacked', 'runtime', executableName),
-            path.join(
-              process.resourcesPath,
-              'app.asar.unpacked',
-              'dist-electron',
-              'runtime',
-              executableName
-            ),
-            path.join(process.resourcesPath, 'app', 'dist-electron', 'runtime', executableName),
+          let extractVenvs: {
+            main: () => Promise<{ extracted: number; skipped: number; failed: number }>;
+          } | null = null;
+          const extractorCandidates = [
+            '../scripts/extract-bundled-venvs',
+            '../api/scripts/extract-bundled-venvs',
           ];
-          const nodePath = nodeCandidates.find(candidate => {
+          for (const candidate of extractorCandidates) {
             try {
-              return fs.existsSync(candidate);
+              extractVenvs = require(candidate);
+              break;
             } catch {
-              return false;
+              // Try next candidate.
             }
-          });
-
-          const scriptCandidates = [
-            path.join(
-              process.resourcesPath,
-              'app.asar.unpacked',
-              'dist-electron',
-              'desktop-app',
-              'scripts',
-              'extract-bundled-venvs.js'
-            ),
-          ];
-          const scriptPath = scriptCandidates.find(candidate => {
-            try {
-              return fs.existsSync(candidate);
-            } catch {
-              return false;
-            }
-          });
-
-          if (!nodePath || !scriptPath) {
-            appendStartupProfile('extractBundledVenvs_spawn_skipped', {
-              durationMs: Date.now() - start,
-              nodePath: nodePath ?? null,
-              scriptPath: scriptPath ?? null,
-            });
-            return;
+          }
+          if (!extractVenvs || typeof extractVenvs.main !== 'function') {
+            throw new Error('extract-bundled-venvs script is unavailable in runtime bundle');
           }
 
-          appendStartupProfile('extractBundledVenvs_spawn_start', {
-            nodePath,
-            scriptPath,
+          const result = await extractVenvs.main();
+          appendStartupProfile('extractBundledVenvs_end', {
+            durationMs: Date.now() - extractStart,
+            extracted: result?.extracted ?? null,
+            skipped: result?.skipped ?? null,
+            failed: result?.failed ?? null,
           });
-
-          const child = spawn(nodePath, [scriptPath], {
-            detached: true,
-            windowsHide: true,
-            stdio: 'ignore',
-            env: {
-              ...process.env,
-              // Ensure prod semantics inside the extractor regardless of how the parent was launched.
-              NODE_ENV: 'production',
-            },
-          });
-          child.unref();
-          appendStartupProfile('extractBundledVenvs_spawn_end', {
-            durationMs: Date.now() - start,
-            childPid: child.pid ?? null,
-          });
-        } catch (error) {
-          appendStartupProfile('extractBundledVenvs_spawn_end', {
-            durationMs: Date.now() - start,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-      };
-
-      if (process.platform === 'win32') {
-        spawnExtractBundledVenvs();
-      } else {
-        void (async () => {
-          const extractStart = Date.now();
-          appendStartupProfile('extractBundledVenvs_start');
-          try {
-            const extractVenvs = require('../scripts/extract-bundled-venvs');
-            const result = await extractVenvs.main();
-            appendStartupProfile('extractBundledVenvs_end', {
-              durationMs: Date.now() - extractStart,
-              extracted: result?.extracted ?? null,
-            });
-            if (result.extracted > 0) {
-              console.log(
-                `📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`
-              );
-            }
-          } catch (extractError) {
-            appendStartupProfile('extractBundledVenvs_end', {
-              durationMs: Date.now() - extractStart,
-              error: extractError instanceof Error ? extractError.message : String(extractError),
-            });
-            console.log(
-              'ℹ️ [Startup] No bundled Python environments to extract:',
-              extractError instanceof Error ? extractError.message : extractError
+          if ((result?.extracted ?? 0) > 0) {
+            console.log(`📦 [Startup] Extracted ${result.extracted} bundled Python environment(s)`);
+          }
+          if ((result?.failed ?? 0) > 0) {
+            console.warn(
+              `⚠️ [Startup] Bundled Python environment extraction reported failures (${result.failed})`
             );
           }
-        })();
-      }
+        } catch (extractError) {
+          appendStartupProfile('extractBundledVenvs_end', {
+            durationMs: Date.now() - extractStart,
+            error: extractError instanceof Error ? extractError.message : String(extractError),
+          });
+          console.warn(
+            '⚠️ [Startup] Bundled Python environment extraction failed:',
+            extractError instanceof Error ? extractError.message : extractError
+          );
+        }
+      })();
 
       // Run permission checks in background (non-blocking)
       if (process.platform === 'darwin' && systemPreferences) {

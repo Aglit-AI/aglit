@@ -1,6 +1,5 @@
 // Note: useTypedTranslation was used for voice language, now handled server-side
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactDOM from 'react-dom';
 
 import type {
   AgentSecurityConfig,
@@ -5693,21 +5692,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentId={agentId}
             agentName={resolvedAgentName}
           />
-
-          {/* Fixed drag strip at top - stays above dialogs for window dragging */}
-          {ReactDOM.createPortal(
-            <div
-              className="fixed top-0 left-0 right-0 h-3 cursor-grab active:cursor-grabbing"
-              style={
-                {
-                  zIndex: 100010, // Higher than Dialog z-index (100002)
-                  WebkitAppRegion: 'drag',
-                  background: 'transparent',
-                } as React.CSSProperties
-              }
-            />,
-            document.body
-          )}
         </div>
       </RemoteCameraProvider>
     );

@@ -4696,12 +4696,26 @@ export function useChatDialogController({
           if (Date.now() - lastAuthAt > TOOL_APPROVAL_TOUCH_ID_TTL_MS) {
             const result = await requireTouchId('Approve tool execution');
             if (!result.success) {
-              if (!silent) {
-                showError('Touch ID is required to approve tools.');
+              const errorText = (result.error ?? '').toLowerCase();
+              const unavailableOnWindows =
+                !result.supported ||
+                errorText.includes('not available') ||
+                errorText.includes('not supported') ||
+                errorText.includes('setup failed');
+              if (unavailableOnWindows) {
+                console.warn(
+                  '[ChatDialogController] Windows Hello unavailable; continuing tool approval without biometric challenge',
+                  { error: result.error }
+                );
+              } else {
+                if (!silent) {
+                  showError('Biometric approval was cancelled. Please try again.');
+                }
+                return;
               }
-              return;
+            } else {
+              lastToolApprovalAuthAtRef.current = Date.now();
             }
-            lastToolApprovalAuthAtRef.current = Date.now();
           }
         }
         setApprovingToolId(toolExecutionId);

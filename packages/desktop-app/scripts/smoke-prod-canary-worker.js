@@ -57,6 +57,14 @@ function getFileMtimeMs(filePath) {
   }
 }
 
+function readTextFileSafe(filePath) {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 function getGeminiAuthArtifactMtimeMs(smokeUserData) {
   if (!smokeUserData) {
     return 0;
@@ -411,6 +419,83 @@ async function runNodePtySetupCanary({ local }) {
 
   fail(
     `node-pty canary timed out waiting for terminal output marker in setup history (windowId=${windowId})`
+  );
+}
+
+async function runWindowsTerminalGpuCanary({ local }) {
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const marker = `AGLIT_WINDOWS_GPU_CANARY_${Date.now()}`;
+  const lineBreak = '\r\n';
+  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_WINDOWS_GPU_TIMEOUT_MS', 25_000);
+
+  let windowId = '';
+  try {
+    const created = await local.POST('/system/setup/terminal', { body: {} });
+    const terminalData = unwrapSuccessData(created);
+    const candidateWindowId =
+      terminalData && typeof terminalData.windowId === 'string'
+        ? terminalData.windowId
+        : terminalData && typeof terminalData.sessionId === 'string'
+          ? terminalData.sessionId
+          : '';
+    if (!candidateWindowId) {
+      fail('windows GPU canary could not resolve setup terminal windowId');
+    }
+    windowId = candidateWindowId;
+  } catch (error) {
+    fail(
+      `windows GPU canary failed to create setup terminal: ${error && error.message ? error.message : String(error)}`
+    );
+  }
+
+  const command =
+    `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "` +
+    `$gpu = (Get-CimInstance Win32_VideoController | Select-Object -First 1 -ExpandProperty Name); ` +
+    `if ([string]::IsNullOrWhiteSpace($gpu)) { $gpu = 'UNKNOWN_GPU' }; ` +
+    `Write-Output '${marker}:GPU=' + $gpu; ` +
+    `Write-Output '${marker}:PS=' + $PSVersionTable.PSVersion.ToString()"`;
+
+  try {
+    await writeSetupTerminalInput({ local, windowId, data: `${command}${lineBreak}` });
+  } catch (error) {
+    fail(
+      `windows GPU canary failed to write probe command for ${windowId}: ${error && error.message ? error.message : String(error)}`
+    );
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  let lastText = '';
+  while (Date.now() < deadline) {
+    try {
+      const content = await readSetupTerminalHistory({ local, windowId });
+      lastText = normalizeTerminalText(content);
+      const hasGpu = lastText.includes(`${marker}:GPU=`);
+      const hasPs = lastText.includes(`${marker}:PS=`);
+      if (hasGpu && hasPs) {
+        ok(`windows terminal gpu/powershell canary passed (${windowId})`);
+        return;
+      }
+
+      const hasPowerShellFailure =
+        lastText.includes("'powershell' is not recognized as an internal or external command") ||
+        lastText.includes('Get-CimInstance : The term') ||
+        lastText.includes('The term "Get-CimInstance" is not recognized');
+      if (hasPowerShellFailure) {
+        fail(
+          `windows GPU canary failed PowerShell probe (windowId=${windowId}). terminalTail="${lastText.slice(-1000)}"`
+        );
+      }
+    } catch {
+      // Retry until timeout.
+    }
+    await sleep(250);
+  }
+
+  fail(
+    `windows GPU canary timed out waiting for probe marker (windowId=${windowId}). terminalTail="${lastText.slice(-1000)}"`
   );
 }
 
@@ -1346,6 +1431,36 @@ async function generateSpeechAudio({
   }
 }
 
+async function assertKokoroCanarySignal({ smokeUserData, timeoutMs }) {
+  const logPath = path.join(smokeUserData, 'logs', 'main.log');
+  const deadline = Date.now() + timeoutMs;
+  let lastChunk = '';
+
+  while (Date.now() < deadline) {
+    const content = readTextFileSafe(logPath);
+    if (content) {
+      lastChunk = content.slice(-6000);
+      if (
+        /Kokoro Python environment .* is not ready/i.test(lastChunk) ||
+        /Sentence-split TTS error/i.test(lastChunk)
+      ) {
+        fail(`kokoro canary detected runtime failure in main.log: ${lastChunk.slice(-1200)}`);
+      }
+      if (
+        /\[AvatarTool\].*Generating TTS with Kokoro/i.test(lastChunk) ||
+        /\[KokoroBridge\].*TTS completed/i.test(lastChunk)
+      ) {
+        return;
+      }
+    }
+    await sleep(300);
+  }
+
+  fail(
+    `kokoro canary did not observe Kokoro path in main.log within ${timeoutMs}ms (logPath=${logPath}). tail="${lastChunk.slice(-1200)}"`
+  );
+}
+
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
   if (process.platform !== 'darwin') {
     return false;
@@ -1510,6 +1625,7 @@ async function main() {
 
   // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
   await runNodePtySetupCanary({ local });
+  await runWindowsTerminalGpuCanary({ local });
   // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
   await runProviderOAuthLaunchCanary({
     local,
@@ -1600,6 +1716,11 @@ async function main() {
     reason: 'Smoke: validate TTS via p1_avatar speak (force_file)',
   });
   ok(`speech audio file exists: ${ttsOutPath}`);
+  await assertKokoroCanarySignal({
+    smokeUserData,
+    timeoutMs: getEnvTimeoutMs('AGLIT_SMOKE_KOKORO_CANARY_TIMEOUT_MS', 90_000),
+  });
+  ok('kokoro canary confirmed AvatarTool Kokoro TTS path');
 
   ok(`starting wake-word audio synthesis -> ${wakeWordOutPath}`);
   await generateSpeechAudio({

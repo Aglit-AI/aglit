@@ -8,7 +8,7 @@
  * - Dynamic resize: Windows can expand/contract for dialog panels
  */
 
-import { BrowserWindow, ipcMain, screen, app } from 'electron';
+import { BrowserWindow, ipcMain, screen, app, shell } from 'electron';
 import log from 'electron-log/main';
 import * as path from 'path';
 
@@ -146,6 +146,51 @@ const attachOverlayDiagnostics = (window: BrowserWindow, label: string): void =>
   });
 };
 
+const isAllowedOverlayRoute = (targetUrl: string, routeFile: string): boolean => {
+  if (!targetUrl) {
+    return false;
+  }
+  const normalizedRoute = routeFile.toLowerCase();
+  try {
+    const parsed = new URL(targetUrl);
+    const pathname = decodeURIComponent(parsed.pathname).toLowerCase();
+    return pathname.endsWith(`/${normalizedRoute}`) || pathname.endsWith(normalizedRoute);
+  } catch {
+    return targetUrl.toLowerCase().includes(normalizedRoute);
+  }
+};
+
+const installOverlayNavigationGuard = (
+  window: BrowserWindow,
+  label: string,
+  routeFile: string
+): void => {
+  const guardKey = '__aglitOverlayNavigationGuardInstalled';
+  const guardState = window.webContents as unknown as Record<string, unknown>;
+  if (guardState[guardKey]) {
+    return;
+  }
+  guardState[guardKey] = true;
+
+  window.webContents.setWindowOpenHandler(details => {
+    if (details.url) {
+      void shell.openExternal(details.url).catch(() => undefined);
+    }
+    return { action: 'deny' };
+  });
+
+  window.webContents.on('will-navigate', (event, targetUrl) => {
+    if (isAllowedOverlayRoute(targetUrl, routeFile)) {
+      return;
+    }
+    event.preventDefault();
+    if (targetUrl) {
+      log.warn(`[SessionOverlay] Blocked in-window navigation for ${label}: ${targetUrl}`);
+      void shell.openExternal(targetUrl).catch(() => undefined);
+    }
+  });
+};
+
 // Window dimensions
 const AVATAR_WINDOW_WIDTH = 320;
 const AVATAR_WINDOW_HEIGHT = 480;
@@ -260,8 +305,10 @@ function createAvatarWindow(
 
   const alwaysOnTopLevel = getOverlayAlwaysOnTopLevel();
   avatarWindow.setAlwaysOnTop(true, alwaysOnTopLevel);
+  avatarWindow.setIgnoreMouseEvents(false);
 
   attachOverlayDiagnostics(avatarWindow, 'overlay');
+  installOverlayNavigationGuard(avatarWindow, 'overlay', 'session-overlay.html');
 
   // Track focus changes for microphone routing
   // Send events to renderer so it can pause/resume voice recording
@@ -403,6 +450,9 @@ export async function preloadOverlayWindow(): Promise<void> {
           },
         });
 
+        preloadWindow.setIgnoreMouseEvents(false);
+        installOverlayNavigationGuard(preloadWindow, 'preload', 'session-overlay.html');
+
         // Load content - loadURL/loadFile already waits for initial load
         const isDev = !app.isPackaged;
         if (isDev) {
@@ -471,6 +521,7 @@ export async function enableSessionOverlay(
       }
     } else if (existing && !existing.window.isDestroyed()) {
       // Ensure the window is visible and focused
+      existing.window.setIgnoreMouseEvents(false);
       if (existing.window.isMinimized()) {
         existing.window.restore();
       }
@@ -550,7 +601,10 @@ export async function enableSessionOverlay(
         `[SessionOverlay] Took window with webContents ${avatarWindow.webContents?.id}, pool now has:`,
         state.preloadedWindows.map(w => w.webContents?.id).join(', ') || 'empty'
       );
-      needsLoading = false;
+      const currentUrl = avatarWindow.webContents.getURL();
+      needsLoading = !isAllowedOverlayRoute(currentUrl, 'session-overlay.html');
+      avatarWindow.setIgnoreMouseEvents(false);
+      installOverlayNavigationGuard(avatarWindow, 'overlay-reused', 'session-overlay.html');
 
       // Immediately start refilling the pool - don't wait for window setup
       void preloadOverlayWindow();

@@ -7,7 +7,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { PathManager } from '../../../utils/path-manager';
-import { withWindowsHideExec, withWindowsHideSpawn } from '../../../utils/subprocess';
+import { buildPathEnv, withWindowsHideExec, withWindowsHideSpawn } from '../../../utils/subprocess';
 import { openNativeTerminalWindow } from '../../../utils/open-native-terminal';
 import { AgentManagementService } from '../../agent/agent-management-service';
 import {
@@ -733,10 +733,52 @@ export class TerminalService {
    */
   private getDefaultShell(): string {
     if (process.platform === 'win32') {
-      // Prefer PowerShell for a modern Windows experience; fall back to cmd.exe
-      return process.env.COMSPEC || 'cmd.exe';
+      const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+      const pwshPath = path.join(
+        systemRoot,
+        'System32',
+        'WindowsPowerShell',
+        'v1.0',
+        'powershell.exe'
+      );
+      if (existsSync(pwshPath)) {
+        return pwshPath;
+      }
+      return (
+        process.env.ComSpec || process.env.COMSPEC || path.join(systemRoot, 'System32', 'cmd.exe')
+      );
     }
     return process.env.SHELL || '/bin/bash';
+  }
+
+  private getWindowsPathAugments(): string[] {
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+    if (!systemRoot) {
+      return [];
+    }
+    return [
+      path.join(systemRoot, 'System32'),
+      path.join(systemRoot, 'System32', 'Wbem'),
+      path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0'),
+    ];
+  }
+
+  private applyWindowsShellEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+    if (process.platform !== 'win32') {
+      return env;
+    }
+    const basePath = env.PATH || env.Path || process.env.PATH || process.env.Path || '';
+    const nextPath = buildPathEnv(this.getWindowsPathAugments(), basePath);
+    env.PATH = nextPath;
+    env.Path = nextPath;
+
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+    if (systemRoot) {
+      env.SystemRoot = env.SystemRoot || systemRoot;
+      env.WINDIR = env.WINDIR || systemRoot;
+      env.ComSpec = env.ComSpec || path.join(systemRoot, 'System32', 'cmd.exe');
+    }
+    return env;
   }
 
   /**
@@ -784,11 +826,14 @@ export class TerminalService {
     add(this.getDefaultShell());
 
     if (process.platform === 'win32') {
+      const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+      add(process.env.ComSpec);
       add(process.env.COMSPEC);
+      add(path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'));
       add('powershell.exe');
       add('pwsh.exe');
       add('cmd.exe');
-      add(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'));
+      add(path.join(systemRoot, 'System32', 'cmd.exe'));
     } else {
       add('/bin/zsh');
       add('/bin/bash');
@@ -1008,6 +1053,7 @@ export class TerminalService {
       if (!mergedEnv.PATH && typeof process.env.PATH === 'string') {
         mergedEnv.PATH = process.env.PATH;
       }
+      this.applyWindowsShellEnvironment(mergedEnv);
 
       if (!options.networkAccess) {
         options.networkAccess = 'proxy';
@@ -1614,6 +1660,7 @@ export class TerminalService {
         }
       }
     }
+    this.applyWindowsShellEnvironment(env);
     execOptions.env = env;
     execOptions = withWindowsHideExec(execOptions);
 
@@ -1706,8 +1753,9 @@ export class TerminalService {
     }
 
     const cwd = session.workingDirectory;
-    const shellBinary = this.getDefaultShell();
-    const spawnArgs = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command];
+    const shellBinary = session.shell || this.getDefaultShell();
+    const spawnArgs = this.getShellExecArgs(command, shellBinary);
+    const spawnEnv = this.applyWindowsShellEnvironment({ ...env });
 
     return new Promise((resolve, reject) => {
       const startTime = Date.now();
@@ -1721,7 +1769,7 @@ export class TerminalService {
         spawnArgs,
         withWindowsHideSpawn({
           cwd,
-          env,
+          env: spawnEnv,
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsVerbatimArguments: process.platform === 'win32',
         })
@@ -2990,6 +3038,7 @@ This README is generated once per session and provides guidance for analyzing te
       TERM: 'xterm-256color',
       PROMPT_EOL_MARK: '', // Disable zsh's % marker for incomplete lines
     };
+    this.applyWindowsShellEnvironment(env);
 
     if (session.allowedReadDirectories?.length) {
       env.AGLIT_ALLOWED_READ_DIRECTORIES = session.allowedReadDirectories.join(path.delimiter);

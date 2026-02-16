@@ -425,7 +425,74 @@ function getBundledPythonEnv() {
     env.PYTHONHOME = bundledPythonHome;
     delete env.PYTHONPATH;
   }
+  applyWindowsSystemPath(env);
   return env;
+}
+
+function applyWindowsSystemPath(env) {
+  if (process.platform !== 'win32') {
+    return env;
+  }
+  const systemRoot = env.SystemRoot || env.WINDIR || process.env.SystemRoot || process.env.WINDIR;
+  if (!systemRoot) {
+    return env;
+  }
+
+  const additions = [
+    path.join(systemRoot, 'System32'),
+    path.join(systemRoot, 'System32', 'Wbem'),
+    path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0'),
+  ];
+  const basePath = env.PATH || env.Path || process.env.PATH || process.env.Path || '';
+  const existing = basePath.split(path.delimiter).filter(Boolean);
+  const merged = [...additions, ...existing];
+  const seen = new Set();
+  const deduped = merged.filter(entry => {
+    const key = entry.toLowerCase();
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  const nextPath = deduped.join(path.delimiter);
+  env.PATH = nextPath;
+  env.Path = nextPath;
+  env.SystemRoot = env.SystemRoot || systemRoot;
+  env.WINDIR = env.WINDIR || systemRoot;
+  env.ComSpec = env.ComSpec || path.join(systemRoot, 'System32', 'cmd.exe');
+  return env;
+}
+
+function resolveTarExecutable() {
+  if (process.platform !== 'win32') {
+    return 'tar';
+  }
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    process.env.AGLIT_TAR_PATH,
+    path.join(systemRoot, 'System32', 'tar.exe'),
+    path.join(systemRoot, 'System32', 'bsdtar.exe'),
+    'tar.exe',
+    'tar',
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (!candidate) {
+      continue;
+    }
+    if (!candidate.includes('\\') && !candidate.includes('/')) {
+      return candidate;
+    }
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Continue to next candidate.
+    }
+  }
+  return 'tar';
 }
 
 /**
@@ -790,8 +857,11 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
 
   // Extract the archive ASYNCHRONOUSLY to not block the event loop
   return new Promise(resolve => {
-    const tarProcess = spawn('tar', ['-xzf', archivePath, '-C', destDir], {
+    const tarExecutable = resolveTarExecutable();
+    const tarProcess = spawn(tarExecutable, ['-xzf', archivePath, '-C', destDir], {
       stdio: 'pipe',
+      windowsHide: process.platform === 'win32',
+      env: applyWindowsSystemPath({ ...process.env }),
     });
 
     let stderr = '';
@@ -838,7 +908,7 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
     });
 
     tarProcess.on('error', err => {
-      log(`❌ Failed to spawn tar for ${venvName}: ${err.message}`);
+      log(`❌ Failed to spawn tar (${tarExecutable}) for ${venvName}: ${err.message}`);
       resolve({ extracted: false, skipped: false, failed: true });
     });
   });

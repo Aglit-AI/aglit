@@ -16,6 +16,7 @@ p1_browser:
     - view
     - view_logs
     - query_dom
+    - scroll
     - check_download_progress
   inputSchema:
     type: object

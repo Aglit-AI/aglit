@@ -198,5 +198,6 @@ describe('QueryDomTool', () => {
 
     expect(Array.isArray(isReadOnly)).toBe(true);
     expect((isReadOnly as string[]).includes('query_dom')).toBe(true);
+    expect((isReadOnly as string[]).includes('scroll')).toBe(true);
   });
 });

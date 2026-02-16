@@ -23,8 +23,9 @@ import { Loader2 } from 'lucide-react';
 
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { signUrl } from '../../../utils/requestSigning';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { SecureImage, useSignedUrl } from '../../shared/SecureMedia';
+import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { selectVisualFrameSrc } from './frameSrcSelection';
@@ -611,16 +612,58 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return resolveSessionAssetSrc([selectedFrame.path]) ?? null;
   }, [selectedFrame]);
 
-  // Sign the URL for remote session requests (fall back to raw for local sessions)
-  const { signedUrl } = useSignedUrl(rawFrameSrc ?? undefined);
+  // Sign session-asset URLs for remote user chat.
+  // We use URL signing instead of per-frame fetch-to-data-url so high-frequency streams
+  // don't stall waiting on serialized secure fetches.
+  const [signedFrameSrc, setSignedFrameSrc] = useState<string | undefined>(undefined);
+  const signRequestIdRef = useRef(0);
+  useEffect(() => {
+    signRequestIdRef.current += 1;
+    const requestId = signRequestIdRef.current;
+
+    if (!rawFrameSrc) {
+      setSignedFrameSrc(undefined);
+      return;
+    }
+
+    if (!isRemoteUserChat()) {
+      setSignedFrameSrc(rawFrameSrc);
+      return;
+    }
+
+    const alreadySigned =
+      /[?&]_sig=/.test(rawFrameSrc) &&
+      /[?&]_nonce=/.test(rawFrameSrc) &&
+      /[?&]_ts=/.test(rawFrameSrc);
+    if (alreadySigned) {
+      setSignedFrameSrc(rawFrameSrc);
+      return;
+    }
+
+    void signUrl(rawFrameSrc)
+      .then(next => {
+        if (requestId !== signRequestIdRef.current) {
+          return;
+        }
+        setSignedFrameSrc(typeof next === 'string' && next.length > 0 ? next : undefined);
+      })
+      .catch(error => {
+        if (requestId !== signRequestIdRef.current) {
+          return;
+        }
+        setSignedFrameSrc(undefined);
+        console.warn('[VisualLiveStreamWindow] Failed to sign frame URL', error);
+      });
+  }, [rawFrameSrc]);
+
   const desiredFrameSrc = useMemo(
     () =>
       selectVisualFrameSrc({
         rawFrameSrc,
-        signedUrl,
+        signedUrl: signedFrameSrc,
         isRemoteUserChat: isRemoteUserChat(),
       }),
-    [rawFrameSrc, signedUrl]
+    [rawFrameSrc, signedFrameSrc]
   );
   const [retryBump, setRetryBump] = useState(0);
   const retryStateRef = useRef<{ src: string; retried: boolean; timeoutId: number | null }>({
@@ -672,17 +715,17 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       selectedPath: selectedFrame.path,
       rawFrameSrcType: typeof rawFrameSrc,
       rawFrameSrc,
-      signedUrlType: typeof signedUrl,
-      signedUrl,
+      signedUrlType: typeof signedFrameSrc,
+      signedUrl: signedFrameSrc,
       desiredFrameSrcType: typeof desiredFrameSrc,
       desiredFrameSrc,
     };
     logLiveStream('info', '[LiveStream] Frame src resolved', payload);
     console.log(`[VisualLiveStreamWindow] Frame src resolved ${JSON.stringify(payload)}`);
-  }, [desiredFrameSrc, rawFrameSrc, selectedFrame?.path, sessionId, signedUrl, streamId]);
+  }, [desiredFrameSrc, rawFrameSrc, selectedFrame?.path, sessionId, signedFrameSrc, streamId]);
 
   useEffect(() => {
-    if (rawFrameSrc && !signedUrl) {
+    if (rawFrameSrc && !signedFrameSrc) {
       const payload = {
         streamId,
         sessionId,
@@ -692,7 +735,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       logLiveStream('warn', '[LiveStream] Frame URL not signed', payload);
       console.warn(`[VisualLiveStreamWindow] Frame URL not signed ${JSON.stringify(payload)}`);
     }
-  }, [rawFrameSrc, sessionId, signedUrl, streamId]);
+  }, [rawFrameSrc, sessionId, signedFrameSrc, streamId]);
 
   const retryingFrameSrc = useMemo(() => {
     if (!desiredFrameSrc) {
