@@ -444,12 +444,21 @@ export class ChatHistoryTool extends BaseTool {
   private async getSession(args: Record<string, any>): Promise<CallToolResult> {
     const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
     const agentId = typeof args.agentId === 'string' ? args.agentId : '';
+    const includeMessages = typeof args.includeMessages === 'boolean' ? args.includeMessages : true;
+    const includeToolExecutions =
+      typeof args.includeToolExecutions === 'boolean' ? args.includeToolExecutions : true;
+    const includeFullToolData =
+      typeof args.includeFullToolData === 'boolean' ? args.includeFullToolData : true;
 
     if (!sessionId || !agentId) {
       return this.createErrorResult('sessionId and agentId are required for get.');
     }
 
-    const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId);
+    const conversation = await this.chatHistoryService.getConversationById(sessionId, agentId, {
+      includeMessages,
+      includeToolExecutions,
+      includeFullToolData,
+    });
     if (!conversation) {
       return this.createErrorResult(`Session not found: ${sessionId}`);
     }

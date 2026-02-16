@@ -973,6 +973,7 @@ interface TextChatTimelineProps {
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
   isRequestInFlight?: boolean;
+  isSessionHydrating?: boolean;
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect?: (phrase: string) => void;
@@ -1360,6 +1361,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   showHiddenMessages = false,
   userMessageSentCounter,
   isRequestInFlight = false,
+  isSessionHydrating = false,
 
   // Optional callbacks and dialog state
   onExamplePhraseSelect,
@@ -1680,7 +1682,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const timelineConversationPaddingClass = compactSizing
     ? 'pt-4 pb-1'
     : 'pt-4 pb-1 sm:pt-4 sm:pb-3';
-  const assistantStreamingTextClass = 'text-base leading-relaxed';
+  const assistantStreamingTextClass = 'text-sm leading-relaxed';
   const assistantDialogTimelineClass = compactSizing
     ? 'max-h-[70vh]'
     : 'max-h-[70vh] sm:max-h-[76vh]';
@@ -2265,14 +2267,23 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className={`flex w-full h-full flex-col items-start justify-start ${timelineEmptyStatePaddingClass} text-left text-slate-300 overflow-y-auto`}
       >
         <div className={`flex flex-col items-start ${timelineEmptyStateGapClass} my-auto w-full`}>
-          {prewarmGreeting && !shouldHidePrewarmGreeting ? (
+          {isSessionHydrating ? (
+            <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
+              <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-200 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+                Loading conversation...
+              </div>
+            </div>
+          ) : null}
+          {prewarmGreeting && !shouldHidePrewarmGreeting && !isSessionHydrating ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-100 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
                 {prewarmGreeting}
               </div>
             </div>
           ) : null}
-          {showExampleChipsInEmptyState && trimmedExamplePhrases.length > 0 ? (
+          {showExampleChipsInEmptyState &&
+          !isSessionHydrating &&
+          trimmedExamplePhrases.length > 0 ? (
             <div
               ref={exampleCarouselContainerRef}
               className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}

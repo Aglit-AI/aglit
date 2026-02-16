@@ -179,13 +179,13 @@ export const VoiceChatDialogPanel = memo(function VoiceChatDialogPanel({
           {/* Dialog text - assistant response only */}
           <div
             ref={dialogScrollRef}
-            className="text-white/95 text-base leading-relaxed overflow-y-auto pr-1"
+            className="text-white/95 text-sm leading-relaxed overflow-y-auto pr-1"
             style={{ height: dialogHeight, maxHeight: resolvedMaxHeight }}
             onScroll={handleDialogScroll}
           >
             <MarkdownRenderer
               content={text}
-              className={`prose prose-invert prose-base max-w-none ${
+              className={`prose prose-invert prose-sm max-w-none ${
                 italic ? 'italic text-white/70' : 'text-white/95'
               }`}
               enableBreaks

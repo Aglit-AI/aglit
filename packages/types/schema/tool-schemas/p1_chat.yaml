@@ -186,6 +186,15 @@ p1_chat:
           agentId:
             type: string
             description: Agent ID.
+          includeMessages:
+            type: boolean
+            description: Include full message history (default true).
+          includeToolExecutions:
+            type: boolean
+            description: Include tool execution records (default true).
+          includeFullToolData:
+            type: boolean
+            description: Hydrate full tool-use JSON payloads for each tool execution (default true).
       - type: object
         additionalProperties: false
         required: [ action, query ]

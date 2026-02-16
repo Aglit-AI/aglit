@@ -156,6 +156,14 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
+const DEFAULT_STUCK_FILLER_PHRASES = [
+  'One moment.',
+  'Let me check.',
+  'Give me a second.',
+  'Give me a second...',
+  'Okay, one sec.',
+  'Checking now.',
+] as const;
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
 
@@ -200,6 +208,40 @@ const normalizeNonEmptyString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
+};
+
+const normalizeDialogPhrase = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/[.!?…]+$/g, '')
+    .replace(/\s+/g, ' ');
+
+const isLikelyStaleFillerDialog = (
+  dialogText: string | null | undefined,
+  configuredFillers?: string[] | null
+): boolean => {
+  if (typeof dialogText !== 'string') {
+    return false;
+  }
+  const normalizedDialog = normalizeDialogPhrase(dialogText);
+  if (!normalizedDialog || normalizedDialog.length > 80) {
+    return false;
+  }
+  const knownFillers = new Set<string>();
+  for (const phrase of DEFAULT_STUCK_FILLER_PHRASES) {
+    knownFillers.add(normalizeDialogPhrase(phrase));
+  }
+  for (const phrase of configuredFillers ?? []) {
+    if (typeof phrase !== 'string') {
+      continue;
+    }
+    const normalized = normalizeDialogPhrase(phrase);
+    if (normalized) {
+      knownFillers.add(normalized);
+    }
+  }
+  return knownFillers.has(normalizedDialog);
 };
 
 const isSketchAttachmentPayload = (
@@ -1778,6 +1820,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             ? useSessionConversationStore.getState().getConversation(activeSessionId)
             : null;
           const existingContext = existingConversation?.sessionContext ?? null;
+          const clearStaleFillerDialog =
+            !greetingText &&
+            isLikelyStaleFillerDialog(existingContext?.lastDialogContent, agent?.fillerPhrases);
           const hasUserMessage = Boolean(
             existingConversation?.messages?.some(
               message => message.role === 'user' && message.hidden !== true
@@ -1789,6 +1834,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               awaitingUserMessage: true,
               hiddenUntilUserMessage: true,
               prewarmGreeting: greetingText ?? null,
+              ...(clearStaleFillerDialog
+                ? {
+                    lastDialogContent: '',
+                    lastDialogUpdatedAt: Date.now(),
+                  }
+                : {}),
             });
             if (!alreadyAwaiting) {
               markSessionActive(activeSessionId, {
@@ -2758,13 +2809,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (hasUserMessage) {
       return false;
     }
+    // Hide while session is being hydrated (prevents stale prewarm/example flicker on session switch)
+    if (hydratingSession) {
+      return false;
+    }
     // If we're explicitly waiting for user input, keep examples visible.
     if (awaitingUserMessage) {
       return true;
-    }
-    // Hide while session is being hydrated (prevents flicker on reopen)
-    if (hydratingSession) {
-      return false;
     }
     // Hide when loading/thinking (applies to all modes including avatar)
     if (loading) {
@@ -4973,6 +5024,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       showExampleChipsInEmptyState={exampleChipsVisible}
                       exampleCarouselVariant={exampleCarouselVariant}
                       isDialogOpen={isOpen}
+                      isSessionHydrating={hydratingSession}
                       hidePrewarmGreeting={hidePrewarmGreeting}
                       onOpenApprovalDialog={
                         effectivePendingApproval?.status === 'pending'
@@ -5018,6 +5070,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   showExampleChipsInEmptyState={exampleChipsVisible}
                   exampleCarouselVariant={exampleCarouselVariant}
                   isDialogOpen={isOpen}
+                  isSessionHydrating={hydratingSession}
                   hidePrewarmGreeting={hidePrewarmGreeting}
                   onOpenApprovalDialog={
                     effectivePendingApproval?.status === 'pending'
@@ -5578,6 +5631,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div
             className="drag-region flex items-center justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
             style={{ minHeight: '40px', WebkitAppRegion: 'drag' } as React.CSSProperties}
+            onMouseDown={event => {
+              if (event.button !== 0) {
+                return;
+              }
+              const target = event.target as HTMLElement | null;
+              if (target?.closest('.no-drag')) {
+                return;
+              }
+              const api = (window as { avatarOverlayAPI?: { startDrag?: () => Promise<void> } })
+                .avatarOverlayAPI;
+              if (typeof api?.startDrag === 'function') {
+                void api.startDrag();
+              }
+            }}
           >
             <div className="flex items-center gap-2 min-w-0">
               <GripVertical size={16} className="text-slate-400 shrink-0" />

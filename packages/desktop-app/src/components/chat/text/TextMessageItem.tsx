@@ -347,9 +347,9 @@ export const MessageItem = memo(function MessageItem({
       (isSessionActive && !isLatestAssistant) ||
       (!isSessionActive && !shouldGlow));
   const thoughtClampClass = isThought ? 'line-clamp-3' : '';
-  const assistantMessageTextClass = compactSpacing ? 'text-base leading-relaxed' : 'text-sm';
+  const assistantMessageTextClass = compactSpacing ? 'text-sm leading-relaxed' : 'text-sm';
   const userMessageTextClass = compactSpacing
-    ? 'text-sky-100 text-base leading-relaxed'
+    ? 'text-sky-100 text-sm leading-relaxed'
     : 'text-sky-100 text-sm';
   const assistantTextBaseClass = isFinalMessage
     ? `text-white ${assistantMessageTextClass}`

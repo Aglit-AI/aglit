@@ -112,6 +112,12 @@ type ExtractedLLMInfo = {
   prewarmExamplePhrases?: string[];
 };
 
+type ConversationHydrationOptions = {
+  includeMessages: boolean;
+  includeToolExecutions: boolean;
+  includeFullToolData: boolean;
+};
+
 const deriveChannelFromContext = (contextText?: string | null): 'task' | undefined => {
   if (!contextText) {
     return undefined;
@@ -181,6 +187,9 @@ export class ChatHistoryService {
     {
       conversation: SessionConversation;
       mtime: number; // File modification time for cache invalidation
+      includesMessages: boolean;
+      includesToolExecutions: boolean;
+      includesFullToolData: boolean;
     }
   > = new Map();
   private static readonly CONVERSATION_CACHE_MAX_SIZE = 100;
@@ -261,6 +270,7 @@ export class ChatHistoryService {
             return await this.reconstructConversation(metadata, {
               includeMessages,
               includeToolExecutions,
+              includeFullToolData: includeToolExecutions,
             });
           } catch (error) {
             console.warn(
@@ -309,8 +319,14 @@ export class ChatHistoryService {
    */
   async getConversationById(
     sessionId: string,
-    agentId: string
+    agentId: string,
+    options: Partial<ConversationHydrationOptions> = {}
   ): Promise<SessionConversation | null> {
+    const hydrationOptions: ConversationHydrationOptions = {
+      includeMessages: options.includeMessages ?? true,
+      includeToolExecutions: options.includeToolExecutions ?? true,
+      includeFullToolData: options.includeFullToolData ?? true,
+    };
     const sessionPath = this.storageManager.getFullFilePath([
       'agents',
       agentId,
@@ -324,10 +340,7 @@ export class ChatHistoryService {
     }
 
     const metadata = await this.parseSessionMetadataAsync(sessionPath, agentId, sessionId);
-    const conversation = await this.reconstructConversation(metadata, {
-      includeMessages: true,
-      includeToolExecutions: true,
-    });
+    const conversation = await this.reconstructConversation(metadata, hydrationOptions);
 
     // For direct session lookups, return an empty conversation if the session exists but has no data yet
     // This handles newly created sessions that haven't received any messages
@@ -605,7 +618,7 @@ export class ChatHistoryService {
    */
   private async reconstructConversation(
     metadata: SessionMetadata,
-    options: { includeMessages: boolean; includeToolExecutions: boolean }
+    options: ConversationHydrationOptions
   ): Promise<SessionConversation | null> {
     const startTime = Date.now();
     const { sessionId, agentId, sessionPath, createdAt, hasToolUseData, hasTerminalData } =
@@ -615,16 +628,17 @@ export class ChatHistoryService {
     const currentMtime = this.getSessionLastModified(sessionPath);
     const cached = this.conversationCache.get(sessionId);
     if (cached && cached.mtime === currentMtime) {
-      // Return cached conversation, optionally filtering out messages/tools
-      const conv = cached.conversation;
-      if (!options.includeMessages || !options.includeToolExecutions) {
-        return {
-          ...conv,
-          messages: options.includeMessages ? conv.messages : [],
-          toolExecutions: options.includeToolExecutions ? conv.toolExecutions : [],
-        };
+      const canServeMessages = !options.includeMessages || cached.includesMessages;
+      const canServeToolExecutions =
+        !options.includeToolExecutions || cached.includesToolExecutions;
+      const canServeFullToolData =
+        !options.includeToolExecutions ||
+        !options.includeFullToolData ||
+        cached.includesFullToolData;
+
+      if (canServeMessages && canServeToolExecutions && canServeFullToolData) {
+        return this.projectConversationForOptions(cached.conversation, options);
       }
-      return conv;
     }
 
     // Extract provider/model/agentVersion early so we can use it for external MCP session detection
@@ -715,7 +729,9 @@ export class ChatHistoryService {
 
     // Load tool executions FIRST so emptiness check sees them
     const t3 = Date.now();
-    let allToolExecutions = await this.loadToolExecutions(sessionPath);
+    let allToolExecutions = await this.loadToolExecutions(sessionPath, {
+      includeFullToolData: options.includeToolExecutions && options.includeFullToolData,
+    });
     const toolTime = Date.now() - t3;
 
     const totalTime = Date.now() - startTime;
@@ -849,7 +865,9 @@ export class ChatHistoryService {
     }
 
     const toolExecutions =
-      options.includeToolExecutions && !shouldHideUntilUserMessage ? allToolExecutions : [];
+      options.includeToolExecutions && !shouldHideUntilUserMessage
+        ? this.stripFullToolDataForProjection(allToolExecutions, options.includeFullToolData)
+        : [];
 
     // Always check allToolExecutions for paused action, even when not including full tool data
     // This ensures status is accurate for summary views that don't need full tool execution details
@@ -960,7 +978,7 @@ ${toolsList}
     // Generate title using first user message (persist for stability unless user renames)
     const generatedTitle = this.generateTitle(
       allMessages,
-      toolExecutions,
+      allToolExecutions,
       sessionId,
       providerSettings
     );
@@ -983,8 +1001,8 @@ ${toolsList}
       extractedInfo.channel ?? deriveChannelFromContext(extractedInfo.contextText ?? null);
     const derivedSource = extractedInfo.source ?? (voiceMode ? 'voice' : undefined);
     const sessionContext = {
-      totalToolCalls: toolExecutions.length,
-      hasError: toolExecutions.some(t => t.isError),
+      totalToolCalls: allToolExecutions.length,
+      hasError: allToolExecutions.some(t => t.isError),
       providerSettings,
       ...(agentVersion ? { agentVersion } : {}),
       ...(derivedSource ? { source: derivedSource } : {}),
@@ -1047,9 +1065,48 @@ ${toolsList}
     this.conversationCache.set(sessionId, {
       conversation,
       mtime: currentMtime,
+      includesMessages: options.includeMessages,
+      includesToolExecutions: options.includeToolExecutions,
+      includesFullToolData: options.includeToolExecutions && options.includeFullToolData,
     });
 
     return conversation;
+  }
+
+  private projectConversationForOptions(
+    conversation: SessionConversation,
+    options: ConversationHydrationOptions
+  ): SessionConversation {
+    return {
+      ...conversation,
+      messages: options.includeMessages ? conversation.messages : [],
+      toolExecutions: options.includeToolExecutions
+        ? this.stripFullToolDataForProjection(
+            conversation.toolExecutions,
+            options.includeFullToolData
+          )
+        : [],
+    };
+  }
+
+  private stripFullToolDataForProjection(
+    toolExecutions: ToolExecutionRecord[],
+    includeFullToolData: boolean
+  ): ToolExecutionRecord[] {
+    if (includeFullToolData) {
+      return toolExecutions;
+    }
+
+    return toolExecutions.map(record => {
+      if (!('fullToolData' in record)) {
+        return record;
+      }
+
+      const { fullToolData: _ignored, ...rest } = record as ToolExecutionRecord & {
+        fullToolData?: unknown;
+      };
+      return rest as ToolExecutionRecord;
+    });
   }
 
   /**
@@ -1059,7 +1116,10 @@ ${toolsList}
    * via toolUseFilePath metadata when detailed tool data is needed.
    */
 
-  private async loadToolExecutions(sessionPath: string): Promise<ToolExecutionRecord[]> {
+  private async loadToolExecutions(
+    sessionPath: string,
+    options: { includeFullToolData: boolean }
+  ): Promise<ToolExecutionRecord[]> {
     const executions: ToolExecutionRecord[] = [];
     const isBlankResult = (value: unknown): boolean => {
       if (value === null || typeof value === 'undefined') {
@@ -1204,7 +1264,7 @@ ${toolsList}
               typeof entryMetadata?.toolUseFilePath === 'string'
                 ? entryMetadata.toolUseFilePath
                 : undefined;
-            if (toolUseFilePath && fs.existsSync(toolUseFilePath)) {
+            if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
               try {
                 const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
                 const parsedToolData = JSON.parse(rawToolContent);

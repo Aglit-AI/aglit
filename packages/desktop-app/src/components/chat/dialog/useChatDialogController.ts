@@ -4130,7 +4130,14 @@ export function useChatDialogController({
       try {
         // Use p1_system_chat tool with 'get' action (HTTP route was removed)
         const result = await p1_chatTools.chat(
-          { action: 'get', sessionId: targetSessionId, agentId },
+          {
+            action: 'get',
+            sessionId: targetSessionId,
+            agentId,
+            includeMessages: true,
+            includeToolExecutions: true,
+            includeFullToolData: false,
+          },
           'UI: Hydrate session history'
         );
         if (result.success && result.data) {
