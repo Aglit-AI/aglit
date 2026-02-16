@@ -489,24 +489,27 @@ export class CameraTool extends BaseTool {
         console.log(`📷 [CameraTool] Event emitted: ${eventEmitted}`);
 
         if (!eventEmitted) {
-          // Clean up the pending stream if we couldn't notify the client
-          await this.remoteCameraService.stopStream(stream.streamId, 'error');
-          return this.createErrorResult(
-            'Failed to send remote camera request to client. Ensure the session is active.',
-            { windowId: 'system' }
+          // emitEventToSession can return false when no direct invocation entry exists,
+          // even though the global session stream may still receive the event.
+          // Keep the stream pending so SSE replay can recover delivery.
+          console.warn(
+            `📷 [CameraTool] No direct session emitter for ${context.sessionId}; keeping stream ${stream.streamId} pending for replay.`
           );
         }
 
         const payload = {
           success: true,
           stream,
-          message:
-            'Remote camera request sent to client. Waiting for user to grant camera permission.',
+          message: eventEmitted
+            ? 'Remote camera request sent to client. Waiting for user to grant camera permission.'
+            : 'Remote camera request queued. Waiting for client stream delivery and camera permission.',
         };
         return this.createSuccessResult(
           payload,
           stream.streamId,
-          `📷 Remote camera request sent (${stream.streamId}). Waiting for client to start capturing.`
+          eventEmitted
+            ? `📷 Remote camera request sent (${stream.streamId}). Waiting for client to start capturing.`
+            : `📷 Remote camera request queued (${stream.streamId}). Waiting for client stream delivery.`
         );
       }
 

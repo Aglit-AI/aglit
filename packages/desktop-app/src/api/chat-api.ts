@@ -532,10 +532,15 @@ const makeRequest = async <T>(
   );
 
   if (!response.ok) {
+    const topLevelMessage = typeof parsedBody?.message === 'string' ? parsedBody.message : null;
+    const topLevelError =
+      typeof parsedBody?.error === 'string' && parsedBody.error.trim().length > 0
+        ? parsedBody.error
+        : null;
     let errorMessage =
       parsedBody?.error?.message ||
-      parsedBody?.error ||
-      parsedBody?.message ||
+      topLevelMessage ||
+      topLevelError ||
       (typeof parsedBody === 'string' ? parsedBody : null) ||
       `HTTP ${response.status} ${response.statusText}`;
     const reason =
