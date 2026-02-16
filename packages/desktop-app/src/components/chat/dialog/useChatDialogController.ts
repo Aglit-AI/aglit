@@ -30,6 +30,7 @@ import {
   WELL_KNOWN_APP_IDS,
 } from '@aglit-ai/types';
 import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
+import { selectPendingApprovalCandidate } from './pendingApprovalRecovery';
 
 import {
   examplePhrasesToStrings,
@@ -2065,60 +2066,32 @@ export function useChatDialogController({
     autoApproveToolsOverride,
   ]);
   useEffect(() => {
-    if (pendingToolApproval || currentSession?.pausedAction?.status === 'pending') {
-      return;
-    }
-    const executions = currentSession?.toolExecutions ?? [];
-    const pendingExecution = executions.find(execution => execution.approvalStatus === 'pending');
-    if (!pendingExecution) {
-      return;
-    }
-    const metadata = pendingExecution.metadata as Record<string, unknown> | undefined;
-    const resolvedId =
-      metadata && typeof metadata.resolvedToolId === 'string' ? metadata.resolvedToolId : undefined;
-    const approvalRequest =
-      pendingExecution.arguments &&
-      typeof pendingExecution.arguments === 'object' &&
-      typeof (pendingExecution.arguments as Record<string, unknown>).x_aglit_ai_approval_request ===
-        'string'
-        ? (
-            (pendingExecution.arguments as Record<string, unknown>)
-              .x_aglit_ai_approval_request as string
-          ).trim()
-        : undefined;
-    const message = metadata && typeof metadata.message === 'string' ? metadata.message : undefined;
-    setPendingToolApproval({
-      id: pendingExecution.id,
-      type: 'tool',
-      status: 'pending',
-      createdAt: pendingExecution.timestamp,
+    const candidate = selectPendingApprovalCandidate({
       agentId,
       sessionId: currentSession?.id ?? sessionId ?? undefined,
-      tool: {
-        name: pendingExecution.toolName,
-        displayName: pendingExecution.displayName,
-        resolvedId,
-        arguments: (pendingExecution.arguments as Record<string, any>) ?? {},
-      },
-      message,
-      approvalRequest: approvalRequest || undefined,
-      appId: typeof metadata?.appId === 'string' ? (metadata.appId as string) : undefined,
-      appName: typeof metadata?.appName === 'string' ? (metadata.appName as string) : undefined,
-      windowId:
-        typeof metadata?.windowId === 'string' || typeof metadata?.windowId === 'number'
-          ? String(metadata.windowId)
-          : undefined,
-      windowName:
-        typeof metadata?.windowName === 'string' ? (metadata.windowName as string) : undefined,
-      appIcon: typeof metadata?.appIcon === 'string' ? (metadata.appIcon as string) : undefined,
+      currentPausedAction: currentSession?.pausedAction,
+      toolExecutions: currentSession?.toolExecutions ?? [],
+      isResolvedApproval: wasResolvedApproval,
     });
+    if (!candidate) {
+      return;
+    }
+    if (
+      pendingToolApproval?.id === candidate.id &&
+      pendingToolApproval?.status === candidate.status
+    ) {
+      return;
+    }
+    setPendingToolApproval(candidate);
   }, [
-    pendingToolApproval,
-    currentSession?.pausedAction?.status,
+    agentId,
+    currentSession?.pausedAction,
     currentSession?.toolExecutions,
     currentSession?.id,
+    pendingToolApproval?.id,
+    pendingToolApproval?.status,
     sessionId,
-    agentId,
+    wasResolvedApproval,
   ]);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [approvingToolId, setApprovingToolId] = useState<string | null>(null);
@@ -8269,84 +8242,42 @@ export function useChatDialogController({
   }, [sessionId, initialSession?.id, storeSessionKey]);
 
   // Recovery: restore pending approval dialog after SSE reconnection or component remount.
-  // When hasPendingApproval is true from the store but local pendingToolApproval is null,
-  // restore from current/store/event state first, then force one hydration pull.
+  // Prefer authoritative session data (paused action / pending execution), then event buffer,
+  // and use hasPendingApproval as a hydration hint when payload details are missing.
   useEffect(() => {
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
     if (!targetSessionId) {
       return;
     }
+    const events = sessionEventsManager.getSessionEvents(targetSessionId) as StreamEvent[];
+    const recoveredApproval = selectPendingApprovalCandidate({
+      agentId,
+      sessionId: currentSession?.id ?? sessionId ?? targetSessionId,
+      currentPausedAction: currentSession?.pausedAction,
+      storePausedAction: storeActiveSession?.pausedAction,
+      toolExecutions: currentSession?.toolExecutions ?? [],
+      bufferedEvents: events,
+      isResolvedApproval: wasResolvedApproval,
+    });
+    if (recoveredApproval) {
+      delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
+      if (
+        pendingToolApproval?.id !== recoveredApproval.id ||
+        pendingToolApproval?.status !== recoveredApproval.status
+      ) {
+        setPendingToolApproval(recoveredApproval);
+      }
+      return;
+    }
+
+    if (pendingToolApproval?.status === 'pending' && wasResolvedApproval(pendingToolApproval.id)) {
+      setPendingToolApproval(null);
+    }
+
     if (!storeActiveSession?.hasPendingApproval) {
       delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
       return;
-    }
-    if (pendingToolApproval) {
-      return;
-    }
-
-    const restorePendingApproval = (candidate: SessionPausedAction | null | undefined): boolean => {
-      if (!candidate || candidate.status !== 'pending') {
-        return false;
-      }
-      if (wasResolvedApproval(candidate.id)) {
-        return false;
-      }
-      setPendingToolApproval({
-        ...candidate,
-        createdAt: ensureDate(candidate.createdAt),
-        updatedAt: candidate.updatedAt ? ensureDate(candidate.updatedAt) : undefined,
-      });
-      return true;
-    };
-
-    if (restorePendingApproval(currentSession?.pausedAction)) {
-      return;
-    }
-
-    if (restorePendingApproval(storeActiveSession.pausedAction)) {
-      return;
-    }
-
-    const events = sessionEventsManager.getSessionEvents(targetSessionId) as StreamEvent[];
-    if (events && events.length > 0) {
-      // Scan backward for the most recent paused_action_created event
-      for (let i = events.length - 1; i >= 0; i--) {
-        const event = events[i] as { type?: string; data?: unknown };
-        if (
-          event.type === 'paused_action_created' &&
-          event.data &&
-          typeof event.data === 'object'
-        ) {
-          const rawPausedAction = event.data as SessionPausedAction;
-          if (wasResolvedApproval(rawPausedAction.id)) {
-            continue;
-          }
-          if (rawPausedAction.status === 'pending') {
-            console.log(
-              `[ChatDialogController] Recovering pending approval from event buffer:`,
-              rawPausedAction.id
-            );
-            setPendingToolApproval({
-              ...rawPausedAction,
-              createdAt: ensureDate(rawPausedAction.createdAt),
-              updatedAt: rawPausedAction.updatedAt
-                ? ensureDate(rawPausedAction.updatedAt)
-                : undefined,
-            });
-            return;
-          }
-        }
-        if (
-          event.type === 'paused_action_resolved' &&
-          event.data &&
-          typeof event.data === 'object'
-        ) {
-          const resolvedAction = event.data as SessionPausedAction;
-          rememberResolvedApproval(resolvedAction.id);
-          continue;
-        }
-      }
     }
 
     // Remote reconnect race fallback: we may have hasPendingApproval=true but no paused action payload.
@@ -8365,10 +8296,14 @@ export function useChatDialogController({
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.pausedAction,
     currentSession?.pausedAction,
+    currentSession?.toolExecutions,
+    currentSession?.id,
+    agentId,
     sessionId,
     initialSession?.id,
     storeSessionKey,
-    rememberResolvedApproval,
+    pendingToolApproval?.id,
+    pendingToolApproval?.status,
     wasResolvedApproval,
     hydrateSession,
     isOpen,

@@ -70,6 +70,16 @@ export class PausedToolService {
     this.storageLoadedPromise = this.loadFromStorage();
   }
 
+  private syncSessionPendingApproval(sessionId?: string): void {
+    if (!sessionId) {
+      return;
+    }
+    const hasPending = Array.from(this.pendingApprovals.values()).some(
+      entry => entry.sessionId === sessionId && entry.status === 'pending'
+    );
+    setSessionPendingApproval(sessionId, hasPending);
+  }
+
   /**
    * Wait for storage to be loaded. Call this before operations that need
    * the full pending approvals list (like approve_all).
@@ -115,7 +125,7 @@ export class PausedToolService {
 
     // Clear the pending approval status on the active session
     if (entry.sessionId) {
-      setSessionPendingApproval(entry.sessionId, false);
+      this.syncSessionPendingApproval(entry.sessionId);
     }
 
     const resolver = this.approvalResolvers.get(toolExecutionId);
@@ -135,6 +145,7 @@ export class PausedToolService {
       if (keys.length > 0) {
         let restoredCount = 0;
         let clearedCount = 0;
+        const restoredSessions = new Set<string>();
         for (const key of keys) {
           try {
             const entry = await this.storageManager.get<PendingApprovalEntry>(
@@ -144,6 +155,9 @@ export class PausedToolService {
             if (entry && entry.status === 'pending') {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
+              if (entry.sessionId) {
+                restoredSessions.add(entry.sessionId);
+              }
               restoredCount++;
             } else {
               // Clear resolved (approved/rejected) approvals
@@ -155,6 +169,9 @@ export class PausedToolService {
             await this.storageManager.delete(STORAGE_NAMESPACE, key);
             clearedCount++;
           }
+        }
+        for (const sessionId of restoredSessions) {
+          this.syncSessionPendingApproval(sessionId);
         }
         if (restoredCount > 0) {
           console.log(
@@ -207,6 +224,7 @@ export class PausedToolService {
     // Stop window recording streams when approval is pending to avoid unnecessary captures
     // Streams will restart when the tool executes after approval
     if (entry.sessionId) {
+      this.syncSessionPendingApproval(entry.sessionId);
       this.stopStreamsForPendingApproval(entry.agentId, entry.sessionId);
     }
   }
@@ -261,6 +279,9 @@ export class PausedToolService {
     // After potential resolution, explicitly delete the entry
     this.pendingApprovals.delete(toolExecutionId);
     this.deleteFromStorage(toolExecutionId);
+    if (entry.sessionId) {
+      this.syncSessionPendingApproval(entry.sessionId);
+    }
 
     // Return the (potentially updated) entry
     return entry ? { ...entry, ...(resolution || {}) } : undefined;
