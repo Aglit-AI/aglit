@@ -76,6 +76,7 @@ export class TypeTool {
 
       const rawArgs = args as Record<string, unknown>;
       const reason = extractReasonFromArgs(rawArgs, 'Send keystrokes');
+      const interpretEscapeSequences = rawArgs.interpret_escape_sequences !== false;
       if (typeof rawArgs.windowId === 'string' && rawArgs.windowId.trim().length > 0) {
         requestedTerminalId = rawArgs.windowId.trim();
         windowId = requestedTerminalId;
@@ -88,6 +89,9 @@ export class TypeTool {
 
       if ('__userInitiated' in rawArgs) {
         delete rawArgs.__userInitiated;
+      }
+      if ('interpret_escape_sequences' in rawArgs) {
+        delete rawArgs.interpret_escape_sequences;
       }
 
       if (!windowId && context?.windowId) {
@@ -138,7 +142,9 @@ export class TypeTool {
       const submitCommand = args.submit_command === true;
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
-      const processedInput = textProcessor.process(textToProcess);
+      const processedInput = interpretEscapeSequences
+        ? textProcessor.process(textToProcess)
+        : textToProcess;
 
       let session = terminalService.getSession(resolvedTerminalId);
       if (!session || !session.isActive) {
@@ -227,6 +233,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
           executionTime: sendResult.duration,
           waitForOutput,
           inputLength: processedInput.length,
+          interpretEscapeSequences,
           reason,
           toolReason: reason,
           toolId: TERMINAL_SESSION_TOOL_ID,
@@ -266,6 +273,7 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         ...(targetMeta.terminal ?? {}),
         lastOutputPreview: normalizedOutput || null,
         lastOutputLength: normalizedOutput.length,
+        interpretEscapeSequences,
         processStatus,
         isProcessRunning,
         commandAlreadyRunning,
@@ -389,9 +397,12 @@ Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then atta
 
     // Process the text for OSA
     const submitCommand = args.submit_command === true;
+    const interpretEscapeSequences = args.interpret_escape_sequences !== false;
     // Append \r to execute the command when submit_command is true
     const textToProcess = submitCommand ? `${rawText}\r` : rawText;
-    const processedText = textProcessor.process(textToProcess);
+    const processedText = interpretEscapeSequences
+      ? textProcessor.process(textToProcess)
+      : textToProcess;
 
     // Type into the terminal
     const typeResult = await osaProvider.type(sessionInfo.sessionId, processedText, {
@@ -457,6 +468,7 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list
         action: 'type',
         reason,
         toolReason: reason,
+        interpretEscapeSequences,
         providerType: 'osa',
       },
     };

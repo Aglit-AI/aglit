@@ -565,6 +565,7 @@ export class FileSearchTool {
       {
         text: command,
         submit_command: true,
+        interpret_escape_sequences: false,
         windowId,
         reason: reason ?? 'File search',
       },

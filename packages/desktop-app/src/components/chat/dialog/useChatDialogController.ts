@@ -8082,9 +8082,22 @@ export function useChatDialogController({
 
   // Recovery: restore pending approval dialog after SSE reconnection or component remount.
   // When hasPendingApproval is true from the store but local pendingToolApproval is null,
-  // scan the event buffer for the latest paused_action_created event and restore it.
+  // restore from store/global event state first, then fall back to the event buffer.
   useEffect(() => {
     if (pendingToolApproval || !storeActiveSession?.hasPendingApproval) {
+      return;
+    }
+    const storePausedAction = storeActiveSession.pausedAction;
+    if (storePausedAction && storePausedAction.status === 'pending') {
+      if (!wasResolvedApproval(storePausedAction.id)) {
+        setPendingToolApproval({
+          ...storePausedAction,
+          createdAt: ensureDate(storePausedAction.createdAt),
+          updatedAt: storePausedAction.updatedAt
+            ? ensureDate(storePausedAction.updatedAt)
+            : undefined,
+        });
+      }
       return;
     }
     const targetSessionId =
@@ -8128,6 +8141,7 @@ export function useChatDialogController({
   }, [
     pendingToolApproval,
     storeActiveSession?.hasPendingApproval,
+    storeActiveSession?.pausedAction,
     sessionId,
     initialSession?.id,
     storeSessionKey,

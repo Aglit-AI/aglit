@@ -86,6 +86,7 @@ export class ChangeDirectoryTool {
       {
         text: `cd ${quotedPath}`,
         submit_command: true,
+        interpret_escape_sequences: false,
         windowId: args.windowId,
       },
       context

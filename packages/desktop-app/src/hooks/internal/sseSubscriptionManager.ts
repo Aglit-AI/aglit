@@ -1051,12 +1051,10 @@ class SSESubscriptionManager {
         this.clearToolExecutionState(sessionId);
         this.notifyListeners();
       }
-      // Forward to sessionEventsManager so per-session handlers receive it
-      // This is critical: the per-session SSE might not be ready yet, but the global
-      // stream is always active. By forwarding, we ensure the event is processed.
-      if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-      }
+      // Always forward to sessionEventsManager so per-session handlers receive it.
+      // Even when a per-session subscription exists, it may be stale/reconnecting,
+      // and approvals must never be dropped. sessionEventsManager de-duplicates events.
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
     } else if (eventType === 'paused_action_resolved') {
       // Tool approval resolved
       const pausedAction = normalizePausedAction(event);
@@ -1070,10 +1068,8 @@ class SSESubscriptionManager {
         this.clearToolExecutionState(sessionId);
         this.notifyListeners();
       }
-      // Forward to sessionEventsManager
-      if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-      }
+      // Always forward resolution events for the same reason as creation events.
+      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
     } else if (!hasSessionSubscription) {
       // Forward other events only if no per-session SSE subscription exists.
       sessionEventsManager.injectEvent(sessionId, normalizedEvent);

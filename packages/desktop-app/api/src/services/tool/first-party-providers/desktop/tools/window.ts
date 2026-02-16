@@ -173,6 +173,14 @@ const normalizeAppId = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const normalizeAppName = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
 const extractMetaPayload = (result: CallToolResult): Record<string, any> => {
   const meta = (result._meta ?? {}) as Record<string, any>;
   if (meta.data && typeof meta.data === 'object') {
@@ -284,7 +292,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
   }
 
   get description(): string {
-    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
+    return 'Desktop automation tool. Actions: list, get, view, screenshot, update_bounds, close, get_menu, select_menu, get_displays, accessibility, start_recording, stop_recording, restart_capture_helper, click, key, type, scroll, drag, move_cursor, get_cursor_position, open, focus, list_apps. appId is platform-specific: macOS uses bundle ID, while Windows/Linux use process name or executable path. Focus is mainly for bringing an app to the foreground so the user can see it; view/screenshot do not require focus, and click/type/scroll already handle focus when needed.';
   }
 
   get categories(): string[] {
@@ -322,6 +330,97 @@ export class DesktopWindowTool extends BaseDesktopTool {
       return { appId: appIdentifier, windowId };
     } catch (error) {
       console.warn('⚠️ [DesktopWindow] Failed to resolve frontmost app:', error);
+      return null;
+    }
+  }
+
+  private resolveWindowNumericId(window: { id?: number; numericId?: number }): number | undefined {
+    if (typeof window.id === 'number' && Number.isFinite(window.id)) {
+      return window.id;
+    }
+    if (typeof window.numericId === 'number' && Number.isFinite(window.numericId)) {
+      return window.numericId;
+    }
+    return undefined;
+  }
+
+  private async resolveAppByName(
+    appName: string,
+    requestedWindowId?: string
+  ): Promise<{ appId: string; windowId?: number } | null> {
+    try {
+      const normalizedTarget = appName.trim().toLowerCase();
+      if (!normalizedTarget) {
+        return null;
+      }
+
+      const windows = await this.desktopService.getWindows();
+      const matches = windows.filter(window => {
+        const ownerName = (window.ownerName ?? '').toLowerCase();
+        const appId = (window.appId ?? '').toLowerCase();
+        const normalizedAppId = appId.replace(/\//g, '\\');
+        return (
+          ownerName.includes(normalizedTarget) ||
+          appId.includes(normalizedTarget) ||
+          normalizedAppId.includes(normalizedTarget)
+        );
+      });
+
+      if (matches.length > 0) {
+        const requestedNumericId =
+          requestedWindowId !== undefined ? Number.parseInt(requestedWindowId, 10) : Number.NaN;
+        if (Number.isFinite(requestedNumericId)) {
+          const byRequestedId = matches.find(window => {
+            const numericId = this.resolveWindowNumericId(window);
+            return numericId === requestedNumericId;
+          });
+          if (byRequestedId) {
+            const appIdentifier = byRequestedId.appId || byRequestedId.ownerName;
+            if (appIdentifier) {
+              return {
+                appId: appIdentifier,
+                windowId: this.resolveWindowNumericId(byRequestedId),
+              };
+            }
+          }
+        }
+
+        const bestWindow = matches.slice().sort((a, b) => {
+          if (a.isFrontmost !== b.isFrontmost) {
+            return a.isFrontmost ? -1 : 1;
+          }
+          const zA = a.zOrderIndex ?? Number.MAX_SAFE_INTEGER;
+          const zB = b.zOrderIndex ?? Number.MAX_SAFE_INTEGER;
+          if (zA !== zB) {
+            return zA - zB;
+          }
+          const areaA = (a.bounds?.width ?? 0) * (a.bounds?.height ?? 0);
+          const areaB = (b.bounds?.width ?? 0) * (b.bounds?.height ?? 0);
+          return areaB - areaA;
+        })[0];
+
+        const appIdentifier = bestWindow?.appId || bestWindow?.ownerName;
+        if (appIdentifier) {
+          return {
+            appId: appIdentifier,
+            windowId: this.resolveWindowNumericId(bestWindow),
+          };
+        }
+      }
+
+      const runningApps = (await this.desktopService.listRunningApplications()) ?? [];
+      const matchedApp = runningApps.find(app => {
+        const name = (app.name ?? '').toLowerCase();
+        const appId = (app.appId ?? '').toLowerCase();
+        return name.includes(normalizedTarget) || appId.includes(normalizedTarget);
+      });
+      if (matchedApp?.appId) {
+        return { appId: matchedApp.appId };
+      }
+
+      return null;
+    } catch (error) {
+      console.warn('⚠️ [DesktopWindow] Failed to resolve appName selector:', error);
       return null;
     }
   }
@@ -373,15 +472,29 @@ export class DesktopWindowTool extends BaseDesktopTool {
   ): Promise<CallToolResult> {
     const action = args.action as DesktopWindowAction;
     let appId = normalizeAppId(args.appId);
+    const appName = normalizeAppName(args.appName);
     const normalizedWindowId = normalizeWindowId(args.windowId);
+    const appSelectorActions =
+      action === 'view' ||
+      action === 'screenshot' ||
+      action === 'get_menu' ||
+      action === 'accessibility';
 
-    if (
-      !appId &&
-      (action === 'view' ||
-        action === 'screenshot' ||
-        action === 'get_menu' ||
-        action === 'accessibility')
-    ) {
+    if (!appId && appName && appSelectorActions) {
+      const appSelection = await this.resolveAppByName(appName, normalizedWindowId);
+      if (!appSelection?.appId) {
+        return this.createErrorResult(
+          `No application matched appName "${appName}". Use p1_desktop action="list_apps" to inspect available appId values.`
+        );
+      }
+      appId = appSelection.appId;
+      args.appId = appId;
+      if (normalizedWindowId === undefined && appSelection.windowId !== undefined) {
+        args.windowId = String(appSelection.windowId);
+      }
+    }
+
+    if (!appId && appSelectorActions) {
       const frontmost = await this.resolveFrontmostApp();
       if (!frontmost) {
         return this.createErrorResult(

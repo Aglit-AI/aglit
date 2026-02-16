@@ -1937,6 +1937,11 @@ export function emitEventToSession(
     );
   }
 
+  // Even when there's no active invocation entry (for example, after restart with
+  // persisted pending approvals), still publish broadcastable events so connected
+  // clients can recover approval UI state.
+  broadcastSessionEventGlobally(sessionId, undefined, event);
+
   // Debug: log registered sessions when lookup fails (throttled to once per 60s per session)
   const now = Date.now();
   const lastLogged = emitMissThrottle.get(sessionId) ?? 0;

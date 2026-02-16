@@ -1,0 +1,120 @@
+const { ReadableStream } = require('node:stream/web');
+const { MessageChannel, MessagePort } = require('node:worker_threads');
+
+if (!(global as any).ReadableStream) {
+  (global as any).ReadableStream = ReadableStream;
+}
+if (!(global as any).MessagePort) {
+  (global as any).MessagePort = MessagePort;
+}
+if (!(global as any).MessageChannel) {
+  (global as any).MessageChannel = MessageChannel;
+}
+
+const { DesktopWindowTool } = require('./window');
+
+const makeWindow = (overrides: Record<string, unknown>) => ({
+  id: 1,
+  title: 'Untitled',
+  appId: 'example.exe',
+  ownerName: 'Example',
+  bounds: { x: 0, y: 0, width: 1000, height: 700 },
+  isFrontmost: false,
+  ...overrides,
+});
+
+describe('DesktopWindowTool app selection', () => {
+  it('prefers appName match over frontmost fallback for view', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 10,
+          appId: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          ownerName: 'Google Chrome',
+          isFrontmost: true,
+          zOrderIndex: 0,
+        }),
+        makeWindow({
+          id: 77,
+          appId: 'C:\\Windows\\System32\\notepad.exe',
+          ownerName: 'Notepad',
+          isFrontmost: false,
+          zOrderIndex: 4,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const viewExecute = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'ok' }],
+      isError: false,
+      _meta: {},
+    });
+    (tool as any).viewTool = { execute: viewExecute };
+
+    await tool.execute({ action: 'view', appName: 'notepad' });
+
+    const [forwardedArgs] = viewExecute.mock.calls[0];
+    expect(forwardedArgs.appId).toContain('notepad');
+    expect(forwardedArgs.windowId).toBe('77');
+  });
+
+  it('fails explicitly when appName does not match any application', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 20,
+          appId: 'chrome.exe',
+          ownerName: 'Google Chrome',
+          isFrontmost: true,
+          zOrderIndex: 0,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const result = await tool.execute({ action: 'view', appName: 'notepad' });
+
+    expect(result.isError).toBe(true);
+    const text = Array.isArray(result.content) ? String(result.content[0]?.text || '') : '';
+    expect(text).toContain('No application matched appName');
+  });
+
+  it('uses frontmost fallback only when no app selector is provided', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 5,
+          appId: 'chrome.exe',
+          ownerName: 'Google Chrome',
+          isFrontmost: true,
+          zOrderIndex: 0,
+        }),
+        makeWindow({
+          id: 8,
+          appId: 'notepad.exe',
+          ownerName: 'Notepad',
+          isFrontmost: false,
+          zOrderIndex: 1,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const viewExecute = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'ok' }],
+      isError: false,
+      _meta: {},
+    });
+    (tool as any).viewTool = { execute: viewExecute };
+
+    await tool.execute({ action: 'view' });
+
+    const [forwardedArgs] = viewExecute.mock.calls[0];
+    expect(forwardedArgs.appId).toBe('chrome.exe');
+    expect(forwardedArgs.windowId).toBe('5');
+  });
+});

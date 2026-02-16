@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { type Screen } from 'electron';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -20,6 +20,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => undefined;
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 const EMPTY_FRAME_WARNING_THRESHOLD = 5;
 const EMPTY_FRAME_ABORT_THRESHOLD = 15;
 const DEFAULT_STREAM_CAPTURE_QUALITY = 85; // Higher quality for WebP (better compression than JPEG)
@@ -313,7 +314,12 @@ export class WindowRecordingService {
     try {
       // Check if we're in Electron context
       const electron = require('electron');
-      this.desktopCapturer = electron.desktopCapturer;
+      const desktopCapturer =
+        electron && typeof electron === 'object' ? electron.desktopCapturer : null;
+      if (!desktopCapturer || typeof desktopCapturer.getSources !== 'function') {
+        throw new Error('desktopCapturer unavailable');
+      }
+      this.desktopCapturer = desktopCapturer;
       this.systemPreferences = electron.systemPreferences ?? null;
       this.shell = electron.shell ?? null;
       this.screen = electron.screen ?? null;
@@ -1947,18 +1953,37 @@ export class WindowRecordingService {
       console.warn(
         '⚠️ [WindowRecordingService] Retrying window screenshot after helper restart...'
       );
-      if (this.getScreenCaptureKitWorker()) {
-        await this.restartScreenCaptureHelper();
-        await attemptCaptureViaScreenCaptureKit(15000);
-      } else {
-        await this.captureWindowScreenshotViaDesktopCapturer(
-          windowInfo,
-          outputPath,
-          format,
-          quality,
-          width,
-          height
-        );
+      try {
+        if (this.getScreenCaptureKitWorker()) {
+          await this.restartScreenCaptureHelper();
+          await attemptCaptureViaScreenCaptureKit(15000);
+        } else {
+          await this.captureWindowScreenshotViaDesktopCapturer(
+            windowInfo,
+            outputPath,
+            format,
+            quality,
+            width,
+            height
+          );
+        }
+      } catch (retryError) {
+        if (process.platform === 'win32') {
+          console.warn(
+            '[WindowRecordingService] Native window capture failed; using Windows bounds fallback:',
+            retryError
+          );
+          await this.captureWindowScreenshotViaWindowsBoundsFallback(
+            windowInfo,
+            outputPath,
+            format,
+            quality,
+            width,
+            height
+          );
+          return;
+        }
+        throw retryError;
       }
     }
   }
@@ -2192,6 +2217,86 @@ export class WindowRecordingService {
       await fileHandle.sync();
     } finally {
       await fileHandle.close();
+    }
+  }
+
+  private async captureWindowScreenshotViaWindowsBoundsFallback(
+    windowInfo: WindowCaptureRequest,
+    outputPath: string,
+    format: 'webp' | 'jpeg' | 'png',
+    quality: number,
+    width: number,
+    height: number
+  ): Promise<void> {
+    if (process.platform !== 'win32') {
+      throw new Error('Windows bounds fallback is only available on Windows');
+    }
+
+    const bounds = windowInfo.bounds;
+    if (
+      !bounds ||
+      !Number.isFinite(bounds.x) ||
+      !Number.isFinite(bounds.y) ||
+      !Number.isFinite(bounds.width) ||
+      !Number.isFinite(bounds.height) ||
+      bounds.width <= 0 ||
+      bounds.height <= 0
+    ) {
+      throw new Error('Window bounds unavailable for Windows fallback capture');
+    }
+
+    const captureX = Math.round(bounds.x ?? 0);
+    const captureY = Math.round(bounds.y ?? 0);
+    const captureWidth = Math.max(1, Math.round(bounds.width));
+    const captureHeight = Math.max(1, Math.round(bounds.height));
+    const targetWidth = Math.max(1, Math.round(width || captureWidth));
+    const targetHeight = Math.max(1, Math.round(height || captureHeight));
+
+    const tempPngPath = `${outputPath}.win-fallback.png`;
+    const escapedTempPath = tempPngPath.replace(/'/g, "''");
+    const captureScript = [
+      '$ErrorActionPreference = "Stop"',
+      'Add-Type -AssemblyName System.Drawing',
+      `$bitmap = New-Object System.Drawing.Bitmap ${captureWidth}, ${captureHeight}`,
+      '$graphics = [System.Drawing.Graphics]::FromImage($bitmap)',
+      'try {',
+      `  $graphics.CopyFromScreen(${captureX}, ${captureY}, 0, 0, $bitmap.Size, [System.Drawing.CopyPixelOperation]::SourceCopy)`,
+      `  $bitmap.Save('${escapedTempPath}', [System.Drawing.Imaging.ImageFormat]::Png)`,
+      '} finally {',
+      '  $graphics.Dispose()',
+      '  $bitmap.Dispose()',
+      '}',
+    ].join('; ');
+
+    await execFileAsync(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', captureScript],
+      {
+        timeout: 10000,
+        maxBuffer: 4 * 1024 * 1024,
+      }
+    );
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const sharpLib = require('sharp');
+      let image = sharpLib(tempPngPath);
+      if (targetWidth !== captureWidth || targetHeight !== captureHeight) {
+        image = image.resize(targetWidth, targetHeight, {
+          fit: 'fill',
+          kernel: sharpLib.kernel.lanczos3,
+        });
+      }
+
+      if (format === 'jpeg') {
+        await image.jpeg({ quality: Math.max(1, Math.min(quality, 100)) }).toFile(outputPath);
+      } else if (format === 'webp') {
+        await image.webp({ quality: Math.max(1, Math.min(quality, 100)) }).toFile(outputPath);
+      } else {
+        await image.png({ compressionLevel: 9 }).toFile(outputPath);
+      }
+    } finally {
+      await fs.unlink(tempPngPath).catch(() => undefined);
     }
   }
 
