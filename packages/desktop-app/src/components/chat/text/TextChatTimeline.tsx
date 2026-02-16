@@ -1680,6 +1680,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const timelineConversationPaddingClass = compactSizing
     ? 'pt-4 pb-1'
     : 'pt-4 pb-1 sm:pt-4 sm:pb-3';
+  const assistantStreamingTextClass = 'text-base leading-relaxed';
   const assistantDialogTimelineClass = compactSizing
     ? 'max-h-[70vh]'
     : 'max-h-[70vh] sm:max-h-[76vh]';
@@ -2465,7 +2466,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 <span className="text-[11px] text-slate-500">{formatTimestamp(new Date())}</span>
               </div>
               <div className="relative break-words">
-                <div className="text-sm text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3">
+                <div
+                  className={`${assistantStreamingTextClass} text-slate-200 whitespace-pre-wrap break-words italic assistant-text-glow transition-opacity duration-100 line-clamp-3`}
+                >
                   {cleanStreamingText}
                 </div>
               </div>

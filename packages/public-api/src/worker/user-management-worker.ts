@@ -206,6 +206,9 @@ const PUSH_TOKEN_TO_DEVICE_PREFIX = 'push-token:'; // {tokenHash} -> {userId}:{d
 const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:'; // {userId}:{sessionTokenHash} -> {deviceId}
 const DEVICE_SESSION_TOKEN_PREFIX = 'device-session-token:'; // {userId}:{deviceId} -> {sessionToken}
 const DEVICE_SESSION_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
+const REMOTE_CHAT_DEVICE_COOKIE = 'aglit_chat_device_id';
+const REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
+const REMOTE_SESSION_COOKIE_NAMES = ['aglit_remote_session', 'aglit_remote_session_token'] as const;
 
 /**
  * Generate a short hash of a token for KV lookups
@@ -846,15 +849,34 @@ const forwardRemoteSessionHeaders = async (
         requestedDeviceId
       );
       if (replacementToken) {
-        console.log('[UserManagement] Replacing cross-device remote session token', {
-          endpoint: options.endpoint,
-          requestedDeviceId,
-          mappedDeviceId,
-          source,
-        });
-        remoteSession = replacementToken;
-        source = 'device-cache';
+        const replacementMappedDeviceId = await loadRemoteSessionDeviceMapping(
+          c.env,
+          options.userId,
+          replacementToken
+        );
+        if (replacementMappedDeviceId === requestedDeviceId) {
+          console.log('[UserManagement] Reusing cached session token for explicit device request', {
+            endpoint: options.endpoint,
+            requestedDeviceId,
+            mappedDeviceId,
+            source,
+          });
+          remoteSession = replacementToken;
+          source = 'device-cache';
+        } else {
+          console.log('[UserManagement] Dropping cross-device remote session token', {
+            endpoint: options.endpoint,
+            requestedDeviceId,
+            mappedDeviceId,
+            source,
+            reason: 'cached-token-mismatch',
+          });
+          remoteSession = null;
+          source = 'dropped-mismatch';
+        }
       } else {
+        // Never remap an explicit device request to another device via stale session cookie.
+        // A mismatched session token must be ignored so the target device handles auth/2FA directly.
         console.log('[UserManagement] Dropping cross-device remote session token', {
           endpoint: options.endpoint,
           requestedDeviceId,
@@ -870,7 +892,24 @@ const forwardRemoteSessionHeaders = async (
   if (remoteSession) {
     headers['x-aglit-remote-session'] = remoteSession;
   }
-  // These endpoints are GET-only and do not need signing/encryption headers.
+  const nonce = c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce');
+  const signature =
+    c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature');
+  const encrypted = c.req.header('x-aglit-encrypted') ?? c.req.header('X-Aglit-Encrypted');
+
+  // Only forward signing headers when forwarding a remote session token.
+  // Sending signatures without a matching session creates invalid_signature loops.
+  if (remoteSession) {
+    if (nonce) {
+      headers['x-aglit-request-nonce'] = nonce;
+    }
+    if (signature) {
+      headers['x-aglit-request-signature'] = signature;
+    }
+    if (encrypted) {
+      headers['x-aglit-encrypted'] = encrypted;
+    }
+  }
   return { remoteSession, source };
 };
 
@@ -1015,6 +1054,50 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
   return null;
 };
 
+const appendRemoteChatDeviceCookie = (
+  headers: Headers,
+  requestUrl: string,
+  deviceId: string | null | undefined
+): void => {
+  const normalizedDeviceId = deviceId?.trim();
+  if (!normalizedDeviceId) {
+    return;
+  }
+  const secureFlag = isSecureRequest(requestUrl) ? ' Secure;' : '';
+  headers.append(
+    'Set-Cookie',
+    `${REMOTE_CHAT_DEVICE_COOKIE}=${encodeURIComponent(normalizedDeviceId)}; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=${REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS}`
+  );
+};
+
+const clearRemoteSessionCookies = (headers: Headers, requestUrl: string): void => {
+  const secureFlag = isSecureRequest(requestUrl) ? ' Secure;' : '';
+  let hostname: string | null = null;
+  try {
+    const parsed = new URL(requestUrl);
+    hostname = parsed.hostname.trim().toLowerCase();
+  } catch {
+    hostname = null;
+  }
+  const isLocalHost = hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+  const domainPart = hostname && !isLocalHost ? ` Domain=${hostname};` : '';
+  const paths = ['/', '/remote-access'];
+  for (const cookieName of REMOTE_SESSION_COOKIE_NAMES) {
+    for (const path of paths) {
+      headers.append(
+        'Set-Cookie',
+        `${cookieName}=; Path=${path}; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
+      );
+      if (domainPart) {
+        headers.append(
+          'Set-Cookie',
+          `${cookieName}=;${domainPart} Path=${path}; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
+        );
+      }
+    }
+  }
+};
+
 const toHex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes))
     .map(byte => byte.toString(16).padStart(2, '0'))
@@ -1068,9 +1151,13 @@ const loadDeviceSessionTokenMapping = async (
   userId: string,
   deviceId: string
 ): Promise<string | null> => {
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
   try {
     const stored = await env.USER_SESSIONS.get(
-      buildDeviceSessionTokenKey(userId, deviceId),
+      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
       'json'
     );
     if (stored && typeof (stored as any).sessionToken === 'string') {
@@ -4252,6 +4339,10 @@ app.get('/me/agents', requireAuth, async c => {
       );
     }
     const headers = new Headers(proxiedResponse.headers);
+    appendRemoteChatDeviceCookie(headers, c.req.url, device.deviceId);
+    if (remoteSessionForward.source === 'dropped-mismatch') {
+      clearRemoteSessionCookies(headers, c.req.url);
+    }
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
       headers,
@@ -4436,6 +4527,10 @@ app.get('/me/chats', requireAuth, async c => {
       );
     }
     const headers = new Headers(proxiedResponse.headers);
+    appendRemoteChatDeviceCookie(headers, c.req.url, enabledDevices[0]?.deviceId ?? null);
+    if (remoteSessionForward.source === 'dropped-mismatch') {
+      clearRemoteSessionCookies(headers, c.req.url);
+    }
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
       headers,
@@ -4610,6 +4705,10 @@ app.get('/me/chats/search', requireAuth, async c => {
       );
     }
     const headers = new Headers(proxiedResponse.headers);
+    appendRemoteChatDeviceCookie(headers, c.req.url, enabledDevices[0]?.deviceId ?? null);
+    if (remoteSessionForward.source === 'dropped-mismatch') {
+      clearRemoteSessionCookies(headers, c.req.url);
+    }
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
       headers,
@@ -4791,6 +4890,10 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       );
     }
     const headers = new Headers(proxiedResponse.headers);
+    appendRemoteChatDeviceCookie(headers, c.req.url, enabledDevices[0]?.deviceId ?? null);
+    if (remoteSessionForward.source === 'dropped-mismatch') {
+      clearRemoteSessionCookies(headers, c.req.url);
+    }
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
       headers,

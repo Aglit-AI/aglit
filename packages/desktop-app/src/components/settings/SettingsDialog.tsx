@@ -107,6 +107,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [systemBugError, setSystemBugError] = useState<string | null>(null);
   const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
   const [apiHint, setApiHint] = useState<string | null>(null);
+  const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
 
   const [settingsTab, setSettingsTab] = useState<
     'account' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer'
@@ -1093,42 +1094,44 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </button>
                   </div>
 
-                  {/* Vision AI Provider Card */}
-                  <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                    <div className="flex items-center gap-2.5 mb-3">
-                      <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden">
-                        {visionProvider ? (
-                          <img
-                            src={getAssetPath(getProviderLogoFile(visionProvider))}
-                            alt={visionProvider}
-                            className="w-5 h-5 object-contain"
-                          />
-                        ) : (
-                          <Bot size={16} className="text-purple-400" />
-                        )}
+                  {showVisionProviderCard ? (
+                    <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                      {/* Vision AI Provider Card (hidden for now) */}
+                      <div className="flex items-center gap-2.5 mb-3">
+                        <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden">
+                          {visionProvider ? (
+                            <img
+                              src={getAssetPath(getProviderLogoFile(visionProvider))}
+                              alt={visionProvider}
+                              className="w-5 h-5 object-contain"
+                            />
+                          ) : (
+                            <Bot size={16} className="text-purple-400" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-slate-100">Vision AI</p>
+                          <p className="text-[11px] text-slate-400 truncate">
+                            {visionProvider
+                              ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
+                              : 'Not configured'}
+                          </p>
+                        </div>
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Vision AI</p>
-                        <p className="text-[11px] text-slate-400 truncate">
-                          {visionProvider
-                            ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
-                            : 'Not configured'}
-                        </p>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const allowed = await requireSettingsAuth('Update vision model settings');
+                          if (allowed) {
+                            await openSetupStepper('vision-provider');
+                          }
+                        }}
+                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
+                      >
+                        {visionProvider ? 'Configure' : 'Setup'}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const allowed = await requireSettingsAuth('Update vision model settings');
-                        if (allowed) {
-                          await openSetupStepper('vision-provider');
-                        }
-                      }}
-                      className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                    >
-                      {visionProvider ? 'Configure' : 'Setup'}
-                    </button>
-                  </div>
+                  ) : null}
                 </div>
 
                 {/* Voice Settings */}

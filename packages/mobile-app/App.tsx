@@ -16,10 +16,8 @@ import {
   FlatList,
   Image,
   InteractionManager,
-  Keyboard,
   Modal,
   NativeModules,
-  PanResponder,
   PermissionsAndroid,
   PixelRatio,
   Platform,
@@ -80,10 +78,8 @@ import {
   Globe,
   LogOut,
   MessageSquare,
-  RefreshCw,
   Search,
   Settings,
-  ShieldCheck,
   Sparkles as SparklesIcon,
   UserCircle2,
   WifiOff,
@@ -91,6 +87,11 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { AnywhereAccessDialog } from './components/remote-access/AnywhereAccessDialog';
+import {
+  type RemoteDevicePickerEntry,
+  RemoteDevicePickerModal,
+} from './components/remote-access/RemoteDevicePickerModal';
 import {
   arrayBufferToBase64,
   decryptPayload,
@@ -113,6 +114,7 @@ import {
   setLanguagePreference,
   useTypedTranslation,
 } from './i18n';
+import { useAnywhereAccessStore } from './stores/anywhere-access-store';
 
 if (Platform.OS !== 'web') {
   Notifications.setNotificationHandler({
@@ -377,23 +379,35 @@ const REMOTE_SESSION_SETUP_REASONS = new Set([
   'encryption_required',
 ]);
 
-const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
+const REMOTE_CREDENTIAL_RESET_REASONS = new Set([
+  'invalid_signature',
+  'signing_key_missing',
+  'signature_required',
+  'no_signing_key',
+  'request signing key is required for this session.',
+]);
+
+const getRemoteSessionErrorReason = (error: unknown): string | null => {
   const reason =
     (error as any)?.code ||
     (error as any)?.body?.reason ||
     (error as any)?.body?.error ||
     (error as any)?.body?.message;
-  if (typeof reason === 'string' && REMOTE_SESSION_SETUP_REASONS.has(reason)) {
+  return typeof reason === 'string' && reason.trim().length > 0 ? reason.trim() : null;
+};
+
+const isRemoteSessionSetupRequiredError = (error: unknown): boolean => {
+  const reason = getRemoteSessionErrorReason(error);
+  if (reason && REMOTE_SESSION_SETUP_REASONS.has(reason)) {
     return true;
   }
-  if (typeof reason === 'string') {
+  if (reason) {
     const normalized = reason.toLowerCase();
     if (normalized.includes('signing key') || normalized.includes('signature')) {
       return true;
     }
   }
-  const status = (error as any)?.status;
-  return status === 401;
+  return false;
 };
 
 const isDesktopUnreachableError = (error: unknown): boolean => {
@@ -498,6 +512,8 @@ const DEFAULT_AGENTS_PER_PAGE = 1;
 const DEVICE_SWIPE_ACTION_WIDTH = 86;
 
 const PROVIDER_OPTIONS: Provider[] = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
+const SHOW_VISION_PROVIDER_SETTINGS = process.env.EXPO_PUBLIC_SHOW_VISION_PROVIDER_SETTINGS === '1';
+const SHOW_PROVIDER_SHORTCUTS = process.env.EXPO_PUBLIC_SHOW_PROVIDER_SHORTCUTS === '1';
 
 const PROVIDER_ICONS: Record<Provider, ReturnType<typeof require>> = {
   claude: require('./assets/anthropic.png'),
@@ -521,11 +537,13 @@ type RemoteDesktopDevice = {
   enabled?: boolean;
   registeredAt?: string;
   lastSeen?: string;
+  lastUpdated?: string;
 };
 
 type RemoteSessionRecord = {
   sessionId: string;
   sessionToken: string;
+  serverPublicKey?: string;
 };
 
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
@@ -1161,6 +1179,7 @@ type ChatPathOptions = {
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
   scenarioId?: string | null;
+  deviceId?: string | null;
 };
 
 const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): ChatPathOptions => {
@@ -1208,6 +1227,9 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   });
   if (options.sessionId && options.sessionId.trim().length > 0) {
     params.set('sessionId', options.sessionId.trim());
+  }
+  if (typeof options.deviceId === 'string' && options.deviceId.trim().length > 0) {
+    params.set('deviceId', options.deviceId.trim());
   }
   appendContextParams(params, options);
   params.set('client', 'mobile');
@@ -1439,7 +1461,10 @@ export default function App(): React.JSX.Element {
   const [chatPage, setChatPage] = useState(0);
 
   // Anywhere Access setup dialog state (native 2FA)
-  const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
+  const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
+  const setShowAnywhereAccessDialog = useAnywhereAccessStore(
+    state => state.setShowAnywhereAccessDialog
+  );
   const openedAnywhereAccessDialogRef = useRef(false);
   const remoteSessionTokenRef = useRef<string | null>(null);
   const remoteSessionIdRef = useRef<string | null>(null);
@@ -1473,25 +1498,21 @@ export default function App(): React.JSX.Element {
   // Track reconnection attempts (resets when user manually reconnects or succeeds)
   const reconnectAttemptRef = useRef(0);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppressAutoTwoFactorDialogRef = useRef(false);
   // Native 2FA form state
-  const [twoFactorChallenge, setTwoFactorChallenge] = useState<{
-    challengeId: string;
-    deviceLabel: string;
-    expiresAt: string;
-  } | null>(null);
-  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const twoFactorChallenge = useAnywhereAccessStore(state => state.twoFactorChallenge);
+  const setTwoFactorChallenge = useAnywhereAccessStore(state => state.setTwoFactorChallenge);
+  const twoFactorCode = useAnywhereAccessStore(state => state.twoFactorCode);
+  const setTwoFactorCode = useAnywhereAccessStore(state => state.setTwoFactorCode);
   const pinInputRefs = useRef<Array<TextInput | null>>([null, null, null, null, null, null]);
-  const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState(() => {
-    // Auto-populate device label with device info (iPhone, iPad, etc.)
-    const brand = Device.brand || '';
-    const model = Device.modelName || Device.modelId || '';
-    const os = Platform.OS === 'ios' ? 'iOS' : 'Android';
-    const parts = [brand, model, os].filter(p => p && p.trim().length > 0);
-    return parts.length > 0 ? parts.join(' ') : 'Mobile Device';
-  });
-  const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
-  const [isTwoFactorLoading, setIsTwoFactorLoading] = useState(false);
-  const [isTwoFactorVerifying, setIsTwoFactorVerifying] = useState(false);
+  const twoFactorDeviceLabel = useAnywhereAccessStore(state => state.twoFactorDeviceLabel);
+  const setTwoFactorDeviceLabel = useAnywhereAccessStore(state => state.setTwoFactorDeviceLabel);
+  const twoFactorError = useAnywhereAccessStore(state => state.twoFactorError);
+  const setTwoFactorError = useAnywhereAccessStore(state => state.setTwoFactorError);
+  const isTwoFactorLoading = useAnywhereAccessStore(state => state.isTwoFactorLoading);
+  const setIsTwoFactorLoading = useAnywhereAccessStore(state => state.setIsTwoFactorLoading);
+  const isTwoFactorVerifying = useAnywhereAccessStore(state => state.isTwoFactorVerifying);
+  const setIsTwoFactorVerifying = useAnywhereAccessStore(state => state.setIsTwoFactorVerifying);
   const clientInstanceIdRef = useRef<string | null>(null);
 
   // Search state
@@ -2920,177 +2941,189 @@ export default function App(): React.JSX.Element {
                   )}
                 </View>
 
-                {/* Vision AI Section */}
-                <Text style={styles.providerSectionLabel}>Vision AI</Text>
+                {SHOW_VISION_PROVIDER_SETTINGS ? (
+                  <>
+                    {/* Vision AI Section (hidden for now) */}
+                    <Text style={styles.providerSectionLabel}>Vision AI</Text>
 
-                {/* Vision Provider Dropdown */}
-                <View style={styles.providerFieldContainer}>
-                  <Text style={styles.providerFieldLabel}>Provider</Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.providerDropdownButton,
-                      providerSettingsLoading && styles.providerDisabled,
-                    ]}
-                    onPress={() =>
-                      !providerSettingsLoading &&
-                      setShowVisionProviderDropdown(!showVisionProviderDropdown)
-                    }
-                    disabled={providerSettingsLoading}
-                  >
-                    <View style={styles.providerDropdownContent}>
-                      {visionProvider && (
-                        <Image
-                          source={PROVIDER_ICONS[visionProvider]}
-                          style={styles.providerIcon}
+                    {/* Vision Provider Dropdown */}
+                    <View style={styles.providerFieldContainer}>
+                      <Text style={styles.providerFieldLabel}>Provider</Text>
+                      <TouchableOpacity
+                        style={[
+                          styles.providerDropdownButton,
+                          providerSettingsLoading && styles.providerDisabled,
+                        ]}
+                        onPress={() =>
+                          !providerSettingsLoading &&
+                          setShowVisionProviderDropdown(!showVisionProviderDropdown)
+                        }
+                        disabled={providerSettingsLoading}
+                      >
+                        <View style={styles.providerDropdownContent}>
+                          {visionProvider && (
+                            <Image
+                              source={PROVIDER_ICONS[visionProvider as Provider]}
+                              style={styles.providerIcon}
+                            />
+                          )}
+                          <Text style={styles.providerDropdownText}>
+                            {visionProvider
+                              ? providerDisplayLabel(visionProvider)
+                              : 'Select provider'}
+                          </Text>
+                        </View>
+                        <ChevronDown
+                          size={16}
+                          color="#94a3b8"
+                          style={{
+                            transform: [{ rotate: showVisionProviderDropdown ? '180deg' : '0deg' }],
+                          }}
                         />
+                      </TouchableOpacity>
+                      {showVisionProviderDropdown && (
+                        <View style={styles.providerDropdownMenu}>
+                          {PROVIDER_OPTIONS.map(provider => (
+                            <TouchableOpacity
+                              key={provider}
+                              style={styles.providerDropdownItem}
+                              onPress={() => handleVisionProviderSelect(provider)}
+                            >
+                              <View style={styles.providerDropdownContent}>
+                                <Image
+                                  source={PROVIDER_ICONS[provider]}
+                                  style={styles.providerIcon}
+                                />
+                                <Text style={styles.providerDropdownItemText}>
+                                  {providerDisplayLabel(provider)}
+                                </Text>
+                              </View>
+                              {visionProvider === provider && (
+                                <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                              )}
+                            </TouchableOpacity>
+                          ))}
+                        </View>
                       )}
-                      <Text style={styles.providerDropdownText}>
-                        {visionProvider ? providerDisplayLabel(visionProvider) : 'Select provider'}
-                      </Text>
                     </View>
-                    <ChevronDown
-                      size={16}
-                      color="#94a3b8"
-                      style={{
-                        transform: [{ rotate: showVisionProviderDropdown ? '180deg' : '0deg' }],
-                      }}
-                    />
-                  </TouchableOpacity>
-                  {showVisionProviderDropdown && (
-                    <View style={styles.providerDropdownMenu}>
-                      {PROVIDER_OPTIONS.map(provider => (
-                        <TouchableOpacity
-                          key={provider}
-                          style={styles.providerDropdownItem}
-                          onPress={() => handleVisionProviderSelect(provider)}
-                        >
-                          <View style={styles.providerDropdownContent}>
-                            <Image source={PROVIDER_ICONS[provider]} style={styles.providerIcon} />
-                            <Text style={styles.providerDropdownItemText}>
-                              {providerDisplayLabel(provider)}
+
+                    {/* Vision Model Dropdown */}
+                    <View style={styles.providerFieldContainer}>
+                      <Text style={styles.providerFieldLabel}>Model</Text>
+                      <TouchableOpacity
+                        style={[
+                          styles.providerDropdownButton,
+                          (providerSettingsLoading || !visionProvider) && styles.providerDisabled,
+                        ]}
+                        onPress={() =>
+                          !providerSettingsLoading &&
+                          visionProvider &&
+                          setShowVisionModelDropdown(!showVisionModelDropdown)
+                        }
+                        disabled={providerSettingsLoading || !visionProvider}
+                      >
+                        <Text style={styles.providerDropdownText}>
+                          {visionModelName
+                            ? visionModels.find(m => m.id === visionModelName)?.name ||
+                              visionModelName
+                            : 'Select model'}
+                        </Text>
+                        <ChevronDown
+                          size={16}
+                          color="#94a3b8"
+                          style={{
+                            transform: [{ rotate: showVisionModelDropdown ? '180deg' : '0deg' }],
+                          }}
+                        />
+                      </TouchableOpacity>
+                      {showVisionModelDropdown && visionModels.length > 0 && (
+                        <View style={styles.providerDropdownMenu}>
+                          {visionModels.map(model => (
+                            <TouchableOpacity
+                              key={model.id}
+                              style={styles.providerDropdownItem}
+                              onPress={() => handleVisionModelSelect(model.id)}
+                            >
+                              <Text style={styles.providerDropdownItemText}>{model.name}</Text>
+                              {visionModelName === model.id && (
+                                <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                              )}
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  </>
+                ) : null}
+              </View>
+
+              {SHOW_PROVIDER_SHORTCUTS ? (
+                <View style={styles.providerSettingsSection}>
+                  {/* Shortcuts Section (hidden for now) */}
+                  <View style={styles.providerSettingsHeader}>
+                    <MessageSquare size={16} color="#38bdf8" strokeWidth={2.2} />
+                    <Text style={styles.providerSettingsTitle}>Shortcuts</Text>
+                  </View>
+                  <Text style={styles.providerSettingsDescription}>
+                    Use these URLs in the iPhone Action Button or Shortcuts app to start a chat with
+                    an agent.
+                  </Text>
+                  {shortcutAgents.length === 0 ? (
+                    <Text style={styles.providerErrorText}>No agents available yet.</Text>
+                  ) : (
+                    shortcutAgents.map(agent => {
+                      const voiceUrl = buildQuickLaunchUrl(agent.id, DEFAULT_VOICE_CHAT_MODE);
+                      const textUrl = buildQuickLaunchUrl(agent.id, DEFAULT_TEXT_CHAT_MODE);
+                      return (
+                        <View key={agent.id} style={styles.shortcutCard}>
+                          <Text style={styles.shortcutAgentName} numberOfLines={1}>
+                            {agent.name}
+                          </Text>
+                          <Text style={styles.shortcutAgentId} numberOfLines={1}>
+                            {agent.id}
+                          </Text>
+
+                          <View style={styles.shortcutLinkBlock}>
+                            <View style={styles.shortcutLinkRow}>
+                              <View style={styles.shortcutLinkLabel}>
+                                <VoiceBarsIcon size={14} color="#38bdf8" strokeWidth={2} />
+                                <Text style={styles.shortcutLinkLabelText}>Voice</Text>
+                              </View>
+                              <TouchableOpacity
+                                style={styles.shortcutOpenButton}
+                                onPress={() => openShortcutUrl(voiceUrl)}
+                              >
+                                <Text style={styles.shortcutOpenButtonText}>Open</Text>
+                              </TouchableOpacity>
+                            </View>
+                            <Text selectable style={styles.shortcutUrlText}>
+                              {voiceUrl}
                             </Text>
                           </View>
-                          {visionProvider === provider && (
-                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
-                          )}
-                        </TouchableOpacity>
-                      ))}
-                    </View>
+
+                          <View style={styles.shortcutLinkBlock}>
+                            <View style={styles.shortcutLinkRow}>
+                              <View style={styles.shortcutLinkLabel}>
+                                <MessageSquare size={14} color="#38bdf8" strokeWidth={2} />
+                                <Text style={styles.shortcutLinkLabelText}>Text</Text>
+                              </View>
+                              <TouchableOpacity
+                                style={styles.shortcutOpenButton}
+                                onPress={() => openShortcutUrl(textUrl)}
+                              >
+                                <Text style={styles.shortcutOpenButtonText}>Open</Text>
+                              </TouchableOpacity>
+                            </View>
+                            <Text selectable style={styles.shortcutUrlText}>
+                              {textUrl}
+                            </Text>
+                          </View>
+                        </View>
+                      );
+                    })
                   )}
                 </View>
-
-                {/* Vision Model Dropdown */}
-                <View style={styles.providerFieldContainer}>
-                  <Text style={styles.providerFieldLabel}>Model</Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.providerDropdownButton,
-                      (providerSettingsLoading || !visionProvider) && styles.providerDisabled,
-                    ]}
-                    onPress={() =>
-                      !providerSettingsLoading &&
-                      visionProvider &&
-                      setShowVisionModelDropdown(!showVisionModelDropdown)
-                    }
-                    disabled={providerSettingsLoading || !visionProvider}
-                  >
-                    <Text style={styles.providerDropdownText}>
-                      {visionModelName
-                        ? visionModels.find(m => m.id === visionModelName)?.name || visionModelName
-                        : 'Select model'}
-                    </Text>
-                    <ChevronDown
-                      size={16}
-                      color="#94a3b8"
-                      style={{
-                        transform: [{ rotate: showVisionModelDropdown ? '180deg' : '0deg' }],
-                      }}
-                    />
-                  </TouchableOpacity>
-                  {showVisionModelDropdown && visionModels.length > 0 && (
-                    <View style={styles.providerDropdownMenu}>
-                      {visionModels.map(model => (
-                        <TouchableOpacity
-                          key={model.id}
-                          style={styles.providerDropdownItem}
-                          onPress={() => handleVisionModelSelect(model.id)}
-                        >
-                          <Text style={styles.providerDropdownItemText}>{model.name}</Text>
-                          {visionModelName === model.id && (
-                            <Check size={16} color="#38bdf8" strokeWidth={2.2} />
-                          )}
-                        </TouchableOpacity>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              </View>
-
-              {/* Shortcuts Section */}
-              <View style={styles.providerSettingsSection}>
-                <View style={styles.providerSettingsHeader}>
-                  <MessageSquare size={16} color="#38bdf8" strokeWidth={2.2} />
-                  <Text style={styles.providerSettingsTitle}>Shortcuts</Text>
-                </View>
-                <Text style={styles.providerSettingsDescription}>
-                  Use these URLs in the iPhone Action Button or Shortcuts app to start a chat with
-                  an agent.
-                </Text>
-                {shortcutAgents.length === 0 ? (
-                  <Text style={styles.providerErrorText}>No agents available yet.</Text>
-                ) : (
-                  shortcutAgents.map(agent => {
-                    const voiceUrl = buildQuickLaunchUrl(agent.id, DEFAULT_VOICE_CHAT_MODE);
-                    const textUrl = buildQuickLaunchUrl(agent.id, DEFAULT_TEXT_CHAT_MODE);
-                    return (
-                      <View key={agent.id} style={styles.shortcutCard}>
-                        <Text style={styles.shortcutAgentName} numberOfLines={1}>
-                          {agent.name}
-                        </Text>
-                        <Text style={styles.shortcutAgentId} numberOfLines={1}>
-                          {agent.id}
-                        </Text>
-
-                        <View style={styles.shortcutLinkBlock}>
-                          <View style={styles.shortcutLinkRow}>
-                            <View style={styles.shortcutLinkLabel}>
-                              <VoiceBarsIcon size={14} color="#38bdf8" strokeWidth={2} />
-                              <Text style={styles.shortcutLinkLabelText}>Voice</Text>
-                            </View>
-                            <TouchableOpacity
-                              style={styles.shortcutOpenButton}
-                              onPress={() => openShortcutUrl(voiceUrl)}
-                            >
-                              <Text style={styles.shortcutOpenButtonText}>Open</Text>
-                            </TouchableOpacity>
-                          </View>
-                          <Text selectable style={styles.shortcutUrlText}>
-                            {voiceUrl}
-                          </Text>
-                        </View>
-
-                        <View style={styles.shortcutLinkBlock}>
-                          <View style={styles.shortcutLinkRow}>
-                            <View style={styles.shortcutLinkLabel}>
-                              <MessageSquare size={14} color="#38bdf8" strokeWidth={2} />
-                              <Text style={styles.shortcutLinkLabelText}>Text</Text>
-                            </View>
-                            <TouchableOpacity
-                              style={styles.shortcutOpenButton}
-                              onPress={() => openShortcutUrl(textUrl)}
-                            >
-                              <Text style={styles.shortcutOpenButtonText}>Open</Text>
-                            </TouchableOpacity>
-                          </View>
-                          <Text selectable style={styles.shortcutUrlText}>
-                            {textUrl}
-                          </Text>
-                        </View>
-                      </View>
-                    );
-                  })
-                )}
-              </View>
+              ) : null}
 
               {/* Language Section */}
               <View style={styles.providerSettingsSection}>
@@ -3343,11 +3376,21 @@ export default function App(): React.JSX.Element {
     derivedAesKeyRef.current = null;
     remoteSessionTokenRef.current = null;
     remoteSessionIdRef.current = null;
-    remoteSessionByDeviceRef.current = {};
-    setRemoteSessionByDevice({});
-    activeRemoteDeviceIdRef.current = null;
-    pinnedRemoteDeviceIdRef.current = null;
-    setActiveRemoteDeviceId(null);
+    const activeDeviceId = activeRemoteDeviceIdRef.current;
+    if (activeDeviceId && remoteSessionByDeviceRef.current[activeDeviceId]) {
+      const nextMap = { ...remoteSessionByDeviceRef.current };
+      delete nextMap[activeDeviceId];
+      remoteSessionByDeviceRef.current = nextMap;
+      setRemoteSessionByDevice(nextMap);
+      if (Object.keys(nextMap).length > 0) {
+        void SecureStore.setItemAsync(
+          REMOTE_SESSION_MAP_STORAGE_KEY,
+          JSON.stringify(nextMap)
+        ).catch(() => {});
+      } else {
+        void SecureStore.deleteItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY).catch(() => {});
+      }
+    }
     forceNewChallengeRef.current = true;
     setRemoteSessionCookieResetKey(prev => prev + 1);
     setWebViewReloadKey(prev => prev + 1);
@@ -3355,8 +3398,6 @@ export default function App(): React.JSX.Element {
     void SecureStore.deleteItemAsync(ENCRYPTION_KEYS_STORAGE_KEY).catch(() => {});
     void SecureStore.deleteItemAsync(REMOTE_SESSION_TOKEN_STORAGE_KEY).catch(() => {});
     void SecureStore.deleteItemAsync(REMOTE_SESSION_ID_STORAGE_KEY).catch(() => {});
-    void SecureStore.deleteItemAsync(REMOTE_SESSION_MAP_STORAGE_KEY).catch(() => {});
-    void SecureStore.deleteItemAsync(ACTIVE_REMOTE_DEVICE_STORAGE_KEY).catch(() => {});
     return true;
   }, []);
 
@@ -3764,6 +3805,7 @@ export default function App(): React.JSX.Element {
           context: activeChat.context,
           examplePhraseFilter: activeChat.examplePhraseFilter,
           mode: activeChat.mode ?? undefined,
+          deviceId: activeRemoteDeviceId,
         });
 
         console.log('[chatHtml] Fetching HTML from:', chatUrl);
@@ -3802,6 +3844,7 @@ export default function App(): React.JSX.Element {
           context: activeChat.context,
           examplePhraseFilter: activeChat.examplePhraseFilter,
           mode: activeChat.mode ?? undefined,
+          deviceId: activeRemoteDeviceId,
         });
         setChatHtmlContent(sanitized);
       } catch (error) {
@@ -3814,7 +3857,14 @@ export default function App(): React.JSX.Element {
     };
 
     void fetchChatHtml();
-  }, [activeChat, hasSession, buildAuthHeaders, accessTokenVersion, refreshAccessTokenSafely]);
+  }, [
+    activeChat,
+    hasSession,
+    buildAuthHeaders,
+    accessTokenVersion,
+    refreshAccessTokenSafely,
+    activeRemoteDeviceId,
+  ]);
 
   const chatSource = useMemo(() => {
     console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
@@ -3838,11 +3888,19 @@ export default function App(): React.JSX.Element {
       context: activeChat.context,
       examplePhraseFilter: activeChat.examplePhraseFilter,
       mode: activeChat.mode ?? undefined,
+      deviceId: activeRemoteDeviceId,
     });
     const source = headers.Authorization ? { uri, headers } : { uri };
     console.log('[chatSource] Fallback to URL loading:', source.uri);
     return source;
-  }, [activeChat, hasSession, chatHtmlContent, buildAuthHeaders, accessTokenVersion]);
+  }, [
+    activeChat,
+    hasSession,
+    chatHtmlContent,
+    buildAuthHeaders,
+    accessTokenVersion,
+    activeRemoteDeviceId,
+  ]);
 
   // Get the current access token for cookie injection
   const currentAccessToken = accessTokenRef.current;
@@ -5876,10 +5934,11 @@ true;
       const initialDeviceId = activeRemoteDeviceIdRef.current;
       let response = await fetchAgentsWithDevice(initialDeviceId);
       let errorBody: any = null;
+      const allowFallbackDeviceSelection = !initialDeviceId;
 
       if (!response.ok) {
         errorBody = await response.json().catch(() => null);
-        if (response.status === 400 || response.status >= 500) {
+        if (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) {
           const fallbackDeviceId = selectFallbackRemoteDeviceId(
             initialDeviceId,
             errorBody?.availableDevices
@@ -5958,15 +6017,17 @@ true;
       applyChallengeTargetFromPayload((error as any)?.body, 'loadAgents');
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
       // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
-      const reason = (error as any)?.body?.reason;
-      const needsKeyReset = reason === 'invalid_signature' || isEncryptionKeyMismatchError(error);
+      const reason = getRemoteSessionErrorReason(error);
+      const needsKeyReset =
+        (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+        isEncryptionKeyMismatchError(error);
       const hasRemoteCredentials =
         !!remoteSessionTokenRef.current ||
         !!remoteSessionIdRef.current ||
         !!signingKeysRef.current ||
         !!encryptionKeysRef.current ||
         !!derivedAesKeyRef.current;
-      if (needsKeyReset || (requiresSetup && hasRemoteCredentials)) {
+      if (needsKeyReset && hasRemoteCredentials) {
         console.warn(
           '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
         );
@@ -6064,9 +6125,10 @@ true;
         const initialDeviceId = activeRemoteDeviceIdRef.current;
         let response = await fetchChatsWithDevice(initialDeviceId);
         let errorBody: any = null;
+        const allowFallbackDeviceSelection = !initialDeviceId;
         if (!response.ok) {
           errorBody = await response.json().catch(() => null);
-          if (response.status === 400 || response.status >= 500) {
+          if (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) {
             const fallbackDeviceId = selectFallbackRemoteDeviceId(
               initialDeviceId,
               errorBody?.availableDevices
@@ -6176,15 +6238,17 @@ true;
         applyChallengeTargetFromPayload((error as any)?.body, 'loadChats');
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
         // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
-        const reason = (error as any)?.body?.reason;
-        const needsKeyReset = reason === 'invalid_signature' || isEncryptionKeyMismatchError(error);
+        const reason = getRemoteSessionErrorReason(error);
+        const needsKeyReset =
+          (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+          isEncryptionKeyMismatchError(error);
         const hasRemoteCredentials =
           !!remoteSessionTokenRef.current ||
           !!remoteSessionIdRef.current ||
           !!signingKeysRef.current ||
           !!encryptionKeysRef.current ||
           !!derivedAesKeyRef.current;
-        if (needsKeyReset || (requiresSetup && hasRemoteCredentials)) {
+        if (needsKeyReset && hasRemoteCredentials) {
           console.warn(
             '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
           );
@@ -6816,15 +6880,18 @@ true;
       twoFactorFlowRef.current = options?.mode ?? 'connect';
       if (deviceId) {
         twoFactorTargetDeviceIdRef.current = deviceId;
+        // Always pin explicit device choices so follow-up retries cannot drift to another machine.
+        pinnedRemoteDeviceIdRef.current = deviceId;
         if (twoFactorFlowRef.current !== 'add') {
-          pinnedRemoteDeviceIdRef.current = deviceId;
           applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
         }
       } else {
         twoFactorTargetDeviceIdRef.current = null;
         if (allowAnyDeviceForTwoFactorRef.current) {
           const fallbackDeviceId =
-            activeRemoteDeviceIdRef.current || pickPreferredRemoteDeviceId(null);
+            pinnedRemoteDeviceIdRef.current ||
+            activeRemoteDeviceIdRef.current ||
+            pickPreferredRemoteDeviceId(null);
           if (fallbackDeviceId) {
             twoFactorTargetDeviceIdRef.current = fallbackDeviceId;
           }
@@ -6868,7 +6935,11 @@ true;
     chatsError === CONNECTION_LOST;
 
   useEffect(() => {
-    if (needsSetupDialog && !openedAnywhereAccessDialogRef.current) {
+    if (
+      needsSetupDialog &&
+      !openedAnywhereAccessDialogRef.current &&
+      !suppressAutoTwoFactorDialogRef.current
+    ) {
       openedAnywhereAccessDialogRef.current = true;
       openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
     }
@@ -6880,6 +6951,7 @@ true;
       hasSession &&
       !isRestoringSession &&
       !openedAnywhereAccessDialogRef.current &&
+      !suppressAutoTwoFactorDialogRef.current &&
       !signingKeysRef.current &&
       !encryptionKeysRef.current
     ) {
@@ -7030,22 +7102,6 @@ true;
       const isAddFlow = twoFactorFlowRef.current === 'add';
       const deviceLabel = twoFactorDeviceLabel.trim() || buildDefaultDeviceLabel();
 
-      const headers: Record<string, string> = {
-        'X-Requested-With': 'XMLHttpRequest',
-        'Cache-Control': 'no-cache',
-        'X-Aglit-Client-Instance': clientInstanceId,
-        'X-Aglit-Device-Label': deviceLabel,
-      };
-
-      // Add OAuth token
-      headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-
-      // Add existing session token if available
-      const existingToken = remoteSessionTokenRef.current;
-      if (existingToken) {
-        headers['X-Aglit-Remote-Session'] = existingToken;
-      }
-
       const challengeDeviceId =
         typeof twoFactorChallenge?.deviceId === 'string'
           ? twoFactorChallenge.deviceId.trim()
@@ -7057,9 +7113,12 @@ true;
             : '';
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
         ? (twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
           activeRemoteDeviceIdRef.current ??
           pickPreferredRemoteDeviceId(null))
-        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
+        : (twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current);
       if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
         twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
       }
@@ -7067,6 +7126,32 @@ true;
       const authUrl = targetDeviceId
         ? `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(targetDeviceId)}`
         : `${REMOTE_ACCESS_API_URL}/chats/auth`;
+
+      const headers: Record<string, string> = {
+        'X-Requested-With': 'XMLHttpRequest',
+        'Cache-Control': 'no-cache',
+        'X-Aglit-Client-Instance': clientInstanceId,
+        'X-Aglit-Device-Label': deviceLabel,
+      };
+
+      // Add OAuth token
+      headers.Authorization = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+
+      // Add existing session token only for connect flow, and prefer the token cached
+      // for the target device so we don't accidentally authenticate against another machine.
+      const activeDeviceId = activeRemoteDeviceIdRef.current;
+      const targetDeviceToken = targetDeviceId
+        ? (remoteSessionByDeviceRef.current[targetDeviceId]?.sessionToken ?? null)
+        : null;
+      const allowActiveDeviceTokenFallback =
+        !targetDeviceId || (activeDeviceId && targetDeviceId === activeDeviceId);
+      const existingToken = isAddFlow
+        ? null
+        : (targetDeviceToken ??
+          (allowActiveDeviceTokenFallback ? remoteSessionTokenRef.current : null));
+      if (existingToken) {
+        headers['X-Aglit-Remote-Session'] = existingToken;
+      }
       console.log('[2FA] Requesting challenge from:', authUrl);
 
       const requestResetChallenge = async (): Promise<boolean> => {
@@ -7131,9 +7216,94 @@ true;
       console.log('[2FA] Auth response:', payload);
 
       if (payload?.authenticated) {
+        if (isAddFlow) {
+          const payloadSessionId =
+            typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+          const payloadSessionToken =
+            typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
+          const payloadServerPublicKey =
+            typeof payload?.serverEncryptionPublicKey === 'string'
+              ? payload.serverEncryptionPublicKey.trim()
+              : '';
+
+          if (targetDeviceId && payloadSessionId && payloadSessionToken) {
+            const existingDeviceSession = remoteSessionByDeviceRef.current[targetDeviceId] as
+              | (RemoteSessionRecord & { serverPublicKey?: string })
+              | undefined;
+            const nextMap = {
+              ...remoteSessionByDeviceRef.current,
+              [targetDeviceId]: {
+                sessionId: payloadSessionId,
+                sessionToken: payloadSessionToken,
+                serverPublicKey:
+                  payloadServerPublicKey ||
+                  existingDeviceSession?.serverPublicKey ||
+                  encryptionKeysRef.current?.serverPublicKeyBase64,
+              },
+            } as Record<string, RemoteSessionRecord>;
+            persistRemoteSessionMap(nextMap);
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+
+            if (payloadServerPublicKey && encryptionKeysRef.current?.privateKeyBase64) {
+              encryptionKeysRef.current = {
+                ...encryptionKeysRef.current,
+                serverPublicKeyBase64: payloadServerPublicKey,
+              };
+              derivedAesKeyRef.current = deriveAESKey(
+                encryptionKeysRef.current.privateKeyBase64,
+                payloadServerPublicKey
+              );
+              void SecureStore.setItemAsync(
+                ENCRYPTION_KEYS_STORAGE_KEY,
+                JSON.stringify(encryptionKeysRef.current)
+              ).catch(() => {});
+            }
+
+            forceNewChallengeRef.current = false;
+            handleAnywhereAccessComplete();
+            return;
+          }
+
+          console.log(
+            '[2FA] Add-device flow received authenticated response; forcing new challenge'
+          );
+          const forcedChallengeCreated = await requestResetChallenge();
+          if (forcedChallengeCreated) {
+            return;
+          }
+
+          const linkedTargetSession = targetDeviceId
+            ? remoteSessionByDeviceRef.current[targetDeviceId]
+            : null;
+          if (
+            targetDeviceId &&
+            linkedTargetSession?.sessionId &&
+            linkedTargetSession?.sessionToken
+          ) {
+            console.log(
+              '[2FA] Add-device flow falling back to cached linked session after challenge reset failed'
+            );
+            pinnedRemoteDeviceIdRef.current = targetDeviceId;
+            applyRemoteSessionForDevice(targetDeviceId, { reloadWebView: false });
+            forceNewChallengeRef.current = false;
+            handleAnywhereAccessComplete();
+            return;
+          }
+
+          if (payload?.requiresTwoFactor === false && !payload?.challenge) {
+            setTwoFactorError(
+              'Verification code required for this computer. Please send a new code.'
+            );
+            return;
+          }
+
+          // Keep the dialog open with the reset error if we failed to create a challenge.
+          return;
+        }
+
         // Already authenticated - check if we have valid keys
         const serverSessionId = payload.sessionId;
-        const localSessionId = remoteSessionIdRef.current;
 
         if (payload?.requiresTwoFactor === false && !serverSessionId) {
           console.log('[2FA] 2FA not required for this session; completing setup.');
@@ -7196,6 +7366,8 @@ true;
     buildDefaultDeviceLabel,
     twoFactorDeviceLabel,
     handleAnywhereAccessComplete,
+    applyRemoteSessionForDevice,
+    persistRemoteSessionMap,
     pickPreferredRemoteDeviceId,
   ]);
 
@@ -7228,9 +7400,12 @@ true;
             : '';
       const fallbackTargetDeviceId = allowAnyDeviceForTwoFactorRef.current
         ? (twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
           activeRemoteDeviceIdRef.current ??
           pickPreferredRemoteDeviceId(null))
-        : (twoFactorTargetDeviceIdRef.current ?? activeRemoteDeviceIdRef.current);
+        : (twoFactorTargetDeviceIdRef.current ??
+          pinnedRemoteDeviceIdRef.current ??
+          activeRemoteDeviceIdRef.current);
       if (fallbackTargetDeviceId && !twoFactorTargetDeviceIdRef.current) {
         twoFactorTargetDeviceIdRef.current = fallbackTargetDeviceId;
       }
@@ -7342,6 +7517,7 @@ true;
 
       const shouldActivateSession =
         !isAddFlow ||
+        !!targetDeviceId ||
         !activeRemoteDeviceIdRef.current ||
         !signingKeysRef.current ||
         !encryptionKeysRef.current;
@@ -7707,7 +7883,108 @@ true;
     () => remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
     [remoteDevices, remoteSessionByDevice]
   );
+  const devicePickerDevices = useMemo(
+    () => (devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices),
+    [devicePickerMode, unlinkedRemoteDevices, remoteDevices]
+  );
+  const linkedDeviceIds = useMemo(() => {
+    const linked: Record<string, boolean> = {};
+    for (const deviceId of Object.keys(remoteSessionByDevice)) {
+      linked[deviceId] = true;
+    }
+    return linked;
+  }, [remoteSessionByDevice]);
   const canSwitchComputers = remoteDevices.length > 1;
+  const activeRemoteDeviceName = useMemo(() => {
+    const activeId = activeRemoteDeviceId?.trim();
+    if (!activeId) {
+      return null;
+    }
+    const activeDevice = remoteDevices.find(device => device.deviceId === activeId);
+    const name = activeDevice?.deviceName?.trim();
+    return name && name.length > 0 ? name : null;
+  }, [activeRemoteDeviceId, remoteDevices]);
+  const agentsSectionTitle = useMemo(() => {
+    const baseTitle = HOME_PAGE_COPY.agentsSection.title;
+    if (!canSwitchComputers) {
+      return baseTitle;
+    }
+    const fallbackName = remoteDevices[0]?.deviceName?.trim();
+    const deviceName =
+      activeRemoteDeviceName ?? (fallbackName && fallbackName.length > 0 ? fallbackName : null);
+    if (!deviceName) {
+      return baseTitle;
+    }
+    return `${baseTitle} (${deviceName})`;
+  }, [activeRemoteDeviceName, canSwitchComputers, remoteDevices]);
+
+  const tryReuseServerSessionForDevice = useCallback(
+    async (deviceId: string): Promise<boolean> => {
+      const trimmedDeviceId = deviceId.trim();
+      if (!trimmedDeviceId) {
+        return false;
+      }
+      const token = accessTokenRef.current;
+      if (!token) {
+        return false;
+      }
+
+      try {
+        const headers: Record<string, string> = {
+          'X-Requested-With': 'XMLHttpRequest',
+          'Cache-Control': 'no-cache',
+          Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}`,
+        };
+        if (remoteSessionTokenRef.current) {
+          headers['X-Aglit-Remote-Session'] = remoteSessionTokenRef.current;
+        }
+
+        const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(trimmedDeviceId)}`;
+        const response = await fetch(authUrl, {
+          method: 'GET',
+          headers,
+        });
+        if (!response.ok) {
+          return false;
+        }
+
+        const payload = await response.json().catch(() => null);
+        applyChallengeTargetFromPayload(payload, 'tryReuseServerSessionForDevice');
+        const sessionId = typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
+        const sessionToken =
+          typeof payload?.sessionToken === 'string' ? payload.sessionToken.trim() : '';
+        if (!payload?.authenticated || !sessionId || !sessionToken) {
+          return false;
+        }
+
+        const existing = remoteSessionByDeviceRef.current[trimmedDeviceId];
+        const serverPublicKey =
+          typeof payload?.serverEncryptionPublicKey === 'string' &&
+          payload.serverEncryptionPublicKey.trim().length > 0
+            ? payload.serverEncryptionPublicKey.trim()
+            : (existing?.serverPublicKey ?? encryptionKeysRef.current?.serverPublicKeyBase64);
+        const nextMap: Record<string, RemoteSessionRecord> = {
+          ...remoteSessionByDeviceRef.current,
+          [trimmedDeviceId]: {
+            sessionId,
+            sessionToken,
+            serverPublicKey,
+          },
+        };
+        persistRemoteSessionMap(nextMap);
+        pinnedRemoteDeviceIdRef.current = trimmedDeviceId;
+        applyRemoteSessionForDevice(trimmedDeviceId);
+        return true;
+      } catch (error) {
+        console.warn('[remote-access] Failed to reuse server session for device', {
+          deviceId: trimmedDeviceId,
+          error,
+        });
+        return false;
+      }
+    },
+    [applyChallengeTargetFromPayload, applyRemoteSessionForDevice, persistRemoteSessionMap]
+  );
 
   const buildCardSize = useMemo(() => {
     const gap = 12;
@@ -7771,10 +8048,7 @@ true;
       const sessionId = remoteSessionIdRef.current;
       const sessionToken = remoteSessionTokenRef.current;
       const canReuseActiveSession =
-        (activeRemoteDeviceIdRef.current === null ||
-          activeRemoteDeviceIdRef.current === deviceId) &&
-        !!sessionToken &&
-        !!signingKeysRef.current;
+        activeRemoteDeviceIdRef.current === deviceId && !!sessionToken && !!signingKeysRef.current;
 
       if (canReuseActiveSession) {
         if (sessionId) {
@@ -8294,218 +8568,54 @@ true;
     );
   };
 
-  type DeviceSwipeRowProps = {
-    device: RemoteDesktopDevice;
-    isLinked: boolean;
-    onPress: () => void;
-    onDelete?: () => void;
-    allowSwipe?: boolean;
-    isDeleting?: boolean;
-  };
-
-  const DeviceSwipeRow = ({
-    device,
-    isLinked,
-    onPress,
-    onDelete,
-    allowSwipe,
-    isDeleting,
-  }: DeviceSwipeRowProps) => {
-    const translateX = useRef(new Animated.Value(0)).current;
-    const [isOpen, setIsOpen] = useState(false);
-    const isSwipeEnabled = !!allowSwipe && !!onDelete;
-
-    const animateTo = useCallback(
-      (value: number) => {
-        Animated.timing(translateX, {
-          toValue: value,
-          duration: 180,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }).start(() => setIsOpen(value !== 0));
-      },
-      [translateX]
-    );
-
-    const closeRow = useCallback(() => {
-      animateTo(0);
-    }, [animateTo]);
-
-    const openRow = useCallback(() => {
-      animateTo(-DEVICE_SWIPE_ACTION_WIDTH);
-    }, [animateTo]);
-
-    const panResponder = useMemo(
-      () =>
-        PanResponder.create({
-          onMoveShouldSetPanResponder: (_, gesture) =>
-            isSwipeEnabled &&
-            Math.abs(gesture.dx) > 6 &&
-            Math.abs(gesture.dx) > Math.abs(gesture.dy),
-          onPanResponderMove: (_, gesture) => {
-            if (!isSwipeEnabled) {
+  const handleDevicePickerPress = useCallback(
+    (device: RemoteDevicePickerEntry, isLinked: boolean) => {
+      setShowDevicePicker(false);
+      if (devicePickerMode === 'add' || !isLinked) {
+        suppressAutoTwoFactorDialogRef.current = true;
+        void (async () => {
+          try {
+            const reused = await tryReuseServerSessionForDevice(device.deviceId);
+            if (reused) {
+              setAgentsError(null);
+              setChatsError(null);
               return;
             }
-            const nextX = Math.min(0, Math.max(-DEVICE_SWIPE_ACTION_WIDTH, gesture.dx));
-            translateX.setValue(nextX);
-          },
-          onPanResponderRelease: (_, gesture) => {
-            if (!isSwipeEnabled) {
-              return;
+            suppressAutoTwoFactorDialogRef.current = false;
+            InteractionManager.runAfterInteractions(() => {
+              openTwoFactorDialogForDevice(device.deviceId, { mode: 'add' });
+            });
+          } finally {
+            if (suppressAutoTwoFactorDialogRef.current) {
+              suppressAutoTwoFactorDialogRef.current = false;
             }
-            if (gesture.dx < -DEVICE_SWIPE_ACTION_WIDTH / 2) {
-              openRow();
-            } else {
-              closeRow();
-            }
-          },
-          onPanResponderTerminate: () => {
-            if (isSwipeEnabled) {
-              closeRow();
-            }
-          },
-        }),
-      [closeRow, isSwipeEnabled, openRow, translateX]
-    );
-
-    const handlePress = () => {
-      if (isOpen) {
-        closeRow();
+          }
+        })();
         return;
       }
-      onPress();
-    };
+      suppressAutoTwoFactorDialogRef.current = true;
+      pinnedRemoteDeviceIdRef.current = device.deviceId;
+      applyRemoteSessionForDevice(device.deviceId);
+      setAgentsError(null);
+      setChatsError(null);
+      InteractionManager.runAfterInteractions(() => {
+        suppressAutoTwoFactorDialogRef.current = false;
+      });
+    },
+    [
+      devicePickerMode,
+      openTwoFactorDialogForDevice,
+      applyRemoteSessionForDevice,
+      tryReuseServerSessionForDevice,
+    ]
+  );
 
-    const handleDelete = () => {
-      closeRow();
-      onDelete?.();
-    };
-
-    const actionOpacity = translateX.interpolate({
-      inputRange: [-DEVICE_SWIPE_ACTION_WIDTH, -8, 0],
-      outputRange: [1, 0.2, 0],
-      extrapolate: 'clamp',
-    });
-
-    return (
-      <View style={styles.deviceSwipeRow}>
-        {isSwipeEnabled ? (
-          <Animated.View style={[styles.deviceSwipeAction, { opacity: actionOpacity }]}>
-            <TouchableOpacity
-              style={styles.deviceSwipeDeleteButton}
-              onPress={handleDelete}
-              disabled={isDeleting}
-            >
-              {isDeleting ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={styles.deviceSwipeDeleteText}>Delete</Text>
-              )}
-            </TouchableOpacity>
-          </Animated.View>
-        ) : null}
-        <Animated.View
-          style={[styles.deviceSwipeContent, { transform: [{ translateX }] }]}
-          {...(isSwipeEnabled ? panResponder.panHandlers : {})}
-        >
-          <TouchableOpacity
-            style={[styles.devicePickerItem, isDeleting && styles.devicePickerItemDisabled]}
-            onPress={handlePress}
-            disabled={isDeleting}
-          >
-            <View style={styles.devicePickerItemText}>
-              <Text style={styles.devicePickerItemTitle}>{device.deviceName}</Text>
-              <Text style={styles.devicePickerItemSubtitle}>
-                {isLinked ? 'Connected' : 'Not connected yet'}
-              </Text>
-            </View>
-            <ChevronRight size={16} color="#94a3b8" strokeWidth={2.2} />
-          </TouchableOpacity>
-        </Animated.View>
-      </View>
-    );
-  };
-
-  const renderDevicePicker = () => {
-    const devices = devicePickerMode === 'add' ? unlinkedRemoteDevices : remoteDevices;
-    const allowDelete = devicePickerMode === 'switch';
-    return (
-      <Modal
-        visible={showDevicePicker}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDevicePicker(false)}
-      >
-        <TouchableWithoutFeedback onPress={() => setShowDevicePicker(false)}>
-          <View style={styles.modalOverlay}>
-            <TouchableWithoutFeedback>
-              <View style={styles.devicePickerContainer}>
-                <View style={styles.devicePickerHeader}>
-                  <Text style={styles.devicePickerTitle}>Switch to another computer</Text>
-                  <TouchableOpacity
-                    style={styles.menuCloseButton}
-                    onPress={() => setShowDevicePicker(false)}
-                  >
-                    <X size={20} color="#94a3b8" strokeWidth={2.2} />
-                  </TouchableOpacity>
-                </View>
-
-                {remoteDevicesLoading ? (
-                  <View style={styles.devicePickerEmpty}>
-                    <ActivityIndicator size="small" color="#38bdf8" />
-                    <Text style={styles.devicePickerEmptyText}>Loading devices…</Text>
-                  </View>
-                ) : devices.length === 0 ? (
-                  <View style={styles.devicePickerEmpty}>
-                    <Text style={styles.devicePickerEmptyText}>No computers available.</Text>
-                  </View>
-                ) : (
-                  <ScrollView
-                    style={styles.devicePickerList}
-                    contentContainerStyle={styles.devicePickerListContent}
-                    showsVerticalScrollIndicator={false}
-                  >
-                    {devices.map(device => {
-                      const isLinked = !!remoteSessionByDevice[device.deviceId];
-                      return (
-                        <DeviceSwipeRow
-                          key={device.deviceId}
-                          device={device}
-                          isLinked={isLinked}
-                          allowSwipe={allowDelete}
-                          isDeleting={!!deletingRemoteDeviceIds[device.deviceId]}
-                          onPress={() => {
-                            setShowDevicePicker(false);
-                            if (devicePickerMode === 'add') {
-                              InteractionManager.runAfterInteractions(() => {
-                                openTwoFactorDialogForDevice(device.deviceId, { mode: 'add' });
-                              });
-                            } else {
-                              pinnedRemoteDeviceIdRef.current = device.deviceId;
-                              applyRemoteSessionForDevice(device.deviceId);
-                              void loadAgents();
-                              void loadChats(CHAT_FETCH_LIMIT, { reset: true });
-                            }
-                          }}
-                          onDelete={
-                            allowDelete
-                              ? () => {
-                                  void deleteRemoteDevice(device.deviceId);
-                                }
-                              : undefined
-                          }
-                        />
-                      );
-                    })}
-                  </ScrollView>
-                )}
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
-    );
-  };
+  const handleDevicePickerDelete = useCallback(
+    (deviceId: string) => {
+      void deleteRemoteDevice(deviceId);
+    },
+    [deleteRemoteDevice]
+  );
 
   const renderApprovalDialog = () => {
     const APPROVAL_PAGE_SIZE = 5;
@@ -8693,281 +8803,24 @@ true;
     const isConnectionLost = agentsError === CONNECTION_LOST || chatsError === CONNECTION_LOST;
 
     return (
-      <Modal
+      <AnywhereAccessDialog
         visible={showAnywhereAccessDialog}
-        transparent
-        animationType="fade"
-        onRequestClose={handleClose}
-      >
-        <View style={styles.anywhereAccessOverlay}>
-          <View style={styles.anywhereAccessContainer}>
-            <View
-              style={[
-                styles.anywhereAccessHeader,
-                !isDesktopUnreachable && !isConnectionLost && styles.anywhereAccessHeaderBlue,
-              ]}
-            >
-              <View style={styles.anywhereAccessHeaderContent}>
-                {isDesktopUnreachable || isConnectionLost ? (
-                  <WifiOff
-                    size={16}
-                    color={isConnectionLost ? '#f59e0b' : '#f59e0b'}
-                    strokeWidth={2.2}
-                  />
-                ) : (
-                  <View style={styles.shieldIconContainer}>
-                    <ShieldCheck size={20} color="#93c5fd" strokeWidth={2} />
-                  </View>
-                )}
-                <View style={styles.anywhereAccessHeaderText}>
-                  <Text
-                    style={[
-                      styles.anywhereAccessTitle,
-                      !isDesktopUnreachable && !isConnectionLost && styles.anywhereAccessTitleBlue,
-                    ]}
-                  >
-                    {isConnectionLost
-                      ? 'Connection Lost'
-                      : isDesktopUnreachable
-                        ? 'Desktop Unreachable'
-                        : 'Verify this device'}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.anywhereAccessSubtitle,
-                      !isDesktopUnreachable &&
-                        !isConnectionLost &&
-                        styles.anywhereAccessSubtitleBlue,
-                    ]}
-                  >
-                    {isConnectionLost
-                      ? 'Your desktop app may have restarted'
-                      : isDesktopUnreachable
-                        ? 'Enable Anywhere Access on your desktop'
-                        : 'Enter the one-time code from your desktop app'}
-                  </Text>
-                </View>
-              </View>
-              <TouchableOpacity style={styles.menuCloseButton} onPress={handleClose}>
-                <X
-                  size={20}
-                  color={isDesktopUnreachable || isConnectionLost ? '#94a3b8' : '#93c5fd'}
-                  strokeWidth={2.2}
-                />
-              </TouchableOpacity>
-            </View>
-
-            <ScrollView
-              style={styles.twoFactorScrollView}
-              contentContainerStyle={styles.twoFactorContent}
-              showsVerticalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-            >
-              {isConnectionLost ? (
-                <>
-                  <Text style={styles.twoFactorInstructions}>
-                    The connection to your desktop app was lost. This usually happens when the
-                    desktop app restarts.
-                  </Text>
-                  <View style={styles.setupStepsList}>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>1</Text>
-                      <Text style={styles.setupStepText}>
-                        Make sure your desktop app is running
-                      </Text>
-                    </View>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>2</Text>
-                      <Text style={styles.setupStepText}>
-                        Tap "Reconnect" below to re-establish the connection
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.anywhereAccessFooter}>
-                    <TouchableOpacity
-                      style={styles.anywhereAccessRetryButton}
-                      onPress={handleReconnect}
-                    >
-                      <RefreshCw size={14} color="#fff" strokeWidth={2.2} />
-                      <Text style={styles.twoFactorVerifyButtonText}>Reconnect</Text>
-                    </TouchableOpacity>
-                  </View>
-                </>
-              ) : isDesktopUnreachable ? (
-                <>
-                  <Text style={styles.twoFactorInstructions}>
-                    Your desktop app is not reachable. To use Anywhere Access:
-                  </Text>
-                  <View style={styles.setupStepsList}>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>1</Text>
-                      <Text style={styles.setupStepText}>
-                        Open the Aglit AI desktop app on your computer
-                      </Text>
-                    </View>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>2</Text>
-                      <Text style={styles.setupStepText}>
-                        Login with the same account you use on mobile
-                      </Text>
-                    </View>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>3</Text>
-                      <Text style={styles.setupStepText}>
-                        Go to Settings (gear icon in sidebar)
-                      </Text>
-                    </View>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>4</Text>
-                      <Text style={styles.setupStepText}>
-                        Find "Anywhere Access" and enable the toggle
-                      </Text>
-                    </View>
-                    <View style={styles.setupStep}>
-                      <Text style={styles.setupStepNumber}>5</Text>
-                      <Text style={styles.setupStepText}>
-                        Keep the desktop app running while using mobile
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.screenshotContainer}>
-                    <Image
-                      source={require('./assets/anywhere-access-setup.png')}
-                      style={styles.screenshotImage}
-                      resizeMode="contain"
-                    />
-                  </View>
-                </>
-              ) : (
-                <>
-                  {isTwoFactorLoading && !twoFactorChallenge ? (
-                    <View style={styles.twoFactorLoadingContainer}>
-                      <ActivityIndicator size="small" color="#60a5fa" />
-                      <Text style={styles.twoFactorLoadingText}>
-                        {t('mobile.connectingToDesktop')}
-                      </Text>
-                    </View>
-                  ) : (
-                    <>
-                      <View style={styles.twoFactorInputGroup}>
-                        <View style={styles.twoFactorLabelRow}>
-                          <Text style={styles.twoFactorLabelBlue}>6-DIGIT CODE</Text>
-                          <TouchableOpacity
-                            onPress={requestTwoFactorChallenge}
-                            disabled={isTwoFactorLoading}
-                          >
-                            <Text
-                              style={[
-                                styles.twoFactorResendLink,
-                                isTwoFactorLoading && styles.twoFactorResendButtonTextDisabled,
-                              ]}
-                            >
-                              {isTwoFactorLoading ? t('mobile.sending') : t('mobile.sendNewCode')}
-                            </Text>
-                          </TouchableOpacity>
-                        </View>
-                        <TextInput
-                          ref={ref => {
-                            pinInputRefs.current[0] = ref;
-                          }}
-                          style={styles.twoFactorCodeInput}
-                          value={twoFactorCode}
-                          onChangeText={text => {
-                            const digits = text.replace(/\D/g, '').slice(0, 6);
-                            setTwoFactorCode(digits);
-                            setTwoFactorError(null);
-                          }}
-                          keyboardType="number-pad"
-                          maxLength={6}
-                          autoFocus
-                          autoCorrect={false}
-                          autoCapitalize="none"
-                          textContentType="oneTimeCode"
-                          placeholder="000000"
-                          placeholderTextColor="rgba(96, 165, 250, 0.3)"
-                        />
-                      </View>
-
-                      <View style={styles.twoFactorInputGroup}>
-                        <Text style={styles.twoFactorLabelBlue}>DEVICE NAME</Text>
-                        <TextInput
-                          style={styles.twoFactorDeviceInput}
-                          value={twoFactorDeviceLabel}
-                          onChangeText={setTwoFactorDeviceLabel}
-                          placeholder="Friendly name for this device"
-                          placeholderTextColor="#64748b"
-                        />
-                        <Text style={styles.twoFactorHintBlue}>
-                          This name appears in the desktop app when approving remote devices.
-                        </Text>
-                      </View>
-
-                      {twoFactorError && (
-                        <View style={styles.twoFactorErrorContainer}>
-                          <Text style={styles.twoFactorErrorText}>{twoFactorError}</Text>
-                        </View>
-                      )}
-
-                      <TouchableOpacity
-                        style={[
-                          styles.twoFactorGradientButton,
-                          (isTwoFactorVerifying ||
-                            isTwoFactorLoading ||
-                            !twoFactorChallenge ||
-                            twoFactorCode.length !== 6) &&
-                            styles.twoFactorButtonDisabled,
-                        ]}
-                        onPress={() => {
-                          Keyboard.dismiss();
-                          void verifyTwoFactorCode();
-                        }}
-                        disabled={
-                          isTwoFactorVerifying ||
-                          isTwoFactorLoading ||
-                          !twoFactorChallenge ||
-                          twoFactorCode.length !== 6
-                        }
-                        activeOpacity={0.8}
-                      >
-                        <LinearGradient
-                          colors={['#2563eb', '#0ea5e9', '#06b6d4']}
-                          start={{ x: 0, y: 0 }}
-                          end={{ x: 1, y: 0 }}
-                          style={styles.twoFactorGradientInner}
-                        >
-                          {isTwoFactorVerifying ? (
-                            <>
-                              <ActivityIndicator size="small" color="#fff" />
-                              <Text style={styles.twoFactorGradientButtonText}>Verifying...</Text>
-                            </>
-                          ) : (
-                            <Text style={styles.twoFactorGradientButtonText}>Verify & Connect</Text>
-                          )}
-                        </LinearGradient>
-                      </TouchableOpacity>
-
-                      <Text style={styles.twoFactorFooterHint}>
-                        Need the code? Open the Aglit desktop app and look for the Anywhere Access
-                        approval dialog.
-                      </Text>
-                    </>
-                  )}
-                </>
-              )}
-            </ScrollView>
-
-            {/* Fixed footer for Desktop Unreachable - always visible */}
-            {isDesktopUnreachable && (
-              <View style={styles.anywhereAccessFooter}>
-                <TouchableOpacity style={styles.anywhereAccessRetryButton} onPress={handleRetry}>
-                  <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
-                  <Text style={styles.twoFactorVerifyButtonText}>Try Again</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-          </View>
-        </View>
-      </Modal>
+        isDesktopUnreachable={isDesktopUnreachable}
+        isConnectionLost={isConnectionLost}
+        onRequestChallenge={() => {
+          void requestTwoFactorChallenge();
+        }}
+        onVerify={() => {
+          void verifyTwoFactorCode();
+        }}
+        onClose={handleClose}
+        onRetry={handleRetry}
+        onReconnect={handleReconnect}
+        t={t}
+        styles={styles}
+        pinInputRefs={pinInputRefs}
+        setupImageSource={require('./assets/anywhere-access-setup.png')}
+      />
     );
   };
 
@@ -9418,7 +9271,7 @@ true;
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
-                    <Text style={styles.sectionTitle}>{HOME_PAGE_COPY.agentsSection.title}</Text>
+                    <Text style={styles.sectionTitle}>{agentsSectionTitle}</Text>
                     <Text style={styles.sectionSubtitle}>
                       {HOME_PAGE_COPY.agentsSection.subtitle}
                     </Text>
@@ -9626,7 +9479,18 @@ true;
       {renderAccountDrawer()}
       {renderInfoModal()}
       {renderStopAllConfirmDialog()}
-      {renderDevicePicker()}
+      <RemoteDevicePickerModal
+        visible={showDevicePicker}
+        mode={devicePickerMode}
+        devices={devicePickerDevices}
+        remoteDevicesLoading={remoteDevicesLoading}
+        linkedDeviceIds={linkedDeviceIds}
+        deletingRemoteDeviceIds={deletingRemoteDeviceIds}
+        onClose={() => setShowDevicePicker(false)}
+        onPressDevice={handleDevicePickerPress}
+        onDeleteDevice={handleDevicePickerDelete}
+        styles={styles}
+      />
       {renderApprovalDialog()}
       {renderAnywhereAccessDialog()}
     </>

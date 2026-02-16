@@ -194,6 +194,8 @@ const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
 const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
 const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:';
 const REMOTE_SESSION_DEVICE_TTL_SECONDS = 7 * 24 * 60 * 60;
+const DEVICE_SESSION_TOKEN_PREFIX = 'device-session-token:';
+const DEVICE_SESSION_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const toHex = (bytes: ArrayBuffer): string =>
   Array.from(new Uint8Array(bytes))
@@ -216,6 +218,9 @@ const hashRemoteSessionToken = async (token: string): Promise<string | null> => 
 
 const buildRemoteSessionDeviceKey = (userId: string, tokenHash: string): string =>
   `${REMOTE_SESSION_DEVICE_PREFIX}${userId}:${tokenHash}`;
+
+const buildDeviceSessionTokenKey = (userId: string, deviceId: string): string =>
+  `${DEVICE_SESSION_TOKEN_PREFIX}${userId}:${deviceId}`;
 
 const buildChallengeDeviceKey = (userId: string, challengeId: string): string =>
   `${CHALLENGE_DEVICE_PREFIX}${userId}:${challengeId}`;
@@ -290,6 +295,61 @@ const storeRemoteSessionDeviceMapping = async (
   } catch (error) {
     console.warn('[RemoteChatProxy] Failed to persist remote-session->device mapping', error);
   }
+};
+
+const storeDeviceSessionTokenMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  deviceId: string,
+  sessionToken: string
+): Promise<void> => {
+  if (!env.USER_SESSIONS) {
+    return;
+  }
+  const normalizedDeviceId = deviceId.trim();
+  const normalizedToken = sessionToken.trim();
+  if (!normalizedDeviceId || !normalizedToken) {
+    return;
+  }
+  try {
+    await env.USER_SESSIONS.put(
+      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
+      JSON.stringify({
+        sessionToken: normalizedToken,
+        storedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: DEVICE_SESSION_TOKEN_TTL_SECONDS }
+    );
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to persist device->session mapping', error);
+  }
+};
+
+const loadDeviceSessionTokenMapping = async (
+  env: RemoteChatEnv,
+  userId: string,
+  deviceId: string
+): Promise<string | null> => {
+  if (!env.USER_SESSIONS) {
+    return null;
+  }
+  const normalizedDeviceId = deviceId.trim();
+  if (!normalizedDeviceId) {
+    return null;
+  }
+  try {
+    const stored = await env.USER_SESSIONS.get(
+      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
+      'json'
+    );
+    if (stored && typeof (stored as any).sessionToken === 'string') {
+      const token = String((stored as any).sessionToken).trim();
+      return token.length > 0 ? token : null;
+    }
+  } catch (error) {
+    console.warn('[RemoteChatProxy] Failed to load device->session mapping', error);
+  }
+  return null;
 };
 
 const loadRemoteSessionDeviceMapping = async (
@@ -1998,6 +2058,84 @@ const clearDeviceContextCookie = (headers: Headers, isDev: boolean = false) => {
   );
 };
 
+const extractCookieName = (setCookieValue: string): string | null => {
+  const pair = setCookieValue.split(';', 1)[0] ?? '';
+  const separatorIndex = pair.indexOf('=');
+  if (separatorIndex <= 0) {
+    return null;
+  }
+  const name = pair.slice(0, separatorIndex).trim().toLowerCase();
+  return name.length > 0 ? name : null;
+};
+
+const normalizeHostname = (requestUrl: string): string | null => {
+  try {
+    const hostname = new URL(requestUrl).hostname.trim().toLowerCase();
+    return hostname.length > 0 ? hostname : null;
+  } catch {
+    return null;
+  }
+};
+
+const isLocalHost = (hostname: string | null): boolean =>
+  hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
+
+const rewriteRemoteSessionSetCookie = (setCookieValue: string, requestUrl: string): string => {
+  let rewritten = setCookieValue
+    .replace(/;\s*Domain=[^;]*/gi, '')
+    .replace(/;\s*Path=[^;]*/gi, '')
+    .replace(/;\s*SameSite=[^;]*/gi, '');
+  rewritten += '; Path=/remote-access; SameSite=Strict';
+  if (requestUrl.startsWith('https://') && !/;\s*Secure\b/i.test(rewritten)) {
+    rewritten += '; Secure';
+  }
+  return rewritten;
+};
+
+const normalizeRemoteSessionResponseCookies = (headers: Headers, requestUrl: string): void => {
+  const setCookieHeaders: string[] = [];
+  headers.forEach((value, key) => {
+    if (key.toLowerCase() === 'set-cookie') {
+      setCookieHeaders.push(value);
+    }
+  });
+  if (setCookieHeaders.length === 0) {
+    return;
+  }
+
+  headers.delete('set-cookie');
+  for (const cookie of setCookieHeaders) {
+    const cookieName = extractCookieName(cookie);
+    if (cookieName && REMOTE_SESSION_COOKIE_NAMES.has(cookieName)) {
+      headers.append('set-cookie', rewriteRemoteSessionSetCookie(cookie, requestUrl));
+      continue;
+    }
+    headers.append('set-cookie', cookie);
+  }
+};
+
+const clearRemoteSessionCookies = (headers: Headers, requestUrl: string): void => {
+  const secureFlag = requestUrl.startsWith('https://') ? ' Secure;' : '';
+  const hostname = normalizeHostname(requestUrl);
+  const domainPart = hostname && !isLocalHost(hostname) ? ` Domain=${hostname};` : '';
+  const paths = ['/', '/remote-access'];
+
+  for (const cookieName of REMOTE_SESSION_COOKIE_NAMES) {
+    for (const path of paths) {
+      headers.append(
+        'Set-Cookie',
+        `${cookieName}=; Path=${path}; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
+      );
+      if (domainPart) {
+        headers.append(
+          'Set-Cookie',
+          `${cookieName}=;${domainPart} Path=${path}; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=0`
+        );
+      }
+    }
+  }
+};
+
 const getTunnelRegistration = async (
   c: HonoRequestContext,
   userId: string
@@ -2351,9 +2489,16 @@ const createProxiedRequest = (
   user: AuthenticatedUser,
   _agentId: string | null,
   bodyBuffer: ArrayBuffer | null = null,
-  options?: { stripRemoteSessionHeader?: boolean }
+  options?: { stripRemoteSessionHeader?: boolean; remoteSessionOverride?: string | null }
 ): Request => {
   const headers = new Headers(original.headers);
+  const targetUrlObj = new URL(targetUrl);
+  const normalizedMethod = original.method.toUpperCase();
+  const isSafeMethod = SAFE_HTTP_METHODS.has(normalizedMethod);
+  const isSessionAssetRequest =
+    targetUrlObj.pathname.includes('/session-assets/') ||
+    targetUrlObj.pathname.startsWith('/session-live-streams/');
+  const stripSigningHeadersForAssetRequest = isSafeMethod && isSessionAssetRequest;
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const remoteSessionCookie =
@@ -2361,6 +2506,8 @@ const createProxiedRequest = (
     parseCookieValue(originalCookieHeader, 'aglit_remote_session_token');
   const remoteSessionHeader =
     headers.get('x-aglit-remote-session') ?? headers.get('X-Aglit-Remote-Session');
+  const remoteSessionOverride = options?.remoteSessionOverride?.trim() || null;
+  const stripRemoteSessionHeader = options?.stripRemoteSessionHeader === true;
 
   // Remove sensitive headers so we never leak end-user credentials or cookies
   headers.delete('authorization');
@@ -2368,11 +2515,14 @@ const createProxiedRequest = (
   headers.delete('x-aglit-authorization');
   headers.delete('cookie');
   headers.delete('Cookie');
+  headers.delete('x-aglit-remote-session');
+  headers.delete('X-Aglit-Remote-Session');
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
-  const forwardedCookies = options?.stripRemoteSessionHeader
-    ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
-    : safeCookies;
+  const forwardedCookies =
+    stripRemoteSessionHeader || remoteSessionOverride
+      ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
+      : safeCookies;
   const normalizedAccept = originalAcceptHeader.toLowerCase();
   const wantsEventStream = normalizedAccept.includes('text/event-stream');
 
@@ -2392,12 +2542,20 @@ const createProxiedRequest = (
   }
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
   // unless explicitly disabled by caller for device-scoped auth requests.
-  if (!options?.stripRemoteSessionHeader) {
-    if (remoteSessionHeader) {
-      headers.set('x-aglit-remote-session', remoteSessionHeader);
-    } else if (remoteSessionCookie) {
-      headers.set('x-aglit-remote-session', remoteSessionCookie);
+  if (!stripRemoteSessionHeader) {
+    const effectiveRemoteSession =
+      remoteSessionOverride || remoteSessionHeader || remoteSessionCookie;
+    if (effectiveRemoteSession) {
+      headers.set('x-aglit-remote-session', effectiveRemoteSession);
     }
+  }
+  if (stripRemoteSessionHeader || stripSigningHeadersForAssetRequest) {
+    headers.delete('x-aglit-request-nonce');
+    headers.delete('X-Aglit-Request-Nonce');
+    headers.delete('x-aglit-request-signature');
+    headers.delete('X-Aglit-Request-Signature');
+    headers.delete('x-aglit-encrypted');
+    headers.delete('X-Aglit-Encrypted');
   }
   if (wantsEventStream) {
     headers.set('accept', 'text/event-stream');
@@ -2408,7 +2566,6 @@ const createProxiedRequest = (
     headers.set('cache-control', 'no-store, no-cache, must-revalidate');
   }
   const originalUrl = new URL(original.url);
-  const targetUrlObj = new URL(targetUrl);
 
   headers.set('x-aglit-auth-mode', user.accessToken ? 'oauth' : user.source);
   headers.set('x-forwarded-host', targetUrlObj.host);
@@ -2815,13 +2972,46 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   if (!requestedDeviceId && remoteSessionMappedDeviceId) {
     requestedDeviceId = remoteSessionMappedDeviceId;
   }
-  const shouldStripCrossDeviceRemoteSession = Boolean(
+  let shouldStripCrossDeviceRemoteSession = Boolean(
     requestedDeviceIsExplicit &&
     remoteSessionToken &&
     requestedDeviceId &&
     remoteSessionMappedDeviceId &&
     remoteSessionMappedDeviceId !== requestedDeviceId
   );
+  let remoteSessionHeaderOverride: string | null = null;
+  if (shouldStripCrossDeviceRemoteSession && requestedDeviceId) {
+    const cachedDeviceSessionToken = await loadDeviceSessionTokenMapping(
+      getRemoteEnv(c),
+      user.id,
+      requestedDeviceId
+    );
+    if (cachedDeviceSessionToken) {
+      const cachedMappedDeviceId = await loadRemoteSessionDeviceMapping(
+        getRemoteEnv(c),
+        user.id,
+        cachedDeviceSessionToken
+      );
+      if (cachedMappedDeviceId && cachedMappedDeviceId === requestedDeviceId) {
+        remoteSessionHeaderOverride = cachedDeviceSessionToken;
+        shouldStripCrossDeviceRemoteSession = false;
+        console.log('[RemoteChatProxy] Reusing cached remote session for explicit device request', {
+          path: url.pathname,
+          requestedDeviceId,
+          requestedDeviceSource,
+        });
+      } else {
+        console.warn(
+          '[RemoteChatProxy] Cached device session token does not map to requested device, ignoring',
+          {
+            path: url.pathname,
+            requestedDeviceId,
+            cachedMappedDeviceId: cachedMappedDeviceId ?? null,
+          }
+        );
+      }
+    }
+  }
   if (shouldStripCrossDeviceRemoteSession) {
     console.log(
       '[RemoteChatProxy] Ignoring cross-device remote session for explicit device request',
@@ -2884,9 +3074,19 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             sessionToken,
             device.deviceId
           );
+          await storeDeviceSessionTokenMapping(
+            getRemoteEnv(c),
+            userId,
+            device.deviceId,
+            sessionToken
+          );
         }
       }
       const headers = new Headers(response.headers);
+      normalizeRemoteSessionResponseCookies(headers, c.req.url);
+      if (shouldStripCrossDeviceRemoteSession) {
+        clearRemoteSessionCookies(headers, c.req.url);
+      }
       headers.set('content-type', 'application/json; charset=UTF-8');
       headers.delete('content-length');
       setDeviceContextCookie(headers, device?.deviceId ?? null, isDevCookie);
@@ -3059,7 +3259,10 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           authenticatedUser,
           agentId,
           authBodyBuffer,
-          { stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession }
+          {
+            stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
+            remoteSessionOverride: remoteSessionHeaderOverride,
+          }
         );
         const response = await fetch(proxyRequest);
         if (response.ok || response.status === 401) {
@@ -3233,14 +3436,26 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     // Build headers for WebSocket proxy, adding remote session from query or cookie
     const wsHeaders = new Headers(c.req.raw.headers);
-    const remoteSessionFromQuery = shouldStripCrossDeviceRemoteSession
-      ? null
-      : url.searchParams.get('remoteSession');
+    const remoteSessionFromQuery =
+      shouldStripCrossDeviceRemoteSession || remoteSessionHeaderOverride
+        ? null
+        : url.searchParams.get('remoteSession');
     // Also check cookies for the session token (HTTP-only cookie set after 2FA)
     const wsCookieHeaderRaw = c.req.header('cookie') ?? c.req.header('Cookie');
-    const wsCookieHeader = shouldStripCrossDeviceRemoteSession
-      ? removeCookiesByName(wsCookieHeaderRaw, REMOTE_SESSION_COOKIE_NAMES)
-      : wsCookieHeaderRaw;
+    const wsCookieHeader =
+      shouldStripCrossDeviceRemoteSession || remoteSessionHeaderOverride
+        ? removeCookiesByName(wsCookieHeaderRaw, REMOTE_SESSION_COOKIE_NAMES)
+        : wsCookieHeaderRaw;
+    if (shouldStripCrossDeviceRemoteSession) {
+      wsHeaders.delete('x-aglit-remote-session');
+      wsHeaders.delete('X-Aglit-Remote-Session');
+      wsHeaders.delete('x-aglit-request-nonce');
+      wsHeaders.delete('X-Aglit-Request-Nonce');
+      wsHeaders.delete('x-aglit-request-signature');
+      wsHeaders.delete('X-Aglit-Request-Signature');
+      wsHeaders.delete('x-aglit-encrypted');
+      wsHeaders.delete('X-Aglit-Encrypted');
+    }
     if (wsCookieHeader) {
       wsHeaders.set('cookie', wsCookieHeader);
     } else {
@@ -3250,10 +3465,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const remoteSessionFromCookie =
       parseCookieValue(wsCookieHeader, 'aglit_remote_session') ??
       parseCookieValue(wsCookieHeader, 'aglit_remote_session_token');
-    // Prefer cookie (authoritative), fallback to query param
-    const remoteSessionToken = remoteSessionFromCookie || remoteSessionFromQuery;
-    if (remoteSessionToken && !wsHeaders.has('x-aglit-remote-session')) {
-      wsHeaders.set('x-aglit-remote-session', remoteSessionToken);
+    // Prefer explicit override, then cookie (authoritative), then query param.
+    const wsRemoteSessionToken =
+      remoteSessionHeaderOverride || remoteSessionFromCookie || remoteSessionFromQuery;
+    if (wsRemoteSessionToken) {
+      wsHeaders.set('x-aglit-remote-session', wsRemoteSessionToken);
     }
     // Add user info for desktop validation
     wsHeaders.set('x-aglit-user-email', authenticatedUser.email);
@@ -3263,8 +3479,14 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     console.log(
       '[RemoteChatProxy]   hasRemoteSession:',
-      !!remoteSessionToken,
-      remoteSessionFromCookie ? '(cookie)' : remoteSessionFromQuery ? '(query)' : '(none)'
+      !!wsRemoteSessionToken,
+      remoteSessionHeaderOverride
+        ? '(override)'
+        : remoteSessionFromCookie
+          ? '(cookie)'
+          : remoteSessionFromQuery
+            ? '(query)'
+            : '(none)'
     );
     console.log('[RemoteChatProxy]   Headers being sent:', headersForLog(wsHeaders));
     console.log('[RemoteChatProxy] =============================================');
@@ -3283,8 +3505,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // Native WebSocket doesn't support custom headers, so pass auth via query params
       const wsTarget = new URL(targetUrl.replace(/^http/, 'ws'));
       // Add/override remote session token if we have it (cookie should win over stale query params)
-      if (remoteSessionToken) {
-        wsTarget.searchParams.set('remoteSession', remoteSessionToken);
+      if (wsRemoteSessionToken) {
+        wsTarget.searchParams.set('remoteSession', wsRemoteSessionToken);
       }
       // Add user email for logging/validation
       if (authenticatedUser.email) {
@@ -3566,6 +3788,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       const buildRequest = () =>
         createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId, bodyBuffer, {
           stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
+          remoteSessionOverride: remoteSessionHeaderOverride,
         });
 
       const executeFetch = async (): Promise<Response> => {
@@ -3628,12 +3851,53 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (!response.ok) {
         const bodyText = await response.text().catch(() => '');
         const normalizedBody = bodyText.toLowerCase();
+        const isApiProxyRequest =
+          forwardedPath.startsWith(CHAT_SCOPE_API_PREFIXES.user) ||
+          forwardedPath.startsWith(CHAT_SCOPE_API_PREFIXES.public);
         console.warn('[RemoteChatProxy] Upstream returned error', {
           status: response.status,
           statusText: response.statusText,
           bodyPreview: bodyText.slice(0, 160),
           requestPath: url.pathname,
         });
+
+        if (
+          isApiProxyRequest &&
+          response.status === 401 &&
+          !forwardedPath.endsWith('/sessions/auth')
+        ) {
+          const passthroughHeaders = new Headers(response.headers);
+          if (currentAgentBaseUrl) {
+            passthroughHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
+          }
+          normalizeRemoteSessionResponseCookies(passthroughHeaders, c.req.url);
+          if (shouldStripCrossDeviceRemoteSession) {
+            clearRemoteSessionCookies(passthroughHeaders, c.req.url);
+          }
+          passthroughHeaders.delete('content-length');
+          const allowedOriginsForCookie = parseAllowedOrigins(env);
+          applySecurityHeaders(passthroughHeaders, nonce, allowedOriginsForCookie);
+          applyCorsHeaders(passthroughHeaders, requestOrigin, env);
+          if (agentIdFromQuery) {
+            setAgentContextCookie(
+              passthroughHeaders,
+              agentId,
+              hasDevOrigins(allowedOriginsForCookie)
+            );
+          }
+          if (requestedDeviceId) {
+            setDeviceContextCookie(
+              passthroughHeaders,
+              requestedDeviceId,
+              hasDevOrigins(allowedOriginsForCookie)
+            );
+          }
+          return new Response(bodyText, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: passthroughHeaders,
+          });
+        }
 
         if (response.status === 401) {
           return respondWithError(
@@ -3783,34 +4047,11 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         mutableHeaders.set('x-aglit-proxied-origin', currentAgentBaseUrl);
       }
 
-      // Rewrite aglit_remote_session cookie domain from tunnel to app.aglit.ai
-      // The tunnel sets the cookie for its domain, but browser needs it for app.aglit.ai
-      // Note: Headers.getAll exists in Workers runtime for set-cookie specifically
-      const setCookieHeaders: string[] = [];
-      response.headers.forEach((value, key) => {
-        if (key.toLowerCase() === 'set-cookie') {
-          setCookieHeaders.push(value);
-        }
-      });
-      if (setCookieHeaders.length > 0) {
-        mutableHeaders.delete('set-cookie');
-        for (const cookie of setCookieHeaders) {
-          if (cookie.includes('aglit_remote_session')) {
-            // Rewrite the cookie: remove any Domain directive and set for app.aglit.ai
-            // Keep SameSite=Strict since requests come from same origin (app.aglit.ai)
-            let rewrittenCookie = cookie.replace(/;\s*Domain=[^;]*/gi, ''); // Remove existing Domain
-            // Ensure Secure and proper SameSite
-            if (!rewrittenCookie.toLowerCase().includes('secure')) {
-              rewrittenCookie += '; Secure';
-            }
-            mutableHeaders.append('set-cookie', rewrittenCookie);
-            console.log(
-              '[RemoteChatProxy] Rewrote aglit_remote_session cookie (removed tunnel domain)'
-            );
-          } else {
-            mutableHeaders.append('set-cookie', cookie);
-          }
-        }
+      // Keep remote-session cookies scoped under /remote-access so they don't bleed into
+      // /api/users/me/* device-management calls.
+      normalizeRemoteSessionResponseCookies(mutableHeaders, c.req.url);
+      if (shouldStripCrossDeviceRemoteSession) {
+        clearRemoteSessionCookies(mutableHeaders, c.req.url);
       }
 
       console.log('[RemoteChatProxy] Upstream response', {
