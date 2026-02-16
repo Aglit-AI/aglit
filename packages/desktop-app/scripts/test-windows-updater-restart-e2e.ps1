@@ -57,6 +57,27 @@ function Wait-ForLog([string]$Path, [string]$Regex, [int]$TimeoutSec = 180) {
   return $false
 }
 
+function Wait-ForUpdateDownloaded([string]$ExpectedVersion, [int]$TimeoutSec = 420) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSec)
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $resp = Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:$BridgePort/bridge/updater/status" -TimeoutSec 10
+      $status = $resp.status
+      if ($status -and $status.updateDownloaded -eq $true) {
+        if (-not $ExpectedVersion) {
+          return $true
+        }
+        $reportedVersion = if ($status.version) { "$($status.version)" } else { "" }
+        if ($reportedVersion.StartsWith($ExpectedVersion)) {
+          return $true
+        }
+      }
+    } catch {}
+    Start-Sleep -Seconds 1
+  }
+  return $false
+}
+
 function Wait-ForRelaunch([datetime]$After, [int]$TimeoutSec = 180) {
   $deadline = (Get-Date).AddSeconds($TimeoutSec)
   while ((Get-Date) -lt $deadline) {
@@ -152,7 +173,7 @@ try {
   Start-Sleep -Seconds 2
   $null = Invoke-Bridge -Path "/bridge/updater/download"
 
-  if (-not (Wait-ForLog -Path $mainLog -Regex "Update downloaded, ready to install:\s*$([regex]::Escape($targetVersion))" -TimeoutSec 420)) {
+  if (-not (Wait-ForUpdateDownloaded -ExpectedVersion $targetVersion -TimeoutSec 420)) {
     throw "Update download did not complete to target version $targetVersion."
   }
 

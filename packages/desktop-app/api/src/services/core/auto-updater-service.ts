@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, dialog, shell, BrowserWindow, session } from 'electron';
 import { EventEmitter } from 'events';
-import { execSync, spawn, spawnSync } from 'node:child_process';
+import { execSync } from 'node:child_process';
 import log from 'electron-log/main';
 import { NodeHttpExecutor } from './node-http-executor';
 import { getUpdaterCacheDir, hasCachedUpdateZip } from './updater-cache-utils';
@@ -20,7 +20,6 @@ const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
 ];
-let windowsInstallerLaunchGlobalInProgress = false;
 
 export interface UpdateInfo {
   version: string;
@@ -75,7 +74,6 @@ export class AutoUpdaterService extends EventEmitter {
   private hasRetriedFullDownload = false;
   private hasRetriedNetworkDownload = false;
   private autoInstallTimer: NodeJS.Timeout | null = null;
-  private windowsInstallerLaunchInProgress = false;
 
   constructor() {
     super();
@@ -584,88 +582,6 @@ export class AutoUpdaterService extends EventEmitter {
     return false;
   }
 
-  private getPendingWindowsUpdate(): {
-    installerPath: string;
-    fileName: string;
-    version: string | null;
-    sha512?: string;
-    isAdminRightsRequired?: boolean;
-    pendingDir?: string;
-  } | null {
-    if (process.platform !== 'win32') {
-      return null;
-    }
-
-    const pendingCandidates: Array<{
-      installerPath: string;
-      fileName: string;
-      version: string | null;
-      sha512?: string;
-      isAdminRightsRequired?: boolean;
-      pendingDir: string;
-    }> = [];
-
-    const cacheDirs = this.getWindowsUpdaterCacheDirs();
-    if (cacheDirs.length === 0) {
-      return null;
-    }
-
-    for (const cacheDir of cacheDirs) {
-      const pendingDir = path.join(cacheDir, 'pending');
-      const infoPath = path.join(pendingDir, 'update-info.json');
-      if (!fs.existsSync(infoPath)) {
-        continue;
-      }
-
-      try {
-        const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
-          fileName?: string;
-          sha512?: string;
-          isAdminRightsRequired?: boolean;
-        };
-        const fileName = info?.fileName?.trim();
-        if (!fileName) {
-          continue;
-        }
-        const installerPath = path.join(pendingDir, fileName);
-        if (!fs.existsSync(installerPath)) {
-          continue;
-        }
-        pendingCandidates.push({
-          installerPath,
-          fileName,
-          version: this.extractVersionFromFileName(fileName),
-          sha512: info?.sha512,
-          isAdminRightsRequired: info?.isAdminRightsRequired,
-          pendingDir,
-        });
-      } catch (error) {
-        console.warn('⚠️ Failed to parse pending update info:', error);
-      }
-    }
-
-    if (pendingCandidates.length === 0) {
-      return null;
-    }
-
-    pendingCandidates.sort((a, b) => {
-      if (!a.version && !b.version) return 0;
-      if (!a.version) return 1;
-      if (!b.version) return -1;
-      return this.compareVersions(b.version, a.version);
-    });
-
-    const best = pendingCandidates[0];
-    return {
-      installerPath: best.installerPath,
-      fileName: best.fileName,
-      version: best.version,
-      sha512: best.sha512,
-      isAdminRightsRequired: best.isAdminRightsRequired,
-      pendingDir: best.pendingDir,
-    };
-  }
-
   private clearPendingWindowsUpdate(reason: string, pendingDir?: string): void {
     if (process.platform !== 'win32') {
       return;
@@ -686,68 +602,6 @@ export class AutoUpdaterService extends EventEmitter {
     } catch (error) {
       console.warn('⚠️ Failed to clear pending update:', error);
     }
-  }
-
-  private terminateWindowsInstallerProcess(imageName: string): void {
-    if (process.platform !== 'win32') {
-      return;
-    }
-
-    if (!imageName) {
-      return;
-    }
-
-    try {
-      execSync(`taskkill /F /IM "${imageName}"`, { stdio: 'ignore' });
-    } catch {
-      // Ignore if process isn't running.
-    }
-  }
-
-  private cleanupStalePendingWindowsUpdates(currentVersion: string): void {
-    if (process.platform !== 'win32') {
-      return;
-    }
-
-    const cacheDirs = this.getWindowsUpdaterCacheDirs();
-    if (cacheDirs.length === 0) {
-      return;
-    }
-
-    for (const cacheDir of cacheDirs) {
-      const pendingDir = path.join(cacheDir, 'pending');
-      const infoPath = path.join(pendingDir, 'update-info.json');
-      if (!fs.existsSync(infoPath)) {
-        continue;
-      }
-
-      try {
-        const info = JSON.parse(fs.readFileSync(infoPath, 'utf8')) as {
-          fileName?: string;
-        };
-        const fileName = info?.fileName?.trim();
-        if (!fileName) {
-          continue;
-        }
-        const installerPath = path.join(pendingDir, fileName);
-        if (!fs.existsSync(installerPath)) {
-          continue;
-        }
-
-        const pendingVersion = this.extractVersionFromFileName(fileName);
-        if (pendingVersion && this.compareVersions(pendingVersion, currentVersion) <= 0) {
-          this.terminateWindowsInstallerProcess(path.basename(installerPath));
-          this.clearPendingWindowsUpdate('stale', pendingDir);
-        }
-      } catch (error) {
-        console.warn('⚠️ Failed to inspect pending update for cleanup:', error);
-      }
-    }
-  }
-
-  private extractVersionFromFileName(fileName: string): string | null {
-    const match = fileName.match(/Aglit\.AI-(\d+\.\d+\.\d+)-/i);
-    return match?.[1] ?? null;
   }
 
   private compareVersions(a: string, b: string): number {
@@ -774,41 +628,6 @@ export class AutoUpdaterService extends EventEmitter {
     const normalizedCandidate = this.normalizeVersionForCompare(version);
     const normalizedCurrent = this.normalizeVersionForCompare(app.getVersion());
     return this.compareVersions(normalizedCandidate, normalizedCurrent) > 0;
-  }
-
-  private getPendingInstallStatePath(): string {
-    return path.join(app.getPath('userData'), 'pending-update-install.json');
-  }
-
-  private readPendingInstallState(): {
-    version?: string;
-    attempts?: number;
-    lastAttemptAt?: string;
-  } {
-    const statePath = this.getPendingInstallStatePath();
-    try {
-      if (!fs.existsSync(statePath)) {
-        return {};
-      }
-      const raw = fs.readFileSync(statePath, 'utf8');
-      return JSON.parse(raw) as { version?: string; attempts?: number; lastAttemptAt?: string };
-    } catch (error) {
-      console.warn('⚠️ Failed to read pending install state:', error);
-      return {};
-    }
-  }
-
-  private writePendingInstallState(state: {
-    version?: string;
-    attempts?: number;
-    lastAttemptAt?: string;
-  }): void {
-    const statePath = this.getPendingInstallStatePath();
-    try {
-      fs.writeFileSync(statePath, JSON.stringify(state), 'utf8');
-    } catch (error) {
-      console.warn('⚠️ Failed to write pending install state:', error);
-    }
   }
 
   private getUpdaterInstallTraceLogPath(): string | null {
@@ -839,231 +658,6 @@ export class AutoUpdaterService extends EventEmitter {
       fs.appendFileSync(tracePath, `${line}\n`, 'utf8');
     } catch {
       // Best-effort trace logging only.
-    }
-  }
-
-  private async showPendingInstallDialog(
-    versionLabel: string,
-    installerPath: string
-  ): Promise<void> {
-    if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      console.warn('⚠️ No main window available for pending update dialog');
-      return;
-    }
-
-    const { response } = await dialog.showMessageBox(this.mainWindow, {
-      type: 'warning',
-      title: 'Update Ready',
-      message: `Aglit AI ${versionLabel} is ready to install.`,
-      detail:
-        'We attempted to install this update recently, but the app stayed open. You can retry now or open the installer folder.',
-      buttons: ['Install Now', 'Open Installer Folder', 'Later'],
-      defaultId: 0,
-      cancelId: 2,
-    });
-
-    if (response === 0) {
-      if (!this.runPendingWindowsInstaller(installerPath, { silent: false })) {
-        this.updateDownloaded = true;
-        this.installUpdate();
-      }
-      return;
-    }
-
-    if (response === 1) {
-      await shell.openPath(path.dirname(installerPath));
-    }
-  }
-
-  public maybeInstallPendingUpdateOnStartup(): void {
-    if (!this.autoUpdaterEnabled || process.platform !== 'win32') {
-      return;
-    }
-
-    if ((process.env.AGLIT_DISABLE_PENDING_UPDATE_INSTALL || '').trim() === '1') {
-      return;
-    }
-
-    const currentVersion = app.getVersion();
-    this.cleanupStalePendingWindowsUpdates(currentVersion);
-
-    const pending = this.getPendingWindowsUpdate();
-    if (!pending) {
-      return;
-    }
-
-    if (pending.version && this.compareVersions(pending.version, currentVersion) <= 0) {
-      this.clearPendingWindowsUpdate('stale', pending.pendingDir);
-      return;
-    }
-
-    // If a previous installer process is still alive, it can block retries.
-    this.terminateStalePendingInstallerProcess(pending.installerPath);
-
-    const state = this.readPendingInstallState();
-    if (pending.version && state.version === pending.version) {
-      const lastAttemptAt = state.lastAttemptAt ? Date.parse(state.lastAttemptAt) : 0;
-      const attempts = state.attempts ?? 0;
-      const withinCooldown = lastAttemptAt && Date.now() - lastAttemptAt < 10 * 60 * 1000;
-      if (attempts >= 1 && withinCooldown) {
-        this.appendUpdaterInstallTrace(
-          'Pending update in cooldown; prompting user instead of auto-run',
-          {
-            version: pending.version,
-            attempts,
-            lastAttemptAt: state.lastAttemptAt ?? null,
-            installerPath: pending.installerPath,
-          }
-        );
-        void this.showPendingInstallDialog(pending.version, pending.installerPath);
-        return;
-      }
-    }
-
-    this.writePendingInstallState({
-      version: pending.version ?? undefined,
-      attempts: (state.attempts ?? 0) + 1,
-      lastAttemptAt: new Date().toISOString(),
-    });
-
-    console.log(
-      `🧩 [AutoUpdater] Pending update found${pending.version ? ` (v${pending.version})` : ''}; installing...`
-    );
-    this.appendUpdaterInstallTrace('Pending update found on startup; attempting installer launch', {
-      version: pending.version ?? null,
-      installerPath: pending.installerPath,
-      pendingDir: pending.pendingDir ?? null,
-      priorAttempts: state.attempts ?? 0,
-    });
-    if (
-      !this.runPendingWindowsInstaller(pending.installerPath, {
-        silent: true,
-        relaunchExePath: process.execPath,
-      })
-    ) {
-      this.appendUpdaterInstallTrace(
-        'Pending installer helper did not launch; falling back to installUpdate()',
-        {
-          version: pending.version ?? null,
-          installerPath: pending.installerPath,
-        }
-      );
-      this.updateDownloaded = true;
-      this.availableVersion = pending.version ?? this.availableVersion;
-      this.installUpdate();
-    }
-  }
-
-  private runPendingWindowsInstaller(
-    installerPath: string,
-    { silent, relaunchExePath }: { silent: boolean; relaunchExePath?: string | null }
-  ): boolean {
-    if (process.platform !== 'win32') {
-      return false;
-    }
-
-    try {
-      if (this.windowsInstallerLaunchInProgress || windowsInstallerLaunchGlobalInProgress) {
-        console.log('⏸️ [AutoUpdater] Windows installer launch already in progress; skipping.');
-        this.appendUpdaterInstallTrace(
-          'Skipped pending installer launch; launch already in progress',
-          {
-            installerPath,
-            silent,
-          }
-        );
-        return true;
-      }
-      this.windowsInstallerLaunchInProgress = true;
-      windowsInstallerLaunchGlobalInProgress = true;
-      console.log(
-        `🚀 [AutoUpdater] Launching pending installer (${silent ? 'silent' : 'interactive'}).`
-      );
-      this.appendUpdaterInstallTrace('Launching pending installer helper', {
-        installerPath,
-        silent,
-        relaunchExePath: relaunchExePath ?? null,
-      });
-      const launched = this.launchWindowsInstallerWithPreKill(installerPath, {
-        silent,
-        relaunchExePath,
-      });
-      if (!launched) {
-        this.windowsInstallerLaunchInProgress = false;
-        windowsInstallerLaunchGlobalInProgress = false;
-      }
-      this.appendUpdaterInstallTrace('Pending installer helper launch result', {
-        installerPath,
-        launched,
-      });
-      return launched;
-    } catch (error) {
-      this.windowsInstallerLaunchInProgress = false;
-      windowsInstallerLaunchGlobalInProgress = false;
-      console.warn('⚠️ Failed to launch pending installer:', error);
-      this.appendUpdaterInstallTrace('Pending installer launch threw', {
-        installerPath,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return false;
-    }
-  }
-
-  private terminateStalePendingInstallerProcess(installerPath: string): void {
-    if (process.platform !== 'win32' || !installerPath) {
-      return;
-    }
-
-    const normalizedInstallerPath = path.resolve(installerPath).toLowerCase().replace(/\//g, '\\');
-    const escapedInstallerPath = normalizedInstallerPath.replace(/'/g, "''");
-
-    try {
-      const result = spawnSync(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-ExecutionPolicy',
-          'Bypass',
-          '-Command',
-          [
-            `$targetPath = '${escapedInstallerPath}'`,
-            '$killed = @()',
-            '$procs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
-            "  $exePath = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant().Replace('/', '\\') } else { '' }",
-            "  $cmdLine = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant().Replace('/', '\\') } else { '' }",
-            '  ($exePath -and $exePath -eq $targetPath) -or ($cmdLine -and $cmdLine.Contains($targetPath))',
-            '}',
-            'foreach ($proc in $procs) {',
-            '  try {',
-            '    Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop',
-            '    $killed += $proc.ProcessId',
-            '  } catch {}',
-            '}',
-            '$killed -join ","',
-          ].join('; '),
-        ],
-        {
-          windowsHide: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          encoding: 'utf8',
-        }
-      );
-
-      const killedPids = String(result.stdout || '')
-        .split(',')
-        .map(value => value.trim())
-        .filter(Boolean);
-      if (killedPids.length > 0) {
-        this.appendUpdaterInstallTrace('Killed stale pending installer process', {
-          installerPath: normalizedInstallerPath,
-          killedPids,
-        });
-      }
-    } catch (error) {
-      this.appendUpdaterInstallTrace('Failed to kill stale pending installer process', {
-        installerPath: normalizedInstallerPath,
-        error: error instanceof Error ? error.message : String(error),
-      });
     }
   }
 
@@ -1992,13 +1586,6 @@ export class AutoUpdaterService extends EventEmitter {
       return false;
     }
 
-    if (process.platform === 'win32') {
-      const pending = this.getPendingWindowsUpdate();
-      if (pending?.installerPath) {
-        this.terminateStalePendingInstallerProcess(pending.installerPath);
-      }
-    }
-
     console.log('[AutoUpdater] Installing update and restarting via electron-updater...');
     this.appendUpdaterInstallTrace('installUpdate() invoking autoUpdater.quitAndInstall', {
       platform: process.platform,
@@ -2015,26 +1602,11 @@ export class AutoUpdaterService extends EventEmitter {
       isInstallingUpdate: Boolean((app as any).isInstallingUpdate),
     });
 
-    if (process.platform === 'win32') {
-      const forceExitTimer = setTimeout(() => {
-        if ((app as any).isInstallingUpdate) {
-          this.appendUpdaterInstallTrace(
-            'Forcing app exit after quitAndInstall grace period to unblock installer',
-            {
-              gracePeriodMs: 15000,
-            }
-          );
-          app.exit(0);
-        }
-      }, 15000);
-      forceExitTimer.unref?.();
-    }
-
     // Let electron-updater own process shutdown + relaunch behavior.
     setImmediate(() => {
       try {
-        // isSilent=false shows installer UI, isForceRunAfter=true relaunches app after install.
-        autoUpdater.quitAndInstall(false, true);
+        // Use silent installer mode so update flow does not stall behind unattended NSIS UI.
+        autoUpdater.quitAndInstall(true, true);
       } catch (error) {
         console.error('[AutoUpdater] Error while invoking quitAndInstall:', error);
         this.emitUpdateError(error instanceof Error ? error : new Error(String(error)));
@@ -2042,215 +1614,6 @@ export class AutoUpdaterService extends EventEmitter {
     });
 
     return true;
-  }
-
-  private forceTerminateWindowsAppProcesses(): void {
-    if (process.platform !== 'win32') {
-      return;
-    }
-
-    try {
-      const child = spawn(
-        'powershell.exe',
-        [
-          '-Command',
-          [
-            "Get-Process | Where-Object { $_.Path -and ($_.Path -match '(?i)Aglit AI|Aglit\\.AI|AglitAI') } | Stop-Process -Force",
-          ].join(' '),
-        ],
-        { detached: true, stdio: 'ignore' }
-      );
-      child.unref();
-    } catch (error) {
-      console.warn('⚠️ [AutoUpdater] Failed to trigger Windows app termination:', error);
-    }
-  }
-
-  private launchWindowsInstallerWithPreKill(
-    installerPath: string,
-    { silent, relaunchExePath }: { silent: boolean; relaunchExePath?: string | null }
-  ): boolean {
-    if (process.platform !== 'win32') {
-      return false;
-    }
-
-    if (!fs.existsSync(installerPath)) {
-      this.windowsInstallerLaunchInProgress = false;
-      windowsInstallerLaunchGlobalInProgress = false;
-      console.warn(`⚠️ [AutoUpdater] Installer not found at ${installerPath}`);
-      this.appendUpdaterInstallTrace('Installer missing; helper not launched', { installerPath });
-      return false;
-    }
-
-    const traceLogPath =
-      this.getUpdaterInstallTraceLogPath() || path.join(os.tmpdir(), 'aglit-updater-install.log');
-    const args = silent ? ['--updated', '/S'] : ['--updated'];
-    const escapePsSingleQuoted = (value: string): string => value.replace(/'/g, "''");
-    const argumentListLiteral = args.map(arg => `'${escapePsSingleQuoted(arg)}'`).join(', ');
-    const currentPid = process.pid;
-    const escapedInstallerPath = escapePsSingleQuoted(installerPath);
-    const normalizedRelaunchPath =
-      relaunchExePath && relaunchExePath.trim().length > 0 ? relaunchExePath : '';
-    const escapedRelaunchPath = escapePsSingleQuoted(normalizedRelaunchPath);
-    autoUpdater.autoInstallOnAppQuit = false;
-    this.updateDownloaded = false;
-    const helperScriptPath = path.join(
-      app.getPath('userData'),
-      'logs',
-      'updater-install-helper.ps1'
-    );
-    const psScript = [
-      "$ErrorActionPreference = 'Continue'",
-      `$logPath = '${escapePsSingleQuoted(traceLogPath)}'`,
-      'function Write-Trace([string]$message) {',
-      '  try {',
-      "    $line = ('[{0}] {1}' -f (Get-Date).ToString('o'), $message)",
-      '    Add-Content -LiteralPath $logPath -Value $line -Encoding UTF8',
-      '  } catch {}',
-      '}',
-      `Write-Trace 'Helper started (pid=' + $PID + '). targetPid=${currentPid}; installer=${escapedInstallerPath}; silent=${silent}'`,
-      '$targetPid = ' + currentPid,
-      '$helperPid = $PID',
-      "$imageNames = @('Aglit AI.exe', 'Aglit AI (Dev).exe', 'Aglit.AI.exe', 'AglitAI.exe', 'chrome-native-host.exe')",
-      "$pathNeedles = @('\\aglit ai\\', '\\aglit.ai\\', '\\aglitai\\')",
-      'function Test-IsAglitProcess($proc) {',
-      '  if (-not $proc) { return $false }',
-      '  if ($proc.ProcessId -eq $helperPid) { return $false }',
-      '  if ($proc.ProcessId -eq $targetPid) { return $true }',
-      '  if ($imageNames -contains $proc.Name) { return $true }',
-      "  $exePath = if ($proc.ExecutablePath) { $proc.ExecutablePath.ToLowerInvariant().Replace('/', '\\') } else { '' }",
-      "  $cmdLine = if ($proc.CommandLine) { $proc.CommandLine.ToLowerInvariant().Replace('/', '\\') } else { '' }",
-      '  foreach ($needle in $pathNeedles) {',
-      '    if (($exePath -and $exePath.Contains($needle)) -or ($cmdLine -and $cmdLine.Contains($needle))) {',
-      '      return $true',
-      '    }',
-      '  }',
-      '  return $false',
-      '}',
-      'function Get-BlockingProcesses {',
-      '  try {',
-      '    $matches = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { Test-IsAglitProcess $_ }',
-      '    return @($matches | Sort-Object ProcessId -Unique)',
-      '  } catch {',
-      "    Write-Trace ('Get-BlockingProcesses failed: ' + $_.Exception.Message)",
-      '    return @()',
-      '  }',
-      '}',
-      "Write-Trace 'Proceeding with process cleanup'",
-      "try { & taskkill.exe /F /PID $targetPid *> $null; Write-Trace ('taskkill completed for target PID ' + $targetPid) } catch { Write-Trace ('taskkill for target PID failed: ' + $_.Exception.Message) }",
-      "foreach ($image in $imageNames) { try { & taskkill.exe /F /IM $image *> $null; Write-Trace ('taskkill completed for ' + $image) } catch { Write-Trace ('taskkill for image failed (' + $image + '): ' + $_.Exception.Message) } }",
-      "try { $pathTargets = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { Test-IsAglitProcess $_ }); $pathCount = @($pathTargets).Count; foreach ($target in $pathTargets) { try { Stop-Process -Id $target.ProcessId -Force -ErrorAction Stop } catch {} }; Write-Trace ('Stopped app-matched processes: ' + $pathCount) } catch { Write-Trace ('Path cleanup failed: ' + $_.Exception.Message) }",
-      '$settleDeadline = (Get-Date).AddSeconds(20)',
-      '$remaining = @()',
-      'do {',
-      '  $remaining = @(Get-BlockingProcesses)',
-      '  if (@($remaining).Count -eq 0) { break }',
-      "  $summary = ($remaining | ForEach-Object { ($_.Name + ':' + $_.ProcessId) }) -join ', '",
-      "  Write-Trace ('Blocking processes still present: ' + $summary)",
-      '  foreach ($proc in $remaining) {',
-      '    try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction Stop } catch {}',
-      '  }',
-      '  Start-Sleep -Milliseconds 250',
-      '} while ((Get-Date) -lt $settleDeadline)',
-      '$remaining = @(Get-BlockingProcesses)',
-      'if (@($remaining).Count -gt 0) {',
-      "  $summary = ($remaining | ForEach-Object { ($_.Name + ':' + $_.ProcessId) }) -join ', '",
-      "  Write-Trace ('Continuing installer launch with lingering processes: ' + $summary)",
-      '} else {',
-      "  Write-Trace 'No blocking app processes remain before installer launch'",
-      '}',
-      `$installerPath = '${escapedInstallerPath}'`,
-      `$installerArgs = @(${argumentListLiteral})`,
-      '$installerExitCode = $null',
-      "Write-Trace ('Launching installer: ' + $installerPath + ' args=' + ($installerArgs -join ' '))",
-      'try {',
-      '  $installerProc = Start-Process -FilePath $installerPath -ArgumentList $installerArgs -PassThru -Wait -ErrorAction Stop',
-      '  $installerExitCode = $installerProc.ExitCode',
-      "  Write-Trace ('Installer exited with code: ' + $installerExitCode)",
-      '} catch {',
-      "  Write-Trace ('Installer launch/wait failed: ' + $_.Exception.Message)",
-      '}',
-      `$relaunchPath = '${escapedRelaunchPath}'`,
-      "  $candidatePaths = @($relaunchPath, (Join-Path $env:LOCALAPPDATA 'Programs\\Aglit AI\\Aglit AI.exe'), (Join-Path $env:ProgramFiles 'Aglit AI\\Aglit AI.exe'))",
-      "  if (${env:ProgramFiles(x86)}) { $candidatePaths += (Join-Path ${env:ProgramFiles(x86)} 'Aglit AI\\Aglit AI.exe') }",
-      '  $candidatePaths = $candidatePaths | Where-Object { $_ -and $_.Trim().Length -gt 0 } | Select-Object -Unique',
-      "  Write-Trace ('Relaunch candidates: ' + ($candidatePaths -join '; '))",
-      '  $launched = $false',
-      '  for ($attempt = 0; $attempt -lt 24 -and -not $launched; $attempt++) {',
-      '    foreach ($candidate in $candidatePaths) {',
-      '      if (-not (Test-Path -LiteralPath $candidate)) { continue }',
-      '      try {',
-      '        Start-Sleep -Milliseconds 250',
-      '        Start-Process -FilePath $candidate -ErrorAction Stop | Out-Null',
-      "        Write-Trace ('Relaunch succeeded with ' + $candidate + ' on attempt ' + ($attempt + 1))",
-      '        $launched = $true',
-      '        break',
-      '      } catch {',
-      "        Write-Trace ('Relaunch failed for ' + $candidate + ': ' + $_.Exception.Message)",
-      '      }',
-      '    }',
-      '    if (-not $launched) { Start-Sleep -Milliseconds 400 }',
-      '  }',
-      "  if (-not $launched) { Write-Trace 'Relaunch did not succeed after retries' }",
-      "  Write-Trace ('Helper complete. installerExitCode=' + $installerExitCode + '; relaunched=' + $launched)",
-    ].join('\r\n');
-
-    try {
-      fs.mkdirSync(path.dirname(helperScriptPath), { recursive: true });
-      fs.writeFileSync(helperScriptPath, psScript, 'utf8');
-    } catch (error) {
-      this.appendUpdaterInstallTrace('Failed to write updater helper script', {
-        helperScriptPath,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return false;
-    }
-
-    this.appendUpdaterInstallTrace('Prepared installer helper script', {
-      helperScriptPath,
-      traceLogPath,
-      installerPath,
-      silent,
-      relaunchExePath: normalizedRelaunchPath || null,
-      currentPid,
-    });
-
-    let helperLaunched = false;
-    try {
-      const child = spawn(
-        'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', helperScriptPath],
-        { detached: true, stdio: 'ignore', windowsHide: true }
-      );
-      child.unref();
-      helperLaunched = true;
-      this.appendUpdaterInstallTrace('Installer helper process launched', {
-        helperPid: child.pid ?? null,
-        helperScriptPath,
-      });
-    } catch (error) {
-      this.windowsInstallerLaunchInProgress = false;
-      windowsInstallerLaunchGlobalInProgress = false;
-      console.warn('[AutoUpdater] Failed to launch installer helper:', error);
-      this.appendUpdaterInstallTrace('Failed to spawn installer helper process', {
-        helperScriptPath,
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return false;
-    }
-
-    if (helperLaunched) {
-      setTimeout(() => {
-        console.log('[AutoUpdater] Exiting app for Windows installer...');
-        this.appendUpdaterInstallTrace('Exiting app after helper launch', { installerPath });
-        app.exit(0);
-      }, 500);
-      return true;
-    }
-
-    this.windowsInstallerLaunchInProgress = false;
-    windowsInstallerLaunchGlobalInProgress = false;
-    return false;
   }
 
   /**
@@ -2476,9 +1839,6 @@ export class AutoUpdaterService extends EventEmitter {
       console.log('🔧 Auto-updater not enabled; skipping scheduling.');
       return;
     }
-
-    // Recover pending Windows updates before scheduling fresh checks.
-    this.maybeInstallPendingUpdateOnStartup();
 
     // Check for updates on startup
     this.checkForUpdatesOnStartup();
