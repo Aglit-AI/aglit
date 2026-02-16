@@ -372,6 +372,62 @@ export class AutoUpdaterService extends EventEmitter {
     }
   }
 
+  private syncWindowsInstallerCacheFromPendingCurrentVersion(): void {
+    if (process.platform !== 'win32') {
+      return;
+    }
+
+    const cacheDir = this.getWindowsInstallerCacheDir();
+    if (!cacheDir) {
+      return;
+    }
+
+    const currentVersion = app.getVersion();
+    const pendingDir = path.join(cacheDir, 'pending');
+    const pendingInstallerPath = path.join(pendingDir, `Aglit.AI-${currentVersion}-win-x64.exe`);
+    if (!fs.existsSync(pendingInstallerPath)) {
+      return;
+    }
+
+    const installerPath = path.join(cacheDir, 'installer.exe');
+    const versionPath = path.join(cacheDir, 'installer-version.json');
+    const cacheBlockmapPath = path.join(cacheDir, 'current.blockmap');
+    const pendingBlockmapPath = path.join(pendingDir, 'current.blockmap');
+
+    try {
+      fs.mkdirSync(cacheDir, { recursive: true });
+
+      const pendingStat = fs.statSync(pendingInstallerPath);
+      const installerExists = fs.existsSync(installerPath);
+      const installerSize = installerExists ? fs.statSync(installerPath).size : -1;
+      if (!installerExists || installerSize !== pendingStat.size) {
+        fs.copyFileSync(pendingInstallerPath, installerPath);
+      }
+
+      if (fs.existsSync(pendingBlockmapPath)) {
+        fs.copyFileSync(pendingBlockmapPath, cacheBlockmapPath);
+      }
+
+      const cachedVersion = this.readInstallerVersionFromPath(versionPath);
+      if (cachedVersion !== currentVersion) {
+        fs.writeFileSync(
+          versionPath,
+          JSON.stringify({ version: currentVersion, source: 'pending-sync' }),
+          'utf8'
+        );
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [AutoUpdater] Failed to sync installer cache from pending current-version installer:',
+        error
+      );
+      log.warn(
+        '[AutoUpdater] Failed to sync installer cache from pending current-version installer',
+        error
+      );
+    }
+  }
+
   private configureWindowsDifferentialDownload(): void {
     if (process.platform !== 'win32') {
       return;
@@ -388,6 +444,7 @@ export class AutoUpdaterService extends EventEmitter {
     }
 
     this.ensureWindowsInstallerCache();
+    this.syncWindowsInstallerCacheFromPendingCurrentVersion();
 
     const installerPath = this.getWindowsInstallerCachePath();
     if (!installerPath) {
@@ -1561,9 +1618,10 @@ export class AutoUpdaterService extends EventEmitter {
         autoUpdater.downloadUpdate()
       );
     } catch (error) {
+      const normalizedError = error instanceof Error ? error : new Error(String(error));
       this.isDownloadingUpdate = false;
-      console.error('❌ Failed to download update:', error);
-      this.emit('error', error);
+      console.error('❌ Failed to download update:', normalizedError);
+      this.emitUpdateError(normalizedError);
     }
   }
 
