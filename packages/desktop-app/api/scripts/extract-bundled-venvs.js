@@ -740,19 +740,23 @@ function verifyVenvDependencies(venvName, venvPath) {
     return false;
   }
 
-  const result = spawnSync(
-    pythonPath,
-    [
-      '-c',
-      `import importlib.util, sys; import encodings; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`,
-    ],
-    {
-      encoding: 'utf8',
-      timeout: requiredModule === 'mlx_whisper' ? 60000 : 15000,
-      windowsHide: true,
-      env: getBundledPythonEnv(),
-    }
-  );
+  const runtimeProbeCommand =
+    process.platform === 'win32' && venvName === 'whisper'
+      ? [
+          'import importlib.util, sys',
+          'import encodings',
+          'import colorama, tqdm',
+          "spec = importlib.util.find_spec('whisper')",
+          "sys.exit(0 if (spec and hasattr(colorama, 'init')) else 1)",
+        ].join('; ')
+      : `import importlib.util, sys; import encodings; sys.exit(0 if importlib.util.find_spec('${requiredModule}') else 1)`;
+
+  const result = spawnSync(pythonPath, ['-c', runtimeProbeCommand], {
+    encoding: 'utf8',
+    timeout: requiredModule === 'mlx_whisper' ? 60000 : 15000,
+    windowsHide: true,
+    env: getBundledPythonEnv(),
+  });
 
   if (result.status === 0) {
     return true;

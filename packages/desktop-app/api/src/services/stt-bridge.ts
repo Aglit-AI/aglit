@@ -850,16 +850,29 @@ function resolveWhisperScriptPath(): string {
 /**
  * Check if Python environment is ready using async spawn (non-blocking)
  */
+function getWhisperHealthCheckCommand(): string {
+  if (process.platform === 'darwin') {
+    return 'import importlib.util, sys; spec = importlib.util.find_spec("mlx_whisper"); sys.exit(0 if spec else 1)';
+  }
+  if (process.platform === 'win32') {
+    return [
+      'import importlib.util, sys',
+      'import colorama, tqdm',
+      'spec = importlib.util.find_spec("whisper")',
+      'sys.exit(0 if (spec and hasattr(colorama, "init")) else 1)',
+    ].join('; ');
+  }
+  return 'import importlib.util, sys; spec = importlib.util.find_spec("whisper"); sys.exit(0 if spec else 1)';
+}
+
 async function isPythonEnvReady(timeoutMs?: number): Promise<boolean> {
   if (!fs.existsSync(getVenvPython())) {
     return false;
   }
 
   // Use importlib checks to avoid slow imports (mlx_whisper can take >10s to import).
-  const checkCommand =
-    process.platform === 'darwin'
-      ? 'import importlib.util; spec = importlib.util.find_spec("mlx_whisper"); print("ok") if spec else exit(1)'
-      : 'import importlib.util; spec = importlib.util.find_spec("whisper"); print("ok") if spec else exit(1)';
+  // On Windows, also validate tqdm/colorama interoperability to catch update-time venv corruption.
+  const checkCommand = getWhisperHealthCheckCommand();
 
   const effectiveTimeoutMs = typeof timeoutMs === 'number' ? timeoutMs : 15000;
 
@@ -952,7 +965,13 @@ function getWhisperPackages(): { label: string; packages: string[] } {
   if (process.platform === 'darwin') {
     return { label: 'mlx-whisper', packages: ['mlx-whisper'] };
   }
-  return { label: 'openai-whisper', packages: ['openai-whisper', 'numpy', 'scipy'] };
+  if (process.platform === 'win32') {
+    return {
+      label: 'openai-whisper',
+      packages: ['openai-whisper', 'numpy', 'scipy', 'tqdm', 'colorama>=0.4.6'],
+    };
+  }
+  return { label: 'openai-whisper', packages: ['openai-whisper', 'numpy', 'scipy', 'tqdm'] };
 }
 
 function installWhisperPackages(): void {

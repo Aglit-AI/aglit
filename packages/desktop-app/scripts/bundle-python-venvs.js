@@ -129,14 +129,21 @@ function verifyWhisperImports(venvPath, platform) {
   }
 
   const backendModule = platform === 'darwin' ? 'mlx_whisper' : 'whisper';
-  const result = spawnSync(
-    pythonBin,
-    [
-      '-c',
-      `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${backendModule}') else 1)`,
-    ],
-    { encoding: 'utf8', timeout: 10000, windowsHide: true }
-  );
+  const importProbeCommand =
+    platform === 'win32'
+      ? [
+          'import importlib.util, sys',
+          'import colorama, tqdm',
+          "spec = importlib.util.find_spec('whisper')",
+          "sys.exit(0 if (spec and hasattr(colorama, 'init')) else 1)",
+        ].join('; ')
+      : `import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${backendModule}') else 1)`;
+
+  const result = spawnSync(pythonBin, ['-c', importProbeCommand], {
+    encoding: 'utf8',
+    timeout: 10000,
+    windowsHide: true,
+  });
 
   if (result.status !== 0) {
     const stderr = (result.stderr || '').trim();
