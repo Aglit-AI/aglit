@@ -203,6 +203,9 @@ const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.
 const PUSH_DEVICE_PREFIX = 'push-device:'; // {userId}:{deviceId} -> RegisteredPushDevice
 const PUSH_USER_DEVICES_PREFIX = 'push-user-devices:'; // {userId} -> string[] (device IDs)
 const PUSH_TOKEN_TO_DEVICE_PREFIX = 'push-token:'; // {tokenHash} -> {userId}:{deviceId}
+const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:'; // {userId}:{sessionTokenHash} -> {deviceId}
+const DEVICE_SESSION_TOKEN_PREFIX = 'device-session-token:'; // {userId}:{deviceId} -> {sessionToken}
+const DEVICE_SESSION_TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 /**
  * Generate a short hash of a token for KV lookups
@@ -806,44 +809,69 @@ type ProxyAttemptRawResult =
   | { ok: true; response: Response }
   | { ok: false; reason: 'missing' | 'disabled' | 'invalid' | 'network'; details: string };
 
-const forwardRemoteSessionHeaders = (c: WorkerContext, headers: Record<string, string>): void => {
+const forwardRemoteSessionHeaders = async (
+  c: WorkerContext,
+  headers: Record<string, string>,
+  options: { userId: string; requestedDeviceId?: string | null; endpoint: string }
+): Promise<{ remoteSession: string | null; source: string }> => {
   // Check header first, then fall back to cookie
   let remoteSession =
-    c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session');
+    c.req.header('x-aglit-remote-session') ?? c.req.header('X-Aglit-Remote-Session') ?? null;
+  let source = remoteSession ? 'header' : 'none';
 
   // If not in header, check the cookie (consistent with remote-chat-proxy-worker)
   if (!remoteSession) {
     const cookieHeader = c.req.header('Cookie') ?? c.req.header('cookie') ?? null;
     if (cookieHeader) {
-      // parseCookieValue is defined below, so we inline the logic here
-      const parts = cookieHeader.split(';');
-      for (const part of parts) {
-        const [key, ...rest] = part.trim().split('=');
-        if (key === 'aglit_remote_session') {
-          remoteSession = rest.join('=');
-          break;
-        }
+      remoteSession =
+        parseCookieValue(cookieHeader, 'aglit_remote_session') ??
+        parseCookieValue(cookieHeader, 'aglit_remote_session_token');
+      if (remoteSession) {
+        source = 'cookie';
       }
     }
   }
 
-  const nonce = c.req.header('x-aglit-request-nonce') ?? c.req.header('X-Aglit-Request-Nonce');
-  const signature =
-    c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature');
-  const encrypted = c.req.header('x-aglit-encrypted') ?? c.req.header('X-Aglit-Encrypted');
+  const requestedDeviceId = options.requestedDeviceId?.trim() || null;
+  if (remoteSession && requestedDeviceId) {
+    const mappedDeviceId = await loadRemoteSessionDeviceMapping(
+      c.env,
+      options.userId,
+      remoteSession
+    );
+    if (mappedDeviceId && mappedDeviceId !== requestedDeviceId) {
+      const replacementToken = await loadDeviceSessionTokenMapping(
+        c.env,
+        options.userId,
+        requestedDeviceId
+      );
+      if (replacementToken) {
+        console.log('[UserManagement] Replacing cross-device remote session token', {
+          endpoint: options.endpoint,
+          requestedDeviceId,
+          mappedDeviceId,
+          source,
+        });
+        remoteSession = replacementToken;
+        source = 'device-cache';
+      } else {
+        console.log('[UserManagement] Dropping cross-device remote session token', {
+          endpoint: options.endpoint,
+          requestedDeviceId,
+          mappedDeviceId,
+          source,
+        });
+        remoteSession = null;
+        source = 'dropped-mismatch';
+      }
+    }
+  }
 
   if (remoteSession) {
     headers['x-aglit-remote-session'] = remoteSession;
   }
-  if (nonce) {
-    headers['x-aglit-request-nonce'] = nonce;
-  }
-  if (signature) {
-    headers['x-aglit-request-signature'] = signature;
-  }
-  if (encrypted) {
-    headers['x-aglit-encrypted'] = encrypted;
-  }
+  // These endpoints are GET-only and do not need signing/encryption headers.
+  return { remoteSession, source };
 };
 
 const logProxyAuthFailure = async (
@@ -985,6 +1013,99 @@ const parseCookieValue = (cookieHeader: string | null, name: string): string | n
     }
   }
   return null;
+};
+
+const toHex = (bytes: ArrayBuffer): string =>
+  Array.from(new Uint8Array(bytes))
+    .map(byte => byte.toString(16).padStart(2, '0'))
+    .join('');
+
+const hashRemoteSessionToken = async (token: string): Promise<string | null> => {
+  const trimmed = token.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(trimmed));
+    return toHex(digest);
+  } catch (error) {
+    console.warn('[UserManagement] Failed to hash remote session token', error);
+    return null;
+  }
+};
+
+const buildRemoteSessionDeviceKey = (userId: string, tokenHash: string): string =>
+  `${REMOTE_SESSION_DEVICE_PREFIX}${userId}:${tokenHash}`;
+
+const loadRemoteSessionDeviceMapping = async (
+  env: Env,
+  userId: string,
+  sessionToken: string
+): Promise<string | null> => {
+  const tokenHash = await hashRemoteSessionToken(sessionToken);
+  if (!tokenHash) {
+    return null;
+  }
+  try {
+    const stored = await env.USER_SESSIONS.get(
+      buildRemoteSessionDeviceKey(userId, tokenHash),
+      'json'
+    );
+    if (stored && typeof (stored as any).deviceId === 'string') {
+      return String((stored as any).deviceId);
+    }
+  } catch (error) {
+    console.warn('[UserManagement] Failed to load remote-session->device mapping', error);
+  }
+  return null;
+};
+
+const buildDeviceSessionTokenKey = (userId: string, deviceId: string): string =>
+  `${DEVICE_SESSION_TOKEN_PREFIX}${userId}:${deviceId}`;
+
+const loadDeviceSessionTokenMapping = async (
+  env: Env,
+  userId: string,
+  deviceId: string
+): Promise<string | null> => {
+  try {
+    const stored = await env.USER_SESSIONS.get(
+      buildDeviceSessionTokenKey(userId, deviceId),
+      'json'
+    );
+    if (stored && typeof (stored as any).sessionToken === 'string') {
+      const token = String((stored as any).sessionToken).trim();
+      return token.length > 0 ? token : null;
+    }
+  } catch (error) {
+    console.warn('[UserManagement] Failed to load device->session mapping', error);
+  }
+  return null;
+};
+
+const storeDeviceSessionTokenMapping = async (
+  env: Env,
+  userId: string,
+  deviceId: string,
+  sessionToken: string
+): Promise<void> => {
+  const normalizedDeviceId = deviceId.trim();
+  const normalizedToken = sessionToken.trim();
+  if (!normalizedDeviceId || !normalizedToken) {
+    return;
+  }
+  try {
+    await env.USER_SESSIONS.put(
+      buildDeviceSessionTokenKey(userId, normalizedDeviceId),
+      JSON.stringify({
+        sessionToken: normalizedToken,
+        storedAt: new Date().toISOString(),
+      }),
+      { expirationTtl: DEVICE_SESSION_TOKEN_TTL_SECONDS }
+    );
+  } catch (error) {
+    console.warn('[UserManagement] Failed to persist device->session mapping', error);
+  }
 };
 
 const forwardRemoteUserToken = (c: WorkerContext, headers: Record<string, string>): void => {
@@ -4057,7 +4178,11 @@ app.get('/me/agents', requireAuth, async c => {
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
-    forwardRemoteSessionHeaders(c, baseHeaders);
+    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
+      userId,
+      requestedDeviceId: requestedDeviceId ?? null,
+      endpoint: '/me/agents',
+    });
 
     // Proxy to a single device (requested or the only enabled device).
     const device = enabledDevices[0];
@@ -4117,6 +4242,14 @@ app.get('/me/agents', requireAuth, async c => {
     const proxiedResponse = proxyResult.response;
     if (proxiedResponse.status === 401) {
       await logProxyAuthFailure('Agents', proxiedResponse, userId);
+    }
+    if (proxiedResponse.ok && device.deviceId && remoteSessionForward.remoteSession) {
+      await storeDeviceSessionTokenMapping(
+        c.env,
+        userId,
+        device.deviceId,
+        remoteSessionForward.remoteSession
+      );
     }
     const headers = new Headers(proxiedResponse.headers);
     return new Response(proxiedResponse.body, {
@@ -4235,7 +4368,11 @@ app.get('/me/chats', requireAuth, async c => {
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
-    forwardRemoteSessionHeaders(c, baseHeaders);
+    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
+      userId,
+      requestedDeviceId: requestedDeviceId ?? null,
+      endpoint: '/me/chats',
+    });
 
     const proxyResult = await proxyDesktopWithDeviceFallback(
       c,
@@ -4290,6 +4427,14 @@ app.get('/me/chats', requireAuth, async c => {
     }
 
     const proxiedResponse = proxyResult.response;
+    if (proxiedResponse.ok && enabledDevices[0]?.deviceId && remoteSessionForward.remoteSession) {
+      await storeDeviceSessionTokenMapping(
+        c.env,
+        userId,
+        enabledDevices[0].deviceId,
+        remoteSessionForward.remoteSession
+      );
+    }
     const headers = new Headers(proxiedResponse.headers);
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
@@ -4397,7 +4542,11 @@ app.get('/me/chats/search', requireAuth, async c => {
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
-    forwardRemoteSessionHeaders(c, baseHeaders);
+    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
+      userId,
+      requestedDeviceId: requestedDeviceId ?? null,
+      endpoint: '/me/chats/search',
+    });
 
     const proxyResult = await proxyDesktopWithDeviceFallback(
       c,
@@ -4452,6 +4601,14 @@ app.get('/me/chats/search', requireAuth, async c => {
     }
 
     const proxiedResponse = proxyResult.response;
+    if (proxiedResponse.ok && enabledDevices[0]?.deviceId && remoteSessionForward.remoteSession) {
+      await storeDeviceSessionTokenMapping(
+        c.env,
+        userId,
+        enabledDevices[0].deviceId,
+        remoteSessionForward.remoteSession
+      );
+    }
     const headers = new Headers(proxiedResponse.headers);
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,
@@ -4566,7 +4723,11 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       'x-aglit-auth-mode': 'oauth',
     };
     forwardRemoteUserToken(c, baseHeaders);
-    forwardRemoteSessionHeaders(c, baseHeaders);
+    const remoteSessionForward = await forwardRemoteSessionHeaders(c, baseHeaders, {
+      userId,
+      requestedDeviceId: requestedDeviceId ?? null,
+      endpoint: '/me/chats/:sessionId',
+    });
 
     const proxyResult = await proxyDesktopWithDeviceFallback(
       c,
@@ -4621,6 +4782,14 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
     }
 
     const proxiedResponse = proxyResult.response;
+    if (proxiedResponse.ok && enabledDevices[0]?.deviceId && remoteSessionForward.remoteSession) {
+      await storeDeviceSessionTokenMapping(
+        c.env,
+        userId,
+        enabledDevices[0].deviceId,
+        remoteSessionForward.remoteSession
+      );
+    }
     const headers = new Headers(proxiedResponse.headers);
     return new Response(proxiedResponse.body, {
       status: proxiedResponse.status,

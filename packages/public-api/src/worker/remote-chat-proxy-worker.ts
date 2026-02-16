@@ -189,6 +189,7 @@ const SAFE_COOKIE_NAMES = new Set([
   'aglit_remote_session', // 2FA session token for Anywhere Access
   'CF_Authorization',
 ]);
+const REMOTE_SESSION_COOKIE_NAMES = new Set(['aglit_remote_session', 'aglit_remote_session_token']);
 const CHALLENGE_DEVICE_PREFIX = 'challenge-device:';
 const CHALLENGE_DEVICE_TTL_SECONDS = 10 * 60;
 const REMOTE_SESSION_DEVICE_PREFIX = 'remote-session-device:';
@@ -379,6 +380,27 @@ const filterSafeCookies = (cookieHeader: string | null | undefined): string | nu
   const filtered = pairs.filter(part => {
     const [name] = part.split('=');
     return name ? SAFE_COOKIE_NAMES.has(name.trim()) : false;
+  });
+  if (filtered.length === 0) {
+    return null;
+  }
+  return filtered.join('; ');
+};
+
+const removeCookiesByName = (
+  cookieHeader: string | null | undefined,
+  namesToRemove: Set<string>
+): string | null => {
+  if (!cookieHeader) {
+    return null;
+  }
+  const pairs = cookieHeader
+    .split(';')
+    .map(part => part.trim())
+    .filter(Boolean);
+  const filtered = pairs.filter(part => {
+    const [name] = part.split('=');
+    return name ? !namesToRemove.has(name.trim()) : true;
   });
   if (filtered.length === 0) {
     return null;
@@ -741,13 +763,27 @@ const SESSION_SYNC_USER_PATH = `${REMOTE_ACCESS_PREFIXES.user}/session/sync`;
 const SESSION_SYNC_LEGACY_PATH = '/session/sync';
 const SESSION_SYNC_PATHS = [SESSION_SYNC_PUBLIC_PATH, SESSION_SYNC_USER_PATH];
 const REMOTE_AGENT_CACHE_TTL_MS = 10_000;
+const REMOTE_AGENT_FAILURE_CACHE_TTL_MS = 60_000;
+const REMOTE_AGENT_METADATA_TIMEOUT_MS = 3_000;
 const agentListCache = new Map<
   string,
   {
     timestamp: number;
     agentIds: string[];
+    fallback: boolean;
   }
 >();
+
+const cacheFallbackAgentVerification = (tunnelOrigin: string, agentId: string): void => {
+  const cached = agentListCache.get(tunnelOrigin);
+  const cachedAgentIds = cached?.agentIds ?? [];
+  const agentIds = cachedAgentIds.includes(agentId) ? cachedAgentIds : [...cachedAgentIds, agentId];
+  agentListCache.set(tunnelOrigin, {
+    agentIds,
+    timestamp: Date.now(),
+    fallback: true,
+  });
+};
 
 const ACCESS_TOKEN_COOKIE = 'aglit_access_token';
 const REFRESH_TOKEN_COOKIE = 'aglit_refresh_token';
@@ -2165,8 +2201,9 @@ const resolveAgentBaseUrl = async (
   const agentIdForVerification = originalAgentId;
 
   const cachedAgents = agentListCache.get(tunnelOrigin);
-  const cacheFresh =
-    cachedAgents && Date.now() - cachedAgents.timestamp < REMOTE_AGENT_CACHE_TTL_MS;
+  const cacheTtlMs =
+    cachedAgents?.fallback === true ? REMOTE_AGENT_FAILURE_CACHE_TTL_MS : REMOTE_AGENT_CACHE_TTL_MS;
+  const cacheFresh = cachedAgents && Date.now() - cachedAgents.timestamp < cacheTtlMs;
 
   let agentVerified = false;
 
@@ -2222,16 +2259,28 @@ const resolveAgentBaseUrl = async (
             ? 'cookie'
             : 'none',
       });
-      const agentResponse = await fetch(agentsUrl, {
-        method: 'GET',
-        headers,
-      });
+      const metadataFetchController = new AbortController();
+      const metadataFetchTimeout = setTimeout(
+        () => metadataFetchController.abort(),
+        REMOTE_AGENT_METADATA_TIMEOUT_MS
+      );
+      let agentResponse: Response;
+      try {
+        agentResponse = await fetch(agentsUrl, {
+          method: 'GET',
+          headers,
+          signal: metadataFetchController.signal,
+        });
+      } finally {
+        clearTimeout(metadataFetchTimeout);
+      }
       if (!agentResponse.ok) {
         console.warn('[RemoteChatProxy] Failed to load agent metadata', {
           status: agentResponse.status,
           statusText: agentResponse.statusText,
           agentId: agentIdForVerification,
         });
+        cacheFallbackAgentVerification(tunnelOrigin, agentIdForVerification);
         agentVerified = true;
       } else {
         const payload = (await agentResponse.json()) as {
@@ -2240,7 +2289,7 @@ const resolveAgentBaseUrl = async (
           }>;
         };
         const agentIds = (payload.agents ?? []).map(agent => agent.id);
-        agentListCache.set(tunnelOrigin, { agentIds, timestamp: Date.now() });
+        agentListCache.set(tunnelOrigin, { agentIds, timestamp: Date.now(), fallback: false });
         // Use originalAgentId for verification (without device suffix)
         const targetAgent = agentIds.includes(agentIdForVerification);
         if (!targetAgent) {
@@ -2269,6 +2318,7 @@ const resolveAgentBaseUrl = async (
       }
     } catch (error) {
       console.warn('[RemoteChatProxy] Error retrieving agent metadata', error);
+      cacheFallbackAgentVerification(tunnelOrigin, agentIdForVerification);
       agentVerified = true;
     }
   }
@@ -2300,7 +2350,8 @@ const createProxiedRequest = (
   targetUrl: string,
   user: AuthenticatedUser,
   _agentId: string | null,
-  bodyBuffer: ArrayBuffer | null = null
+  bodyBuffer: ArrayBuffer | null = null,
+  options?: { stripRemoteSessionHeader?: boolean }
 ): Request => {
   const headers = new Headers(original.headers);
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
@@ -2319,6 +2370,9 @@ const createProxiedRequest = (
   headers.delete('Cookie');
 
   const safeCookies = filterSafeCookies(originalCookieHeader);
+  const forwardedCookies = options?.stripRemoteSessionHeader
+    ? removeCookiesByName(safeCookies, REMOTE_SESSION_COOKIE_NAMES)
+    : safeCookies;
   const normalizedAccept = originalAcceptHeader.toLowerCase();
   const wantsEventStream = normalizedAccept.includes('text/event-stream');
 
@@ -2333,14 +2387,17 @@ const createProxiedRequest = (
     headers.set('Authorization', `Bearer ${user.accessToken}`);
     headers.set('X-Aglit-Authorization', `Bearer ${user.accessToken}`);
   }
-  if (safeCookies) {
-    headers.set('Cookie', safeCookies);
+  if (forwardedCookies) {
+    headers.set('Cookie', forwardedCookies);
   }
   // Forward remote session token for user-authenticated remote chat (required for SSE/streams)
-  if (remoteSessionHeader) {
-    headers.set('x-aglit-remote-session', remoteSessionHeader);
-  } else if (remoteSessionCookie) {
-    headers.set('x-aglit-remote-session', remoteSessionCookie);
+  // unless explicitly disabled by caller for device-scoped auth requests.
+  if (!options?.stripRemoteSessionHeader) {
+    if (remoteSessionHeader) {
+      headers.set('x-aglit-remote-session', remoteSessionHeader);
+    } else if (remoteSessionCookie) {
+      headers.set('x-aglit-remote-session', remoteSessionCookie);
+    }
   }
   if (wantsEventStream) {
     headers.set('accept', 'text/event-stream');
@@ -2552,6 +2609,16 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   }
 
   const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
+  const agentOptionalPaths = new Set([
+    '/remote-access/user/api/agents',
+    '/remote-access/user/api/chats',
+    '/remote-access/user/api/chats/auth',
+    '/remote-access/user/api/chats/search',
+    '/remote-access/user/api/chats/stream',
+    '/remote-access/user/api/chats/active',
+  ]);
+  const isAgentOptional = agentOptionalPaths.has(url.pathname);
+  const shouldIgnoreAgentCookieForRouting = isAgentOptional;
   let scopeInfo = resolveScopeFromPath(url.pathname);
   const allowViteDev =
     url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1';
@@ -2570,25 +2637,35 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     (remoteSessionFromCookie && remoteSessionFromCookie.trim()) ||
     null;
   const hasRemoteSession = Boolean(remoteSessionToken);
-  const compositeAgentId = agentIdFromQuery || agentIdFromCookie;
+  const compositeAgentId =
+    agentIdFromQuery || (shouldIgnoreAgentCookieForRouting ? null : agentIdFromCookie);
+  const { agentId: originalAgentId, deviceId: targetDeviceIdFromAgent } = compositeAgentId
+    ? parseCompositeAgentId(compositeAgentId)
+    : { agentId: null, deviceId: undefined };
+  const requestedDeviceIdFromComposite =
+    typeof targetDeviceIdFromAgent === 'string' && targetDeviceIdFromAgent.trim().length > 0
+      ? targetDeviceIdFromAgent.trim()
+      : null;
   const requestedDeviceIdFromQuery = url.searchParams.get('deviceId')?.trim() || null;
   if (requestedDeviceIdFromQuery) {
     url.searchParams.delete('deviceId');
   }
-  const isAuthVerifyRequest = isAuthRequest && c.req.raw.method === 'POST';
-  // Keep device routing sticky when we already have a remote session.
-  // Also keep it sticky for auth verification POSTs so a selected desktop stays pinned
-  // between challenge request and code verification.
+  // Device routing precedence:
+  // 1) explicit ?deviceId=...
+  // 2) composite agentId@deviceId
+  // 3) sticky device cookie
+  // This keeps first-time auth challenges pinned to the user-selected device.
   let requestedDeviceId =
-    requestedDeviceIdFromQuery ||
-    (hasRemoteSession || isAuthVerifyRequest ? deviceIdFromCookie : null);
-
-  // Parse composite agent ID to extract original agentId and deviceId for multi-device routing
-  // Note: deviceId is parsed here for logging but actual routing is done in resolveAgentBaseUrl
-  const { agentId: originalAgentId, deviceId: _targetDeviceId } = compositeAgentId
-    ? parseCompositeAgentId(compositeAgentId)
-    : { agentId: null, deviceId: undefined };
-  void _targetDeviceId; // Suppress unused variable warning (routing happens in resolveAgentBaseUrl)
+    requestedDeviceIdFromQuery || requestedDeviceIdFromComposite || deviceIdFromCookie || null;
+  const requestedDeviceSource = requestedDeviceIdFromQuery
+    ? 'query'
+    : requestedDeviceIdFromComposite
+      ? 'agent'
+      : requestedDeviceId
+        ? 'cookie'
+        : null;
+  const requestedDeviceIsExplicit =
+    requestedDeviceSource === 'query' || requestedDeviceSource === 'agent';
 
   // Use compositeAgentId for routing (passed to resolveAgentBaseUrl to determine tunnel)
   // Use originalAgentId when forwarding to desktop (desktop expects plain agentId)
@@ -2596,15 +2673,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   const agentIdForDesktop = originalAgentId; // Used when proxying to desktop
   const env = getRemoteEnv(c);
   const requestOrigin = c.req.header('Origin');
-  const agentOptionalPaths = new Set([
-    '/remote-access/user/api/agents',
-    '/remote-access/user/api/chats',
-    '/remote-access/user/api/chats/auth',
-    '/remote-access/user/api/chats/search',
-    '/remote-access/user/api/chats/stream',
-    '/remote-access/user/api/chats/active',
-  ]);
-  const isAgentOptional = agentOptionalPaths.has(url.pathname);
 
   if (scopeInfo?.prefix) {
     const normalizedPathname = normalizeScopedPrefix(url.pathname || '/');
@@ -2623,6 +2691,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
   console.log('[RemoteChatProxy] Derived agent ID', {
     agentIdFromQuery,
     hasAgentCookie: Boolean(agentIdFromCookie),
+    ignoredAgentCookieForRouting: shouldIgnoreAgentCookieForRouting,
     path: url.pathname,
   });
 
@@ -2732,15 +2801,37 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
-  if (!requestedDeviceIdFromQuery && remoteSessionToken) {
-    const mappedDeviceId = await loadRemoteSessionDeviceMapping(
+  let remoteSessionMappedDeviceId: string | null = null;
+  if (remoteSessionToken) {
+    remoteSessionMappedDeviceId = await loadRemoteSessionDeviceMapping(
       getRemoteEnv(c),
       user.id,
       remoteSessionToken
     );
-    if (mappedDeviceId) {
-      requestedDeviceId = mappedDeviceId;
-    }
+  }
+
+  // Only fall back to remote-session mapping when device selection is truly unspecified.
+  // Query param and sticky device cookie should always take precedence.
+  if (!requestedDeviceId && remoteSessionMappedDeviceId) {
+    requestedDeviceId = remoteSessionMappedDeviceId;
+  }
+  const shouldStripCrossDeviceRemoteSession = Boolean(
+    requestedDeviceIsExplicit &&
+    remoteSessionToken &&
+    requestedDeviceId &&
+    remoteSessionMappedDeviceId &&
+    remoteSessionMappedDeviceId !== requestedDeviceId
+  );
+  if (shouldStripCrossDeviceRemoteSession) {
+    console.log(
+      '[RemoteChatProxy] Ignoring cross-device remote session for explicit device request',
+      {
+        path: url.pathname,
+        requestedDeviceId,
+        requestedDeviceSource,
+        remoteSessionMappedDeviceId,
+      }
+    );
   }
 
   const normalizeAuthProxyResponse = async (
@@ -2897,11 +2988,6 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     const isVerifyRequest = authMethod === 'POST';
     let devicesToTry = orderedDevices;
     const isDevCookie = hasDevOrigins(parseAllowedOrigins(env));
-    const requestedDeviceSource = requestedDeviceIdFromQuery
-      ? 'query'
-      : requestedDeviceId
-        ? 'cookie'
-        : null;
     let challengeDeviceId: string | null = null;
     if (isVerifyRequest && authBodyBuffer) {
       try {
@@ -2972,7 +3058,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
           targetUrl,
           authenticatedUser,
           agentId,
-          authBodyBuffer
+          authBodyBuffer,
+          { stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession }
         );
         const response = await fetch(proxyRequest);
         if (response.ok || response.status === 401) {
@@ -3137,15 +3224,29 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // Use original agentId (without device suffix) when proxying to desktop
       target.searchParams.set('agentId', agentIdForDesktop);
     }
+    if (shouldStripCrossDeviceRemoteSession) {
+      target.searchParams.delete('remoteSession');
+    }
     const targetUrl = target.toString();
 
     console.log('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
 
     // Build headers for WebSocket proxy, adding remote session from query or cookie
     const wsHeaders = new Headers(c.req.raw.headers);
-    const remoteSessionFromQuery = url.searchParams.get('remoteSession');
+    const remoteSessionFromQuery = shouldStripCrossDeviceRemoteSession
+      ? null
+      : url.searchParams.get('remoteSession');
     // Also check cookies for the session token (HTTP-only cookie set after 2FA)
-    const wsCookieHeader = c.req.header('cookie') ?? c.req.header('Cookie');
+    const wsCookieHeaderRaw = c.req.header('cookie') ?? c.req.header('Cookie');
+    const wsCookieHeader = shouldStripCrossDeviceRemoteSession
+      ? removeCookiesByName(wsCookieHeaderRaw, REMOTE_SESSION_COOKIE_NAMES)
+      : wsCookieHeaderRaw;
+    if (wsCookieHeader) {
+      wsHeaders.set('cookie', wsCookieHeader);
+    } else {
+      wsHeaders.delete('cookie');
+      wsHeaders.delete('Cookie');
+    }
     const remoteSessionFromCookie =
       parseCookieValue(wsCookieHeader, 'aglit_remote_session') ??
       parseCookieValue(wsCookieHeader, 'aglit_remote_session_token');
@@ -3463,7 +3564,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     try {
       // Buffer body for retry support - ReadableStream can only be consumed once
       const buildRequest = () =>
-        createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId, bodyBuffer);
+        createProxiedRequest(c.req.raw, targetUrl, authenticatedUser, agentId, bodyBuffer, {
+          stripRemoteSessionHeader: shouldStripCrossDeviceRemoteSession,
+        });
 
       const executeFetch = async (): Promise<Response> => {
         const request = buildRequest();
