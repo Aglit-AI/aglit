@@ -2065,10 +2065,14 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       if (!sessionIdOrKey) {
         const sender = findSenderWindowState(_event.sender);
         if (sender) {
-          // If caller is a preloaded window (not yet assigned to a session),
+          // If caller is a preloaded pool window (not yet assigned to an agent/session),
           // return an uninitialized state to prevent it from rendering ChatDialog
-          // with another window's state
-          if (sender.windowKey === 'preloaded' || !sender.sessionId) {
+          // with another window's state.
+          //
+          // IMPORTANT: A real overlay window may legitimately have sessionId=null while
+          // waiting for lazy session creation. Those windows still need agent/mode state
+          // from get-state as a fallback if the init event was missed.
+          if (sender.windowKey === 'preloaded') {
             console.log(
               '[SessionOverlay] getState called from preloaded window - returning uninitialized state'
             );

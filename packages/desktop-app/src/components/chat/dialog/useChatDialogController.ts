@@ -43,6 +43,7 @@ import {
 import { chatAPI } from '../../../api/chat-api';
 import { p1_chatTools, p1_todoTools } from '../../../generated/tool-client';
 import { typedApi } from '../../../api/desktop-api';
+import analyticsService from '../../../analytics';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
@@ -7885,6 +7886,20 @@ export function useChatDialogController({
           const sessionProvider =
             (init.provider ? normalizeProviderInput(init.provider) : null) ?? invocationProvider;
           const sessionModel = init.model ?? effectiveModel ?? undefined;
+
+          analyticsService.trackSession('session_start', {
+            provider: sessionProvider ?? undefined,
+            model: sessionModel ?? undefined,
+            agentId,
+            sessionId: resolvedSessionId,
+          });
+          analyticsService.trackEvent('chat_created', {
+            agent_id: agentId,
+            session_id: resolvedSessionId,
+            provider_name: sessionProvider ?? undefined,
+            model_name: sessionModel ?? undefined,
+            source: isRemoteChat ? 'remote_chat' : 'desktop_chat',
+          });
 
           sourceSession = {
             id: resolvedSessionId,

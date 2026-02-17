@@ -175,9 +175,25 @@ function copyPackageIntoRuntime({ packageName, runtimeNodeModulesRoot }) {
     throw new Error(`Missing package in root node_modules: ${packageName} (${sourcePath})`);
   }
   fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  try {
+    fs.cpSync(sourcePath, destinationPath, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+    return;
+  } catch (error) {
+    // Some provider packages include optional/broken symlinks under vendor trees.
+    // Retry without dereferencing so symlinks are copied as links instead of failing the whole runtime assembly.
+    if (error?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+
   fs.cpSync(sourcePath, destinationPath, {
     recursive: true,
-    dereference: true,
+    dereference: false,
     force: true,
     errorOnExist: false,
   });

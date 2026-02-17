@@ -17,6 +17,7 @@ import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useS
 import type { Provider, SessionTodoItem } from '@aglit-ai/types';
 import { ListChecks, Loader2, Paperclip, Plus, Send, X } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
@@ -219,19 +220,35 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     });
     // If in voice mode, stop voice mode
     if (isVoiceMode) {
+      analyticsService.trackEvent('chat_mic_clicked', {
+        session_id: sessionId,
+        action: 'stop_voice_mode',
+      });
       requestVoiceStop(sessionId);
       return;
     }
     // If currently dictating in text mode, stop dictation
     if (isDictating) {
+      analyticsService.trackEvent('chat_mic_clicked', {
+        session_id: sessionId,
+        action: 'stop_dictation',
+      });
       requestDictationStop(sessionId);
       return;
     }
     if (voiceInputMode === 'voice') {
+      analyticsService.trackEvent('chat_mic_clicked', {
+        session_id: sessionId,
+        action: 'start_voice_mode',
+      });
       requestVoiceStart(sessionId);
       return;
     }
     // Start dictation in text mode (transcription appends to input field)
+    analyticsService.trackEvent('chat_mic_clicked', {
+      session_id: sessionId,
+      action: 'start_dictation',
+    });
     requestDictationStart(sessionId);
   }, [
     isVoiceMode,
@@ -258,19 +275,36 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     }
     if (todo.queueDialogSignal !== externalQueueSignalRef.current) {
       externalQueueSignalRef.current = todo.queueDialogSignal;
+      analyticsService.trackEvent('chat_queue_dialog_opened', {
+        session_id: sessionId,
+        source: 'external_signal',
+      });
       setQueueDialogOpen(true);
     }
-  }, [todo?.queueDialogSignal]);
+  }, [todo?.queueDialogSignal, sessionId]);
 
   const handleQueueButton = useCallback(() => {
     // If there's a message, send/enqueue it (backend decides based on session state)
     // Otherwise, open the todo dialog to view queued items
     if (canQueueCurrentMessage && todo?.onEnqueueClick) {
+      analyticsService.trackEvent('chat_queue_button_clicked', {
+        session_id: sessionId,
+        action: 'enqueue_message',
+        message_length: trimmedMessage.length,
+      });
       todo.onEnqueueClick();
     } else {
+      analyticsService.trackEvent('chat_queue_button_clicked', {
+        session_id: sessionId,
+        action: 'open_checklist',
+      });
+      analyticsService.trackEvent('chat_queue_dialog_opened', {
+        session_id: sessionId,
+        source: 'queue_button',
+      });
       setQueueDialogOpen(true);
     }
-  }, [canQueueCurrentMessage, todo]);
+  }, [canQueueCurrentMessage, sessionId, todo, trimmedMessage.length]);
 
   // Check if we have a valid session (not a placeholder/fallback ID)
   const hasActiveSession = Boolean(
@@ -282,16 +316,24 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
         if (!followUpDisabled) {
+          analyticsService.trackEvent('chat_send_key_submit', {
+            session_id: sessionId,
+            key: 'enter',
+            message_length: followUpMessage.trim().length,
+          });
           onSendClick();
         }
       }
     },
-    [followUpDisabled, onSendClick]
+    [followUpDisabled, followUpMessage, onSendClick, sessionId]
   );
 
   const handleCloseQueueDialog = useCallback(() => {
+    analyticsService.trackEvent('chat_queue_dialog_closed', {
+      session_id: sessionId,
+    });
     setQueueDialogOpen(false);
-  }, []);
+  }, [sessionId]);
 
   const isInlineLayout = layout === 'inline';
   const textareaBaseClasses = `flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto ${
@@ -332,6 +374,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [pendingAttachment]);
 
   const handleAttachmentRemove = useCallback(() => {
+    analyticsService.trackEvent('chat_attachment_removed', {
+      session_id: sessionId,
+    });
     if (attachment?.onAttachmentRemove) {
       attachment.onAttachmentRemove();
       return;
@@ -363,6 +408,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     if (!normalizedSessionId) {
       return;
     }
+    analyticsService.trackEvent('chat_attachment_preview_opened', {
+      session_id: normalizedSessionId,
+      attachment_type: 'sketch',
+      stream_id: sketchStreamId,
+    });
     window.dispatchEvent(
       new CustomEvent(`aglit-session-event-${normalizedSessionId}`, {
         detail: { type: 'live_stream_expand', streamId: sketchStreamId },
@@ -394,7 +444,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               <button
                 key={`${suggestion}-${index}`}
                 type="button"
-                onClick={() => suggestions.onSuggestionClick!(suggestion)}
+                onClick={() => {
+                  analyticsService.trackEvent('chat_suggestion_chip_clicked', {
+                    session_id: sessionId,
+                    suggestion_index: index,
+                    suggestion_length: suggestion.trim().length,
+                  });
+                  suggestions.onSuggestionClick!(suggestion);
+                }}
                 className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:border-sky-400/70 hover:bg-sky-500/20"
               >
                 {`"${suggestion}"`}
@@ -418,7 +475,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             {provider.providerOptions.map(option => (
               <button
                 key={option.value}
-                onClick={() => provider.onProviderChange!(option.value)}
+                onClick={() => {
+                  analyticsService.trackEvent('chat_provider_chip_clicked', {
+                    session_id: sessionId,
+                    provider: option.value,
+                  });
+                  provider.onProviderChange!(option.value);
+                }}
                 className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
                   provider.currentProvider === option.value
                     ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
@@ -438,7 +501,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         {quotaNotice && (
           <button
             type="button"
-            onClick={quotaNotice.onClick}
+            onClick={() => {
+              analyticsService.trackEvent('chat_quota_notice_clicked', {
+                session_id: sessionId,
+              });
+              quotaNotice.onClick();
+            }}
             className="w-full rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-left text-xs font-medium text-amber-100 transition hover:border-amber-400/60 hover:bg-amber-500/20"
           >
             {quotaNotice.label}
@@ -544,7 +612,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             {/* + button to enqueue message during active session */}
             {hasActiveSession && todo?.onEnqueueClick && followUpMessage?.trim() && (
               <button
-                onClick={todo.onEnqueueClick}
+                onClick={() => {
+                  analyticsService.trackEvent('chat_enqueue_button_clicked', {
+                    session_id: sessionId,
+                    message_length: followUpMessage.trim().length,
+                  });
+                  void todo.onEnqueueClick?.();
+                }}
                 disabled={todo.queueDisabled}
                 className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60`}
                 type="button"
@@ -585,7 +659,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             {/* Stop button or Send button */}
             {onAbort ? (
               <button
-                onClick={onAbort}
+                onClick={() => {
+                  analyticsService.trackEvent('chat_stop_button_clicked', {
+                    session_id: sessionId,
+                  });
+                  onAbort();
+                }}
                 className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full bg-gradient-to-r from-red-600 via-rose-500 to-orange-400 text-white shadow-[0_0_20px_rgba(248,113,113,0.35)] hover:shadow-[0_0_35px_rgba(248,113,113,0.55)] transition-all`}
                 type="button"
                 aria-label={t('chat.terminateRequest')}
@@ -596,7 +675,14 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               </button>
             ) : (
               <button
-                onClick={onSendClick}
+                onClick={() => {
+                  analyticsService.trackEvent('chat_send_button_clicked', {
+                    session_id: sessionId,
+                    message_length: followUpMessage.trim().length,
+                    has_attachment: pendingAttachment ? 1 : 0,
+                  });
+                  onSendClick();
+                }}
                 disabled={followUpDisabled}
                 className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
                   followUpDisabled

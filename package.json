@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "preinstall": "node scripts/install/ensure-pnpm.js",
+    "clean": "pnpm --filter @aglit-ai/desktop-app run clean",
     "dev": "node scripts/dev/dev.js",
     "dev:all": "node scripts/dev/dev.js",
     "dev:tmux": "sh ./scripts/dev/dev-tmux.sh",

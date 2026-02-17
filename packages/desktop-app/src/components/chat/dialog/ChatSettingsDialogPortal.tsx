@@ -22,6 +22,12 @@ interface ChatSettingsDialogPortalProps {
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
   voiceControls?: VoiceControls;
+  analyticsContext?: {
+    chatSurface?: string;
+    chatMode?: 'text' | 'voice';
+    sessionId?: string | null;
+    agentId?: string | null;
+  };
 }
 
 const emptyProfiles: SessionProfilesSummary = {};
@@ -40,6 +46,7 @@ export function ChatSettingsDialogPortal({
   providerSettingsDisabled,
   providerSettingsDisabledReason,
   voiceControls,
+  analyticsContext,
 }: ChatSettingsDialogPortalProps) {
   const resolvedSessionId = sessionId ?? null;
   const sessionState = useChatSettingsStore(
@@ -149,6 +156,7 @@ export function ChatSettingsDialogPortal({
       providerSettingsDisabled={providerSettingsDisabled}
       providerSettingsDisabledReason={providerSettingsDisabledReason}
       voiceControls={voiceControls}
+      analyticsContext={analyticsContext}
     />
   );
 }

@@ -405,6 +405,97 @@ const normalizeAgentForRemoteChat = (agent: ApiAgent | null | undefined): ApiAge
   };
 };
 
+const normalizeAnalyticsLabel = (
+  value: string | null | undefined,
+  maxLength = 96
+): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const collapsed = value.replace(/\s+/g, ' ').trim();
+  if (!collapsed) {
+    return null;
+  }
+  return collapsed.length > maxLength ? collapsed.slice(0, maxLength) : collapsed;
+};
+
+const getAnalyticsElementLabel = (element: HTMLElement): string | null => {
+  const directLabel = normalizeAnalyticsLabel(
+    element.getAttribute('data-analytics-label') ??
+      element.getAttribute('aria-label') ??
+      element.getAttribute('title')
+  );
+  if (directLabel) {
+    return directLabel;
+  }
+  return normalizeAnalyticsLabel(element.textContent);
+};
+
+const classifyRemoteChatClickAction = (descriptor: string): string => {
+  if (!descriptor) {
+    return 'ui_click';
+  }
+  if (/\b(autopilot)\b/.test(descriptor)) {
+    return 'toggle_autopilot_click';
+  }
+  if (/\b(read[\s_-]?only|agent view user actions|allow agent view)\b/.test(descriptor)) {
+    return 'toggle_read_only_click';
+  }
+  if (/\b(hidden messages|show hidden)\b/.test(descriptor)) {
+    return 'toggle_hidden_messages_click';
+  }
+  if (
+    /\b(new|create|start)\b.*\b(chat|conversation)\b/.test(descriptor) ||
+    /\bchat\s*new\b/.test(descriptor)
+  ) {
+    return 'create_chat_click';
+  }
+  if (/\b(attach|upload)\b.*\b(image|photo|picture)\b/.test(descriptor)) {
+    return 'attach_image_click';
+  }
+  if (/\b(sketch|excalidraw|draw)\b/.test(descriptor)) {
+    return 'attach_sketch_click';
+  }
+  if (/\b(camera|photo capture|capture camera)\b/.test(descriptor)) {
+    return 'capture_camera_click';
+  }
+  if (/\b(attach|upload|paperclip|file)\b/.test(descriptor)) {
+    return 'attach_file_click';
+  }
+  if (/\b(todo|queue|checklist)\b/.test(descriptor)) {
+    return 'view_checklist_click';
+  }
+  if (/\b(history|recent|conversations?)\b/.test(descriptor)) {
+    return 'view_chat_history_click';
+  }
+  if (/\b(voice|speak|microphone|mic)\b/.test(descriptor)) {
+    return 'create_voice_chat_click';
+  }
+  if (/\b(settings?|preferences?|account)\b/.test(descriptor)) {
+    return 'open_settings_click';
+  }
+  if (/\b(model|provider)\b/.test(descriptor)) {
+    return 'model_settings_click';
+  }
+  if (
+    /\b(2fa|two[\s-]?factor|one[\s-]?time|otp|verification code|verify|authenticator)\b/.test(
+      descriptor
+    )
+  ) {
+    return 'two_factor_click';
+  }
+  if (/\b(download|app store|play store)\b/.test(descriptor)) {
+    return 'download_click';
+  }
+  if (/\b(delete|remove)\b.*\b(chat|conversation)\b/.test(descriptor)) {
+    return 'delete_chat_click';
+  }
+  if (/\bsend\b/.test(descriptor)) {
+    return 'send_message_click';
+  }
+  return 'ui_click';
+};
+
 /**
  * RemoteChatPage - A full-screen, mobile-friendly chat interface for remote agents
  * This reuses the ChatDialog component but renders it in a standalone page context
@@ -527,6 +618,33 @@ export function RemoteChatPage() {
     publicKeyBase64: string;
     algorithm: 'Ed25519' | 'RSA-SHA256';
   } | null>(null);
+  const previousChatModeRef = useRef<ChatUIMode | null>(null);
+  const previousLoginDialogRef = useRef(false);
+  const previousTwoFactorRef = useRef(false);
+  const previousAuthenticatedRef = useRef(false);
+  const previousErrorRef = useRef<string | null>(null);
+  const lastTrackedTwoFactorLengthRef = useRef(0);
+  const lastTrackedSessionIdRef = useRef<string | null>(null);
+
+  const trackRemoteEvent = useCallback(
+    (eventName: string, params?: Record<string, unknown>) => {
+      const currentPath =
+        typeof window !== 'undefined'
+          ? `${window.location.pathname}${window.location.search}`
+          : '/remote-chat';
+      const currentDomain = typeof window !== 'undefined' ? window.location.hostname : null;
+      const chatScope = resolveChatMode();
+      analyticsService.trackEvent(eventName, {
+        chat_scope: chatScope,
+        remote_agent_id: agentId ?? undefined,
+        remote_session_id: sessionIdParam ?? undefined,
+        current_domain: currentDomain ?? undefined,
+        page_path: currentPath,
+        ...params,
+      });
+    },
+    [agentId, sessionIdParam]
+  );
 
   useEffect(() => {
     const path =
@@ -534,7 +652,232 @@ export function RemoteChatPage() {
         ? `${window.location.pathname}${window.location.search}`
         : '/remote-chat';
     analyticsService.trackPageView(path);
-  }, [agentId, sessionIdParam]);
+    trackRemoteEvent('remote_chat_page_view', { route: path });
+  }, [agentId, sessionIdParam, trackRemoteEvent]);
+
+  useEffect(() => {
+    if (!hasParsedInitialUrlParamsRef.current) {
+      previousChatModeRef.current = chatModeParam;
+      return;
+    }
+    const previous = previousChatModeRef.current;
+    if (previous && previous !== chatModeParam) {
+      trackRemoteEvent('remote_chat_mode_change', {
+        previous_mode: previous,
+        next_mode: chatModeParam,
+      });
+    }
+    previousChatModeRef.current = chatModeParam;
+  }, [chatModeParam, trackRemoteEvent]);
+
+  useEffect(() => {
+    if (showLoginDialog && !previousLoginDialogRef.current) {
+      trackRemoteEvent('remote_chat_login_prompt_shown');
+    }
+    previousLoginDialogRef.current = showLoginDialog;
+  }, [showLoginDialog, trackRemoteEvent]);
+
+  useEffect(() => {
+    if (requiresTwoFactor && !previousTwoFactorRef.current) {
+      trackRemoteEvent('remote_chat_two_factor_required', {
+        has_challenge: twoFactorChallenge ? 1 : 0,
+      });
+    }
+    previousTwoFactorRef.current = requiresTwoFactor;
+  }, [requiresTwoFactor, twoFactorChallenge, trackRemoteEvent]);
+
+  useEffect(() => {
+    if (isAuthenticated && !previousAuthenticatedRef.current) {
+      trackRemoteEvent('remote_chat_authenticated');
+    }
+    previousAuthenticatedRef.current = isAuthenticated;
+  }, [isAuthenticated, trackRemoteEvent]);
+
+  useEffect(() => {
+    if (error && error !== previousErrorRef.current) {
+      trackRemoteEvent('remote_chat_error', { message: error });
+    }
+    previousErrorRef.current = error;
+  }, [error, trackRemoteEvent]);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const clickHandler = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target) {
+        return;
+      }
+      const element = target.closest(
+        'button,[role="button"],a,input[type="button"],input[type="submit"]'
+      );
+      if (!(element instanceof HTMLElement)) {
+        return;
+      }
+
+      const label = getAnalyticsElementLabel(element);
+      const descriptor = `${label ?? ''} ${element.id ?? ''} ${element.className ?? ''}`
+        .toLowerCase()
+        .trim();
+      const action = classifyRemoteChatClickAction(descriptor);
+      const href = element instanceof HTMLAnchorElement ? element.getAttribute('href') : null;
+
+      trackRemoteEvent(`remote_chat_${action}`, {
+        ui_label: label ?? undefined,
+        ui_tag: element.tagName.toLowerCase(),
+        ui_role: element.getAttribute('role') ?? undefined,
+        ui_element_id: normalizeAnalyticsLabel(element.id ?? '') ?? undefined,
+        target_href: normalizeAnalyticsLabel(href) ?? undefined,
+      });
+    };
+
+    const changeHandler = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) {
+        return;
+      }
+
+      if (target instanceof HTMLSelectElement) {
+        const label = getAnalyticsElementLabel(target);
+        const descriptor = `${label ?? ''} ${target.name ?? ''} ${target.id ?? ''}`.toLowerCase();
+        const settingKind = descriptor.includes('model')
+          ? 'model'
+          : descriptor.includes('provider')
+            ? 'provider'
+            : descriptor.includes('language')
+              ? 'language'
+              : 'other';
+        trackRemoteEvent('remote_chat_setting_change', {
+          setting_kind: settingKind,
+          setting_name:
+            normalizeAnalyticsLabel(target.name || target.id || label || '') ?? undefined,
+          setting_value: normalizeAnalyticsLabel(target.value) ?? undefined,
+        });
+        if (settingKind === 'model') {
+          trackRemoteEvent('remote_chat_model_selected', {
+            model_value: normalizeAnalyticsLabel(target.value) ?? undefined,
+          });
+        } else if (settingKind === 'provider') {
+          trackRemoteEvent('remote_chat_provider_selected', {
+            provider_value: normalizeAnalyticsLabel(target.value) ?? undefined,
+          });
+        }
+        return;
+      }
+
+      if (!(target instanceof HTMLInputElement)) {
+        return;
+      }
+
+      const descriptor = `${target.name ?? ''} ${target.id ?? ''} ${
+        target.getAttribute('aria-label') ?? ''
+      }`.toLowerCase();
+      if (target.type === 'checkbox' || target.type === 'radio') {
+        trackRemoteEvent('remote_chat_setting_change', {
+          setting_kind: descriptor.includes('model')
+            ? 'model'
+            : descriptor.includes('provider')
+              ? 'provider'
+              : 'toggle',
+          setting_name:
+            normalizeAnalyticsLabel(
+              target.name || target.id || target.getAttribute('aria-label')
+            ) ?? undefined,
+          checked: target.checked ? 1 : 0,
+        });
+        if (descriptor.includes('autopilot')) {
+          trackRemoteEvent('remote_chat_autopilot_toggle_change', {
+            enabled: target.checked ? 1 : 0,
+          });
+        }
+        if (
+          descriptor.includes('read only') ||
+          descriptor.includes('read_only') ||
+          descriptor.includes('agent view user actions')
+        ) {
+          trackRemoteEvent('remote_chat_read_only_toggle_change', {
+            enabled: target.checked ? 1 : 0,
+          });
+        }
+        if (descriptor.includes('hidden messages') || descriptor.includes('show hidden')) {
+          trackRemoteEvent('remote_chat_hidden_messages_toggle_change', {
+            enabled: target.checked ? 1 : 0,
+          });
+        }
+        return;
+      }
+
+      if (target.type === 'file') {
+        const fileCount = target.files?.length ?? 0;
+        if (fileCount > 0) {
+          trackRemoteEvent('remote_chat_attachment_file_selected', {
+            file_count: fileCount,
+          });
+        }
+        return;
+      }
+
+      if (
+        descriptor.includes('2fa') ||
+        descriptor.includes('two factor') ||
+        descriptor.includes('otp') ||
+        descriptor.includes('code')
+      ) {
+        const digitLength = target.value.replace(/\D/g, '').length;
+        if (digitLength > lastTrackedTwoFactorLengthRef.current) {
+          lastTrackedTwoFactorLengthRef.current = digitLength;
+          trackRemoteEvent('remote_chat_two_factor_input', { code_length: digitLength });
+        }
+      }
+    };
+
+    const keydownHandler = (event: KeyboardEvent) => {
+      if (event.key !== 'Enter') {
+        return;
+      }
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) {
+        return;
+      }
+      if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) {
+        return;
+      }
+      const descriptor = `${target.name ?? ''} ${target.id ?? ''} ${
+        target.getAttribute('aria-label') ?? ''
+      } ${target.getAttribute('placeholder') ?? ''}`
+        .toLowerCase()
+        .trim();
+      trackRemoteEvent('remote_chat_enter_key_pressed', {
+        field_descriptor: normalizeAnalyticsLabel(descriptor, 120) ?? undefined,
+      });
+    };
+
+    const submitHandler = (event: Event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLFormElement)) {
+        return;
+      }
+      const label = normalizeAnalyticsLabel(
+        target.getAttribute('aria-label') ?? target.getAttribute('name') ?? target.id
+      );
+      trackRemoteEvent('remote_chat_form_submit', {
+        form_label: label ?? undefined,
+      });
+    };
+
+    document.addEventListener('click', clickHandler, true);
+    document.addEventListener('change', changeHandler, true);
+    document.addEventListener('keydown', keydownHandler, true);
+    document.addEventListener('submit', submitHandler, true);
+    return () => {
+      document.removeEventListener('click', clickHandler, true);
+      document.removeEventListener('change', changeHandler, true);
+      document.removeEventListener('keydown', keydownHandler, true);
+      document.removeEventListener('submit', submitHandler, true);
+    };
+  }, [trackRemoteEvent]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -724,11 +1067,13 @@ export function RemoteChatPage() {
   }, [agentId]);
 
   const handleMobileBack = useCallback(() => {
+    trackRemoteEvent('remote_chat_back_click');
     if (typeof window === 'undefined') {
       return;
     }
     const bridge = (window as any).ReactNativeWebView;
     if (bridge && typeof bridge.postMessage === 'function') {
+      trackRemoteEvent('remote_chat_back_navigate', { target: 'native_bridge' });
       bridge.postMessage(JSON.stringify({ type: 'mobileBackTapped' }));
       return;
     }
@@ -737,6 +1082,7 @@ export function RemoteChatPage() {
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get('client') === 'mobile') {
+        trackRemoteEvent('remote_chat_back_navigate', { target: 'blocked_missing_bridge' });
         console.warn(
           '[RemoteChatPage] Mobile client detected but ReactNativeWebView bridge not found. Cannot navigate back.'
         );
@@ -745,10 +1091,12 @@ export function RemoteChatPage() {
     } catch {
       // Ignore URL parsing errors
     }
+    trackRemoteEvent('remote_chat_back_navigate', { target: 'history_back' });
     window.history.back();
-  }, []);
+  }, [trackRemoteEvent]);
 
   const handleChatDeleted = useCallback(() => {
+    trackRemoteEvent('remote_chat_deleted');
     if (typeof window === 'undefined') return;
     const bridge = (window as any).ReactNativeWebView;
     if (bridge?.postMessage) {
@@ -763,13 +1111,14 @@ export function RemoteChatPage() {
       (window as any).__PUBLIC_CHAT_APP_URL__ ??
       'https://app.aglit.ai';
     window.location.assign(appBaseUrl);
-  }, []);
+  }, [trackRemoteEvent]);
 
   // Persist default voice mode when user toggles mode in remote chat
   // Debounce to avoid spamming config updates
   const modeUpdateTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const handleModeChange = useCallback(
     (newMode: ChatUIMode) => {
+      trackRemoteEvent('remote_chat_mode_toggle_click', { next_mode: newMode });
       // Update local state immediately
       setChatModeParam(newMode);
 
@@ -784,6 +1133,9 @@ export function RemoteChatPage() {
       }
       const targetAgentId = agentId; // Capture for closure
       modeUpdateTimeoutRef.current = setTimeout(() => {
+        trackRemoteEvent('remote_chat_mode_persist_attempt', {
+          next_mode: newMode,
+        });
         // Fire-and-forget tool call to persist the default voice mode
         void executeTool({
           toolName: 'p1_chat',
@@ -793,12 +1145,22 @@ export function RemoteChatPage() {
             defaultVoiceMode: newMode === 'voice',
           },
           x_aglit_ai_tool_reason: `UI: Update default voice mode for ${targetAgentId}`,
-        }).catch(error => {
-          console.warn('[RemoteChatPage] Failed to persist default voice mode:', error);
-        });
+        })
+          .then(() => {
+            trackRemoteEvent('remote_chat_mode_persist_succeeded', {
+              next_mode: newMode,
+            });
+          })
+          .catch(error => {
+            console.warn('[RemoteChatPage] Failed to persist default voice mode:', error);
+            trackRemoteEvent('remote_chat_mode_persist_failed', {
+              next_mode: newMode,
+              error_message: error instanceof Error ? error.message : String(error),
+            });
+          });
       }, 1000);
     },
-    [agentId]
+    [agentId, trackRemoteEvent]
   );
 
   useEffect(() => {
@@ -1955,11 +2317,21 @@ export function RemoteChatPage() {
     };
   }, [isAuthenticated, isInitializing, requiresTwoFactor, runSessionValidation]);
 
-  const handleTwoFactorCodeChange = useCallback((value: string) => {
-    const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
-    setTwoFactorCode(digits);
-    setTwoFactorError(null);
-  }, []);
+  const handleTwoFactorCodeChange = useCallback(
+    (value: string) => {
+      const digits = value.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
+      setTwoFactorCode(digits);
+      setTwoFactorError(null);
+      if (digits.length > lastTrackedTwoFactorLengthRef.current) {
+        lastTrackedTwoFactorLengthRef.current = digits.length;
+        trackRemoteEvent('remote_chat_two_factor_input', { code_length: digits.length });
+      }
+      if (digits.length < lastTrackedTwoFactorLengthRef.current) {
+        lastTrackedTwoFactorLengthRef.current = digits.length;
+      }
+    },
+    [trackRemoteEvent]
+  );
 
   const handleTwoFactorDeviceLabelChange = useCallback((value: string) => {
     const trimmed = value.replace(/\s+/g, ' ').trimStart();
@@ -1968,6 +2340,7 @@ export function RemoteChatPage() {
   }, []);
 
   const handleResendTwoFactor = useCallback(() => {
+    trackRemoteEvent('remote_chat_two_factor_resend_click');
     setTwoFactorCode('');
     setTwoFactorError(null);
     setVerifyingTwoFactor(false);
@@ -1982,11 +2355,12 @@ export function RemoteChatPage() {
         setRequestingNewCode(false);
       }
     })();
-  }, [runSessionValidation]);
+  }, [runSessionValidation, trackRemoteEvent]);
 
   const handleSubmitTwoFactor = useCallback(
     async (event?: FormEvent<HTMLFormElement>) => {
       event?.preventDefault();
+      trackRemoteEvent('remote_chat_two_factor_submit');
       if (!twoFactorChallenge) {
         void runSessionValidation();
         return;
@@ -1994,6 +2368,7 @@ export function RemoteChatPage() {
 
       const digits = twoFactorCode.replace(/\D/g, '').slice(0, TWO_FACTOR_CODE_LENGTH);
       if (digits.length !== TWO_FACTOR_CODE_LENGTH) {
+        trackRemoteEvent('remote_chat_two_factor_failed', { reason: 'invalid_code_length' });
         setTwoFactorError('Enter the 6-digit code shown on your desktop.');
         return;
       }
@@ -2225,11 +2600,15 @@ export function RemoteChatPage() {
           setRequiresTwoFactor(false);
           setTwoFactorChallenge(null);
           setVerifyingTwoFactor(false);
+          trackRemoteEvent('remote_chat_two_factor_success');
           await runSessionValidation({ silent: true });
           return;
         }
 
         const reason = payload?.reason ?? null;
+        trackRemoteEvent('remote_chat_two_factor_failed', {
+          reason: typeof reason === 'string' ? reason : 'unknown',
+        });
         if (reason === 'invalid_code') {
           setTwoFactorError(responseMessage ?? 'Invalid code. Please try again.');
         } else if (
@@ -2245,6 +2624,9 @@ export function RemoteChatPage() {
       } catch (error) {
         console.error('Failed to verify two-factor code:', error);
         const isTimeout = error instanceof Error && error.name === 'AbortError';
+        trackRemoteEvent('remote_chat_two_factor_failed', {
+          reason: isTimeout ? 'timeout' : 'network_error',
+        });
         setTwoFactorError(
           isTimeout
             ? 'Request timed out. Check your connection and try again.'
@@ -2260,6 +2642,7 @@ export function RemoteChatPage() {
       twoFactorChallenge,
       twoFactorCode,
       twoFactorDeviceLabel,
+      trackRemoteEvent,
     ]
   );
 
@@ -2273,6 +2656,23 @@ export function RemoteChatPage() {
   useEffect(() => {
     sessionIdParamRef.current = sessionIdParam;
   }, [sessionIdParam]);
+
+  useEffect(() => {
+    if (!hasParsedInitialUrlParamsRef.current && !sessionIdParam) {
+      lastTrackedSessionIdRef.current = sessionIdParam;
+      return;
+    }
+    if (sessionIdParam === lastTrackedSessionIdRef.current) {
+      return;
+    }
+    trackRemoteEvent(
+      sessionIdParam ? 'remote_chat_session_opened' : 'remote_chat_session_cleared',
+      {
+        session_id: sessionIdParam ?? undefined,
+      }
+    );
+    lastTrackedSessionIdRef.current = sessionIdParam;
+  }, [sessionIdParam, trackRemoteEvent]);
 
   const handleSessionIdChange = useCallback(
     (nextSessionId: string | null) => {

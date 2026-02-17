@@ -585,7 +585,7 @@ const buildSecurityHeaders = (
     'Content-Security-Policy': [
       "default-src 'self'",
       `script-src 'self' blob: 'nonce-${nonce}' https://accounts.google.com https://apis.google.com https://static.cloudflareinsights.com https://www.googletagmanager.com${extraScriptSrc}`,
-      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
+      `connect-src 'self' blob: https://app.aglit.ai https://api.github.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.aglit.ai https://*.trycloudflare.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://www.googletagmanager.com wss://*.aglit.ai wss://*.trycloudflare.com${extraConnectSrc}`,
       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
       "font-src 'self' https://fonts.gstatic.com data:",
       // Allow https images so markdown/rendered content can load external assets
@@ -2493,12 +2493,6 @@ const createProxiedRequest = (
 ): Request => {
   const headers = new Headers(original.headers);
   const targetUrlObj = new URL(targetUrl);
-  const normalizedMethod = original.method.toUpperCase();
-  const isSafeMethod = SAFE_HTTP_METHODS.has(normalizedMethod);
-  const isSessionAssetRequest =
-    targetUrlObj.pathname.includes('/session-assets/') ||
-    targetUrlObj.pathname.startsWith('/session-live-streams/');
-  const stripSigningHeadersForAssetRequest = isSafeMethod && isSessionAssetRequest;
   const originalCookieHeader = headers.get('cookie') ?? headers.get('Cookie');
   const originalAcceptHeader = headers.get('accept') ?? headers.get('Accept') ?? '';
   const remoteSessionCookie =
@@ -2549,7 +2543,8 @@ const createProxiedRequest = (
       headers.set('x-aglit-remote-session', effectiveRemoteSession);
     }
   }
-  if (stripRemoteSessionHeader || stripSigningHeadersForAssetRequest) {
+  if (stripRemoteSessionHeader) {
+    // Cross-device switch requests must not forward stale signing/encryption headers.
     headers.delete('x-aglit-request-nonce');
     headers.delete('X-Aglit-Request-Nonce');
     headers.delete('x-aglit-request-signature');
@@ -3807,7 +3802,9 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       // Don't retry requests with nonces - they'll fail due to replay detection.
       // The frontend should handle retries with fresh nonces instead.
-      const hasSignedNonce = !!c.req.header('x-aglit-request-nonce');
+      const hasSignedNonce = Boolean(
+        c.req.header('x-aglit-request-nonce') || c.req.query('_nonce')
+      );
 
       let response: Response;
       try {

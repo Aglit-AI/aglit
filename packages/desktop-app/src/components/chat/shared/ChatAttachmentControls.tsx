@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, X } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
@@ -51,6 +52,20 @@ interface ChatAttachmentControlsProps {
   renderTrailing?: ReactNode;
 }
 
+const resolveAttachmentSelectionType = (
+  attachment: Partial<{ appId: string; mimeType: string }>
+): 'file' | 'image' | 'camera' | 'audio' | 'sketch' => {
+  const appId = typeof attachment.appId === 'string' ? attachment.appId.trim().toLowerCase() : '';
+  if (appId === SKETCH_APP_ID) return 'sketch';
+  if (appId === 'camera') return 'camera';
+  if (appId === 'microphone') return 'audio';
+  const mimeType =
+    typeof attachment.mimeType === 'string' ? attachment.mimeType.trim().toLowerCase() : '';
+  if (mimeType.startsWith('image/')) return 'image';
+  if (mimeType.startsWith('audio/')) return 'audio';
+  return 'file';
+};
+
 export function ChatAttachmentControls({
   sessionId,
   isInlineLayout,
@@ -76,6 +91,12 @@ export function ChatAttachmentControls({
   const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
+  const trackAttachmentEvent = (eventName: string, params?: Record<string, unknown>) => {
+    analyticsService.trackEvent(eventName, {
+      session_id: sessionId,
+      ...params,
+    });
+  };
 
   const attachedInput = useMemo(() => {
     if (!pendingAttachment) {
@@ -123,42 +144,71 @@ export function ChatAttachmentControls({
     const file = files[0];
     const result = buildAttachmentFromFile(file);
     if ('error' in result) {
+      trackAttachmentEvent('chat_attachment_failed', {
+        source: 'file_upload',
+      });
       showError(result.error ?? 'Attachment error');
       event.target.value = '';
       clearPendingAttachment(sessionId);
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    trackAttachmentEvent('chat_attachment_selected', {
+      source: 'file_upload',
+      attachment_type: resolveAttachmentSelectionType(result.attachment),
+    });
     event.target.value = '';
   };
 
   const handleAttachmentCapturedInternal = (screenshot: CapturedScreenshot) => {
     const result = buildAttachmentFromScreenshot(screenshot);
     if ('error' in result) {
+      trackAttachmentEvent('chat_attachment_failed', {
+        source: 'app_capture',
+      });
       showError(result.error ?? 'Attachment error');
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    trackAttachmentEvent('chat_attachment_selected', {
+      source: 'app_capture',
+      attachment_type: resolveAttachmentSelectionType(result.attachment),
+    });
     setAppPickerOpen(false);
   };
 
   const handleCameraCapturedInternal = (photo: CapturedCameraPhoto) => {
     const result = buildAttachmentFromCameraCapture(photo);
     if ('error' in result) {
+      trackAttachmentEvent('chat_camera_capture_failed', {
+        source: 'attachment_menu',
+      });
       showError(result.error ?? 'Attachment error');
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    trackAttachmentEvent('chat_attachment_selected', {
+      source: 'camera_capture',
+      attachment_type: resolveAttachmentSelectionType(result.attachment),
+    });
+    trackAttachmentEvent('chat_camera_capture_completed');
     setCameraCaptureOpen(false);
   };
 
   const handleAudioCapturedInternal = (clip: CapturedAudioClip) => {
     const result = buildAttachmentFromAudioCapture(clip);
     if ('error' in result) {
+      trackAttachmentEvent('chat_attachment_failed', {
+        source: 'audio_capture',
+      });
       showError(result.error ?? 'Attachment error');
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    trackAttachmentEvent('chat_attachment_selected', {
+      source: 'audio_capture',
+      attachment_type: resolveAttachmentSelectionType(result.attachment),
+    });
     setAudioCaptureOpen(false);
   };
 
@@ -192,18 +242,27 @@ export function ChatAttachmentControls({
 
   const handleAttachmentButtonClick = () => {
     if (hasAttachmentMenuOptions) {
-      setAttachmentMenuOpen(prev => !prev);
+      setAttachmentMenuOpen(prev => {
+        const next = !prev;
+        trackAttachmentEvent('chat_attachment_menu_toggled', {
+          is_open: next ? 1 : 0,
+        });
+        return next;
+      });
       return;
     }
     if (resolvedAttachment?.onAttachmentClick) {
+      trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'file_upload' });
       resolvedAttachment.onAttachmentClick();
       return;
     }
+    trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'file_upload' });
     fileInputRef.current?.click();
   };
 
   const handleUploadFileClick = () => {
     setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'file_upload' });
     if (resolvedAttachment?.onAttachmentClick) {
       resolvedAttachment.onAttachmentClick();
     } else {
@@ -213,6 +272,7 @@ export function ChatAttachmentControls({
 
   const handleSelectAppClick = () => {
     setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'app_capture' });
     if (resolvedAttachment?.onSelectAppClick) {
       resolvedAttachment.onSelectAppClick();
     } else {
@@ -222,6 +282,7 @@ export function ChatAttachmentControls({
 
   const handleSelectCameraClick = () => {
     setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_camera_capture_requested', { source: 'attachment_menu' });
     if (resolvedAttachment?.onSelectCameraClick) {
       resolvedAttachment.onSelectCameraClick();
     } else {
@@ -231,6 +292,7 @@ export function ChatAttachmentControls({
 
   const handleSelectAudioClick = () => {
     setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'audio_capture' });
     if (resolvedAttachment?.onSelectAudioClick) {
       resolvedAttachment.onSelectAudioClick();
     } else {
@@ -240,6 +302,7 @@ export function ChatAttachmentControls({
 
   const handleSelectSketchClick = () => {
     setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_sketch_opened', { source: 'attachment_menu' });
     if (resolvedAttachment?.onSelectSketchClick) {
       resolvedAttachment.onSelectSketchClick();
       return;
@@ -394,6 +457,9 @@ export function ChatAttachmentControls({
           {resolvedAttachment.onAttachmentRemove ? (
             <button
               onClick={resolvedAttachment.onAttachmentRemove}
+              onClickCapture={() => {
+                trackAttachmentEvent('chat_attachment_removed');
+              }}
               type="button"
               className="rounded-full p-1 text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white"
               aria-label={t('chat.removeAttachment')}

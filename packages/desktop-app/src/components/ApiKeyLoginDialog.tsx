@@ -2,8 +2,10 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { AlertTriangle, Key } from 'lucide-react';
 
+import analyticsService from '../analytics';
 import {
   clearPublicChatApiKey,
   getPublicChatApiKey,
@@ -11,7 +13,6 @@ import {
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
 } from '../config/api';
-import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
 
@@ -29,6 +30,16 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const hasAttemptedStoredKeyRef = useRef(false);
+  const trackEvent = useCallback((eventName: string, payload?: Record<string, unknown>) => {
+    analyticsService.trackEvent(eventName, {
+      current_domain: typeof window !== 'undefined' ? window.location.hostname : undefined,
+      page_path:
+        typeof window !== 'undefined'
+          ? `${window.location.pathname}${window.location.search}`
+          : '/remote-chat',
+      ...payload,
+    });
+  }, []);
 
   const remoteChatApiBasePath = useMemo(() => {
     if (typeof window === 'undefined') {
@@ -46,12 +57,14 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       const trimmedKey = rawKey.trim();
       if (!trimmedKey) {
         if (!isAuto) {
+          trackEvent('remote_chat_api_key_login_failed', { reason: 'empty_key', is_auto: 0 });
           setError(t('dialogs.apiKeyLogin.emptyKey'));
         }
         return;
       }
 
       try {
+        trackEvent('remote_chat_api_key_login_submit', { is_auto: isAuto ? 1 : 0 });
         setValidating(true);
         setError(null);
 
@@ -85,6 +98,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           }
           setPublicChatApiKey(trimmedKey);
           setApiKey('');
+          trackEvent('remote_chat_api_key_login_success', { is_auto: isAuto ? 1 : 0 });
           onSuccess();
           return;
         }
@@ -93,23 +107,36 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           responseBody && typeof responseBody.message === 'string' ? responseBody.message : null;
 
         if (response.status === 401) {
+          trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_key' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidKey'));
           clearPublicChatApiKey();
         } else if (response.status === 400) {
+          trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_format' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidFormat'));
           clearPublicChatApiKey();
         } else {
+          trackEvent('remote_chat_api_key_login_failed', {
+            reason: 'session_error',
+            status: response.status,
+          });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.sessionError'));
         }
       } catch (err) {
         console.error('API key validation error:', err);
+        trackEvent('remote_chat_api_key_login_failed', { reason: 'network_error' });
         setError(t('dialogs.apiKeyLogin.connectionError'));
       } finally {
         setValidating(false);
       }
     },
-    [onSuccess, remoteChatApiBasePath, t]
+    [onSuccess, remoteChatApiBasePath, t, trackEvent]
   );
+
+  useEffect(() => {
+    if (isOpen) {
+      trackEvent('remote_chat_api_key_login_prompt_shown');
+    }
+  }, [isOpen, trackEvent]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -127,6 +154,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       }
       const storedKey = getPublicChatApiKey();
       if (storedKey && storedKey.trim()) {
+        trackEvent('remote_chat_api_key_login_auto_attempt');
         setApiKey(storedKey);
         setError(null);
         void submitApiKey(storedKey, true);
@@ -139,7 +167,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     } catch (storageError) {
       console.warn('⚠️ Failed to access stored API key:', storageError);
     }
-  }, [isOpen, submitApiKey]);
+  }, [isOpen, submitApiKey, trackEvent]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

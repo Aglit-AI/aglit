@@ -5,14 +5,15 @@
  *
  * Clears:
  * - Python venv bundles (resources/python-venvs/)
- * - Swift build artifacts (native/*/.build/)
+ * - Swift build artifacts (native/<module>/.build/)
  * - Node modules cache (node_modules/.cache/)
  * - Dist directories (dist, dist-dev, dist-electron)
  *
  * Usage:
- *   pnpm run clean          # Clean all caches
+ *   pnpm run clean          # Clean common caches (safe default)
  *   pnpm run clean --swift  # Clean only Swift build caches
  *   pnpm run clean --venvs  # Clean only Python venv bundles
+ *   pnpm run clean --all    # Clean all caches, including venv bundles
  */
 
 const fs = require('fs');
@@ -95,6 +96,7 @@ function main() {
   const swiftOnly = args.includes('--swift');
   const venvsOnly = args.includes('--venvs');
   const distOnly = args.includes('--dist');
+  const cleanAll = args.includes('--all');
 
   log('🧹 Cleaning build caches...\n');
 
@@ -106,10 +108,14 @@ function main() {
     totalFreed += cleanPythonVenvs();
   } else if (distOnly) {
     totalFreed += cleanDist();
-  } else {
-    // Clean everything
+  } else if (cleanAll) {
     totalFreed += cleanSwiftBuilds();
     totalFreed += cleanPythonVenvs();
+    totalFreed += cleanNodeCache();
+    totalFreed += cleanDist();
+  } else {
+    // Safe default: keep bundled venv manifests so desktop dev can boot immediately.
+    totalFreed += cleanSwiftBuilds();
     totalFreed += cleanNodeCache();
     totalFreed += cleanDist();
   }

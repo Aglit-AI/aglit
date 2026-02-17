@@ -979,8 +979,8 @@ describe('Remote chat proxy session sync security', () => {
     const payload = (await response.json()) as { reason?: string; retryable?: boolean };
     expect(payload.reason).toBe('nonce_reused');
     expect(payload.retryable).toBe(true);
-    expect(forwardedNonceHeader).toBeNull();
-    expect(forwardedSignatureHeader).toBeNull();
+    expect(forwardedNonceHeader).toBe('reused-nonce');
+    expect(forwardedSignatureHeader).toBe('reused-signature');
     fetchSpy.mockRestore();
   });
 

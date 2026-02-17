@@ -21,6 +21,7 @@ import {
 } from '@aglit-ai/types';
 import { Brain, GripVertical, Settings, X } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { chatAPI } from '../../../api/chat-api';
 import { useConversationPipeline } from '../../../hooks/useConversationPipeline';
 import { useIntervalRotation } from '../../../hooks/useIntervalRotation';
@@ -274,6 +275,29 @@ const resolveSketchCanvasId = (
     }
   }
   return `sketch-${Date.now().toString(36)}`;
+};
+
+const resolveAttachmentAnalyticsType = (
+  attachment: Pick<AttachmentPayload, 'appId' | 'mimeType'>
+): 'file' | 'image' | 'camera' | 'audio' | 'sketch' => {
+  if (isSketchAttachmentPayload(attachment)) {
+    return 'sketch';
+  }
+  const appId = normalizeNonEmptyString(attachment.appId)?.toLowerCase();
+  if (appId === 'camera') {
+    return 'camera';
+  }
+  if (appId === 'microphone') {
+    return 'audio';
+  }
+  const mimeType = normalizeNonEmptyString(attachment.mimeType)?.toLowerCase();
+  if (mimeType?.startsWith('image/')) {
+    return 'image';
+  }
+  if (mimeType?.startsWith('audio/')) {
+    return 'audio';
+  }
+  return 'file';
 };
 
 const resolveStreamEntryRecency = (entry: LiveStream): number => {
@@ -742,8 +766,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const handleOpenSettings = useCallback(() => {
     // Allow opening settings even without a real session (agent-only mode)
     if (!settingsSessionId) return;
+    analyticsService.trackEvent('chat_settings_opened', {
+      chat_surface: isPublicLayout ? 'remote_chat' : windowed ? 'desktop_windowed' : 'desktop',
+      chat_mode: isVoiceMode ? 'voice' : 'text',
+      agent_id: currentSession?.agentId ?? initialSession?.agentId ?? agentId ?? undefined,
+      session_id: currentSession?.id ?? sessionId ?? initialSession?.id ?? undefined,
+      settings_session_id: settingsSessionId,
+    });
     openSettings(settingsSessionId);
-  }, [openSettings, settingsSessionId]);
+  }, [
+    openSettings,
+    settingsSessionId,
+    isPublicLayout,
+    windowed,
+    isVoiceMode,
+    currentSession?.agentId,
+    currentSession?.id,
+    initialSession?.agentId,
+    initialSession?.id,
+    agentId,
+    sessionId,
+  ]);
 
   const handleProviderUpgrade = useCallback(() => {
     if (!providerUpgradeUrl) {
@@ -1049,26 +1092,76 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
   ]);
 
+  const analyticsSessionId = useMemo(
+    () => sessionIdForStreams ?? currentSession?.id ?? sessionId ?? initialSession?.id ?? null,
+    [currentSession?.id, initialSession?.id, sessionId, sessionIdForStreams]
+  );
+  const analyticsAgentId = useMemo(
+    () => currentSession?.agentId ?? initialSession?.agentId ?? agentId ?? null,
+    [currentSession?.agentId, initialSession?.agentId, agentId]
+  );
+  const analyticsSurface = useMemo(() => {
+    if (isPublicLayout) {
+      return 'remote_chat';
+    }
+    return windowed ? 'desktop_windowed' : 'desktop';
+  }, [isPublicLayout, windowed]);
+  const analyticsChatMode: 'text' | 'voice' = isVoiceMode ? 'voice' : 'text';
+  const trackChatInteraction = useCallback(
+    (eventName: string, params?: Record<string, unknown>) => {
+      analyticsService.trackEvent(eventName, {
+        chat_surface: analyticsSurface,
+        chat_mode: analyticsChatMode,
+        agent_id: analyticsAgentId ?? undefined,
+        session_id: analyticsSessionId ?? undefined,
+        ...params,
+      });
+    },
+    [analyticsAgentId, analyticsChatMode, analyticsSessionId, analyticsSurface]
+  );
+
   const handleRemoteCameraRequest = useCallback(
     (_request: RemoteCameraRequest) => {
+      trackChatInteraction('chat_camera_capture_requested', {
+        source: 'remote_camera_prompt',
+      });
       const controls = remoteCameraControlsRef.current;
       if (!controls) {
+        trackChatInteraction('chat_camera_capture_failed', {
+          source: 'remote_camera_prompt',
+          reason: 'controls_unavailable',
+        });
         showError('Camera controls are unavailable. Please retry.');
         return;
       }
-      void controls.approvePendingRequest().catch(error => {
-        console.error('[ChatDialog] Failed to auto-start remote camera capture:', error);
-        showError('Unable to start camera capture. Please try again.');
-      });
+      void controls
+        .approvePendingRequest()
+        .then(() => {
+          trackChatInteraction('chat_camera_capture_started', {
+            source: 'remote_camera_prompt',
+          });
+        })
+        .catch(error => {
+          console.error('[ChatDialog] Failed to auto-start remote camera capture:', error);
+          trackChatInteraction('chat_camera_capture_failed', {
+            source: 'remote_camera_prompt',
+            reason: 'auto_start_failed',
+          });
+          showError('Unable to start camera capture. Please try again.');
+        });
     },
-    [showError]
+    [showError, trackChatInteraction]
   );
 
   const handleRemoteCameraError = useCallback(
     (error: string) => {
+      trackChatInteraction('chat_camera_capture_failed', {
+        source: 'remote_camera_prompt',
+        reason: error ? 'camera_error' : 'camera_unavailable',
+      });
       showError(error || 'Unable to access camera.');
     },
-    [showError]
+    [showError, trackChatInteraction]
   );
 
   const handleRemoteCameraApprovalControls = useCallback(
@@ -2937,6 +3030,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isOpen,
     liveStreams,
   });
+  const openLiveStreamWithTracking = useCallback(
+    (targetSessionId: string, streamId: string, source: string) => {
+      trackChatInteraction('chat_live_stream_opened', {
+        source,
+        stream_id: streamId,
+      });
+      handleOpenLiveStream(targetSessionId, streamId);
+    },
+    [handleOpenLiveStream, trackChatInteraction]
+  );
+  const closeLiveStreamWithTracking = useCallback(() => {
+    if (activeStreamId) {
+      trackChatInteraction('chat_live_stream_closed', {
+        stream_id: activeStreamId,
+      });
+    }
+    handleCloseLiveStream();
+  }, [activeStreamId, handleCloseLiveStream, trackChatInteraction]);
 
   // Ref for tracking last persisted layout (used below for layout persistence effect)
 
@@ -3281,12 +3392,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleFollowUpSuggestionClick = useCallback(
     (suggestion: string) => {
+      const normalizedSuggestion = suggestion.trim();
+      if (normalizedSuggestion.length > 0) {
+        trackChatInteraction('chat_follow_up_suggestion_selected', {
+          suggestion_length: normalizedSuggestion.length,
+        });
+      }
       // Show user message in avatar mode (like voice transcription)
-      if (isVoiceMode && suggestion.trim()) {
+      if (isVoiceMode && normalizedSuggestion) {
         if (lastUserMessageTimerRef.current) {
           clearTimeout(lastUserMessageTimerRef.current);
         }
-        setLastUserMessage(suggestion.trim());
+        setLastUserMessage(normalizedSuggestion);
         // Clear after 5 seconds
         lastUserMessageTimerRef.current = setTimeout(() => {
           setLastUserMessage(null);
@@ -3295,7 +3412,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       // Use handleExamplePhraseClick which auto-submits the message
       handleExamplePhraseClick(suggestion);
     },
-    [handleExamplePhraseClick, isVoiceMode]
+    [handleExamplePhraseClick, isVoiceMode, trackChatInteraction]
   );
 
   // Handle suggestion trigger from VoiceChatContainer
@@ -3553,9 +3670,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!streamId) {
         return;
       }
+      trackChatInteraction('chat_live_stream_opened', {
+        source: 'reasoning_preview',
+        stream_id: streamId,
+      });
       setActiveStreamId(streamId);
     },
-    [setActiveStreamId]
+    [setActiveStreamId, trackChatInteraction]
   );
 
   const findAssistantReasoningTarget = useCallback(
@@ -3742,6 +3863,33 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       showError,
       setCloseResourcesLoading,
     });
+  const handleTrackedCancelTodo = useCallback(
+    async (todoId: string) => {
+      trackChatInteraction('chat_todo_cancel_clicked', {
+        todo_id: todoId,
+      });
+      await handleCancelTodo(todoId);
+    },
+    [handleCancelTodo, trackChatInteraction]
+  );
+  const handleTrackedMarkTodoDone = useCallback(
+    async (todoId: string) => {
+      trackChatInteraction('chat_todo_mark_done_clicked', {
+        todo_id: todoId,
+      });
+      await handleMarkTodoDone(todoId);
+    },
+    [handleMarkTodoDone, trackChatInteraction]
+  );
+  const handleTrackedAddTodo = useCallback(
+    async (content: string) => {
+      trackChatInteraction('chat_todo_added', {
+        todo_length: content.trim().length,
+      });
+      await handleAddTodo(content);
+    },
+    [handleAddTodo, trackChatInteraction]
+  );
 
   const loadPublishAgent = useCallback(async (): Promise<ApiAgent | null> => {
     if (!currentSession?.agentId && !agentId) {
@@ -3810,18 +3958,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       },
     });
   const handleAutoApproveToggle = useCallback(
-    async (enabled: boolean) => {
+    async (enabled: boolean, source = 'unknown') => {
+      trackChatInteraction('chat_autopilot_toggled', {
+        source,
+        enabled: enabled ? 1 : 0,
+      });
       await handleAutoApproveChange(enabled);
     },
-    [handleAutoApproveChange]
+    [handleAutoApproveChange, trackChatInteraction]
   );
-  const handleAutopilotConfirmClose = useCallback((allowed: boolean) => {
-    if (autopilotConfirmResolverRef.current) {
-      autopilotConfirmResolverRef.current(allowed);
-      autopilotConfirmResolverRef.current = null;
-    }
-    setAutopilotConfirmOpen(false);
-  }, []);
+  const handleAutopilotConfirmClose = useCallback(
+    (allowed: boolean) => {
+      trackChatInteraction('chat_autopilot_confirm_closed', {
+        confirmed: allowed ? 1 : 0,
+      });
+      if (autopilotConfirmResolverRef.current) {
+        autopilotConfirmResolverRef.current(allowed);
+        autopilotConfirmResolverRef.current = null;
+      }
+      setAutopilotConfirmOpen(false);
+    },
+    [trackChatInteraction]
+  );
 
   const handleTtsVolumeChange = useCallback(
     (value: number) => {
@@ -3942,6 +4100,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // While a run is active, Enter/send should queue a follow-up message instead of
     // starting a fresh turn. Pending approvals are handled above as rejection text.
     if (trimmedMessage && isChatActive && !pendingAttachment) {
+      trackChatInteraction('chat_follow_up_queued', {
+        source: 'send_during_active_run',
+        message_length: trimmedMessage.length,
+      });
       await handleQueuePendingMessage();
       return;
     }
@@ -4034,6 +4196,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       setWaveSignal(prev => prev + 1);
     }
 
+    const attachmentTypes = Array.from(
+      new Set(attachmentPayloads.map(attachment => resolveAttachmentAnalyticsType(attachment)))
+    );
+    if (trimmedMessage.length > 0 || attachmentPayloads.length > 0) {
+      trackChatInteraction('chat_message_sent', {
+        source: 'send_button',
+        message_length: trimmedMessage.length,
+        attachment_count: attachmentPayloads.length,
+        has_attachments: attachmentPayloads.length > 0 ? 1 : 0,
+        attachment_types: attachmentTypes.join(',') || undefined,
+      });
+    }
+
     // Show user message briefly in avatar mode (like voice transcription)
     if (isVoiceMode && trimmedMessage) {
       // Interrupt any ongoing TTS playback when user sends a text message
@@ -4124,16 +4299,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     handleRejectTool,
     handleQueuePendingMessage,
     isChatActive,
+    trackChatInteraction,
   ]);
 
   const handleQueue = useCallback(async () => {
+    const trimmedMessage = message.trim();
+    if (trimmedMessage.length > 0) {
+      trackChatInteraction('chat_follow_up_queued', {
+        source: 'queue_button',
+        message_length: trimmedMessage.length,
+      });
+    }
     await handleQueueMessage();
-  }, [handleQueueMessage]);
+  }, [handleQueueMessage, message, trackChatInteraction]);
 
   const handleOpenTodoDialog = useCallback(() => {
+    trackChatInteraction('chat_queue_dialog_opened', {
+      source: 'voice_container',
+    });
     void refreshQueuedMessages();
     setTodoDialogSignal(prev => prev + 1);
-  }, [refreshQueuedMessages]);
+  }, [refreshQueuedMessages, trackChatInteraction]);
 
   const queueDisabled = queueing || message.trim().length === 0;
 
@@ -4735,6 +4921,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         visionProvider: nextSettings.visionProvider ?? undefined,
         visionModel: normalizeModelValue(nextSettings.visionModel) ?? undefined,
       };
+      const previousSettings: ProviderModelSettings = {
+        chatProvider: sessionProviderSettings.chatProvider ?? undefined,
+        chatModel: normalizeModelValue(sessionProviderSettings.chatModel) ?? undefined,
+        visionProvider: sessionProviderSettings.visionProvider ?? undefined,
+        visionModel: normalizeModelValue(sessionProviderSettings.visionModel) ?? undefined,
+      };
       const result = await executeTool({
         toolName: 'p1_chat',
         args: {
@@ -4762,12 +4954,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           providerSettings: cleanedSettings,
         },
       });
+
+      const changed =
+        previousSettings.chatProvider !== cleanedSettings.chatProvider ||
+        previousSettings.chatModel !== cleanedSettings.chatModel ||
+        previousSettings.visionProvider !== cleanedSettings.visionProvider ||
+        previousSettings.visionModel !== cleanedSettings.visionModel;
+
+      if (changed) {
+        analyticsService.trackEvent('session_provider_settings_changed', {
+          agent_id: normalizedAgentId,
+          session_id: effectiveSessionId,
+          previous_chat_provider: previousSettings.chatProvider ?? undefined,
+          previous_chat_model: previousSettings.chatModel ?? undefined,
+          previous_vision_provider: previousSettings.visionProvider ?? undefined,
+          previous_vision_model: previousSettings.visionModel ?? undefined,
+          chat_provider: cleanedSettings.chatProvider ?? undefined,
+          chat_model: cleanedSettings.chatModel ?? undefined,
+          vision_provider: cleanedSettings.visionProvider ?? undefined,
+          vision_model: cleanedSettings.visionModel ?? undefined,
+        });
+      }
     },
     [
       agentId,
       currentSession,
       effectiveSessionId,
       normalizeModelValue,
+      sessionProviderSettings,
       resolveFirstUnauthedProvider,
       restartWithMessage,
       sessionIsActive,
@@ -4808,12 +5022,34 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       ttsVolume,
     ]
   );
+  const handleAgentViewUserActionsChange = useCallback(
+    (value: boolean) => {
+      setShareUserActionsWithAgent(value);
+      trackChatInteraction('chat_read_only_mode_changed', {
+        allow_agent_view_user_actions: value ? 1 : 0,
+        read_only_enabled: value ? 0 : 1,
+      });
+    },
+    [trackChatInteraction]
+  );
+  const handleShowHiddenMessagesChange = useCallback(
+    (value: boolean) => {
+      setShowHiddenMessages(value);
+      trackChatInteraction('chat_hidden_messages_visibility_changed', {
+        show_hidden_messages: value ? 1 : 0,
+      });
+    },
+    [trackChatInteraction]
+  );
   const settingsHandlers = useMemo(
     () => ({
       onCloseResources: canUseSessionActions ? handleCloseResources : undefined,
       onSaveChatTitle: canRename ? handleSaveChatTitle : undefined,
       onDeleteChat: canUseSessionActions
         ? () => {
+            trackChatInteraction('chat_delete_dialog_opened', {
+              source: 'settings_dialog',
+            });
             setDeleteDialogOpen(true);
           }
         : undefined,
@@ -4821,9 +5057,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         setToolPageToolId(toolId);
         setCurrentView('tools-builtin');
       },
-      onAutoApproveChange: handleAutoApproveToggle,
-      onAgentViewUserActionsChange: setShareUserActionsWithAgent,
-      onShowHiddenMessagesChange: setShowHiddenMessages,
+      onAutoApproveChange: (value: boolean) => {
+        void handleAutoApproveToggle(value, 'settings_dialog');
+      },
+      onAgentViewUserActionsChange: handleAgentViewUserActionsChange,
+      onShowHiddenMessagesChange: handleShowHiddenMessagesChange,
       sessionProviderSettings,
       onProviderSettingsChange: handleProviderSettingsChange,
       providerSettingsDisabled: sessionIsActive || !canUseSessionActions,
@@ -4831,18 +5069,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         ? 'Stop the session before changing providers.'
         : 'Session is not ready for provider updates.',
       voiceControls,
+      analyticsContext: {
+        chatSurface: analyticsSurface,
+        chatMode: analyticsChatMode,
+        sessionId: analyticsSessionId,
+        agentId: analyticsAgentId,
+      },
     }),
     [
+      analyticsAgentId,
+      analyticsSessionId,
+      analyticsSurface,
       canUseSessionActions,
       canRename,
       handleCloseResources,
       handleSaveChatTitle,
       handleAutoApproveToggle,
-      setShareUserActionsWithAgent,
-      setShowHiddenMessages,
+      handleAgentViewUserActionsChange,
+      handleShowHiddenMessagesChange,
       setCurrentView,
       setToolPageToolId,
       setDeleteDialogOpen,
+      trackChatInteraction,
+      analyticsChatMode,
       sessionIsActive,
       sessionProviderSettings,
       handleProviderSettingsChange,
@@ -4956,7 +5205,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
           onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
           autopilotEnabled={autoApproveTools}
-          onAutopilotToggle={handleAutoApproveToggle}
+          onAutopilotToggle={value => {
+            void handleAutoApproveToggle(value, 'header');
+          }}
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
@@ -5029,7 +5280,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                         }
                       ).electronAPI;
                       if (windowed) {
-                        handleOpenLiveStream(previewSessionId, stream.streamId);
+                        openLiveStreamWithTracking(
+                          previewSessionId,
+                          stream.streamId,
+                          'collapsed_preview'
+                        );
                         return;
                       }
                       if (electronAPI?.avatarMode?.enable) {
@@ -5038,10 +5293,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                             skipMinimize: true,
                           })
                           .catch(() => {
-                            handleOpenLiveStream(previewSessionId, stream.streamId);
+                            openLiveStreamWithTracking(
+                              previewSessionId,
+                              stream.streamId,
+                              'collapsed_preview'
+                            );
                           });
                       } else {
-                        handleOpenLiveStream(previewSessionId, stream.streamId);
+                        openLiveStreamWithTracking(
+                          previewSessionId,
+                          stream.streamId,
+                          'collapsed_preview'
+                        );
                       }
                     }}
                   />
@@ -5118,6 +5381,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       }
                       onOpenTodoDialog={handleOpenTodoDialog}
                       compactSizing={useUniversalWindowedSizing}
+                      analyticsContext={{
+                        chatSurface: analyticsSurface,
+                        chatMode: analyticsChatMode,
+                        sessionId: analyticsSessionId,
+                        agentId: analyticsAgentId,
+                      }}
                     />
                   </div>
                 ) : null}
@@ -5167,6 +5436,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   }
                   onOpenTodoDialog={handleOpenTodoDialog}
                   compactSizing={useUniversalWindowedSizing}
+                  analyticsContext={{
+                    chatSurface: analyticsSurface,
+                    chatMode: analyticsChatMode,
+                    sessionId: analyticsSessionId,
+                    agentId: analyticsAgentId,
+                  }}
                 />
               </div>
             )}
@@ -5216,10 +5491,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               resolveStreamById: timelineStreamResolver ?? undefined,
               sessionId: sessionIdForStreams,
               onViewStream: handleReasoningStreamPreview,
-              onViewToolExecution: handleViewToolExecution,
-              onCancelTodo: handleCancelTodo,
-              onMarkTodoDone: handleMarkTodoDone,
-              onAddTodo: handleAddTodo,
+              onViewToolExecution: executionId => {
+                trackChatInteraction('chat_tool_execution_viewed', {
+                  execution_id: executionId,
+                  source: 'todo_dialog',
+                });
+                handleViewToolExecution(executionId);
+              },
+              onCancelTodo: handleTrackedCancelTodo,
+              onMarkTodoDone: handleTrackedMarkTodoDone,
+              onAddTodo: handleTrackedAddTodo,
             },
           }}
         />
@@ -5262,11 +5543,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const deleteDialog = (
     <ChatDeleteDialog
       isOpen={deleteDialogOpen}
-      onClose={() => setDeleteDialogOpen(false)}
+      onClose={() => {
+        trackChatInteraction('chat_delete_dialog_closed', {});
+        setDeleteDialogOpen(false);
+      }}
       sessionId={currentSession?.id ?? sessionId ?? null}
       agentId={agentId}
       beforeDelete={abortStreaming}
       onDeleted={() => {
+        trackChatInteraction('chat_deleted', {});
         if (onChatDeleted) {
           onChatDeleted();
         } else {
@@ -5285,6 +5570,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Don't show in main app when overlay is active - overlay handles approvals
     !avatarOverlayActive
   );
+  const lastTrackedApprovalDialogIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const approvalId = effectivePendingApproval?.id ?? null;
+    if (!shouldShowApprovalDialog || !approvalId) {
+      return;
+    }
+    if (lastTrackedApprovalDialogIdRef.current === approvalId) {
+      return;
+    }
+    lastTrackedApprovalDialogIdRef.current = approvalId;
+    trackChatInteraction('chat_tool_approval_shown', {
+      approval_id: approvalId,
+      tool_name:
+        effectivePendingApproval?.tool?.name ??
+        effectivePendingApproval?.tool?.resolvedId ??
+        undefined,
+    });
+  }, [effectivePendingApproval, shouldShowApprovalDialog, trackChatInteraction]);
 
   const approvalPreview = useMemo<{
     frameSrc: string | null;
@@ -5395,12 +5698,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
 
   const handleCloseApprovalDialog = useCallback(() => {
+    if (effectivePendingApproval) {
+      trackChatInteraction('chat_tool_approval_dismissed', {
+        approval_id: effectivePendingApproval.id,
+        tool_name:
+          effectivePendingApproval.tool?.name ??
+          effectivePendingApproval.tool?.resolvedId ??
+          undefined,
+      });
+    }
     if (effectivePendingApprovalId) {
       setDismissedApprovalId(effectivePendingApprovalId);
     }
     setStickyPendingApproval(null);
     setShowAvatarApprovalDialog(false);
-  }, [effectivePendingApprovalId]);
+  }, [effectivePendingApproval, effectivePendingApprovalId, trackChatInteraction]);
 
   // Build mock execution for approval dialog
   const approvalMockExecution = useMemo<ToolExecutionRecord | null>(() => {
@@ -5458,6 +5770,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             // Capture the approval ID before closing
             const approvalId = effectivePendingApproval.id;
             const approvalData = effectivePendingApproval;
+            trackChatInteraction('chat_tool_approved', {
+              approval_id: approvalId,
+              tool_name: approvalData.tool?.name ?? approvalData.tool?.resolvedId ?? undefined,
+            });
             // Close dialog immediately to prevent race conditions when new approvals arrive
             handleCloseApprovalDialog();
             const manualActionId =
@@ -5470,6 +5786,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onReject={() => {
           if (effectivePendingApproval) {
             const approvalData = effectivePendingApproval;
+            trackChatInteraction('chat_tool_rejected', {
+              approval_id: approvalData.id,
+              tool_name: approvalData.tool?.name ?? approvalData.tool?.resolvedId ?? undefined,
+            });
             handleCloseApprovalDialog();
             void requestToolRejection(approvalData.id, {
               pendingApproval: approvalData,
@@ -5480,9 +5800,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isRejecting={approvalLoadingState.isRejecting}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
         onApproveAll={() => {
+          trackChatInteraction('chat_tool_approve_all_clicked', {
+            approval_id: effectivePendingApproval?.id ?? undefined,
+          });
           void handleAvatarApproveAllTools();
         }}
-        onAutopilot={() => handleAutoApproveToggle(!autoApproveTools)}
+        onAutopilot={() => {
+          void handleAutoApproveToggle(!autoApproveTools, 'voice_panel');
+        }}
         isAutopilotEnabled={autoApproveTools}
       />
     ) : null;
@@ -5646,7 +5971,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           event={activeStream}
           attachmentSessionId={attachmentSessionId}
           variant="full"
-          onClose={handleCloseLiveStream}
+          onClose={closeLiveStreamWithTracking}
           showControls={true}
           className="w-full h-full"
         />
@@ -5748,7 +6073,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   type="button"
                   role="switch"
                   aria-checked={autoApproveTools}
-                  onClick={() => handleAutoApproveToggle(!autoApproveTools)}
+                  onClick={() => {
+                    void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
+                  }}
                   disabled={!allowSessionActions}
                   className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
                     autoApproveTools
@@ -5776,7 +6103,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               {/* Memory button */}
               <button
                 type="button"
-                onClick={() => setIsMemoryDialogOpen(true)}
+                onClick={() => {
+                  trackChatInteraction('chat_memory_dialog_opened', {
+                    source: 'overlay_header',
+                  });
+                  setIsMemoryDialogOpen(true);
+                }}
                 className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
                 title="Agent Memory"
                 aria-label="Agent Memory"
@@ -5796,6 +6128,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               ) : null}
               <button
                 onClick={() => {
+                  trackChatInteraction('chat_window_close_clicked', {
+                    source: 'overlay_header',
+                  });
                   // Close the overlay window completely
                   const avatarOverlayAPI = (
                     window as unknown as {
@@ -5834,7 +6169,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {expandedStreamDialog}
           <AgentMemoryDialog
             isOpen={isMemoryDialogOpen}
-            onClose={() => setIsMemoryDialogOpen(false)}
+            onClose={() => {
+              trackChatInteraction('chat_memory_dialog_closed', {
+                source: 'overlay_dialog',
+              });
+              setIsMemoryDialogOpen(false);
+            }}
             agentId={agentId}
             agentName={resolvedAgentName}
           />

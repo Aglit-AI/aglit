@@ -5,6 +5,7 @@ import { Excalidraw, getNonDeletedElements } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { Pencil } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSketchStreamStore } from '../../../stores/sketchStreamStore';
@@ -120,13 +121,25 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         ? event.sessionId.trim()
         : null;
     const targetSessionId = normalizedAttachmentSessionId ?? normalizedEventSessionId;
+    analyticsService.trackEvent('chat_sketch_attach_clicked', {
+      session_id: targetSessionId ?? undefined,
+      stream_id: event.streamId,
+    });
 
     if (!targetSessionId) {
+      analyticsService.trackEvent('chat_sketch_attach_failed', {
+        reason: 'missing_session',
+      });
       showError('Could not attach sketch because the chat session is missing.');
       return;
     }
     const api = excalidrawApiRef.current;
     if (!api) {
+      analyticsService.trackEvent('chat_sketch_attach_failed', {
+        session_id: targetSessionId,
+        stream_id: event.streamId,
+        reason: 'canvas_not_ready',
+      });
       showError('Sketch canvas is still loading. Try again in a moment.');
       return;
     }
@@ -163,15 +176,34 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         windowName: event.windowName || SKETCH_WINDOW_NAME,
       });
       if ('error' in result) {
+        analyticsService.trackEvent('chat_sketch_attach_failed', {
+          session_id: targetSessionId,
+          stream_id: event.streamId,
+          reason: 'attachment_build_failed',
+        });
         showError(result.error ?? 'Failed to attach sketch');
         return;
       }
 
       setPendingAttachment(targetSessionId, result.attachment);
+      analyticsService.trackEvent('chat_attachment_selected', {
+        session_id: targetSessionId,
+        source: 'sketch_window',
+        attachment_type: 'sketch',
+      });
+      analyticsService.trackEvent('chat_sketch_attach_succeeded', {
+        session_id: targetSessionId,
+        stream_id: event.streamId,
+      });
       showInfo('Sketch attached to your next message.');
       onClose?.();
     } catch (error) {
       console.error('Failed to attach sketch:', error);
+      analyticsService.trackEvent('chat_sketch_attach_failed', {
+        session_id: targetSessionId,
+        stream_id: event.streamId,
+        reason: 'unexpected_error',
+      });
       showError('Failed to attach sketch. Please try again.');
     } finally {
       setIsAttaching(false);

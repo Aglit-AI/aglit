@@ -13,6 +13,7 @@ import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { useAuth } from '../../../hooks/useAuth';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
@@ -991,6 +992,12 @@ interface TextChatTimelineProps {
   hidePrewarmGreeting?: boolean;
   /** Force compact timeline spacing regardless of viewport breakpoints. */
   compactSizing?: boolean;
+  analyticsContext?: {
+    chatSurface?: string;
+    chatMode?: 'text' | 'voice';
+    sessionId?: string | null;
+    agentId?: string | null;
+  };
 }
 
 export type AssistantChainMessage = SessionConversation['messages'][number] & {
@@ -1380,6 +1387,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   onOpenTodoDialog,
   hidePrewarmGreeting = false,
   compactSizing = false,
+  analyticsContext,
 }: TextChatTimelineProps) {
   // ============================================================================
   // Store reads - session data
@@ -1429,6 +1437,27 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (session.agentName) return session.agentName;
     return null;
   }, [agent?.name, session.agentName]);
+
+  const analyticsSessionId = analyticsContext?.sessionId ?? session.id ?? sessionId;
+  const analyticsAgentId = analyticsContext?.agentId ?? session.agentId ?? agentId;
+
+  const trackTimelineEvent = useCallback(
+    (eventName: string, params?: Record<string, unknown>) => {
+      analyticsService.trackEvent(eventName, {
+        chat_surface: analyticsContext?.chatSurface,
+        chat_mode: analyticsContext?.chatMode,
+        session_id: analyticsSessionId || undefined,
+        agent_id: analyticsAgentId || undefined,
+        ...params,
+      });
+    },
+    [
+      analyticsAgentId,
+      analyticsContext?.chatMode,
+      analyticsContext?.chatSurface,
+      analyticsSessionId,
+    ]
+  );
 
   // Check if we should hide prewarm assistant content (including streaming text)
   // This matches the logic in buildTimelineItems for consistency
@@ -1581,9 +1610,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const [assistantDialogTargetKey, setAssistantDialogTargetKey] = useState<string | null>(null);
   const assistantDialogOpenRef = useRef(false);
   const assistantDialogScrollRef = useRef<HTMLDivElement | null>(null);
+  const toolDetailOpenRef = useRef(false);
+  const lastRenderedAssistantKeyRef = useRef<string | null>(null);
+  const thinkingBannerVisibleRef = useRef(false);
+  const streamingPreviewVisibleRef = useRef(false);
   useEffect(() => {
     const isOpen = Boolean(assistantDialogPayload);
     if (isOpen && !assistantDialogOpenRef.current) {
+      trackTimelineEvent('chat_assistant_reasoning_dialog_opened');
       onAssistantDialogOpen?.();
       // Scroll to bottom when dialog opens
       requestAnimationFrame(() => {
@@ -1592,9 +1626,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             assistantDialogScrollRef.current.scrollHeight;
         }
       });
+    } else if (!isOpen && assistantDialogOpenRef.current) {
+      trackTimelineEvent('chat_assistant_reasoning_dialog_closed');
     }
     assistantDialogOpenRef.current = isOpen;
-  }, [assistantDialogPayload, onAssistantDialogOpen]);
+  }, [assistantDialogPayload, onAssistantDialogOpen, trackTimelineEvent]);
   const previousStreamingRef = useRef<boolean>(false);
 
   const selectedToolPreview = useMemo<ToolPreviewData | null>(() => {
@@ -1839,34 +1875,39 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Memoize the select handler to prevent re-renders of child buttons
   const handlePhraseSelect = useCallback(
     (phrase: string) => {
+      trackTimelineEvent('chat_example_phrase_selected', {
+        phrase_length: phrase.length,
+      });
       onExamplePhraseSelect?.(phrase);
     },
-    [onExamplePhraseSelect]
+    [onExamplePhraseSelect, trackTimelineEvent]
   );
 
   const handleExamplePrev = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {
       return;
     }
+    trackTimelineEvent('chat_example_carousel_navigated', { direction: 'prev' });
     setExampleOffset(prev => {
       if (prev === 0) {
         return prev;
       }
       return Math.max(prev - visibleExampleCount, 0);
     });
-  }, [examplePhraseCount, visibleExampleCount]);
+  }, [examplePhraseCount, trackTimelineEvent, visibleExampleCount]);
 
   const handleExampleNext = useCallback(() => {
     if (examplePhraseCount <= visibleExampleCount) {
       return;
     }
+    trackTimelineEvent('chat_example_carousel_navigated', { direction: 'next' });
     setExampleOffset(prev => {
       if (prev >= maxExampleOffset) {
         return prev;
       }
       return Math.min(prev + visibleExampleCount, maxExampleOffset);
     });
-  }, [examplePhraseCount, maxExampleOffset, visibleExampleCount]);
+  }, [examplePhraseCount, maxExampleOffset, trackTimelineEvent, visibleExampleCount]);
 
   const handleAssistantCardClick = useCallback(
     (messageKey: string, fallbackMessage: AssistantChainMessage) => {
@@ -1936,6 +1977,30 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     setAssistantDialogTargetKey(null);
     setAssistantDialogPayload(null);
   }, []);
+
+  const handleToolBadgeClick = useCallback(
+    (tool: ToolExecutionRecord) => {
+      trackTimelineEvent('chat_tool_badge_clicked', {
+        tool_id: tool.toolId ?? tool.toolName ?? undefined,
+        tool_name: tool.toolName ?? undefined,
+      });
+      setSelectedTool(tool);
+    },
+    [trackTimelineEvent]
+  );
+
+  useEffect(() => {
+    const isOpen = Boolean(selectedTool);
+    if (isOpen && selectedTool && !toolDetailOpenRef.current) {
+      trackTimelineEvent('chat_tool_detail_dialog_opened', {
+        tool_id: selectedTool.toolId ?? selectedTool.toolName ?? undefined,
+        tool_name: selectedTool.toolName ?? undefined,
+      });
+    } else if (!isOpen && toolDetailOpenRef.current) {
+      trackTimelineEvent('chat_tool_detail_dialog_closed');
+    }
+    toolDetailOpenRef.current = isOpen;
+  }, [selectedTool, trackTimelineEvent]);
 
   const scrollToTimelineEnd = useCallback(
     (behavior: 'smooth' | 'auto' = 'smooth') => {
@@ -2161,7 +2226,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         collapsedMessages={collapsedMessages}
         onToggleMessageCollapsed={onToggleMessageCollapsed}
         formatTimestamp={formatTimestamp}
-        onToolBadgeClick={setSelectedTool}
+        onToolBadgeClick={handleToolBadgeClick}
         onAssistantCardClick={handleAssistantCardClick}
         isSessionActive={isSessionActive}
         wasSessionManuallyStopped={wasSessionManuallyStopped}
@@ -2207,6 +2272,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     if (!onLoadOlderHistory || loadingOlderHistory) {
       return;
     }
+    trackTimelineEvent('chat_history_load_older_clicked');
 
     const container = scrollContainerRef.current;
     if (container) {
@@ -2218,7 +2284,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     await Promise.resolve(onLoadOlderHistory());
-  }, [loadingOlderHistory, onLoadOlderHistory]);
+  }, [loadingOlderHistory, onLoadOlderHistory, trackTimelineEvent]);
 
   useEffect(() => {
     return () => {
@@ -2242,6 +2308,125 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       );
     });
   }, [displayItems, session.id, renderTimelineItem]);
+
+  const hidePrewarmStreaming =
+    !showHiddenMessages &&
+    session.sessionContext?.hiddenUntilUserMessage === true &&
+    !hasVisibleUserMessage;
+
+  // Check if we have meaningful streaming text to display
+  const lastUserIndex = displayItems.reduce<number>(
+    (lastIndex, item, index) =>
+      item.type === 'message' && item.data?.role === 'user' ? index : lastIndex,
+    -1
+  );
+  const lastAssistantIndex = displayItems.reduce<number>(
+    (lastIndex, item, index) =>
+      item.type === 'message' && item.data?.role === 'assistant' ? index : lastIndex,
+    -1
+  );
+  const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
+  const hasStreamingText = Boolean(
+    streamingText &&
+    streamingText.trim().length > 0 &&
+    !streamingText.trim().startsWith('{') &&
+    !streamingText.trim().startsWith('[') &&
+    !hidePrewarmStreaming &&
+    !hasAssistantAfterLastUser
+  );
+
+  // Strip TTS formatting and substitute knowledge variables for clean display
+  const cleanStreamingText = streamingText
+    ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
+    : '';
+
+  // Keep hook order stable across empty/non-empty timeline renders.
+  const showThinkingBanner = showStreamingBanner && !shouldShowPendingApprovalBanner;
+  const latestRenderedAssistantMessage = useMemo(() => {
+    for (let i = displayItems.length - 1; i >= 0; i -= 1) {
+      const item = displayItems[i];
+      if (item.type === 'message' && item.data?.role === 'assistant') {
+        return item.data as AssistantChainMessage;
+      }
+    }
+    return null;
+  }, [displayItems]);
+  const latestRenderedAssistantKey = useMemo(() => {
+    if (!latestRenderedAssistantMessage) {
+      return null;
+    }
+    return buildAssistantMessageKey(latestRenderedAssistantMessage);
+  }, [latestRenderedAssistantMessage]);
+  const streamingPreviewVisible = Boolean(hasStreamingText && cleanStreamingText);
+
+  useEffect(() => {
+    if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey) {
+      return;
+    }
+    if (lastRenderedAssistantKeyRef.current === latestRenderedAssistantKey) {
+      return;
+    }
+    lastRenderedAssistantKeyRef.current = latestRenderedAssistantKey;
+
+    const messageType =
+      (latestRenderedAssistantMessage as { messageType?: string }).messageType === 'message'
+        ? 'final'
+        : 'thought';
+    const toolCount = Array.isArray(latestRenderedAssistantMessage.tools)
+      ? latestRenderedAssistantMessage.tools.length
+      : 0;
+
+    trackTimelineEvent('chat_response_message_rendered', {
+      message_type: messageType,
+      tool_count: toolCount,
+      is_final: messageType === 'final' ? 1 : 0,
+    });
+  }, [latestRenderedAssistantKey, latestRenderedAssistantMessage, trackTimelineEvent]);
+
+  useEffect(() => {
+    if (showThinkingBanner && !thinkingBannerVisibleRef.current) {
+      trackTimelineEvent('chat_response_thinking_visible', {
+        is_streaming: isStreaming ? 1 : 0,
+      });
+    }
+    thinkingBannerVisibleRef.current = showThinkingBanner;
+  }, [isStreaming, showThinkingBanner, trackTimelineEvent]);
+
+  useEffect(() => {
+    if (streamingPreviewVisible && !streamingPreviewVisibleRef.current) {
+      trackTimelineEvent('chat_response_streaming_preview_visible');
+    }
+    streamingPreviewVisibleRef.current = streamingPreviewVisible;
+  }, [streamingPreviewVisible, trackTimelineEvent]);
+
+  const thinkingText = 'thinking…';
+  const thinkingBannerElement = showThinkingBanner ? (
+    <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
+      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
+          <Bot size={14} className="text-emerald-400" />
+          <span className="text-xs font-semibold uppercase text-emerald-300">
+            {derivedAgentName}
+          </span>
+          <span className="text-xs text-emerald-200/80">{thinkingText}</span>
+          <span className="ml-auto flex gap-1">
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '0ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '150ms' }}
+            />
+            <span
+              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
+              style={{ animationDelay: '300ms' }}
+            />
+          </span>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   if (displayItems.length === 0) {
     // Show pending approval banner instead of thinking banner when there's a pending tool (regardless of streaming state)
@@ -2410,7 +2595,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                         <button
                           key={key}
                           type="button"
-                          onClick={() => onExamplePhraseSelect?.(phrase)}
+                          onClick={() => handlePhraseSelect(phrase)}
                           className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                         >
                           "{phrase}"
@@ -2474,39 +2659,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       </div>
     </div>
   ) : null;
-
-  const hidePrewarmStreaming =
-    !showHiddenMessages &&
-    session.sessionContext?.hiddenUntilUserMessage === true &&
-    !hasVisibleUserMessage;
-
-  // Check if we have meaningful streaming text to display
-  const lastUserIndex = displayItems.reduce<number>(
-    (lastIndex, item, index) =>
-      item.type === 'message' && item.data?.role === 'user' ? index : lastIndex,
-    -1
-  );
-  const lastAssistantIndex = displayItems.reduce<number>(
-    (lastIndex, item, index) =>
-      item.type === 'message' && item.data?.role === 'assistant' ? index : lastIndex,
-    -1
-  );
-  const hasAssistantAfterLastUser = lastAssistantIndex > lastUserIndex;
-  const hasStreamingText = Boolean(
-    streamingText &&
-    streamingText.trim().length > 0 &&
-    !streamingText.trim().startsWith('{') &&
-    !streamingText.trim().startsWith('[') &&
-    !hidePrewarmStreaming &&
-    !hasAssistantAfterLastUser
-  );
-
   // Streaming text element - styled to match regular assistant messages
   // Shows at most 3 lines of streaming text, no animated dots
-  // Strip TTS formatting and substitute knowledge variables for clean display
-  const cleanStreamingText = streamingText
-    ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
-    : '';
   const streamingTextElement =
     hasStreamingText && cleanStreamingText ? (
       <div className="pb-2 last:pb-0">
@@ -2530,38 +2684,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       </div>
     ) : null;
-
-  // Thinking banner shown at bottom of timeline when session is active
-  // Don't show thinking banner when there's a pending approval (show approval banner instead)
-  const showThinkingBanner = showStreamingBanner && !shouldShowPendingApprovalBanner;
-  const thinkingText = 'thinking…';
-  const thinkingBannerElement = showThinkingBanner ? (
-    <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-        <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
-          <Bot size={14} className="text-emerald-400" />
-          <span className="text-xs font-semibold uppercase text-emerald-300">
-            {derivedAgentName}
-          </span>
-          <span className="text-xs text-emerald-200/80">{thinkingText}</span>
-          <span className="ml-auto flex gap-1">
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '0ms' }}
-            />
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '150ms' }}
-            />
-            <span
-              className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
-              style={{ animationDelay: '300ms' }}
-            />
-          </span>
-        </div>
-      </div>
-    </div>
-  ) : null;
 
   return (
     <Fragment>

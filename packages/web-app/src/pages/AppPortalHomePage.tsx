@@ -61,6 +61,7 @@ import {
   setLanguagePreference,
   useTypedTranslation,
 } from '../i18n';
+import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   type DesktopPlatform,
@@ -316,6 +317,10 @@ export function AppPortalHomePage() {
     setLanguagePref(preference);
     setLanguagePreference(preference);
     setShowLanguageDropdown(false);
+    trackEvent('language_change', {
+      preference,
+      surface: 'account_drawer',
+    });
   }, []);
 
   const currentLanguageLabel = useMemo(() => {
@@ -350,6 +355,14 @@ export function AppPortalHomePage() {
       mode: 'text',
     });
     const url = new URL(path, window.location.origin);
+    trackEvent('build_shortcut_click', {
+      context_id: contextId,
+      surface: 'home_build_section',
+    });
+    trackLinkClick('build_shortcut_navigate', url.toString(), {
+      context_id: contextId,
+      surface: 'home_build_section',
+    });
     window.location.assign(url.toString());
   }, []);
 
@@ -424,8 +437,16 @@ export function AppPortalHomePage() {
   const isOnLastChatPage = reachedLastLoadedPage && !hasMoreChatsAvailable;
 
   const handleChatPrev = useCallback(() => {
+    if (chatPage <= 0) {
+      return;
+    }
+    trackEvent('chat_history_pagination_click', {
+      direction: 'prev',
+      current_page: chatPage,
+      surface: 'nav_drawer',
+    });
     setChatPage(prev => Math.max(0, prev - 1));
-  }, []);
+  }, [chatPage]);
 
   const loadChats = useCallback(
     async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
@@ -565,6 +586,13 @@ export function AppPortalHomePage() {
       void loadChats(nextLimit, { incremental: true });
     }
 
+    trackEvent('chat_history_pagination_click', {
+      direction: 'next',
+      current_page: chatPage,
+      next_page: nextPage,
+      surface: 'nav_drawer',
+      load_more: hasMoreChatsAvailable && itemsNeededForNextPage > chats.length,
+    });
     setChatPage(nextPage);
   }, [
     chatFetchInFlightRef,
@@ -578,11 +606,17 @@ export function AppPortalHomePage() {
   ]);
 
   const openAgentChat = useCallback(
-    (agent: RemoteAgentSummary, mode: 'text' | 'voice' = 'text', scenarioId?: string | null) => {
+    (
+      agent: RemoteAgentSummary,
+      mode: 'text' | 'voice' = 'text',
+      scenarioId?: string | null,
+      launchSource = 'agent_card'
+    ) => {
       if (!agent.id) {
         return;
       }
 
+      let targetUrl: string;
       const builderContext = getBuilderContextForAgentId(agent.id);
       if (builderContext) {
         const contextPayload = resolveRootAgentContext(builderContext.contextId);
@@ -592,18 +626,28 @@ export function AppPortalHomePage() {
           mode,
           ...(scenarioId ? { scenarioId } : {}),
         });
-        const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
-        window.location.assign(targetUrl);
-        return;
+        targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
+      } else {
+        // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
+        const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
+        targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id, {
+          examplePhraseFilter,
+          mode,
+          ...(scenarioId ? { scenarioId } : {}),
+        })}`;
       }
 
-      // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
-      const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
-      const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(agent.id, {
-        examplePhraseFilter,
+      trackEvent('chat_launch_click', {
         mode,
-        ...(scenarioId ? { scenarioId } : {}),
-      })}`;
+        launch_source: launchSource,
+        agent_id: agent.id,
+        has_scenario: Boolean(scenarioId),
+        scenario_id: scenarioId || undefined,
+      });
+      trackLinkClick('chat_launch_navigate', targetUrl, {
+        mode,
+        launch_source: launchSource,
+      });
       window.location.assign(targetUrl);
     },
     []
@@ -620,6 +664,13 @@ export function AppPortalHomePage() {
         mode: 'text',
       });
       const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
+      trackEvent('chat_open_existing_click', {
+        source: 'conversation_list',
+        agent_id: conversation.agentId,
+      });
+      trackLinkClick('chat_open_existing_navigate', targetUrl, {
+        source: 'conversation_list',
+      });
       window.location.assign(targetUrl);
       return;
     }
@@ -629,13 +680,20 @@ export function AppPortalHomePage() {
       mode: 'text',
     })}`;
 
+    trackEvent('chat_open_existing_click', {
+      source: 'conversation_list',
+      agent_id: conversation.agentId,
+    });
+    trackLinkClick('chat_open_existing_navigate', targetUrl, {
+      source: 'conversation_list',
+    });
     window.location.assign(targetUrl);
   }, []);
 
   const handleScenarioSelect = useCallback(
     (agent: RemoteAgentSummary, mode: 'text' | 'voice', scenario: AgentScenario) => {
       setOpenScenarioMenu(null);
-      openAgentChat(agent, mode, scenario.id);
+      openAgentChat(agent, mode, scenario.id, 'scenario_dropdown');
     },
     [openAgentChat]
   );
@@ -657,7 +715,7 @@ export function AppPortalHomePage() {
       return (
         <button
           type="button"
-          onClick={() => openAgentChat(agent, mode)}
+          onClick={() => openAgentChat(agent, mode, null, 'agent_card_primary')}
           className={`${buttonClass} rounded-xl`}
         >
           {icon}
@@ -670,7 +728,7 @@ export function AppPortalHomePage() {
         <div className="flex">
           <button
             type="button"
-            onClick={() => openAgentChat(agent, mode)}
+            onClick={() => openAgentChat(agent, mode, null, 'agent_card_primary')}
             className={`${buttonClass} rounded-l-xl`}
           >
             {icon}
@@ -839,6 +897,10 @@ export function AppPortalHomePage() {
       !openedAnywhereAccessDialogRef.current
     ) {
       openedAnywhereAccessDialogRef.current = true;
+      trackEvent('anywhere_access_dialog_open_click', {
+        reason: 'device_setup_required',
+        source: 'home_page_state',
+      });
       setShowAnywhereAccessDialog(true);
     }
   }, [agentsError, chatsError]);
@@ -849,6 +911,10 @@ export function AppPortalHomePage() {
     const params = new URLSearchParams(window.location.search);
     if (params.get('showSetupDialog') === 'true' && !openedAnywhereAccessDialogRef.current) {
       openedAnywhereAccessDialogRef.current = true;
+      trackEvent('anywhere_access_dialog_open_click', {
+        reason: 'query_param',
+        source: 'mobile_embed',
+      });
       setShowAnywhereAccessDialog(true);
     }
   }, []);
@@ -889,6 +955,10 @@ export function AppPortalHomePage() {
 
           // Key is actually missing - need to re-authenticate
           console.warn('[AppPortalHomePage] Encryption key missing from IndexedDB, showing setup');
+          trackEvent('anywhere_access_dialog_open_click', {
+            reason: 'missing_encryption_key',
+            source: 'remote_session_auth_required',
+          });
           clearRemoteSession();
           setShowAnywhereAccessDialog(true);
         });
@@ -914,6 +984,10 @@ export function AppPortalHomePage() {
         clearRemoteSession();
         void clearEncryptionKey().catch(err => {
           console.warn('[AppPortalHomePage] Failed to clear encryption key:', err);
+        });
+        trackEvent('anywhere_access_dialog_open_click', {
+          reason,
+          source: 'remote_session_auth_required',
         });
         setShowAnywhereAccessDialog(true);
       } else {
@@ -1155,16 +1229,27 @@ export function AppPortalHomePage() {
   const handleGoogleSignIn = useCallback(() => {
     setIsSigningIn(true);
     setSigningInProvider('google');
+    trackEvent('login_click', {
+      provider: 'google',
+      surface: 'app_portal_account_drawer',
+    });
     signIn();
   }, [signIn]);
 
   const handleAppleSignIn = useCallback(() => {
     setIsSigningIn(true);
     setSigningInProvider('apple');
+    trackEvent('login_click', {
+      provider: 'apple',
+      surface: 'app_portal_account_drawer',
+    });
     signInWithApple();
   }, [signInWithApple]);
 
   const handleSignOut = useCallback(async () => {
+    trackEvent('sign_out_click', {
+      surface: 'account_drawer',
+    });
     await signOut();
     setShowAccountDrawer(false);
     setShowNavDrawer(false);
@@ -1179,11 +1264,17 @@ export function AppPortalHomePage() {
       return;
     }
 
+    trackEvent('delete_account_click', {
+      surface: 'account_drawer',
+    });
     const confirmed = window.confirm(
       'Deleting your account will remove all published agent configs and cancel your subscription at the end of the current billing period. This action cannot be undone. Continue?'
     );
 
     if (!confirmed) {
+      trackEvent('delete_account_cancelled', {
+        surface: 'account_drawer',
+      });
       return;
     }
 
@@ -1219,11 +1310,17 @@ export function AppPortalHomePage() {
       }
 
       alert(message);
+      trackEvent('delete_account_success', {
+        surface: 'account_drawer',
+      });
       await signOut();
       setShowAccountDrawer(false);
       setShowNavDrawer(false);
     } catch (error) {
       console.error('Failed to delete account:', error);
+      trackEvent('delete_account_failed', {
+        surface: 'account_drawer',
+      });
       alert(
         error instanceof Error
           ? `Failed to delete account: ${error.message}`
@@ -1340,7 +1437,12 @@ export function AppPortalHomePage() {
       setSelectedProvider(provider);
       setShowProviderDropdown(false);
       setModelName(''); // Clear model when provider changes
-      await saveProviderSettings({ chatProvider: provider, chatModel: '' });
+      const saved = await saveProviderSettings({ chatProvider: provider, chatModel: '' });
+      trackEvent('provider_setting_change', {
+        setting: 'chat_provider',
+        value: provider,
+        saved,
+      });
     },
     [saveProviderSettings]
   );
@@ -1349,7 +1451,12 @@ export function AppPortalHomePage() {
     async (modelId: string) => {
       setModelName(modelId);
       setShowModelDropdown(false);
-      await saveProviderSettings({ chatModel: modelId });
+      const saved = await saveProviderSettings({ chatModel: modelId });
+      trackEvent('provider_setting_change', {
+        setting: 'chat_model',
+        value: modelId,
+        saved,
+      });
     },
     [saveProviderSettings]
   );
@@ -1360,7 +1467,12 @@ export function AppPortalHomePage() {
       setVisionProvider(provider);
       setShowVisionProviderDropdown(false);
       setVisionModelName(''); // Clear model when provider changes
-      await saveProviderSettings({ visionProvider: provider, visionModel: '' });
+      const saved = await saveProviderSettings({ visionProvider: provider, visionModel: '' });
+      trackEvent('provider_setting_change', {
+        setting: 'vision_provider',
+        value: provider,
+        saved,
+      });
     },
     [saveProviderSettings]
   );
@@ -1369,10 +1481,25 @@ export function AppPortalHomePage() {
     async (modelId: string) => {
       setVisionModelName(modelId);
       setShowVisionModelDropdown(false);
-      await saveProviderSettings({ visionModel: modelId });
+      const saved = await saveProviderSettings({ visionModel: modelId });
+      trackEvent('provider_setting_change', {
+        setting: 'vision_model',
+        value: modelId,
+        saved,
+      });
     },
     [saveProviderSettings]
   );
+
+  const openNavDrawer = useCallback((source: string) => {
+    trackEvent('nav_drawer_open_click', { source });
+    setShowNavDrawer(true);
+  }, []);
+
+  const openAccountDrawer = useCallback((source: string) => {
+    trackEvent('account_drawer_open_click', { source });
+    setShowAccountDrawer(true);
+  }, []);
 
   // Get models for selected providers
   const chatModels = selectedProvider ? providerModels[selectedProvider] || [] : [];
@@ -1388,6 +1515,12 @@ export function AppPortalHomePage() {
   }, [showAccountDrawer, user, loadProviderSettings]);
 
   const handleDesktopDownloadFor = useCallback(async (platform: DesktopPlatform) => {
+    trackEvent('download_click', {
+      platform,
+      surface: 'app_portal_banner',
+      asset_type: 'desktop_app',
+    });
+
     const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTargetFor(platform);
     try {
       const response = await fetch(releaseApiUrl);
@@ -1395,15 +1528,57 @@ export function AppPortalHomePage() {
       const asset = findReleaseAsset(release, assetExtensions);
 
       if (asset?.browser_download_url) {
-        window.location.href = asset.browser_download_url;
+        const trackedUrl = buildTrackedExternalUrl(asset.browser_download_url, {
+          campaign: 'desktop_download',
+          content: `app_portal_${platform}`,
+        });
+        trackLinkClick('download_navigate', trackedUrl, {
+          platform,
+          source: 'github_release_asset',
+        });
+        window.location.href = trackedUrl;
       } else {
-        window.open(releasePageUrl, '_blank', 'noopener');
+        const trackedUrl = buildTrackedExternalUrl(releasePageUrl, {
+          campaign: 'desktop_download',
+          content: `app_portal_fallback_${platform}`,
+        });
+        trackLinkClick('download_navigate', trackedUrl, {
+          platform,
+          source: 'release_page_fallback',
+        });
+        window.open(trackedUrl, '_blank', 'noopener');
       }
     } catch (error) {
       console.error('Desktop download lookup failed', error);
-      window.open(releasePageUrl, '_blank', 'noopener');
+      const trackedUrl = buildTrackedExternalUrl(releasePageUrl, {
+        campaign: 'desktop_download',
+        content: `app_portal_error_fallback_${platform}`,
+      });
+      trackLinkClick('download_navigate', trackedUrl, {
+        platform,
+        source: 'release_page_error_fallback',
+      });
+      window.open(trackedUrl, '_blank', 'noopener');
     }
   }, []);
+
+  const iosDownloadUrl = useMemo(
+    () =>
+      buildTrackedExternalUrl('https://apps.apple.com/us/app/aglit-ai/id6754395814', {
+        campaign: 'mobile_download',
+        content: 'app_portal_ios',
+      }),
+    []
+  );
+
+  const androidDownloadUrl = useMemo(
+    () =>
+      buildTrackedExternalUrl('https://play.google.com/store/apps/details?id=ai.aglit.mobile', {
+        campaign: 'mobile_download',
+        content: 'app_portal_android',
+      }),
+    []
+  );
 
   const renderNavDrawer = () => {
     if (!showNavDrawer) {
@@ -1442,7 +1617,13 @@ export function AppPortalHomePage() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => void loadChats(chatFetchLimit)}
+                  onClick={() => {
+                    trackEvent('chat_history_refresh_click', {
+                      surface: 'nav_drawer',
+                      limit: chatFetchLimit,
+                    });
+                    void loadChats(chatFetchLimit);
+                  }}
                   disabled={chatsLoading || isLoadingMoreChats}
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                     chatsLoading || isLoadingMoreChats
@@ -1463,7 +1644,13 @@ export function AppPortalHomePage() {
                 chatsError === DEVICE_SETUP_REQUIRED ? (
                   <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 px-4 py-6">
                     <AnywhereAccessHint
-                      onOpenDialog={() => setShowAnywhereAccessDialog(true)}
+                      onOpenDialog={() => {
+                        trackEvent('anywhere_access_dialog_open_click', {
+                          reason: 'chat_history_hint',
+                          source: 'nav_drawer',
+                        });
+                        setShowAnywhereAccessDialog(true);
+                      }}
                       className="text-amber-100"
                     >
                       Finish verification to enable Anywhere Access on this device.
@@ -2053,18 +2240,40 @@ export function AppPortalHomePage() {
                     Windows Download
                   </button>
                   <a
-                    href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                    href={iosDownloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      trackEvent('download_click', {
+                        platform: 'ios',
+                        surface: 'app_portal_banner',
+                        asset_type: 'mobile_app',
+                      });
+                      trackLinkClick('download_navigate', iosDownloadUrl, {
+                        platform: 'ios',
+                        source: 'app_store',
+                      });
+                    }}
                     className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Download className="h-4 w-4" />
                     iOS Download
                   </a>
                   <a
-                    href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                    href={androidDownloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      trackEvent('download_click', {
+                        platform: 'android',
+                        surface: 'app_portal_banner',
+                        asset_type: 'mobile_app',
+                      });
+                      trackLinkClick('download_navigate', androidDownloadUrl, {
+                        platform: 'android',
+                        source: 'play_store',
+                      });
+                    }}
                     className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Download className="h-4 w-4" />
@@ -2082,7 +2291,7 @@ export function AppPortalHomePage() {
             >
               <button
                 type="button"
-                onClick={() => setShowNavDrawer(true)}
+                onClick={() => openNavDrawer('mobile_header')}
                 className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/30 bg-slate-950/80 text-sky-200 shadow-lg shadow-slate-950/40 backdrop-blur"
                 aria-label="Open navigation menu"
               >
@@ -2119,7 +2328,7 @@ export function AppPortalHomePage() {
 
               <button
                 type="button"
-                onClick={() => setShowAccountDrawer(true)}
+                onClick={() => openAccountDrawer('mobile_header')}
                 className="flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/30 bg-slate-950/80 text-sky-100 shadow-lg shadow-slate-950/40 backdrop-blur"
                 aria-label={user ? 'Open account settings' : 'Sign in'}
               >
@@ -2135,7 +2344,7 @@ export function AppPortalHomePage() {
               <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
                 <button
                   type="button"
-                  onClick={() => setShowNavDrawer(true)}
+                  onClick={() => openNavDrawer('desktop_header')}
                   className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
                   aria-label="Open navigation menu"
                 >
@@ -2176,7 +2385,7 @@ export function AppPortalHomePage() {
                 {user ? (
                   <button
                     type="button"
-                    onClick={() => setShowAccountDrawer(true)}
+                    onClick={() => openAccountDrawer('desktop_header')}
                     className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
                   >
                     <span className="max-w-[180px] truncate">{user.email}</span>
@@ -2184,7 +2393,7 @@ export function AppPortalHomePage() {
                 ) : (
                   <button
                     type="button"
-                    onClick={() => setShowAccountDrawer(true)}
+                    onClick={() => openAccountDrawer('desktop_header_signin')}
                     className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
                   >
                     <LogIn className="h-4 w-4" />
@@ -2194,7 +2403,7 @@ export function AppPortalHomePage() {
 
                 <button
                   type="button"
-                  onClick={() => setShowAccountDrawer(true)}
+                  onClick={() => openAccountDrawer('desktop_header_mobile_button')}
                   className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
                   aria-label={user ? 'Open account settings' : 'Sign in'}
                 >
@@ -2245,7 +2454,13 @@ export function AppPortalHomePage() {
                         <button
                           key={item.key}
                           type="button"
-                          onClick={() => item.onPress()}
+                          onClick={() => {
+                            trackEvent('build_shortcut_card_click', {
+                              shortcut_key: item.key,
+                              surface: 'home_build_section',
+                            });
+                            item.onPress();
+                          }}
                           className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                         >
                           <div className="flex items-center gap-2 mb-1.5">
@@ -2289,7 +2504,13 @@ export function AppPortalHomePage() {
                     agentsError === DEVICE_SETUP_REQUIRED ? (
                       <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 px-5 py-6">
                         <AnywhereAccessHint
-                          onOpenDialog={() => setShowAnywhereAccessDialog(true)}
+                          onOpenDialog={() => {
+                            trackEvent('anywhere_access_dialog_open_click', {
+                              reason: 'agents_section_hint',
+                              source: 'home_page',
+                            });
+                            setShowAnywhereAccessDialog(true);
+                          }}
                           className="text-amber-100"
                         >
                           Finish verification to enable Anywhere Access on this device.

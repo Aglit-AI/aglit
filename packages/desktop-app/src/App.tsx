@@ -206,6 +206,59 @@ export default function App() {
     analyticsService.trackPageView(path);
   }, [currentView, resolveViewPath]);
 
+  useEffect(() => {
+    let lastSignature = '';
+    let lastSentAt = 0;
+
+    const shouldSkipDuplicate = (signature: string): boolean => {
+      const now = Date.now();
+      if (signature === lastSignature && now - lastSentAt < 2000) {
+        return true;
+      }
+      lastSignature = signature;
+      lastSentAt = now;
+      return false;
+    };
+
+    const onUnhandledError = (event: ErrorEvent) => {
+      const message = (event.message || 'Unknown renderer error').slice(0, 240);
+      const signature = `${message}:${event.filename || ''}:${event.lineno || 0}:${event.colno || 0}`;
+      if (shouldSkipDuplicate(signature)) {
+        return;
+      }
+      analyticsService.trackEvent('app_unhandled_error', {
+        message,
+        filename: event.filename || undefined,
+        line: event.lineno || undefined,
+        column: event.colno || undefined,
+      });
+    };
+
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason =
+        typeof event.reason === 'string'
+          ? event.reason
+          : event.reason instanceof Error
+            ? event.reason.message
+            : 'Unhandled rejection';
+      const message = String(reason || 'Unhandled rejection').slice(0, 240);
+      const signature = `promise:${message}`;
+      if (shouldSkipDuplicate(signature)) {
+        return;
+      }
+      analyticsService.trackEvent('app_unhandled_rejection', {
+        message,
+      });
+    };
+
+    window.addEventListener('error', onUnhandledError);
+    window.addEventListener('unhandledrejection', onUnhandledRejection);
+    return () => {
+      window.removeEventListener('error', onUnhandledError);
+      window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    };
+  }, []);
+
   // Guided setup dialogs
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);

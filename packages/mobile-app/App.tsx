@@ -87,6 +87,7 @@ import {
   X,
 } from 'lucide-react-native';
 
+import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
 import { AnywhereAccessDialog } from './components/remote-access/AnywhereAccessDialog';
 import {
   type RemoteDevicePickerEntry,
@@ -458,6 +459,11 @@ const GOOGLE_IOS_CLIENT_ID =
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 const GOOGLE_ANDROID_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
+const WEB_GA_MEASUREMENT_ID = process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB || 'G-9BD7CF7579';
+const IOS_GA_MEASUREMENT_ID =
+  process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS || WEB_GA_MEASUREMENT_ID;
+const ANDROID_GA_MEASUREMENT_ID =
+  process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID || WEB_GA_MEASUREMENT_ID;
 const APP_VERSION =
   Constants.expoConfig?.version ||
   ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
@@ -1605,6 +1611,28 @@ export default function App(): React.JSX.Element {
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
   const loaderProgress = useRef(new Animated.Value(0)).current;
   const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
+  const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
+  const logAppEvent = useCallback(
+    (eventName: string, params: MobileAnalyticsParams = {}) => {
+      void trackMobileEvent(eventName, {
+        app_version: APP_VERSION,
+        has_session: hasSession,
+        ...params,
+      });
+    },
+    [hasSession]
+  );
+
+  useEffect(() => {
+    void initMobileAnalytics({
+      app_version: APP_VERSION,
+      analytics_platform: mobileAnalyticsPlatform,
+    });
+    void trackMobileEvent('mobile_app_opened', {
+      app_version: APP_VERSION,
+      analytics_platform: mobileAnalyticsPlatform,
+    });
+  }, [mobileAnalyticsPlatform]);
 
   // Force a WebView reflow on device rotation (iOS can get "stuck" in portrait layout).
   useEffect(() => {
@@ -2228,6 +2256,7 @@ export default function App(): React.JSX.Element {
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       if (target.type === 'session') {
+        logAppEvent('deep_link_opened', { target_type: 'session' });
         setActiveChat({
           agentId: target.agentId,
           title: 'Session', // Will be updated by WebView
@@ -2246,13 +2275,17 @@ export default function App(): React.JSX.Element {
         requestedMode === 'chat'
           ? requestedMode
           : DEFAULT_TEXT_CHAT_MODE;
+      logAppEvent('deep_link_opened', {
+        target_type: 'agent',
+        chat_mode: resolvedMode === 'voice' || resolvedMode === 'speak' ? 'voice' : 'text',
+      });
       setActiveChat({
         agentId,
         title: resolveAgentTitle(agentId),
         mode: resolvedMode,
       });
     },
-    [resolveAgentTitle]
+    [logAppEvent, resolveAgentTitle]
   );
 
   // Handle deep link navigation from push notifications or URL schemes
@@ -2263,12 +2296,14 @@ export default function App(): React.JSX.Element {
       const target = parseDeepLink(url);
       if (!target) {
         console.log('[DeepLink] Could not parse URL:', url);
+        logAppEvent('deep_link_failed', { reason: 'parse_failed' });
         return;
       }
 
       // If we don't have a session yet, store the deep link for later
       if (!hasSession) {
         console.log('[DeepLink] Storing pending deep link (no session yet)');
+        logAppEvent('deep_link_deferred_no_session');
         pendingDeepLinkRef.current = target;
         return;
       }
@@ -2276,7 +2311,7 @@ export default function App(): React.JSX.Element {
       console.log('[DeepLink] Opening chat:', target);
       openDeepLinkTarget(target);
     },
-    [hasSession, openDeepLinkTarget]
+    [hasSession, logAppEvent, openDeepLinkTarget]
   );
 
   const decryptNotificationPayload = useCallback(async (payload: Record<string, unknown>) => {
@@ -2787,11 +2822,24 @@ export default function App(): React.JSX.Element {
     });
     return list;
   }, [agents]);
-  const openShortcutUrl = useCallback((url: string) => {
-    void Linking.openURL(url).catch(error => {
-      console.warn('[Shortcuts] Failed to open URL:', url, error);
-    });
-  }, []);
+  const openShortcutUrl = useCallback(
+    (url: string) => {
+      const shortcutType = url.includes('://voice')
+        ? 'voice'
+        : url.includes('://chat')
+          ? 'text'
+          : 'unknown';
+      logAppEvent('shortcut_url_opened', { shortcut_type: shortcutType });
+      void Linking.openURL(url).catch(error => {
+        console.warn('[Shortcuts] Failed to open URL:', url, error);
+        logAppEvent('shortcut_url_failed', {
+          shortcut_type: shortcutType,
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+      });
+    },
+    [logAppEvent]
+  );
 
   const renderAccountDrawer = () => {
     const isTabletDevice = isTablet();
@@ -3940,6 +3988,16 @@ export default function App(): React.JSX.Element {
     // Remote access API path prefix - required for proper URL prefixing in WebView
     // These globals are checked by detectContext() in chat-api.ts and getRemoteChatApiBase() in config/api.ts
     const remoteApiBasePath = '/remote-access/user/api';
+    const analyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
+    const analyticsMeasurementIds = {
+      web: WEB_GA_MEASUREMENT_ID,
+      ios: IOS_GA_MEASUREMENT_ID,
+      android: ANDROID_GA_MEASUREMENT_ID,
+    };
+    const analyticsMeasurementId =
+      analyticsPlatform === 'android'
+        ? analyticsMeasurementIds.android
+        : analyticsMeasurementIds.ios;
 
     return `
 (function () {
@@ -4065,6 +4123,11 @@ export default function App(): React.JSX.Element {
       window.__CHAT_MODE__ = 'user'; // Set context mode for proper API routing (user-remote vs desktop)
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
+      window.__AGLIT_MOBILE_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
+      window.__AGLIT_ANALYTICS_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
+      window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__ = ${JSON.stringify(analyticsMeasurementIds)};
+      window.__AGLIT_ANALYTICS_MEASUREMENT_ID__ = ${JSON.stringify(analyticsMeasurementId)};
+      window.__AGLIT_ANALYTICS_FORWARD_ONLY__ = true;
       console.log('[aglit-mobile] Set remote access API base path and chat mode');
     } catch (error) {
       console.warn('aglit-mobile-bridge-globals-error', error);
@@ -4332,22 +4395,34 @@ export default function App(): React.JSX.Element {
     }
 
     try {
-      var existingGa = document.querySelector('script[src*="googletagmanager.com/gtag/js?id=G-9BD7CF7579"]') || document.getElementById('aglit-ga-script');
-      if (!existingGa) {
-        var gaScript = document.createElement('script');
-        gaScript.id = 'aglit-ga-script';
-        gaScript.async = true;
-        gaScript.src = 'https://www.googletagmanager.com/gtag/js?id=G-9BD7CF7579';
-        gaScript.dataset.aglitGa = '1';
-        (document.head || document.documentElement)?.appendChild(gaScript);
-        window.dataLayer = window.dataLayer || [];
-        function gtag(){window.dataLayer.push(arguments);}
-        window.gtag = window.gtag || gtag;
-        window.gtag('js', new Date());
-        window.gtag('config', 'G-9BD7CF7579');
+      if (!window.__aglitAnalyticsForwardInstalled) {
+        window.__aglitAnalyticsForwardInstalled = true;
+        var forwardAnalyticsEvent = function(detail) {
+          try {
+            if (!window.ReactNativeWebView || typeof window.ReactNativeWebView.postMessage !== 'function') {
+              return;
+            }
+            if (!detail || typeof detail !== 'object') {
+              return;
+            }
+            window.ReactNativeWebView.postMessage(
+              JSON.stringify({
+                type: 'analyticsEvent',
+                eventName: typeof detail.eventName === 'string' ? detail.eventName : 'unknown',
+                params: detail.params && typeof detail.params === 'object' ? detail.params : {},
+                timestamp: typeof detail.timestamp === 'number' ? detail.timestamp : Date.now(),
+              })
+            );
+          } catch (forwardError) {
+            console.warn('aglit-mobile-bridge-analytics-forward-error', forwardError);
+          }
+        };
+        window.addEventListener('aglit-analytics-event', function(event) {
+          forwardAnalyticsEvent(event && event.detail ? event.detail : null);
+        });
       }
     } catch (error) {
-      console.warn('aglit-mobile-bridge-ga-error', error);
+      console.warn('aglit-mobile-bridge-analytics-listener-error', error);
     }
 
   };
@@ -4441,6 +4516,9 @@ true;
   ]);
 
   const closeChatModal = useCallback(() => {
+    logAppEvent('chat_overlay_closed', {
+      had_active_chat: Boolean(activeChat),
+    });
     setActiveChat(null);
     setChatReady(false);
     // Reset refreshing state and scroll to top to unstick RefreshControl on iPad
@@ -4453,7 +4531,7 @@ true;
     setTimeout(() => {
       mainScrollViewRef.current?.scrollTo({ y: 0, animated: false });
     }, 100);
-  }, []);
+  }, [activeChat, logAppEvent]);
 
   // Handle Android back button for chat overlay
   useEffect(() => {
@@ -4517,8 +4595,26 @@ true;
         return;
       }
 
+      if (parsed.type === 'analyticsEvent') {
+        const eventName =
+          typeof parsed.eventName === 'string' ? parsed.eventName : 'unknown_analytics_event';
+        const params =
+          parsed.params && typeof parsed.params === 'object'
+            ? parsed.params
+            : ({} as Record<string, unknown>);
+        const timestamp = typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now();
+        logAppEvent(eventName, {
+          analytics_source: 'webview',
+          webview_event_ts: timestamp,
+          ...(params as MobileAnalyticsParams),
+        });
+        console.log('[WebViewAnalytics]', eventName, { timestamp, ...params });
+        return;
+      }
+
       if (parsed.type === 'requestCameraPermission') {
         const granted = await requestCameraPermission();
+        logAppEvent('camera_permission_requested', { granted });
         if (chatWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
           chatWebViewRef.current.injectJavaScript(
@@ -4529,6 +4625,7 @@ true;
       }
       if (parsed.type === 'requestMicrophonePermission') {
         const granted = await requestMicrophonePermission();
+        logAppEvent('microphone_permission_requested', { granted });
         if (chatWebViewRef.current?.injectJavaScript) {
           const detailJson = JSON.stringify({ granted });
           chatWebViewRef.current.injectJavaScript(
@@ -4540,10 +4637,12 @@ true;
 
       if (parsed.type === 'REMOTE_CHAT_READY') {
         setChatReady(true);
+        logAppEvent('chat_webview_ready');
         return;
       }
 
       if (parsed.type === 'mobileBackTapped') {
+        logAppEvent('chat_mobile_back_tapped');
         closeChatModal();
         return;
       }
@@ -4937,6 +5036,7 @@ true;
     },
     [
       closeChatModal,
+      logAppEvent,
       notificationsEnabled,
       setNotificationsEnabled,
       setChatReady,
@@ -4967,10 +5067,19 @@ true;
     }
   }, []);
 
-  const openBuilderChat = useCallback((target: ActiveChatTarget) => {
-    console.log('[chat] opening', target);
-    setActiveChat(target);
-  }, []);
+  const openBuilderChat = useCallback(
+    (target: ActiveChatTarget) => {
+      console.log('[chat] opening', target);
+      logAppEvent('chat_overlay_opened', {
+        chat_mode: target.mode ?? 'chat',
+        has_session_id: Boolean(target.sessionId),
+        has_context: Boolean(target.context),
+        has_scenario: Boolean(target.scenarioId),
+      });
+      setActiveChat(target);
+    },
+    [logAppEvent]
+  );
 
   const flushPendingChatTarget = useCallback(() => {
     const target = pendingChatTargetRef.current;
@@ -5040,6 +5149,26 @@ true;
         context: session.sessionContext ?? null,
         examplePhraseFilter: session.examplePhraseTagFilter ?? null,
       };
+      const builderType = contextId.startsWith('tool_builder')
+        ? 'tool'
+        : contextId.startsWith('agent_builder')
+          ? 'agent'
+          : contextId.startsWith('task_builder')
+            ? 'task'
+            : contextId.includes('browser')
+              ? 'browser'
+              : contextId.includes('container')
+                ? 'container'
+                : 'other';
+      logAppEvent('builder_chat_started', {
+        builder_context: contextId,
+        builder_type: builderType,
+      });
+      if (builderType === 'tool') {
+        logAppEvent('tool_builder_opened', {
+          builder_context: contextId,
+        });
+      }
       console.log('[createRootAgentChatTarget] target:', {
         agentId: target.agentId,
         title: target.title,
@@ -5047,7 +5176,7 @@ true;
       });
       return target;
     },
-    []
+    [logAppEvent]
   );
 
   const queueActiveChat = useCallback(
@@ -5671,6 +5800,7 @@ true;
     try {
       setAuthError(null);
       setIsSigningIn(true);
+      logAppEvent('signin_started', { provider: 'google' });
 
       if (Platform.OS === 'android' && GoogleSignin.hasPlayServices) {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
@@ -5747,27 +5877,39 @@ true;
       }
 
       await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
+      logAppEvent('signin_completed', { provider: 'google' });
     } catch (error: any) {
       if (error?.code === statusCodes.SIGN_IN_CANCELLED) {
         setAuthError('Sign-in was cancelled before completion.');
+        logAppEvent('signin_cancelled', { provider: 'google' });
       } else if (error?.code === statusCodes.IN_PROGRESS) {
         setAuthError('A sign-in attempt is already in progress.');
+        logAppEvent('signin_blocked', { provider: 'google', reason: 'in_progress' });
       } else if (error?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
         setAuthError('Google Play Services are not available.');
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: 'play_services_unavailable',
+        });
       } else if (typeof error?.message === 'string' && error.message.includes('DEVELOPER_ERROR')) {
         setAuthError(
           'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
         );
+        logAppEvent('signin_failed', { provider: 'google', reason: 'developer_error' });
       } else {
         console.error('Sign-in failed', error);
         setAuthError(
           error instanceof Error ? error.message : 'Unable to sign in. Please try again later.'
         );
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
       }
     } finally {
       setIsSigningIn(false);
     }
-  }, [finalizeWithAuthorizationCode]);
+  }, [finalizeWithAuthorizationCode, logAppEvent]);
 
   // Apple Sign In - iOS only (Android uses web fallback or Google)
   const handleAppleSignIn = useCallback(async () => {
@@ -5778,6 +5920,7 @@ true;
     if (Platform.OS !== 'ios') {
       console.log('[auth] Apple Sign In rejected: not iOS');
       setAuthError('Apple Sign In is only available on iOS. Please use Google Sign In.');
+      logAppEvent('signin_failed', { provider: 'apple', reason: 'unsupported_platform' });
       return;
     }
 
@@ -5788,12 +5931,14 @@ true;
     if (!isAvailable) {
       console.log('[auth] Apple Sign In rejected: not available');
       setAuthError('Apple Sign In is not available on this device.');
+      logAppEvent('signin_failed', { provider: 'apple', reason: 'not_available' });
       return;
     }
 
     try {
       setAuthError(null);
       setIsSigningIn(true);
+      logAppEvent('signin_started', { provider: 'apple' });
       console.log('[auth] Calling AppleAuthentication.signInAsync...');
 
       const credential = await AppleAuthentication.signInAsync({
@@ -5831,20 +5976,26 @@ true;
         firstName,
         lastName,
       });
+      logAppEvent('signin_completed', { provider: 'apple' });
     } catch (error: any) {
       // Handle Apple-specific error codes
       if (error?.code === 'ERR_REQUEST_CANCELED') {
         setAuthError('Apple Sign In was cancelled.');
+        logAppEvent('signin_cancelled', { provider: 'apple' });
       } else {
         console.error('[auth] Apple Sign In failed:', error);
         setAuthError(
           error instanceof Error ? error.message : 'Unable to sign in with Apple. Please try again.'
         );
+        logAppEvent('signin_failed', {
+          provider: 'apple',
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
       }
     } finally {
       setIsSigningIn(false);
     }
-  }, [finalizeWithAppleAuth]);
+  }, [finalizeWithAppleAuth, logAppEvent]);
 
   const handleSignOut = useCallback(async () => {
     try {
@@ -5854,15 +6005,18 @@ true;
     }
     await clearAuthState();
     setShowAccountDrawer(false);
-  }, [clearAuthState]);
+    logAppEvent('signout_completed');
+  }, [clearAuthState, logAppEvent]);
 
   const openAccountDrawer = useCallback(() => {
     setShowAccountDrawer(true);
-  }, []);
+    logAppEvent('account_drawer_opened');
+  }, [logAppEvent]);
 
   const closeAccountDrawer = useCallback(() => {
     setShowAccountDrawer(false);
-  }, []);
+    logAppEvent('account_drawer_closed');
+  }, [logAppEvent]);
 
   const handleAccountSignOut = useCallback(() => {
     closeAccountDrawer();
@@ -6189,6 +6343,11 @@ true;
       }
 
       chatFetchInFlightRef.current = true;
+      logAppEvent('chat_list_load_started', {
+        fetch_limit: effectiveLimit,
+        incremental,
+        reset,
+      });
 
       if (reset) {
         setChatFetchLimit(effectiveLimit);
@@ -6262,6 +6421,11 @@ true;
               setChats([]);
               setTotalChatCount(0);
             }
+            logAppEvent('chat_list_load_empty', {
+              fetch_limit: effectiveLimit,
+              incremental,
+              status_code: response.status,
+            });
             return;
           }
           if (response.status >= 500) {
@@ -6270,6 +6434,12 @@ true;
               setTotalChatCount(0);
               setChatsError(DESKTOP_UNREACHABLE);
             }
+            logAppEvent('chat_list_load_failed', {
+              fetch_limit: effectiveLimit,
+              incremental,
+              status_code: response.status,
+              error_type: 'server_error',
+            });
             return;
           }
           // Parse error body to detect 2FA/signing requirements
@@ -6341,8 +6511,20 @@ true;
               : normalized.length;
         setTotalChatCount(totalCount);
         setChats(normalized);
+        logAppEvent('chat_list_loaded', {
+          fetch_limit: effectiveLimit,
+          incremental,
+          result_count: normalized.length,
+          total_count: totalCount,
+        });
       } catch (error) {
         console.error('Failed to load chats', error);
+        logAppEvent('chat_list_load_failed', {
+          fetch_limit: effectiveLimit,
+          incremental,
+          error_type: isRemoteSessionSetupRequiredError(error) ? 'setup_required' : 'request_error',
+          error_name: error instanceof Error ? error.name : 'unknown',
+        });
         applyChallengeTargetFromPayload((error as any)?.body, 'loadChats');
         const requiresSetup = isRemoteSessionSetupRequiredError(error);
         // Check for invalid_signature or encryption errors which mean keys are corrupt/mismatched
@@ -6404,6 +6586,7 @@ true;
       appendRemoteAccessDeviceId,
       chatFetchLimit,
       hasSession,
+      logAppEvent,
       refreshAccessTokenSafely,
       resetRemoteAccessCredentials,
       applyRemoteSessionForDevice,
@@ -6417,6 +6600,7 @@ true;
         Alert.alert('Unable to remove computer', 'Please sign in again to manage devices.');
         return;
       }
+      logAppEvent('remote_device_delete_started', { has_device_id: Boolean(deviceId) });
 
       setDeletingRemoteDeviceIds(prev => ({ ...prev, [deviceId]: true }));
 
@@ -6461,8 +6645,13 @@ true;
             void loadChats(CHAT_FETCH_LIMIT, { reset: true });
           }
         }
+        logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
       } catch (error) {
         console.warn('[remote-access] Failed to delete device:', error);
+        logAppEvent('remote_device_delete_failed', {
+          has_device_id: Boolean(deviceId),
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
         Alert.alert(
           'Unable to remove computer',
           error instanceof Error ? error.message : 'Please try again.'
@@ -6478,7 +6667,7 @@ true;
         });
       }
     },
-    [applyRemoteSessionForDevice, loadAgents, loadChats, persistRemoteSessionMap]
+    [applyRemoteSessionForDevice, loadAgents, loadChats, logAppEvent, persistRemoteSessionMap]
   );
 
   // Search conversations
@@ -6496,6 +6685,9 @@ true;
       }
 
       setIsSearching(true);
+      logAppEvent('chat_search_started', {
+        query_length: query.trim().length,
+      });
 
       try {
         const searchUrl = appendRemoteAccessDeviceId(
@@ -6531,14 +6723,28 @@ true;
         console.log('[searchChats] Results:', results.length, results[0]?.title ?? 'none');
         setSearchResults(results);
         setShowSearchResults(true);
+        logAppEvent('chat_search_completed', {
+          query_length: query.trim().length,
+          result_count: results.length,
+        });
       } catch (error) {
         console.error('Failed to search chats', error);
         setSearchResults([]);
+        logAppEvent('chat_search_failed', {
+          query_length: query.trim().length,
+          error_name: error instanceof Error ? error.name : 'unknown',
+        });
       } finally {
         setIsSearching(false);
       }
     },
-    [buildAuthHeaders, appendRemoteAccessDeviceId, hasSession, refreshAccessTokenSafely]
+    [
+      appendRemoteAccessDeviceId,
+      buildAuthHeaders,
+      hasSession,
+      logAppEvent,
+      refreshAccessTokenSafely,
+    ]
   );
 
   const handleSearchChange = useCallback(
@@ -6573,7 +6779,8 @@ true;
     if (searchDebounceRef.current) {
       clearTimeout(searchDebounceRef.current);
     }
-  }, []);
+    logAppEvent('chat_search_cleared');
+  }, [logAppEvent]);
 
   const openNavDrawer = useCallback(() => {
     setChatPage(0);
@@ -6581,13 +6788,18 @@ true;
     setSearchResults([]);
     setShowSearchResults(false);
     setShowNavDrawer(true);
+    logAppEvent('chat_list_viewed', {
+      loaded_chat_count: chats.length,
+      total_chat_count: totalChatCount,
+    });
     void loadChats(chatFetchLimit);
-  }, [chatFetchLimit, loadChats]);
+  }, [chatFetchLimit, chats.length, loadChats, logAppEvent, totalChatCount]);
 
   const closeNavDrawer = useCallback(() => {
     setShowNavDrawer(false);
     clearSearch();
-  }, [clearSearch]);
+    logAppEvent('chat_list_closed');
+  }, [clearSearch, logAppEvent]);
 
   // Computed values for Stop All and Approvals (SSOT from active sessions stream)
   const hasActiveSessions = activeSessions.size > 0;
@@ -6619,6 +6831,9 @@ true;
       return;
     }
 
+    logAppEvent('stop_all_sessions_started', {
+      active_session_count: activeSessions.size,
+    });
     setIsStoppingAll(true);
     try {
       const cancelPromises = Array.from(activeSessions.entries()).map(async ([sessionId]) => {
@@ -6635,13 +6850,26 @@ true;
       await Promise.allSettled(cancelPromises);
       // Refresh chats after stopping
       void loadChats(chatFetchLimit);
+      logAppEvent('stop_all_sessions_completed', {
+        stopped_session_count: activeSessions.size,
+      });
     } catch (error) {
       console.warn('Failed to stop all sessions:', error);
+      logAppEvent('stop_all_sessions_failed', {
+        active_session_count: activeSessions.size,
+      });
     } finally {
       setIsStoppingAll(false);
       setShowStopAllConfirm(false);
     }
-  }, [activeSessions, appendRemoteAccessDeviceId, buildAuthHeaders, chatFetchLimit, loadChats]);
+  }, [
+    activeSessions,
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    chatFetchLimit,
+    loadChats,
+    logAppEvent,
+  ]);
 
   // SSE connection for active sessions - provides real-time status for conversations
   const connectToActiveSessionsStream = useCallback(async () => {
@@ -7018,10 +7246,15 @@ true;
       setTwoFactorCode('');
       setTwoFactorError(null);
       autoTwoFactorRequestedRef.current = false;
+      logAppEvent('two_factor_dialog_opened', {
+        flow: twoFactorFlowRef.current,
+        has_target_device: Boolean(deviceId),
+        allow_any_device: Boolean(options?.allowAnyDevice),
+      });
       setShowAnywhereAccessDialog(true);
       openedAnywhereAccessDialogRef.current = true;
     },
-    [applyRemoteSessionForDevice, pickPreferredRemoteDeviceId]
+    [applyRemoteSessionForDevice, logAppEvent, pickPreferredRemoteDeviceId]
   );
 
   const applyChallengeTargetFromPayload = useCallback(
@@ -7177,9 +7410,13 @@ true;
     // Force WebView remount to pick up the new signing/encryption keys
     // The injectedJavaScriptBeforeContentLoaded only runs on initial load
     setWebViewReloadKey(prev => prev + 1);
+    logAppEvent('two_factor_completed', {
+      flow: twoFactorFlowRef.current,
+      had_challenge: Boolean(twoFactorChallenge),
+    });
     void loadAgents();
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
-  }, [loadAgents, loadChats]);
+  }, [loadAgents, loadChats, logAppEvent, twoFactorChallenge]);
 
   useEffect(() => {
     if (!hasSession) {
@@ -7194,11 +7431,18 @@ true;
     setIsTwoFactorLoading(true);
     setTwoFactorError(null);
     setTwoFactorChallenge(null);
+    logAppEvent('two_factor_challenge_requested', {
+      flow: twoFactorFlowRef.current,
+    });
 
     try {
       const token = accessTokenRef.current;
       if (!token) {
         setTwoFactorError('Sign in to request a verification code.');
+        logAppEvent('two_factor_challenge_failed', {
+          flow: twoFactorFlowRef.current,
+          reason: 'missing_auth_token',
+        });
         return;
       }
 
@@ -7298,6 +7542,11 @@ true;
         applyChallengeTargetFromPayload(resetPayload, 'requestTwoFactorChallengeReset');
         if (resetPayload?.challenge) {
           setTwoFactorChallenge(resetPayload.challenge);
+          logAppEvent('two_factor_challenge_received', {
+            flow: twoFactorFlowRef.current,
+            source: 'reset',
+            has_target_device: Boolean(targetDeviceId),
+          });
           if (!twoFactorDeviceLabel) {
             setTwoFactorDeviceLabel(
               resetPayload.challenge.deviceLabel || buildDefaultDeviceLabel()
@@ -7333,6 +7582,10 @@ true;
       console.log('[2FA] Auth response:', payload);
 
       if (payload?.authenticated) {
+        logAppEvent('two_factor_already_authenticated', {
+          flow: twoFactorFlowRef.current,
+          has_target_device: Boolean(targetDeviceId),
+        });
         if (isAddFlow) {
           const hasReusableDeviceKeys =
             !!signingKeysRef.current?.privateKeyBase64 &&
@@ -7471,6 +7724,11 @@ true;
 
       if (payload?.requiresTwoFactor && payload?.challenge) {
         setTwoFactorChallenge(payload.challenge);
+        logAppEvent('two_factor_challenge_received', {
+          flow: twoFactorFlowRef.current,
+          source: 'primary',
+          has_target_device: Boolean(targetDeviceId),
+        });
         if (!twoFactorDeviceLabel) {
           setTwoFactorDeviceLabel(payload.challenge.deviceLabel || buildDefaultDeviceLabel());
         }
@@ -7489,6 +7747,10 @@ true;
       setTwoFactorError('Unable to connect to desktop. Make sure Anywhere Access is enabled.');
     } catch (error) {
       console.warn('[2FA] Failed to request challenge:', error);
+      logAppEvent('two_factor_challenge_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
       if (error instanceof Error && error.name === 'AbortError') {
         setTwoFactorError('Connection timed out. Check your desktop app and try again.');
       } else {
@@ -7500,6 +7762,7 @@ true;
   }, [
     getClientInstanceId,
     buildDefaultDeviceLabel,
+    logAppEvent,
     twoFactorDeviceLabel,
     handleAnywhereAccessComplete,
     applyRemoteSessionForDevice,
@@ -7511,16 +7774,27 @@ true;
   const verifyTwoFactorCode = useCallback(async () => {
     if (!twoFactorChallenge?.challengeId) {
       setTwoFactorError('Requesting a new verification code...');
+      logAppEvent('two_factor_verify_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: 'missing_challenge',
+      });
       await requestTwoFactorChallenge();
       return;
     }
     if (twoFactorCode.trim().length !== 6) {
       setTwoFactorError('Enter the 6-digit code shown on your desktop.');
+      logAppEvent('two_factor_verify_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: 'invalid_code_length',
+      });
       return;
     }
 
     setIsTwoFactorVerifying(true);
     setTwoFactorError(null);
+    logAppEvent('two_factor_verify_started', {
+      flow: twoFactorFlowRef.current,
+    });
 
     try {
       const clientInstanceId = await getClientInstanceId();
@@ -7626,6 +7900,10 @@ true;
       if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
         const errorMessage =
           payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
+        logAppEvent('two_factor_verify_failed', {
+          flow: twoFactorFlowRef.current,
+          reason: payload?.error || payload?.message || `status_${response.status}`,
+        });
         if (payload?.requiresTwoFactor && payload?.challenge) {
           setTwoFactorCode('');
           setTwoFactorError(errorMessage);
@@ -7641,6 +7919,10 @@ true;
 
       if (!payload.serverEncryptionPublicKey) {
         setTwoFactorError('Server did not provide encryption key material.');
+        logAppEvent('two_factor_verify_failed', {
+          flow: twoFactorFlowRef.current,
+          reason: 'missing_server_key',
+        });
         return;
       }
 
@@ -7805,6 +8087,11 @@ true;
       }
 
       console.log('[2FA] Setup complete');
+      logAppEvent('two_factor_verify_succeeded', {
+        flow: twoFactorFlowRef.current,
+        has_target_device: Boolean(targetDeviceId),
+        reused_keys: shouldReuseKeys,
+      });
 
       // Reset 2FA state
       setTwoFactorCode('');
@@ -7816,6 +8103,10 @@ true;
     } catch (error) {
       console.warn('[2FA] Verification failed:', error);
       setTwoFactorError('Unable to verify the code. Check your connection and try again.');
+      logAppEvent('two_factor_verify_failed', {
+        flow: twoFactorFlowRef.current,
+        reason: error instanceof Error ? error.name : 'unknown',
+      });
     } finally {
       setIsTwoFactorVerifying(false);
     }
@@ -7827,6 +8118,7 @@ true;
     buildDefaultDeviceLabel,
     applyChallengeTargetFromPayload,
     applyRemoteSessionForDevice,
+    logAppEvent,
     persistRemoteSessionMap,
     handleAnywhereAccessComplete,
     pickPreferredRemoteDeviceId,
@@ -7921,6 +8213,7 @@ true;
     if (!hasSession || isRestoringSession || refreshingRef.current) {
       return;
     }
+    logAppEvent('pull_to_refresh_triggered');
     refreshingRef.current = true;
     setRefreshing(true);
     try {
@@ -7944,7 +8237,7 @@ true;
       refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [chatFetchLimit, hasSession, isRestoringSession, loadAgents, loadChats]);
+  }, [chatFetchLimit, hasSession, isRestoringSession, loadAgents, loadChats, logAppEvent]);
 
   const buildShortcuts = useMemo<BuildShortcut[]>(
     () => [
@@ -7953,59 +8246,70 @@ true;
         title: BUILDER_SHORTCUT_COPY['build-agents'].title,
         description: BUILDER_SHORTCUT_COPY['build-agents'].description,
         icon: Bot,
-        onPress: () =>
+        onPress: () => {
+          logAppEvent('builder_shortcut_tapped', { shortcut: 'build_agents' });
           queueActiveChat(
             createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.agentBuilder, 'Agent Builder')
-          ),
+          );
+        },
       },
       {
         key: 'build-tools',
         title: BUILDER_SHORTCUT_COPY['build-tools'].title,
         description: BUILDER_SHORTCUT_COPY['build-tools'].description,
         icon: Wrench,
-        onPress: () =>
+        onPress: () => {
+          logAppEvent('builder_shortcut_tapped', { shortcut: 'build_tools' });
+          logAppEvent('tool_create_started', { source: 'shortcut' });
           queueActiveChat(
             createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.toolBuilder, 'Tool Builder')
-          ),
+          );
+        },
       },
       {
         key: 'build-tasks',
         title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
         description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
         icon: CalendarClock,
-        onPress: () =>
+        onPress: () => {
+          logAppEvent('builder_shortcut_tapped', { shortcut: 'build_tasks' });
           queueActiveChat(
             createRootAgentChatTarget(ROOT_AGENT_CONTEXT_IDS.taskBuilder, 'Task Builder')
-          ),
+          );
+        },
       },
       {
         key: 'build-browsers',
         title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
         description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
         icon: Globe,
-        onPress: () =>
+        onPress: () => {
+          logAppEvent('builder_shortcut_tapped', { shortcut: 'build_browsers' });
           queueActiveChat(
             createRootAgentChatTarget(
               ROOT_AGENT_CONTEXT_IDS.browserProfile,
               'Browser Profile Builder'
             )
-          ),
+          );
+        },
       },
       {
         key: 'build-containers',
         title: BUILDER_SHORTCUT_COPY['build-containers'].title,
         description: BUILDER_SHORTCUT_COPY['build-containers'].description,
         icon: Container,
-        onPress: () =>
+        onPress: () => {
+          logAppEvent('builder_shortcut_tapped', { shortcut: 'build_containers' });
           queueActiveChat(
             createRootAgentChatTarget(
               ROOT_AGENT_CONTEXT_IDS.terminalProfile,
               'Terminal Profile Builder'
             )
-          ),
+          );
+        },
       },
     ],
-    [createRootAgentChatTarget, queueActiveChat]
+    [createRootAgentChatTarget, logAppEvent, queueActiveChat]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -8232,14 +8536,30 @@ true;
     (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
       console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
       const resolvedAgent = resolveAgentTarget(agent.id, activeRemoteDeviceIdRef.current);
+      const analyticsMode = mode === 'speak' || mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         console.log(
           '[openAgentChat] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
         );
+        logAppEvent('chat_create_blocked', {
+          source: 'agent_card',
+          chat_mode: analyticsMode,
+          reason: 'missing_remote_session',
+        });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
+      logAppEvent('chat_created', {
+        source: 'agent_card',
+        chat_mode: analyticsMode,
+        has_scenario: Boolean(scenarioId),
+        agent_id: agent.id,
+      });
+      logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
+        source: 'agent_card',
+        agent_id: agent.id,
+      });
       // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
       const examplePhraseFilter = resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
@@ -8250,21 +8570,36 @@ true;
         scenarioId: scenarioId ?? undefined,
       });
     },
-    [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
+    [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const openRootAgentChat = useCallback(
     (mode: ChatUIMode = 'text') => {
       console.log('[openRootAgentChat] opening root agent with hero filter');
       const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+      const analyticsMode = mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         console.log(
           '[openRootAgentChat] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
         );
+        logAppEvent('chat_create_blocked', {
+          source: 'root_agent',
+          chat_mode: analyticsMode,
+          reason: 'missing_remote_session',
+        });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
+      logAppEvent('chat_created', {
+        source: 'root_agent',
+        chat_mode: analyticsMode,
+        agent_id: ROOT_AGENT_ID,
+      });
+      logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
+        source: 'root_agent',
+        agent_id: ROOT_AGENT_ID,
+      });
       queueActiveChat({
         agentId: resolvedAgent.agentId,
         title: ROOT_AGENT_NAME,
@@ -8272,11 +8607,14 @@ true;
         mode,
       });
     },
-    [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
+    [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const openConversationChat = useCallback(
-    (conversation: ConversationSummary) => {
+    (
+      conversation: ConversationSummary,
+      source: 'chat_list' | 'search' | 'approval' = 'chat_list'
+    ) => {
       console.log('Opening conversation:', {
         agentId: conversation.agentId,
         sessionId: conversation.id,
@@ -8291,9 +8629,18 @@ true;
           '[openConversationChat] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
         );
+        logAppEvent('chat_view_blocked', {
+          source,
+          reason: 'missing_remote_session',
+        });
         openTwoFactorDialogForDevice(resolvedAgent.deviceId);
         return;
       }
+      logAppEvent('chat_viewed', {
+        source,
+        has_pending_approval: Boolean(conversation.hasPendingApproval),
+        message_count: conversation.messageCount ?? 0,
+      });
       queueActiveChat({
         agentId: resolvedAgent.agentId,
         sessionId: conversation.id,
@@ -8301,12 +8648,13 @@ true;
         mode: 'chat',
       });
     },
-    [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]
+    [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
   const handleChatPagePrev = useCallback(() => {
     setChatPage(prev => Math.max(0, prev - 1));
-  }, []);
+    logAppEvent('chat_page_changed', { direction: 'prev' });
+  }, [logAppEvent]);
 
   const handleChatPageNext = useCallback(() => {
     const maxLoadedPage = Math.max(0, totalChatPages - 1);
@@ -8333,6 +8681,7 @@ true;
     }
 
     setChatPage(nextPage);
+    logAppEvent('chat_page_changed', { direction: 'next' });
   }, [
     chatFetchInFlightRef,
     chatFetchLimit,
@@ -8340,6 +8689,7 @@ true;
     chats.length,
     hasMoreChatsAvailable,
     loadChats,
+    logAppEvent,
     totalChatCount,
     totalChatPages,
   ]);
@@ -8350,22 +8700,25 @@ true;
       return;
     }
     const nextLimit = chatFetchLimit + CHAT_FETCH_STEP;
+    logAppEvent('chat_list_load_more', { next_limit: nextLimit });
     void loadChats(nextLimit, { incremental: true });
-  }, [hasMoreChatsAvailable, chatFetchLimit, isLoadingMoreChats, loadChats]);
+  }, [chatFetchLimit, hasMoreChatsAvailable, isLoadingMoreChats, loadChats, logAppEvent]);
 
   const handlePrivacyPress = useCallback(() => {
+    logAppEvent('policy_opened', { policy_type: 'privacy' });
     setInfoModal({
       title: 'Privacy Policy',
       url: `${CHAT_HOST_URL}/privacy?client=mobile`,
     });
-  }, []);
+  }, [logAppEvent]);
 
   const handleTermsPress = useCallback(() => {
+    logAppEvent('policy_opened', { policy_type: 'terms' });
     setInfoModal({
       title: 'Terms of Service',
       url: `${CHAT_HOST_URL}/terms?client=mobile`,
     });
-  }, []);
+  }, [logAppEvent]);
 
   const renderNavigationDrawer = () => {
     const isTabletDevice = isTablet();
@@ -8601,7 +8954,7 @@ true;
                                 toolExecutionCount: 0,
                                 hasErrors: false,
                               };
-                              openConversationChat(summary);
+                              openConversationChat(summary, 'search');
                               clearSearch();
                             }}
                           >
@@ -8726,6 +9079,10 @@ true;
   const handleDevicePickerPress = useCallback(
     (device: RemoteDevicePickerEntry, isLinked: boolean) => {
       setShowDevicePicker(false);
+      logAppEvent('remote_device_selected', {
+        picker_mode: devicePickerMode,
+        was_linked: isLinked,
+      });
       if (devicePickerMode === 'add' || !isLinked) {
         suppressAutoTwoFactorDialogRef.current = true;
         void (async () => {
@@ -8770,6 +9127,7 @@ true;
     },
     [
       devicePickerMode,
+      logAppEvent,
       openTwoFactorDialogForDevice,
       applyRemoteSessionForDevice,
       tryReuseServerSessionForDevice,
@@ -8778,9 +9136,10 @@ true;
 
   const handleDevicePickerDelete = useCallback(
     (deviceId: string) => {
+      logAppEvent('remote_device_delete_tapped', { has_device_id: Boolean(deviceId) });
       void deleteRemoteDevice(deviceId);
     },
-    [deleteRemoteDevice]
+    [deleteRemoteDevice, logAppEvent]
   );
 
   const renderApprovalDialog = () => {
@@ -8796,7 +9155,7 @@ true;
         // since the approval happens in-context with the full tool details
         const chat = chats.find(c => c.id === sessionId);
         if (chat) {
-          openConversationChat(chat);
+          openConversationChat(chat, 'approval');
           setShowApprovalDialog(false);
         }
       } catch (error) {

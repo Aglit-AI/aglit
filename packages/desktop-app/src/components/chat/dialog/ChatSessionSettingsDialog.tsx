@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback } from 'react';
+import { memo, useCallback, useEffect, useRef } from 'react';
 
 import {
   ProviderModelSettings,
@@ -9,6 +9,7 @@ import {
 } from '@aglit-ai/types';
 import { Download, Trash2, X } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { buildSessionExportData, downloadJson } from '../../../utils/downloadUtils';
 import { Dialog } from '../../Dialog';
@@ -97,6 +98,12 @@ interface ChatSessionSettingsDialogProps {
   providerSettingsDisabled?: boolean;
   providerSettingsDisabledReason?: string;
   voiceControls?: VoiceControls;
+  analyticsContext?: {
+    chatSurface?: string;
+    chatMode?: 'text' | 'voice';
+    sessionId?: string | null;
+    agentId?: string | null;
+  };
 }
 
 export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog({
@@ -126,21 +133,65 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   providerSettingsDisabled = false,
   providerSettingsDisabledReason,
   voiceControls,
+  analyticsContext,
 }: ChatSessionSettingsDialogProps) {
   const { t } = useTypedTranslation();
   // Suppress unused variable warnings - these may be used in future iterations
   void _onNavigateToBrowserProfile;
   void _onNavigateToTerminalProfile;
 
-  // Handle dialog close with optional resource cleanup
-  const handleDialogClose = useCallback(() => {
-    // If closeResourcesOnDialogClose is enabled and we have a cleanup function,
-    // call it before closing the dialog
-    if (closeResourcesOnDialogClose && onCloseResources) {
-      onCloseResources();
+  const closeReasonRef = useRef<'header_close' | 'dialog_dismiss' | 'unknown'>('unknown');
+  const previousIsOpenRef = useRef(isOpen);
+
+  const trackSettingsEvent = useCallback(
+    (eventName: string, params?: Record<string, unknown>) => {
+      analyticsService.trackEvent(eventName, {
+        chat_surface: analyticsContext?.chatSurface,
+        chat_mode: analyticsContext?.chatMode,
+        session_id: analyticsContext?.sessionId ?? sessionId ?? undefined,
+        agent_id: analyticsContext?.agentId ?? undefined,
+        active_tab: activeTab,
+        ...params,
+      });
+    },
+    [
+      activeTab,
+      analyticsContext?.agentId,
+      analyticsContext?.chatMode,
+      analyticsContext?.chatSurface,
+      analyticsContext?.sessionId,
+      sessionId,
+    ]
+  );
+
+  useEffect(() => {
+    const wasOpen = previousIsOpenRef.current;
+    if (!wasOpen && isOpen) {
+      closeReasonRef.current = 'unknown';
+      trackSettingsEvent('chat_settings_dialog_opened');
+    } else if (wasOpen && !isOpen) {
+      trackSettingsEvent('chat_settings_dialog_closed', {
+        close_reason: closeReasonRef.current,
+      });
+      closeReasonRef.current = 'unknown';
     }
-    onClose();
-  }, [closeResourcesOnDialogClose, onCloseResources, onClose]);
+    previousIsOpenRef.current = isOpen;
+  }, [isOpen, trackSettingsEvent]);
+
+  // Handle dialog close with optional resource cleanup
+  const handleDialogClose = useCallback(
+    (reason: 'header_close' | 'dialog_dismiss' = 'dialog_dismiss') => {
+      closeReasonRef.current = reason;
+      trackSettingsEvent('chat_settings_close_clicked', { close_reason: reason });
+      // If closeResourcesOnDialogClose is enabled and we have a cleanup function,
+      // call it before closing the dialog
+      if (closeResourcesOnDialogClose && onCloseResources) {
+        onCloseResources();
+      }
+      onClose();
+    },
+    [closeResourcesOnDialogClose, onCloseResources, onClose, trackSettingsEvent]
+  );
 
   // Get session from store for export functionality
   const currentSession = useSessionConversationStore(
@@ -165,6 +216,62 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
     downloadJson(exportData, `session-${currentSession.id}.json`);
   }, [currentSession, providerLabel]);
 
+  const handleDownloadExportClick = useCallback(() => {
+    trackSettingsEvent('chat_settings_export_clicked');
+    handleDownloadExport();
+  }, [handleDownloadExport, trackSettingsEvent]);
+
+  const handleDeleteChatClick = useCallback(() => {
+    trackSettingsEvent('chat_settings_delete_clicked');
+    onDeleteChat?.();
+  }, [onDeleteChat, trackSettingsEvent]);
+
+  const handleTabChange = useCallback(
+    (tab: ChatSessionSettingsTab) => {
+      trackSettingsEvent('chat_settings_tab_changed', {
+        from_tab: activeTab,
+        to_tab: tab,
+      });
+      onTabChange(tab);
+    },
+    [activeTab, onTabChange, trackSettingsEvent]
+  );
+
+  const handleToolClick = useCallback(
+    (tool: ToolSummaryItem) => {
+      trackSettingsEvent('chat_settings_tool_card_clicked', {
+        tool_id: tool.name,
+        tool_display_name: tool.displayName,
+        tool_count: tool.count,
+      });
+      onToolClick?.(tool.name);
+    },
+    [onToolClick, trackSettingsEvent]
+  );
+
+  const handleToolExpandChange = useCallback(
+    (tool: ToolSummaryItem, expanded: boolean) => {
+      trackSettingsEvent('chat_settings_tool_card_toggled', {
+        tool_id: tool.name,
+        tool_display_name: tool.displayName,
+        expanded: expanded ? 1 : 0,
+      });
+    },
+    [trackSettingsEvent]
+  );
+
+  const handleToolPageChange = useCallback(
+    (page: number, direction: 'next' | 'prev') => {
+      trackSettingsEvent('chat_settings_tool_page_changed', {
+        page_index: page,
+        page_number: page + 1,
+        direction,
+        total_tools: toolSummary.length,
+      });
+    },
+    [toolSummary.length, trackSettingsEvent]
+  );
+
   const tabs: { id: ChatSessionSettingsTab; label: string }[] = [
     { id: 'details', label: t('common.sessionSettings.tabs.details') },
     { id: 'audio', label: t('common.sessionSettings.tabs.audio') },
@@ -180,7 +287,9 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         tools={toolSummary}
         filterInternal
         pageSize={3}
-        onToolClick={tool => onToolClick?.(tool.name)}
+        onToolClick={handleToolClick}
+        onToolExpandChange={handleToolExpandChange}
+        onPageChange={handleToolPageChange}
       />
     </div>
   );
@@ -194,7 +303,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         {hasExportData && (
           <button
             type="button"
-            onClick={handleDownloadExport}
+            onClick={handleDownloadExportClick}
             className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
             aria-label={t('common.sessionSettings.download')}
             title={t('common.sessionSettings.download')}
@@ -205,7 +314,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         {onDeleteChat && (
           <button
             type="button"
-            onClick={onDeleteChat}
+            onClick={handleDeleteChatClick}
             disabled={deleteDisabled}
             className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
             aria-label={t('common.sessionSettings.delete')}
@@ -216,7 +325,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
         )}
         <button
           type="button"
-          onClick={handleDialogClose}
+          onClick={() => handleDialogClose('header_close')}
           className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors"
           aria-label={t('dialogs.closeDialog')}
         >
@@ -229,7 +338,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
   return (
     <Dialog
       isOpen={isOpen}
-      onClose={handleDialogClose}
+      onClose={() => handleDialogClose('dialog_dismiss')}
       headerContent={customHeader}
       maxWidth="5xl"
       zIndex={100015}
@@ -247,7 +356,7 @@ export const ChatSessionSettingsDialog = memo(function ChatSessionSettingsDialog
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => onTabChange(tab.id)}
+                  onClick={() => handleTabChange(tab.id)}
                   className={`px-3 py-1.5 text-[11px] sm:text-xs font-semibold transition-colors border-b-2 whitespace-nowrap ${
                     isActive
                       ? 'text-sky-400 border-sky-400'

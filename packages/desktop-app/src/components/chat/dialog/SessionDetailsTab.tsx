@@ -13,6 +13,7 @@ import {
 } from '@aglit-ai/types';
 import { Bot, ChevronDown } from 'lucide-react';
 
+import analyticsService from '../../../analytics';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { getAssetPath } from '../../../utils/assets';
 import {
@@ -100,10 +101,26 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   }, []);
 
   const handleSaveTitle = useCallback(async () => {
-    if (!onSaveChatTitle || !localTitle.trim()) return;
-    await onSaveChatTitle(localTitle.trim());
-    setTitleDirty(false);
-  }, [onSaveChatTitle, localTitle]);
+    const nextTitle = localTitle.trim();
+    if (!onSaveChatTitle || !nextTitle) return;
+    analyticsService.trackEvent('chat_title_save_clicked', {
+      session_id: displaySessionId,
+      title_length: nextTitle.length,
+    });
+    try {
+      await onSaveChatTitle(nextTitle);
+      analyticsService.trackEvent('chat_title_save_succeeded', {
+        session_id: displaySessionId,
+      });
+      setTitleDirty(false);
+    } catch (error) {
+      analyticsService.trackEvent('chat_title_save_failed', {
+        session_id: displaySessionId,
+        error_message: error instanceof Error ? error.message : String(error),
+      });
+      throw error;
+    }
+  }, [displaySessionId, localTitle, onSaveChatTitle]);
 
   const handleAutoApproveChange = (nextValue: boolean) => {
     onAutoApproveChange(nextValue);
@@ -121,6 +138,12 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
 
   const handleApprovalModeChange = useCallback(
     (value: string) => {
+      analyticsService.trackEvent('chat_approval_mode_changed', {
+        session_id: displaySessionId,
+        approval_mode: value,
+        read_only_enabled: value === 'read_only' ? 1 : 0,
+        autopilot_enabled: value === 'approve-all' ? 1 : 0,
+      });
       if (value === 'approve-all') {
         handleAutoApproveChange(true);
         return;
@@ -132,7 +155,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
       }
       void setToolApprovalMode('read_only');
     },
-    [handleAutoApproveChange, setToolApprovalMode]
+    [displaySessionId, handleAutoApproveChange, setToolApprovalMode]
   );
 
   const [chatProvider, setChatProvider] = useState<Provider | null>(
@@ -168,6 +191,11 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
 
   const handleChatProviderChange = (value: string) => {
     const nextProvider = (value || null) as Provider | null;
+    analyticsService.trackEvent('chat_provider_selector_changed', {
+      session_id: displaySessionId,
+      target: 'chat_provider',
+      value: nextProvider ?? '',
+    });
     setChatProvider(nextProvider);
     setProviderDirty(true);
     setProviderError(null);
@@ -182,6 +210,11 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
 
   const handleVisionProviderChange = (value: string) => {
     const nextProvider = (value || null) as Provider | null;
+    analyticsService.trackEvent('chat_provider_selector_changed', {
+      session_id: displaySessionId,
+      target: 'vision_provider',
+      value: nextProvider ?? '',
+    });
     setVisionProvider(nextProvider);
     setProviderDirty(true);
     setProviderError(null);
@@ -194,8 +227,33 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     }
   };
 
+  const handleChatModelBlur = useCallback(() => {
+    const value = chatModel.trim();
+    analyticsService.trackEvent('chat_provider_model_changed', {
+      session_id: displaySessionId,
+      target: 'chat_model',
+      value: value || undefined,
+    });
+  }, [chatModel, displaySessionId]);
+
+  const handleVisionModelBlur = useCallback(() => {
+    const value = visionModel.trim();
+    analyticsService.trackEvent('chat_provider_model_changed', {
+      session_id: displaySessionId,
+      target: 'vision_model',
+      value: value || undefined,
+    });
+  }, [displaySessionId, visionModel]);
+
   const handleProviderSave = async () => {
     if (!onProviderSettingsChange) return;
+    analyticsService.trackEvent('chat_provider_settings_save_clicked', {
+      session_id: displaySessionId,
+      chat_provider: chatProvider ?? undefined,
+      chat_model: chatModel.trim() || undefined,
+      vision_provider: visionProvider ?? undefined,
+      vision_model: visionModel.trim() || undefined,
+    });
     setProviderSaving(true);
     setProviderError(null);
     try {
@@ -205,10 +263,17 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
         visionProvider: visionProvider ?? undefined,
         visionModel: visionModel.trim() || undefined,
       });
+      analyticsService.trackEvent('chat_provider_settings_save_succeeded', {
+        session_id: displaySessionId,
+      });
       setProviderDirty(false);
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Failed to update provider settings.';
+      analyticsService.trackEvent('chat_provider_settings_save_failed', {
+        session_id: displaySessionId,
+        error_message: message,
+      });
       setProviderError(message);
     } finally {
       setProviderSaving(false);
@@ -227,6 +292,11 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             type="text"
             value={localTitle}
             onChange={e => handleTitleChange(e.target.value)}
+            onFocus={() => {
+              analyticsService.trackEvent('chat_title_edit_started', {
+                session_id: displaySessionId,
+              });
+            }}
             disabled={renameSaving}
             placeholder={t('common.sessionSettings.namePlaceholder')}
             className="flex-1 rounded-md border border-slate-700/70 bg-slate-950/60 px-2.5 py-1.5 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
@@ -309,6 +379,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
                 setProviderDirty(true);
                 setProviderError(null);
               }}
+              onBlur={handleChatModelBlur}
               disabled={providerSettingsDisabled || !chatProvider}
               placeholder={sessionConfigSummary.model ?? 'Model'}
               list={chatProvider ? `chat-model-options-${chatProvider}` : undefined}
@@ -366,6 +437,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
                 setProviderDirty(true);
                 setProviderError(null);
               }}
+              onBlur={handleVisionModelBlur}
               disabled={providerSettingsDisabled || !visionProvider}
               placeholder={sessionConfigSummary.visionModel ?? 'Model'}
               list={visionProvider ? `vision-model-options-${visionProvider}` : undefined}
@@ -444,7 +516,19 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             <button
               type="button"
               onClick={() => {
-                navigator.clipboard.writeText(displaySessionId);
+                navigator.clipboard
+                  .writeText(displaySessionId)
+                  .then(() => {
+                    analyticsService.trackEvent('chat_session_id_copied', {
+                      session_id: displaySessionId,
+                    });
+                  })
+                  .catch(error => {
+                    analyticsService.trackEvent('chat_session_id_copy_failed', {
+                      session_id: displaySessionId,
+                      error_message: error instanceof Error ? error.message : String(error),
+                    });
+                  });
               }}
               className="shrink-0 text-slate-400 hover:text-sky-400 transition-colors p-1"
               title={t('common.sessionSettings.copySessionId')}

@@ -1659,6 +1659,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       const startTime = Date.now();
       const registryStreamId = streamId || actualSessionId;
+      // Resolved later once provider/model precedence is evaluated.
+      // Keep them mutable here so early SSE events can be enriched safely.
+      let effectiveProviderForAgent: Provider | undefined;
+      let effectiveModelForAgent: string | null = null;
 
       const safeWrite = (event: Record<string, unknown>) => {
         const eventType = event?.type;
@@ -1671,17 +1675,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           console.log(`ðŸ“ [ProviderInvocationRouter] res.writableEnded: ${res.writableEnded}`);
         }
 
+        const enrichedEvent: Record<string, unknown> = {
+          ...event,
+          ...(Object.prototype.hasOwnProperty.call(event, 'provider') || !effectiveProviderForAgent
+            ? {}
+            : { provider: effectiveProviderForAgent }),
+          ...(Object.prototype.hasOwnProperty.call(event, 'model') || !effectiveModelForAgent
+            ? {}
+            : { model: effectiveModelForAgent }),
+          ...(Object.prototype.hasOwnProperty.call(event, 'sessionId')
+            ? {}
+            : { sessionId: actualSessionId }),
+          ...(Object.prototype.hasOwnProperty.call(event, 'agentId') ? {} : { agentId }),
+        };
+
         const payload: Record<string, unknown> = Object.prototype.hasOwnProperty.call(
-          event,
+          enrichedEvent,
           '__serverTiming'
         )
-          ? event
+          ? enrichedEvent
           : {
-              ...event,
+              ...enrichedEvent,
               __serverTiming: {
                 emittedAt: Date.now(),
                 ...(() => {
-                  const rawTimestamp = event?.timestamp;
+                  const rawTimestamp = enrichedEvent?.timestamp;
                   if (typeof rawTimestamp === 'number' && Number.isFinite(rawTimestamp)) {
                     return { sourceTimestamp: rawTimestamp };
                   }
@@ -1915,7 +1933,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionConfigProviderSource !== 'session' &&
         (isRecoverySession === true || (sessionHasHistory && requestMatchesAmbientDefault));
 
-      let effectiveProviderForAgent: Provider;
       let providerSource: 'request' | 'session' | 'agent' | 'system' | null = null;
       if (shouldKeepSessionProvider && sessionPersistedProvider) {
         effectiveProviderForAgent = sessionPersistedProvider;
@@ -1965,7 +1982,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Model must come from the same source as the provider to avoid mismatches.
       // When using session-config provider override, only use session-config model if it's
       // compatible with the provider (Codex models start with 'gpt-', Claude with 'claude-', etc.)
-      let effectiveModelForAgent: string | null = null;
+      effectiveModelForAgent = null;
       const isModelCompatibleWithProvider = (
         model: string | undefined,
         provider: Provider
@@ -3103,7 +3120,8 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
               provider: effectiveProviderForAgent,
               autoApproveTools: sessionAutoApproveTools,
               status: 'active', // Mark as fully active now that we have process details
-              ...(isPrewarmInvocation ? { hiddenUntilUserMessage: true, prewarm: true } : {}),
+              // Do not re-apply prewarm hidden flags here: the entry may have already been
+              // claimed/unhidden by an incoming user message while the invocation was starting.
             });
 
             let jsonLineBuffer = '';

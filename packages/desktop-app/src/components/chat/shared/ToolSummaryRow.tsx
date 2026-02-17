@@ -73,6 +73,7 @@ export function filterToolSummary(tools: ToolSummaryItem[]): ToolSummaryItem[] {
 interface ToolCardProps {
   item: ToolSummaryItem;
   onClick?: () => void;
+  onExpandChange?: (item: ToolSummaryItem, expanded: boolean) => void;
 }
 
 /**
@@ -80,7 +81,7 @@ interface ToolCardProps {
  * Shows tool name, icon, and total count when collapsed.
  * Expands to show individual operations/actions.
  */
-export const ToolCard = memo(function ToolCard({ item, onClick }: ToolCardProps) {
+export const ToolCard = memo(function ToolCard({ item, onClick, onExpandChange }: ToolCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const specialSystemIcon = getSpecialSystemIcon(item.name);
   const hasOperations = item.operations && item.operations.length > 0;
@@ -95,7 +96,9 @@ export const ToolCard = memo(function ToolCard({ item, onClick }: ToolCardProps)
   const handleToggle = (e: React.MouseEvent) => {
     if (hasOperations) {
       e.stopPropagation();
-      setIsExpanded(!isExpanded);
+      const nextExpanded = !isExpanded;
+      setIsExpanded(nextExpanded);
+      onExpandChange?.(item, nextExpanded);
     }
   };
 
@@ -116,7 +119,9 @@ export const ToolCard = memo(function ToolCard({ item, onClick }: ToolCardProps)
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   if (hasOperations) {
-                    setIsExpanded(!isExpanded);
+                    const nextExpanded = !isExpanded;
+                    setIsExpanded(nextExpanded);
+                    onExpandChange?.(item, nextExpanded);
                   } else {
                     onClick?.();
                   }
@@ -190,6 +195,8 @@ export const ToolSummaryRow = ToolCard;
 interface ToolSummaryListProps {
   tools: ToolSummaryItem[];
   onToolClick?: (tool: ToolSummaryItem) => void;
+  onToolExpandChange?: (tool: ToolSummaryItem, expanded: boolean) => void;
+  onPageChange?: (page: number, direction: 'next' | 'prev') => void;
   emptyMessage?: string;
   /** Whether to filter out internal tools */
   filterInternal?: boolean;
@@ -205,6 +212,8 @@ interface ToolSummaryListProps {
 export const ToolSummaryList = memo(function ToolSummaryList({
   tools,
   onToolClick,
+  onToolExpandChange,
+  onPageChange,
   emptyMessage = 'No tools have run in this session yet.',
   filterInternal = true,
   pageSize = 5,
@@ -221,8 +230,22 @@ export const ToolSummaryList = memo(function ToolSummaryList({
   const endIndex = Math.min(startIndex + pageSize, displayTools.length);
   const paginatedTools = displayTools.slice(startIndex, endIndex);
 
-  const goToPrevPage = () => setCurrentPage(p => Math.max(0, p - 1));
-  const goToNextPage = () => setCurrentPage(p => Math.min(totalPages - 1, p + 1));
+  const goToPrevPage = () =>
+    setCurrentPage(p => {
+      const nextPage = Math.max(0, p - 1);
+      if (nextPage !== p) {
+        onPageChange?.(nextPage, 'prev');
+      }
+      return nextPage;
+    });
+  const goToNextPage = () =>
+    setCurrentPage(p => {
+      const nextPage = Math.min(totalPages - 1, p + 1);
+      if (nextPage !== p) {
+        onPageChange?.(nextPage, 'next');
+      }
+      return nextPage;
+    });
 
   return (
     <div className="space-y-2">
@@ -233,6 +256,7 @@ export const ToolSummaryList = memo(function ToolSummaryList({
             key={item.name}
             item={item}
             onClick={onToolClick ? () => onToolClick(item) : undefined}
+            onExpandChange={onToolExpandChange}
           />
         ))}
       </div>

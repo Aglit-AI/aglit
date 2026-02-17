@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
 import { useAuth } from '../hooks/useAuth';
 import { useTypedTranslation } from '../i18n';
+import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   fetchRemoteSessionJson,
@@ -52,6 +53,20 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const [error, setError] = useState<string | null>(null);
   const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
   const openedAnywhereAccessDialogRef = useRef(false);
+  const iosDownloadUrl = buildTrackedExternalUrl(
+    'https://apps.apple.com/us/app/aglit-ai/id6754395814',
+    {
+      campaign: 'mobile_download',
+      content: 'agents_sidebar_ios',
+    }
+  );
+  const androidDownloadUrl = buildTrackedExternalUrl(
+    'https://play.google.com/store/apps/details?id=ai.aglit.mobile',
+    {
+      campaign: 'mobile_download',
+      content: 'agents_sidebar_android',
+    }
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -183,18 +198,40 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
               </p>
               <p className="text-sm text-gray-500 mt-2">
                 <a
-                  href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                  href={iosDownloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => {
+                    trackEvent('download_click', {
+                      platform: 'ios',
+                      surface: 'agents_sidebar',
+                      asset_type: 'mobile_app',
+                    });
+                    trackLinkClick('download_navigate', iosDownloadUrl, {
+                      platform: 'ios',
+                      source: 'app_store',
+                    });
+                  }}
                   className="text-blue-400 hover:text-blue-300 underline"
                 >
                   {t('home.anywhereAccess.downloadApp')}
                 </a>
                 <span className="mx-1">or</span>
                 <a
-                  href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                  href={androidDownloadUrl}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={() => {
+                    trackEvent('download_click', {
+                      platform: 'android',
+                      surface: 'agents_sidebar',
+                      asset_type: 'mobile_app',
+                    });
+                    trackLinkClick('download_navigate', androidDownloadUrl, {
+                      platform: 'android',
+                      source: 'play_store',
+                    });
+                  }}
                   className="text-blue-400 hover:text-blue-300 underline"
                 >
                   Android app

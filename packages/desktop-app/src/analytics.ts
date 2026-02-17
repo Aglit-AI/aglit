@@ -1,15 +1,26 @@
 /**
  * Custom Analytics Service for Electron App
- * Tracks page views and user interactions as if they came from aglit.ai
+ * Tracks page views and user interactions for desktop/mobile renderer surfaces.
  */
 
-const GA_MEASUREMENT_ID = 'G-9BD7CF7579';
+const DEFAULT_GA_MEASUREMENT_ID = 'G-DL602M587Y';
 const GA_SCRIPT_ID = 'aglit-ga-script';
+const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
+const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
+const DESKTOP_ANALYTICS_BASE_URL = 'https://desktop.aglit.ai';
+
+type AnalyticsPlatform = 'web' | 'ios' | 'android';
 
 declare global {
   interface Window {
     dataLayer?: unknown[];
     gtag?: (...args: any[]) => void;
+    __AGLIT_MOBILE_CLIENT__?: boolean;
+    __AGLIT_MOBILE_PLATFORM__?: string;
+    __AGLIT_ANALYTICS_PLATFORM__?: string;
+    __AGLIT_ANALYTICS_MEASUREMENT_ID__?: string;
+    __AGLIT_ANALYTICS_MEASUREMENT_IDS__?: Partial<Record<AnalyticsPlatform, string>>;
+    __AGLIT_ANALYTICS_FORWARD_ONLY__?: boolean;
     aglit_location?: {
       href: string;
       origin: string;
@@ -30,9 +41,11 @@ interface AnalyticsEvent {
 }
 
 class AnalyticsService {
-  private baseUrl = 'https://aglit.ai';
+  private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
-  private gtagInitialized = false;
+  private gtagJsInitialized = false;
+  private configuredMeasurementIds = new Set<string>();
+  private readonly isDev = Boolean(import.meta.env?.DEV);
 
   constructor() {
     this.init();
@@ -50,27 +63,96 @@ class AnalyticsService {
     if (typeof window === 'undefined') {
       return false;
     }
-    const isDev =
-      typeof import.meta !== 'undefined' &&
-      typeof import.meta.env?.DEV === 'boolean' &&
-      import.meta.env.DEV;
-    if (isDev) {
+    // Always enable analytics in desktop UI across dev and prod.
+    return true;
+  }
+
+  private shouldForwardOnly(): boolean {
+    if (typeof window === 'undefined') {
       return false;
     }
+    return window.__AGLIT_ANALYTICS_FORWARD_ONLY__ === true;
+  }
 
-    // Packaged Electron serves UI from localhost on every OS, including Windows.
-    if ((window as any).electronAPI) {
-      return true;
+  private resolveAnalyticsPlatform(): AnalyticsPlatform {
+    if (typeof window === 'undefined') {
+      return 'web';
     }
 
-    const host = window.location.hostname || '';
-    const isLocal =
-      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.local');
-    return !isLocal;
+    const explicitPlatform = window.__AGLIT_ANALYTICS_PLATFORM__;
+    if (
+      explicitPlatform === 'ios' ||
+      explicitPlatform === 'android' ||
+      explicitPlatform === 'web'
+    ) {
+      return explicitPlatform;
+    }
+
+    if (window.__AGLIT_MOBILE_CLIENT__) {
+      const mobilePlatform = window.__AGLIT_MOBILE_PLATFORM__;
+      if (mobilePlatform === 'ios' || mobilePlatform === 'android') {
+        return mobilePlatform;
+      }
+      const ua = (navigator.userAgent || '').toLowerCase();
+      if (ua.includes('android')) return 'android';
+      if (ua.includes('iphone') || ua.includes('ipad') || ua.includes('ipod')) return 'ios';
+    }
+
+    return 'web';
+  }
+
+  private resolveAnalyticsSurface(): string {
+    const platform = this.resolveAnalyticsPlatform();
+    if (MOBILE_ANALYTICS_PLATFORMS.has(platform)) {
+      return `mobile_${platform}`;
+    }
+    if (typeof window !== 'undefined' && Boolean((window as any).electronAPI)) {
+      return 'desktop_app';
+    }
+    return 'web_app';
+  }
+
+  private resolveMeasurementId(): string {
+    if (typeof window === 'undefined') {
+      return DEFAULT_GA_MEASUREMENT_ID;
+    }
+
+    // Force desktop renderer surfaces onto the desktop GA stream.
+    if (this.resolveAnalyticsSurface() === 'desktop_app') {
+      return DEFAULT_GA_MEASUREMENT_ID;
+    }
+
+    const explicitMeasurementId = window.__AGLIT_ANALYTICS_MEASUREMENT_ID__;
+    if (typeof explicitMeasurementId === 'string' && explicitMeasurementId.trim().length > 0) {
+      return explicitMeasurementId.trim();
+    }
+
+    const platform = this.resolveAnalyticsPlatform();
+    const ids = window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__;
+    const candidate = ids?.[platform];
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+
+    const webCandidate = ids?.web;
+    if (typeof webCandidate === 'string' && webCandidate.trim().length > 0) {
+      return webCandidate.trim();
+    }
+
+    return DEFAULT_GA_MEASUREMENT_ID;
   }
 
   private ensureGtag() {
-    if (this.gtagInitialized || !this.isEnabled) {
+    if (!this.isEnabled) {
+      return;
+    }
+
+    if (this.shouldForwardOnly()) {
+      return;
+    }
+
+    const measurementId = this.resolveMeasurementId();
+    if (!measurementId) {
       return;
     }
 
@@ -81,24 +163,62 @@ class AnalyticsService {
         window.dataLayer!.push(arguments);
       };
 
+    const expectedScriptSrc = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
+    const existingScript = document.getElementById(GA_SCRIPT_ID) as HTMLScriptElement | null;
+    if (existingScript && existingScript.src !== expectedScriptSrc) {
+      existingScript.remove();
+    }
+
     if (!document.getElementById(GA_SCRIPT_ID)) {
       const script = document.createElement('script');
       script.id = GA_SCRIPT_ID;
       script.async = true;
-      script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_MEASUREMENT_ID}`;
+      script.src = expectedScriptSrc;
+      if (this.isDev) {
+        script.addEventListener('load', () => {
+          console.info('[analytics] gtag script loaded', { measurementId });
+        });
+        script.addEventListener('error', () => {
+          console.error('[analytics] failed to load gtag script', {
+            measurementId,
+            src: script.src,
+          });
+        });
+      }
       document.head?.appendChild(script);
     }
 
-    window.gtag('js', new Date());
-    window.gtag('config', GA_MEASUREMENT_ID, { send_page_view: false });
-    this.gtagInitialized = true;
+    const baseConfig = {
+      send_page_view: false,
+      page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
+      page_referrer: this.baseUrl,
+      ...(this.isDev ? { debug_mode: true } : {}),
+    };
+
+    if (!this.gtagJsInitialized) {
+      window.gtag('js', new Date());
+      this.gtagJsInitialized = true;
+    }
+
+    if (!this.configuredMeasurementIds.has(measurementId)) {
+      // Initialize GA4 stream selected for the current rendering context.
+      window.gtag('config', measurementId, baseConfig);
+      this.configuredMeasurementIds.add(measurementId);
+    }
   }
 
   private setupCustomLocation() {
+    let hostname = 'desktop.aglit.ai';
+    try {
+      hostname = new URL(this.baseUrl).hostname || hostname;
+    } catch {
+      // Keep default hostname when base URL parsing fails.
+    }
+
     const customLocation = {
       href: `${this.baseUrl}/home`,
       origin: this.baseUrl,
-      hostname: 'aglit.ai',
+      hostname,
       pathname: '/home',
       search: '',
       hash: '',
@@ -171,8 +291,49 @@ class AnalyticsService {
       return;
     }
     this.ensureGtag();
+    const measurementId = this.resolveMeasurementId();
+    const platform = this.resolveAnalyticsPlatform();
+    const surface = this.resolveAnalyticsSurface();
+    const payload = {
+      send_to: measurementId,
+      analytics_platform: platform,
+      analytics_surface: surface,
+      is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
+      page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
+      page_referrer: document.referrer || this.baseUrl,
+      ...(this.isDev ? { debug_mode: true } : {}),
+      ...(params ?? {}),
+    };
+
+    if (this.isDev) {
+      console.info('[analytics] emit', {
+        eventName,
+        measurementId,
+        platform,
+        surface,
+      });
+    }
+
     try {
-      window.gtag?.('event', eventName, params ?? {});
+      const forwardEvent = new CustomEvent(ANALYTICS_FORWARD_EVENT, {
+        detail: {
+          eventName,
+          params: payload,
+          timestamp: Date.now(),
+        },
+      });
+      window.dispatchEvent(forwardEvent);
+      document.dispatchEvent(forwardEvent);
+    } catch (error) {
+      console.warn('Analytics forwarding event failed:', error);
+    }
+
+    if (this.shouldForwardOnly()) {
+      return;
+    }
+
+    try {
+      window.gtag?.('event', eventName, payload);
     } catch (error) {
       console.warn('GA event tracking failed:', error);
     }
@@ -234,6 +395,8 @@ class AnalyticsService {
       durationMs?: number;
       toolCategory?: string;
       agentId?: string;
+      sessionId?: string;
+      toolExecutionId?: string;
       requiresApproval?: boolean;
       isError?: boolean;
       errorMessage?: string;
@@ -249,6 +412,8 @@ class AnalyticsService {
       duration_ms: options?.durationMs,
       tool_category: options?.toolCategory,
       agent_id: options?.agentId,
+      session_id: options?.sessionId,
+      tool_execution_id: options?.toolExecutionId,
       requires_approval: options?.requiresApproval ? 1 : 0,
       is_error: options?.isError ? 1 : 0,
       error_message: options?.errorMessage?.slice(0, 100),

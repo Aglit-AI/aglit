@@ -30,6 +30,7 @@ import {
 import {
   emitEventToSession,
   pauseSessionById,
+  setSessionHiddenUntilUserMessage,
   setSessionPendingApproval,
 } from '../../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -231,6 +232,7 @@ export class WaitForMessageTool extends BaseTool {
             prewarmGreeting: null,
             prewarmExamplePhrases: null,
           });
+          setSessionHiddenUntilUserMessage(sessionId, false);
         } catch (error) {
           console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
         }
@@ -374,6 +376,7 @@ export class WaitForMessageTool extends BaseTool {
           prewarmGreeting: null,
           prewarmExamplePhrases: null,
         });
+        setSessionHiddenUntilUserMessage(sessionId, false);
       } catch (error) {
         console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
       }

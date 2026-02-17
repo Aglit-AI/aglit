@@ -33,6 +33,7 @@ import {
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { useTypedTranslation } from '../i18n';
+import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import { buildUserChatPath } from '../utils/chatPaths';
 import {
   type DesktopPlatform,
@@ -358,11 +359,19 @@ function MarketingHomePage() {
 
   const startOAuthFlow = useCallback(() => {
     setShowCompactMenu(false);
+    trackEvent('login_click', {
+      provider: 'google',
+      surface: 'marketing_menu',
+    });
     signIn();
   }, [setShowCompactMenu, signIn]);
 
   const startAppleOAuthFlow = useCallback(() => {
     setShowCompactMenu(false);
+    trackEvent('login_click', {
+      provider: 'apple',
+      surface: 'marketing_menu',
+    });
     signInWithApple();
   }, [setShowCompactMenu, signInWithApple]);
 
@@ -404,6 +413,12 @@ function MarketingHomePage() {
   );
 
   const handleDownloadFor = useCallback(async (platform: DesktopPlatform) => {
+    trackEvent('download_click', {
+      platform,
+      surface: 'marketing_hero',
+      asset_type: 'desktop_app',
+    });
+
     const { releaseApiUrl, releasePageUrl, assetExtensions } = getDesktopReleaseTargetFor(platform);
     try {
       const response = await fetch(releaseApiUrl);
@@ -411,13 +426,37 @@ function MarketingHomePage() {
       const asset = findReleaseAsset(release, assetExtensions);
 
       if (asset?.browser_download_url) {
-        window.location.href = asset.browser_download_url;
+        const trackedUrl = buildTrackedExternalUrl(asset.browser_download_url, {
+          campaign: 'desktop_download',
+          content: `marketing_hero_${platform}`,
+        });
+        trackLinkClick('download_navigate', trackedUrl, {
+          platform,
+          source: 'github_release_asset',
+        });
+        window.location.href = trackedUrl;
       } else {
-        window.open(releasePageUrl, '_blank', 'noopener');
+        const trackedUrl = buildTrackedExternalUrl(releasePageUrl, {
+          campaign: 'desktop_download',
+          content: `marketing_fallback_${platform}`,
+        });
+        trackLinkClick('download_navigate', trackedUrl, {
+          platform,
+          source: 'release_page_fallback',
+        });
+        window.open(trackedUrl, '_blank', 'noopener');
       }
     } catch (error) {
       console.error('Error fetching desktop release:', error);
-      window.open(releasePageUrl, '_blank', 'noopener');
+      const trackedUrl = buildTrackedExternalUrl(releasePageUrl, {
+        campaign: 'desktop_download',
+        content: `marketing_error_fallback_${platform}`,
+      });
+      trackLinkClick('download_navigate', trackedUrl, {
+        platform,
+        source: 'release_page_error_fallback',
+      });
+      window.open(trackedUrl, '_blank', 'noopener');
     }
   }, []);
 
@@ -859,7 +898,7 @@ function MarketingHomePage() {
                 {isMobileApp ? (
                   <button
                     type="button"
-                    onClick={signIn}
+                    onClick={startOAuthFlow}
                     className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-full border border-cyan-300/40 bg-cyan-500/15 px-5 py-3 text-sm font-semibold text-cyan-100 transition-all duration-300 backdrop-blur-md hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
                   >
                     <Sparkles className="h-5 w-5" />

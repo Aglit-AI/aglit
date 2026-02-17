@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
 import { useTypedTranslation } from '../i18n';
+import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import {
   getPinnedRemoteDeviceId,
   getRemoteSessionId,
@@ -171,6 +172,14 @@ export function AnywhereAccessSetupDialog({
   const [isLoading, setIsLoading] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [isRequestingNewCode, setIsRequestingNewCode] = useState(false);
+  const desktopDownloadUrl = useMemo(
+    () =>
+      buildTrackedExternalUrl('https://aglit.ai/download', {
+        campaign: 'desktop_download',
+        content: 'anywhere_access_dialog',
+      }),
+    []
+  );
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
   const pinnedDeviceIdRef = useRef<string | null>(getPinnedRemoteDeviceId());
   const clientInstanceId = useMemo(() => getClientInstanceId(), []);
@@ -202,6 +211,9 @@ export function AnywhereAccessSetupDialog({
   }, [isOpen]);
 
   const requestChallenge = useCallback(async () => {
+    trackEvent('two_factor_challenge_request', {
+      source: 'anywhere_access_dialog',
+    });
     try {
       setIsLoading(true);
       setTwoFactorError(null);
@@ -242,6 +254,10 @@ export function AnywhereAccessSetupDialog({
           errorPayload?.message ||
             'Could not connect to your desktop app. Make sure the Aglit desktop app is running with Anywhere Access enabled.'
         );
+        trackEvent('two_factor_challenge_unreachable', {
+          source: 'anywhere_access_dialog',
+          status: response.status,
+        });
         setStep('unreachable');
         return;
       }
@@ -250,6 +266,9 @@ export function AnywhereAccessSetupDialog({
       console.log('[AnywhereAccess] Initial auth response:', payload);
 
       if (payload?.authenticated) {
+        trackEvent('two_factor_challenge_authenticated', {
+          source: 'anywhere_access_dialog',
+        });
         const payloadDeviceId = extractDeviceIdFromPayload(payload);
         if (payloadDeviceId) {
           pinnedDeviceIdRef.current = payloadDeviceId;
@@ -318,6 +337,10 @@ export function AnywhereAccessSetupDialog({
           const resetPayload = await resetResponse.json().catch(() => null);
           console.log('[AnywhereAccess] Reset response:', resetPayload);
           if (resetPayload?.challenge) {
+            trackEvent('two_factor_challenge_required', {
+              source: 'anywhere_access_dialog',
+              reason: 'session_mismatch_or_missing',
+            });
             const payloadDeviceId = extractDeviceIdFromPayload(resetPayload);
             if (payloadDeviceId) {
               pinnedDeviceIdRef.current = payloadDeviceId;
@@ -329,6 +352,10 @@ export function AnywhereAccessSetupDialog({
             return;
           }
           setConnectionError('Unable to start verification. Please try again.');
+          trackEvent('two_factor_challenge_failed', {
+            source: 'anywhere_access_dialog',
+            reason: 'unable_to_start_verification',
+          });
           setStep('unreachable');
           return;
         }
@@ -357,6 +384,10 @@ export function AnywhereAccessSetupDialog({
           const resetPayload = await resetResponse.json().catch(() => null);
           console.log('[AnywhereAccess] Reset response:', resetPayload);
           if (resetPayload?.challenge) {
+            trackEvent('two_factor_challenge_required', {
+              source: 'anywhere_access_dialog',
+              reason: 'missing_signing_keys',
+            });
             const payloadDeviceId = extractDeviceIdFromPayload(resetPayload);
             if (payloadDeviceId) {
               pinnedDeviceIdRef.current = payloadDeviceId;
@@ -368,6 +399,10 @@ export function AnywhereAccessSetupDialog({
             return;
           }
           setConnectionError('Unable to refresh keys. Please try again.');
+          trackEvent('two_factor_challenge_failed', {
+            source: 'anywhere_access_dialog',
+            reason: 'unable_to_refresh_keys',
+          });
           setStep('unreachable');
           return;
         }
@@ -380,6 +415,10 @@ export function AnywhereAccessSetupDialog({
       }
 
       if (payload?.requiresTwoFactor && payload?.challenge) {
+        trackEvent('two_factor_challenge_required', {
+          source: 'anywhere_access_dialog',
+          reason: 'requires_two_factor',
+        });
         const payloadDeviceId = extractDeviceIdFromPayload(payload);
         if (payloadDeviceId) {
           pinnedDeviceIdRef.current = payloadDeviceId;
@@ -398,9 +437,16 @@ export function AnywhereAccessSetupDialog({
       setConnectionError(
         'Unable to connect. Make sure your desktop app is running with Anywhere Access enabled.'
       );
+      trackEvent('two_factor_challenge_failed', {
+        source: 'anywhere_access_dialog',
+        reason: 'unexpected_auth_response',
+      });
       setStep('unreachable');
     } catch (error) {
       console.warn('[AnywhereAccess] Failed to request 2FA challenge:', error);
+      trackEvent('two_factor_challenge_failed', {
+        source: 'anywhere_access_dialog',
+      });
       setConnectionError('Failed to connect. Check your desktop app and try again.');
       setStep('unreachable');
     } finally {
@@ -426,6 +472,9 @@ export function AnywhereAccessSetupDialog({
   }, []);
 
   const handleResend = useCallback(async () => {
+    trackEvent('two_factor_code_resend_click', {
+      source: 'anywhere_access_dialog',
+    });
     setIsRequestingNewCode(true);
     setTwoFactorCode('');
     setTwoFactorError(null);
@@ -435,19 +484,34 @@ export function AnywhereAccessSetupDialog({
 
   const handleSubmit = useCallback(async () => {
     if (!challenge?.challengeId) {
+      trackEvent('two_factor_verify_failed', {
+        source: 'anywhere_access_dialog',
+        reason: 'missing_challenge',
+      });
       setTwoFactorError('Request a verification code first.');
       return;
     }
     if (twoFactorCode.trim().length !== TWO_FACTOR_CODE_LENGTH) {
+      trackEvent('two_factor_verify_failed', {
+        source: 'anywhere_access_dialog',
+        reason: 'invalid_code_length',
+      });
       setTwoFactorError(t('webApp.setupInstructions.enterCode'));
       return;
     }
     if (!userEmail) {
+      trackEvent('two_factor_verify_failed', {
+        source: 'anywhere_access_dialog',
+        reason: 'missing_user_email',
+      });
       setTwoFactorError('Sign in to complete verification.');
       return;
     }
 
     try {
+      trackEvent('two_factor_verify_submit', {
+        source: 'anywhere_access_dialog',
+      });
       setIsVerifying(true);
       setTwoFactorError(null);
 
@@ -467,6 +531,10 @@ export function AnywhereAccessSetupDialog({
       try {
         signingKeys = await generateKeyPair();
       } catch (error) {
+        trackEvent('two_factor_verify_failed', {
+          source: 'anywhere_access_dialog',
+          reason: 'signing_key_generation_failed',
+        });
         setTwoFactorError('Request signing is required in this browser.');
         setIsVerifying(false);
         return;
@@ -504,6 +572,10 @@ export function AnywhereAccessSetupDialog({
       if (!payload?.authenticated || !payload?.sessionId || !payload?.sessionToken) {
         const errorMessage =
           payload?.message || payload?.error || 'Unable to verify the code. Please try again.';
+        trackEvent('two_factor_verify_failed', {
+          source: 'anywhere_access_dialog',
+          reason: 'verification_rejected',
+        });
         setTwoFactorError(errorMessage);
         setIsVerifying(false);
         return;
@@ -523,6 +595,10 @@ export function AnywhereAccessSetupDialog({
       await storeKeyPair(userEmail, signingPrivateKey, signingPublicKey, signingKeyAlgorithm);
 
       if (!payload.serverEncryptionPublicKey) {
+        trackEvent('two_factor_verify_failed', {
+          source: 'anywhere_access_dialog',
+          reason: 'missing_server_encryption_key',
+        });
         setTwoFactorError('Server did not provide encryption key material.');
         setIsVerifying(false);
         return;
@@ -549,10 +625,17 @@ export function AnywhereAccessSetupDialog({
         );
       }
 
+      trackEvent('two_factor_verify_success', {
+        source: 'anywhere_access_dialog',
+      });
       onComplete();
       onClose();
     } catch (error) {
       console.warn('[AnywhereAccess] 2FA verification failed:', error);
+      trackEvent('two_factor_verify_failed', {
+        source: 'anywhere_access_dialog',
+        reason: 'request_error',
+      });
       setTwoFactorError('Unable to verify the code. Check your connection and try again.');
     } finally {
       setIsVerifying(false);
@@ -675,9 +758,20 @@ export function AnywhereAccessSetupDialog({
                     Try Again
                   </button>
                   <a
-                    href="https://aglit.ai/download"
+                    href={desktopDownloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={() => {
+                      trackEvent('download_click', {
+                        platform: 'desktop',
+                        surface: 'anywhere_access_dialog',
+                        asset_type: 'desktop_app',
+                      });
+                      trackLinkClick('download_navigate', desktopDownloadUrl, {
+                        platform: 'desktop',
+                        source: 'download_landing_page',
+                      });
+                    }}
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-3 text-sm font-semibold text-slate-300 transition hover:border-slate-500 hover:text-slate-100"
                   >
                     Download App

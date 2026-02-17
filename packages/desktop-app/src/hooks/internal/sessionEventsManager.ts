@@ -859,6 +859,36 @@ class SessionEventsManager {
           )
       );
     }
+
+    if (this.isDuplicateEvent(sessionId, event)) {
+      sessionEventsDebugLog(
+        `🧹 [SessionEventsManager] Dropping duplicate SSE event for session ${sessionId}`
+      );
+      return;
+    }
+
+    const asString = (value: unknown): string | undefined => {
+      if (typeof value !== 'string') {
+        return undefined;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    };
+
+    const asNumber = (value: unknown): number | undefined => {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return value;
+      }
+      if (typeof value === 'string') {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : undefined;
+      }
+      return undefined;
+    };
+
+    const asBoolean = (value: unknown): boolean | undefined =>
+      typeof value === 'boolean' ? value : undefined;
+
     const isOverlay = typeof window !== 'undefined' && Boolean((window as any).avatarOverlayAPI);
     if (isOverlay) {
       if (normalizedType === 'live_stream_event' || normalizedType === 'live_stream_snapshot') {
@@ -926,19 +956,59 @@ class SessionEventsManager {
       if (toolName) {
         const isError =
           normalizedType === 'tool_error' || (event as Record<string, unknown>).isError === true;
-        const provider = (event as Record<string, unknown>).provider as string | undefined;
-        const model = (event as Record<string, unknown>).model as string | undefined;
         const metadata = eventData?.metadata as Record<string, unknown> | undefined;
-        const durationMs = metadata?.durationMs as number | undefined;
-        const agentId = (metadata?.agentId as string | undefined) || store.agentId;
+        const provider =
+          asString((event as Record<string, unknown>).provider) ||
+          asString(eventData?.provider) ||
+          asString(metadata?.provider) ||
+          asString(metadata?.chatProvider);
+        const model =
+          asString((event as Record<string, unknown>).model) ||
+          asString(eventData?.model) ||
+          asString(metadata?.model) ||
+          asString(metadata?.chatModel);
+        const durationMs =
+          asNumber(metadata?.durationMs) ||
+          asNumber(eventData?.durationMs) ||
+          asNumber((event as Record<string, unknown>).durationMs);
+        const toolCategory =
+          asString(eventData?.toolCategory) ||
+          asString(metadata?.toolCategory) ||
+          asString(metadata?.category);
+        const requiresApproval =
+          asBoolean(eventData?.requiresApproval) ??
+          asBoolean(metadata?.requiresApproval) ??
+          asBoolean(metadata?.requiresApprovalConfigured) ??
+          asBoolean((event as Record<string, unknown>).requiresApproval);
+        const agentId =
+          asString(metadata?.agentId) ||
+          asString(eventData?.agentId) ||
+          asString((event as Record<string, unknown>).agentId) ||
+          store.agentId;
+        const sessionIdFromEvent =
+          asString((event as Record<string, unknown>).sessionId) ||
+          asString(eventData?.sessionId) ||
+          asString(metadata?.sessionId) ||
+          sessionId;
+        const toolExecutionId =
+          asString(eventData?.id) ||
+          (event as Record<string, unknown>).id?.toString() ||
+          asString(metadata?.toolExecutionId);
         const errorMessage =
-          (eventData?.error as string | undefined) || (eventData?.errorText as string | undefined);
+          asString(eventData?.error) ||
+          asString(eventData?.errorText) ||
+          asString((event as Record<string, unknown>).error) ||
+          asString((event as Record<string, unknown>).message);
 
         analyticsService.trackToolExecution(toolName, !isError, {
           provider,
           model,
           durationMs,
+          toolCategory,
           agentId,
+          sessionId: sessionIdFromEvent,
+          toolExecutionId,
+          requiresApproval,
           isError,
           errorMessage,
         });
@@ -947,9 +1017,25 @@ class SessionEventsManager {
 
     // Track provider errors in Google Analytics
     if (normalizedType && PROVIDER_ERROR_EVENT_TYPES.has(normalizedType)) {
-      const provider = (event as Record<string, unknown>).provider as string | undefined;
-      const model = (event as Record<string, unknown>).model as string | undefined;
-      const agentId = (event as Record<string, unknown>).agentId as string | undefined;
+      const eventData = (event as Record<string, unknown>).data as
+        | Record<string, unknown>
+        | undefined;
+      const metadata = eventData?.metadata as Record<string, unknown> | undefined;
+      const provider =
+        asString((event as Record<string, unknown>).provider) ||
+        asString(eventData?.provider) ||
+        asString(metadata?.provider) ||
+        asString(metadata?.chatProvider);
+      const model =
+        asString((event as Record<string, unknown>).model) ||
+        asString(eventData?.model) ||
+        asString(metadata?.model) ||
+        asString(metadata?.chatModel);
+      const agentId =
+        asString((event as Record<string, unknown>).agentId) ||
+        asString(eventData?.agentId) ||
+        asString(metadata?.agentId) ||
+        store.agentId;
       const message = getEventErrorMessage(event);
 
       // Calculate session duration and message count from stored events
@@ -980,8 +1066,20 @@ class SessionEventsManager {
       normalizedType === 'session_end' ||
       normalizedType === 'ended'
     ) {
-      const provider = (event as Record<string, unknown>).provider as string | undefined;
-      const model = (event as Record<string, unknown>).model as string | undefined;
+      const eventData = (event as Record<string, unknown>).data as
+        | Record<string, unknown>
+        | undefined;
+      const metadata = eventData?.metadata as Record<string, unknown> | undefined;
+      const provider =
+        asString((event as Record<string, unknown>).provider) ||
+        asString(eventData?.provider) ||
+        asString(metadata?.provider) ||
+        asString(metadata?.chatProvider);
+      const model =
+        asString((event as Record<string, unknown>).model) ||
+        asString(eventData?.model) ||
+        asString(metadata?.model) ||
+        asString(metadata?.chatModel);
       const sessionStartTime =
         store.events.length > 0
           ? ((store.events[0] as Record<string, unknown>).timestamp as number | undefined)
@@ -1017,10 +1115,19 @@ class SessionEventsManager {
       const message = (event as Record<string, unknown>).message as
         | Record<string, unknown>
         | undefined;
+      const messageMetadata = message?.metadata as Record<string, unknown> | undefined;
       const role = message?.role as 'user' | 'assistant' | undefined;
       const content = message?.content as string | undefined;
-      const provider = (event as Record<string, unknown>).provider as string | undefined;
-      const model = (event as Record<string, unknown>).model as string | undefined;
+      const provider =
+        asString((event as Record<string, unknown>).provider) ||
+        asString((event as Record<string, unknown>).providerName) ||
+        asString(messageMetadata?.provider) ||
+        asString(messageMetadata?.chatProvider);
+      const model =
+        asString((event as Record<string, unknown>).model) ||
+        asString((event as Record<string, unknown>).modelName) ||
+        asString(messageMetadata?.model) ||
+        asString(messageMetadata?.chatModel);
 
       if (role) {
         analyticsService.trackMessage({
@@ -1031,13 +1138,6 @@ class SessionEventsManager {
           messageLength: content?.length,
         });
       }
-    }
-
-    if (this.isDuplicateEvent(sessionId, event)) {
-      sessionEventsDebugLog(
-        `🧹 [SessionEventsManager] Dropping duplicate SSE event for session ${sessionId}`
-      );
-      return;
     }
 
     // Store event
