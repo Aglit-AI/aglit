@@ -8067,8 +8067,6 @@ true;
         const targetDeviceToken = remoteSessionByDeviceRef.current[trimmedDeviceId]?.sessionToken;
         if (targetDeviceToken) {
           headers['X-Aglit-Remote-Session'] = targetDeviceToken;
-        } else if (remoteSessionTokenRef.current) {
-          headers['X-Aglit-Remote-Session'] = remoteSessionTokenRef.current;
         }
 
         const authUrl = `${REMOTE_ACCESS_API_URL}/chats/auth?deviceId=${encodeURIComponent(trimmedDeviceId)}`;
