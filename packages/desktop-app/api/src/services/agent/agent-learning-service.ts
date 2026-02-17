@@ -22,6 +22,15 @@ import { AgentScenarioService } from './agent-scenario-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { EvaluationStorageService } from './evaluation-storage-service';
 import { buildIntroPhraseFromMemory } from './memory-intro-phrase';
+import {
+  addGlobalSkillsToAgent,
+  createGlobalSkill,
+  GlobalSkillActionInput,
+  GlobalSkillKind,
+  GlobalSkillRecord,
+  listGlobalSkills,
+  updateGlobalSkill,
+} from '../skills/global-skills-service';
 
 const LEARNING_DB_NAME = 'agent-learning';
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
@@ -73,6 +82,19 @@ interface LearningOutput {
   shortcuts?: ShortcutSuggestion[];
   scenarios?: AgentScenario[];
   evaluation?: LearningEvaluationOutput;
+  skillSuggestions?: LearningSkillSuggestion[];
+}
+
+interface LearningSkillSuggestion {
+  id?: string;
+  name?: string;
+  description?: string;
+  kind?: GlobalSkillKind;
+  website?: string;
+  appId?: string;
+  tags?: string[];
+  content?: string;
+  actions?: GlobalSkillActionInput[];
 }
 
 interface ToolFailureRecord {
@@ -280,7 +302,16 @@ export class AgentLearningService {
       }
     }
 
-    // Agent learning stores evaluations and optional memory rewrites.
+    const skillUpdates = await this.applySkillLearningUpdates(agentConfig, output.skillSuggestions);
+    if (skillUpdates.applied) {
+      updates.skills = {
+        created: skillUpdates.created,
+        improved: skillUpdates.improved,
+        linked: skillUpdates.linked,
+      };
+    }
+
+    // Agent learning stores evaluations/memory updates and may upsert skill suggestions.
     // It does not mutate shortcuts/scenarios or tool proposals.
     return { applied: Object.keys(updates).length > 0, updates };
   }
@@ -383,6 +414,289 @@ export class AgentLearningService {
       );
       return false;
     }
+  }
+
+  private normalizeLearningSkillKind(value: unknown): GlobalSkillKind | undefined {
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const normalized = value.trim().toLowerCase();
+    if (normalized === 'website' || normalized === 'app' || normalized === 'general') {
+      return normalized;
+    }
+    return undefined;
+  }
+
+  private normalizeLearningSkillSuggestions(input: unknown): LearningSkillSuggestion[] {
+    if (!Array.isArray(input)) {
+      return [];
+    }
+
+    const normalized: LearningSkillSuggestion[] = [];
+    for (const rawSuggestion of input) {
+      if (!rawSuggestion || typeof rawSuggestion !== 'object') {
+        continue;
+      }
+      const suggestion = rawSuggestion as Record<string, unknown>;
+      const id = typeof suggestion.id === 'string' ? suggestion.id.trim() : '';
+      const name = typeof suggestion.name === 'string' ? suggestion.name.trim() : '';
+      const description =
+        typeof suggestion.description === 'string' ? suggestion.description.trim() : '';
+      const kind = this.normalizeLearningSkillKind(suggestion.kind);
+      const website = typeof suggestion.website === 'string' ? suggestion.website.trim() : '';
+      const appId = typeof suggestion.appId === 'string' ? suggestion.appId.trim() : '';
+      const content = typeof suggestion.content === 'string' ? suggestion.content.trim() : '';
+      const tags = Array.isArray(suggestion.tags)
+        ? suggestion.tags
+            .filter(tag => typeof tag === 'string')
+            .map(tag => tag.trim())
+            .filter(Boolean)
+        : [];
+
+      const actions = Array.isArray(suggestion.actions)
+        ? suggestion.actions
+            .filter(action => action && typeof action === 'object')
+            .map(action => action as Record<string, unknown>)
+            .map(action => {
+              const actionName =
+                typeof action.name === 'string' ? action.name.trim().replace(/\s+/g, '_') : '';
+              if (!actionName) {
+                return null;
+              }
+              const actionDescription =
+                typeof action.description === 'string' ? action.description.trim() : '';
+              const actionContent = typeof action.content === 'string' ? action.content.trim() : '';
+              const actionTags = Array.isArray(action.tags)
+                ? action.tags
+                    .filter(tag => typeof tag === 'string')
+                    .map(tag => tag.trim())
+                    .filter(Boolean)
+                : [];
+              return {
+                name: actionName,
+                ...(actionDescription ? { description: actionDescription } : {}),
+                ...(actionContent ? { content: actionContent } : {}),
+                ...(actionTags.length > 0 ? { tags: actionTags } : {}),
+              } as GlobalSkillActionInput;
+            })
+            .filter((action): action is GlobalSkillActionInput => action !== null)
+            .slice(0, 16)
+        : [];
+
+      if (!id && !name) {
+        continue;
+      }
+
+      normalized.push({
+        ...(id ? { id } : {}),
+        ...(name ? { name } : {}),
+        ...(description ? { description } : {}),
+        ...(kind ? { kind } : {}),
+        ...(website ? { website } : {}),
+        ...(appId ? { appId } : {}),
+        ...(tags.length > 0 ? { tags } : {}),
+        ...(content ? { content } : {}),
+        ...(actions.length > 0 ? { actions } : {}),
+      });
+
+      if (normalized.length >= 3) {
+        break;
+      }
+    }
+
+    return normalized;
+  }
+
+  private mergeSkillTags(existing: string[], incoming?: string[]): string[] | undefined {
+    if (!incoming || incoming.length === 0) {
+      return undefined;
+    }
+    const seen = new Set<string>();
+    const merged: string[] = [];
+
+    for (const tag of [...existing, ...incoming]) {
+      const trimmed = typeof tag === 'string' ? tag.trim() : '';
+      if (!trimmed) {
+        continue;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      merged.push(trimmed);
+    }
+    return merged;
+  }
+
+  private mergeSkillActions(
+    existing: GlobalSkillRecord['actions'],
+    incoming?: GlobalSkillActionInput[]
+  ): GlobalSkillActionInput[] | undefined {
+    if (!incoming || incoming.length === 0) {
+      return undefined;
+    }
+
+    const byName = new Map<string, GlobalSkillActionInput>();
+    const order: string[] = [];
+
+    for (const action of existing) {
+      const name = action.name.trim();
+      if (!name) {
+        continue;
+      }
+      const key = name.toLowerCase();
+      byName.set(key, {
+        id: action.id,
+        name,
+        description: action.description,
+        content: action.content,
+        tags: [...(action.tags || [])],
+      });
+      order.push(key);
+    }
+
+    for (const action of incoming) {
+      const name = typeof action.name === 'string' ? action.name.trim() : '';
+      if (!name) {
+        continue;
+      }
+      const key = name.toLowerCase();
+      const current = byName.get(key);
+      const incomingTags = Array.isArray(action.tags)
+        ? action.tags
+            .filter(tag => typeof tag === 'string')
+            .map(tag => tag.trim())
+            .filter(Boolean)
+        : [];
+
+      if (!current) {
+        byName.set(key, {
+          ...(action.id ? { id: action.id } : {}),
+          name,
+          ...(action.description ? { description: action.description } : {}),
+          ...(action.content ? { content: action.content } : {}),
+          ...(incomingTags.length > 0 ? { tags: incomingTags } : {}),
+        });
+        order.push(key);
+        continue;
+      }
+
+      byName.set(key, {
+        ...current,
+        name,
+        ...(action.description ? { description: action.description } : {}),
+        ...(action.content ? { content: action.content } : {}),
+        tags: this.mergeSkillTags(current.tags || [], incomingTags) || current.tags,
+      });
+    }
+
+    return order
+      .map(key => byName.get(key))
+      .filter((action): action is GlobalSkillActionInput => Boolean(action));
+  }
+
+  private async applySkillLearningUpdates(
+    agentConfig: AgentConfig,
+    rawSkillSuggestions: unknown
+  ): Promise<{ applied: boolean; created: number; improved: number; linked: number }> {
+    const suggestions = this.normalizeLearningSkillSuggestions(rawSkillSuggestions);
+    if (suggestions.length === 0) {
+      return { applied: false, created: 0, improved: 0, linked: 0 };
+    }
+
+    const existingSkills = await listGlobalSkills();
+    const byId = new Map(existingSkills.map(skill => [skill.id, skill]));
+    const byName = new Map(
+      existingSkills
+        .map(skill => [skill.name.trim().toLowerCase(), skill] as const)
+        .filter(([name]) => Boolean(name))
+    );
+
+    const touchedIds = new Set<string>();
+    let created = 0;
+    let improved = 0;
+
+    for (const suggestion of suggestions) {
+      const matchById =
+        suggestion.id && byId.has(suggestion.id) ? byId.get(suggestion.id) || null : null;
+      const matchByName =
+        suggestion.name && byName.has(suggestion.name.trim().toLowerCase())
+          ? byName.get(suggestion.name.trim().toLowerCase()) || null
+          : null;
+      const target = matchById || matchByName;
+
+      if (target) {
+        const mergedActions = this.mergeSkillActions(target.actions, suggestion.actions);
+        const mergedTags = this.mergeSkillTags(target.tags, suggestion.tags);
+
+        const updated = await updateGlobalSkill(target.id, {
+          ...(suggestion.name ? { name: suggestion.name } : {}),
+          ...(suggestion.description !== undefined ? { description: suggestion.description } : {}),
+          ...(suggestion.kind ? { kind: suggestion.kind } : {}),
+          ...(suggestion.website !== undefined ? { website: suggestion.website } : {}),
+          ...(suggestion.appId !== undefined ? { appId: suggestion.appId } : {}),
+          ...(mergedTags ? { tags: mergedTags } : {}),
+          ...(suggestion.content !== undefined ? { content: suggestion.content } : {}),
+          ...(mergedActions ? { actions: mergedActions } : {}),
+        });
+
+        if (updated) {
+          touchedIds.add(updated.id);
+          byId.set(updated.id, updated);
+          byName.set(updated.name.trim().toLowerCase(), updated);
+          improved += 1;
+        }
+        continue;
+      }
+
+      const skillName = suggestion.name?.trim() || '';
+      if (!skillName) {
+        continue;
+      }
+
+      const createdSkill = await createGlobalSkill({
+        name: skillName,
+        ...(suggestion.description ? { description: suggestion.description } : {}),
+        ...(suggestion.kind ? { kind: suggestion.kind } : {}),
+        ...(suggestion.website ? { website: suggestion.website } : {}),
+        ...(suggestion.appId ? { appId: suggestion.appId } : {}),
+        ...(suggestion.tags ? { tags: suggestion.tags } : {}),
+        content:
+          suggestion.content ||
+          `Skill seed learned from session ${new Date().toISOString()} for improving repeated workflow efficiency.`,
+        actions:
+          suggestion.actions && suggestion.actions.length > 0
+            ? suggestion.actions
+            : [
+                {
+                  name: 'open',
+                  description: 'Open workflow target',
+                  content:
+                    'Open the target app/site/workspace and confirm the workflow starts in the correct context.',
+                  tags: ['open', 'workflow'],
+                },
+              ],
+      });
+
+      touchedIds.add(createdSkill.id);
+      byId.set(createdSkill.id, createdSkill);
+      byName.set(createdSkill.name.trim().toLowerCase(), createdSkill);
+      created += 1;
+    }
+
+    if (touchedIds.size === 0) {
+      return { applied: false, created: 0, improved: 0, linked: 0 };
+    }
+
+    if (agentConfig.id === 'root-agent') {
+      return { applied: true, created, improved, linked: touchedIds.size };
+    }
+
+    const linkedSkills = await addGlobalSkillsToAgent(agentConfig.id, Array.from(touchedIds));
+    const linkedIds = new Set(linkedSkills.map(skill => skill.id));
+    const linked = Array.from(touchedIds).filter(skillId => linkedIds.has(skillId)).length;
+    return { applied: true, created, improved, linked };
   }
 
   private async applyEvaluationUpdates(
@@ -524,6 +838,17 @@ export class AgentLearningService {
       '    "followUpSuggestions"?: string[],',
       '    "bugs"?: [{ "name": string, "description": string, "date": string, "stacktrace": string }]',
       '  } | undefined,',
+      '  "skillSuggestions"?: [{',
+      '    "id"?: string,',
+      '    "name"?: string,',
+      '    "description"?: string,',
+      '    "kind"?: "website" | "app" | "general",',
+      '    "website"?: string,',
+      '    "appId"?: string,',
+      '    "tags"?: string[],',
+      '    "content"?: string,',
+      '    "actions"?: [{ "name": string, "description"?: string, "content"?: string, "tags"?: string[] }]',
+      '  }],',
       '}',
       '',
       `Agent: ${agent.name || agent.id}`,
@@ -535,6 +860,8 @@ export class AgentLearningService {
       customToolsUsed.length > 0
         ? `Custom tools observed in session:\n${toolCatalog}`
         : 'Custom tools observed in session: none',
+      'When runs repeatedly fail or are inefficient, include up to 2 skillSuggestions to create or improve skills.',
+      'Skill suggestions must be additive and efficiency-focused: avoid removing existing actions unless absolutely required.',
       'Do not propose tools, scenarios, shortcuts, or phrase updates.',
       'Memory, if provided, should be a compact <=5KB rewrite for future sessions.',
       'Do not include testArgs or attempt to execute tools.',

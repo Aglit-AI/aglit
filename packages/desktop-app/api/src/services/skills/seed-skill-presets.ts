@@ -25,7 +25,553 @@ interface BasicWebsiteSeedSpec {
   name: string;
   website: string;
   tags?: string[];
+  actions: string[];
+  actionUrls?: Record<string, string>;
 }
+
+const toBaseUrl = (website: string): string =>
+  website.startsWith('http://') || website.startsWith('https://') ? website : `https://${website}`;
+
+const splitActionTokens = (value: string): string[] =>
+  value
+    .split(/[_-]+/)
+    .map(token => token.trim().toLowerCase())
+    .filter(Boolean);
+
+const formatActionLabel = (value: string): string =>
+  splitActionTokens(value)
+    .map(token => token.charAt(0).toUpperCase() + token.slice(1))
+    .join(' ');
+
+const withReturnDataFormat = (instructions: string, format: string): string =>
+  `${instructions}\n\nReturn data format:\n${format}`;
+
+const OPEN_RETURN_FORMAT = `{
+  "page": {
+    "url": "<current url>",
+    "title": "<page title>",
+    "windowId": "<window id>",
+    "appId": "<app id>"
+  }
+}`;
+
+const SEARCH_RESULTS_RETURN_FORMAT = `{
+  "query": "<search query>",
+  "results": [
+    {
+      "rank": 1,
+      "title": "<result title>",
+      "url": "<result url>",
+      "snippet": "<result summary>",
+      "source": "<site/source>"
+    }
+  ]
+}`;
+
+const NEWS_RETURN_FORMAT = `{
+  "articles": [
+    {
+      "headline": "<headline>",
+      "url": "<article url>",
+      "publishedAt": "<timestamp when visible>",
+      "source": "<publisher>",
+      "summary": "<short summary>"
+    }
+  ]
+}`;
+
+const ISSUE_RESULTS_RETURN_FORMAT = `{
+  "query": "<search query>",
+  "issues": [
+    {
+      "id": "<issue id>",
+      "title": "<issue title>",
+      "status": "<status>",
+      "assignee": "<assignee>",
+      "project": "<project>",
+      "priority": "<priority>",
+      "url": "<issue url>"
+    }
+  ]
+}`;
+
+const LOG_RESULTS_RETURN_FORMAT = `{
+  "query": "<log query>",
+  "logs": [
+    {
+      "timestamp": "<event time>",
+      "source": "<service/source>",
+      "severity": "<level>",
+      "message": "<excerpt>",
+      "traceId": "<trace/request id when present>"
+    }
+  ]
+}`;
+
+const EVENTS_RETURN_FORMAT = `{
+  "events": [
+    {
+      "title": "<event title>",
+      "time": "<time range>",
+      "attendees": ["<attendee>"],
+      "location": "<location when visible>"
+    }
+  ]
+}`;
+
+const MESSAGE_RESULTS_RETURN_FORMAT = `{
+  "messages": [
+    {
+      "sender": "<sender>",
+      "subjectOrThread": "<subject/thread>",
+      "timestamp": "<message time>",
+      "url": "<message/thread url when visible>"
+    }
+  ]
+}`;
+
+const FOOD_RESULTS_RETURN_FORMAT = `{
+  "query": "<food/cuisine query>",
+  "stores": [
+    {
+      "name": "<store name>",
+      "rating": "<rating>",
+      "etaMinutes": "<eta>",
+      "deliveryFee": "<fee>",
+      "url": "<store url>"
+    }
+  ],
+  "items": [
+    {
+      "store": "<store name>",
+      "name": "<item name>",
+      "price": "<item price>"
+    }
+  ]
+}`;
+
+const TRANSCRIPTION_RETURN_FORMAT = `{
+  "video": {
+    "id": "<video id when known>",
+    "url": "<video url>",
+    "title": "<video title>"
+  },
+  "transcript": [
+    {
+      "startSec": 0.0,
+      "endSec": 2.5,
+      "text": "<caption text>"
+    }
+  ],
+  "transcriptFilePath": "<saved path when transcript is long>"
+}`;
+
+const CONVERSATION_RESULTS_RETURN_FORMAT = `{
+  "query": "<search text>",
+  "conversations": [
+    {
+      "title": "<conversation title>",
+      "url": "<conversation url when visible>",
+      "updatedAt": "<timestamp when visible>",
+      "snippet": "<matching excerpt>"
+    }
+  ]
+}`;
+
+const SECTION_ROWS_RETURN_FORMAT = `{
+  "section": "<section name>",
+  "items": [
+    {
+      "title": "<row/card title>",
+      "url": "<row/card link>",
+      "status": "<status when visible>",
+      "metadata": "<extra key info>"
+    }
+  ]
+}`;
+
+const buildWebsiteActionDescription = (spec: BasicWebsiteSeedSpec, action: string): string => {
+  switch (action) {
+    case 'open':
+      return `Open ${spec.name}`;
+    case 'search':
+      return `Search ${spec.name}`;
+    case 'ask':
+      return `Send prompt in ${spec.name}`;
+    case 'send_chat':
+      return `Send chat message in ${spec.name}`;
+    case 'generate_image':
+      return `Generate image in ${spec.name}`;
+    case 'attach_image':
+      return `Attach image in ${spec.name}`;
+    case 'search_conversations':
+      return `Search conversations in ${spec.name}`;
+    case 'new_chat':
+      return `Start new chat in ${spec.name}`;
+    case 'open_settings':
+      return `Open ${spec.name} settings`;
+    case 'google_login_assist':
+      return `Assist Google login for ${spec.name}`;
+    case 'login':
+      return `Run ${spec.name} login flow`;
+    case 'download':
+      return `Trigger ${spec.name} download flow`;
+    case 'download_audio':
+      return `Download audio from ${spec.name}`;
+    case 'check_status':
+      return `Check ${spec.name} status`;
+    case 'cdp_click_demo':
+      return `Run ${spec.name} click demo`;
+    case 'latest_news':
+      return `Open latest news on ${spec.name}`;
+    case 'search_logs':
+      return `Search logs in ${spec.name}`;
+    case 'find_food':
+      return `Find food on ${spec.name}`;
+    case 'imagine':
+      return `Create image in ${spec.name}`;
+    case 'compose':
+      return `Compose draft in ${spec.name}`;
+    case 'switch_account':
+      return `Switch account in ${spec.name}`;
+    case 'create_event':
+      return `Create event in ${spec.name}`;
+    case 'open_gmail':
+      return 'Open Gmail from Google';
+    case 'open_calendar':
+      return 'Open Calendar from Google';
+    case 'open_sheet':
+      return 'Open Google Sheet URL';
+    case 'open_gemini':
+      return 'Open Gemini panel in Google Sheets';
+    case 'ask_gemini':
+      return 'Ask Gemini in Google Sheets';
+    case 'format_sheet':
+      return 'Format sheet through Gemini';
+    case 'analyze_sheet':
+      return 'Analyze sheet through Gemini';
+    case 'modify_sheet':
+      return 'Modify sheet through Gemini';
+    case 'play':
+      return `Play content on ${spec.name}`;
+    case 'play_on_tv':
+      return `Play on TV from ${spec.name}`;
+    case 'play_episode_on_tv':
+      return `Play episode on TV from ${spec.name}`;
+    case 'always_play':
+      return `Enable always-play on ${spec.name}`;
+    case 'stop_always_play':
+      return `Disable always-play on ${spec.name}`;
+    case 'discover':
+      return `Discover ${spec.name} app on device`;
+    case 'launch':
+      return `Launch ${spec.name} app on device`;
+    case 'macro':
+      return `Run ${spec.name} macro flow`;
+    case 'generate_song':
+      return `Generate song in ${spec.name}`;
+    case 'generate_from_audio':
+      return `Generate song from audio in ${spec.name}`;
+    case 'extend_song':
+      return `Extend song in ${spec.name}`;
+    case 'remix_song':
+      return `Remix song in ${spec.name}`;
+    case 'edit_song':
+      return `Edit song in ${spec.name}`;
+    case 'list_songs':
+      return `List songs in ${spec.name}`;
+    case 'play_song':
+      return `Play song in ${spec.name}`;
+    case 'new_project':
+      return `Create project in ${spec.name}`;
+    case 'deploy':
+      return `Deploy project via ${spec.name}`;
+    case 'open_link':
+      return `Open project link from ${spec.name}`;
+    case 'view_cart':
+      return 'Open Amazon cart';
+    case 'track_orders':
+      return 'Track Amazon orders';
+    case 'view_deals':
+      return 'Open Amazon deals';
+    case 'view_lists':
+      return 'Open Amazon lists';
+    case 'get_transcription':
+      return 'Extract YouTube transcription';
+    default: {
+      if (action.startsWith('view_')) {
+        return `View ${formatActionLabel(action.slice('view_'.length))} in ${spec.name}`;
+      }
+      if (action.startsWith('open_')) {
+        return `Open ${formatActionLabel(action.slice('open_'.length))} in ${spec.name}`;
+      }
+      if (action.startsWith('search_')) {
+        return `Search ${formatActionLabel(action.slice('search_'.length))} in ${spec.name}`;
+      }
+      if (action.startsWith('get_')) {
+        return `Get ${formatActionLabel(action.slice('get_'.length))} in ${spec.name}`;
+      }
+      return `${formatActionLabel(action)} in ${spec.name}`;
+    }
+  }
+};
+
+const buildWebsiteActionContent = (spec: BasicWebsiteSeedSpec, action: string): string => {
+  const baseUrl = toBaseUrl(spec.website);
+  const actionUrl = spec.actionUrls?.[action];
+  if (action === 'open') {
+    return withReturnDataFormat(
+      `Use p1_browser action="navigate" to ${baseUrl}. Reuse existing windowId when available, wait for the page shell to stabilize, and return windowId/appId plus capture metadata.`,
+      OPEN_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'search') {
+    if (actionUrl) {
+      return withReturnDataFormat(
+        `Use direct query routing: navigate to ${actionUrl} after inserting the URL-encoded query value, then return top results with URLs.
+
+Search query templates:
+- Broad: "<query>"
+- Scoped: "<query> <category|brand|location>"
+- Exact phrase: "\\"<exact phrase>\\""`,
+        SEARCH_RESULTS_RETURN_FORMAT
+      );
+    }
+    return withReturnDataFormat(
+      `Keep the same tab, submit query text through the site's search UI (prefer p1_browser action="execute_javascript"), and return top results with URLs.
+
+Search query templates:
+- Broad: "<query>"
+- Scoped: "<query> <category|brand|location>"
+- Exact phrase: "\\"<exact phrase>\\""`,
+      SEARCH_RESULTS_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'login' || action === 'google_login_assist') {
+    return `Open the sign-in surface, submit credentials only when provided, hand off to user for MFA/captcha, then confirm authenticated return page.`;
+  }
+
+  if (action === 'download' || action === 'download_audio') {
+    return `Use the download flow: open the target result, trigger Download/Export from page controls, then call p1_browser action="download_file" when a direct URL is known and poll p1_browser action="check_download_progress" until completed.`;
+  }
+
+  if (action === 'generate_image' || action === 'imagine') {
+    return `Submit one generation prompt in the active tab, wait for render completion, then collect result metadata and downloaded file path when the user asked for file output.`;
+  }
+
+  if (action === 'attach_image') {
+    return 'Upload the provided image in the active composer, verify attachment is visible, then continue the requested prompt/action.';
+  }
+
+  if (action === 'search_conversations' || action === 'new_chat') {
+    if (action === 'search_conversations') {
+      return withReturnDataFormat(
+        `Operate on the conversation sidebar once per step and avoid tab churn.
+
+Search text templates:
+- Topic match: "<topic or project name>"
+- Exact phrase recall: "\\"<exact prior phrase>\\""
+- Time-scoped recall: "<topic> yesterday|last week|<month>"`,
+        CONVERSATION_RESULTS_RETURN_FORMAT
+      );
+    }
+    return 'Operate on the conversation sidebar once per step: create a new chat, verify empty composer, then continue without tab churn.';
+  }
+
+  if (action === 'open_settings') {
+    return 'Open account/settings from the profile menu and confirm the requested settings section is visible.';
+  }
+
+  if (action === 'ask' || action === 'send_chat') {
+    return 'Send prompt/message through the primary composer, wait for assistant response completion, and return the latest assistant text.';
+  }
+
+  if (action === 'check_status') {
+    return 'Run lightweight status/readiness checks in the current tab and report whether composer/tools are ready.';
+  }
+
+  if (action === 'cdp_click_demo') {
+    return 'Run the click-demo path with browser JS selectors and return selector + click result diagnostics.';
+  }
+
+  if (action === 'latest_news') {
+    if (actionUrl) {
+      return withReturnDataFormat(
+        `Navigate directly to ${actionUrl}, then return top visible headlines with links and timestamps.`,
+        NEWS_RETURN_FORMAT
+      );
+    }
+    return withReturnDataFormat(
+      'Open the latest/top stories section and return the visible headline links and timestamps.',
+      NEWS_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'get_transcription') {
+    return withReturnDataFormat(
+      'Resolve target video (url/id/query), open transcript/captions path, extract caption text entries, and return transcript plus file path when long.',
+      TRANSCRIPTION_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'play' || action === 'play_song') {
+    return 'Open the requested result, start playback once, and confirm player state/title.';
+  }
+
+  if (action === 'play_on_tv' || action === 'play_episode_on_tv') {
+    return 'Open title/episode, invoke play-on-TV control, and report pairing/playback state.';
+  }
+
+  if (action === 'always_play' || action === 'stop_always_play') {
+    return 'Toggle autoplay behavior in-place and confirm state change from player controls/settings.';
+  }
+
+  if (action === 'discover' || action === 'launch' || action === 'macro') {
+    return 'Follow Smart TV automation flow: discover target app/device, launch it, and run the requested playback macro sequence.';
+  }
+
+  if (action === 'find_food') {
+    return withReturnDataFormat(
+      'Set delivery location if required, submit cuisine/query search, and return top matching stores/items.',
+      FOOD_RESULTS_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'compose') {
+    return 'Open compose UI, fill requested fields, and leave draft ready unless explicit send is requested.';
+  }
+
+  if (action === 'switch_account') {
+    return 'Open account switcher/chooser, select requested account context, and confirm page reloads under the selected account.';
+  }
+
+  if (action === 'create_event') {
+    return 'Create event with provided date/time/title/details, save once, and return event confirmation metadata.';
+  }
+
+  if (action === 'generate_song' || action === 'generate_from_audio' || action === 'extend_song') {
+    return 'Submit the generation job once, wait for completion indicators, and return the generated track metadata.';
+  }
+
+  if (action === 'remix_song' || action === 'edit_song') {
+    return 'Open target track, apply remix/edit settings, run generation, and return new output metadata.';
+  }
+
+  if (action === 'list_songs') {
+    return 'Open song library/history and return visible tracks with IDs/links.';
+  }
+
+  if (action === 'new_project' || action === 'deploy') {
+    return 'Open project creation/deploy flow, submit requested config once, and return resulting project/deploy URL.';
+  }
+
+  if (action === 'open_link') {
+    return 'Open provided project/deployment URL and validate the destination page state.';
+  }
+
+  if (action === 'search_logs') {
+    return withReturnDataFormat(
+      `Search logs using in-product query syntax and return top matching entries (timestamp + source + excerpt).
+
+Search query templates:
+- Error focus: "status:error <service>"
+- ID focus: "trace_id:<id> OR request_id:<id>"
+- Time bounded: "<query> @last_15m|@last_1h"`,
+      LOG_RESULTS_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'search_issues') {
+    if (actionUrl) {
+      return withReturnDataFormat(
+        `Navigate to ${actionUrl} with the URL-encoded query value, then return key fields (id, title, status, assignee) for matching issues/tickets.
+
+Search query templates:
+- Assignee/status: "assignee:me status:todo"
+- Text + project: "<keyword> project:<name>"
+- Priority focus: "priority:high <keyword>"`,
+        ISSUE_RESULTS_RETURN_FORMAT
+      );
+    }
+    return withReturnDataFormat(
+      `Search issues/tickets in the open workspace and return key fields (id, title, status, assignee).
+
+Search query templates:
+- Assignee/status: "assignee:me status:todo"
+- Text + project: "<keyword> project:<name>"
+- Priority focus: "priority:high <keyword>"`,
+      ISSUE_RESULTS_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'search_events') {
+    return withReturnDataFormat(
+      `Search calendar events in the requested date window and return title, time, and attendees when visible.
+
+Search query templates:
+- Title/owner: "<meeting name> <person>"
+- Date scoped: "<topic> this week|next week"
+- Location scoped: "<topic> room|location"`,
+      EVENTS_RETURN_FORMAT
+    );
+  }
+
+  if (action === 'search_messages') {
+    return withReturnDataFormat(
+      `Search message/email history and return sender, subject/thread title, and timestamp.
+
+Search query templates:
+- Sender filter: "from:<email> <topic>"
+- Subject filter: "subject:<phrase>"
+- Date filter: "<topic> newer_than:7d"`,
+      MESSAGE_RESULTS_RETURN_FORMAT
+    );
+  }
+
+  if (actionUrl) {
+    return withReturnDataFormat(
+      `Navigate to ${actionUrl} in the existing tab, confirm the section has loaded, and return key visible rows/cards for the requested workflow.`,
+      SECTION_ROWS_RETURN_FORMAT
+    );
+  }
+
+  if (action.startsWith('view_')) {
+    return withReturnDataFormat(
+      `Open the ${formatActionLabel(action.slice('view_'.length)).toLowerCase()} section and return the visible entities needed for the task.`,
+      SECTION_ROWS_RETURN_FORMAT
+    );
+  }
+
+  if (action.startsWith('search_')) {
+    return withReturnDataFormat(
+      `Use the in-page search/filter flow for ${formatActionLabel(action.slice('search_'.length)).toLowerCase()} and return matching results.
+
+Search query templates:
+- Plain term: "<query>"
+- Attribute scoped: "<attribute>:<value> <query>"
+- Exact phrase: "\\"<exact phrase>\\""`,
+      SEARCH_RESULTS_RETURN_FORMAT
+    );
+  }
+
+  if (action.startsWith('open_')) {
+    return `Open ${formatActionLabel(action.slice('open_'.length)).toLowerCase()} within ${spec.name} and confirm the target page/context is active.`;
+  }
+
+  if (action.startsWith('get_')) {
+    return withReturnDataFormat(
+      `Retrieve ${formatActionLabel(action.slice('get_'.length)).toLowerCase()} using the site's read/query UI and return structured results.`,
+      SECTION_ROWS_RETURN_FORMAT
+    );
+  }
+
+  return withReturnDataFormat(
+    `Run the ${action} workflow in ${spec.name} using p1_browser navigation + execute_javascript (and p1_desktop view only when needed for verification).`,
+    SECTION_ROWS_RETURN_FORMAT
+  );
+};
 
 const createBasicWebsiteSeedSkill = (spec: BasicWebsiteSeedSpec): SeedSkillPreset => {
   const slug = spec.id.replace(/^seed_custom_web_/, '');
@@ -37,16 +583,22 @@ const createBasicWebsiteSeedSkill = (spec: BasicWebsiteSeedSpec): SeedSkillPrese
     kind: 'website',
     website: spec.website,
     tags: normalizedTags,
-    content: `${spec.name} browsing workflow.`,
-    actions: [
-      {
-        id: 'action_open',
-        name: 'open',
-        description: `Open ${spec.name}`,
-        content: `Navigate to https://${spec.website} and continue with the requested task.`,
-        tags: [slug, 'open', 'website'],
-      },
-    ],
+    content: `${spec.name} workflow recipe.
+
+Execution style: keep one active browser tab/window, prefer p1_browser action="execute_javascript" over desktop clicks, and only use p1_desktop action="view" for visual confirmation when DOM queries are insufficient.
+
+Download handling (when applicable): trigger download in-page, then track completion with p1_browser action="download_file" + action="check_download_progress" and return saved file paths.`,
+    actions: spec.actions.map(action => {
+      const actionTokens = splitActionTokens(action);
+      const actionTags = Array.from(new Set([slug, ...actionTokens, 'website']));
+      return {
+        id: `action_${action}`,
+        name: action,
+        description: buildWebsiteActionDescription(spec, action),
+        content: buildWebsiteActionContent(spec, action),
+        tags: actionTags,
+      };
+    }),
   };
 };
 
@@ -71,7 +623,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
       'image-to-3d',
       'model-prep',
     ],
-    content: `Primary ChatGPT workflow migrated from the removed custom_web_chatgpt tool.
+    content: `Primary ChatGPT workflow recipe.
 
 Use this for text prompts, image generation, image cleanup for 3D pipelines, and account/login routing.
 
@@ -161,7 +713,7 @@ Execution style: prefer one active ChatGPT tab, minimal tool calls, and determin
     kind: 'website',
     website: 'meshy.ai',
     tags: ['meshy', '3d', 'model', 'image-to-3d', 'generate', 'glb', 'texturing', 'assets'],
-    content: `Primary Meshy workflow migrated from the removed custom_web_meshy_ai tool.
+    content: `Primary Meshy workflow recipe.
 
 Prefer mode=await for end-to-end completion when the user asks for finished outputs.
 
@@ -387,16 +939,35 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
         id: 'action_compose_email',
         name: 'compose_email',
         description: 'Compose an email draft',
-        content:
-          'Open Compose, fill To/Subject/Body fields, and leave draft ready for user review.',
+        content: `Open Compose and fill To/Subject/Body.
+
+Recipient guidance:
+- Prefer exact email addresses (for example allen@aglit.ai) over display names.
+- If only a name is provided, pick exactly one suggestion and stop; do not click multiple suggestions.
+
+Draft preflight before handoff:
+- To recipient must be resolved (input no longer has raw unresolved recipient text).
+- Subject and body must be non-empty.
+
+If recipient resolution fails, keep as draft and report the blocking reason instead of forcing send.`,
         tags: ['gmail', 'compose', 'draft'],
       },
       {
         id: 'action_send_email',
         name: 'send_email',
         description: 'Compose and send email',
-        content:
-          'Compose email with recipients/subject/body, review recipients, then send and verify sent confirmation.',
+        content: `Compose email with recipients/subject/body, then send.
+
+Send behavior:
+- Use exact email recipient values when available.
+- Click the Gmail Send button directly (p1_browser action="click" on the Send button selector).
+- Do not submit multiple sends for the same draft.
+
+Required verification:
+- Confirm "Message sent" toast appears.
+- Search Gmail with: in:sent "<subject>" and confirm the message exists in results.
+
+If verification fails, keep draft state and report exact failure point.`,
         tags: ['gmail', 'send', 'email'],
       },
       {
@@ -454,24 +1025,43 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
         id: 'action_create_event',
         name: 'create_event',
         description: 'Create a new calendar event',
-        content:
-          'Create event with title/date/time/location/notes and save it to the selected calendar.',
+        content: `Create event with title/date/time/location/notes and save once.
+
+Attendee guidance:
+- Prefer exact attendee email addresses over name-only entries.
+- Ensure attendee input is resolved before save (not left as raw text).
+
+Verification:
+- Confirm event save success status (for example "Event saved").`,
         tags: ['google_calendar', 'create', 'event'],
       },
       {
         id: 'action_invite_attendees',
         name: 'invite_attendees',
         description: 'Add attendees to an event',
-        content:
-          'Open event details, add attendee emails (for example brian.laus@...), and save changes.',
+        content: `Open event details, add attendee emails, and save changes.
+
+Rules:
+- Add attendees by exact email when possible.
+- Resolve each attendee once (avoid duplicate/ambiguous attendee selections).
+- If attendee resolution fails, stop and report the unresolved attendee.`,
         tags: ['google_calendar', 'invite', 'attendees'],
       },
       {
         id: 'action_send_invite',
         name: 'send_invite',
         description: 'Create event and send invite',
-        content:
-          'Create or open target event, add attendees, and confirm invite email is sent after save.',
+        content: `Create/open target event, add attendees, then send invites.
+
+Invite behavior:
+- Ensure at least one resolved attendee email is present before save.
+- Save event, then confirm the invite-send step completed when prompted.
+
+Required verification:
+- Event save confirmation is visible (for example "Event saved").
+- No warning like "No guests added to the event".
+
+If invite send is not confirmed, report the exact blocked step.`,
         tags: ['google_calendar', 'send', 'invite'],
       },
       {
@@ -513,7 +1103,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
     kind: 'website',
     website: 'docs.google.com',
     tags: ['google', 'sheets', 'gemini', 'spreadsheet'],
-    content: `Google Sheets + Gemini panel workflow migrated from removed custom_web_google_sheets tool.
+    content: `Google Sheets + Gemini panel workflow recipe.
 
 Default sheet target was a shared docs.google.com spreadsheet URL; this skill keeps the same action model.`,
     actions: [
@@ -637,23 +1227,51 @@ Default sheet target was a shared docs.google.com spreadsheet URL; this skill ke
     kind: 'app',
     appId: 'comfyui',
     tags: ['comfyui', 'image', 'generation', 'local'],
-    content:
-      'Local ComfyUI helper workflow for status checks and opening the ComfyUI web UI endpoint.',
+    content: `Local ComfyUI helper workflow recipe.
+
+Keep status/open_ui behavior against http://127.0.0.1:<port>.
+
+When runtime/models are missing, use p1_video install/start/open_ui flows to prepare Comfy and model assets before generation tasks.`,
     actions: [
       {
         id: 'action_status',
         name: 'status',
         description: 'Check local ComfyUI health endpoint',
         content:
-          'Probe http://127.0.0.1:<port>/system_stats with timeout and return healthy/unhealthy status.',
+          'Probe http://127.0.0.1:<port>/system_stats with timeout and report healthy/unhealthy. In skills mode, you may also call p1_video action="status" for install/running/health fields.',
         tags: ['comfyui', 'status', 'healthcheck'],
       },
       {
         id: 'action_open_ui',
         name: 'open_ui',
         description: 'Open local ComfyUI UI in browser',
-        content: 'Open http://127.0.0.1:<port> with platform-native opener.',
+        content:
+          'Open http://127.0.0.1:<port>. In skills mode prefer p1_video action="open_ui" so runtime auto-starts if needed.',
         tags: ['comfyui', 'open', 'ui'],
+      },
+      {
+        id: 'action_install_runtime',
+        name: 'install_runtime',
+        description: 'Install ComfyUI runtime and model dependencies',
+        content:
+          'Use p1_video action="install" to clone/prepare Comfy runtime and download required model assets; return resolved comfy_root plus missing/installed model summary.',
+        tags: ['comfyui', 'install', 'models', 'runtime'],
+      },
+      {
+        id: 'action_start_runtime',
+        name: 'start_runtime',
+        description: 'Start ComfyUI runtime',
+        content:
+          'Use p1_video action="start" (or p1_image action="load" on macOS image flows), wait for health readiness, then return running PID/port.',
+        tags: ['comfyui', 'start', 'runtime'],
+      },
+      {
+        id: 'action_stop_runtime',
+        name: 'stop_runtime',
+        description: 'Stop ComfyUI runtime',
+        content:
+          'Stop background runtime using p1_video action="stop" (or p1_image action="unload" for image worker flows) and confirm process exit.',
+        tags: ['comfyui', 'stop', 'runtime'],
       },
     ],
   },
@@ -1212,150 +1830,286 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     name: 'Amazon',
     website: 'amazon.com',
     tags: ['shopping', 'retail'],
+    actions: ['open', 'search', 'view_cart', 'track_orders', 'view_deals', 'view_lists'],
+    actionUrls: {
+      search: 'https://www.amazon.com/s?k=<query>',
+      view_cart: 'https://www.amazon.com/gp/cart/view.html',
+      track_orders: 'https://www.amazon.com/gp/your-account/order-history',
+      view_deals: 'https://www.amazon.com/deals',
+      view_lists: 'https://www.amazon.com/hz/wishlist/ls',
+    },
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_blockchain_explorer',
     name: 'Blockchain Explorer',
     website: 'blockchain.com',
     tags: ['crypto', 'blockchain'],
+    actions: ['get_transactions', 'get_address_info'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_claude',
     name: 'Claude',
     website: 'claude.ai',
     tags: ['ai', 'assistant'],
+    actions: [
+      'open',
+      'ask',
+      'search_conversations',
+      'new_chat',
+      'open_settings',
+      'google_login_assist',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_cloudflare',
     name: 'Cloudflare',
     website: 'cloudflare.com',
     tags: ['infra', 'devops'],
+    actions: [
+      'open',
+      'view_domains',
+      'register_domain',
+      'view_dns',
+      'view_waf',
+      'view_firewall_rules',
+      'view_analytics',
+      'view_security_analytics',
+      'view_ssl',
+      'view_workers',
+      'view_pages',
+      'view_r2',
+      'view_zero_trust',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_cnn',
     name: 'CNN',
     website: 'cnn.com',
     tags: ['news'],
+    actions: ['open', 'latest_news'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_confluence',
     name: 'Confluence',
     website: 'atlassian.com/software/confluence',
     tags: ['wiki', 'docs'],
+    actions: ['open', 'search', 'open_space', 'open_page'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_crunchyroll',
     name: 'Crunchyroll',
     website: 'crunchyroll.com',
     tags: ['streaming', 'anime'],
+    actions: ['open', 'search', 'play', 'play_on_tv', 'play_episode_on_tv'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_datadog',
     name: 'Datadog',
     website: 'datadoghq.com',
     tags: ['observability', 'devops'],
+    actions: [
+      'open',
+      'view_dashboards',
+      'view_alerts',
+      'view_monitors',
+      'view_logs',
+      'view_apm',
+      'view_infrastructure',
+      'view_incidents',
+      'search_logs',
+    ],
+    actionUrls: {
+      view_dashboards: 'https://app.datadoghq.com/dashboard/lists',
+      view_alerts: 'https://app.datadoghq.com/monitors/triggered',
+      view_monitors: 'https://app.datadoghq.com/monitors/manage',
+      view_logs: 'https://app.datadoghq.com/logs',
+      view_apm: 'https://app.datadoghq.com/apm/traces',
+      view_infrastructure: 'https://app.datadoghq.com/infrastructure',
+      view_incidents: 'https://app.datadoghq.com/incidents',
+    },
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_doordash',
     name: 'DoorDash',
     website: 'doordash.com',
     tags: ['delivery', 'food'],
+    actions: ['open', 'find_food'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_foxnews',
     name: 'Fox News',
     website: 'foxnews.com',
     tags: ['news'],
+    actions: ['open', 'latest_news'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_gemini',
     name: 'Gemini',
     website: 'gemini.google.com',
     tags: ['ai', 'assistant'],
+    actions: [
+      'open',
+      'ask',
+      'send_chat',
+      'generate_image',
+      'attach_image',
+      'cdp_click_demo',
+      'check_status',
+      'search_conversations',
+      'new_chat',
+      'open_settings',
+      'google_login_assist',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_grok',
     name: 'Grok',
     website: 'grok.com',
     tags: ['ai', 'assistant'],
+    actions: [
+      'open',
+      'ask',
+      'imagine',
+      'search_conversations',
+      'new_chat',
+      'open_settings',
+      'google_login_assist',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_jira',
     name: 'Jira',
     website: 'atlassian.com/software/jira',
     tags: ['project', 'issue-tracking'],
+    actions: ['open', 'view_projects', 'search_issues', 'open_issue'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_linear',
     name: 'Linear',
     website: 'linear.app',
     tags: ['project', 'issue-tracking'],
+    actions: [
+      'open',
+      'open_workspace',
+      'view_my_issues',
+      'search_issues',
+      'open_issue',
+      'open_project',
+    ],
+    actionUrls: {
+      search_issues: 'https://linear.app/issues?q=<query>',
+    },
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_linkedin',
     name: 'LinkedIn',
     website: 'linkedin.com',
     tags: ['social', 'jobs'],
+    actions: [
+      'open',
+      'search',
+      'view_feed',
+      'view_post',
+      'make_post',
+      'delete_post',
+      'view_messages',
+      'send_message',
+      'google_login_assist',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_netflix',
     name: 'Netflix',
     website: 'netflix.com',
     tags: ['streaming'],
+    actions: ['open', 'search', 'play', 'always_play', 'stop_always_play'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_notion',
     name: 'Notion',
     website: 'notion.so',
     tags: ['notes', 'workspace'],
+    actions: ['open', 'search', 'open_page', 'new_page', 'google_login_assist'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_open_evidence',
     name: 'OpenEvidence',
     website: 'openevidence.com',
     tags: ['research', 'medical'],
+    actions: ['open', 'search'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_slack',
     name: 'Slack',
     website: 'slack.com',
     tags: ['chat', 'team'],
+    actions: ['open', 'open_workspace', 'open_channel', 'search'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_smarttv_crunchyroll',
     name: 'Smart TV Crunchyroll',
     website: 'crunchyroll.com',
     tags: ['smart-tv', 'streaming', 'anime'],
+    actions: ['discover', 'launch', 'play', 'macro'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_suno',
     name: 'Suno',
     website: 'suno.com',
     tags: ['music', 'ai'],
+    actions: [
+      'open',
+      'generate_song',
+      'generate_from_audio',
+      'extend_song',
+      'remix_song',
+      'edit_song',
+      'list_songs',
+      'play_song',
+      'download_audio',
+      'google_login_assist',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_vercel',
     name: 'Vercel',
     website: 'vercel.com',
     tags: ['hosting', 'dev'],
+    actions: [
+      'open',
+      'new_project',
+      'view_projects',
+      'view_project',
+      'view_deployments',
+      'view_domains',
+      'deploy',
+      'open_link',
+    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_weather',
     name: 'Weather',
     website: 'weather.com',
     tags: ['forecast'],
+    actions: ['open', 'search'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_wikipedia',
     name: 'Wikipedia',
     website: 'wikipedia.org',
     tags: ['knowledge', 'reference'],
+    actions: ['open', 'search'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_yahoo',
     name: 'Yahoo',
     website: 'yahoo.com',
     tags: ['news', 'finance', 'email'],
+    actions: ['open', 'search', 'latest_news'],
+    actionUrls: {
+      search: 'https://search.yahoo.com/search?p=<query>',
+      latest_news: 'https://news.yahoo.com',
+    },
   }),
 ];
 

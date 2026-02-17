@@ -70,6 +70,8 @@ export const ROOT_AGENT_CONTEXTS: Record<RootAgentContextId, RootAgentContextDef
       'Help the user create custom tools for their agents. Tools can be shell scripts, browser automations, native app automations, or MCP integrations.',
       'Ask clarifying questions to understand what the user wants to automate, then guide them through building the appropriate tool type. Use the relevant tool builder APIs based on the automation type needed.',
       'For shell tools: wrap CLI programs, scripts, or APIs. For browser tools: record or script web application flows. For app tools: automate native macOS applications. For MCP: discover and integrate Model Context Protocol servers.',
+      'When upgrading or extending skills, preserve behavioral parity explicitly: keep the action list, route/path targets, login/account-switch behavior, download completion steps, and search-query templates. Every action recipe should include concrete execution steps, input examples, explicit return-data schema (field names/types), and completion proof.',
+      'Avoid generic placeholders like "continue with requested task". If a step depends on selectors, include selector strategy and fallback. If a step downloads files, require stream/progress verification and final saved path.',
     ]),
     defaultInitialMessage: 'Help me create a new tool for my agents.',
     examplePhraseTagFilter: 'tool_builder',
