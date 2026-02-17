@@ -522,7 +522,7 @@ export function RemoteCameraProvider({
   onApprovalControls?: (controls: RemoteCameraApprovalControls | null) => void;
   children?: React.ReactNode;
 }) {
-  const { handleCameraRequest, startCapture, stopCapture, state } = useRemoteCameraCapture({
+  const { handleCameraRequest, startCapture, stopCapture } = useRemoteCameraCapture({
     sessionId,
     agentId,
     onCameraRequest,
@@ -620,16 +620,7 @@ export function RemoteCameraProvider({
     };
   }, [onApprovalControls, startCapture, stopCapture]);
 
-  return (
-    <>
-      {children}
-      {state.status === 'error' && (
-        <div className="fixed bottom-4 right-4 z-[9999] rounded-lg border border-red-500/30 bg-red-900/90 px-4 py-3 text-sm text-red-200 shadow-lg">
-          Camera error: {state.error}
-        </div>
-      )}
-    </>
-  );
+  return <>{children}</>;
 }
 
 export default RemoteCameraProvider;
