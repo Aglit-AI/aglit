@@ -343,8 +343,76 @@ const isLikelyAglitProcessCommand = (command: string): boolean => {
 const killOrphanChildProcesses = async (
   phase: 'startup' | 'shutdown' = 'shutdown'
 ): Promise<void> => {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') {
-    // Skip on Windows for now - different process management
+  if (process.platform === 'win32') {
+    try {
+      const psCommand =
+        'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress';
+      const { stdout } = await execAsync(`powershell -NoProfile -Command "${psCommand}"`);
+      const raw = (stdout || '').trim();
+      if (!raw) {
+        return;
+      }
+
+      const parsed = JSON.parse(raw);
+      const entries = Array.isArray(parsed) ? parsed : [parsed];
+      const alivePids = new Set<number>();
+      for (const entry of entries) {
+        const pid = Number.parseInt(String(entry?.ProcessId ?? ''), 10);
+        if (Number.isFinite(pid) && pid > 0) {
+          alivePids.add(pid);
+        }
+      }
+
+      let killedCount = 0;
+      for (const entry of entries) {
+        const pid = Number.parseInt(String(entry?.ProcessId ?? ''), 10);
+        const ppid = Number.parseInt(String(entry?.ParentProcessId ?? ''), 10);
+        const command = String(entry?.CommandLine ?? '');
+        if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) {
+          continue;
+        }
+
+        const normalizedCommand = normalizeProcessCommand(command);
+        const isPatternMatch = ORPHAN_PROCESS_PATTERNS.some(pattern =>
+          normalizedCommand.includes(pattern)
+        );
+        const isRendererLike =
+          normalizedCommand.includes('aglit ai.exe" --type=') ||
+          normalizedCommand.includes('aglit ai (dev).exe" --type=');
+        const isAglitProcess = isLikelyAglitProcessCommand(command);
+        const parentMissing = Number.isFinite(ppid) && ppid > 0 && !alivePids.has(ppid);
+
+        const shouldKill =
+          isAglitProcess &&
+          (phase === 'shutdown'
+            ? isPatternMatch || isRendererLike
+            : (isPatternMatch || isRendererLike) && parentMissing);
+
+        if (!shouldKill) {
+          continue;
+        }
+
+        try {
+          process.kill(pid, 'SIGTERM');
+          killedCount++;
+          setTimeout(() => {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {
+              // Process may have already exited
+            }
+          }, 500);
+        } catch {
+          // Process may have already exited
+        }
+      }
+
+      if (killedCount > 0) {
+        console.log(`🧹 [DesktopApp] Killed ${killedCount} orphan child processes during ${phase}`);
+      }
+    } catch (error) {
+      console.warn('⚠️ [DesktopApp] Failed to enumerate orphan processes on Windows:', error);
+    }
     return;
   }
 
