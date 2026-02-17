@@ -7,7 +7,7 @@
  * Flow:
  * 1. Agent calls p1_camera with action: 'capture', source: 'remote'
  * 2. Server emits 'remote_camera_request' event to client
- * 3. This component receives the event, prompts user for camera permission
+ * 3. This component receives the event and reports a pending permission request
  * 4. On permission granted, starts capturing frames at specified FPS
  * 5. Frames are sent to server via POST /chats/{sessionId}/remote-camera/frames
  * 6. Agent receives frames via live stream events
@@ -19,7 +19,7 @@ import { ChatApiEndpoint } from '@aglit-ai/types';
 import { getChatAPI } from '../../api/chat-api';
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
 
-interface RemoteCameraRequest {
+export interface RemoteCameraRequest {
   streamId: string;
   fps?: number;
   width?: number;
@@ -38,12 +38,23 @@ interface RemoteCameraState {
   frameCount: number;
 }
 
+export type RemoteCameraStopReason =
+  | 'user_stopped'
+  | 'permission_denied'
+  | 'device_disconnected'
+  | 'error';
+
+export interface RemoteCameraApprovalControls {
+  approvePendingRequest: () => Promise<void>;
+  rejectPendingRequest: (reason?: RemoteCameraStopReason) => Promise<void>;
+}
+
 interface RemoteCameraCaptureProps {
   sessionId: string | null;
   agentId?: string | null;
   onCameraRequest?: (request: RemoteCameraRequest) => void;
   onCameraStarted?: (streamId: string) => void;
-  onCameraStopped?: (streamId: string, reason: string) => void;
+  onCameraStopped?: (streamId: string, reason: RemoteCameraStopReason) => void;
   onError?: (error: string) => void;
 }
 
@@ -377,7 +388,7 @@ export function useRemoteCameraCapture({
 
   // Stop camera capture
   const stopCapture = useCallback(
-    async (reason: 'user_stopped' | 'error' = 'user_stopped') => {
+    async (reason: RemoteCameraStopReason = 'user_stopped') => {
       // Clear capture interval
       if (captureIntervalRef.current) {
         clearTimeout(captureIntervalRef.current);
@@ -495,17 +506,30 @@ export function useRemoteCameraCapture({
 export function RemoteCameraProvider({
   sessionId,
   agentId,
+  onCameraRequest,
+  onCameraStarted,
+  onCameraStopped,
+  onCameraError,
+  onApprovalControls,
   children,
 }: {
   sessionId: string | null;
   agentId?: string | null;
+  onCameraRequest?: (request: RemoteCameraRequest) => void;
+  onCameraStarted?: (streamId: string) => void;
+  onCameraStopped?: (streamId: string, reason: RemoteCameraStopReason) => void;
+  onCameraError?: (error: string) => void;
+  onApprovalControls?: (controls: RemoteCameraApprovalControls | null) => void;
   children?: React.ReactNode;
 }) {
-  const { handleCameraRequest, startCapture, stopCapture, state, isPending } =
-    useRemoteCameraCapture({
-      sessionId,
-      agentId,
-    });
+  const { handleCameraRequest, startCapture, stopCapture, state } = useRemoteCameraCapture({
+    sessionId,
+    agentId,
+    onCameraRequest,
+    onCameraStarted,
+    onCameraStopped,
+    onError: onCameraError,
+  });
 
   // Store the latest sessionId in a ref so the global handler can access it
   const sessionIdRef = useRef<string | null>(sessionId);
@@ -579,63 +603,26 @@ export function RemoteCameraProvider({
     };
   }, [handleCameraRequest]);
 
-  // Handle user approval/denial
-  const handleApprove = () => {
-    startCapture();
-  };
-
-  const handleDeny = () => {
-    stopCapture('user_stopped');
-  };
+  useEffect(() => {
+    if (!onApprovalControls) {
+      return;
+    }
+    onApprovalControls({
+      approvePendingRequest: async () => {
+        await startCapture();
+      },
+      rejectPendingRequest: async (reason = 'permission_denied') => {
+        await stopCapture(reason);
+      },
+    });
+    return () => {
+      onApprovalControls(null);
+    };
+  }, [onApprovalControls, startCapture, stopCapture]);
 
   return (
     <>
       {children}
-      {/* Camera permission approval dialog */}
-      {isPending && (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="mx-4 w-full max-w-sm rounded-2xl border border-slate-700/50 bg-slate-900 p-6 shadow-2xl">
-            <div className="mb-4 flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-500/20">
-                <svg
-                  className="h-5 w-5 text-blue-400"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
-                  />
-                </svg>
-              </div>
-              <div>
-                <h3 className="text-lg font-semibold text-white">Camera Access</h3>
-                <p className="text-sm text-slate-400">Agent requests camera</p>
-              </div>
-            </div>
-            <p className="mb-6 text-sm text-slate-300">
-              The agent wants to access your camera to see what you&apos;re showing. Allow access?
-            </p>
-            <div className="flex gap-3">
-              <button
-                onClick={handleDeny}
-                className="flex-1 rounded-lg border border-slate-600 bg-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300 transition-colors hover:bg-slate-700"
-              >
-                Deny
-              </button>
-              <button
-                onClick={handleApprove}
-                className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-500"
-              >
-                Allow
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
       {state.status === 'error' && (
         <div className="fixed bottom-4 right-4 z-[9999] rounded-lg border border-red-500/30 bg-red-900/90 px-4 py-3 text-sm text-red-200 shadow-lg">
           Camera error: {state.error}

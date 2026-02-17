@@ -72,7 +72,11 @@ import { Dialog } from '../../Dialog';
 import { fetchArrayBufferWithSignedHeaders } from '../../shared/SecureMedia';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { stripPastedTags } from '../PastedContentInput';
-import { RemoteCameraProvider } from '../RemoteCameraCapture';
+import {
+  type RemoteCameraApprovalControls,
+  RemoteCameraProvider,
+  type RemoteCameraRequest,
+} from '../RemoteCameraCapture';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -166,6 +170,7 @@ const DEFAULT_STUCK_FILLER_PHRASES = [
 ] as const;
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
+const REMOTE_CAMERA_APPROVAL_ID_PREFIX = 'remote-camera-request:';
 
 const normalizeVoiceTranscript = (value: string): string =>
   String(value || '')
@@ -200,6 +205,11 @@ const toTimestamp = (value: unknown): number | null => {
     return Number.isNaN(parsed) ? null : parsed;
   }
   return null;
+};
+
+const buildRemoteCameraApprovalId = (sessionId: string | null, streamId: string): string => {
+  const normalizedSession = normalizeNonEmptyString(sessionId) ?? 'detached';
+  return `${REMOTE_CAMERA_APPROVAL_ID_PREFIX}${normalizedSession}:${streamId}`;
 };
 
 const normalizeNonEmptyString = (value: unknown): string | null => {
@@ -502,6 +512,11 @@ function collectToolNames(executions: ToolExecutionRecord[] | undefined): string
   return Array.from(names).sort();
 }
 
+type PendingRemoteCameraApproval = {
+  request: RemoteCameraRequest;
+  approval: SessionPausedAction;
+};
+
 function createPlaceholderSession({
   agentId,
   agentName,
@@ -706,6 +721,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } | null>(null);
 
   const [dismissedApprovalId, setDismissedApprovalId] = useState<string | null>(null);
+  const remoteCameraControlsRef = useRef<RemoteCameraApprovalControls | null>(null);
+  const [pendingRemoteCameraApproval, setPendingRemoteCameraApproval] =
+    useState<PendingRemoteCameraApproval | null>(null);
+  const [remoteCameraAction, setRemoteCameraAction] = useState<'approving' | 'rejecting' | null>(
+    null
+  );
   const [userMessageSentCounter, setUserMessageSentCounter] = useState(0);
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
@@ -1044,6 +1065,183 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
   ]);
 
+  const resolvedCameraApprovalAgentId = useMemo(
+    () =>
+      normalizeNonEmptyString(agentId) ??
+      normalizeNonEmptyString(currentSession?.agentId) ??
+      normalizeNonEmptyString(initialSession?.agentId) ??
+      'remote-camera',
+    [agentId, currentSession?.agentId, initialSession?.agentId]
+  );
+
+  const isPendingRemoteCameraApprovalId = useCallback(
+    (approvalId: string | null | undefined): boolean => {
+      if (!approvalId) {
+        return false;
+      }
+      const activeId = pendingRemoteCameraApproval?.approval.id;
+      return approvalId === activeId || approvalId.startsWith(REMOTE_CAMERA_APPROVAL_ID_PREFIX);
+    },
+    [pendingRemoteCameraApproval?.approval.id]
+  );
+
+  const handleRemoteCameraRequest = useCallback(
+    (request: RemoteCameraRequest) => {
+      const targetSessionId =
+        sessionIdForStreams ??
+        normalizeChatSessionId(sessionId) ??
+        normalizeChatSessionId(currentSession?.id) ??
+        normalizeChatSessionId(initialSession?.id) ??
+        null;
+      const timestamp = new Date();
+      const approvalId = `${buildRemoteCameraApprovalId(
+        targetSessionId,
+        request.streamId
+      )}:${timestamp.getTime()}`;
+      const approval: SessionPausedAction = {
+        id: approvalId,
+        type: 'permission',
+        status: 'pending',
+        createdAt: timestamp,
+        agentId: resolvedCameraApprovalAgentId,
+        sessionId: targetSessionId ?? undefined,
+        streamId: request.streamId,
+        appId: 'remote-camera',
+        appName: 'Camera',
+        windowId: request.streamId,
+        windowName: request.label ?? 'Camera',
+        tool: {
+          name: 'p1_camera',
+          displayName: 'Camera',
+          resolvedId: 'p1_camera',
+          arguments: {
+            action: 'capture',
+            source: 'remote',
+            streamId: request.streamId,
+            fps: request.fps,
+            width: request.width,
+            height: request.height,
+            facingMode: request.facingMode,
+            label: request.label,
+            x_aglit_ai_approval_request:
+              'The agent wants to access your camera to capture frames. Allow access?',
+          },
+        },
+        permission: {
+          permissionType: 'camera',
+          title: 'Camera Access',
+          description: 'Allow this session to stream camera frames to the agent.',
+        },
+        approvalRequest: 'The agent wants to access your camera to capture frames. Allow access?',
+      };
+      setPendingRemoteCameraApproval({ request, approval });
+      setRemoteCameraAction(null);
+      setDismissedApprovalId(null);
+    },
+    [
+      currentSession?.id,
+      initialSession?.id,
+      normalizeChatSessionId,
+      resolvedCameraApprovalAgentId,
+      sessionId,
+      sessionIdForStreams,
+    ]
+  );
+
+  const clearPendingRemoteCameraApproval = useCallback((streamId?: string | null) => {
+    setPendingRemoteCameraApproval(prev => {
+      if (!prev) {
+        return prev;
+      }
+      if (streamId && prev.request.streamId !== streamId) {
+        return prev;
+      }
+      return null;
+    });
+  }, []);
+
+  const handleRemoteCameraStarted = useCallback(
+    (streamId: string) => {
+      clearPendingRemoteCameraApproval(streamId);
+      setRemoteCameraAction(null);
+    },
+    [clearPendingRemoteCameraApproval]
+  );
+
+  const handleRemoteCameraStopped = useCallback(
+    (streamId: string) => {
+      clearPendingRemoteCameraApproval(streamId);
+      setRemoteCameraAction(null);
+    },
+    [clearPendingRemoteCameraApproval]
+  );
+
+  const handleRemoteCameraError = useCallback(
+    (error: string) => {
+      setRemoteCameraAction(null);
+      clearPendingRemoteCameraApproval();
+      showError(error || 'Unable to access camera.');
+    },
+    [clearPendingRemoteCameraApproval, showError]
+  );
+
+  const handleRemoteCameraApprovalControls = useCallback(
+    (controls: RemoteCameraApprovalControls | null) => {
+      remoteCameraControlsRef.current = controls;
+    },
+    []
+  );
+
+  const approveRemoteCameraRequest = useCallback(
+    async (approval: SessionPausedAction): Promise<boolean> => {
+      if (!isPendingRemoteCameraApprovalId(approval.id)) {
+        return false;
+      }
+      setRemoteCameraAction('approving');
+      clearPendingRemoteCameraApproval(approval.streamId ?? null);
+      const controls = remoteCameraControlsRef.current;
+      if (!controls) {
+        setRemoteCameraAction(null);
+        showError('Camera controls are unavailable. Please retry.');
+        return true;
+      }
+      try {
+        await controls.approvePendingRequest();
+      } catch (error) {
+        console.error('[ChatDialog] Failed to approve remote camera request:', error);
+        showError('Unable to start camera capture. Please try again.');
+      } finally {
+        setRemoteCameraAction(null);
+      }
+      return true;
+    },
+    [clearPendingRemoteCameraApproval, isPendingRemoteCameraApprovalId, showError]
+  );
+
+  const rejectRemoteCameraRequest = useCallback(
+    async (approval: SessionPausedAction): Promise<boolean> => {
+      if (!isPendingRemoteCameraApprovalId(approval.id)) {
+        return false;
+      }
+      setRemoteCameraAction('rejecting');
+      clearPendingRemoteCameraApproval(approval.streamId ?? null);
+      const controls = remoteCameraControlsRef.current;
+      if (!controls) {
+        setRemoteCameraAction(null);
+        return true;
+      }
+      try {
+        await controls.rejectPendingRequest('permission_denied');
+      } catch (error) {
+        console.error('[ChatDialog] Failed to reject remote camera request:', error);
+      } finally {
+        setRemoteCameraAction(null);
+      }
+      return true;
+    },
+    [clearPendingRemoteCameraApproval, isPendingRemoteCameraApprovalId]
+  );
+
   // Select conversations map from store, then extract specific conversation in useMemo
   // This pattern ensures stable Zustand subscription while still being reactive to changes
   const allConversations = useSessionConversationStore(state => state.conversations);
@@ -1103,12 +1301,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Clear sticky approval when user clicks approve or reject
   // This ensures the approval card disappears immediately on user action
   useEffect(() => {
-    if (approvingToolId || rejectingToolId) {
+    if (approvingToolId || rejectingToolId || remoteCameraAction) {
       setStickyPendingApproval(null);
     }
-  }, [approvingToolId, rejectingToolId]);
+  }, [approvingToolId, rejectingToolId, remoteCameraAction]);
 
-  const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval;
+  const effectivePendingApproval =
+    pendingToolApproval ?? stickyPendingApproval ?? pendingRemoteCameraApproval?.approval ?? null;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
 
@@ -1118,11 +1317,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!pendingId) {
       return { isApproving: false, isRejecting: false };
     }
+    if (isPendingRemoteCameraApprovalId(pendingId)) {
+      return {
+        isApproving: remoteCameraAction === 'approving',
+        isRejecting: remoteCameraAction === 'rejecting',
+      };
+    }
     return {
       isApproving: approvingToolId === pendingId,
       isRejecting: rejectingToolId === pendingId,
     };
-  }, [approvingToolId, effectivePendingApprovalId, rejectingToolId]);
+  }, [
+    approvingToolId,
+    effectivePendingApprovalId,
+    isPendingRemoteCameraApprovalId,
+    rejectingToolId,
+    remoteCameraAction,
+  ]);
 
   const { handleShowRejectDialog, rejectReasonDialog } = useRejectReasonDialog({
     showRejectReasonDialog,
@@ -1157,6 +1368,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         return;
       }
 
+      if (approval && (await rejectRemoteCameraRequest(approval))) {
+        return;
+      }
+
       if (approval) {
         setRejectReason(options?.initialReason?.trim() ?? '');
         handleShowRejectDialog();
@@ -1170,6 +1385,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       handleApproveTool,
       handleRejectTool,
       handleShowRejectDialog,
+      rejectRemoteCameraRequest,
       setRejectReason,
     ]
   );
@@ -1208,7 +1424,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       if (data.action === 'approve') {
         console.log('[ChatDialog] Tool approval from overlay:', data.toolExecutionId);
-        handleApproveTool(data.toolExecutionId, { silent: true });
+        const approval =
+          effectivePendingApproval?.id === data.toolExecutionId ? effectivePendingApproval : null;
+        if (approval) {
+          void approveRemoteCameraRequest(approval).then(handled => {
+            if (handled) {
+              return;
+            }
+            const manualActionId =
+              approval.type === 'manual'
+                ? (approval.manualActions?.[0]?.id ?? undefined)
+                : undefined;
+            void handleApproveTool(data.toolExecutionId, {
+              silent: true,
+              pendingApproval: approval,
+              manualActionId,
+            });
+          });
+        } else {
+          void handleApproveTool(data.toolExecutionId, { silent: true });
+        }
       } else if (data.action === 'reject') {
         console.log('[ChatDialog] Tool rejection from overlay:', data.toolExecutionId);
         void requestToolRejection(data.toolExecutionId, { initialReason: data.reason });
@@ -1216,7 +1451,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     });
 
     return unsubscribe;
-  }, [sessionId, agentId, handleApproveTool, requestToolRejection]);
+  }, [
+    sessionId,
+    agentId,
+    approveRemoteCameraRequest,
+    effectivePendingApproval,
+    handleApproveTool,
+    requestToolRejection,
+  ]);
 
   useEffect(() => {
     if (!effectivePendingApprovalId) {
@@ -3446,6 +3688,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!effectivePendingApproval) {
       return;
     }
+    if (isPendingRemoteCameraApprovalId(effectivePendingApproval.id)) {
+      void approveRemoteCameraRequest(effectivePendingApproval);
+      return;
+    }
     const manualActionId =
       effectivePendingApproval.type === 'manual'
         ? (effectivePendingApproval.manualActions?.[0]?.id ?? undefined)
@@ -3454,7 +3700,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       pendingApproval: effectivePendingApproval,
       manualActionId,
     });
-  }, [effectivePendingApproval, handleApproveTool]);
+  }, [
+    approveRemoteCameraRequest,
+    effectivePendingApproval,
+    handleApproveTool,
+    isPendingRemoteCameraApprovalId,
+  ]);
 
   const handleAvatarRejectTool = useCallback(() => {
     if (!effectivePendingApproval) {
@@ -3480,11 +3731,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (!pendingId) {
       return { isApproving: false, isRejecting: false };
     }
+    if (isPendingRemoteCameraApprovalId(pendingId)) {
+      return {
+        isApproving: remoteCameraAction === 'approving',
+        isRejecting: remoteCameraAction === 'rejecting',
+      };
+    }
     return {
       isApproving: approvingToolId === pendingId,
       isRejecting: rejectingToolId === pendingId,
     };
-  }, [approvingToolId, effectivePendingApproval?.id, rejectingToolId]);
+  }, [
+    approvingToolId,
+    effectivePendingApproval?.id,
+    isPendingRemoteCameraApprovalId,
+    rejectingToolId,
+    remoteCameraAction,
+  ]);
 
   // Sync approval loading state to voiceSessionStore
   // (Placed here because it depends on avatarApprovalLoadingState declared above)
@@ -5233,7 +5496,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const shouldShowApprovalDialog = Boolean(
     effectivePendingApproval &&
-    !autoApproveTools &&
+    (effectivePendingApproval.type === 'permission' || !autoApproveTools) &&
     dismissedApprovalId !== effectivePendingApprovalId &&
     (!isVoiceMode || showAvatarApprovalDialog) &&
     // Don't show in main app when overlay is active - overlay handles approvals
@@ -5338,15 +5601,27 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const approvalRequestText = resolvePendingApprovalRequest(effectivePendingApproval);
 
   const approvalLoadingState = useMemo(() => {
-    if (!pendingToolApproval) {
+    const pendingId = effectivePendingApproval?.id ?? null;
+    if (!pendingId) {
       return { isApproving: false, isRejecting: false };
     }
-    const pendingId = pendingToolApproval.id;
+    if (isPendingRemoteCameraApprovalId(pendingId)) {
+      return {
+        isApproving: remoteCameraAction === 'approving',
+        isRejecting: remoteCameraAction === 'rejecting',
+      };
+    }
     return {
-      isApproving: approvingToolId === pendingId,
-      isRejecting: rejectingToolId === pendingId,
+      isApproving: approvingToolId === pendingId && !remoteCameraAction,
+      isRejecting: rejectingToolId === pendingId && !remoteCameraAction,
     };
-  }, [approvingToolId, pendingToolApproval, rejectingToolId]);
+  }, [
+    approvingToolId,
+    effectivePendingApproval?.id,
+    isPendingRemoteCameraApprovalId,
+    rejectingToolId,
+    remoteCameraAction,
+  ]);
 
   const handleCloseApprovalDialog = useCallback(() => {
     if (effectivePendingApprovalId) {
@@ -5412,17 +5687,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             // Capture the approval ID before closing
             const approvalId = effectivePendingApproval.id;
             const approvalData = effectivePendingApproval;
+            // Close dialog immediately to prevent race conditions when new approvals arrive
+            handleCloseApprovalDialog();
+            if (isPendingRemoteCameraApprovalId(approvalId)) {
+              void approveRemoteCameraRequest(approvalData);
+              return;
+            }
             const manualActionId =
               approvalData.type === 'manual'
                 ? (approvalData.manualActions?.[0]?.id ?? undefined)
                 : undefined;
-            // Close dialog immediately to prevent race conditions when new approvals arrive
-            handleCloseApprovalDialog();
-            // Then process the approval
-            void handleApproveTool(approvalId, {
-              pendingApproval: approvalData,
-              manualActionId,
-            });
+            void handleApproveTool(approvalId, { pendingApproval: approvalData, manualActionId });
           }
         }}
         onReject={() => {
@@ -5614,6 +5889,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const windowedSettingsDialogPortal = windowed ? (
     <ChatSettingsDialogPortal sessionId={settingsSessionId} {...settingsHandlers} />
   ) : null;
+  const remoteCameraProviderProps = {
+    sessionId: sessionId ?? null,
+    agentId: agentId ?? null,
+    onCameraRequest: handleRemoteCameraRequest,
+    onCameraStarted: handleRemoteCameraStarted,
+    onCameraStopped: handleRemoteCameraStopped,
+    onCameraError: handleRemoteCameraError,
+    onApprovalControls: handleRemoteCameraApprovalControls,
+  } as const;
 
   if (!isOpen) {
     return null;
@@ -5621,7 +5905,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   if (isPublicLayout) {
     return (
-      <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
+      <RemoteCameraProvider {...remoteCameraProviderProps}>
         <>
           {dialogContent}
           {renameDialog}
@@ -5655,7 +5939,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Used by the Electron overlay window (chat or speak mode)
   if (windowed) {
     return (
-      <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
+      <RemoteCameraProvider {...remoteCameraProviderProps}>
         <div
           className="relative w-full h-full flex flex-col overflow-hidden"
           style={{
@@ -5797,7 +6081,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // When avatar overlay is active, hide the main dialog but keep session management running
   // The overlay window handles all UI, this component just manages the session
   return (
-    <RemoteCameraProvider sessionId={sessionId ?? null} agentId={agentId ?? null}>
+    <RemoteCameraProvider {...remoteCameraProviderProps}>
       <>
         {!avatarOverlayActive && !windowed && (
           <Dialog
