@@ -6121,13 +6121,14 @@ true;
       const needsKeyReset =
         (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
         isEncryptionKeyMismatchError(error);
+      const isRetryable = (error as any)?.body?.retryable === true;
       const hasRemoteCredentials =
         !!remoteSessionTokenRef.current ||
         !!remoteSessionIdRef.current ||
         !!signingKeysRef.current ||
         !!encryptionKeysRef.current ||
         !!derivedAesKeyRef.current;
-      if (needsKeyReset && hasRemoteCredentials) {
+      if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
         console.warn(
           '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
         );
@@ -6340,13 +6341,14 @@ true;
         const needsKeyReset =
           (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
           isEncryptionKeyMismatchError(error);
+        const isRetryable = (error as any)?.body?.retryable === true;
         const hasRemoteCredentials =
           !!remoteSessionTokenRef.current ||
           !!remoteSessionIdRef.current ||
           !!signingKeysRef.current ||
           !!encryptionKeysRef.current ||
           !!derivedAesKeyRef.current;
-        if (needsKeyReset && hasRemoteCredentials) {
+        if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
           console.warn(
             '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
           );
@@ -8062,7 +8064,10 @@ true;
           Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}`,
           ...getSigningHeaders({}),
         };
-        if (remoteSessionTokenRef.current) {
+        const targetDeviceToken = remoteSessionByDeviceRef.current[trimmedDeviceId]?.sessionToken;
+        if (targetDeviceToken) {
+          headers['X-Aglit-Remote-Session'] = targetDeviceToken;
+        } else if (remoteSessionTokenRef.current) {
           headers['X-Aglit-Remote-Session'] = remoteSessionTokenRef.current;
         }
 
@@ -8736,13 +8741,9 @@ true;
             setChatsError(null);
             return;
           }
-
-          // Linked device token exists locally but could be stale/revoked on desktop.
-          // Force a fresh challenge for this exact device instead of entering a retry loop.
-          suppressAutoTwoFactorDialogRef.current = false;
-          InteractionManager.runAfterInteractions(() => {
-            openTwoFactorDialogForDevice(device.deviceId, { mode: 'add' });
-          });
+          applyRemoteSessionForDevice(device.deviceId);
+          setAgentsError(null);
+          setChatsError(null);
         } finally {
           if (suppressAutoTwoFactorDialogRef.current) {
             suppressAutoTwoFactorDialogRef.current = false;
@@ -8750,7 +8751,12 @@ true;
         }
       })();
     },
-    [devicePickerMode, openTwoFactorDialogForDevice, tryReuseServerSessionForDevice]
+    [
+      devicePickerMode,
+      openTwoFactorDialogForDevice,
+      applyRemoteSessionForDevice,
+      tryReuseServerSessionForDevice,
+    ]
   );
 
   const handleDevicePickerDelete = useCallback(

@@ -875,6 +875,27 @@ export class RemoteSessionService {
   }
 
   /**
+   * Rotate the session token for an active session.
+   * Generates a new token, updates the stored hash, persists, and returns the new plain token.
+   * Used when a session is found by device fingerprint or signature and needs a fresh token.
+   */
+  async rotateSessionToken(sessionId: string): Promise<string | null> {
+    await this.ensureInitialized();
+
+    const session = this.sessions.get(sessionId);
+    if (!session || session.status !== 'active') {
+      return null;
+    }
+
+    const newToken = this.generateSessionToken();
+    session.tokenHash = this.hash(newToken);
+
+    this.markDirty();
+    await this.persistState();
+    return newToken;
+  }
+
+  /**
    * Revoke all active sessions and cancel pending challenges.
    */
   async revokeAllSessions(): Promise<RemoteSessionSummary> {

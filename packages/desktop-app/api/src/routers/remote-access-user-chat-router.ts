@@ -1309,6 +1309,19 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             RemoteAccessChatPageService.setRemoteSessionCookie(response, token, host);
           }
 
+          // When session was found by device fingerprint or signature (not token),
+          // rotate the token so the client can store a fresh one for future requests.
+          let responseToken = token ?? null;
+          if (!responseToken) {
+            const freshToken = await remoteSessionService.rotateSessionToken(session.sessionId);
+            if (freshToken) {
+              responseToken = freshToken;
+              console.log(
+                `🔐 [2FA] GET /chats/auth: rotated token for session ${session.sessionId.slice(0, 8)} (found by ${source})`
+              );
+            }
+          }
+
           console.log(
             `🔐 [2FA] GET /chats/auth: authenticated=true, sessionId=${session.sessionId.slice(0, 8)}`
           );
@@ -1316,7 +1329,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             authenticated: true,
             requiresTwoFactor: false,
             sessionId: session.sessionId,
-            sessionToken: token ?? null,
+            sessionToken: responseToken,
             challenge: null,
             serverEncryptionPublicKey: serverPublicKey ?? null,
             // Include the stored client public key so client can detect key mismatch
