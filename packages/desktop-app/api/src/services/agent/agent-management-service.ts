@@ -3040,6 +3040,32 @@ export class AgentManagementService {
       let pendingToolExecutionIdFromApproval: string | null = null;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
+      const hiddenToolCallRequested =
+        params?.hiddenFromConversation === true || _meta?.hiddenFromConversation === true;
+      const requiresRuntimeApproval =
+        requiresApproval &&
+        enableDesktopApprovals &&
+        !sessionAutoApprove &&
+        !userInitiated &&
+        !hiddenToolCallRequested;
+      let approvalStatusForMetadata: 'pending' | 'approved' | 'rejected' | 'not_required' =
+        requiresRuntimeApproval ? 'pending' : 'not_required';
+      const approvalBypassReason:
+        | 'user_initiated'
+        | 'session_auto_approve'
+        | 'desktop_disabled'
+        | 'hidden_from_conversation'
+        | null = requiresRuntimeApproval
+        ? null
+        : hiddenToolCallRequested
+          ? 'hidden_from_conversation'
+          : userInitiated
+            ? 'user_initiated'
+            : sessionAutoApprove
+              ? 'session_auto_approve'
+              : !enableDesktopApprovals
+                ? 'desktop_disabled'
+                : null;
 
       const pauseState = requestSessionId ? getSessionPauseState(requestSessionId) : null;
       // Only block tools when the user explicitly stopped the session (clicked stop button),
@@ -3221,7 +3247,7 @@ export class AgentManagementService {
           pendingToolExecutionIdFromApproval = pendingEntry.id;
         }
       }
-      if (requiresApproval && enableDesktopApprovals && !sessionAutoApprove && !userInitiated) {
+      if (requiresRuntimeApproval) {
         const resolvedToolId = typeof tool.name === 'string' && tool.name ? tool.name : toolName;
         let toolDisplayName = tool.displayName || toolName;
         const customToolId =
@@ -3403,6 +3429,7 @@ export class AgentManagementService {
         );
 
         if (approvalResult.status === 'rejected') {
+          approvalStatusForMetadata = 'rejected';
           verboseLog('❌ [AgentManagementService] Approval rejected (non-stream):', {
             toolExecutionId: pendingEntry.id,
           });
@@ -3433,6 +3460,7 @@ export class AgentManagementService {
         }
 
         if (approvalResult.status === 'aborted') {
+          approvalStatusForMetadata = 'rejected';
           verboseLog('🛑 [AgentManagementService] Approval polling aborted (non-stream):', {
             toolExecutionId: pendingEntry.id,
           });
@@ -3467,6 +3495,7 @@ export class AgentManagementService {
 
         // Fall through to execute the tool below (don't return)
         pendingToolExecutionIdFromApproval = pendingEntry.id;
+        approvalStatusForMetadata = 'approved';
       }
 
       // Non-streaming execution using typed method with agent-configured timeout
@@ -3506,6 +3535,10 @@ export class AgentManagementService {
         source: toolSource,
         displayName: toolDisplayName,
         resolvedToolId: tool.id,
+        requiresApprovalConfigured: requiresApproval,
+        requiresApproval: requiresRuntimeApproval,
+        approvalStatus: approvalStatusForMetadata,
+        ...(approvalBypassReason ? { approvalBypassReason } : {}),
       };
       baseMetadataForNonStreaming = baseMetadata;
 

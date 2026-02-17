@@ -275,7 +275,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
     <InteractiveTerminal
       key={`provider-${providerSelection}`}
       title={t('dialogs.providerSetup.terminalTitle')}
-      autoLaunch={isOpen && Boolean(providerSelection)}
+      autoLaunch={showProviderCli && isOpen && Boolean(providerSelection)}
       launchTerminal={launchProviderTerminal}
       metadata={{ privacyMode: 'private' }}
       inline
@@ -721,7 +721,7 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
     <InteractiveTerminal
       key={`vision-provider-${visionProviderSelection}`}
       title={t('dialogs.providerSetup.visionTerminalTitle')}
-      autoLaunch={isOpen && Boolean(visionProviderSelection)}
+      autoLaunch={showVisionCli && isOpen && Boolean(visionProviderSelection)}
       launchTerminal={async () => {
         const response = await typedApi.post(
           '/system/setup/providers/{providerId}/login-terminal',

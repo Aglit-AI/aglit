@@ -20,6 +20,7 @@ import {
 } from '@aglit-ai/types';
 import { useQueryClient } from '@tanstack/react-query';
 import {
+  BookOpen,
   Bot,
   Brain,
   Copy,
@@ -33,6 +34,7 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { typedApi } from '../../api/desktop-api';
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
@@ -96,6 +98,7 @@ import { DetailsTab } from './components/tabs/DetailsTab';
 import { MemoriesTab } from './components/tabs/MemoriesTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
 import { ScenariosTab } from './components/tabs/ScenariosTab';
+import { AgentSkillOption, SkillsTab } from './components/tabs/SkillsTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 
 type AgentCategoryTab =
@@ -118,6 +121,24 @@ type AgentScenario = NonNullable<ApiAgent['scenarios']>[number];
 type AgentSecurityConfig = NonNullable<ApiAgent['securityConfig']>;
 type ApiAgentExamplePhrase = NonNullable<ApiUpdateAgentRequest['examplePhrases']>[number];
 type ApiAgentAsset = NonNullable<ApiUpdateAgentRequest['assets']>[number];
+type SkillKind = 'website' | 'app' | 'general';
+
+interface GlobalSkillApiRecord extends AgentSkillOption {
+  description: string;
+  kind: SkillKind;
+  tags: string[];
+  content: string;
+  actions: Array<{
+    id: string;
+    name: string;
+    description: string;
+    content: string;
+    tags: string[];
+  }>;
+  agentIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
 
 const DEFAULT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   { phrase: 'Help me analyze this data', tags: ['create'] },
@@ -519,6 +540,42 @@ const MemoriesTabContent = ({
     onDeleteAgentMemories={onDeleteAgentMemories}
     agentMemoriesDeleting={agentMemoriesDeleting}
     agentMemoriesError={agentMemoriesError}
+  />
+);
+
+interface SkillsTabContentProps {
+  item: Agent;
+  skills: AgentSkillOption[];
+  linkedSkillIds: string[];
+  savedSkillIds: string[];
+  skillsLoading: boolean;
+  skillsSaving: boolean;
+  skillsError: string | null;
+  onToggleSkill: (skillId: string) => void;
+  onSaveSkills: () => void;
+}
+
+const SkillsTabContent = ({
+  item,
+  skills,
+  linkedSkillIds,
+  savedSkillIds,
+  skillsLoading,
+  skillsSaving,
+  skillsError,
+  onToggleSkill,
+  onSaveSkills,
+}: SkillsTabContentProps) => (
+  <SkillsTab
+    item={item}
+    skills={skills}
+    linkedSkillIds={linkedSkillIds}
+    savedSkillIds={savedSkillIds}
+    loading={skillsLoading}
+    saving={skillsSaving}
+    error={skillsError}
+    onToggleSkill={onToggleSkill}
+    onSave={onSaveSkills}
   />
 );
 
@@ -1104,6 +1161,105 @@ export function AgentsPage() {
       setMemoryDialogDeleting(false);
     }
   }, [applyMemoriesResponse, current?.id, toast, t]);
+
+  const [skillsCatalog, setSkillsCatalog] = useState<GlobalSkillApiRecord[]>([]);
+  const [linkedSkillIdsDraft, setLinkedSkillIdsDraft] = useState<string[]>([]);
+  const [linkedSkillIdsSaved, setLinkedSkillIdsSaved] = useState<string[]>([]);
+  const [agentSkillsLoading, setAgentSkillsLoading] = useState(false);
+  const [agentSkillsSaving, setAgentSkillsSaving] = useState(false);
+  const [agentSkillsError, setAgentSkillsError] = useState<string | null>(null);
+
+  const normalizeSkillIds = useCallback((ids: string[]): string[] => {
+    const seen = new Set<string>();
+    return ids
+      .map(id => (typeof id === 'string' ? id.trim() : ''))
+      .filter(Boolean)
+      .filter(id => {
+        if (seen.has(id)) {
+          return false;
+        }
+        seen.add(id);
+        return true;
+      })
+      .sort();
+  }, []);
+
+  const loadAgentSkills = useCallback(async () => {
+    if (!current?.id) {
+      return;
+    }
+    setAgentSkillsLoading(true);
+    setAgentSkillsError(null);
+    try {
+      const [catalogResponse, linkedResponse] = await Promise.all([
+        typedApi.call<{ success: boolean; skills: GlobalSkillApiRecord[] }>({
+          method: 'GET',
+          path: '/skills',
+        }),
+        typedApi.call<{ success: boolean; skills: GlobalSkillApiRecord[] }>({
+          method: 'GET',
+          path: `/skills/agent/${encodeURIComponent(current.id)}`,
+        }),
+      ]);
+      const catalog = Array.isArray(catalogResponse.skills) ? catalogResponse.skills : [];
+      const linked = Array.isArray(linkedResponse.skills) ? linkedResponse.skills : [];
+      const linkedIds = normalizeSkillIds(linked.map(skill => skill.id));
+      setSkillsCatalog(catalog);
+      setLinkedSkillIdsSaved(linkedIds);
+      setLinkedSkillIdsDraft(linkedIds);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to load linked skills for this agent.';
+      setAgentSkillsError(message);
+    } finally {
+      setAgentSkillsLoading(false);
+    }
+  }, [current?.id, normalizeSkillIds]);
+
+  const handleToggleLinkedSkill = useCallback((skillId: string) => {
+    setLinkedSkillIdsDraft(prev =>
+      prev.includes(skillId) ? prev.filter(id => id !== skillId) : [...prev, skillId]
+    );
+  }, []);
+
+  const handleSaveAgentSkills = useCallback(async () => {
+    if (!current?.id) {
+      return;
+    }
+    setAgentSkillsSaving(true);
+    setAgentSkillsError(null);
+    try {
+      const nextSkillIds = normalizeSkillIds(linkedSkillIdsDraft);
+      await typedApi.call<{ success: boolean; skills: GlobalSkillApiRecord[] }>({
+        method: 'PUT',
+        path: `/skills/agent/${encodeURIComponent(current.id)}`,
+        body: { skillIds: nextSkillIds },
+      });
+      setLinkedSkillIdsSaved(nextSkillIds);
+      setLinkedSkillIdsDraft(nextSkillIds);
+      setSkillsCatalog(prev =>
+        prev.map(skill => {
+          const shouldInclude = nextSkillIds.includes(skill.id);
+          const hasAgent = skill.agentIds.includes(current.id);
+          if (shouldInclude === hasAgent) {
+            return skill;
+          }
+          const nextAgentIds = shouldInclude
+            ? [...skill.agentIds, current.id]
+            : skill.agentIds.filter(agentId => agentId !== current.id);
+          return { ...skill, agentIds: nextAgentIds };
+        })
+      );
+      toast.success('Skills updated');
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Failed to save linked skills for this agent.';
+      setAgentSkillsError(message);
+      toast.error('Failed to update skills');
+    } finally {
+      setAgentSkillsSaving(false);
+    }
+  }, [current?.id, linkedSkillIdsDraft, normalizeSkillIds, toast]);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const prevAgentIdForRefsRef = useRef<string | null>(null);
@@ -3519,6 +3675,22 @@ export function AgentsPage() {
         },
       },
       {
+        id: 'skills',
+        label: 'Skills',
+        icon: <BookOpen size={16} />,
+        component: SkillsTabContent,
+        additionalProps: {
+          skills: skillsCatalog,
+          linkedSkillIds: linkedSkillIdsDraft,
+          savedSkillIds: linkedSkillIdsSaved,
+          skillsLoading: agentSkillsLoading,
+          skillsSaving: agentSkillsSaving,
+          skillsError: agentSkillsError,
+          onToggleSkill: handleToggleLinkedSkill,
+          onSaveSkills: handleSaveAgentSkills,
+        },
+      },
+      {
         id: 'scenarios',
         label: 'Scenarios',
         icon: <Sparkles size={16} />,
@@ -3629,6 +3801,14 @@ export function AgentsPage() {
       handleDeleteMemories,
       memoryDialogDeleting,
       memoryDialogError,
+      skillsCatalog,
+      linkedSkillIdsDraft,
+      linkedSkillIdsSaved,
+      agentSkillsLoading,
+      agentSkillsSaving,
+      agentSkillsError,
+      handleToggleLinkedSkill,
+      handleSaveAgentSkills,
     ]
   );
 
@@ -3647,6 +3827,12 @@ export function AgentsPage() {
       void loadAgentMemories();
     }
   }, [detailActiveTab, current?.id, loadAgentMemories]);
+
+  useEffect(() => {
+    if (detailActiveTab === 'skills' && current?.id) {
+      void loadAgentSkills();
+    }
+  }, [detailActiveTab, current?.id, loadAgentSkills]);
 
   // Handle selecting an agent
   const handleSelectAgent = React.useCallback(

@@ -131,6 +131,8 @@ export interface BrowserProviderNavigateOptions {
   browserType?: string; // For OSA: 'chrome' | 'safari' | 'firefox' | 'edge'
   agentId?: string; // Agent ID for live streaming
   enableLiveStream?: boolean; // Whether provider should start its own live stream
+  openInNewTab?: boolean; // Prefer a new tab/window rather than reusing current front window
+  openInBackground?: boolean; // Avoid hijacking the currently active browser tab/window
 }
 
 /**

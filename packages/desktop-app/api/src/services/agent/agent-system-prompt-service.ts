@@ -41,10 +41,10 @@ const TOOL_REJECTION_GUIDANCE =
   'Tool rejections: When a tool is REJECTED and you receive either (a) a user message with metadata.source=\"tool_rejection_reason\" or (b) _meta.x_aglit_user_msg in tool output, that text IS the user\'s rejection reason in their own words. Acknowledge it immediately as you would any user message, then follow that new direction. In voice mode, rejection reasons may be mishearings (e.g., "aglit ai" instead of "no, not that"), so clarify when needed. Do NOT just retry the rejected tool with a different approach before acknowledging the user message.';
 
 const USER_FOLLOWUP_GUIDANCE =
-  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps or recommendedCustomTools, treat them as the latest context and prefer them over earlier prompt context.';
+  'User follow-ups: If a tool response contains _meta.x_aglit_user_msg, the user sent a message during tool execution. STOP your current task, acknowledge their message immediately, and address their new request. If they said "nvm" or similar, abandon the current task entirely and pivot to what they asked for. If the new request is complex or multi-step, add todos via p1_todo after acknowledging so it is tracked, then work through it. respond_to_user tool responses may include nextUserMessage and/or _meta.x_aglit_user_msg; treat either as the new user message. If it also includes openApps, recommendedCustomTools, or recommendedSkills, treat them as the latest context and prefer them over earlier prompt context.';
 
 const IMAGE_TO_3D_GUIDANCE =
-  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when user says "this"), (2) use custom_web_chatgpt first to clean the image, then (3) use custom_web_meshy_ai create_3d_from_image with that cleaned image. For the custom_web_chatgpt edit_image prompt, be explicit: remove background to transparent PNG, isolate only the subject, remove non-subject accessories/straps/text overlays, keep full body fully visible, and normalize to a neutral front-facing T-pose-like stance when the subject is character/plush/humanoid. Prefer wording like: "Remove the background and output transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep full body visible and centered. Normalize to neutral front-facing T-pose-like stance while preserving proportions." Prefer GLB when color/texture must be preserved (STL is geometry-only). Prefer custom_web_meshy_ai as default for final 3D generation. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or Meshy is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task.';
+  'IMAGE-TO-3D: Preferred workflow order is: (1) capture/read the referenced image first (frontmost screen/tab when user says "this"), (2) use ChatGPT website workflow to clean the image, then (3) use Meshy workspace workflow to create a 3D model from that cleaned image. For ChatGPT cleanup prompts, be explicit: remove background to transparent PNG, isolate only the subject, remove non-subject accessories/straps/text overlays, keep full body fully visible, and normalize to a neutral front-facing T-pose-like stance when the subject is character/plush/humanoid. Prefer wording like: "Remove the background and output transparent PNG. Keep only the subject. Remove straps/lanyards/extras. Keep full body visible and centered. Normalize to neutral front-facing T-pose-like stance while preserving proportions." In Meshy, upload the cleaned PNG, click Generate, wait for completion, then download GLB (prefer GLB when color/texture must be preserved; STL is geometry-only). If relevant skills are available, follow those skill workflows first. Do not hand-build primitive meshes or generate ad-hoc STL via browser execute_javascript unless the user explicitly wants a quick local/offline draft or Meshy is unavailable/blocked. If the user references an already-open browser tab/page, inspect that current tab first and continue there; do not start in a new tab unless the active tab cannot complete the task. Minimize tool count and tab churn: avoid repeated list_tabs/switch_tab loops after a valid tab is established, avoid repeated DOM re-scans once a valid control is found, and only call check_download_progress when you have a streamId from download_file.';
 
 const ARTIFACT_PREVIEW_GUIDANCE =
   'ARTIFACT HANDOFF: For creation tasks (3D models, songs/audio, images/video, documents, code/files), ALWAYS show the completed result before finalizing. For file outputs, call p1_file action="view" on the generated file so the UI has a preview/resource link. Dedicated file-stream previews exist for: images, videos, audio, PDFs, code/text files, and common 3D model files (.stl/.fbx/.obj/.glb/.gltf). For songs, use p1_music action="publish_preview" for the dedicated Music stream (sheet/audio/MIDI). Include the final file path/URI in respond_to_user.';
@@ -444,6 +444,14 @@ export interface RecommendedCustomTool {
 }
 
 /**
+ * Recommended skill snippet for system prompt injection
+ */
+export interface RecommendedSkill {
+  title: string;
+  description: string;
+}
+
+/**
  * Similar session result for system prompt injection
  */
 export interface SimilarSession {
@@ -468,6 +476,8 @@ export interface BuildSystemPromptOptions {
   autoApproveTools?: boolean;
   /** Custom tools recommended based on user query keywords */
   recommendedCustomTools?: RecommendedCustomTool[] | null;
+  /** Skills recommended based on user query keywords */
+  recommendedSkills?: RecommendedSkill[] | null;
   /** Similar past sessions based on user query (FTS5 search results) */
   similarSessions?: SimilarSession[] | null;
 }
@@ -484,6 +494,36 @@ function formatRecommendedCustomToolsForSystemPrompt(
 
   const toolList = tools.map(t => `${t.id}: ${t.description}`).join('; ');
   return `Custom Tools: ${toolList}. Use p1_custom invoke.`;
+}
+
+/**
+ * Format recommended skills for inclusion in system prompt
+ */
+function formatRecommendedSkillsForSystemPrompt(skills?: RecommendedSkill[] | null): string | null {
+  if (!skills || skills.length === 0) {
+    return null;
+  }
+
+  const lines = ['Skills (follow these workflows when relevant):'];
+  for (const skill of skills) {
+    lines.push(`- ${skill.title}`);
+    if (skill.description) {
+      const descriptionLines = skill.description
+        .split(/\r?\n/)
+        .map(line => line.trim())
+        .filter(Boolean);
+      if (descriptionLines.length === 0) {
+        continue;
+      }
+      lines.push(`  ${descriptionLines[0]}`);
+      if (descriptionLines.length > 1) {
+        for (const extraLine of descriptionLines.slice(1)) {
+          lines.push(`    ${extraLine}`);
+        }
+      }
+    }
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -620,6 +660,7 @@ export function buildSystemPromptWithAssets(
   let autoApproveTools: boolean | undefined;
 
   let recommendedCustomTools: RecommendedCustomTool[] | null | undefined;
+  let recommendedSkills: RecommendedSkill[] | null | undefined;
   let similarSessions: SimilarSession[] | null | undefined;
 
   if (typeof memoriesOrOptions === 'string' || memoriesOrOptions === null) {
@@ -633,6 +674,7 @@ export function buildSystemPromptWithAssets(
     userInfo = memoriesOrOptions.userInfo;
     autoApproveTools = memoriesOrOptions.autoApproveTools;
     recommendedCustomTools = memoriesOrOptions.recommendedCustomTools;
+    recommendedSkills = memoriesOrOptions.recommendedSkills;
     similarSessions = memoriesOrOptions.similarSessions;
   }
 
@@ -654,6 +696,13 @@ export function buildSystemPromptWithAssets(
       /\$\{knowledge:recommendedCustomTools\}/g,
       recommendedCustomToolsContent
     );
+  }
+
+  // Substitute ${knowledge:recommendedSkills} macro in base prompt if present
+  if (basePrompt && basePrompt.includes('${knowledge:recommendedSkills}')) {
+    const recommendedSkillsContent =
+      formatRecommendedSkillsForSystemPrompt(recommendedSkills) || '';
+    basePrompt = basePrompt.replace(/\$\{knowledge:recommendedSkills\}/g, recommendedSkillsContent);
   }
 
   // Substitute ${knowledge:aglitDevHint} macro - provides development context when aglit-ai is detected
@@ -713,7 +762,7 @@ export function buildSystemPromptWithAssets(
   const rootQuotaGuidance =
     'QUOTA DISCIPLINE: Keep retries conservative (quick repro checks, then one real validation run), but do not claim a fix without one successful proof run.';
   const rootCustomWebToolRepairGuidance =
-    'CUSTOM WEB TOOL REPAIR LOOP: When the user asks to fix a custom web tool (for example custom_web_meshy_ai), do code changes through p1_code in ~/Projects/aglit-ai first, then rebuild the relevant package(s), run targeted tool tests, and run one real chat-driven validation proving the specific bug is fixed. If validation fails, iterate code -> build -> retest until it passes. For Meshy-related fixes, do not claim success unless both are proven in real runs: create_3d_from_image success and texture_with_images success for the generated model, with artifact paths in final reporting.';
+    'WEB WORKFLOW REPAIR LOOP: When the user asks to fix a browser workflow, do code changes through p1_code in ~/Projects/aglit-ai first, then rebuild the relevant package(s), run targeted tests, and run one real chat-driven validation proving the specific bug is fixed. If validation fails, iterate code -> build -> retest until it passes. For Meshy-related fixes, do not claim success unless both are proven in real runs: create_3d_from_image success and texture_with_images success for the generated model, with artifact paths in final reporting.';
   const rootCreateChatDelegationGuidance =
     'CREATE-CHAT DELEGATION: If the user explicitly asks for create-chat delegation, start a delegated repair run in ~/Projects/aglit-ai with auto-approval enabled in a real (non-hidden) session and wait for completion. In the delegated run, require: implement fix, rebuild touched package(s), run targeted tests, run one real validation, capture recording proof, and return artifact paths.';
   const rootDelegationFallbackGuidance =
@@ -735,7 +784,7 @@ export function buildSystemPromptWithAssets(
   const sessionCompletionGuidance =
     'END OF TURN (ALL PROVIDERS: Codex, Claude, Gemini, Qwen): For each handled user message, the final tool call MUST be p1_system respond_to_user. Use p1_system request_clarification ONLY when unresolved todos remain and user input is required. Do not end a run without respond_to_user when todos are complete.';
   const todoPlanningGuidance =
-    'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing.';
+    'TODO PLANNING: ALWAYS create a todo list via p1_todo for any user request beyond simple chit-chat. Break the work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing. For p1_todo action="mark_done", provide exactly one mode: toolExecutionId (proof-based), userCompleted: true (manual completion), or cancelledType + cancelledReason (cancellation).';
   const toolWaitingGuidance =
     'TOOL WAITING: NEVER finish/stop a run just because a tool is taking a while. Treat "PENDING_EXECUTION" or metadata.isExecuting=true as "tool still running" (not a result). Do NOT mark related todos as completed and do NOT finalize while waiting. Instead: keep waiting (p1_system action:"wait" for a few seconds and then continue), retry with a larger timeout, switch approach/tool, or ask the user for input if truly blocked. Only cancel a todo when it is actually not possible and include a concrete reason.';
 

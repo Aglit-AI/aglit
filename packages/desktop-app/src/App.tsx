@@ -44,6 +44,7 @@ import { DevicesPage } from './pages/devices/DevicesPage';
 import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
 import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
+import { SkillsPage } from './pages/skills/SkillsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { useAgentStore } from './stores/agentStore';
@@ -181,6 +182,8 @@ export default function App() {
         return '/tools/shell';
       case 'tools-mcp':
         return '/tools/mcps';
+      case 'skills':
+        return '/skills';
       case 'security-sessions':
         return '/security/sessions';
       case 'apps':
@@ -1755,6 +1758,11 @@ export default function App() {
                     {currentView === 'tools-mcp' && (
                       <div className="absolute inset-0 animate-page-transition">
                         <McpToolsPage />
+                      </div>
+                    )}
+                    {currentView === 'skills' && (
+                      <div className="absolute inset-0 animate-page-transition">
+                        <SkillsPage />
                       </div>
                     )}
                     {currentView === 'devices' && (

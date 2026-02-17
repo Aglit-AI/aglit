@@ -43,6 +43,7 @@ import { createSessionLiveStreamRouter } from './routers/session-live-stream-rou
 import { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
 import { createGeminiRouter } from './routers/gemini-router';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
+import { createSkillsRouter } from './routers/skills-router';
 // MCP SSE router removed - unguarded HTTP endpoint is a security vulnerability
 // Use stdio-based MCP server instead (mcp-stdio-server.ts)
 
@@ -156,6 +157,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildTerminalSessionsRouter = () => createTerminalSessionsRouter({ terminalService });
   const buildGeminiRouter = () => createGeminiRouter();
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
+  const buildSkillsRouter = () => createSkillsRouter();
 
   return [
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
@@ -183,6 +185,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/gemini', name: 'Gemini', build: buildGeminiRouter },
     { path: '/terminal/sessions', name: 'Terminal Sessions', build: buildTerminalSessionsRouter },
     { path: '/performance', name: 'Performance Metrics', build: buildPerformanceMetricsRouter },
+    { path: '/skills', name: 'Skills', aliases: ['/api/skills'], build: buildSkillsRouter },
   ];
 }
 

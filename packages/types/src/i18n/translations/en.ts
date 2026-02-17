@@ -146,6 +146,7 @@ export const en = {
         home: 'Home',
         agents: 'Agents',
         tools: 'Tools',
+        skills: 'Skills',
         tasks: 'Tasks',
         devices: 'Devices',
         settings: 'Settings',

@@ -641,6 +641,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ensureSessionForVoice,
     syncSessionId,
     updateLocalSessionContext,
+    acknowledgeApprovalResolution,
     forceHydrateLiveStreams,
   } = useChatDialogController({
     ...props,
@@ -1733,8 +1734,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // via intent manager before triggering session_stop
       }
 
-      if (event.type === 'transcription' && event.intentResolved && event.text) {
-        intentResolvedTranscriptionRef.current = event.text;
+      if (event.type === 'transcription' && event.text && activeVoiceSessionId) {
+        if ((event as { fromWakeWord?: boolean }).fromWakeWord === true) {
+          clearAwaitingUserMessage(activeVoiceSessionId);
+          markSessionActive(activeVoiceSessionId, {
+            agentId,
+            agentName: agent?.name ?? agentId,
+            lastActivity: Date.now(),
+            isStreaming: true,
+            prewarm: false,
+          });
+        }
+        if ((event as { intentResolved?: boolean }).intentResolved === true) {
+          intentResolvedTranscriptionRef.current = event.text;
+        }
       }
 
       // Handle validated stop command from LLM intent classification
@@ -1748,15 +1761,15 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (event.spokenResponse) {
           queueVoiceDialogUpdate(activeVoiceSessionId, event.spokenResponse, 'spoken', Date.now());
         }
+        const approvalSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
         const approvalTranscript = event.originalTranscription?.trim();
         if (approvalTranscript) {
           setLastUserMessage(approvalTranscript);
-          if (sessionIdForStreams) {
-            storeSetLastUserMessage(sessionIdForStreams, approvalTranscript);
+          if (approvalSessionId) {
+            storeSetLastUserMessage(approvalSessionId, approvalTranscript);
           }
-          appendQueuedMessageLocally(approvalTranscript, sessionIdForStreams ?? null);
+          appendQueuedMessageLocally(approvalTranscript, approvalSessionId);
         }
-        const approvalSessionId = sessionIdForStreams ?? null;
         if (approvalSessionId) {
           setApprovalLoading(approvalSessionId, false, false);
         }
@@ -1765,7 +1778,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           return;
         }
         // Clear pending approval UI immediately so chips disappear in voice mode
-        setPendingToolApproval(null);
+        const toolExecutionIdFromEvent = (event as { toolExecutionId?: unknown }).toolExecutionId;
+        const resolvedToolExecutionId =
+          typeof toolExecutionIdFromEvent === 'string' && toolExecutionIdFromEvent.trim().length > 0
+            ? toolExecutionIdFromEvent.trim()
+            : (pendingToolApproval?.id ?? null);
+        acknowledgeApprovalResolution(resolvedToolExecutionId, {
+          sessionId: approvalSessionId,
+        });
         if (approvalSessionId) {
           setPendingApproval(approvalSessionId, null);
         }
@@ -3671,6 +3691,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       agentId,
       sessionId,
       sessionProfileIds,
+      refreshQueuedMessages,
       abortStreaming,
       showError,
       setCloseResourcesLoading,
@@ -3872,6 +3893,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    // While a run is active, Enter/send should queue a follow-up message instead of
+    // starting a fresh turn. Pending approvals are handled above as rejection text.
+    if (trimmedMessage && isChatActive && !pendingAttachment) {
+      await handleQueuePendingMessage();
+      return;
+    }
+
     let attachmentPayloads: AttachmentPayload[] = [];
 
     if (pendingAttachment) {
@@ -4048,6 +4076,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingToolApproval,
     currentSession?.pausedAction,
     handleRejectTool,
+    handleQueuePendingMessage,
+    isChatActive,
   ]);
 
   const handleQueue = useCallback(async () => {

@@ -43,6 +43,7 @@ export { createRemoteUserAccessRouter } from './routers/remote-user-access-route
 export { createSessionAssetsRouter } from './routers/session-assets-router';
 export { createSessionLiveStreamRouter } from './routers/session-live-stream-router';
 export { createSetupRouter } from './routers/setup-router';
+export { createSkillsRouter } from './routers/skills-router';
 export { createSubscriptionRouter } from './routers/subscription-router';
 export { createSystemRouter } from './routers/system-router';
 export { createTerminalSessionsRouter } from './routers/terminal-sessions-router';
@@ -94,6 +95,11 @@ export { ToolsProviderService } from './services/tool/tools-provider-service';
 export { ToolMetricsService } from './services/tool/tool-metrics-service';
 export { UserInformationService } from './services/user/user-information-service';
 export { AgentSyncService } from './services/default/agent-sync-service';
+export {
+  GLOBAL_SKILL_LIMITS,
+  type GlobalSkillRecord,
+  type GlobalSkillKind,
+} from './services/skills/global-skills-service';
 // RSA services
 export { DynamicClientRegistry } from './services/remote/dynamic-client-registry';
 export { PushNotificationService } from './services/remote/push-notification-service';

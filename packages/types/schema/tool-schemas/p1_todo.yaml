@@ -88,27 +88,28 @@ $defs:
 
   TodoMarkDoneInput:
     type: object
+    description: "Mark a todo as completed or cancelled. Exactly one mode must be provided: (A) toolExecutionId for proof-based completion, (B) userCompleted=true for manual completion, or (C) cancelledType + cancelledReason for cancellation."
     properties:
       action:
         type: string
         const: mark_done
-        description: "Mark a todo as done or cancelled."
+        description: "Mark a todo as completed or cancelled. Exactly one completion mode is required."
       todoId:
         type: string
         description: "ID of the todo to mark."
       toolExecutionId:
         type: string
-        description: "Tool execution ID for proof of completion."
+        description: "Completion with proof. Use when a specific finished tool run proves this todo is done (example: toolExecutionId from p1_browser download call)."
       userCompleted:
         type: boolean
-        description: "Mark as completed by user without proof."
+        description: "Manual completion without tool proof. Set to true when no toolExecutionId is available."
       cancelledType:
         type: string
         enum: [ not_possible, no_longer_needed, error, other ]
-        description: "Type of cancellation. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user."
+        description: "Cancellation type. Use only when cancelling instead of completing. NOTE: If a todo is blocked waiting for user input or clarification, do NOT cancel it. Instead, use p1_system with action: request_user_input to pause and ask the user."
       cancelledReason:
         type: string
-        description: "Reason for cancellation."
+        description: "Required when cancelledType is set."
       notes:
         type: string
         description: "Additional notes about completion."

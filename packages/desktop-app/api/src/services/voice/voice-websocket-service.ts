@@ -73,6 +73,7 @@ import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
 import { initializeAgentSession } from '../chat/session-init-service';
+import { ensurePrewarmPoolForAgent } from '../chat/prewarm-session-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { WarmSessionManager } from '../core/warm-session-manager';
@@ -427,6 +428,8 @@ interface VoiceSession {
   config: VoiceWebSocketConfig;
   /** Track which chat session ID has been broadcast to the client */
   sessionCreatedNotifiedFor?: string;
+  /** Most recent routed chat session for wake-word/server-loop invocations. */
+  activeChatSessionId?: string;
   interactiveLearningEnabled: boolean;
   audioBuffer: Buffer[];
   totalAudioBytes: number;
@@ -1399,6 +1402,15 @@ class VoiceWebSocketService {
           summonedViaWakeWord,
           speakReasoningEnabled: msg.speakReasoningEnabled === true,
         };
+        session.activeChatSessionId =
+          (typeof session.config.activeSessionId === 'string' &&
+          session.config.activeSessionId.trim().length > 0
+            ? session.config.activeSessionId.trim()
+            : null) ??
+          (typeof session.config.sessionId === 'string' &&
+          session.config.sessionId.trim().length > 0
+            ? session.config.sessionId.trim()
+            : undefined);
 
         if (newSessionId && session.sessionCreatedNotifiedFor !== newSessionId) {
           this.sendJson(session.ws, {
@@ -1563,7 +1575,52 @@ class VoiceWebSocketService {
         if (session.globalSessionSubscriber) {
           unsubscribeFromGlobalSessionEvents(session.globalSessionSubscriber);
         }
-        const chatSessionId = session.config.sessionId;
+        const matchesSessionRoute = (eventSessionId: string): boolean => {
+          const normalizedEventSessionId =
+            typeof eventSessionId === 'string' ? eventSessionId.trim() : '';
+          if (!normalizedEventSessionId) {
+            return false;
+          }
+          if (this.chatSessionIndex.get(normalizedEventSessionId) === session.id) {
+            return true;
+          }
+          const configuredSessionId =
+            typeof session.config.sessionId === 'string' ? session.config.sessionId.trim() : '';
+          if (configuredSessionId && configuredSessionId === normalizedEventSessionId) {
+            return true;
+          }
+          const configuredActiveSessionId =
+            typeof session.config.activeSessionId === 'string'
+              ? session.config.activeSessionId.trim()
+              : '';
+          if (configuredActiveSessionId && configuredActiveSessionId === normalizedEventSessionId) {
+            return true;
+          }
+          const routedSessionId =
+            typeof session.activeChatSessionId === 'string'
+              ? session.activeChatSessionId.trim()
+              : '';
+          return routedSessionId.length > 0 && routedSessionId === normalizedEventSessionId;
+        };
+        const resolveRoutingSessionId = (): string | null => {
+          const routedSessionId =
+            typeof session.activeChatSessionId === 'string'
+              ? session.activeChatSessionId.trim()
+              : '';
+          if (routedSessionId) {
+            return routedSessionId;
+          }
+          const configuredActiveSessionId =
+            typeof session.config.activeSessionId === 'string'
+              ? session.config.activeSessionId.trim()
+              : '';
+          if (configuredActiveSessionId) {
+            return configuredActiveSessionId;
+          }
+          const configuredSessionId =
+            typeof session.config.sessionId === 'string' ? session.config.sessionId.trim() : '';
+          return configuredSessionId || null;
+        };
         let globalLlmStarted = false;
         const toolEventDedupes = new Map<string, number>();
         const globalEventDedupes = new Map<string, number>();
@@ -1589,7 +1646,8 @@ class VoiceWebSocketService {
           _agentId: string | undefined,
           event: Record<string, unknown>
         ) => {
-          if (eventSessionId !== chatSessionId) return;
+          if (!matchesSessionRoute(eventSessionId)) return;
+          const routingSessionId = resolveRoutingSessionId();
           const type = event.type as string;
           const streamActive = Boolean(session.activeStreamId && session.streamSubscriber);
           if (streamActive && GLOBAL_EVENTS_HANDLED_BY_STREAM.has(type)) {
@@ -1607,6 +1665,30 @@ class VoiceWebSocketService {
 
           // Handle paused_action_created from global events
           if (type === 'paused_action_created') {
+            const pausedData = event.data as
+              | {
+                  tool?: {
+                    displayName?: string;
+                    name?: string;
+                    resolvedId?: string;
+                    arguments?: Record<string, unknown>;
+                  };
+                  message?: string;
+                  approvalRequest?: string;
+                  id?: string;
+                }
+              | undefined;
+            const pausedApprovalId =
+              typeof pausedData?.id === 'string' && pausedData.id.trim().length > 0
+                ? pausedData.id.trim()
+                : null;
+            if (pausedApprovalId && session.pendingApprovalToolIds?.has(pausedApprovalId)) {
+              voiceLog(
+                `🧹 [VoiceWS] Skipping duplicate paused_action_created for approval ${pausedApprovalId}`
+              );
+              return;
+            }
+
             voiceLog(`⏸️ [VoiceWS] Sending session_paused to client`);
             this.sendJson(session.ws, {
               type: 'session_paused',
@@ -1621,22 +1703,9 @@ class VoiceWebSocketService {
             session.ttsQueue = [];
 
             // Speak the approval request for voice feedback
-            const pausedData = event.data as
-              | {
-                  tool?: {
-                    displayName?: string;
-                    name?: string;
-                    resolvedId?: string;
-                    arguments?: Record<string, unknown>;
-                  };
-                  message?: string;
-                  approvalRequest?: string;
-                  id?: string;
-                }
-              | undefined;
-            if (pausedData?.id) {
-              session.pendingApprovalToolIds?.add(pausedData.id);
-              session.lastPendingApprovalId = pausedData.id;
+            if (pausedApprovalId) {
+              session.pendingApprovalToolIds?.add(pausedApprovalId);
+              session.lastPendingApprovalId = pausedApprovalId;
             }
             const toolId = pausedData?.tool?.resolvedId || pausedData?.tool?.name || '';
             const schemaDisplayName =
@@ -1742,6 +1811,13 @@ class VoiceWebSocketService {
             const toolName = data?.toolName || '';
             const executionId = data?.id;
             const args = data?.arguments as Record<string, unknown> | undefined;
+            const metadata =
+              data?.metadata && typeof data.metadata === 'object'
+                ? (data.metadata as Record<string, unknown>)
+                : null;
+            const hiddenFromConversation =
+              metadata?.hiddenFromConversation === true ||
+              metadata?.hidden_from_conversation === true;
             const metadataReason = (() => {
               if (!data?.metadata || typeof data.metadata !== 'object') {
                 return null;
@@ -1834,7 +1910,8 @@ class VoiceWebSocketService {
               isRespondToUserMessage ||
               isRequestUserInput ||
               wasPendingApproval ||
-              hasApprovalRequest;
+              hasApprovalRequest ||
+              hiddenFromConversation;
 
             // Also skip tool reason if the LLM just output text explaining what it's doing
             // This prevents redundant speech like "I'll check the markets" + "Opening a web page"
@@ -1885,22 +1962,22 @@ class VoiceWebSocketService {
               });
               // Queue TTS for avatar speak — without a stream subscriber (e.g. prewarm-resume),
               // the avatar tool sets streamed=true expecting the voice WS to handle TTS.
-              if (chatSessionId && speakText) {
+              if (routingSessionId && speakText) {
                 voiceLog(
                   `🗣️ [VoiceWS] Global: Queueing TTS for avatar speak: "${speakText.slice(0, 50)}..."`
                 );
-                void this.queueSpeech(chatSessionId, `\${action:idle} ${speakText}`);
+                void this.queueSpeech(routingSessionId, `\${action:idle} ${speakText}`);
               }
             }
 
             // Handle respond_to_user message - queue finalMessage for speech with idle animation
-            if (isRespondToUserMessage && chatSessionId) {
+            if (isRespondToUserMessage && routingSessionId) {
               const responseArgs = args as Partial<SystemFinalizeArguments> | undefined;
               const finalMessage = responseArgs?.finalMessage;
               if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
                 if (session.finalMessageSpoken) {
                   voiceLog(
-                    `🗣️ [VoiceWS] Response already spoken for ${chatSessionId} - skipping repeat`
+                    `🗣️ [VoiceWS] Response already spoken for ${routingSessionId} - skipping repeat`
                   );
                   return;
                 }
@@ -1918,7 +1995,7 @@ class VoiceWebSocketService {
                   const isNearDuplicate = isNearDuplicateSpokenText(lastSpeak, finalMessage);
                   if (withinWindow && (isExactDuplicate || isNearDuplicate)) {
                     voiceLog(
-                      `🗣️ [VoiceWS] respond_to_user duplicates recent avatar speak for ${chatSessionId} - skipping TTS`
+                      `🗣️ [VoiceWS] respond_to_user duplicates recent avatar speak for ${routingSessionId} - skipping TTS`
                     );
                     session.finalMessageSpoken = true;
                   } else {
@@ -1927,7 +2004,7 @@ class VoiceWebSocketService {
                     voiceLog(
                       `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
                     );
-                    void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+                    void this.queueSpeech(routingSessionId, finalMessageWithIdle);
                     session.finalMessageSpoken = true;
                   }
                 } catch {
@@ -1936,7 +2013,7 @@ class VoiceWebSocketService {
                   voiceLog(
                     `🗣️ [VoiceWS] respond_to_user: Queueing finalMessage: "${finalMessage.slice(0, 50)}..."`
                   );
-                  void this.queueSpeech(chatSessionId, finalMessageWithIdle);
+                  void this.queueSpeech(routingSessionId, finalMessageWithIdle);
                   session.finalMessageSpoken = true;
                 }
 
@@ -1962,13 +2039,13 @@ class VoiceWebSocketService {
             }
 
             // Handle wait_for_message with actions - speak the summary and keep mic active
-            if (isRequestUserInput && chatSessionId) {
+            if (isRequestUserInput && routingSessionId) {
               const summary = (args as Record<string, unknown>)?.summary;
               if (typeof summary === 'string' && summary.trim().length > 0) {
                 voiceLog(
                   `🗣️ [VoiceWS] Request user input: "${summary.slice(0, 50)}..." - keeping mic active`
                 );
-                void this.queueSpeech(chatSessionId, summary);
+                void this.queueSpeech(routingSessionId, summary);
 
                 // In strict wake-word mode we keep gating enabled.
                 if (!STRICT_WAKE_WORD_ONLY) {
@@ -2029,7 +2106,7 @@ class VoiceWebSocketService {
                   timestamp: Date.now(),
                 });
                 // Queue TTS for reasoning text when speak reasoning is enabled
-                if (speakReasoning && chatSessionId && message.content) {
+                if (speakReasoning && routingSessionId && message.content) {
                   this.queueTTSSegment(session, message.content);
                 }
                 return;
@@ -2074,9 +2151,9 @@ class VoiceWebSocketService {
             });
 
             // Speak the error message
-            if (chatSessionId) {
+            if (routingSessionId) {
               voiceLog(`⚠️ [VoiceWS] Global: Provider error; speaking: "${spokenMessage}"`);
-              void this.queueSpeech(chatSessionId, spokenMessage);
+              void this.queueSpeech(routingSessionId, spokenMessage);
             }
             this.startConversationGracePeriod(session);
             return;
@@ -2089,7 +2166,8 @@ class VoiceWebSocketService {
           }
         };
         subscribeToGlobalSessionEvents(session.globalSessionSubscriber);
-        voiceLog(`📡 [VoiceWS] Subscribed to global session events for ${chatSessionId}`);
+        const subscribedSessionId = resolveRoutingSessionId() ?? '(unknown)';
+        voiceLog(`📡 [VoiceWS] Subscribed to global session events for ${subscribedSessionId}`);
 
         session.isConfigured = true;
         this.sendJson(session.ws, { type: 'config_ack', config: session.config });
@@ -3456,6 +3534,12 @@ class VoiceWebSocketService {
       // Clean up TTS session
       voiceTTSService.removeSession(session.config.sessionId);
     }
+    if (session.activeChatSessionId) {
+      const mapped = this.chatSessionIndex.get(session.activeChatSessionId);
+      if (mapped === session.id) {
+        this.chatSessionIndex.delete(session.activeChatSessionId);
+      }
+    }
   }
 
   /**
@@ -3466,8 +3550,21 @@ class VoiceWebSocketService {
       let payload = data;
       if (data && typeof data === 'object' && !Array.isArray(data) && data.sessionId == null) {
         const session = Array.from(this.sessions.values()).find(item => item.ws === ws);
-        if (session?.config.sessionId) {
-          payload = { ...data, sessionId: session.config.sessionId };
+        const fallbackSessionId =
+          (typeof session?.activeChatSessionId === 'string' &&
+          session.activeChatSessionId.trim().length > 0
+            ? session.activeChatSessionId.trim()
+            : null) ??
+          (typeof session?.config.activeSessionId === 'string' &&
+          session.config.activeSessionId.trim().length > 0
+            ? session.config.activeSessionId.trim()
+            : null) ??
+          (typeof session?.config.sessionId === 'string' &&
+          session.config.sessionId.trim().length > 0
+            ? session.config.sessionId.trim()
+            : null);
+        if (fallbackSessionId) {
+          payload = { ...data, sessionId: fallbackSessionId };
         }
       }
       ws.send(JSON.stringify(payload));
@@ -3526,17 +3623,28 @@ class VoiceWebSocketService {
       return;
     }
 
-    const chatSessionId = session.config.sessionId;
-    if (!chatSessionId) {
+    const ttsSessionId =
+      (typeof session.activeChatSessionId === 'string' &&
+      session.activeChatSessionId.trim().length > 0
+        ? session.activeChatSessionId.trim()
+        : null) ??
+      (typeof session.config.activeSessionId === 'string' &&
+      session.config.activeSessionId.trim().length > 0
+        ? session.config.activeSessionId.trim()
+        : null) ??
+      (typeof session.config.sessionId === 'string' && session.config.sessionId.trim().length > 0
+        ? session.config.sessionId.trim()
+        : null);
+    if (!ttsSessionId) {
       return;
     }
 
-    this.ensureTtsRouting(session, chatSessionId);
+    this.ensureTtsRouting(session, ttsSessionId);
 
     // Delegate to centralized TTS service
     // Config is stored per session in voiceTTSService, so no need to pass it
     voiceLog(`🔊 [VoiceWS] TTS queued via service: "${cleaned.slice(0, 50)}..."`);
-    void voiceTTSService.queueSpeech(chatSessionId, cleaned);
+    void voiceTTSService.queueSpeech(ttsSessionId, cleaned);
   }
 
   // ─── Consolidated Speech Queue ─────────────────────────────────────────────
@@ -5956,6 +6064,22 @@ class VoiceWebSocketService {
       voiceLog(
         `🧹 [WakeWord] Cleared awaiting-user-message state for ${chatSessionId} (${reason})`
       );
+
+      // Keep wake-word consumed prewarm sessions on the same replenish path
+      // used by session-init claims so the pool does not silently drain.
+      try {
+        const agentManagementService = container.resolve(AgentManagementService);
+        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+        void ensurePrewarmPoolForAgent({
+          agentManagementService,
+          storageManager,
+          agentId,
+        }).catch(error => {
+          voiceLog(`⚠️ [WakeWord] Failed to replenish prewarm pool for ${agentId}:`, error);
+        });
+      } catch (error) {
+        voiceLog(`⚠️ [WakeWord] Failed to schedule prewarm replenish for ${agentId}:`, error);
+      }
     } catch (error) {
       voiceLog(
         `⚠️ [WakeWord] Failed to clear awaiting-user-message state for ${chatSessionId}:`,
@@ -5968,6 +6092,8 @@ class VoiceWebSocketService {
     if (!chatSessionId) {
       return;
     }
+
+    session.activeChatSessionId = chatSessionId;
 
     if (this.chatSessionIndex.get(chatSessionId) !== session.id) {
       this.chatSessionIndex.set(chatSessionId, session.id);
@@ -6539,13 +6665,14 @@ class VoiceWebSocketService {
       const action = resolution.action || 'reject';
       const spokenResponse =
         action === 'approve'
-          ? '${action:head_nod_yes} Thanks. Proceeding now.'
-          : '${action:shake_head_no}';
+          ? '${action:head_nod_yes} Tool approved. Proceeding now.'
+          : '${action:shake_head_no} Tool request rejected.';
 
       this.sendJson(session.ws, {
         type: 'voice_approval_result',
         action,
         success: resolution.success && approvalSummary.success,
+        ...(resolution.toolExecutionId ? { toolExecutionId: resolution.toolExecutionId } : {}),
         ...(approvalSummary.errorMessage ? { errorMessage: approvalSummary.errorMessage } : {}),
         ...(resolution.error ? { errorMessage: resolution.error } : {}),
         spokenResponse,

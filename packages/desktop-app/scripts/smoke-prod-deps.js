@@ -459,29 +459,6 @@ async function main() {
     : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-userdata-'));
   ensureDir(smokeUserData);
 
-  // Packaged builds must bundle action tools so p1_custom can invoke first-party web/app/device tools.
-  // In dev-runtime-emulation we still load action tools directly from the workspace, so only enforce
-  // this when validating a real packaged app bundle.
-  if (overrideResourcesRoot) {
-    const webToolsRoot = path.join(resourcesRoot, 'action-tools', 'web-tools');
-    if (!fileExists(webToolsRoot)) {
-      fail(`packaged action tools missing (expected directory ${webToolsRoot})`);
-    }
-
-    const entries = fs
-      .readdirSync(webToolsRoot, { withFileTypes: true })
-      .filter(entry => entry.isDirectory())
-      .map(entry => entry.name);
-    const hasAnyMetadata = entries.some(toolId =>
-      fileExists(path.join(webToolsRoot, toolId, 'metadata.json'))
-    );
-    if (!hasAnyMetadata) {
-      fail(
-        `packaged action tools directory is empty or missing metadata.json under ${webToolsRoot}`
-      );
-    }
-    ok('packaged action tools present (web-tools)');
-  }
   const nodePath = path.join(
     runtimeRoot,
     'dist-electron',

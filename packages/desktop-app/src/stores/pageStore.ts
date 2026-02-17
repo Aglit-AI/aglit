@@ -7,6 +7,7 @@ export type View =
   | 'tools-builtin'
   | 'tools-custom'
   | 'tools-mcp'
+  | 'skills'
   | 'devices'
   | 'devices-smart-home'
   | 'devices-printers'

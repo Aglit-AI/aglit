@@ -959,6 +959,7 @@ import {
   createSessionAssetsRouter,
   createSessionLiveStreamRouter,
   createSetupRouter,
+  createSkillsRouter,
   createSubscriptionRouter,
   createSystemRouter,
   createTerminalSessionsRouter,
@@ -4172,6 +4173,8 @@ async function initializeServices() {
       // Mount unified chats router (session history + provider invocation)
       validateAndMountRouter('/chats', chatsRouter, 'Chats');
       validateAndMountRouter('/api/chats', chatsRouter, 'Chats (API compatibility)');
+      validateAndMountRouter('/skills', createSkillsRouter(), 'Skills');
+      validateAndMountRouter('/api/skills', createSkillsRouter(), 'Skills (API compatibility)');
       validateAndMountRouter('/bug-reports', bugReportRouter, 'Bug Reports');
       validateAndMountRouter('/session-assets', sessionAssetsRouter, 'Session Assets');
       validateAndMountRouter(

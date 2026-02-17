@@ -16,6 +16,10 @@ interface UseSessionActionsParams {
   agentId?: string | null;
   sessionId?: string | null;
   sessionProfileIds: SessionProfiles;
+  refreshQueuedMessages?: (
+    targetSessionId?: string,
+    options?: { force?: boolean }
+  ) => Promise<void> | void;
   abortStreaming: () => Promise<void>;
   showError: (message: string) => void;
   setCloseResourcesLoading: (loading: boolean) => void;
@@ -26,6 +30,7 @@ export function useSessionActions({
   agentId,
   sessionId,
   sessionProfileIds,
+  refreshQueuedMessages,
   abortStreaming,
   showError,
   setCloseResourcesLoading,
@@ -60,12 +65,20 @@ export function useSessionActions({
         if (!result.success) {
           throw new Error(result.error || 'Failed to cancel todo');
         }
+        await refreshQueuedMessages?.(targetSessionId, { force: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to cancel todo:', error);
         showError('Failed to cancel task. Please try again.');
       }
     },
-    [agentId, currentSession?.agentId, currentSession?.id, sessionId, showError]
+    [
+      agentId,
+      currentSession?.agentId,
+      currentSession?.id,
+      refreshQueuedMessages,
+      sessionId,
+      showError,
+    ]
   );
 
   const handleAddTodo = useCallback(
@@ -101,12 +114,20 @@ export function useSessionActions({
         if (!result.success) {
           throw new Error(result.error || 'Failed to add todo');
         }
+        await refreshQueuedMessages?.(targetSessionId, { force: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to add todo:', error);
         showError('Failed to add todo. Please try again.');
       }
     },
-    [agentId, currentSession?.agentId, currentSession?.id, sessionId, showError]
+    [
+      agentId,
+      currentSession?.agentId,
+      currentSession?.id,
+      refreshQueuedMessages,
+      sessionId,
+      showError,
+    ]
   );
 
   const handleMarkTodoDone = useCallback(
@@ -138,12 +159,20 @@ export function useSessionActions({
         if (!result.success) {
           throw new Error(result.error || 'Failed to mark todo as done');
         }
+        await refreshQueuedMessages?.(targetSessionId, { force: true });
       } catch (error) {
         console.error('[ChatDialog] Failed to mark todo as done:', error);
         showError('Failed to mark todo as done. Please try again.');
       }
     },
-    [agentId, currentSession?.agentId, currentSession?.id, sessionId, showError]
+    [
+      agentId,
+      currentSession?.agentId,
+      currentSession?.id,
+      refreshQueuedMessages,
+      sessionId,
+      showError,
+    ]
   );
 
   const handleCloseResources = useCallback(async () => {

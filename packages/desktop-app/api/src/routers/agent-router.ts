@@ -15,6 +15,11 @@ import {
   writeAgentMemories,
   clearAgentMemories,
 } from '../services/agent/agent-memory-storage';
+import {
+  readAgentSkillsWithMetadata,
+  writeAgentSkills,
+  clearAgentSkills,
+} from '../services/agent/agent-skills-storage';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import {
@@ -110,7 +115,6 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           getAllWebsiteMemories(agentId),
           toolsProviderService.getAllProviderTools(),
         ]);
-
       if (!agentConfig) {
         return res.status(404).json({ error: 'Agent not found' });
       }
@@ -343,6 +347,69 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     }
   };
 
+  // Get skills recipe book for an agent
+  const getAgentSkillsHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const agentConfig = await agentManagementService.getAgent(agentId);
+      if (!agentConfig) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+      const skills = await readAgentSkillsWithMetadata(agentId);
+      res.json({
+        success: true,
+        agentId,
+        skills,
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to get agent skills:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to get agent skills',
+      });
+    }
+  };
+
+  // Update skills recipe book for an agent
+  const updateAgentSkillsHandler = async (req: any, res: any) => {
+    try {
+      const { agentId } = req.params;
+      const { text } = req.body;
+
+      if (text === undefined) {
+        return res.status(400).json({ error: 'text field is required' });
+      }
+
+      if (typeof text !== 'string') {
+        return res.status(400).json({ error: 'text must be a string' });
+      }
+
+      const agentConfig = await agentManagementService.getAgent(agentId);
+      if (!agentConfig) {
+        return res.status(404).json({ error: 'Agent not found' });
+      }
+
+      if (text.trim().length === 0) {
+        await clearAgentSkills(agentId);
+      } else {
+        await writeAgentSkills(agentId, text);
+      }
+
+      const skills = await readAgentSkillsWithMetadata(agentId);
+      res.json({
+        success: true,
+        agentId,
+        skills,
+      });
+    } catch (error) {
+      console.error('❌ [AgentRouter] Failed to update agent skills:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to update agent skills',
+      });
+    }
+  };
+
   // Update an app memory
   const updateAppMemoryHandler = async (req: any, res: any) => {
     try {
@@ -468,6 +535,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
     { path: '/:agentId/memories', method: 'GET', handler: getAgentMemoriesHandler },
     { path: '/:agentId/facts', method: 'PUT', handler: updateAgentFactsHandler },
     { path: '/:agentId/shortcuts', method: 'PUT', handler: updateAgentShortcutsHandler },
+    { path: '/:agentId/skills', method: 'GET', handler: getAgentSkillsHandler },
+    { path: '/:agentId/skills', method: 'PUT', handler: updateAgentSkillsHandler },
     // Overall memory endpoints
     { path: '/:agentId/memories/overall', method: 'PUT', handler: updateOverallMemoriesHandler },
     { path: '/:agentId/memories/overall', method: 'DELETE', handler: deleteOverallMemoriesHandler },

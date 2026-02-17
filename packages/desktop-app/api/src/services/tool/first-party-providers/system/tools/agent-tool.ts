@@ -35,6 +35,13 @@ import {
   writeAgentMemories,
 } from '../../../../agent/agent-memory-storage';
 import {
+  AgentSkillsData,
+  SKILLS_BYTE_LIMIT,
+  clearAgentSkills,
+  readAgentSkillsWithMetadata,
+  writeAgentSkills,
+} from '../../../../agent/agent-skills-storage';
+import {
   SuggestedPhrasesData,
   readSuggestedPhrases,
   clearSuggestedPhrases,
@@ -67,6 +74,9 @@ type AgentAction =
   | 'get_memories'
   | 'update_memories'
   | 'clear_memories'
+  | 'get_skills'
+  | 'update_skills'
+  | 'clear_skills'
   | 'get_suggested_phrases'
   | 'clear_suggested_phrases'
   | 'status'
@@ -125,6 +135,8 @@ interface AgentToolInput {
   apiKeyId?: string;
   // For memory actions
   memoryText?: string;
+  // For skills actions
+  skillsText?: string;
   // For configure actions
   autoRestart?: boolean;
   version?: string;
@@ -228,7 +240,7 @@ export class AgentTool extends BaseAgentBuilderTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key'
+        'action is required. Valid actions: create, update, delete, clone, import, get, list, test, publish, unpublish, list_versions, get_version, compare_versions, create_api_key, get_memories, update_memories, clear_memories, get_skills, update_skills, clear_skills'
       );
     }
 
@@ -278,6 +290,12 @@ export class AgentTool extends BaseAgentBuilderTool {
           return await this.updateMemories(args);
         case 'clear_memories':
           return await this.clearMemories(args);
+        case 'get_skills':
+          return await this.getSkills(args);
+        case 'update_skills':
+          return await this.updateSkills(args);
+        case 'clear_skills':
+          return await this.clearSkills(args);
         case 'get_suggested_phrases':
           return await this.getSuggestedPhrases(args);
         case 'clear_suggested_phrases':
@@ -1438,6 +1456,15 @@ export class AgentTool extends BaseAgentBuilderTool {
     };
   }
 
+  private formatSkillsResponse(data: AgentSkillsData | null): Record<string, unknown> {
+    return {
+      text: data?.text ?? '',
+      updatedAt: data?.updatedAt ?? undefined,
+      sizeBytes: data?.sizeBytes ?? 0,
+      byteLimit: SKILLS_BYTE_LIMIT,
+    };
+  }
+
   private async getMemories(args: AgentToolInput): Promise<CallToolResult> {
     const { agentId } = args;
     if (!agentId) {
@@ -1511,6 +1538,82 @@ export class AgentTool extends BaseAgentBuilderTool {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       return this.createErrorResult(`Failed to clear memories: ${message}`);
+    }
+  }
+
+  private async getSkills(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for get_skills action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      const data = await readAgentSkillsWithMetadata(agentId);
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        skills: this.formatSkillsResponse(data),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to load skills: ${message}`);
+    }
+  }
+
+  private async updateSkills(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId, skillsText } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for update_skills action');
+    }
+    if (typeof skillsText !== 'string') {
+      return this.createErrorResult('skillsText must be a string');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      await writeAgentSkills(agentId, skillsText);
+      const data = await readAgentSkillsWithMetadata(agentId);
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        skills: this.formatSkillsResponse(data),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to update skills: ${message}`);
+    }
+  }
+
+  private async clearSkills(args: AgentToolInput): Promise<CallToolResult> {
+    const { agentId } = args;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required for clear_skills action');
+    }
+
+    const agent = await this.agentManagementService!.getAgent(agentId);
+    if (!agent) {
+      return this.createErrorResult(`Agent not found: ${agentId}`);
+    }
+
+    try {
+      await clearAgentSkills(agentId);
+      return this.createSuccessResult({
+        success: true,
+        agentId,
+        skills: this.formatSkillsResponse(null),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return this.createErrorResult(`Failed to clear skills: ${message}`);
     }
   }
 

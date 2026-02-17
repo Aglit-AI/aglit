@@ -1,5 +1,8 @@
 /// <reference types="jest" />
 import 'reflect-metadata';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 
 jest.mock('../chat/chat-orchestrator-service', () => ({
   setSessionPendingApproval: jest.fn(),
@@ -107,5 +110,50 @@ describe('PausedToolService pending-approval session sync', () => {
     const pending = service.listPendingApprovalsForSession('session-1');
     expect(pending).toHaveLength(1);
     expect(pending[0]?.id).toBe('approval-pending');
+  });
+
+  it('drops stale pending approvals when tool-use evidence shows completion', async () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'paused-tool-service-'));
+    const sessionPath = path.join(tempRoot, 'agents', 'agent-1', 'sessions', 'session-1');
+    const toolUsePath = path.join(sessionPath, 'tool-use');
+    fs.mkdirSync(toolUsePath, { recursive: true });
+
+    const toolExecutionId = 'approval-stale';
+    const pendingFilePath = path.join(toolUsePath, `2026-02-16T10-00-00Z_${toolExecutionId}.json`);
+    const completedFilePath = path.join(
+      toolUsePath,
+      `2026-02-16T10-00-10Z_${toolExecutionId}.json`
+    );
+    fs.writeFileSync(
+      pendingFilePath,
+      JSON.stringify({ response: { status: 'pending_approval' }, metadata: { status: 'pending' } }),
+      'utf8'
+    );
+    fs.writeFileSync(
+      completedFilePath,
+      JSON.stringify({
+        response: { isError: false, content: [] },
+        metadata: { completedAt: 'now' },
+      }),
+      'utf8'
+    );
+
+    const staleEntry = buildEntry({
+      id: toolExecutionId,
+      sessionPath,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    });
+    const { storage } = createStorageMock({
+      [toolExecutionId]: staleEntry,
+    });
+
+    const service = new PausedToolService(storage as any);
+    await service.ensureStorageLoaded();
+
+    expect(service.listPendingApprovalsForSession('session-1')).toHaveLength(0);
+    expect(storage.delete).toHaveBeenCalledWith('tool-approvals', toolExecutionId);
+
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 });

@@ -32,36 +32,6 @@ module.exports = async function beforePack(context) {
   startTimer('beforePack');
   log('🔧 Running beforePack hook...');
 
-  // Ensure action tools are generated into dist/tools before packaging.
-  // These are bundled into the app as extraResources and must exist for packaged custom tools.
-  startTimer('sync action tools');
-  try {
-    const projectRoot = path.join(__dirname, '..', '..', '..');
-    const syncScript = path.join(projectRoot, 'scripts', 'sync', 'sync-action-tools.ts');
-    if (!fs.existsSync(syncScript)) {
-      throw new Error(`sync-action-tools script missing at ${syncScript}`);
-    }
-    const result = spawnSync('node', ['--experimental-strip-types', syncScript], {
-      cwd: projectRoot,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (result.status !== 0) {
-      throw new Error(
-        `sync-action-tools failed (code=${result.status}).\n` +
-          `${(result.stdout || '').trim()}\n` +
-          `${(result.stderr || '').trim()}`
-      );
-    }
-    endTimer('sync action tools');
-  } catch (error) {
-    err('\n❌ PACKAGING ABORTED: Action tools sync failed');
-    err(error.message || error);
-    err('\nTo fix this, run:');
-    err('  node --experimental-strip-types scripts/sync/sync-action-tools.ts\n');
-    process.exit(1);
-  }
-
   // CRITICAL: Validate dist assets match index.html before packaging
   // This prevents shipping builds with mismatched/stale assets
   const distPath = path.join(__dirname, '..', 'dist');

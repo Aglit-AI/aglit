@@ -278,11 +278,13 @@ return (activeIndex as string) & headerDelimiter & joinedTabs
 
   async createNewTab(
     sessionId: string,
-    url?: string
+    url?: string,
+    options?: { active?: boolean }
   ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
     const session = this.getSessionOrThrow(sessionId);
     this.assertTabSupport(session);
     const windowId = session.osaWindowId as number;
+    const shouldActivate = options?.active !== false;
     const escapedUrl = url ? url.replace(/\\/g, '\\\\').replace(/"/g, '\\"') : '';
     const openTabCommand = url
       ? `tell theWindow to make new tab with properties {URL:"${escapedUrl}"}`
@@ -293,30 +295,45 @@ set valueDelimiter to "${TAB_VALUE_DELIMITER}"
 try
   tell application "Google Chrome"
     set theWindow to first window whose id is ${windowId}
+    set previousActiveIndex to active tab index of theWindow
     ${openTabCommand}
     delay 0.2
-    set activeIndex to active tab index of theWindow
-    set activeTab to active tab of theWindow
-    set tabUrl to ""
+    set createdIndex to active tab index of theWindow
+    set createdTab to active tab of theWindow
+    set createdUrl to ""
     try
-      set tabUrl to URL of activeTab
+      set createdUrl to URL of createdTab
     end try
-    set tabTitle to ""
+    set createdTitle to ""
     try
-      set tabTitle to title of activeTab
+      set createdTitle to title of createdTab
     end try
+    if ${shouldActivate ? 'false' : 'true'} and previousActiveIndex is not createdIndex then
+      set active tab index of theWindow to previousActiveIndex
+    end if
   end tell
 on error errMsg
   return "ERROR" & valueDelimiter & errMsg
 end try
-return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabTitle
+return (createdIndex as string) & valueDelimiter & createdUrl & valueDelimiter & createdTitle
 `;
 
     const raw = await this.runAppleScript(script);
     const parsed = this.parseTabOperationPayload(raw);
     session.lastActivity = Date.now();
-    session.currentUrl = parsed.url;
-    session.currentTitle = parsed.title;
+    if (shouldActivate) {
+      session.currentUrl = parsed.url;
+      session.currentTitle = parsed.title;
+    } else {
+      try {
+        const tabs = await this.listTabs(sessionId);
+        const activeTab = tabs.find(tab => tab.isActive);
+        session.currentUrl = activeTab?.url ?? session.currentUrl;
+        session.currentTitle = activeTab?.title ?? session.currentTitle;
+      } catch {
+        // Keep previous active tab state when tab enumeration fails.
+      }
+    }
     return {
       success: true,
       pageIndex: parsed.index,
@@ -1018,8 +1035,15 @@ exit(1)
         // Navigate by window ID without activating (bringing to focus) the browser
         await this.runAppleScript(commands.navigateTo(url, osaWindowId));
       } else {
-        // New session - prefer reusing an existing window before creating a new one
-        const existingWindowId = await this.getFrontWindowId(browserType);
+        const requiresDedicatedWindow =
+          options?.openInBackground === true || options?.openInNewTab === true;
+
+        // New session - reuse front window only for explicit foreground navigation.
+        // For background/new-tab intents (used by custom web tools), always create a dedicated window
+        // so we don't hijack the user's active browser tab/window.
+        const existingWindowId = requiresDedicatedWindow
+          ? undefined
+          : await this.getFrontWindowId(browserType);
         if (existingWindowId) {
           try {
             console.log(

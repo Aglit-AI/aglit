@@ -1777,6 +1777,11 @@ type ChatDialogController = {
     sessionId: string,
     patch: Partial<SessionConversation['sessionContext']>
   ) => void;
+  /** Mark an approval as resolved and clear paused approval state for the target session. */
+  acknowledgeApprovalResolution: (
+    toolExecutionId?: string | null,
+    options?: { sessionId?: string | null }
+  ) => void;
   /** Force refresh live stream snapshots for a session */
   forceHydrateLiveStreams: (sessionId?: string | null, agentId?: string | null) => void;
 };
@@ -2095,11 +2100,7 @@ export function useChatDialogController({
       agentId,
       sessionId: currentSession?.id ?? sessionId ?? undefined,
       currentPausedAction: currentSession?.pausedAction,
-      toolExecutions: currentSession?.toolExecutions ?? [],
       isResolvedApproval: wasResolvedApproval,
-      allowToolExecutionFallback:
-        currentSession?.sessionContext?.hasPendingApproval === true ||
-        currentSession?.pausedAction?.status === 'pending',
     });
     if (!candidate) {
       return;
@@ -2114,7 +2115,6 @@ export function useChatDialogController({
   }, [
     agentId,
     currentSession?.pausedAction,
-    currentSession?.toolExecutions,
     currentSession?.id,
     pendingToolApproval?.id,
     pendingToolApproval?.status,
@@ -2497,7 +2497,7 @@ export function useChatDialogController({
     null;
   const liveStreamMapRaw = useSessionLiveStreams(effectiveSessionId);
   const refreshQueuedMessages = useCallback(
-    async (targetSessionId?: string) => {
+    async (targetSessionId?: string, options?: { force?: boolean }) => {
       const activeSessionId =
         targetSessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
       if (!activeSessionId) {
@@ -2550,19 +2550,23 @@ export function useChatDialogController({
       };
 
       const refreshKey = `${agentId ?? 'unknown'}:${activeSessionId}`;
+      const forceRefresh = options?.force === true;
       for (const [key, snapshot] of queuedTodoRefreshCache.entries()) {
         if (Date.now() - snapshot.fetchedAt > QUEUED_TODO_CACHE_MAX_AGE_MS) {
           queuedTodoRefreshCache.delete(key);
         }
       }
-      const cachedSnapshot = queuedTodoRefreshCache.get(refreshKey);
+      if (forceRefresh) {
+        queuedTodoRefreshCache.delete(refreshKey);
+      }
+      const cachedSnapshot = forceRefresh ? null : queuedTodoRefreshCache.get(refreshKey);
       if (cachedSnapshot && Date.now() - cachedSnapshot.fetchedAt < QUEUED_TODO_REFRESH_CACHE_MS) {
         updateFromResult(cachedSnapshot.items, cachedSnapshot.pendingCount);
         return;
       }
 
       try {
-        let inflight = queuedTodoRefreshInflight.get(refreshKey);
+        let inflight = forceRefresh ? undefined : queuedTodoRefreshInflight.get(refreshKey);
         if (!inflight) {
           inflight = (async (): Promise<QueuedTodoSnapshot | null> => {
             const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
@@ -2600,7 +2604,9 @@ export function useChatDialogController({
           })().finally(() => {
             queuedTodoRefreshInflight.delete(refreshKey);
           });
-          queuedTodoRefreshInflight.set(refreshKey, inflight);
+          if (!forceRefresh) {
+            queuedTodoRefreshInflight.set(refreshKey, inflight);
+          }
         }
         const snapshot = await inflight;
         if (snapshot) {
@@ -5371,6 +5377,58 @@ export function useChatDialogController({
     ]
   );
 
+  const acknowledgeApprovalResolution = useCallback(
+    (toolExecutionId?: string | null, options?: { sessionId?: string | null }) => {
+      const resolvedId =
+        typeof toolExecutionId === 'string' && toolExecutionId.trim().length > 0
+          ? toolExecutionId.trim()
+          : null;
+      if (resolvedId) {
+        rememberResolvedApproval(resolvedId);
+      }
+
+      const candidateSessionIds = [
+        options?.sessionId ?? null,
+        pendingToolApproval?.sessionId ?? null,
+        currentSession?.id ?? null,
+        storeSessionKey ?? null,
+        sessionId ?? null,
+      ];
+      const seenSessionIds = new Set<string>();
+      for (const candidate of candidateSessionIds) {
+        if (!candidate) {
+          continue;
+        }
+        const normalized = candidate.trim();
+        if (!normalized || seenSessionIds.has(normalized)) {
+          continue;
+        }
+        seenSessionIds.add(normalized);
+        clearPausedAction(normalized);
+      }
+
+      setApprovingToolId(null);
+      setRejectingToolId(null);
+      setPendingToolApproval(prev => {
+        if (!prev) {
+          return prev;
+        }
+        if (!resolvedId || prev.id === resolvedId) {
+          return null;
+        }
+        return prev;
+      });
+    },
+    [
+      clearPausedAction,
+      currentSession?.id,
+      pendingToolApproval?.sessionId,
+      rememberResolvedApproval,
+      sessionId,
+      storeSessionKey,
+    ]
+  );
+
   const processStreamEvent = useCallback(
     (event: StreamEvent, context: { sessionId: string; markAsActive?: boolean }) => {
       const trackedSessionId = context.sessionId;
@@ -5448,24 +5506,51 @@ export function useChatDialogController({
           : Array.isArray(payload?.todos)
             ? (payload.todos as SessionTodoItem[])
             : undefined;
+        let nextPendingCount: number | null = null;
         if (items) {
           setQueuedMessages(items);
         }
         const pendingCount = payload?.pendingCount ?? payload?.summary?.pending ?? null;
         const inProgressCount = payload?.summary?.inProgress ?? 0;
         if (typeof pendingCount === 'number') {
-          setQueuedPendingCount(
-            pendingCount + (typeof inProgressCount === 'number' ? inProgressCount : 0)
-          );
+          nextPendingCount =
+            pendingCount + (typeof inProgressCount === 'number' ? inProgressCount : 0);
+          setQueuedPendingCount(nextPendingCount);
         } else if (items) {
-          setQueuedPendingCount(
-            items.filter(
-              item =>
-                item.status === 'pending' ||
-                item.status === 'in_progress' ||
-                item.status === 'processing'
-            ).length
-          );
+          nextPendingCount = items.filter(
+            item =>
+              item.status === 'pending' ||
+              item.status === 'in_progress' ||
+              item.status === 'processing'
+          ).length;
+          setQueuedPendingCount(nextPendingCount);
+        }
+
+        if (items) {
+          const cacheKey = `${agentId ?? 'unknown'}:${trackedSessionId}`;
+          queuedTodoRefreshCache.set(cacheKey, {
+            items,
+            pendingCount:
+              typeof nextPendingCount === 'number'
+                ? nextPendingCount
+                : items.filter(
+                    item =>
+                      item.status === 'pending' ||
+                      item.status === 'in_progress' ||
+                      item.status === 'processing'
+                  ).length,
+            fetchedAt: Date.now(),
+          });
+        } else {
+          const cacheKey = `${agentId ?? 'unknown'}:${trackedSessionId}`;
+          const cached = queuedTodoRefreshCache.get(cacheKey);
+          if (cached && typeof nextPendingCount === 'number') {
+            queuedTodoRefreshCache.set(cacheKey, {
+              ...cached,
+              pendingCount: nextPendingCount,
+              fetchedAt: Date.now(),
+            });
+          }
         }
         return;
       }
@@ -6193,10 +6278,7 @@ export function useChatDialogController({
         const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
         const approvalStatus =
           typeof toolMeta?.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
-        const requiresApprovalParam =
-          toolData.requiresApproval === true ||
-          toolMeta?.requiresApproval === true ||
-          approvalStatus === 'pending';
+        const isPendingApproval = approvalStatus === 'pending';
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now()).getTime();
         const currentLastActivity =
           currentSession?.lastActivity instanceof Date ? currentSession.lastActivity.getTime() : 0;
@@ -6226,7 +6308,7 @@ export function useChatDialogController({
           awaitingUserMessageRef.current[trackedSessionId] = true;
           updateAwaitingUserMessageState(trackedSessionId);
           setLoading(false);
-        } else if (requiresApprovalParam) {
+        } else if (isPendingApproval) {
           // Don't show loading while waiting on user approval.
           setLoading(false);
         } else if (
@@ -6324,12 +6406,21 @@ export function useChatDialogController({
         }
         const startMetadata = toolData.metadata as Record<string, unknown>;
         startMetadata.isExecuting = true;
+        const toolSource = typeof startMetadata.source === 'string' ? startMetadata.source : null;
+        const toolArgs = (toolData.arguments as Record<string, any>) ?? {};
+        const isUserInitiated = toolArgs.__userInitiated === true || toolSource === 'user';
         const startApprovalStatus =
           typeof startMetadata.approvalStatus === 'string' ? startMetadata.approvalStatus : null;
-        const requiresApprovalParam =
-          toolData.requiresApproval === true ||
-          (startMetadata.requiresApproval as boolean) === true ||
-          startApprovalStatus === 'pending';
+        const normalizedStartApprovalStatus =
+          startApprovalStatus === 'pending' ||
+          startApprovalStatus === 'approved' ||
+          startApprovalStatus === 'rejected'
+            ? startApprovalStatus
+            : undefined;
+        const requiresApprovalConfigured =
+          !isUserInitiated &&
+          ((startMetadata.requiresApprovalConfigured as boolean) === true ||
+            (startMetadata.requiresApproval as boolean) === true);
         const resolvedToolName = toolData.toolName || toolData.name || 'tool';
         const resolvedDisplayName =
           typeof toolData.displayName === 'string' && toolData.displayName
@@ -6339,7 +6430,6 @@ export function useChatDialogController({
               : resolvedToolName;
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
-        const toolArgs = (toolData.arguments as Record<string, any>) ?? {};
         updateToolExecutionRecord(trackedSessionId, executionId, previous => {
           const metadata =
             (toolData.metadata && typeof toolData.metadata === 'object'
@@ -6370,59 +6460,14 @@ export function useChatDialogController({
             },
             hiddenFromConversation:
               hiddenFromConversation || previous?.hiddenFromConversation === true,
-            requiresApproval: requiresApprovalParam || previous?.requiresApproval === true,
-            approvalStatus: requiresApprovalParam ? 'pending' : previous?.approvalStatus,
+            requiresApproval: isUserInitiated
+              ? false
+              : requiresApprovalConfigured || previous?.requiresApproval === true,
+            approvalStatus: isUserInitiated
+              ? undefined
+              : (normalizedStartApprovalStatus ?? previous?.approvalStatus),
           };
         });
-
-        if (requiresApprovalParam) {
-          const hasPendingApproval = pendingToolApproval?.status === 'pending';
-          const isAgentModeEnabled =
-            currentSession?.sessionContext?.autoApproveTools === true ||
-            autoApproveToolsOverride === true;
-          if (!hasPendingApproval && !isAgentModeEnabled) {
-            const approvalRequest =
-              typeof toolArgs.x_aglit_ai_approval_request === 'string' &&
-              toolArgs.x_aglit_ai_approval_request.trim().length > 0
-                ? toolArgs.x_aglit_ai_approval_request.trim()
-                : undefined;
-            const message =
-              typeof startMetadata.message === 'string' ? startMetadata.message : undefined;
-            const resolvedId =
-              typeof startMetadata.resolvedToolId === 'string'
-                ? startMetadata.resolvedToolId
-                : undefined;
-            const pendingAction: SessionPausedAction = {
-              id: executionId,
-              type: 'tool',
-              status: 'pending',
-              createdAt: eventTimestamp,
-              agentId,
-              sessionId: trackedSessionId,
-              tool: {
-                name: resolvedToolName,
-                displayName: resolvedDisplayName,
-                resolvedId,
-                arguments: toolArgs,
-              },
-              message,
-              approvalRequest,
-              appId: typeof startMetadata.appId === 'string' ? startMetadata.appId : undefined,
-              appName:
-                typeof startMetadata.appName === 'string' ? startMetadata.appName : undefined,
-              windowId:
-                typeof startMetadata.windowId === 'string' ||
-                typeof startMetadata.windowId === 'number'
-                  ? String(startMetadata.windowId)
-                  : undefined,
-              windowName:
-                typeof startMetadata.windowName === 'string' ? startMetadata.windowName : undefined,
-              appIcon:
-                typeof startMetadata.appIcon === 'string' ? startMetadata.appIcon : undefined,
-            };
-            setPendingToolApproval(pendingAction);
-          }
-        }
 
         // Dispatch tool_start event for avatar animations
         window.dispatchEvent(
@@ -6454,6 +6499,14 @@ export function useChatDialogController({
         }
         const completionMetadata = toolData.metadata as Record<string, unknown>;
         completionMetadata.isExecuting = false;
+        const completionArgs =
+          toolData.arguments ?? toolData.args ?? toolData.input ?? toolData.parameters ?? undefined;
+        const completionSource =
+          typeof completionMetadata.source === 'string' ? completionMetadata.source : null;
+        const isUserInitiated =
+          (completionArgs && typeof completionArgs === 'object'
+            ? (completionArgs as { __userInitiated?: boolean }).__userInitiated === true
+            : false) || completionSource === 'user';
 
         const eventTimestamp = parseEventTimestamp(event.timestamp ?? Date.now());
         const errorText = typeof toolData.error === 'string' ? toolData.error : undefined;
@@ -6487,12 +6540,20 @@ export function useChatDialogController({
             mergedMetadata.reportedError = true;
           }
 
-          const requiresApprovalParam =
-            toolData.requiresApproval === true ||
-            (toolData.metadata?.requiresApproval as boolean) === true;
-          const isApprovalPendingResult =
-            typeof toolData.result === 'string' &&
-            toolData.result.trim().toUpperCase() === 'PENDING_APPROVAL';
+          const completionApprovalStatusRaw =
+            typeof mergedMetadata.approvalStatus === 'string'
+              ? mergedMetadata.approvalStatus
+              : null;
+          const normalizedCompletionApprovalStatus =
+            completionApprovalStatusRaw === 'pending' ||
+            completionApprovalStatusRaw === 'approved' ||
+            completionApprovalStatusRaw === 'rejected'
+              ? completionApprovalStatusRaw
+              : undefined;
+          const requiresApprovalConfigured =
+            !isUserInitiated &&
+            ((mergedMetadata.requiresApprovalConfigured as boolean) === true ||
+              (mergedMetadata.requiresApproval as boolean) === true);
 
           const fallbackToolName = toolData.toolName || toolData.name || 'tool';
           const fallbackDisplayName: string =
@@ -6509,8 +6570,8 @@ export function useChatDialogController({
             timestamp: eventTimestamp,
             filePath: '',
             metadata: mergedMetadata,
-            requiresApproval: requiresApprovalParam,
-            approvalStatus: requiresApprovalParam ? 'pending' : undefined,
+            requiresApproval: requiresApprovalConfigured,
+            approvalStatus: normalizedCompletionApprovalStatus,
           };
 
           const resultText = extractToolOutputText(toolData.result ?? baseRecord.result);
@@ -6528,15 +6589,12 @@ export function useChatDialogController({
               : baseRecord.displayName;
 
           const nextApprovalStatus =
-            baseRecord.requiresApproval || requiresApprovalParam
-              ? isApprovalPendingResult
-                ? 'pending'
-                : nextIsError
-                  ? 'rejected'
-                  : 'approved'
-              : baseRecord.approvalStatus;
+            normalizedCompletionApprovalStatus ??
+            (nextIsError && baseRecord.approvalStatus === 'pending'
+              ? 'rejected'
+              : baseRecord.approvalStatus);
           const nextToolStatus =
-            isApprovalPendingResult && !nextIsError ? ('pending' as const) : undefined;
+            nextApprovalStatus === 'pending' && !nextIsError ? ('pending' as const) : undefined;
 
           return {
             ...baseRecord,
@@ -6554,8 +6612,10 @@ export function useChatDialogController({
               ...(baseRecord.toolExecutionContext ?? {}),
               status: nextToolStatus ?? (nextIsError ? ('error' as const) : ('completed' as const)),
             },
-            requiresApproval: baseRecord.requiresApproval || requiresApprovalParam,
-            approvalStatus: nextApprovalStatus,
+            requiresApproval: isUserInitiated
+              ? false
+              : baseRecord.requiresApproval || requiresApprovalConfigured,
+            approvalStatus: isUserInitiated ? undefined : nextApprovalStatus,
           };
         });
 
@@ -8601,8 +8661,7 @@ export function useChatDialogController({
   }, [sessionId, initialSession?.id, storeSessionKey]);
 
   // Recovery: restore pending approval dialog after SSE reconnection or component remount.
-  // Prefer authoritative session data (paused action / pending execution), then event buffer,
-  // and use hasPendingApproval as a hydration hint when payload details are missing.
+  // Paused actions are the single source of truth; hasPendingApproval is only a hydration hint.
   useEffect(() => {
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
@@ -8615,14 +8674,8 @@ export function useChatDialogController({
       sessionId: currentSession?.id ?? sessionId ?? targetSessionId,
       currentPausedAction: currentSession?.pausedAction,
       storePausedAction: storeActiveSession?.pausedAction,
-      toolExecutions: currentSession?.toolExecutions ?? [],
       bufferedEvents: events,
       isResolvedApproval: wasResolvedApproval,
-      allowToolExecutionFallback:
-        storeActiveSession?.hasPendingApproval === true ||
-        currentSession?.sessionContext?.hasPendingApproval === true ||
-        currentSession?.pausedAction?.status === 'pending' ||
-        storeActiveSession?.pausedAction?.status === 'pending',
     });
     if (recoveredApproval) {
       delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
@@ -8660,7 +8713,6 @@ export function useChatDialogController({
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.pausedAction,
     currentSession?.pausedAction,
-    currentSession?.toolExecutions,
     currentSession?.id,
     agentId,
     sessionId,
@@ -9011,6 +9063,7 @@ export function useChatDialogController({
     ensureSessionForVoice,
     syncSessionId,
     updateLocalSessionContext,
+    acknowledgeApprovalResolution,
     forceHydrateLiveStreams,
   };
 }

@@ -15,6 +15,7 @@ import {
   normalizeSessionProvider,
 } from '@aglit-ai/types';
 import {
+  BookOpen,
   Bot,
   CalendarClock,
   Container as ContainerIcon,
@@ -556,6 +557,15 @@ export const Sidebar = memo(function Sidebar({
                 active: isActiveView(item.view),
                 onClick: () => onNavigate?.(item.view),
               }))}
+            />
+            <SidebarNavButton
+              collapsed={collapsed}
+              icon={BookOpen}
+              label={t('common.nav.skills')}
+              title={collapsed ? t('common.nav.skills') : undefined}
+              active={isActiveView('skills')}
+              onClick={() => onNavigate?.('skills')}
+              className="hover:-translate-y-[1px]"
             />
             <SidebarNavButton
               collapsed={collapsed}

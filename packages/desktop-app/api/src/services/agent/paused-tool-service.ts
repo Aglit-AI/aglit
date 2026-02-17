@@ -1,4 +1,6 @@
 import { SessionPausedAction } from '@aglit-ai/types';
+import fs from 'fs';
+import path from 'path';
 import { container, inject, singleton } from 'tsyringe';
 import { setSessionPendingApproval } from '../chat/chat-orchestrator-service';
 import { FileStorageManager } from '../core/file-storage-manager';
@@ -39,6 +41,7 @@ export interface PendingApprovalEntry {
 }
 
 const STORAGE_NAMESPACE = 'tool-approvals';
+const MAX_PENDING_APPROVAL_AGE_MS = 1000 * 60 * 60 * 72; // 72 hours
 
 interface ApprovalResolver {
   resolve: (value: PendingApprovalEntry) => void;
@@ -152,7 +155,7 @@ export class PausedToolService {
               STORAGE_NAMESPACE,
               key
             );
-            if (entry && entry.status === 'pending') {
+            if (entry && entry.status === 'pending' && this.shouldRestorePendingApproval(entry)) {
               // Restore pending approvals so they can be approved after restart
               this.pendingApprovals.set(key, entry);
               if (entry.sessionId) {
@@ -188,6 +191,141 @@ export class PausedToolService {
     } catch (error) {
       console.error('❌ [PausedToolService] Failed to load approvals from storage:', error);
     }
+  }
+
+  private shouldRestorePendingApproval(entry: PendingApprovalEntry): boolean {
+    const requestedAtMs = Date.parse(entry.requestedAt || '');
+    if (!Number.isFinite(requestedAtMs)) {
+      return false;
+    }
+
+    if (Date.now() - requestedAtMs > MAX_PENDING_APPROVAL_AGE_MS) {
+      return false;
+    }
+
+    const sessionPath = this.resolveSessionPath(entry);
+    if (!sessionPath) {
+      // Keep backward compatibility for older entries that did not include sessionPath.
+      return true;
+    }
+    if (!fs.existsSync(sessionPath)) {
+      return false;
+    }
+
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+    if (!fs.existsSync(toolUseDir)) {
+      return true;
+    }
+
+    let matchingFiles: string[] = [];
+    try {
+      matchingFiles = fs
+        .readdirSync(toolUseDir)
+        .filter(fileName => fileName.endsWith('.json') && fileName.includes(`_${entry.id}`));
+    } catch {
+      return true;
+    }
+
+    if (matchingFiles.length === 0) {
+      return true;
+    }
+
+    for (const fileName of matchingFiles) {
+      const filePath = path.join(toolUseDir, fileName);
+      try {
+        const raw = fs.readFileSync(filePath, 'utf8');
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        if (this.isResolvedApprovalRecord(parsed)) {
+          return false;
+        }
+      } catch {
+        // Keep restore permissive when evidence cannot be read.
+      }
+    }
+
+    return true;
+  }
+
+  private resolveSessionPath(entry: PendingApprovalEntry): string | null {
+    const explicitPath = typeof entry.sessionPath === 'string' ? entry.sessionPath.trim() : '';
+    if (explicitPath) {
+      return explicitPath;
+    }
+    if (!entry.agentId || !entry.sessionId) {
+      return null;
+    }
+    if (typeof (this.storageManager as any).getFullFilePath !== 'function') {
+      return null;
+    }
+    try {
+      const resolvedPath = this.storageManager.getFullFilePath(
+        ['agents', entry.agentId, 'sessions', entry.sessionId],
+        { ensureParent: false }
+      );
+      return typeof resolvedPath === 'string' && resolvedPath.trim().length > 0
+        ? resolvedPath
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private isResolvedApprovalRecord(record: Record<string, unknown>): boolean {
+    const metadata =
+      record.metadata && typeof record.metadata === 'object'
+        ? (record.metadata as Record<string, unknown>)
+        : null;
+    const response =
+      record.response && typeof record.response === 'object'
+        ? (record.response as Record<string, unknown>)
+        : null;
+
+    const responseStatus =
+      response && typeof response.status === 'string' ? response.status.toLowerCase() : null;
+    if (responseStatus === 'pending_approval') {
+      return false;
+    }
+    if (responseStatus) {
+      return true;
+    }
+
+    const metadataStatus =
+      metadata && typeof metadata.status === 'string' ? metadata.status.toLowerCase() : null;
+    if (metadataStatus === 'pending') {
+      return false;
+    }
+    if (metadataStatus === 'approved' || metadataStatus === 'rejected') {
+      return true;
+    }
+
+    const approvalStatus =
+      metadata && typeof metadata.approvalStatus === 'string'
+        ? metadata.approvalStatus.toLowerCase()
+        : null;
+    if (approvalStatus === 'pending') {
+      return false;
+    }
+    if (
+      approvalStatus === 'approved' ||
+      approvalStatus === 'rejected' ||
+      approvalStatus === 'not_required'
+    ) {
+      return true;
+    }
+
+    if (
+      metadata &&
+      typeof metadata.completedAt === 'string' &&
+      metadata.completedAt.trim().length > 0
+    ) {
+      return true;
+    }
+
+    if (response && (Array.isArray(response.content) || typeof response.isError === 'boolean')) {
+      return true;
+    }
+
+    return false;
   }
 
   private async saveToStorage(entry: PendingApprovalEntry): Promise<void> {

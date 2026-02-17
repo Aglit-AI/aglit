@@ -1036,6 +1036,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       displayNumber: options.displayNumber,
       timeoutMs: options.timeoutMs,
       agentId,
+      openInNewTab: options.openInNewTab,
+      openInBackground: options.openInBackground,
     };
 
     return this.performDesktopNavigation(
@@ -1227,7 +1229,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const runtime = this.resolveRuntime(sessionId);
     switch (runtime) {
       case 'desktop': {
-        const result = await this.desktopProvider.createNewTab(sessionId, url);
+        const result = await this.desktopProvider.createNewTab(sessionId, url, options);
         return {
           success: result.success,
           pageIndex: result.pageIndex,

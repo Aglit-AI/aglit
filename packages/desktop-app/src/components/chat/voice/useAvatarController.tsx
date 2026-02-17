@@ -606,6 +606,19 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           break;
 
         case 'tool_start': {
+          const toolName = detail.data?.toolName || detail.data?.name || '';
+          const args = detail.data?.arguments || {};
+          const metadata =
+            detail.data?.metadata && typeof detail.data.metadata === 'object'
+              ? (detail.data.metadata as Record<string, unknown>)
+              : null;
+          const hiddenFromConversation =
+            metadata?.hiddenFromConversation === true ||
+            metadata?.hidden_from_conversation === true;
+          if (hiddenFromConversation) {
+            break;
+          }
+
           // Mark that a tool is executing
           setIsAnyToolActive(true);
           lastToolActivityRef.current = Date.now();
@@ -617,7 +630,6 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
           setSpeakingText(null);
 
           // Check if this is a computer-related tool
-          const toolName = detail.data?.toolName || detail.data?.name || '';
           console.log('[useAvatarController] tool_start received:', {
             toolName,
             arguments: detail.data?.arguments,
@@ -630,8 +642,6 @@ export function useAvatarController(sessionId?: string): UseAvatarControllerResu
             startToolExecutionAnimation(category);
           }
           // Extract tool reason - prefer explicit reason, fall back to displayName or generated
-          const args = detail.data?.arguments || {};
-
           // For speech tools, show the actual spoken content instead of tool_reason
           // This ensures the chatbox shows what's actually spoken
           let reason: string | undefined;

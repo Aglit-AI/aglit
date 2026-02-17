@@ -8,6 +8,7 @@ export const buildKnowledgeMacro = (key: string, fallback?: string): string => {
 export const buildWaitForMessageMacroContext = (): string =>
   [
     `recommendedCustomTools: ${buildKnowledgeMacro('recommendedCustomTools')}`,
+    `recommendedSkills: ${buildKnowledgeMacro('recommendedSkills')}`,
     `frontMostApps: ${buildKnowledgeMacro('frontMostApps')}`,
     `frontMostAppTitle: ${buildKnowledgeMacro('frontMostAppTitle')}`,
   ].join('\n');
