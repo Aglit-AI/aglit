@@ -2228,14 +2228,30 @@ app.post('/create-with-oauth', async c => {
     const userUpdatePayload: UpdateUserRequest = {};
 
     if (provider === 'google') {
-      userUpdatePayload.googleRefreshToken = refreshToken ?? null;
-      userUpdatePayload.googleAccessToken = accessToken ?? null;
-      userUpdatePayload.googleAccessTokenExpiresAt = accessTokenExpiresAt ?? null;
+      // Preserve existing stored refresh/access tokens when OAuth does not return replacements.
+      if (refreshToken !== undefined) {
+        userUpdatePayload.googleRefreshToken = refreshToken;
+      }
+      if (accessToken !== undefined) {
+        userUpdatePayload.googleAccessToken = accessToken;
+      }
+      if (accessTokenExpiresAt !== undefined) {
+        userUpdatePayload.googleAccessTokenExpiresAt = accessTokenExpiresAt;
+      }
     } else if (provider === 'apple') {
-      userUpdatePayload.appleRefreshToken = refreshToken ?? null;
-      userUpdatePayload.appleAccessToken = accessToken ?? null;
-      userUpdatePayload.appleAccessTokenExpiresAt = accessTokenExpiresAt ?? null;
-      userUpdatePayload.appleSignInClientId = appleSignInClientId ?? null;
+      // Preserve existing stored refresh/access tokens when OAuth does not return replacements.
+      if (refreshToken !== undefined) {
+        userUpdatePayload.appleRefreshToken = refreshToken;
+      }
+      if (accessToken !== undefined) {
+        userUpdatePayload.appleAccessToken = accessToken;
+      }
+      if (accessTokenExpiresAt !== undefined) {
+        userUpdatePayload.appleAccessTokenExpiresAt = accessTokenExpiresAt;
+      }
+      if (appleSignInClientId !== undefined) {
+        userUpdatePayload.appleSignInClientId = appleSignInClientId;
+      }
     }
 
     // Update name if changed (Apple provides name only on first sign-in)
@@ -2332,6 +2348,26 @@ app.post('/create-with-oauth', async c => {
 
     applyUserUpdates();
 
+    // Use persisted user tokens as fallback when the OAuth provider omits refreshed values.
+    const effectiveAccessToken =
+      provider === 'google'
+        ? accessToken || user.googleAccessToken
+        : accessToken || user.appleAccessToken;
+    const effectiveRefreshToken =
+      provider === 'google'
+        ? refreshToken || user.googleRefreshToken
+        : refreshToken || user.appleRefreshToken;
+    const effectiveAccessTokenExpiresAt =
+      provider === 'google'
+        ? accessTokenExpiresAt || user.googleAccessTokenExpiresAt
+        : accessTokenExpiresAt || user.appleAccessTokenExpiresAt;
+    const effectiveExpiresInSeconds = effectiveAccessTokenExpiresAt
+      ? Math.max(
+          1,
+          Math.floor((new Date(effectiveAccessTokenExpiresAt).getTime() - Date.now()) / 1000)
+        )
+      : expiresInSeconds;
+
     if (!userAlreadyExists && user.email && c.env.ENTERPRISE_SEATS) {
       const domain = user.email.split('@')[1]?.toLowerCase() ?? null;
 
@@ -2423,10 +2459,10 @@ app.post('/create-with-oauth', async c => {
 
     const persistSessionTokens = authService
       .storeSessionTokens(session.sessionId, {
-        accessToken,
-        refreshToken,
-        expiresInSeconds,
-        expiresAt: accessTokenExpiresAt,
+        accessToken: effectiveAccessToken,
+        refreshToken: effectiveRefreshToken,
+        expiresInSeconds: effectiveExpiresInSeconds,
+        expiresAt: effectiveAccessTokenExpiresAt,
       })
       .catch(error => {
         console.warn('[Hono] Failed to persist session tokens for user', user.email, error);
@@ -2458,24 +2494,24 @@ app.post('/create-with-oauth', async c => {
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
 
-    if (accessToken) {
+    if (effectiveAccessToken) {
       // httpOnly: false allows JavaScript to read the cookie for WebSocket auth
       // WebSocket connections can't use cookies directly in some environments,
       // so the client reads this cookie and passes it as a 'token' query param
       const accessTokenOptions = authService.getSecureCookieOptions({
         secure: isSecure,
         sameSite: 'Lax',
-        maxAgeSeconds: expiresInSeconds ?? 3600,
+        maxAgeSeconds: effectiveExpiresInSeconds ?? 3600,
         httpOnly: false,
       });
       c.header(
         'Set-Cookie',
-        `aglit_access_token=${encodeURIComponent(accessToken)}; ${accessTokenOptions}`,
+        `aglit_access_token=${encodeURIComponent(effectiveAccessToken)}; ${accessTokenOptions}`,
         { append: true }
       );
     }
 
-    if (refreshToken) {
+    if (effectiveRefreshToken) {
       const refreshTokenOptions = authService.getSecureCookieOptions({
         secure: isSecure,
         sameSite: 'Lax',
@@ -2483,20 +2519,20 @@ app.post('/create-with-oauth', async c => {
       });
       c.header(
         'Set-Cookie',
-        `aglit_refresh_token=${encodeURIComponent(refreshToken)}; ${refreshTokenOptions}`,
+        `aglit_refresh_token=${encodeURIComponent(effectiveRefreshToken)}; ${refreshTokenOptions}`,
         { append: true }
       );
     }
 
-    if (accessTokenExpiresAt) {
+    if (effectiveAccessTokenExpiresAt) {
       const expiresCookieOptions = authService.getSecureCookieOptions({
         secure: isSecure,
         sameSite: 'Lax',
-        maxAgeSeconds: expiresInSeconds ?? 3600,
+        maxAgeSeconds: effectiveExpiresInSeconds ?? 3600,
       });
       c.header(
         'Set-Cookie',
-        `aglit_access_token_expires_at=${encodeURIComponent(accessTokenExpiresAt)}; ${expiresCookieOptions}`,
+        `aglit_access_token_expires_at=${encodeURIComponent(effectiveAccessTokenExpiresAt)}; ${expiresCookieOptions}`,
         { append: true }
       );
     }
@@ -2505,10 +2541,10 @@ app.post('/create-with-oauth', async c => {
       user,
       sessionId: session.sessionId,
       message: 'User authenticated successfully',
-      accessToken, // Include access token for desktop app
-      refreshToken, // Include refresh token for automatic refresh
-      expiresIn, // Include token expiry for accurate session management
-      accessTokenExpiresAt,
+      accessToken: effectiveAccessToken, // Include access token for desktop app
+      refreshToken: effectiveRefreshToken, // Include refresh token for automatic refresh
+      expiresIn: effectiveExpiresInSeconds, // Include token expiry for accurate session management
+      accessTokenExpiresAt: effectiveAccessTokenExpiresAt,
       csrfToken: session.csrfToken,
       seatWarning: enterpriseSeatWarning,
     };
