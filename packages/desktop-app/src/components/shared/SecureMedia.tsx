@@ -163,40 +163,49 @@ async function fetchWithSignedHeaders(
     const maxRetries = 5;
     const baseDelayMs = 300;
 
-    // Build headers - start with OAuth Authorization header
+    // Build base headers - signing headers are generated per request attempt
+    // so retries never reuse a nonce.
     const authHeaders = getRemoteUserAuthHeaders();
-    const headers: Record<string, string> = { ...authHeaders };
+    const baseHeaders: Record<string, string> = { ...authHeaders };
 
     // Add session token if available
     if (sessionToken) {
-      headers['X-Aglit-Remote-Session'] = sessionToken;
+      baseHeaders['X-Aglit-Remote-Session'] = sessionToken;
     }
 
     const clientInstanceId = getRemoteSessionClientId();
     if (clientInstanceId) {
-      headers['X-Aglit-Client-Instance'] = clientInstanceId;
+      baseHeaders['X-Aglit-Client-Instance'] = clientInstanceId;
     }
 
-    // Add signing headers for user-remote contexts
-    if (shouldSign) {
-      try {
-        // Sign with empty body for GET requests
-        const signingHeaders = await getSigningHeaders({});
-        if (signingHeaders) {
-          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
-        } else {
-          // This is the key diagnostic - if null, signing key was not found
-          console.warn('[SecureMedia] getSigningHeaders returned null - no signing key for device');
+    let loggedMissingSigningKey = false;
+    const buildRequestHeaders = async (): Promise<Record<string, string>> => {
+      const headers: Record<string, string> = { ...baseHeaders };
+      if (shouldSign) {
+        try {
+          // Sign with empty body for GET requests.
+          // Generate per-attempt headers to avoid nonce replay on retries.
+          const signingHeaders = await getSigningHeaders({});
+          if (signingHeaders) {
+            headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+            headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+          } else if (!loggedMissingSigningKey) {
+            loggedMissingSigningKey = true;
+            console.warn(
+              '[SecureMedia] getSigningHeaders returned null - no signing key for device'
+            );
+          }
+        } catch (error) {
+          console.warn('[SecureMedia] Failed to get signing headers:', error);
         }
-      } catch (error) {
-        console.warn('[SecureMedia] Failed to get signing headers:', error);
+        headers['X-Aglit-Encrypted'] = '1';
       }
-      headers['X-Aglit-Encrypted'] = '1';
-    }
+      return headers;
+    };
 
     let finalResponse: Response | null = null;
     let lastUrlUsed = baseUrl;
+    let lastRequestHeaders: Record<string, string> = { ...baseHeaders };
 
     for (let cacheAttempt = 0; cacheAttempt < 2; cacheAttempt++) {
       const targetUrl =
@@ -212,9 +221,11 @@ async function fetchWithSignedHeaders(
           await sleep(baseDelayMs * attempt);
         }
 
+        const requestHeaders = await buildRequestHeaders();
+        lastRequestHeaders = requestHeaders;
         response = await fetch(targetUrl, {
           method: 'GET',
-          headers,
+          headers: requestHeaders,
           credentials: 'include',
         });
 
@@ -252,7 +263,7 @@ async function fetchWithSignedHeaders(
         status: finalResponse.status,
         url: lastUrlUsed,
         hasSessionToken: !!sessionToken,
-        hasSigningHeaders: !!headers['x-aglit-request-signature'],
+        hasSigningHeaders: !!lastRequestHeaders['x-aglit-request-signature'],
         responseBody: responseText.slice(0, 500),
       });
       throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
@@ -379,33 +390,37 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const maxRetries = 5;
   const baseDelayMs = 300;
 
-  // Build headers - start with OAuth Authorization header
+  // Build base headers - signing headers are generated per request attempt
+  // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
-  const headers: Record<string, string> = { ...authHeaders };
+  const baseHeaders: Record<string, string> = { ...authHeaders };
 
   // Add session token if available
   if (sessionToken) {
-    headers['X-Aglit-Remote-Session'] = sessionToken;
+    baseHeaders['X-Aglit-Remote-Session'] = sessionToken;
   }
 
   const clientInstanceId = getRemoteSessionClientId();
   if (clientInstanceId) {
-    headers['X-Aglit-Client-Instance'] = clientInstanceId;
+    baseHeaders['X-Aglit-Client-Instance'] = clientInstanceId;
   }
 
-  // Add signing headers for user-remote contexts
-  if (shouldSign) {
-    try {
-      const signingHeaders = await getSigningHeaders({});
-      if (signingHeaders) {
-        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+  const buildRequestHeaders = async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = { ...baseHeaders };
+    if (shouldSign) {
+      try {
+        const signingHeaders = await getSigningHeaders({});
+        if (signingHeaders) {
+          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+        }
+      } catch (error) {
+        console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
       }
-    } catch (error) {
-      console.warn('[SecureMedia] Failed to get signing headers for text fetch:', error);
+      headers['X-Aglit-Encrypted'] = '1';
     }
-    headers['X-Aglit-Encrypted'] = '1';
-  }
+    return headers;
+  };
 
   let finalResponse: Response | null = null;
   let lastUrlUsed = baseUrl;
@@ -424,9 +439,10 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
         await sleep(baseDelayMs * attempt);
       }
 
+      const requestHeaders = await buildRequestHeaders();
       response = await fetch(targetUrl, {
         method: 'GET',
-        headers,
+        headers: requestHeaders,
         credentials: 'include',
       });
 
@@ -515,33 +531,37 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   const maxRetries = 5;
   const baseDelayMs = 300;
 
-  // Build headers - start with OAuth Authorization header
+  // Build base headers - signing headers are generated per request attempt
+  // so retries never reuse a nonce.
   const authHeaders = getRemoteUserAuthHeaders();
-  const headers: Record<string, string> = { ...authHeaders };
+  const baseHeaders: Record<string, string> = { ...authHeaders };
 
   // Add session token if available
   if (sessionToken) {
-    headers['X-Aglit-Remote-Session'] = sessionToken;
+    baseHeaders['X-Aglit-Remote-Session'] = sessionToken;
   }
 
   const clientInstanceId = getRemoteSessionClientId();
   if (clientInstanceId) {
-    headers['X-Aglit-Client-Instance'] = clientInstanceId;
+    baseHeaders['X-Aglit-Client-Instance'] = clientInstanceId;
   }
 
-  // Add signing headers for user-remote contexts
-  if (shouldSign) {
-    try {
-      const signingHeaders = await getSigningHeaders({});
-      if (signingHeaders) {
-        headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
-        headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+  const buildRequestHeaders = async (): Promise<Record<string, string>> => {
+    const headers: Record<string, string> = { ...baseHeaders };
+    if (shouldSign) {
+      try {
+        const signingHeaders = await getSigningHeaders({});
+        if (signingHeaders) {
+          headers['x-aglit-request-nonce'] = signingHeaders['x-aglit-request-nonce'];
+          headers['x-aglit-request-signature'] = signingHeaders['x-aglit-request-signature'];
+        }
+      } catch (error) {
+        console.warn('[SecureMedia] Failed to get signing headers for binary fetch:', error);
       }
-    } catch (error) {
-      console.warn('[SecureMedia] Failed to get signing headers for binary fetch:', error);
+      headers['X-Aglit-Encrypted'] = '1';
     }
-    headers['X-Aglit-Encrypted'] = '1';
-  }
+    return headers;
+  };
 
   let finalResponse: Response | null = null;
   let lastUrlUsed = baseUrl;
@@ -560,9 +580,10 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
         await sleep(baseDelayMs * attempt);
       }
 
+      const requestHeaders = await buildRequestHeaders();
       response = await fetch(targetUrl, {
         method: 'GET',
-        headers,
+        headers: requestHeaders,
         credentials: 'include',
       });
 

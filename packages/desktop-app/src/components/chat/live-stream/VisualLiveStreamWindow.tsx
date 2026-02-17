@@ -1694,6 +1694,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   >
                     <SecureImage
                       src={thumbSrc ?? ''}
+                      assetId={frame.path}
                       alt={`Frame ${idx + 1}`}
                       className="h-[35px] w-[56px] object-contain rounded border border-slate-700 bg-black"
                       draggable={false}

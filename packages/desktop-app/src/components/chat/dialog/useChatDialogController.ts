@@ -48,7 +48,10 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
 import { getAgentFillerPhrase } from '../voice/useSpeechQueue';
-import { sseSubscriptionManager } from '../../../hooks/internal/sseSubscriptionManager';
+import {
+  sseSubscriptionManager,
+  type SSEConnectionState,
+} from '../../../hooks/internal/sseSubscriptionManager';
 import { streamProviderInvocation } from '../../../hooks/useProviderInvocationStream';
 import { useToast } from '../../../hooks/useToast';
 import { fetchSuggestedPhrases, type SuggestedPhrasesResponse } from '../../../hooks/useAgents';
@@ -261,6 +264,9 @@ const QUEUED_TODO_REFRESH_CACHE_MS = 1500;
 const QUEUED_TODO_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 const STREAM_STALE_BASE_MS = 15000;
 const STREAM_STALE_WITH_TEXT_MS = 20000;
+const STREAM_STALE_WHILE_RECONNECTING_MS = 6000;
+const SESSION_CONNECTION_INTERRUPTED_BANNER =
+  'Connection to live updates was interrupted. Reconnecting...';
 
 type QueuedTodoSnapshot = {
   items: SessionTodoItem[];
@@ -1986,6 +1992,15 @@ export function useChatDialogController({
   const stopLatchTimerRef = useRef<number | null>(null);
   const stopLatchExpiresAtRef = useRef<number | null>(null);
 
+  const clearStopLatch = useCallback(() => {
+    setStopLatchActive(false);
+    stopLatchExpiresAtRef.current = null;
+    if (stopLatchTimerRef.current) {
+      clearTimeout(stopLatchTimerRef.current);
+      stopLatchTimerRef.current = null;
+    }
+  }, []);
+
   const activateStopLatch = useCallback((durationMs = 12000) => {
     stopLatchExpiresAtRef.current = Date.now() + durationMs;
     setStopLatchActive(true);
@@ -1999,16 +2014,7 @@ export function useChatDialogController({
     }, durationMs);
   }, []);
 
-  useEffect(
-    () => () => {
-      if (stopLatchTimerRef.current) {
-        clearTimeout(stopLatchTimerRef.current);
-        stopLatchTimerRef.current = null;
-      }
-      stopLatchExpiresAtRef.current = null;
-    },
-    []
-  );
+  useEffect(() => () => clearStopLatch(), [clearStopLatch]);
   const pruneToolStreams = useCallback((_targetSessionId: string) => {
     // No-op: All streams should persist after session ends
   }, []);
@@ -2114,6 +2120,16 @@ export function useChatDialogController({
   const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const FILLER_DELAY_MS = 3000;
   const [streamHealthTick, setStreamHealthTick] = useState(0);
+  const [activeSessionsConnectionState, setActiveSessionsConnectionState] =
+    useState<SSEConnectionState>(() => sseSubscriptionManager.getConnectionState());
+  const isConnectionDegraded =
+    activeSessionsConnectionState === 'reconnecting' ||
+    activeSessionsConnectionState === 'disconnected';
+
+  useEffect(
+    () => sseSubscriptionManager.subscribeToConnectionState(setActiveSessionsConnectionState),
+    []
+  );
 
   const [pendingToolApproval, setPendingToolApproval] = useState<SessionPausedAction | null>(null);
   const resolvedApprovalIdsRef = useRef<string[]>([]);
@@ -2443,6 +2459,7 @@ export function useChatDialogController({
     setQueuedPendingCount(0);
     setQueueSubmitting(false);
     setLoading(false);
+    clearStopLatch();
     setLocallyAborted(false);
     setAwaitingUserMessage(false);
     setErrorBanner(null);
@@ -2455,7 +2472,7 @@ export function useChatDialogController({
       activeStreamControllerRef.current.abort();
       activeStreamControllerRef.current = null;
     }
-  }, [currentSession, forkSessionId, initialSession?.id, isOpen, sessionId]);
+  }, [clearStopLatch, currentSession, forkSessionId, initialSession?.id, isOpen, sessionId]);
   const sessionEventsRef = useRef<Record<string, SessionEvent[]>>({});
   const processedEventCountsRef = useRef<Record<string, number>>({});
   const liveProcessedEventBufferRef = useRef<Record<string, Set<string>>>({});
@@ -2718,14 +2735,9 @@ export function useChatDialogController({
       return;
     }
     if (storeSessionEnded || storeSessionStopped) {
-      setStopLatchActive(false);
-      stopLatchExpiresAtRef.current = null;
-      if (stopLatchTimerRef.current) {
-        clearTimeout(stopLatchTimerRef.current);
-        stopLatchTimerRef.current = null;
-      }
+      clearStopLatch();
     }
-  }, [stopLatchActive, storeSessionEnded, storeSessionStopped]);
+  }, [clearStopLatch, stopLatchActive, storeSessionEnded, storeSessionStopped]);
 
   useEffect(() => {
     if (!stopLatchActive) {
@@ -2736,8 +2748,7 @@ export function useChatDialogController({
     }
     const expiresAt = stopLatchExpiresAtRef.current;
     if (!expiresAt || !Number.isFinite(expiresAt)) {
-      setStopLatchActive(false);
-      stopLatchExpiresAtRef.current = null;
+      clearStopLatch();
       return;
     }
     const remainingMs = Math.max(0, expiresAt - Date.now());
@@ -2746,7 +2757,7 @@ export function useChatDialogController({
       stopLatchExpiresAtRef.current = null;
       stopLatchTimerRef.current = null;
     }, remainingMs);
-  }, [stopLatchActive]);
+  }, [clearStopLatch, stopLatchActive]);
 
   // Simple: always keep showing last known streams until new ones arrive
   const lastLiveStreamMapRef = useRef<SessionStreamMap | null>(null);
@@ -2833,11 +2844,14 @@ export function useChatDialogController({
       !isSyntheticFillerOutput(streamingOutput);
     const streamingLastActivity =
       storeActiveSession.streamingUpdatedAt ?? storeActiveSession.lastActivity ?? 0;
-    const staleThresholdMs = hasMeaningfulLocalOutput
-      ? STREAM_STALE_WITH_TEXT_MS
-      : STREAM_STALE_BASE_MS;
+    const staleThresholdMs = isConnectionDegraded
+      ? STREAM_STALE_WHILE_RECONNECTING_MS
+      : hasMeaningfulLocalOutput
+        ? STREAM_STALE_WITH_TEXT_MS
+        : STREAM_STALE_BASE_MS;
     const isStreamingStale =
       streamingLastActivity > 0 && Date.now() - streamingLastActivity > staleThresholdMs;
+    const hasReliableLiveStreamSignal = liveStreamsRunning && !isConnectionDegraded;
 
     if (storeActiveSession.isStreaming) {
       // Guard against stuck "streaming" state with no recent activity.
@@ -2845,7 +2859,7 @@ export function useChatDialogController({
         isStreamingStale &&
         !hasMeaningfulLocalOutput &&
         !streamingBufferRef.current &&
-        !liveStreamsRunning
+        !hasReliableLiveStreamSignal
       ) {
         return false;
       }
@@ -2872,6 +2886,7 @@ export function useChatDialogController({
     storeActiveSession?.streamingUpdatedAt,
     storeActiveSession?.lastActivity,
     liveStreamsRunning,
+    isConnectionDegraded,
     streamingOutput,
     isSyntheticFillerOutput,
     streamHealthTick,
@@ -2910,13 +2925,16 @@ export function useChatDialogController({
       typeof streamingOutput === 'string' &&
       streamingOutput.trim().length > 0 &&
       !isSyntheticFillerOutput(streamingOutput);
-    const staleThresholdMs = hasMeaningfulLocalOutput
-      ? STREAM_STALE_WITH_TEXT_MS
-      : STREAM_STALE_BASE_MS;
+    const staleThresholdMs = isConnectionDegraded
+      ? STREAM_STALE_WHILE_RECONNECTING_MS
+      : hasMeaningfulLocalOutput
+        ? STREAM_STALE_WITH_TEXT_MS
+        : STREAM_STALE_BASE_MS;
     const staleForMs = Date.now() - streamingLastActivity;
+    const hasReliableLiveStreamSignal = liveStreamsRunning && !isConnectionDegraded;
     if (
       staleForMs <= staleThresholdMs ||
-      liveStreamsRunning ||
+      hasReliableLiveStreamSignal ||
       Boolean(streamingBufferRef.current)
     ) {
       return;
@@ -2937,6 +2955,7 @@ export function useChatDialogController({
       setStreamingOutput('');
     }
   }, [
+    isConnectionDegraded,
     isSyntheticFillerOutput,
     liveStreamsRunning,
     markSessionActive,
@@ -2946,6 +2965,66 @@ export function useChatDialogController({
     storeActiveSession?.streamingUpdatedAt,
     storeSessionKey,
     streamHealthTick,
+    streamingOutput,
+  ]);
+
+  useEffect(() => {
+    if (!isOpen || !storeSessionKey) {
+      return;
+    }
+    if (isConnectionDegraded) {
+      setErrorBanner(prev => prev ?? SESSION_CONNECTION_INTERRUPTED_BANNER);
+      return;
+    }
+    setErrorBanner(prev => (prev === SESSION_CONNECTION_INTERRUPTED_BANNER ? null : prev));
+  }, [isConnectionDegraded, isOpen, storeSessionKey]);
+
+  useEffect(() => {
+    if (
+      !stopLatchActive ||
+      !isConnectionDegraded ||
+      !storeSessionKey ||
+      pendingToolApproval?.status === 'pending'
+    ) {
+      return;
+    }
+    if (streamingBufferRef.current) {
+      return;
+    }
+    const hasMeaningfulLocalOutput =
+      typeof streamingOutput === 'string' &&
+      streamingOutput.trim().length > 0 &&
+      !isSyntheticFillerOutput(streamingOutput);
+    if (hasMeaningfulLocalOutput) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      if (!isConnectionDegraded) {
+        return;
+      }
+      clearStopLatch();
+      setLoading(false);
+      if (storeActiveSession?.isStreaming) {
+        markSessionActive(storeSessionKey, {
+          isStreaming: false,
+          lastActivity: Date.now(),
+        });
+      }
+    }, 2500);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    clearStopLatch,
+    isConnectionDegraded,
+    isSyntheticFillerOutput,
+    markSessionActive,
+    pendingToolApproval?.status,
+    stopLatchActive,
+    storeActiveSession?.isStreaming,
+    storeSessionKey,
     streamingOutput,
   ]);
 
@@ -8133,6 +8212,7 @@ export function useChatDialogController({
             sessionDebugLog('ℹ️ [ChatDialogController] Stream cancelled by user');
           }
           updateStreamingOutput(() => '');
+          clearStopLatch();
           setErrorBanner(null);
           return;
         }
@@ -8142,6 +8222,7 @@ export function useChatDialogController({
           error instanceof Error ? error.message : 'Agent reported an error while processing.';
         setErrorBanner(message);
         updateStreamingOutput(() => '');
+        clearStopLatch();
       };
 
       const processEventWrapper = (event: StreamEvent) => {
@@ -8193,6 +8274,7 @@ export function useChatDialogController({
           } catch {
             /* ignore */
           }
+          clearStopLatch();
           setLoading(false);
           if (resolvedSessionId) {
             markSessionActive(resolvedSessionId, {
@@ -8419,6 +8501,7 @@ export function useChatDialogController({
       onAutoLaunchComplete,
       sessionApiConfig,
       clearLiveStream,
+      clearStopLatch,
       agentSystemPrompt,
       initializeSessionFromConversation,
       effectiveModel,
@@ -9092,11 +9175,7 @@ export function useChatDialogController({
     setLoading(false);
     setStreamingOutput('');
     syntheticFillerTextRef.current = null;
-    setStopLatchActive(false);
-    if (stopLatchTimerRef.current) {
-      clearTimeout(stopLatchTimerRef.current);
-      stopLatchTimerRef.current = null;
-    }
+    clearStopLatch();
 
     // Then notify backend (UI already updated)
     try {
@@ -9123,6 +9202,7 @@ export function useChatDialogController({
     currentSession?.id,
     sessionId,
     storeSessionKey,
+    clearStopLatch,
     markSessionStoppedLocally,
   ]);
 

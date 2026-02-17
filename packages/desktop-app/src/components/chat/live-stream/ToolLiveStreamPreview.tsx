@@ -148,6 +148,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   // we keep the last stable frame to avoid flicker/blanking.
   const [stableTerminalFramePath, setStableTerminalFramePath] = useState<string | null>(null);
   const [stableVisualFrameSrc, setStableVisualFrameSrc] = useState<string | null>(null);
+  const [stableVisualAssetId, setStableVisualAssetId] = useState<string | null>(null);
 
   useEffect(() => {
     logPreview('props', {
@@ -190,6 +191,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   useEffect(() => {
     setStableTerminalFramePath(null);
     setStableVisualFrameSrc(null);
+    setStableVisualAssetId(null);
     setTerminalContent(null);
     setTerminalLoading(false);
   }, [streamId, preferredSessionId]);
@@ -208,7 +210,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           const frame = stream.frames[i];
           if (frame?.type === 'visual' && 'path' in frame && frame.path) {
             const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
-            return { type: 'visual' as const, src, terminalPath: null };
+            return { type: 'visual' as const, src, terminalPath: null, assetId: frame.path };
           }
         }
 
@@ -217,7 +219,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           const frame = stream.frames[i];
           if ('path' in frame && frame.path && !frame.path.toLowerCase().endsWith('.ansi')) {
             const src = resolveAssetUrl ? resolveAssetUrl(frame.path) : frame.path;
-            return { type: 'visual' as const, src, terminalPath: null };
+            return { type: 'visual' as const, src, terminalPath: null, assetId: frame.path };
           }
         }
 
@@ -232,7 +234,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     }
 
     if (frameSrc) {
-      return { type: 'visual' as const, src: frameSrc, terminalPath: null };
+      return { type: 'visual' as const, src: frameSrc, terminalPath: null, assetId: null };
     }
 
     return null;
@@ -256,6 +258,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }, [resolvedFrame, logPreview, streamId]);
 
   const effectiveFrameSrc = resolvedFrame?.type === 'visual' ? resolvedFrame.src : null;
+  const effectiveFrameAssetId = resolvedFrame?.type === 'visual' ? resolvedFrame.assetId : null;
   const terminalFramePath = resolvedFrame?.type === 'terminal' ? resolvedFrame.terminalPath : null;
 
   // Cache last known good frame pointers to avoid flicker when resolveStreamById briefly returns
@@ -273,16 +276,26 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }, [effectiveFrameSrc]);
 
   useEffect(() => {
+    if (effectiveFrameAssetId) {
+      setStableVisualAssetId(effectiveFrameAssetId);
+    }
+  }, [effectiveFrameAssetId]);
+
+  useEffect(() => {
     logPreview('display-frame', {
       streamId: streamId ?? null,
       effectiveFrameSrc,
+      effectiveFrameAssetId,
       stableVisualFrameSrc,
+      stableVisualAssetId,
       displayFrameSrc: effectiveFrameSrc ?? stableVisualFrameSrc,
       terminalPath: terminalFramePath ?? stableTerminalFramePath,
     });
   }, [
     effectiveFrameSrc,
+    effectiveFrameAssetId,
     stableVisualFrameSrc,
+    stableVisualAssetId,
     terminalFramePath,
     stableTerminalFramePath,
     logPreview,
@@ -290,6 +303,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   ]);
 
   const displayFrameSrc = effectiveFrameSrc ?? stableVisualFrameSrc;
+  const displayFrameAssetId = effectiveFrameAssetId ?? stableVisualAssetId;
   const displayTerminalFramePath = terminalFramePath ?? stableTerminalFramePath;
 
   const terminalUrl = displayTerminalFramePath
@@ -389,6 +403,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           <div className="relative w-full overflow-hidden bg-black">
             <SecureImage
               src={displayFrameSrc}
+              assetId={displayFrameAssetId ?? undefined}
               alt="Live stream preview"
               className="h-auto w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}

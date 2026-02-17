@@ -1280,7 +1280,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
       const remoteReq = req as RemoteAccessRequest;
-      if (remoteReq.encryptionKey) {
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const hasUrlSignature =
+        typeof query._sig === 'string' &&
+        query._sig.trim().length > 0 &&
+        typeof query._nonce === 'string' &&
+        query._nonce.trim().length > 0 &&
+        typeof query._ts === 'string' &&
+        query._ts.trim().length > 0;
+      const shouldReturnRawAsset = hasUrlSignature;
+
+      if (remoteReq.encryptionKey && !shouldReturnRawAsset) {
         const remoteSessionService = container.resolve(RemoteSessionService);
         const contentType = response.headers.get('content-type') || 'application/octet-stream';
         const cacheControl = response.headers.get('cache-control') || 'private, max-age=60';
@@ -1496,8 +1506,17 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const buffer = Buffer.from(arrayBuffer);
       const remoteReq = req as RemoteAccessRequest;
       const encryptionKey = remoteReq.encryptionKey ?? null;
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const hasUrlSignature =
+        typeof query._sig === 'string' &&
+        query._sig.trim().length > 0 &&
+        typeof query._nonce === 'string' &&
+        query._nonce.trim().length > 0 &&
+        typeof query._ts === 'string' &&
+        query._ts.trim().length > 0;
+      const shouldReturnRawAsset = hasUrlSignature;
 
-      if (encryptionKey) {
+      if (encryptionKey && !shouldReturnRawAsset) {
         const remoteSessionService = container.resolve(RemoteSessionService);
         const contentType = response.headers.get('content-type') || 'application/octet-stream';
         const cacheControl = response.headers.get('cache-control') || 'private, max-age=60';
