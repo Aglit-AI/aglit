@@ -451,6 +451,41 @@ const inferSigningAlgorithm = (
   return undefined;
 };
 
+const describeGoogleSignInError = (
+  error: unknown
+): {
+  code: string;
+  message: string;
+  raw: string;
+  isDeveloperError: boolean;
+  isInternalError: boolean;
+  isServiceInvalid: boolean;
+} => {
+  const maybeCode = (error as { code?: unknown } | null)?.code;
+  const maybeMessage = (error as { message?: unknown } | null)?.message;
+  const code = typeof maybeCode === 'string' ? maybeCode.trim() : '';
+  const message = typeof maybeMessage === 'string' ? maybeMessage.trim() : '';
+  let raw = '';
+  try {
+    raw = JSON.stringify(error);
+  } catch {
+    raw = String(error ?? '');
+  }
+  const normalized = `${code} ${message} ${raw}`.toUpperCase();
+  return {
+    code,
+    message,
+    raw,
+    isDeveloperError:
+      normalized.includes('DEVELOPER_ERROR') || normalized.includes('STATUSCODE=10'),
+    isInternalError:
+      normalized.includes('INTERNAL_ERROR') ||
+      normalized.includes('STATUSCODE=8') ||
+      code.toUpperCase().includes('INTERNAL_ERROR'),
+    isServiceInvalid: normalized.includes('SERVICE_INVALID') || normalized.includes('STATUSCODE=9'),
+  };
+};
+
 const GOOGLE_WEB_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ||
   '457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com';
@@ -464,6 +499,9 @@ const IOS_GA_MEASUREMENT_ID =
   process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS || WEB_GA_MEASUREMENT_ID;
 const ANDROID_GA_MEASUREMENT_ID =
   process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_ANDROID || WEB_GA_MEASUREMENT_ID;
+const GOOGLE_NATIVE_STATE_MARKER = '::native::';
+const GOOGLE_NATIVE_CALLBACK_URL = 'aglit-ai://oauth/google/callback';
+const GOOGLE_NATIVE_OAUTH_STATE_TTL_MS = 5 * 60 * 1000;
 const APP_VERSION =
   Constants.expoConfig?.version ||
   ((Constants.manifest2?.extra as { expoClient?: { version?: string } } | undefined)?.expoClient
@@ -814,6 +852,66 @@ const readQueryParam = (value: unknown): string | undefined => {
     return typeof value[0] === 'string' ? value[0] : undefined;
   }
   return undefined;
+};
+
+type GoogleOAuthDeepLinkPayload = {
+  authorizationCode: string | null;
+  error: string | null;
+  state: string | null;
+};
+
+type PendingGoogleBrowserOAuthState = {
+  value: string;
+  createdAtMs: number;
+};
+
+const parseGoogleOAuthDeepLink = (url: string): GoogleOAuthDeepLinkPayload | null => {
+  if (!AGLIT_DEEP_LINK_PREFIXES.some(prefix => url.startsWith(prefix))) {
+    return null;
+  }
+
+  try {
+    const parsed = Linking.parse(url);
+    const host = (parsed.hostname || '').toLowerCase();
+    const path = (parsed.path || '').replace(/^\/+/, '').toLowerCase();
+    const isGoogleOAuthPath =
+      (host === 'oauth' && path === 'google/callback') || path === 'oauth/google/callback';
+
+    if (!isGoogleOAuthPath) {
+      return null;
+    }
+
+    const queryParams = parsed.queryParams ?? {};
+    const authorizationCode = readQueryParam(queryParams.code)?.trim() || null;
+    const error = readQueryParam(queryParams.error)?.trim() || null;
+    const state = readQueryParam(queryParams.state)?.trim() || null;
+    return { authorizationCode, error, state };
+  } catch (error) {
+    console.warn('[auth] Failed to parse Google OAuth deep link', error);
+    return null;
+  }
+};
+
+const createNativeGoogleOAuthState = () => {
+  const nonce =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+  return `${nonce}${GOOGLE_NATIVE_STATE_MARKER}`;
+};
+
+const buildNativeGoogleOAuthAuthorizeUrl = (state: string) => {
+  const params = new URLSearchParams({
+    client_id: GOOGLE_WEB_CLIENT_ID,
+    redirect_uri: GOOGLE_OAUTH_REDIRECT_URI,
+    response_type: 'code',
+    scope: 'openid email profile',
+    state,
+    access_type: 'offline',
+    prompt: 'consent',
+    include_granted_scopes: 'true',
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
 };
 
 const buildQuickLaunchUrl = (agentId: string, mode: ChatModeParam) => {
@@ -1442,6 +1540,10 @@ export default function App(): React.JSX.Element {
   > | null>(null);
   const pendingChatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDeepLinkRef = useRef<DeepLinkTarget>(null);
+  const finalizeWithAuthorizationCodeRef = useRef<
+    ((authorizationCode: string) => Promise<void>) | null
+  >(null);
+  const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
   const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
   const linkingListenerRef = useRef<{ remove: () => void } | null>(null);
 
@@ -1768,121 +1870,142 @@ export default function App(): React.JSX.Element {
     []
   );
 
-  const requestBiometricUnlock = useCallback(async (isManual = false) => {
-    if (Platform.OS === 'web') {
-      setIsBiometricUnlocked(true);
-      return true;
-    }
-
-    if (!isManual && biometricAutoRetryBlockedRef.current) {
-      return false;
-    }
-
-    if (biometricAuthInFlightRef.current) {
-      return false;
-    }
-
-    biometricAuthInFlightRef.current = true;
-    setIsBiometricChecking(true);
-    setBiometricError(null);
-    if (biometricHardTimeoutRef.current) {
-      clearTimeout(biometricHardTimeoutRef.current);
-      biometricHardTimeoutRef.current = null;
-    }
-    biometricHardTimeoutRef.current = setTimeout(() => {
-      if (!biometricAuthInFlightRef.current) {
-        return;
-      }
-      console.warn('[biometric] hard timeout reached, resetting state');
-      biometricAuthInFlightRef.current = false;
-      setIsBiometricChecking(false);
-      setIsBiometricUnlocked(false);
-      setBiometricError('Unlock timed out. Tap Unlock to try again.');
-      biometricAutoRetryBlockedRef.current = true;
-    }, BIOMETRIC_AUTH_TIMEOUT_MS + 5000);
-    if (isManual) {
-      biometricAutoRetryBlockedRef.current = false;
-    }
-
-    try {
-      const platformSupportsBiometrics = Platform.OS === 'ios' || Platform.OS === 'android';
-      if (!platformSupportsBiometrics) {
+  const requestBiometricUnlock = useCallback(
+    async (isManual = false) => {
+      if (Platform.OS === 'web') {
         setIsBiometricUnlocked(true);
         return true;
       }
-      let enrolledLevel: number | null = null;
-      try {
-        enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
-      } catch {
-        enrolledLevel = null;
-      }
-      const hasDeviceCredential =
-        enrolledLevel !== null && enrolledLevel >= LocalAuthentication.SecurityLevel.SECRET;
-      const hasBiometrics =
-        enrolledLevel !== null && enrolledLevel >= LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
-      console.info('[biometric] enrolledLevel', enrolledLevel, {
-        hasDeviceCredential,
-        hasBiometrics,
-      });
-
-      if (!hasDeviceCredential && !hasBiometrics) {
-        // Brand new installs without device credentials can get stuck on the gate.
-        // Allow access when no device security is configured.
+      if (!hasSession) {
         setIsBiometricUnlocked(true);
         setBiometricError(null);
         return true;
       }
 
-      const result = await authenticateBiometricWithTimeout({
-        promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
-        fallbackLabel: 'Use Passcode',
-        cancelLabel: 'Cancel',
-        disableDeviceFallback: false,
-        biometricsSecurityLevel: 'weak',
-        requireConfirmation: false,
-      });
-      console.info('[biometric] result', result);
-
-      if (result.success) {
-        lastBiometricUnlockRef.current = Date.now();
-        setIsBiometricUnlocked(true);
-        setBiometricError(null);
-        biometricAutoRetryBlockedRef.current = false;
-        return true;
+      if (!isManual && biometricAutoRetryBlockedRef.current) {
+        return false;
       }
 
-      setIsBiometricUnlocked(false);
-      if (result.error === 'timeout') {
-        setBiometricError('Unlock timed out. Tap Unlock to try again.');
-      } else if (result.error === 'not_enrolled') {
-        setBiometricError('Set a device PIN to unlock.');
-      } else {
-        setBiometricError(result.error ?? 'Unlock required');
+      if (biometricAuthInFlightRef.current) {
+        return false;
       }
-      if (!isManual) {
-        biometricAutoRetryBlockedRef.current = true;
-      }
-      return false;
-    } catch (error) {
-      console.warn('[biometric] Unlock failed', error);
-      setIsBiometricUnlocked(false);
-      setBiometricError('Unlock required');
-      if (!isManual) {
-        biometricAutoRetryBlockedRef.current = true;
-      }
-      return false;
-    } finally {
+
+      biometricAuthInFlightRef.current = true;
+      setIsBiometricChecking(true);
+      setBiometricError(null);
       if (biometricHardTimeoutRef.current) {
         clearTimeout(biometricHardTimeoutRef.current);
         biometricHardTimeoutRef.current = null;
       }
-      biometricAuthInFlightRef.current = false;
-      setIsBiometricChecking(false);
-    }
-  }, []);
+      biometricHardTimeoutRef.current = setTimeout(() => {
+        if (!biometricAuthInFlightRef.current) {
+          return;
+        }
+        console.warn('[biometric] hard timeout reached, resetting state');
+        biometricAuthInFlightRef.current = false;
+        setIsBiometricChecking(false);
+        setIsBiometricUnlocked(false);
+        setBiometricError('Unlock timed out. Tap Unlock to try again.');
+        biometricAutoRetryBlockedRef.current = true;
+      }, BIOMETRIC_AUTH_TIMEOUT_MS + 5000);
+      if (isManual) {
+        biometricAutoRetryBlockedRef.current = false;
+      }
+
+      try {
+        const platformSupportsBiometrics = Platform.OS === 'ios' || Platform.OS === 'android';
+        if (!platformSupportsBiometrics) {
+          setIsBiometricUnlocked(true);
+          return true;
+        }
+        let enrolledLevel: number | null = null;
+        try {
+          enrolledLevel = await LocalAuthentication.getEnrolledLevelAsync();
+        } catch {
+          enrolledLevel = null;
+        }
+        const hasDeviceCredential =
+          enrolledLevel !== null && enrolledLevel >= LocalAuthentication.SecurityLevel.SECRET;
+        const hasBiometrics =
+          enrolledLevel !== null &&
+          enrolledLevel >= LocalAuthentication.SecurityLevel.BIOMETRIC_WEAK;
+        console.info('[biometric] enrolledLevel', enrolledLevel, {
+          hasDeviceCredential,
+          hasBiometrics,
+        });
+
+        if (!hasDeviceCredential && !hasBiometrics) {
+          // Brand new installs without device credentials can get stuck on the gate.
+          // Allow access when no device security is configured.
+          setIsBiometricUnlocked(true);
+          setBiometricError(null);
+          return true;
+        }
+
+        const result = await authenticateBiometricWithTimeout({
+          promptMessage: hasBiometrics ? BIOMETRIC_PROMPT_TITLE : 'Enter device PIN',
+          fallbackLabel: 'Use Passcode',
+          cancelLabel: 'Cancel',
+          disableDeviceFallback: false,
+          biometricsSecurityLevel: 'weak',
+          requireConfirmation: false,
+        });
+        console.info('[biometric] result', result);
+
+        if (result.success) {
+          lastBiometricUnlockRef.current = Date.now();
+          setIsBiometricUnlocked(true);
+          setBiometricError(null);
+          biometricAutoRetryBlockedRef.current = false;
+          return true;
+        }
+
+        setIsBiometricUnlocked(false);
+        if (result.error === 'timeout') {
+          setBiometricError('Unlock timed out. Tap Unlock to try again.');
+        } else if (result.error === 'not_enrolled') {
+          setBiometricError('Set a device PIN to unlock.');
+        } else {
+          setBiometricError(result.error ?? 'Unlock required');
+        }
+        if (!isManual) {
+          biometricAutoRetryBlockedRef.current = true;
+        }
+        return false;
+      } catch (error) {
+        console.warn('[biometric] Unlock failed', error);
+        setIsBiometricUnlocked(false);
+        setBiometricError('Unlock required');
+        if (!isManual) {
+          biometricAutoRetryBlockedRef.current = true;
+        }
+        return false;
+      } finally {
+        if (biometricHardTimeoutRef.current) {
+          clearTimeout(biometricHardTimeoutRef.current);
+          biometricHardTimeoutRef.current = null;
+        }
+        biometricAuthInFlightRef.current = false;
+        setIsBiometricChecking(false);
+      }
+    },
+    [hasSession]
+  );
 
   useEffect(() => {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      return;
+    }
+    if (!hasSession) {
+      biometricInitialAttemptedRef.current = false;
+      biometricAutoRetryBlockedRef.current = false;
+      lastBiometricUnlockRef.current = Date.now();
+      setIsBiometricUnlocked(true);
+      setBiometricError(null);
+      if (biometricInitialTimerRef.current) {
+        clearTimeout(biometricInitialTimerRef.current);
+        biometricInitialTimerRef.current = null;
+      }
       return;
     }
     if (biometricInitialAttemptedRef.current) {
@@ -1905,10 +2028,14 @@ export default function App(): React.JSX.Element {
         biometricInitialTimerRef.current = null;
       }
     };
-  }, [requestBiometricUnlock]);
+  }, [hasSession, requestBiometricUnlock]);
 
   useEffect(() => {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      return undefined;
+    }
+    if (!hasSession) {
+      clearBiometricTimer();
       return undefined;
     }
     if (!isBiometricUnlocked) {
@@ -1928,10 +2055,13 @@ export default function App(): React.JSX.Element {
     }, delay);
 
     return clearBiometricTimer;
-  }, [clearBiometricTimer, isBiometricUnlocked]);
+  }, [clearBiometricTimer, hasSession, isBiometricUnlocked]);
 
   useEffect(() => {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      return undefined;
+    }
+    if (!hasSession) {
       return undefined;
     }
     const subscription = AppState.addEventListener('change', nextState => {
@@ -1957,10 +2087,10 @@ export default function App(): React.JSX.Element {
     });
 
     return () => subscription.remove();
-  }, [isBiometricUnlocked, requestBiometricUnlock]);
+  }, [hasSession, isBiometricUnlocked, requestBiometricUnlock]);
 
   const renderBiometricGate = useCallback(() => {
-    if (isBiometricUnlocked) {
+    if (!hasSession || isBiometricUnlocked) {
       return null;
     }
     return (
@@ -1990,7 +2120,13 @@ export default function App(): React.JSX.Element {
         </View>
       </View>
     );
-  }, [biometricError, isBiometricChecking, isBiometricUnlocked, requestBiometricUnlock]);
+  }, [
+    biometricError,
+    hasSession,
+    isBiometricChecking,
+    isBiometricUnlocked,
+    requestBiometricUnlock,
+  ]);
 
   // Load provider settings and models from desktop API
   const loadProviderSettings = useCallback(async () => {
@@ -2292,6 +2428,67 @@ export default function App(): React.JSX.Element {
   const handleDeepLink = useCallback(
     (url: string | null) => {
       if (!url) return;
+
+      const googleOAuthPayload = parseGoogleOAuthDeepLink(url);
+      if (googleOAuthPayload) {
+        const callbackState = googleOAuthPayload.state;
+        const pendingBrowserOAuthState = pendingGoogleBrowserOAuthStateRef.current;
+        const hasNativeMarker =
+          typeof callbackState === 'string' && callbackState.includes(GOOGLE_NATIVE_STATE_MARKER);
+
+        if (!callbackState || !hasNativeMarker) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In state was missing or invalid. Please try again.');
+          return;
+        }
+
+        if (!pendingBrowserOAuthState) {
+          setAuthError('Google Sign-In session expired. Please try signing in again.');
+          return;
+        }
+
+        if (Date.now() - pendingBrowserOAuthState.createdAtMs > GOOGLE_NATIVE_OAUTH_STATE_TTL_MS) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In session expired. Please try signing in again.');
+          return;
+        }
+
+        if (pendingBrowserOAuthState.value !== callbackState) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In state mismatch. Please try signing in again.');
+          return;
+        }
+
+        if (googleOAuthPayload.error) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError(`Google Sign-In failed: ${googleOAuthPayload.error}`);
+          return;
+        }
+        if (!googleOAuthPayload.authorizationCode) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In did not return an authorization code.');
+          return;
+        }
+
+        const finalize = finalizeWithAuthorizationCodeRef.current;
+        if (!finalize) {
+          setAuthError('Google Sign-In is not ready yet. Please try again.');
+          return;
+        }
+
+        pendingGoogleBrowserOAuthStateRef.current = null;
+        setAuthError(null);
+        setIsSigningIn(true);
+        void finalize(googleOAuthPayload.authorizationCode)
+          .catch(error => {
+            console.error('[auth] Failed to finalize native OAuth callback', error);
+            setAuthError(error instanceof Error ? error.message : 'Unable to complete sign-in.');
+          })
+          .finally(() => {
+            setIsSigningIn(false);
+          });
+        return;
+      }
 
       const target = parseDeepLink(url);
       if (!target) {
@@ -5460,13 +5657,6 @@ true;
         offlineAccess: true,
         forceCodeForRefreshToken: true,
       };
-      if (Platform.OS === 'android') {
-        (
-          googleSignInConfig as Parameters<typeof GoogleSignin.configure>[0] & {
-            androidClientId?: string;
-          }
-        ).androidClientId = GOOGLE_ANDROID_CLIENT_ID;
-      }
       GoogleSignin.configure(googleSignInConfig);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
@@ -5719,6 +5909,29 @@ true;
     [applyAuthPayload, scheduleRefresh, buildAuthHeaders, refreshAccessTokenSafely]
   );
 
+  useEffect(() => {
+    finalizeWithAuthorizationCodeRef.current = finalizeWithAuthorizationCode;
+  }, [finalizeWithAuthorizationCode]);
+
+  const startAndroidGoogleBrowserOAuthFallback = useCallback(async () => {
+    const state = createNativeGoogleOAuthState();
+    pendingGoogleBrowserOAuthStateRef.current = {
+      value: state,
+      createdAtMs: Date.now(),
+    };
+    const authUrl = buildNativeGoogleOAuthAuthorizeUrl(state);
+    console.warn('[auth] Falling back to browser OAuth flow for Google Sign-In', {
+      redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
+      callbackUrl: GOOGLE_NATIVE_CALLBACK_URL,
+    });
+    try {
+      await Linking.openURL(authUrl);
+    } catch (error) {
+      pendingGoogleBrowserOAuthStateRef.current = null;
+      throw error;
+    }
+  }, []);
+
   // Apple Sign In - exchanges identity token for session
   const finalizeWithAppleAuth = useCallback(
     async (params: {
@@ -5798,6 +6011,7 @@ true;
 
   const handleSignIn = useCallback(async () => {
     try {
+      pendingGoogleBrowserOAuthStateRef.current = null;
       setAuthError(null);
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'google' });
@@ -5813,11 +6027,17 @@ true;
         email: string | null;
         hasRootServerAuthCode: boolean;
         hasNestedServerAuthCode: boolean;
+        isCancelled: boolean;
       } => {
         const accountAny = value as {
           serverAuthCode?: unknown;
+          type?: unknown;
           user?: { email?: string | null };
-          data?: { serverAuthCode?: unknown; user?: { email?: string | null } };
+          data?: {
+            serverAuthCode?: unknown;
+            type?: unknown;
+            user?: { email?: string | null };
+          };
         } | null;
 
         const rawServerAuthCode =
@@ -5831,21 +6051,18 @@ true;
           typeof signedInUser?.email === 'string' && signedInUser.email.trim().length > 0
             ? signedInUser.email
             : null;
+        const signInType = accountAny?.type ?? accountAny?.data?.type;
 
         return {
           serverAuthCode,
           email,
           hasRootServerAuthCode: typeof accountAny?.serverAuthCode === 'string',
           hasNestedServerAuthCode: typeof accountAny?.data?.serverAuthCode === 'string',
+          isCancelled: signInType === 'cancelled',
         };
       };
 
-      const account = await GoogleSignin.signIn();
-      console.log('[auth] Google account result', account);
-      let signInResult = parseGoogleSignInResult(account);
-
-      if (!signInResult.serverAuthCode) {
-        console.warn('[auth] Missing serverAuthCode on first attempt; retrying once');
+      const resetGoogleSignInState = async (): Promise<void> => {
         try {
           if (typeof (GoogleSignin as any).revokeAccess === 'function') {
             await (GoogleSignin as any).revokeAccess();
@@ -5858,10 +6075,55 @@ true;
         } catch (signOutError) {
           console.warn('[auth] signOut failed during retry path', signOutError);
         }
+      };
 
-        const retryAccount = await GoogleSignin.signIn();
-        console.log('[auth] Google account retry result', retryAccount);
-        signInResult = parseGoogleSignInResult(retryAccount);
+      const runGoogleSignIn = async () => {
+        const account = await GoogleSignin.signIn();
+        console.log('[auth] Google account result', account);
+        return parseGoogleSignInResult(account);
+      };
+
+      let signInResult: ReturnType<typeof parseGoogleSignInResult>;
+      try {
+        signInResult = await runGoogleSignIn();
+      } catch (initialError) {
+        const diagnostics = describeGoogleSignInError(initialError);
+        const shouldRetryWithReset =
+          Platform.OS === 'android' &&
+          (diagnostics.isInternalError || diagnostics.isServiceInvalid);
+        if (!shouldRetryWithReset) {
+          throw initialError;
+        }
+        console.warn('[auth] Google sign-in failed on first attempt; retrying after reset', {
+          code: diagnostics.code,
+          message: diagnostics.message,
+          isInternalError: diagnostics.isInternalError,
+          isServiceInvalid: diagnostics.isServiceInvalid,
+        });
+        await resetGoogleSignInState();
+        signInResult = await runGoogleSignIn();
+      }
+
+      if (signInResult.isCancelled) {
+        const cancelError = new Error('Sign-in was cancelled before completion.') as Error & {
+          code?: string;
+        };
+        cancelError.code = statusCodes.SIGN_IN_CANCELLED;
+        throw cancelError;
+      }
+
+      if (!signInResult.serverAuthCode) {
+        console.warn('[auth] Missing serverAuthCode on first attempt; retrying once');
+        await resetGoogleSignInState();
+        signInResult = await runGoogleSignIn();
+      }
+
+      if (signInResult.isCancelled) {
+        const cancelError = new Error('Sign-in was cancelled before completion.') as Error & {
+          code?: string;
+        };
+        cancelError.code = statusCodes.SIGN_IN_CANCELLED;
+        throw cancelError;
       }
 
       if (!signInResult.serverAuthCode) {
@@ -5869,6 +6131,14 @@ true;
           hasServerAuthCode: signInResult.hasRootServerAuthCode,
           hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
         });
+        if (Platform.OS === 'android') {
+          await startAndroidGoogleBrowserOAuthFallback();
+          logAppEvent('signin_fallback_started', {
+            provider: 'google',
+            reason: 'missing_server_auth_code',
+          });
+          return;
+        }
         throw new Error('No authorization code returned from Google.');
       }
 
@@ -5879,6 +6149,7 @@ true;
       await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
       logAppEvent('signin_completed', { provider: 'google' });
     } catch (error: any) {
+      const diagnostics = describeGoogleSignInError(error);
       if (error?.code === statusCodes.SIGN_IN_CANCELLED) {
         setAuthError('Sign-in was cancelled before completion.');
         logAppEvent('signin_cancelled', { provider: 'google' });
@@ -5891,11 +6162,54 @@ true;
           provider: 'google',
           reason: 'play_services_unavailable',
         });
-      } else if (typeof error?.message === 'string' && error.message.includes('DEVELOPER_ERROR')) {
+      } else if (diagnostics.isDeveloperError || diagnostics.isServiceInvalid) {
+        if (Platform.OS === 'android') {
+          try {
+            await startAndroidGoogleBrowserOAuthFallback();
+            logAppEvent('signin_fallback_started', {
+              provider: 'google',
+              reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
+            });
+            return;
+          } catch (fallbackError) {
+            console.error('[auth] Browser OAuth fallback failed', fallbackError);
+            logAppEvent('signin_failed', {
+              provider: 'google',
+              reason: 'fallback_open_failed',
+            });
+          }
+        }
         setAuthError(
           'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
         );
-        logAppEvent('signin_failed', { provider: 'google', reason: 'developer_error' });
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
+        });
+      } else if (diagnostics.isInternalError) {
+        if (Platform.OS === 'android') {
+          try {
+            await startAndroidGoogleBrowserOAuthFallback();
+            logAppEvent('signin_fallback_started', {
+              provider: 'google',
+              reason: 'internal_error',
+            });
+            return;
+          } catch (fallbackError) {
+            console.error('[auth] Browser OAuth fallback failed', fallbackError);
+            logAppEvent('signin_failed', {
+              provider: 'google',
+              reason: 'fallback_open_failed',
+            });
+          }
+        }
+        setAuthError(
+          'Google Sign-In failed with INTERNAL_ERROR. Verify Play Services and Google OAuth Android client/signing fingerprints.'
+        );
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: 'internal_error',
+        });
       } else {
         console.error('Sign-in failed', error);
         setAuthError(
@@ -5909,7 +6223,7 @@ true;
     } finally {
       setIsSigningIn(false);
     }
-  }, [finalizeWithAuthorizationCode, logAppEvent]);
+  }, [finalizeWithAuthorizationCode, logAppEvent, startAndroidGoogleBrowserOAuthFallback]);
 
   // Apple Sign In - iOS only (Android uses web fallback or Google)
   const handleAppleSignIn = useCallback(async () => {

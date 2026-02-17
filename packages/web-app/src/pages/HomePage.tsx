@@ -138,6 +138,7 @@ function MarketingHomePage() {
       // Check for Google OAuth callback
       const code = params.get('code');
       const state = params.get('state');
+      const googleError = params.get('error');
 
       // Handle Apple error
       if (appleError) {
@@ -239,6 +240,15 @@ function MarketingHomePage() {
       }
 
       // Handle Google OAuth callback
+      if (googleError && typeof state === 'string' && state.includes('::native::')) {
+        const deepLinkParams = new URLSearchParams({
+          error: googleError,
+          state,
+        });
+        window.location.replace(`aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`);
+        return;
+      }
+
       if (code && state) {
         try {
           // Verify state
@@ -246,6 +256,17 @@ function MarketingHomePage() {
           const savedState = consumeOAuthState();
           if (!isNativeFlow && savedState && savedState !== state) {
             console.error('Invalid OAuth state');
+            return;
+          }
+
+          if (isNativeFlow) {
+            const deepLinkParams = new URLSearchParams({
+              code,
+              state,
+            });
+            window.location.replace(
+              `aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`
+            );
             return;
           }
 

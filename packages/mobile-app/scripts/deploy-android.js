@@ -53,6 +53,7 @@ const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
 const APP_JSON_PATH = path.join(__dirname, '..', 'app.json');
 const ANDROID_PROJECT_PATH = path.join(__dirname, '..', 'android');
 const BUILD_GRADLE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'build.gradle');
+const GOOGLE_SERVICES_JSON_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'google-services.json');
 const RELEASE_KEYSTORE_PATH = path.join(ANDROID_PROJECT_PATH, 'app', 'release.keystore');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const LOCAL_GRADLE_HOME = path.join(REPO_ROOT, '.gradle-local');
@@ -117,6 +118,234 @@ function base64UrlEncode(value) {
 function getAndroidPackageName() {
   const appJson = JSON.parse(fs.readFileSync(APP_JSON_PATH, 'utf8'));
   return appJson?.expo?.android?.package || appJson?.expo?.android?.packageName || null;
+}
+
+function getFirebaseProjectIdFromGoogleServices() {
+  if (!fs.existsSync(GOOGLE_SERVICES_JSON_PATH)) {
+    return null;
+  }
+  try {
+    const googleServices = JSON.parse(fs.readFileSync(GOOGLE_SERVICES_JSON_PATH, 'utf8'));
+    return googleServices?.project_info?.project_id || null;
+  } catch {
+    return null;
+  }
+}
+
+function getGcloudAccessToken() {
+  const token = run('gcloud auth print-access-token', { silent: true, allowFail: true });
+  if (!token) {
+    return null;
+  }
+  const trimmed = token.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function getActiveGcloudAccount() {
+  const account = run('gcloud config get-value account', { silent: true, allowFail: true });
+  if (!account) {
+    return null;
+  }
+  const trimmed = account.trim();
+  return trimmed && trimmed !== '(unset)' ? trimmed : null;
+}
+
+async function firebaseRequest(url, accessToken, options = {}) {
+  const quotaProject =
+    process.env.GCP_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.GCLOUD_PROJECT ||
+    null;
+  const response = await fetch(url, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      ...(quotaProject ? { 'x-goog-user-project': quotaProject } : {}),
+      ...(options.headers || {}),
+    },
+  });
+
+  const contentType = response.headers.get('content-type') || '';
+  const payload = contentType.includes('application/json')
+    ? await response.json()
+    : await response.text();
+
+  if (!response.ok) {
+    if (response.status === 403) {
+      const activeAccount = getActiveGcloudAccount();
+      throw new Error(
+        [
+          `Firebase API permission denied (403) for ${url}.`,
+          activeAccount ? `Active gcloud account: ${activeAccount}.` : null,
+          'Use an account/service account with Firebase Admin permissions for this project, then retry.',
+          'Example: gcloud config set account <firebase-admin-account>',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      );
+    }
+    throw new Error(`Firebase API request failed (${response.status}): ${JSON.stringify(payload)}`);
+  }
+
+  return payload;
+}
+
+async function syncGoogleServicesFromFirebaseViaGcloud() {
+  if (typeof fetch !== 'function') {
+    throw new Error('Global fetch is not available. Use Node 18+ for Firebase sync.');
+  }
+
+  const gcloudVersion = run('gcloud --version', { silent: true, allowFail: true });
+  if (gcloudVersion === null) {
+    throw new Error('gcloud CLI is required for --sync-google-services but was not found.');
+  }
+
+  const accessToken = getGcloudAccessToken();
+  if (!accessToken) {
+    throw new Error(
+      [
+        'Unable to get a gcloud access token.',
+        'Run `gcloud auth login` (or `gcloud auth activate-service-account`) and retry.',
+      ].join(' ')
+    );
+  }
+
+  const packageName = getAndroidPackageName();
+  if (!packageName) {
+    throw new Error('Unable to resolve Android package name from app.json.');
+  }
+
+  const projectId =
+    process.env.GCP_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    process.env.GCLOUD_PROJECT ||
+    getFirebaseProjectIdFromGoogleServices();
+  if (!projectId) {
+    throw new Error(
+      'Unable to resolve Firebase project ID. Set GCP_PROJECT_ID or ensure google-services.json has project_info.project_id.'
+    );
+  }
+  if (!process.env.GCP_PROJECT_ID) {
+    process.env.GCP_PROJECT_ID = projectId;
+  }
+
+  log(
+    `Syncing google-services.json from Firebase project ${projectId} for package ${packageName}...`
+  );
+
+  const firebaseBaseUrl = 'https://firebase.googleapis.com/v1beta1';
+  const appList = await firebaseRequest(
+    `${firebaseBaseUrl}/projects/${projectId}/androidApps`,
+    accessToken
+  );
+  const apps = Array.isArray(appList?.apps) ? appList.apps : [];
+  const firebaseApp = apps.find(app => app?.packageName === packageName);
+
+  if (!firebaseApp?.name) {
+    throw new Error(
+      [
+        `Firebase Android app for package ${packageName} was not found in project ${projectId}.`,
+        'Create/link the Android app in Firebase first, then retry.',
+      ].join(' ')
+    );
+  }
+
+  const configResponse = await firebaseRequest(
+    `${firebaseBaseUrl}/${firebaseApp.name}/config`,
+    accessToken
+  );
+  const encodedConfig = configResponse?.configFileContents;
+  if (typeof encodedConfig !== 'string' || encodedConfig.trim().length === 0) {
+    throw new Error(
+      `Firebase config response for ${firebaseApp.name} did not include configFileContents.`
+    );
+  }
+
+  let decodedConfigText;
+  try {
+    decodedConfigText = Buffer.from(encodedConfig, 'base64').toString('utf8');
+  } catch (decodeError) {
+    throw new Error(`Failed to decode Firebase configFileContents: ${decodeError.message}`);
+  }
+
+  let decodedConfig;
+  try {
+    decodedConfig = JSON.parse(decodedConfigText);
+  } catch (parseError) {
+    throw new Error(`Downloaded Firebase config is not valid JSON: ${parseError.message}`);
+  }
+
+  const downloadedClients = Array.isArray(decodedConfig?.client) ? decodedConfig.client : [];
+  const packageClient = downloadedClients.find(
+    client => client?.client_info?.android_client_info?.package_name === packageName
+  );
+  if (!packageClient) {
+    throw new Error(
+      `Downloaded Firebase config does not include package ${packageName}. Refusing to overwrite google-services.json.`
+    );
+  }
+
+  if (fs.existsSync(GOOGLE_SERVICES_JSON_PATH)) {
+    const backupPath = `${GOOGLE_SERVICES_JSON_PATH}.bak.${Date.now()}`;
+    fs.copyFileSync(GOOGLE_SERVICES_JSON_PATH, backupPath);
+    log(`Backed up existing google-services.json to ${backupPath}`);
+  }
+
+  fs.writeFileSync(GOOGLE_SERVICES_JSON_PATH, `${JSON.stringify(decodedConfig, null, 2)}\n`);
+  success(`Synced ${GOOGLE_SERVICES_JSON_PATH} from Firebase app ${firebaseApp.name}`);
+}
+
+function validateGoogleSignInAndroidConfig() {
+  const packageName = getAndroidPackageName();
+  if (!packageName) {
+    throw new Error('Unable to resolve Android package name from app.json.');
+  }
+
+  if (!fs.existsSync(GOOGLE_SERVICES_JSON_PATH)) {
+    throw new Error(
+      `Missing ${GOOGLE_SERVICES_JSON_PATH}. Download the latest Firebase config before deploying.`
+    );
+  }
+
+  let googleServices;
+  try {
+    googleServices = JSON.parse(fs.readFileSync(GOOGLE_SERVICES_JSON_PATH, 'utf8'));
+  } catch (parseError) {
+    throw new Error(`Failed to parse google-services.json: ${parseError.message}`);
+  }
+
+  const clients = Array.isArray(googleServices?.client) ? googleServices.client : [];
+  const packageClient = clients.find(
+    client => client?.client_info?.android_client_info?.package_name === packageName
+  );
+
+  if (!packageClient) {
+    throw new Error(
+      `google-services.json does not include package ${packageName}. Download the Firebase config for the correct Android app.`
+    );
+  }
+
+  const oauthClients = Array.isArray(packageClient.oauth_client) ? packageClient.oauth_client : [];
+  const androidOauthClients = oauthClients.filter(
+    oauthClient => Number(oauthClient?.client_type) === 1
+  );
+
+  if (androidOauthClients.length === 0) {
+    throw new Error(
+      [
+        'google-services.json has no Android OAuth client (client_type=1).',
+        'This can cause Google Sign-In DEVELOPER_ERROR in Play builds.',
+        'Fix:',
+        '1) In Firebase/Google Cloud, add SHA-1 and SHA-256 for both upload key and Play App Signing key.',
+        '2) Download a fresh google-services.json for this package.',
+        '3) Retry deploy.',
+      ].join('\n')
+    );
+  }
+
+  log(
+    `Google Sign-In Android OAuth clients found: ${androidOauthClients.length} for package ${packageName}`
+  );
 }
 
 function resolveAndroidHome() {
@@ -591,14 +820,27 @@ async function submitToGooglePlay(artifactPath, track) {
   });
 
   log('Committing edit...');
-  // Some Play Console states require this flag so commits don't auto-send for review.
-  await googlePlayRequest(
-    `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
-    accessToken,
-    {
-      method: 'POST',
+  try {
+    // Some Play Console states require this flag so commits don't auto-send for review.
+    await googlePlayRequest(
+      `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+      accessToken,
+      {
+        method: 'POST',
+      }
+    );
+  } catch (commitError) {
+    const errorMessage = commitError instanceof Error ? commitError.message : String(commitError);
+    const shouldRetryWithoutFlag =
+      errorMessage.includes('changesNotSentForReview') && errorMessage.includes('must not be set');
+    if (!shouldRetryWithoutFlag) {
+      throw commitError;
     }
-  );
+    log('Play rejected changesNotSentForReview flag; retrying commit without it...');
+    await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
+      method: 'POST',
+    });
+  }
 
   success(`Android app submitted to Google Play Console (${releaseTrack} track)`);
 }
@@ -643,6 +885,7 @@ Options:
   --skip-git         - Skip git commit/tag/push
   --track <name>     - Google Play track (internal, alpha, beta, production)
   --artifact <path>  - Override artifact path for submission
+  --sync-google-services - Refresh android/app/google-services.json from Firebase via gcloud
   --android-only     - (Legacy) Android only mode (default behavior)
 
 Examples:
@@ -706,6 +949,9 @@ async function main() {
   const skipVersionBump = args.includes('--no-bump');
   const skipClean = args.includes('--skip-clean');
   const skipGit = args.includes('--skip-git');
+  const syncGoogleServices =
+    args.includes('--sync-google-services') ||
+    process.env.AGLIT_ANDROID_SYNC_GOOGLE_SERVICES === '1';
   const trackIndex = args.findIndex(arg => arg === '--track');
   const trackInline = args.find(arg => arg.startsWith('--track='));
   const track = trackInline
@@ -758,6 +1004,7 @@ async function main() {
   if (skipVersionBump) log('Skipping version bump (using current version)');
   if (skipClean) log('Skipping Gradle clean step');
   if (skipGit) log('Skipping git commit/tag/push');
+  if (syncGoogleServices) log('Will sync google-services.json from Firebase via gcloud');
   if (track) log(`Using Google Play track: ${track}`);
   if (artifactOverride) log(`Using artifact path: ${artifactOverride}`);
 
@@ -792,6 +1039,13 @@ async function main() {
   }
 
   try {
+    if (!submitOnly) {
+      if (syncGoogleServices) {
+        await syncGoogleServicesFromFirebaseViaGcloud();
+      }
+      validateGoogleSignInAndroidConfig();
+    }
+
     if (isDryRun) {
       const currentVersion = getCurrentVersion();
       const currentCode = getCurrentVersionCode();

@@ -14,6 +14,14 @@
       },
       "oauth_client": [
         {
+          "client_id": "457287340016-3omr0jf3lfoeja2164ismgq2974531dg.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "ai.aglit.mobile",
+            "certificate_hash": "3e237781b7f5a89ae8a5c980bc66f38e092726d1"
+          }
+        },
+        {
           "client_id": "457287340016-sck0kldalaia2m28vpm0j1jra3m7s6iu.apps.googleusercontent.com",
           "client_type": 3
         }

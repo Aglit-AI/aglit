@@ -1028,6 +1028,7 @@ export function AppPortalHomePage() {
       // Google OAuth params
       const code = params.get('code');
       const state = params.get('state');
+      const googleError = params.get('error');
 
       // Handle Apple error
       if (appleError) {
@@ -1107,6 +1108,15 @@ export function AppPortalHomePage() {
       }
 
       // Handle Google OAuth callback
+      if (googleError && typeof state === 'string' && state.includes('::native::')) {
+        const deepLinkParams = new URLSearchParams({
+          error: googleError,
+          state,
+        });
+        window.location.replace(`aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`);
+        return;
+      }
+
       if (!code || !state) {
         return;
       }
@@ -1119,6 +1129,16 @@ export function AppPortalHomePage() {
 
         if (!isNativeFlow && savedState && savedState !== state) {
           setAuthError('Invalid OAuth state. Please try signing in again.');
+          oauthProcessingRef.current = false;
+          return;
+        }
+
+        if (isNativeFlow) {
+          const deepLinkParams = new URLSearchParams({
+            code,
+            state,
+          });
+          window.location.replace(`aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`);
           oauthProcessingRef.current = false;
           return;
         }
