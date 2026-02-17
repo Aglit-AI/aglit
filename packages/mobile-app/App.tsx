@@ -8026,10 +8026,22 @@ true;
       }
 
       try {
+        const clientInstanceId =
+          clientInstanceIdRef.current && clientInstanceIdRef.current.trim().length > 0
+            ? clientInstanceIdRef.current.trim()
+            : generateNonce();
+        if (!clientInstanceIdRef.current) {
+          clientInstanceIdRef.current = clientInstanceId;
+          void SecureStore.setItemAsync(CLIENT_INSTANCE_STORAGE_KEY, clientInstanceId).catch(
+            () => {}
+          );
+        }
         const headers: Record<string, string> = {
           'X-Requested-With': 'XMLHttpRequest',
           'Cache-Control': 'no-cache',
+          'X-Aglit-Client-Instance': clientInstanceId,
           Authorization: token.startsWith('Bearer ') ? token : `Bearer ${token}`,
+          ...getSigningHeaders({}),
         };
         if (remoteSessionTokenRef.current) {
           headers['X-Aglit-Remote-Session'] = remoteSessionTokenRef.current;
@@ -8079,7 +8091,12 @@ true;
         return false;
       }
     },
-    [applyChallengeTargetFromPayload, applyRemoteSessionForDevice, persistRemoteSessionMap]
+    [
+      applyChallengeTargetFromPayload,
+      applyRemoteSessionForDevice,
+      getSigningHeaders,
+      persistRemoteSessionMap,
+    ]
   );
 
   const buildCardSize = useMemo(() => {
