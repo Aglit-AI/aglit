@@ -382,7 +382,6 @@ const REMOTE_SESSION_SETUP_REASONS = new Set([
 const REMOTE_CREDENTIAL_RESET_REASONS = new Set([
   'invalid_signature',
   'signing_key_missing',
-  'signature_required',
   'no_signing_key',
   'request signing key is required for this session.',
 ]);

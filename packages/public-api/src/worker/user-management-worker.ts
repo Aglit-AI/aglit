@@ -897,18 +897,17 @@ const forwardRemoteSessionHeaders = async (
     c.req.header('x-aglit-request-signature') ?? c.req.header('X-Aglit-Request-Signature');
   const encrypted = c.req.header('x-aglit-encrypted') ?? c.req.header('X-Aglit-Encrypted');
 
-  // Only forward signing headers when forwarding a remote session token.
-  // Sending signatures without a matching session creates invalid_signature loops.
-  if (remoteSession) {
-    if (nonce) {
-      headers['x-aglit-request-nonce'] = nonce;
-    }
-    if (signature) {
-      headers['x-aglit-request-signature'] = signature;
-    }
-    if (encrypted) {
-      headers['x-aglit-encrypted'] = encrypted;
-    }
+  // Always forward request-signing headers when present.
+  // Desktop can authenticate by signature even if the stale remote session token is dropped
+  // during explicit cross-device routing.
+  if (nonce) {
+    headers['x-aglit-request-nonce'] = nonce;
+  }
+  if (signature) {
+    headers['x-aglit-request-signature'] = signature;
+  }
+  if (encrypted) {
+    headers['x-aglit-encrypted'] = encrypted;
   }
   return { remoteSession, source };
 };

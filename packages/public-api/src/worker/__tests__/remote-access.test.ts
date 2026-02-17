@@ -196,7 +196,11 @@ describe('Multi-device remote access', () => {
     );
 
     expect(response.status).toBe(200);
-    const json = (await response.json()) as { success: boolean; deviceId: string; totalDevices: number };
+    const json = (await response.json()) as {
+      success: boolean;
+      deviceId: string;
+      totalDevices: number;
+    };
     expect(json.success).toBe(true);
     expect(json.deviceId).toBe('device-abc123');
     expect(json.totalDevices).toBe(1);
@@ -685,5 +689,159 @@ describe('Agent archive publishing', () => {
       'arrayBuffer'
     );
     expect(stored).toBeNull();
+  });
+});
+
+describe('Remote user proxy signing behavior', () => {
+  let userRegistry: InMemoryKV;
+  let tunnelRegistry: InMemoryKV;
+  let subscriptionRegistry: InMemoryKV;
+  let emailToUserIdRegistry: InMemoryKV;
+  let agentStore: InMemoryKV;
+
+  const baseHeaders = {
+    'Content-Type': 'application/json',
+    Cookie: 'aglit_session_id=session-123; aglit_csrf_token=csrf-token',
+    'X-AGLIT-CSRF': 'csrf-token',
+  };
+
+  const createEnv = () => ({
+    USER_REGISTRY: userRegistry,
+    USER_TUNNELS: tunnelRegistry,
+    USER_SESSIONS: createInMemoryKV(),
+    SUBSCRIPTION_REGISTRY: subscriptionRegistry,
+    EMAIL_TO_USER_ID: emailToUserIdRegistry,
+    ENTERPRISE_SEATS: createInMemoryKV(),
+    AGENT_STORE: agentStore,
+    ENVIRONMENT: 'test',
+    GOOGLE_CLIENT_ID: 'client',
+    GOOGLE_CLIENT_SECRET: 'secret',
+    DOMAIN_NAME: 'example.aglit.ai',
+    STRIPE_SECRET_KEY: 'sk_test_dummy',
+  });
+
+  const sha256Hex = async (value: string): Promise<string> => {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest))
+      .map(byte => byte.toString(16).padStart(2, '0'))
+      .join('');
+  };
+
+  beforeEach(() => {
+    userRegistry = createInMemoryKV();
+    tunnelRegistry = createInMemoryKV();
+    subscriptionRegistry = createInMemoryKV();
+    emailToUserIdRegistry = createInMemoryKV();
+    agentStore = createInMemoryKV();
+    currentUserId = 'user-123';
+    jest.clearAllMocks();
+  });
+
+  it('reproduces signature_required when a stale cross-device session is dropped', async () => {
+    const env = createEnv();
+    await env.USER_TUNNELS.put(
+      'user-123',
+      JSON.stringify({
+        userId: 'user-123',
+        enabled: true,
+        devices: [
+          {
+            deviceId: 'device-mac',
+            deviceName: 'Mac',
+            tunnelUrl: 'https://mac-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-01T00:00:00.000Z',
+          },
+          {
+            deviceId: 'device-win',
+            deviceName: 'Windows',
+            tunnelUrl: 'https://win-tunnel.example.com',
+            enabled: true,
+            updatedAt: '2026-01-02T00:00:00.000Z',
+          },
+        ],
+      })
+    );
+
+    const staleMacToken = 'mac-session-token';
+    const staleMacHash = await sha256Hex(staleMacToken);
+    await env.USER_SESSIONS.put(
+      `remote-session-device:user-123:${staleMacHash}`,
+      JSON.stringify({ deviceId: 'device-mac' })
+    );
+
+    let forwardedRemoteSession: string | null = null;
+    let forwardedNonce: string | null = null;
+    let forwardedSignature: string | null = null;
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const request = typeof input === 'string' ? null : (input as Request);
+      const url = typeof input === 'string' ? input : (request?.url ?? '');
+
+      if (
+        url.includes('win-tunnel.example.com') &&
+        url.includes('/remote-access/user/api/agents')
+      ) {
+        forwardedRemoteSession =
+          request?.headers.get('x-aglit-remote-session') ??
+          request?.headers.get('X-Aglit-Remote-Session') ??
+          null;
+        forwardedNonce =
+          request?.headers.get('x-aglit-request-nonce') ??
+          request?.headers.get('X-Aglit-Request-Nonce') ??
+          null;
+        forwardedSignature =
+          request?.headers.get('x-aglit-request-signature') ??
+          request?.headers.get('X-Aglit-Request-Signature') ??
+          null;
+
+        if (forwardedNonce && forwardedSignature) {
+          return new Response(JSON.stringify({ agents: [] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+
+        return new Response(
+          JSON.stringify({
+            authenticated: false,
+            requiresTwoFactor: true,
+            reason: 'signature_required',
+          }),
+          {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }
+        );
+      }
+
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+
+    const response = await app.fetch(
+      new Request('https://app.aglit.ai/me/agents?deviceId=device-win', {
+        method: 'GET',
+        headers: new Headers({
+          ...baseHeaders,
+          'X-Aglit-Remote-Session': staleMacToken,
+        }),
+      }),
+      env
+    );
+
+    const payload = (await response.json()) as {
+      authenticated?: boolean;
+      requiresTwoFactor?: boolean;
+      reason?: string;
+    };
+    expect(forwardedRemoteSession).toBeNull();
+    expect(forwardedNonce).toBeNull();
+    expect(forwardedSignature).toBeNull();
+    expect(response.status).toBe(401);
+    expect(payload.reason).toBe('signature_required');
+    expect(payload.requiresTwoFactor).toBe(true);
+    fetchSpy.mockRestore();
   });
 });
