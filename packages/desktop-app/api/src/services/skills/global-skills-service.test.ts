@@ -29,6 +29,8 @@ describe('global-skills-service seed skills', () => {
     const byId = new Map(skills.map(skill => [skill.id, skill]));
     const googleSheets = byId.get('seed_custom_web_google_sheets');
     const google = byId.get('seed_custom_web_google');
+    const gmail = byId.get('seed_custom_web_gmail');
+    const googleCalendar = byId.get('seed_custom_web_google_calendar');
     const youtube = byId.get('seed_custom_web_youtube');
     const comfyUi = byId.get('seed_custom_comfy_ui');
     const chatgpt = byId.get('seed_custom_web_chatgpt');
@@ -43,6 +45,8 @@ describe('global-skills-service seed skills', () => {
 
     expect(googleSheets).toBeDefined();
     expect(google).toBeDefined();
+    expect(gmail).toBeDefined();
+    expect(googleCalendar).toBeDefined();
     expect(youtube).toBeDefined();
     expect(comfyUi).toBeDefined();
     expect(chatgpt).toBeDefined();
@@ -63,6 +67,17 @@ describe('global-skills-service seed skills', () => {
     expect(sheetsActions.has('open_sheet')).toBe(true);
     expect(sheetsActions.has('ask_gemini')).toBe(true);
     expect(sheetsActions.has('modify_sheet')).toBe(true);
+
+    const gmailActions = new Set((gmail?.actions || []).map(action => action.name));
+    expect(gmailActions.has('list_messages')).toBe(true);
+    expect(gmailActions.has('compose_email')).toBe(true);
+    expect(gmailActions.has('send_email')).toBe(true);
+
+    const calendarActions = new Set((googleCalendar?.actions || []).map(action => action.name));
+    expect(calendarActions.has('list_events')).toBe(true);
+    expect(calendarActions.has('create_event')).toBe(true);
+    expect(calendarActions.has('invite_attendees')).toBe(true);
+    expect(calendarActions.has('send_invite')).toBe(true);
 
     const youtubeActions = new Set((youtube?.actions || []).map(action => action.name));
     expect(youtubeActions.has('play')).toBe(true);
@@ -109,6 +124,8 @@ describe('global-skills-service seed skills', () => {
     };
     expect(Array.isArray(stored.seededPresetIds)).toBe(true);
     expect(stored.seededPresetIds).toContain('seed_custom_web_google_sheets');
+    expect(stored.seededPresetIds).toContain('seed_custom_web_gmail');
+    expect(stored.seededPresetIds).toContain('seed_custom_web_google_calendar');
     expect(stored.seededPresetIds).toContain('seed_custom_web_youtube');
     expect(stored.seededPresetIds).toContain('seed_custom_comfy_ui');
     expect(stored.seededPresetIds).toContain('seed_custom_musescore');

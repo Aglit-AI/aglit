@@ -149,6 +149,7 @@ describe('Skills real ChatGPT + Meshy E2E', () => {
         'Required proof: call p1_file action="view" for cleaned PNG and downloaded 3D model.',
         'End with MODEL_PATH=<absolute-path> and STATUS=SUCCESS.',
       ].join('\n');
+      const requestedSessionId = `skills-meshy-real-${Date.now()}`;
 
       const sendResult = await harness.executeTool(
         'p1_chat',
@@ -161,8 +162,8 @@ describe('Skills real ChatGPT + Meshy E2E', () => {
         } as any,
         'root-agent',
         {
-          sessionId: null,
-          timeout: 60_000,
+          sessionId: requestedSessionId,
+          timeout: 180_000,
           reason: 'Real skills E2E: ChatGPT edit + Meshy generate',
         }
       );
@@ -178,6 +179,9 @@ describe('Skills real ChatGPT + Meshy E2E', () => {
 
       if (!sessionId) {
         throw new Error('No sessionId returned from send_message');
+      }
+      if (sessionId !== requestedSessionId) {
+        throw new Error(`Expected requested sessionId ${requestedSessionId} but got ${sessionId}`);
       }
 
       const deadline = Date.now() + 18 * 60 * 1000;

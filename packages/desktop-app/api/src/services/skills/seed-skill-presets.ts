@@ -172,7 +172,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
         name: 'open',
         description: 'Open Meshy workspace',
         content:
-          'If already on a usable Meshy workspace tab, reuse it. Otherwise navigate once to https://www.meshy.ai/workspace and verify workspace is ready.',
+          'If already on a usable Meshy workspace tab, reuse it. Otherwise navigate once to https://www.meshy.ai/workspace and verify workspace is ready. Do not navigate to guessed subpaths like /workspace/image-to-3d. If you ever hit a 404 or "page not found", immediately return to https://www.meshy.ai/workspace.',
         tags: ['meshy', 'open', 'workspace'],
       },
       {
@@ -203,7 +203,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
         name: 'create_3d_from_image',
         description: 'Generate 3D model from reference image',
         content:
-          'Use one Meshy workspace tab. Dismiss onboarding once if present ("Skip for now"). Upload the cleaned PNG, set prompt if provided, click Generate once, then wait 30 seconds before polling every 15 seconds (up to completion timeout) for a newly generated asset/downloadable model. Download GLB (or requested format) once and capture the saved file path. Only call check_download_progress when you have a streamId from download_file. Avoid repeated list_tabs/switch_tab loops after workspace is established.',
+          'Use one Meshy workspace tab at https://www.meshy.ai/workspace. If a "Getting Started" modal appears, click "Skip for now" first. Stay on workspace; do not jump to guessed paths (especially /workspace/image-to-3d). Use valid CSS selectors only (query_dom does not support :has-text). Upload the cleaned PNG via the visible upload/drop area or file input, set prompt if provided, click Generate once, then wait 30 seconds before polling every 15 seconds (up to completion timeout) for the newest generated asset/downloadable model. Download GLB (or requested format) once, track download via streamId, and wait until check_download_progress returns completed with a saved file path. Only call check_download_progress when you have a streamId from download_file. Required completion proof before success: call p1_file action="view" on the downloaded model path and include MODEL_PATH=<absolute-path> in the final response. If generation/download never reaches completed state, return STATUS=FAILED with the blocking step.',
         tags: [
           'meshy',
           'create',

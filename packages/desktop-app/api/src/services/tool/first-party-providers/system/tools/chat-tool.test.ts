@@ -519,6 +519,76 @@ describe('ChatTool', () => {
   });
 
   describe('send_message follow-up', () => {
+    it('should create a new chat when context sessionId has no conversation history', async () => {
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      const sessionPath = path.join(
+        TEST_USER_DATA_PATH,
+        'agents',
+        'test-agent',
+        'sessions',
+        'context-seeded-session'
+      );
+      const conversationPath = path.join(sessionPath, 'conversation.jsonl');
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target === sessionPath) return true;
+        if (target === conversationPath) return false;
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Start a new chat using context session id',
+          agent_id: 'test-agent',
+          await_response: false,
+        } as any,
+        { agentId: 'root-agent', sessionId: 'context-seeded-session' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockSessionManager.initializeSession).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'context-seeded-session',
+        })
+      );
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          agentId: 'test-agent',
+          sessionId: 'context-seeded-session',
+          provider: 'gemini',
+        })
+      );
+      expect(result._meta?.sessionId).toBe('context-seeded-session');
+
+      scheduleSpy.mockRestore();
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
+    it('should reject explicit missing session_id instead of creating a new chat', async () => {
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Follow up message',
+          session_id: 'missing-session',
+          agent_id: 'test-agent',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      expect(result.isError).toBe(true);
+      expect(result.content[0]).toMatchObject({
+        type: 'text',
+        text: expect.stringContaining('does not exist'),
+      });
+    });
+
     it('should invoke provider using existing session_id', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const { loadConversationHistory } = await import('./chat-history-service');

@@ -383,7 +383,11 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult('No chat provider configured.');
     }
 
-    const sessionId = this.resolveSessionId(args.session_id, context);
+    const explicitSessionId =
+      typeof args.session_id === 'string' && args.session_id.trim().length > 0
+        ? args.session_id.trim()
+        : null;
+    const sessionId = explicitSessionId ?? this.resolveSessionId(undefined, context);
 
     // Hidden mode: sessionId='hidden' means no session directory, just invoke and return
     if (sessionId === 'hidden') {
@@ -407,8 +411,31 @@ export class ChatTool extends ChatInvocationTool {
       );
     }
 
-    // If session_id exists, this is a follow-up; otherwise create new session
+    // Route to follow-up only when a real chat history already exists.
+    // Context session IDs may be pre-seeded for tool execution before any chat messages are sent.
     if (sessionId) {
+      const sessionPath = this.getSessionPath(agentId, sessionId);
+      const hasConversationHistory = this.sessionExists(sessionPath);
+
+      if (!hasConversationHistory && explicitSessionId) {
+        return this.createErrorResult(
+          `Session '${sessionId}' does not exist for agent '${agentId}'. Omit session_id to create a new chat session.`
+        );
+      }
+
+      if (!hasConversationHistory) {
+        return this.createChat(
+          args as SendMessageTextInput,
+          agentId,
+          agentConfig,
+          provider,
+          context,
+          awaitResponse,
+          awaitFinalMessage,
+          sessionId
+        );
+      }
+
       return this.sendFollowUp(
         args as SendMessageTextInput,
         agentId,
@@ -452,16 +479,40 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult(`Audio file not found: ${rawPath}`);
     }
 
-    const sessionId = this.resolveSessionId(args.session_id, context);
+    const explicitSessionId =
+      typeof args.session_id === 'string' && args.session_id.trim().length > 0
+        ? args.session_id.trim()
+        : null;
+    const sessionId = explicitSessionId ?? this.resolveSessionId(undefined, context);
     let sessionPath: string;
     let createdSessionId = sessionId;
+    let createdNewSession = false;
     if (sessionId) {
-      sessionPath = this.assertSessionExists(agentId, sessionId);
+      const existingSessionPath = this.getSessionPath(agentId, sessionId);
+      const hasConversationHistory = this.sessionExists(existingSessionPath);
+
+      if (!hasConversationHistory && explicitSessionId) {
+        return this.createErrorResult(
+          `Session '${sessionId}' does not exist for agent '${agentId}'. Omit session_id to create a new chat session.`
+        );
+      }
+
+      if (hasConversationHistory) {
+        sessionPath = this.assertSessionExists(agentId, sessionId);
+      } else {
+        const created = await this.createNewSession(agentId, agentConfig, sessionId);
+        createdSessionId = created.sessionId;
+        sessionPath = created.sessionPath;
+        createdNewSession = true;
+      }
     } else {
       const created = await this.createNewSession(agentId, agentConfig);
       createdSessionId = created.sessionId;
       sessionPath = created.sessionPath;
+      createdNewSession = true;
+    }
 
+    if (createdNewSession) {
       const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
       const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
       const visionProviderForSession =
@@ -484,13 +535,13 @@ export class ChatTool extends ChatInvocationTool {
         agentConfig.version ?? null
       );
 
-      if (args.enable_agent_mode === true) {
+      if (args.enable_agent_mode === true && createdSessionId) {
         await this.enableAgentMode(createdSessionId, sessionPath);
         await this.persistSessionProjectPath(sessionPath);
       }
     }
 
-    if (args.enable_agent_mode === true && sessionId) {
+    if (args.enable_agent_mode === true && sessionId && !createdNewSession) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -562,13 +613,18 @@ export class ChatTool extends ChatInvocationTool {
     provider: Provider,
     context?: ToolExecutionContext,
     awaitResponse: boolean = false,
-    awaitFinalMessage: boolean = false
+    awaitFinalMessage: boolean = false,
+    preferredSessionId?: string
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
     const normalizedSessionContext = sessionContextValue.length > 0 ? sessionContextValue : null;
 
-    const { sessionId, sessionPath } = await this.createNewSession(agentId, agentConfig);
+    const { sessionId, sessionPath } = await this.createNewSession(
+      agentId,
+      agentConfig,
+      preferredSessionId
+    );
 
     const visionProviderForSession =
       agentConfig.providerSettings?.visionProvider ??
@@ -1244,8 +1300,12 @@ export class ChatTool extends ChatInvocationTool {
 
   // Helper methods
 
-  private async createNewSession(agentId: string, agentConfig: AgentConfig) {
-    const sessionId = this.generateSessionId();
+  private async createNewSession(
+    agentId: string,
+    agentConfig: AgentConfig,
+    preferredSessionId?: string
+  ) {
+    const sessionId = preferredSessionId ?? this.generateSessionId();
     const sessionPath = await this.sessionManager.initializeSession({
       agentId,
       sessionId,
