@@ -405,7 +405,7 @@ export function useRemoteCameraCapture({
       videoRef.current = null;
       canvasRef.current = null;
 
-      const streamId = state.streamId;
+      const streamId = state.streamId ?? pendingRequestRef.current?.streamId ?? null;
 
       // Notify server
       if (sessionId && streamId) {
@@ -466,7 +466,8 @@ export function useRemoteCameraCapture({
 
       // Notify server that camera stopped (fire and forget)
       const currentSessionId = sessionIdRef.current;
-      const currentStreamId = stateRef.current.streamId;
+      const currentStreamId =
+        stateRef.current.streamId ?? pendingRequestRef.current?.streamId ?? null;
       if (currentSessionId && currentStreamId) {
         const stopEndpoint =
           chatAPI.getContext() === 'public-remote'
