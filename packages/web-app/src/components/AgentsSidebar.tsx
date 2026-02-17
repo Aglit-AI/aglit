@@ -114,6 +114,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       const builderPath = buildUserChatPath(ROOT_AGENT_ID, {
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+        mode: 'text',
       });
       window.location.assign(builderPath);
       return;
@@ -121,7 +122,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
 
     // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
     const examplePhraseFilter = agent.id === ROOT_AGENT_ID ? 'hero' : undefined;
-    const targetUrl = buildUserChatPath(agent.id, { examplePhraseFilter });
+    const targetUrl = buildUserChatPath(agent.id, { examplePhraseFilter, mode: 'text' });
     window.location.assign(targetUrl);
   };
 

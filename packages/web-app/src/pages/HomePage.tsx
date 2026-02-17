@@ -377,6 +377,7 @@ function MarketingHomePage() {
       const path = buildUserChatPath(ROOT_AGENT_ID, {
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+        mode: 'text',
       });
       const url = new URL(path, window.location.origin);
       window.location.assign(url.toString());

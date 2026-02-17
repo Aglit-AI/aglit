@@ -1449,61 +1449,8 @@ print('OK' if result else 'FAIL')
   return { ready: false, needsReinstall: true };
 }
 
-async function ensureKokoroEnvironment(): Promise<void> {
-  // macOS uses the bundled Swift kokoro-tts-helper, skip Python setup
-  if (process.platform === 'darwin') {
-    environmentVerified = true;
-    return;
-  }
-  const packagedRuntime = !PathManager.isDevMode();
-
-  // Fix pyvenv.cfg if it was created on a different platform (e.g., synced from macOS to Windows)
-  fixVenvConfig('kokoro-tts');
-
-  // Return immediately if already verified
-  if (environmentVerified) {
-    return;
-  }
-
-  // Return existing setup promise if already in progress
-  if (setupPromise) {
-    return setupPromise;
-  }
-
-  // Check if environment already exists and is ready (only once)
-  const initialCheck = await checkKokoroEnvironment();
-  if (initialCheck.ready) {
-    environmentVerified = true; // Cache success to avoid repeat checks
-    return;
-  }
-
-  if (packagedRuntime) {
-    setupPromise = (async () => {
-      const startWait = Date.now();
-      while (Date.now() - startWait < 120000) {
-        const check = await checkKokoroEnvironment();
-        if (check.ready) {
-          environmentVerified = true;
-          return;
-        }
-        await delay(2000);
-      }
-      throw new Error(
-        `Kokoro Python environment at ${getVenvDir()} is not ready. ` +
-          'This packaged build requires bundled runtime assets (tts.tar.gz) extracted at startup.'
-      );
-    })();
-
-    try {
-      await setupPromise;
-      return;
-    } finally {
-      setupPromise = null;
-    }
-  }
-
-  // Create the setup promise
-  setupPromise = (async () => {
+function createKokoroSetupPromise(): Promise<void> {
+  return (async () => {
     const releaseLock = acquireKokoroInstallLock();
     try {
       const recheck = await checkKokoroEnvironment();
@@ -1665,17 +1612,90 @@ async function ensureKokoroEnvironment(): Promise<void> {
 
       environmentVerified = true;
       console.log('✅ Kokoro TTS environment ready');
-    } catch (error) {
-      setupPromise = null; // Reset so it can be retried
-      throw error;
     } finally {
       releaseLock();
     }
   })();
-
-  return setupPromise;
 }
 
+async function ensureKokoroEnvironment(): Promise<void> {
+  // macOS uses the bundled Swift kokoro-tts-helper, skip Python setup
+  if (process.platform === 'darwin') {
+    environmentVerified = true;
+    return;
+  }
+  const packagedRuntime = !PathManager.isDevMode();
+
+  // Fix pyvenv.cfg if it was created on a different platform (e.g., synced from macOS to Windows)
+  fixVenvConfig('kokoro-tts');
+
+  // Return immediately if already verified
+  if (environmentVerified) {
+    return;
+  }
+
+  // Return existing setup promise if already in progress
+  if (setupPromise) {
+    return setupPromise;
+  }
+
+  // Check if environment already exists and is ready (only once)
+  const initialCheck = await checkKokoroEnvironment();
+  if (initialCheck.ready) {
+    environmentVerified = true; // Cache success to avoid repeat checks
+    return;
+  }
+
+  if (packagedRuntime) {
+    setupPromise = (async () => {
+      const startWait = Date.now();
+      while (Date.now() - startWait < 120000) {
+        const check = await checkKokoroEnvironment();
+        if (check.ready) {
+          environmentVerified = true;
+          return true;
+        }
+        await delay(2000);
+      }
+      return false;
+    })().then(readyAfterWait => {
+      if (!readyAfterWait) {
+        throw new Error(
+          `Kokoro Python environment at ${getVenvDir()} is not ready. ` +
+            'This packaged build requires bundled runtime assets (tts.tar.gz) extracted at startup.'
+        );
+      }
+    });
+
+    try {
+      await setupPromise;
+      return;
+    } catch (waitError) {
+      const allowBootstrap = (process.env.AGLIT_KOKORO_BOOTSTRAP_VENV || '').trim() !== '0';
+      if (!allowBootstrap) {
+        throw waitError;
+      }
+
+      console.warn(
+        '⚠️ [KokoroBridge] Runtime extraction did not make Kokoro ready; attempting bootstrap install...'
+      );
+      try {
+        fs.rmSync(getVenvDir(), { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup errors before bootstrap install attempt.
+      }
+    } finally {
+      setupPromise = null;
+    }
+  }
+
+  setupPromise = createKokoroSetupPromise();
+  try {
+    await setupPromise;
+  } finally {
+    setupPromise = null;
+  }
+}
 async function downloadKokoroModels(): Promise<void> {
   // Keep in sync with checkKokoroEnvironment(). These sizes are intentionally high to
   // force a re-download if a previous download was interrupted.

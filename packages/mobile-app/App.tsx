@@ -8240,6 +8240,7 @@ true;
         agentId: resolvedAgent.agentId,
         sessionId: conversation.id,
         title: conversation.title || conversation.agentName,
+        mode: 'chat',
       });
     },
     [ensureRemoteSessionForDevice, openTwoFactorDialogForDevice, queueActiveChat]

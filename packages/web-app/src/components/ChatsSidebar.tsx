@@ -3,6 +3,7 @@
  * with real-time status indicators for active and pending sessions.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
 import type { components } from '@aglit-ai/types';
 
 import anywhereAccessScreenshot from '../assets/anywhere-access-setup.png';
@@ -387,12 +388,15 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
         sessionId: conversation.id,
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+        mode: 'text',
       });
       window.location.assign(builderPath);
       return;
     }
 
-    window.location.assign(buildUserChatPath(conversation.agentId, conversation.id));
+    window.location.assign(
+      buildUserChatPath(conversation.agentId, { sessionId: conversation.id, mode: 'text' })
+    );
   };
 
   const handleSearchResultClick = useCallback(
@@ -405,11 +409,14 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
           sessionId: result.sessionId,
           context: contextPayload.sessionContext,
           examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+          mode: 'text',
         });
         window.location.assign(builderPath);
         return;
       }
-      window.location.assign(buildUserChatPath(result.agentId, result.sessionId));
+      window.location.assign(
+        buildUserChatPath(result.agentId, { sessionId: result.sessionId, mode: 'text' })
+      );
     },
     [clearSearch]
   );

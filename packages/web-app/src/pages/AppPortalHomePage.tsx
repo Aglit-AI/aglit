@@ -347,6 +347,7 @@ export function AppPortalHomePage() {
     const path = buildUserChatPath(ROOT_AGENT_ID, {
       context: contextPayload.sessionContext,
       examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+      mode: 'text',
     });
     const url = new URL(path, window.location.origin);
     window.location.assign(url.toString());
@@ -616,16 +617,17 @@ export function AppPortalHomePage() {
         sessionId: conversation.id,
         context: contextPayload.sessionContext,
         examplePhraseFilter: contextPayload.examplePhraseTagFilter ?? null,
+        mode: 'text',
       });
       const targetUrl = `${APP_CHAT_BASE_URL}${builderPath}`;
       window.location.assign(targetUrl);
       return;
     }
 
-    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(
-      conversation.agentId,
-      conversation.id
-    )}`;
+    const targetUrl = `${APP_CHAT_BASE_URL}${buildUserChatPath(conversation.agentId, {
+      sessionId: conversation.id,
+      mode: 'text',
+    })}`;
 
     window.location.assign(targetUrl);
   }, []);
