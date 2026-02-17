@@ -6128,6 +6128,15 @@ true;
         !!signingKeysRef.current ||
         !!encryptionKeysRef.current ||
         !!derivedAesKeyRef.current;
+      if (needsKeyReset && hasRemoteCredentials && isRetryable) {
+        console.warn(
+          '[loadAgents] Retryable signature mismatch detected, forcing fresh challenge without wiping credentials'
+        );
+        forceNewChallengeRef.current = true;
+        setAgentsError(DEVICE_SETUP_REQUIRED);
+        setAgents([]);
+        return;
+      }
       if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
         console.warn(
           '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
@@ -6348,6 +6357,16 @@ true;
           !!signingKeysRef.current ||
           !!encryptionKeysRef.current ||
           !!derivedAesKeyRef.current;
+        if (needsKeyReset && hasRemoteCredentials && isRetryable) {
+          console.warn(
+            '[loadChats] Retryable signature mismatch detected, forcing fresh challenge without wiping credentials'
+          );
+          forceNewChallengeRef.current = true;
+          setChatsError(DEVICE_SETUP_REQUIRED);
+          setChats([]);
+          setTotalChatCount(0);
+          return;
+        }
         if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
           console.warn(
             '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
