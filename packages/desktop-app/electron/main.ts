@@ -319,13 +319,18 @@ const ORPHAN_PROCESS_PATTERNS = [
   'chrome-native-host.js',
 ];
 
+const normalizeProcessCommand = (command: string): string =>
+  (command || '').toLowerCase().replace(/\\/g, '/');
+
 const isLikelyAglitProcessCommand = (command: string): boolean => {
   if (!command) return false;
-  const normalized = command.toLowerCase();
+  const normalized = normalizeProcessCommand(command);
   return (
     normalized.includes('/aglit ai.app/contents/') ||
     normalized.includes('/aglit ai (dev).app/contents/') ||
     normalized.includes('/aglit-ai/') ||
+    normalized.includes('/aglit ai/aglit ai.exe') ||
+    normalized.includes('/aglit ai (dev)/aglit ai.exe') ||
     normalized.includes('aglit-ai-dev-runtime-emulation') ||
     normalized.includes('aglit-smoke-release-userdata')
   );
@@ -484,6 +489,42 @@ const waitForPortToFree = async (port: number, attempts = 12, delayMs = 250): Pr
 };
 
 const resolveListeningPidsForPort = async (port: number): Promise<number[]> => {
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execAsync('netstat -ano -p tcp');
+      const pids = new Set<number>();
+      const lines = (stdout || '').split(/\r?\n/);
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line || !line.toUpperCase().startsWith('TCP')) {
+          continue;
+        }
+
+        const parts = line.split(/\s+/);
+        if (parts.length < 5) {
+          continue;
+        }
+
+        const localAddress = parts[1] || '';
+        const state = (parts[3] || '').toUpperCase();
+        const pidRaw = parts[4] || '';
+        if (!localAddress.endsWith(`:${port}`) || state !== 'LISTENING') {
+          continue;
+        }
+
+        const pid = Number.parseInt(pidRaw, 10);
+        if (Number.isFinite(pid) && pid > 0 && pid !== process.pid) {
+          pids.add(pid);
+        }
+      }
+
+      return Array.from(pids);
+    } catch {
+      return [];
+    }
+  }
+
   if (process.platform !== 'darwin' && process.platform !== 'linux') {
     return [];
   }
@@ -502,6 +543,29 @@ const resolveListeningPidsForPort = async (port: number): Promise<number[]> => {
 };
 
 const resolveProcessCommand = async (pid: number): Promise<string> => {
+  if (process.platform === 'win32') {
+    try {
+      const { stdout } = await execAsync(
+        `powershell -NoProfile -Command "$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}' -ErrorAction SilentlyContinue; if ($p) { $p.CommandLine }"`
+      );
+      const commandLine = (stdout || '').trim();
+      if (commandLine) {
+        return commandLine;
+      }
+    } catch {
+      // Fall through to Get-Process fallback.
+    }
+
+    try {
+      const { stdout } = await execAsync(
+        `powershell -NoProfile -Command "$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.Path }"`
+      );
+      return (stdout || '').trim();
+    } catch {
+      return '';
+    }
+  }
+
   try {
     const { stdout } = await execAsync(`/bin/ps -p ${pid} -o command=`);
     return (stdout || '').trim();
@@ -512,10 +576,14 @@ const resolveProcessCommand = async (pid: number): Promise<string> => {
 
 const isAglitProcessCommand = (command: string): boolean => {
   if (!command) return false;
+  const normalized = normalizeProcessCommand(command);
   return (
-    command.includes('Aglit AI.app/Contents/') ||
-    command.includes('Aglit AI (Dev).app/Contents/') ||
-    command.includes('/dist-electron/desktop-app/')
+    normalized.includes('/aglit ai.app/contents/') ||
+    normalized.includes('/aglit ai (dev).app/contents/') ||
+    normalized.includes('/dist-electron/desktop-app/') ||
+    normalized.includes('/aglit ai/aglit ai.exe') ||
+    normalized.includes('/aglit ai (dev)/aglit ai.exe') ||
+    normalized.includes('/release/win-unpacked/')
   );
 };
 
@@ -524,9 +592,6 @@ const isAglitProcessCommand = (command: string): boolean => {
  * This helps recover from crashed/stranded instances that still hold listeners.
  */
 const cleanupStaleStartupListeners = async (): Promise<void> => {
-  if (process.platform !== 'darwin' && process.platform !== 'linux') {
-    return;
-  }
   if (process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP === '1') {
     return;
   }

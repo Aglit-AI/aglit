@@ -5098,10 +5098,12 @@ export function useChatDialogController({
         // Force refresh SSE manager to ensure latest session status is shown
         sseSubscriptionManager.forceRefresh();
 
-        // Skip hydration if initialSession already has messages - use it directly
-        // This avoids slow tool execution when opening recent chats from sidebar
+        // Skip hydration if initialSession already has messages in local desktop mode.
+        // Remote chat can restore stale cached snapshots, so always force a fresh hydrate there.
         const hasInitialMessages = (initialSession?.messages?.length ?? 0) > 0;
-        if (hasInitialMessages && initialSession?.id === targetSessionId) {
+        const shouldSkipHydration =
+          !sessionApiConfig && hasInitialMessages && initialSession?.id === targetSessionId;
+        if (shouldSkipHydration) {
           hydratedSessionsRef.current.add(targetSessionId);
         } else {
           hydratedSessionsRef.current.delete(targetSessionId);
@@ -8765,11 +8767,26 @@ export function useChatDialogController({
       setPendingToolApproval(null);
     }
 
-    const pendingExecutions = (
-      currentSession?.toolExecutions ??
-      initialSession?.toolExecutions ??
-      []
-    ).filter(isPendingApprovalExecution);
+    const pendingExecutionCandidates = (() => {
+      const candidates = [
+        ...(currentSession?.toolExecutions ?? []),
+        ...(initialSession?.toolExecutions ?? []),
+      ];
+      if (candidates.length <= 1) {
+        return candidates;
+      }
+      const dedupedById = new Map<string, ToolExecutionRecord>();
+      const withoutId: ToolExecutionRecord[] = [];
+      for (const execution of candidates) {
+        if (typeof execution.id === 'string' && execution.id.trim().length > 0) {
+          dedupedById.set(execution.id, execution);
+        } else {
+          withoutId.push(execution);
+        }
+      }
+      return [...dedupedById.values(), ...withoutId];
+    })();
+    const pendingExecutions = pendingExecutionCandidates.filter(isPendingApprovalExecution);
     if (pendingExecutions.length > 0) {
       const latestPendingExecution = pendingExecutions[pendingExecutions.length - 1];
       const fallbackApproval = buildPausedActionFromPendingExecution({
@@ -8788,7 +8805,12 @@ export function useChatDialogController({
       }
     }
 
-    if (!storeActiveSession?.hasPendingApproval) {
+    const hasPendingApprovalHint = Boolean(
+      storeActiveSession?.hasPendingApproval ||
+      currentSession?.sessionContext?.hasPendingApproval ||
+      initialSession?.sessionContext?.hasPendingApproval
+    );
+    if (!hasPendingApprovalHint) {
       delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
       return;
     }
@@ -8810,12 +8832,14 @@ export function useChatDialogController({
     storeActiveSession?.pausedAction,
     currentSession?.pausedAction,
     currentSession?.toolExecutions,
+    currentSession?.sessionContext?.hasPendingApproval,
     currentSession?.id,
     currentSession?.agentId,
     agentId,
     sessionId,
     initialSession?.id,
     initialSession?.toolExecutions,
+    initialSession?.sessionContext?.hasPendingApproval,
     storeSessionKey,
     pendingToolApproval?.id,
     pendingToolApproval?.status,
