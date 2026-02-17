@@ -1261,6 +1261,13 @@ class SessionEventsManager {
       typeof (event as { type?: unknown }).type === 'string'
         ? ((event as { type?: string }).type ?? '').toLowerCase()
         : 'event';
+
+    // Live stream payloads are high-frequency and often omit top-level timestamps/tool IDs.
+    // Deduplicating them by coarse keys (type + streamId) drops real frame updates.
+    if (type === 'live_stream_event' || type === 'live_stream_snapshot') {
+      return null;
+    }
+
     const rawTimestamp = (event as { timestamp?: unknown }).timestamp;
     const timestamp =
       typeof rawTimestamp === 'number'
