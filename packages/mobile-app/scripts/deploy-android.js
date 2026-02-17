@@ -20,8 +20,12 @@ function loadEnvFile(envPath, options = {}) {
   const { override = false } = options;
   if (fs.existsSync(envPath)) {
     const envContent = fs.readFileSync(envPath, 'utf8');
-    envContent.split('\n').forEach(line => {
-      const match = line.match(/^([^=:#]+)=(.*)$/);
+    envContent.split(/\r?\n/).forEach(line => {
+      const trimmedLine = line.trim();
+      if (!trimmedLine || trimmedLine.startsWith('#')) {
+        return;
+      }
+      const match = trimmedLine.match(/^([^=:#]+)=(.*)$/);
       if (match) {
         const key = match[1].trim();
         const value = match[2].trim();
@@ -104,7 +108,32 @@ function sanitizeCommand(command) {
       .replace(/--(storepass|keypass)\s+"[^"]+"/g, '--$1 "***"')
       // Some tools accept raw password flags too.
       .replace(/(?:--|-)(password|pass)\s+"[^"]+"/gi, (_, flag) => `-${flag} "***"`)
+      .replace(/-PANDROID_KEYSTORE_PASSWORD=("[^"]*"|\S+)/g, '-PANDROID_KEYSTORE_PASSWORD=***')
+      .replace(/-PANDROID_KEY_PASSWORD=("[^"]*"|\S+)/g, '-PANDROID_KEY_PASSWORD=***')
   );
+}
+
+function quoteShellArg(value) {
+  const stringValue = String(value ?? '');
+  if (process.platform === 'win32') {
+    return `"${stringValue.replace(/"/g, '""')}"`;
+  }
+  return `'${stringValue.replace(/'/g, `'\"'\"'`)}'`;
+}
+
+function buildGradleSigningArgs() {
+  const keystorePassword = process.env.ANDROID_KEYSTORE_PASSWORD;
+  if (!keystorePassword) {
+    return '';
+  }
+
+  const keyAlias = process.env.ANDROID_KEY_ALIAS || 'aglit-ai';
+  const keyPassword = process.env.ANDROID_KEY_PASSWORD || keystorePassword;
+  return [
+    `-PANDROID_KEYSTORE_PASSWORD=${quoteShellArg(keystorePassword)}`,
+    `-PANDROID_KEY_ALIAS=${quoteShellArg(keyAlias)}`,
+    `-PANDROID_KEY_PASSWORD=${quoteShellArg(keyPassword)}`,
+  ].join(' ');
 }
 
 function base64UrlEncode(value) {
@@ -608,7 +637,12 @@ function buildAAB() {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  run(`${gradlew} bundleRelease`, { cwd: ANDROID_PROJECT_PATH, env });
+  const signingArgs = buildGradleSigningArgs();
+  run(`${gradlew} --no-daemon bundleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
+    cwd: ANDROID_PROJECT_PATH,
+    env,
+    sanitize: true,
+  });
 
   const aabPath = path.join(
     ANDROID_PROJECT_PATH,
@@ -651,7 +685,12 @@ function buildAPK() {
   }
 
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
-  run(`${gradlew} assembleRelease`, { cwd: ANDROID_PROJECT_PATH, env });
+  const signingArgs = buildGradleSigningArgs();
+  run(`${gradlew} --no-daemon assembleRelease${signingArgs ? ` ${signingArgs}` : ''}`, {
+    cwd: ANDROID_PROJECT_PATH,
+    env,
+    sanitize: true,
+  });
 
   const apkPath = path.join(
     ANDROID_PROJECT_PATH,
@@ -1041,7 +1080,11 @@ async function main() {
   try {
     if (!submitOnly) {
       if (syncGoogleServices) {
-        await syncGoogleServicesFromFirebaseViaGcloud();
+        if (isDryRun) {
+          log('Dry run: would sync google-services.json from Firebase via gcloud');
+        } else {
+          await syncGoogleServicesFromFirebaseViaGcloud();
+        }
       }
       validateGoogleSignInAndroidConfig();
     }

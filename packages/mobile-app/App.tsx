@@ -6016,6 +6016,22 @@ true;
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'google' });
 
+      if (Platform.OS === 'android') {
+        try {
+          await startAndroidGoogleBrowserOAuthFallback();
+          logAppEvent('signin_fallback_started', {
+            provider: 'google',
+            reason: 'android_primary_browser_oauth',
+          });
+          return;
+        } catch (browserOAuthError) {
+          console.error(
+            '[auth] Primary browser OAuth launch failed; retrying with native Google Sign-In',
+            browserOAuthError
+          );
+        }
+      }
+
       if (Platform.OS === 'android' && GoogleSignin.hasPlayServices) {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
