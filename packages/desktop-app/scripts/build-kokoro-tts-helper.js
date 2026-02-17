@@ -34,6 +34,11 @@ const metallibBundlePath = path.join(
   buildConfig,
   'mlx-swift_Cmlx.bundle'
 );
+const REQUIRED_SWIFTPM_BUNDLES = [
+  'KokoroSwift_KokoroSwift.bundle',
+  'MisakiSwift_MisakiSwift.bundle',
+  'ZIPFoundation_ZIPFoundation.bundle',
+];
 
 function log(message) {
   console.log(`[kokoro-tts-helper] ${message}`);
@@ -75,47 +80,50 @@ function resolveUserDataRoot(devBuild) {
   return path.join(xdgConfig, `Aglit AI${suffix}`);
 }
 
-function ensureSwiftBinary() {
-  if (process.platform !== 'darwin') {
-    log('Skipping build (kokoro-tts-helper is macOS-only).');
-    return false;
+function resolveBinaryDeps(targetBinaryPath) {
+  try {
+    if (!fs.existsSync(targetBinaryPath)) {
+      return { needsKokoroSwift: false, needsMisakiSwift: false };
+    }
+    const result = spawnSync('otool', ['-L', targetBinaryPath], { encoding: 'utf8' });
+    const output = `${result.stdout || ''}\n${result.stderr || ''}`;
+    return {
+      needsKokoroSwift: /@rpath\/libKokoroSwift\.dylib/i.test(output),
+      needsMisakiSwift: /@rpath\/libMisakiSwift\.dylib/i.test(output),
+    };
+  } catch {
+    return { needsKokoroSwift: false, needsMisakiSwift: false };
   }
+}
 
-  if (!fs.existsSync(helperSourceDir)) {
-    log(`Source directory not found: ${helperSourceDir}`);
-    return false;
-  }
-
-  // Check if rebuild is needed (skip if binary is up-to-date)
-  if (!forceRebuild() && !needsRebuild(binaryPath, helperSourceDir, 'kokoro-tts-helper')) {
-    return true; // Binary exists and is up-to-date
-  }
-
-  const buildArgs = ['build'];
-  if (!isDevBuild) {
-    buildArgs.push('-c', 'release');
-  }
-  log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
-  const buildResult = spawnSync('swift', buildArgs, {
-    cwd: helperSourceDir,
-    stdio: 'inherit',
-  });
-
-  if (buildResult.error) {
-    throw new Error(
-      `Failed to launch swift build (is Xcode Command Line Tools installed?): ${buildResult.error.message}`
-    );
-  }
-
-  if (buildResult.status !== 0) {
-    throw new Error('Failed to build kokoro-tts-helper (swift build exited with error).');
-  }
+function inspectBuildArtifacts() {
+  const missing = [];
+  const buildDir = path.dirname(binaryPath);
 
   if (!fs.existsSync(binaryPath)) {
-    throw new Error(`Kokoro TTS helper binary not found after build: ${binaryPath}`);
+    missing.push(binaryPath);
+    return { missing };
   }
 
-  // Check if metallib bundle exists - if not, try to copy from known locations
+  const deps = resolveBinaryDeps(binaryPath);
+  if (deps.needsKokoroSwift && !fs.existsSync(libKokoroSwiftPath)) {
+    missing.push(libKokoroSwiftPath);
+  }
+  if (deps.needsMisakiSwift && !fs.existsSync(libMisakiSwiftPath)) {
+    missing.push(libMisakiSwiftPath);
+  }
+
+  for (const bundleName of REQUIRED_SWIFTPM_BUNDLES) {
+    const bundlePath = path.join(buildDir, bundleName);
+    if (!fs.existsSync(bundlePath)) {
+      missing.push(bundlePath);
+    }
+  }
+
+  return { missing };
+}
+
+function ensureMetallibBundlePresent() {
   const metallibPath = path.join(metallibBundlePath, 'Contents', 'Resources', 'default.metallib');
   if (!fs.existsSync(metallibPath)) {
     log('Metallib bundle not found, searching for it...');
@@ -172,7 +180,66 @@ function ensureSwiftBinary() {
       throw new Error(`Missing MLX metallib bundle at ${metallibPath}`);
     }
   }
+}
 
+function ensureSwiftBinary() {
+  if (process.platform !== 'darwin') {
+    log('Skipping build (kokoro-tts-helper is macOS-only).');
+    return false;
+  }
+
+  if (!fs.existsSync(helperSourceDir)) {
+    log(`Source directory not found: ${helperSourceDir}`);
+    return false;
+  }
+
+  const missingArtifacts = inspectBuildArtifacts().missing;
+  const shouldRebuild =
+    forceRebuild() ||
+    needsRebuild(binaryPath, helperSourceDir, 'kokoro-tts-helper') ||
+    missingArtifacts.length > 0;
+
+  if (!shouldRebuild) {
+    ensureMetallibBundlePresent();
+    return true;
+  }
+
+  if (missingArtifacts.length > 0) {
+    log(`Missing build artifacts detected, rebuilding:\n  - ${missingArtifacts.join('\n  - ')}`);
+  }
+
+  const buildArgs = ['build'];
+  if (!isDevBuild) {
+    buildArgs.push('-c', 'release');
+  }
+  log(`Building helper via "swift ${buildArgs.join(' ')}" (${buildConfig} mode)...`);
+  const buildResult = spawnSync('swift', buildArgs, {
+    cwd: helperSourceDir,
+    stdio: 'inherit',
+  });
+
+  if (buildResult.error) {
+    throw new Error(
+      `Failed to launch swift build (is Xcode Command Line Tools installed?): ${buildResult.error.message}`
+    );
+  }
+
+  if (buildResult.status !== 0) {
+    throw new Error('Failed to build kokoro-tts-helper (swift build exited with error).');
+  }
+
+  if (!fs.existsSync(binaryPath)) {
+    throw new Error(`Kokoro TTS helper binary not found after build: ${binaryPath}`);
+  }
+
+  const remainingMissing = inspectBuildArtifacts().missing;
+  if (remainingMissing.length > 0) {
+    throw new Error(
+      `Kokoro TTS helper build output is incomplete after swift build:\n  - ${remainingMissing.join('\n  - ')}`
+    );
+  }
+
+  ensureMetallibBundlePresent();
   return true;
 }
 
@@ -192,18 +259,7 @@ function copyBinaryToDist() {
 
   // Copy required dylibs next to the helper binary only when the helper depends on them via @rpath.
   // Some builds link Kokoro/Misaki statically, in which case these dylibs won't exist.
-  const deps = (() => {
-    try {
-      const result = spawnSync('otool', ['-L', binaryPath], { encoding: 'utf8' });
-      const output = `${result.stdout || ''}\n${result.stderr || ''}`;
-      return {
-        needsKokoroSwift: /@rpath\/libKokoroSwift\.dylib/i.test(output),
-        needsMisakiSwift: /@rpath\/libMisakiSwift\.dylib/i.test(output),
-      };
-    } catch {
-      return { needsKokoroSwift: false, needsMisakiSwift: false };
-    }
-  })();
+  const deps = resolveBinaryDeps(binaryPath);
 
   const dylibsToCopy = [];
   if (deps.needsKokoroSwift)

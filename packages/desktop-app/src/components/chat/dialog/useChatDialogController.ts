@@ -2216,6 +2216,8 @@ export function useChatDialogController({
   >({});
   const activeStreamIdRef = useRef<string | null>(null);
   const activeStreamControllerRef = useRef<AbortController | null>(null);
+  // Sessions in retry backoff stay active until retry attempts are exhausted.
+  const retryBackoffSessionsRef = useRef<Set<string>>(new Set());
   const approvalTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const lastToolApprovalAuthAtRef = useRef<number | null>(null);
   // Guard against double-click race condition - blocks duplicate submissions synchronously
@@ -6057,6 +6059,22 @@ export function useChatDialogController({
 
       // Handle stop event
       if (event.type === 'session_stop' || event.type === 'stopped') {
+        if (retryBackoffSessionsRef.current.has(trackedSessionId)) {
+          if (ENABLE_SESSION_DEBUG_LOGS) {
+            sessionDebugLog(() => [
+              '🔁 [ChatDialogController] Ignoring session_stop during retry backoff',
+              { sessionId: trackedSessionId },
+            ]);
+          }
+          sessionEndedRef.current = false;
+          markSessionActive(trackedSessionId, {
+            isStreaming: false,
+            lastActivity: Date.now(),
+          });
+          setLoading(true);
+          return;
+        }
+
         const awaitingUserMessage =
           awaitingUserMessageRef.current[trackedSessionId] === true ||
           hiddenUntilUserMessageRef.current[trackedSessionId] === true;
@@ -8284,42 +8302,73 @@ export function useChatDialogController({
       };
 
       try {
-        await invokeProvider();
-        await hydrateSession(resolvedSessionId, { force: true });
+        const maxRetries = 1;
+        const retryDelayMs = 10000;
 
-        // Backend manages session completion via SSE
-      } catch (error) {
-        // Check if this is an abort error - don't retry those
-        const domExceptionCtor: typeof DOMException | undefined =
-          typeof DOMException !== 'undefined' ? DOMException : undefined;
-        const isAbortError =
-          (domExceptionCtor && error instanceof domExceptionCtor && error.name === 'AbortError') ||
-          (error instanceof Error && error.name === 'AbortError');
-
-        if (isAbortError) {
-          handleError(error);
-        } else {
-          // Retry once after 10 seconds for transient errors
-          console.warn(
-            '⚠️ [ChatDialogController] Provider invocation failed, retrying in 10s...',
-            error
-          );
-          await new Promise(resolve => setTimeout(resolve, 10000));
-
-          // Check if aborted during wait
-          if (controller.signal.aborted) {
-            return;
-          }
-
+        for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
           try {
             await invokeProvider();
             await hydrateSession(resolvedSessionId, { force: true });
-          } catch (retryError) {
-            handleError(retryError);
+            break;
+          } catch (error) {
+            const domExceptionCtor: typeof DOMException | undefined =
+              typeof DOMException !== 'undefined' ? DOMException : undefined;
+            const isAbortError =
+              (domExceptionCtor &&
+                error instanceof domExceptionCtor &&
+                error.name === 'AbortError') ||
+              (error instanceof Error && error.name === 'AbortError');
+
+            if (isAbortError) {
+              handleError(error);
+              break;
+            }
+
+            const hasRetryRemaining = attempt < maxRetries;
+            if (!hasRetryRemaining) {
+              handleError(error);
+              break;
+            }
+
+            console.warn(
+              `⚠️ [ChatDialogController] Provider invocation failed, retrying in ${Math.round(
+                retryDelayMs / 1000
+              )}s (attempt ${attempt + 1}/${maxRetries + 1})...`,
+              error
+            );
+
+            if (resolvedSessionId) {
+              retryBackoffSessionsRef.current.add(resolvedSessionId);
+              markSessionActive(resolvedSessionId, {
+                isStreaming: false,
+                lastActivity: Date.now(),
+              });
+            }
+
+            try {
+              await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+            } finally {
+              if (resolvedSessionId) {
+                retryBackoffSessionsRef.current.delete(resolvedSessionId);
+              }
+            }
+
+            if (controller.signal.aborted) {
+              return;
+            }
+
+            if (resolvedSessionId) {
+              markSessionActive(resolvedSessionId, {
+                isStreaming: false,
+                lastActivity: Date.now(),
+              });
+            }
           }
         }
-        // Backend manages session completion via SSE
       } finally {
+        if (resolvedSessionId) {
+          retryBackoffSessionsRef.current.delete(resolvedSessionId);
+        }
         if (activeStreamControllerRef.current === controller) {
           activeStreamControllerRef.current = null;
         }

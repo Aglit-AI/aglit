@@ -18,6 +18,9 @@ const ROOT_NODE_MODULES = path.resolve(PACKAGE_DIR, '..', '..', 'node_modules');
 const getAppBundleName = appName => `${appName}.app`;
 const getAppBundlePath = appName => path.join(DEV_ELECTRON_DIST_DIR, getAppBundleName(appName));
 const getResourcesPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Resources');
+const getMacExecutablePath = appName =>
+  path.join(getAppBundlePath(appName), 'Contents', 'MacOS', appName);
+const getFrameworksPath = appName => path.join(getAppBundlePath(appName), 'Contents', 'Frameworks');
 
 function ensureDirectory(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
@@ -27,6 +30,81 @@ function replaceWithSymlink(targetPath, linkPath) {
   fs.rmSync(linkPath, { recursive: true, force: true });
   const linkType = fs.statSync(targetPath).isDirectory() ? 'dir' : 'file';
   fs.symlinkSync(targetPath, linkPath, linkType);
+}
+
+function ensureRelativeSymlink(linkPath, targetRelativePath, type) {
+  let needsUpdate = true;
+  try {
+    if (fs.lstatSync(linkPath).isSymbolicLink()) {
+      const currentTarget = fs.readlinkSync(linkPath);
+      if (currentTarget === targetRelativePath) {
+        needsUpdate = false;
+      }
+    }
+  } catch {
+    // Fall through and rewrite the link.
+  }
+
+  if (!needsUpdate) {
+    return;
+  }
+
+  fs.rmSync(linkPath, { recursive: true, force: true });
+  fs.symlinkSync(targetRelativePath, linkPath, type);
+}
+
+function ensureFrameworkLayout(appName) {
+  const frameworksPath = getFrameworksPath(appName);
+  if (!fs.existsSync(frameworksPath)) {
+    return;
+  }
+
+  for (const entry of fs.readdirSync(frameworksPath, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.endsWith('.framework')) {
+      continue;
+    }
+
+    const frameworkName = path.basename(entry.name, '.framework');
+    const frameworkPath = path.join(frameworksPath, entry.name);
+    const versionsPath = path.join(frameworkPath, 'Versions');
+    const versionAPath = path.join(versionsPath, 'A');
+    if (!fs.existsSync(versionAPath)) {
+      continue;
+    }
+
+    ensureRelativeSymlink(path.join(versionsPath, 'Current'), 'A', 'dir');
+
+    // Mirror standard macOS framework layout by exposing all versioned entries
+    // at the top-level via relative symlinks (binary, Resources, Libraries, etc).
+    for (const versionEntry of fs.readdirSync(versionAPath, { withFileTypes: true })) {
+      if (versionEntry.name === 'Versions') {
+        continue;
+      }
+
+      const targetPath = path.join(versionAPath, versionEntry.name);
+      if (!fs.existsSync(targetPath)) {
+        continue;
+      }
+
+      const linkType = versionEntry.isDirectory() ? 'dir' : 'file';
+      ensureRelativeSymlink(
+        path.join(frameworkPath, versionEntry.name),
+        path.join('Versions', 'Current', versionEntry.name),
+        linkType
+      );
+    }
+
+    // Ensure expected canonical framework binary link exists even if the package
+    // has an unusual internal layout.
+    const binaryInA = path.join(versionAPath, frameworkName);
+    if (fs.existsSync(binaryInA)) {
+      ensureRelativeSymlink(
+        path.join(frameworkPath, frameworkName),
+        path.join('Versions', 'Current', frameworkName),
+        'file'
+      );
+    }
+  }
 }
 
 function ensureDevRuntimeLayout(appName) {
@@ -185,6 +263,33 @@ const shouldReuseDist = (version, appName, bundleId) => {
     return false;
   }
 
+  // Guard against partial copies/interrupted rebuilds that leave the bundle
+  // present but non-runnable (dyld missing framework executable).
+  const requiredPaths = [
+    getMacExecutablePath(appName),
+    path.join(
+      getAppBundlePath(appName),
+      'Contents',
+      'Frameworks',
+      'Electron Framework.framework',
+      'Electron Framework'
+    ),
+    path.join(
+      getAppBundlePath(appName),
+      'Contents',
+      'Frameworks',
+      'Electron Framework.framework',
+      'Versions',
+      'A',
+      'Electron Framework'
+    ),
+  ];
+  for (const requiredPath of requiredPaths) {
+    if (!fs.existsSync(requiredPath)) {
+      return false;
+    }
+  }
+
   // If the Info.plist is invalid/corrupted, force a rebuild.
   try {
     execFileSync('/usr/bin/plutil', ['-lint', infoPlistPath], { stdio: 'ignore' });
@@ -232,6 +337,7 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
 
   const electronVersion = readElectronVersion();
   if (shouldReuseDist(electronVersion, appName, bundleId)) {
+    ensureFrameworkLayout(appName);
     const infoPlistPath = path.join(getAppBundlePath(appName), 'Contents', 'Info.plist');
     if (fs.existsSync(infoPlistPath)) {
       updateDevInfoPlist({ infoPlistPath, appName, bundleId });
@@ -253,6 +359,8 @@ const prepareDevElectronDist = ({ appName, bundleId }) => {
     fs.rmSync(appBundlePath, { recursive: true, force: true });
     fs.renameSync(electronAppPath, appBundlePath);
   }
+
+  ensureFrameworkLayout(appName);
 
   const infoPlistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
   const { iconName } = updateDevInfoPlist({ infoPlistPath, appName, bundleId });

@@ -47,6 +47,10 @@ const env = {
   AGLIT_DISABLE_DIST_CACHE: '1',
 };
 
+if (env.NODE_ENV !== 'production' && typeof env.AGLIT_ANALYTICS_DEBUG === 'undefined') {
+  env.AGLIT_ANALYTICS_DEBUG = '1';
+}
+
 if (process.platform === 'darwin') {
   const appName =
     env.AGLIT_DEV_ELECTRON_NAME || (env.NODE_ENV === 'production' ? 'Aglit AI' : 'Aglit AI (Dev)');

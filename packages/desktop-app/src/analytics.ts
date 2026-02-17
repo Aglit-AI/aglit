@@ -3,7 +3,7 @@
  * Tracks page views and user interactions for desktop/mobile renderer surfaces.
  */
 
-const DEFAULT_GA_MEASUREMENT_ID = 'G-DL602M587Y';
+const DEFAULT_GA_MEASUREMENT_ID = 'G-9BD7CF7579';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
 const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
@@ -40,12 +40,15 @@ interface AnalyticsEvent {
   userAgent: string;
 }
 
+type AnalyticsPayload = Record<string, any>;
+
 class AnalyticsService {
   private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
   private gtagJsInitialized = false;
   private configuredMeasurementIds = new Set<string>();
   private readonly isDev = Boolean(import.meta.env?.DEV);
+  private readonly gaSessionId = Math.floor(Date.now() / 1000);
 
   constructor() {
     this.init();
@@ -54,6 +57,7 @@ class AnalyticsService {
   private init() {
     this.isEnabled = this.shouldEnable();
     this.setupCustomLocation();
+    this.resetInvalidGaSessionState();
     if (this.isEnabled) {
       this.ensureGtag();
     }
@@ -176,13 +180,12 @@ class AnalyticsService {
       script.src = expectedScriptSrc;
       if (this.isDev) {
         script.addEventListener('load', () => {
-          console.info('[analytics] gtag script loaded', { measurementId });
+          console.info(`[analytics] gtag script loaded measurementId=${measurementId}`);
         });
         script.addEventListener('error', () => {
-          console.error('[analytics] failed to load gtag script', {
-            measurementId,
-            src: script.src,
-          });
+          console.error(
+            `[analytics] failed to load gtag script measurementId=${measurementId} src=${script.src}`
+          );
         });
       }
       document.head?.appendChild(script);
@@ -192,7 +195,9 @@ class AnalyticsService {
       send_page_view: false,
       page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
       page_referrer: this.baseUrl,
-      ...(this.isDev ? { debug_mode: true } : {}),
+      // Force GA collection host root so downstream path composition stays valid
+      // even if external tag settings previously pointed at a /g/collect path.
+      transport_url: 'https://www.google-analytics.com',
     };
 
     if (!this.gtagJsInitialized) {
@@ -292,26 +297,28 @@ class AnalyticsService {
     }
     this.ensureGtag();
     const measurementId = this.resolveMeasurementId();
+    const sendToId = this.resolveSendToId(measurementId);
     const platform = this.resolveAnalyticsPlatform();
     const surface = this.resolveAnalyticsSurface();
-    const payload = {
-      send_to: measurementId,
+    const payload = this.sanitizeForGa4({
       analytics_platform: platform,
       analytics_surface: surface,
       is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
+      // Force valid GA4 session controls to avoid silent drops from invalid sid values.
+      session_id: this.gaSessionId,
+      session_number: 1,
       page_location: window.aglit_location?.href || `${this.baseUrl}/home`,
       page_referrer: document.referrer || this.baseUrl,
-      ...(this.isDev ? { debug_mode: true } : {}),
       ...(params ?? {}),
-    };
+    });
+    if (sendToId) {
+      payload.send_to = sendToId;
+    }
 
     if (this.isDev) {
-      console.info('[analytics] emit', {
-        eventName,
-        measurementId,
-        platform,
-        surface,
-      });
+      console.info(
+        `[analytics] emit event=${eventName} measurementId=${measurementId} platform=${platform} surface=${surface}`
+      );
     }
 
     try {
@@ -333,9 +340,139 @@ class AnalyticsService {
     }
 
     try {
-      window.gtag?.('event', eventName, payload);
+      window.gtag?.('event', this.normalizeEventNameForGa4(eventName), payload);
+      if (this.isDev) {
+        console.info(`[analytics] dispatched event=${eventName} send_to=${measurementId}`);
+      }
     } catch (error) {
       console.warn('GA event tracking failed:', error);
+    }
+  }
+
+  private resolveSendToId(tagId: string): string | null {
+    const normalized = tagId.trim().toUpperCase();
+    if (
+      normalized.startsWith('G-') ||
+      normalized.startsWith('AW-') ||
+      normalized.startsWith('DC-')
+    ) {
+      return tagId;
+    }
+    // GT-* is a Google tag container, not a destination ID for send_to.
+    return null;
+  }
+
+  private normalizeEventNameForGa4(eventName: string): string {
+    // Avoid colliding with GA's reserved/auto-collected session lifecycle event names.
+    if (eventName === 'session_start') return 'chat_session_start';
+    if (eventName === 'session_end') return 'chat_session_end';
+    return eventName;
+  }
+
+  private sanitizeForGa4(payload: AnalyticsPayload): AnalyticsPayload {
+    const sanitized: AnalyticsPayload = { ...payload };
+
+    // GA4 treats session_id as reserved session control (sid) and expects a numeric value.
+    // We use UUIDs for app sessions, so remap to a custom param to avoid silent drops.
+    if ('session_id' in sanitized) {
+      const rawSessionId = sanitized.session_id;
+      if (typeof rawSessionId === 'number' && Number.isFinite(rawSessionId)) {
+        sanitized.session_id = Math.trunc(rawSessionId);
+      } else if (
+        typeof rawSessionId === 'string' &&
+        rawSessionId.trim().length > 0 &&
+        /^\d+$/.test(rawSessionId.trim())
+      ) {
+        sanitized.session_id = Number(rawSessionId.trim());
+      } else {
+        sanitized.chat_session_id = String(rawSessionId).slice(0, 120);
+        sanitized.session_id = this.gaSessionId;
+      }
+    }
+
+    if ('session_number' in sanitized) {
+      const rawSessionNumber = sanitized.session_number;
+      if (typeof rawSessionNumber === 'number' && Number.isFinite(rawSessionNumber)) {
+        sanitized.session_number = Math.max(1, Math.trunc(rawSessionNumber));
+      } else if (
+        typeof rawSessionNumber === 'string' &&
+        rawSessionNumber.trim().length > 0 &&
+        /^\d+$/.test(rawSessionNumber.trim())
+      ) {
+        sanitized.session_number = Math.max(1, Number(rawSessionNumber.trim()));
+      } else {
+        sanitized.session_number = 1;
+      }
+    }
+
+    return sanitized;
+  }
+
+  private resetInvalidGaSessionState() {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const uuidPattern = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+
+    const clearCookie = (name: string, domain?: string) => {
+      const domainPart = domain ? `;domain=${domain}` : '';
+      document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 GMT;path=/${domainPart}`;
+    };
+
+    const cookieEntries = document.cookie
+      .split(';')
+      .map(part => part.trim())
+      .filter(Boolean);
+
+    for (const cookieEntry of cookieEntries) {
+      const separatorIndex = cookieEntry.indexOf('=');
+      const cookieName =
+        separatorIndex === -1 ? cookieEntry : cookieEntry.slice(0, separatorIndex).trim();
+      const cookieValue =
+        separatorIndex === -1 ? '' : decodeURIComponent(cookieEntry.slice(separatorIndex + 1));
+
+      if (!cookieName.startsWith('_ga')) {
+        continue;
+      }
+
+      if (!uuidPattern.test(cookieValue)) {
+        continue;
+      }
+
+      clearCookie(cookieName);
+      const hostname = window.location.hostname;
+      if (hostname) {
+        clearCookie(cookieName, hostname);
+        clearCookie(cookieName, `.${hostname}`);
+      }
+    }
+
+    const clearStorage = (storage: Storage | undefined) => {
+      if (!storage) {
+        return;
+      }
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < storage.length; i += 1) {
+        const key = storage.key(i);
+        if (!key || !key.startsWith('_ga')) {
+          continue;
+        }
+        const value = storage.getItem(key);
+        if (value && uuidPattern.test(value)) {
+          keysToDelete.push(key);
+        }
+      }
+      for (const key of keysToDelete) {
+        storage.removeItem(key);
+      }
+    };
+
+    try {
+      clearStorage(window.localStorage);
+      clearStorage(window.sessionStorage);
+    } catch {
+      // Storage access can fail in restricted contexts; ignore.
     }
   }
 

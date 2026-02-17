@@ -6188,6 +6188,43 @@ if (shouldStartElectronApp) {
     try {
       // Configure Cloudflare Analytics header fix for Electron (must be before window loads)
       const { session } = require('electron');
+      const shouldDebugAnalyticsRequests = process.env.AGLIT_ANALYTICS_DEBUG === '1';
+
+      if (shouldDebugAnalyticsRequests) {
+        const analyticsUrlPatterns = [
+          'https://www.googletagmanager.com/*',
+          'https://www.google-analytics.com/*',
+          'https://region1.google-analytics.com/*',
+          'https://analytics.google.com/*',
+          'https://region1.analytics.google.com/*',
+        ];
+
+        session.defaultSession.webRequest.onBeforeRequest(
+          { urls: analyticsUrlPatterns },
+          (details: any, callback: any) => {
+            log.info(`[AnalyticsDebug] -> ${details.method || 'GET'} ${details.url}`);
+            callback({});
+          }
+        );
+
+        session.defaultSession.webRequest.onCompleted(
+          { urls: analyticsUrlPatterns },
+          (details: any) => {
+            log.info(
+              `[AnalyticsDebug] <- ${details.statusCode} ${details.method || 'GET'} ${details.url}`
+            );
+          }
+        );
+
+        session.defaultSession.webRequest.onErrorOccurred(
+          { urls: analyticsUrlPatterns },
+          (details: any) => {
+            log.warn(
+              `[AnalyticsDebug] xx ${details.error} ${details.method || 'GET'} ${details.url}`
+            );
+          }
+        );
+      }
 
       // Spoof origin as aglit.ai for Cloudflare Analytics
       session.defaultSession.webRequest.onBeforeSendHeaders((details: any, callback: any) => {
