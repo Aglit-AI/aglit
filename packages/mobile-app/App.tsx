@@ -7313,6 +7313,11 @@ true;
 
       if (payload?.authenticated) {
         if (isAddFlow) {
+          const hasReusableDeviceKeys =
+            !!signingKeysRef.current?.privateKeyBase64 &&
+            !!signingKeysRef.current?.publicKeyBase64 &&
+            !!encryptionKeysRef.current?.privateKeyBase64 &&
+            !!encryptionKeysRef.current?.publicKeyBase64;
           const payloadSessionId =
             typeof payload?.sessionId === 'string' ? payload.sessionId.trim() : '';
           const payloadSessionToken =
@@ -7323,6 +7328,20 @@ true;
               : '';
 
           if (targetDeviceId && payloadSessionId && payloadSessionToken) {
+            if (!hasReusableDeviceKeys || forceNewChallengeRef.current) {
+              console.log(
+                '[2FA] Add-device flow authenticated without reusable device keys; forcing new challenge'
+              );
+              forceNewChallengeRef.current = false;
+              const forcedChallengeCreated = await requestResetChallenge();
+              if (forcedChallengeCreated) {
+                return;
+              }
+              setTwoFactorError(
+                'Verification code required for this computer. Please send a new code.'
+              );
+              return;
+            }
             const existingDeviceSession = remoteSessionByDeviceRef.current[targetDeviceId] as
               | (RemoteSessionRecord & { serverPublicKey?: string })
               | undefined;
