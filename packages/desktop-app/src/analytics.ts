@@ -50,14 +50,23 @@ class AnalyticsService {
     if (typeof window === 'undefined') {
       return false;
     }
-    const host = window.location.hostname || '';
-    const isLocal =
-      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.local');
     const isDev =
       typeof import.meta !== 'undefined' &&
       typeof import.meta.env?.DEV === 'boolean' &&
       import.meta.env.DEV;
-    return !isLocal && !isDev;
+    if (isDev) {
+      return false;
+    }
+
+    // Packaged Electron serves UI from localhost on every OS, including Windows.
+    if ((window as any).electronAPI) {
+      return true;
+    }
+
+    const host = window.location.hostname || '';
+    const isLocal =
+      host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host.endsWith('.local');
+    return !isLocal;
   }
 
   private ensureGtag() {
