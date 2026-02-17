@@ -5211,10 +5211,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     </div>
   );
 
-  if (!isOpen) {
-    return null;
-  }
-
   const renameDialog = <ChatRenameDialog {...renameDialogProps} />;
 
   const deleteDialog = (
@@ -5618,6 +5614,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const windowedSettingsDialogPortal = windowed ? (
     <ChatSettingsDialogPortal sessionId={settingsSessionId} {...settingsHandlers} />
   ) : null;
+
+  if (!isOpen) {
+    return null;
+  }
 
   if (isPublicLayout) {
     return (

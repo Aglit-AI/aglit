@@ -723,6 +723,79 @@ const sanitizeExecutionResult = (execution: ToolExecutionRecord): ToolExecutionR
   return execution;
 };
 
+const isPendingApprovalExecution = (execution: ToolExecutionRecord): boolean => {
+  if (execution.approvalStatus === 'pending') {
+    return true;
+  }
+  const metadataStatus =
+    typeof execution.metadata?.approvalStatus === 'string' ? execution.metadata.approvalStatus : '';
+  return metadataStatus === 'pending';
+};
+
+const buildPausedActionFromPendingExecution = ({
+  execution,
+  agentId,
+  sessionId,
+}: {
+  execution: ToolExecutionRecord;
+  agentId: string;
+  sessionId: string;
+}): SessionPausedAction | null => {
+  if (!execution.id || !isPendingApprovalExecution(execution)) {
+    return null;
+  }
+
+  const metadata = (execution.metadata ?? {}) as Record<string, unknown>;
+  const message =
+    typeof execution.result === 'string' && execution.result.trim().length > 0
+      ? execution.result.trim()
+      : undefined;
+  const approvalRequest =
+    typeof execution.arguments?.x_aglit_ai_approval_request === 'string'
+      ? execution.arguments.x_aglit_ai_approval_request
+      : undefined;
+  const resolvedToolId =
+    typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
+      ? metadata.resolvedToolId.trim()
+      : null;
+  const toolName =
+    typeof execution.toolName === 'string' && execution.toolName.trim().length > 0
+      ? execution.toolName.trim()
+      : resolvedToolId || 'tool';
+
+  return {
+    id: execution.id,
+    type: 'tool',
+    status: 'pending',
+    createdAt: ensureDate(execution.timestamp),
+    agentId,
+    sessionId,
+    tool: {
+      name: toolName,
+      displayName:
+        typeof execution.displayName === 'string' && execution.displayName.trim().length > 0
+          ? execution.displayName.trim()
+          : toolName,
+      resolvedId: resolvedToolId,
+      arguments:
+        execution.arguments && typeof execution.arguments === 'object'
+          ? (execution.arguments as Record<string, any>)
+          : {},
+    },
+    streamId:
+      typeof metadata.streamId === 'string' && metadata.streamId.trim().length > 0
+        ? metadata.streamId.trim()
+        : undefined,
+    appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,
+    appName: typeof metadata.appName === 'string' ? metadata.appName : undefined,
+    windowId: typeof metadata.windowId === 'string' ? metadata.windowId : undefined,
+    windowName: typeof metadata.windowName === 'string' ? metadata.windowName : undefined,
+    appIcon: typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined,
+    message,
+    approvalRequest,
+  };
+};
+
 const sanitizeBugReportPayload = (value: unknown): SessionBugReport[] | undefined => {
   const result = sanitizeBugReports(value, { required: false });
   if (result.error) {
@@ -8692,6 +8765,29 @@ export function useChatDialogController({
       setPendingToolApproval(null);
     }
 
+    const pendingExecutions = (
+      currentSession?.toolExecutions ??
+      initialSession?.toolExecutions ??
+      []
+    ).filter(isPendingApprovalExecution);
+    if (pendingExecutions.length > 0) {
+      const latestPendingExecution = pendingExecutions[pendingExecutions.length - 1];
+      const fallbackApproval = buildPausedActionFromPendingExecution({
+        execution: latestPendingExecution,
+        agentId: currentSession?.agentId ?? agentId,
+        sessionId: currentSession?.id ?? sessionId ?? targetSessionId,
+      });
+      if (
+        fallbackApproval &&
+        !wasResolvedApproval(fallbackApproval.id) &&
+        (pendingToolApproval?.id !== fallbackApproval.id ||
+          pendingToolApproval?.status !== fallbackApproval.status)
+      ) {
+        setPendingToolApproval(fallbackApproval);
+        return;
+      }
+    }
+
     if (!storeActiveSession?.hasPendingApproval) {
       delete pendingApprovalHydrationAttemptAtRef.current[targetSessionId];
       return;
@@ -8713,10 +8809,13 @@ export function useChatDialogController({
     storeActiveSession?.hasPendingApproval,
     storeActiveSession?.pausedAction,
     currentSession?.pausedAction,
+    currentSession?.toolExecutions,
     currentSession?.id,
+    currentSession?.agentId,
     agentId,
     sessionId,
     initialSession?.id,
+    initialSession?.toolExecutions,
     storeSessionKey,
     pendingToolApproval?.id,
     pendingToolApproval?.status,

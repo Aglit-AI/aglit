@@ -450,7 +450,7 @@ export function RemoteChatPage() {
   const [agent, setAgent] = useState<ApiAgent | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [connectionNotice, setConnectionNotice] = useState<string | null>(null);
+  const [, setConnectionNotice] = useState<string | null>(null);
 
   // Loading screen transition state
   const readyEventDispatchedRef = useRef(false);
@@ -3137,12 +3137,6 @@ export function RemoteChatPage() {
       className={`remote-chat-page safe-area-container flex min-h-screen w-full flex-col ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
-      {connectionNotice && hasMainContent ? (
-        <div className="mx-3 mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-          {connectionNotice}
-        </div>
-      ) : null}
-
       {showSessionLoading ? (
         <div className="flex flex-1 items-center justify-center">
           <div className="flex flex-col items-center gap-3">
