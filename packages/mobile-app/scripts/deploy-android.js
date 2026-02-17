@@ -591,9 +591,14 @@ async function submitToGooglePlay(artifactPath, track) {
   });
 
   log('Committing edit...');
-  await googlePlayRequest(`${baseUrl}/edits/${editId}:commit`, accessToken, {
-    method: 'POST',
-  });
+  // Some Play Console states require this flag so commits don't auto-send for review.
+  await googlePlayRequest(
+    `${baseUrl}/edits/${editId}:commit?changesNotSentForReview=true`,
+    accessToken,
+    {
+      method: 'POST',
+    }
+  );
 
   success(`Android app submitted to Google Play Console (${releaseTrack} track)`);
 }

@@ -1710,7 +1710,7 @@ export default function App(): React.JSX.Element {
       clearTimeout(biometricTimerRef.current);
       biometricTimerRef.current = null;
     }
-  }, [authenticateBiometricWithTimeout]);
+  }, []);
 
   const authenticateBiometricWithTimeout = useCallback(
     async (options: LocalAuthentication.LocalAuthenticationOptions) => {
@@ -2082,7 +2082,7 @@ export default function App(): React.JSX.Element {
       void loadProviderSettings();
       void loadRemoteDevices();
     }
-  }, [showAccountDrawer, hasSession, loadProviderSettings, loadRemoteDevices]);
+  }, [showAccountDrawer, hasSession, loadProviderSettings]);
 
   // Load language preference when account drawer opens
   useEffect(() => {
@@ -5332,6 +5332,13 @@ true;
         offlineAccess: true,
         forceCodeForRefreshToken: true,
       };
+      if (Platform.OS === 'android') {
+        (
+          googleSignInConfig as Parameters<typeof GoogleSignin.configure>[0] & {
+            androidClientId?: string;
+          }
+        ).androidClientId = GOOGLE_ANDROID_CLIENT_ID;
+      }
       GoogleSignin.configure(googleSignInConfig);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
@@ -5525,11 +5532,14 @@ true;
       console.log('[auth] finalizeWithAuthorizationCode starting...');
       console.log('[auth] API_BASE_URL:', API_BASE_URL);
 
-      const oauthRequest: CreateUserWithOAuthRequest = {
+      const oauthRequest: CreateUserWithOAuthRequest & { redirectUri?: string } = {
         provider: 'google',
         authorizationCode,
-        redirectUri: GOOGLE_OAUTH_REDIRECT_URI,
       };
+      // Native Google Sign-In returns an auth code that should be exchanged without a web redirect URI.
+      if (Platform.OS === 'web') {
+        oauthRequest.redirectUri = GOOGLE_OAUTH_REDIRECT_URI;
+      }
 
       console.log('[auth] Making OAuth exchange request...');
       const exchangeResponse = await fetchWithRetry(
@@ -5667,36 +5677,77 @@ true;
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
 
+      const parseGoogleSignInResult = (
+        value: unknown
+      ): {
+        serverAuthCode: string | null;
+        email: string | null;
+        hasRootServerAuthCode: boolean;
+        hasNestedServerAuthCode: boolean;
+      } => {
+        const accountAny = value as {
+          serverAuthCode?: unknown;
+          user?: { email?: string | null };
+          data?: { serverAuthCode?: unknown; user?: { email?: string | null } };
+        } | null;
+
+        const rawServerAuthCode =
+          accountAny?.serverAuthCode ?? accountAny?.data?.serverAuthCode ?? null;
+        const serverAuthCode =
+          typeof rawServerAuthCode === 'string' && rawServerAuthCode.trim().length > 0
+            ? rawServerAuthCode.trim()
+            : null;
+        const signedInUser = accountAny?.data?.user ?? accountAny?.user;
+        const email =
+          typeof signedInUser?.email === 'string' && signedInUser.email.trim().length > 0
+            ? signedInUser.email
+            : null;
+
+        return {
+          serverAuthCode,
+          email,
+          hasRootServerAuthCode: typeof accountAny?.serverAuthCode === 'string',
+          hasNestedServerAuthCode: typeof accountAny?.data?.serverAuthCode === 'string',
+        };
+      };
+
       const account = await GoogleSignin.signIn();
       console.log('[auth] Google account result', account);
+      let signInResult = parseGoogleSignInResult(account);
 
-      const accountAny = account as unknown as {
-        serverAuthCode?: unknown;
-        user?: { email?: string | null };
-        data?: { serverAuthCode?: unknown; user?: { email?: string | null } };
-      } | null;
+      if (!signInResult.serverAuthCode) {
+        console.warn('[auth] Missing serverAuthCode on first attempt; retrying once');
+        try {
+          if (typeof (GoogleSignin as any).revokeAccess === 'function') {
+            await (GoogleSignin as any).revokeAccess();
+          }
+        } catch (revokeError) {
+          console.warn('[auth] revokeAccess failed during retry path', revokeError);
+        }
+        try {
+          await GoogleSignin.signOut();
+        } catch (signOutError) {
+          console.warn('[auth] signOut failed during retry path', signOutError);
+        }
 
-      const rawServerAuthCode =
-        accountAny?.serverAuthCode ?? accountAny?.data?.serverAuthCode ?? null;
-      const serverAuthCode =
-        typeof rawServerAuthCode === 'string' && rawServerAuthCode.trim().length > 0
-          ? rawServerAuthCode.trim()
-          : null;
+        const retryAccount = await GoogleSignin.signIn();
+        console.log('[auth] Google account retry result', retryAccount);
+        signInResult = parseGoogleSignInResult(retryAccount);
+      }
 
-      if (!serverAuthCode) {
+      if (!signInResult.serverAuthCode) {
         console.warn('[auth] Missing serverAuthCode in Google sign-in response', {
-          hasServerAuthCode: typeof accountAny?.serverAuthCode === 'string',
-          hasDataServerAuthCode: typeof accountAny?.data?.serverAuthCode === 'string',
+          hasServerAuthCode: signInResult.hasRootServerAuthCode,
+          hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
         });
         throw new Error('No authorization code returned from Google.');
       }
 
-      const signedInUser = accountAny?.data?.user ?? accountAny?.user;
-      if (signedInUser?.email) {
-        setUserEmail(signedInUser.email);
+      if (signInResult.email) {
+        setUserEmail(signInResult.email);
       }
 
-      await finalizeWithAuthorizationCode(serverAuthCode);
+      await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
     } catch (error: any) {
       if (error?.code === statusCodes.SIGN_IN_CANCELLED) {
         setAuthError('Sign-in was cancelled before completion.');
@@ -5704,6 +5755,10 @@ true;
         setAuthError('A sign-in attempt is already in progress.');
       } else if (error?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
         setAuthError('Google Play Services are not available.');
+      } else if (typeof error?.message === 'string' && error.message.includes('DEVELOPER_ERROR')) {
+        setAuthError(
+          'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
+        );
       } else {
         console.error('Sign-in failed', error);
         setAuthError(
@@ -6102,8 +6157,6 @@ true;
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
     applyRemoteSessionForDevice,
-    selectFallbackRemoteDeviceId,
-    applyChallengeTargetFromPayload,
   ]);
 
   const loadChats = useCallback(
@@ -6334,8 +6387,6 @@ true;
       refreshAccessTokenSafely,
       resetRemoteAccessCredentials,
       applyRemoteSessionForDevice,
-      selectFallbackRemoteDeviceId,
-      applyChallengeTargetFromPayload,
     ]
   );
 
@@ -6968,7 +7019,7 @@ true;
         applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
       }
     },
-    [applyRemoteSessionForDevice, extractChallengeTarget]
+    [applyRemoteSessionForDevice]
   );
 
   // Show Anywhere Access setup dialog when device setup is required, desktop is unreachable, or connection lost

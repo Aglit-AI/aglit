@@ -119,8 +119,8 @@ export type CreateUserWithOAuthRequest =
       provider: 'google';
       /** Authorization code from Google OAuth flow (exchanged server-side for tokens) */
       authorizationCode: string;
-      /** Redirect URI that was used in the OAuth flow */
-      redirectUri: string;
+      /** Redirect URI that was used in the OAuth flow (required for web flow, optional for native Google Sign-In) */
+      redirectUri?: string;
     }
   | {
       provider: 'apple';
