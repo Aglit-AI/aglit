@@ -304,8 +304,28 @@ export function WakeWordSummonListener() {
   const lastErrorRef = useRef<string | null>(null);
 
   const handleWakeWordDetected = useCallback(
-    async (wakeWord: string | undefined, fullText?: string) => {
+    async (
+      wakeWord: string | undefined,
+      fullText?: string,
+      source?: { sessionId?: string | null; agentId?: string | null }
+    ) => {
       if (!wakeWordSummonEnabled || !isDesktop || isOverlayWindow) {
+        return;
+      }
+
+      const sourceSessionId = (source?.sessionId || '').trim().toLowerCase();
+      const sourceAgentId = (source?.agentId || '').trim().toLowerCase();
+      const fromSummonListenerSource =
+        sourceSessionId === 'wake-word-summon-listener' ||
+        sourceAgentId === 'wake-word-summon-listener';
+      if (!fromSummonListenerSource) {
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] Ignoring wake word from active voice session source', {
+            wakeWord,
+            sourceSessionId: source?.sessionId ?? null,
+            sourceAgentId: source?.agentId ?? null,
+          });
+        }
         return;
       }
 
@@ -600,8 +620,13 @@ export function WakeWordSummonListener() {
           console.log('[WakeWordSummon] Received wake_word_detected event:', {
             wakeWord: event.wakeWord,
             text: event.text?.slice(0, 50),
+            sourceSessionId: event.sessionId,
+            sourceAgentId: event.agentId,
           });
-          void handleWakeWordDetectedRef.current(event.wakeWord, event.text);
+          void handleWakeWordDetectedRef.current(event.wakeWord, event.text, {
+            sessionId: event.sessionId,
+            agentId: event.agentId,
+          });
         } else if (event.type === 'wake_word_listening' && debugEnabled) {
           console.log('[WakeWordSummon] Listening for wake words:', event.wakeWords);
         }

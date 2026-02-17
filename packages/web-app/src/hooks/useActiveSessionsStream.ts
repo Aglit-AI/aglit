@@ -8,10 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { APP_CHAT_BASE_URL } from '../config';
 import { getSigningHeaders } from '../utils/requestSigning';
-import {
-  decryptPayload,
-  isEncryptedEnvelope,
-} from '../utils/requestEncryption';
+import { decryptPayload, isEncryptedEnvelope } from '../utils/requestEncryption';
 import { getRemoteSessionId, getRemoteSessionToken } from '../utils/remoteSessionApi';
 
 export interface ActiveSession {
@@ -37,7 +34,7 @@ const MIN_RETRY_DELAY_MS = 10000;
 const MAX_RETRY_DELAY_MS = 30000;
 
 interface UseActiveSessionsStreamOptions {
-  agentId: string;
+  agentId?: string | null;
   enabled?: boolean;
 }
 
@@ -87,7 +84,7 @@ export function useActiveSessionsStream(
   }, []);
 
   const connect = useCallback(async () => {
-    if (isConnectingRef.current || !enabled || !agentId) {
+    if (isConnectingRef.current || !enabled) {
       return;
     }
 
@@ -99,13 +96,17 @@ export function useActiveSessionsStream(
 
     try {
       const baseUrl = APP_CHAT_BASE_URL.replace(/\/$/, '');
-      const url = `${baseUrl}/remote-access/user/api/chats/active?agentId=${encodeURIComponent(
-        agentId
-      )}`;
+      const params = new URLSearchParams();
+      if (typeof agentId === 'string' && agentId.trim().length > 0) {
+        params.set('agentId', agentId.trim());
+      }
+      const query = params.toString();
+      const url = `${baseUrl}/remote-access/user/api/chats/active${query ? `?${query}` : ''}`;
       const remoteSessionId = getRemoteSessionId();
       const remoteSessionToken = getRemoteSessionToken();
       if (!remoteSessionId || !remoteSessionToken) {
         isConnectingRef.current = false;
+        setSessions(new Map());
         setConnectionState('disconnected');
         return;
       }
@@ -151,6 +152,7 @@ export function useActiveSessionsStream(
       while (true) {
         const { done, value } = await reader.read();
         if (done) {
+          setSessions(new Map());
           scheduleReconnect(() => connect());
           break;
         }
@@ -176,7 +178,10 @@ export function useActiveSessionsStream(
               try {
                 event = await decryptPayload(event);
               } catch (decryptError) {
-                console.warn('[ActiveSessionsStream] Decryption failed, triggering re-auth:', decryptError);
+                console.warn(
+                  '[ActiveSessionsStream] Decryption failed, triggering re-auth:',
+                  decryptError
+                );
                 if (typeof window !== 'undefined') {
                   window.dispatchEvent(
                     new CustomEvent('remoteSessionAuthRequired', {
@@ -224,6 +229,7 @@ export function useActiveSessionsStream(
     } catch (error) {
       if (!controller.signal.aborted) {
         console.error('[ActiveSessionsStream] Stream error:', error);
+        setSessions(new Map());
       }
       isConnectingRef.current = false;
       scheduleReconnect(() => connect());
@@ -243,11 +249,12 @@ export function useActiveSessionsStream(
     }
 
     isConnectingRef.current = false;
+    setSessions(new Map());
     setConnectionState('disconnected');
   }, []);
 
   useEffect(() => {
-    if (enabled && agentId) {
+    if (enabled) {
       connect();
     }
 

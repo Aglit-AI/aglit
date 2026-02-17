@@ -1896,11 +1896,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
       // Handle voice approval result from server
       if (event.type === 'voice_approval_result') {
+        const eventSessionId =
+          typeof (event as { sessionId?: unknown }).sessionId === 'string' &&
+          (event as { sessionId?: string }).sessionId!.trim().length > 0
+            ? (event as { sessionId?: string }).sessionId!.trim()
+            : null;
+        const approvalSessionId =
+          eventSessionId ?? activeVoiceSessionId ?? sessionIdForStreams ?? null;
         // Show the spoken response in the dialog
         if (event.spokenResponse) {
-          queueVoiceDialogUpdate(activeVoiceSessionId, event.spokenResponse, 'spoken', Date.now());
+          queueVoiceDialogUpdate(approvalSessionId, event.spokenResponse, 'spoken', Date.now());
         }
-        const approvalSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
         const approvalTranscript = event.originalTranscription?.trim();
         if (approvalTranscript) {
           setLastUserMessage(approvalTranscript);

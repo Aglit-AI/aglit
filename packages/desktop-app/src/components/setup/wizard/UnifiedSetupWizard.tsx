@@ -128,24 +128,44 @@ export function UnifiedSetupWizard({
     }
   }, []);
 
-  const shouldShowChromeExtensionSetup = useCallback((status?: any) => {
+  const getChromeExtensionSetupBlocker = useCallback((status?: any): string | null => {
     if (!status?.chromeInstalled) {
-      return false;
+      return null;
     }
     if (!status?.extensionInstalled) {
-      return true;
+      return 'Detected: extension is not installed in Chrome yet.';
     }
     if (!status?.connected) {
-      return true;
+      if (status?.nativeHostManifestExists === false) {
+        return 'Detected: the desktop bridge is not installed yet. Click Verify setup, then reopen Chrome.';
+      }
+      return 'Detected: extension is not connected to the desktop app yet. Keep Chrome open, then click Verify setup.';
     }
-    if (status?.userScriptsEnabled === false || status?.userScriptsLastError) {
-      return true;
+
+    const lastError =
+      typeof status?.userScriptsLastError === 'string' ? status.userScriptsLastError.trim() : '';
+
+    if (status?.userScriptsSupported === false) {
+      return lastError
+        ? `Detected: user scripts are disabled in Chrome. ${lastError}`
+        : 'Detected: user scripts are disabled in Chrome.';
     }
-    if (status?.userScriptsSupported && status?.userScriptsEnabled === false) {
-      return true;
+
+    if (status?.userScriptsEnabled === false) {
+      return lastError
+        ? `Detected: user scripts are not enabled yet. ${lastError}`
+        : 'Detected: user scripts are supported, but not enabled yet.';
     }
-    return false;
+
+    return null;
   }, []);
+
+  const shouldShowChromeExtensionSetup = useCallback(
+    (status?: any) => {
+      return Boolean(getChromeExtensionSetupBlocker(status));
+    },
+    [getChromeExtensionSetupBlocker]
+  );
 
   const refreshChromeExtensionStatus = useCallback(async () => {
     if (chromeExtensionStatusPromiseRef.current) {
@@ -228,33 +248,15 @@ export function UnifiedSetupWizard({
   ]);
 
   const chromeExtensionStatusNote = useMemo(() => {
-    if (!chromeExtensionStatus?.extensionInstalled) {
-      return null;
+    const blocker = getChromeExtensionSetupBlocker(chromeExtensionStatus);
+    if (blocker) {
+      return blocker;
     }
-    const lastError =
-      typeof chromeExtensionStatus?.userScriptsLastError === 'string'
-        ? chromeExtensionStatus.userScriptsLastError.trim()
-        : '';
-    if (chromeExtensionStatus.userScriptsSupported === false) {
-      return lastError
-        ? `Detected: user scripts are disabled in Chrome. ${lastError}`
-        : 'Detected: user scripts are disabled in Chrome.';
-    }
-    if (chromeExtensionStatus.userScriptsSupported === true) {
-      if (chromeExtensionStatus.userScriptsEnabled === false) {
-        return 'Detected: user scripts are supported, but not enabled yet.';
-      }
-      if (chromeExtensionStatus.userScriptsEnabled === true) {
-        return 'Detected: user scripts are enabled.';
-      }
+    if (chromeExtensionStatus?.extensionInstalled) {
+      return 'Detected: extension is connected and user scripts are enabled.';
     }
     return null;
-  }, [
-    chromeExtensionStatus?.extensionInstalled,
-    chromeExtensionStatus?.userScriptsEnabled,
-    chromeExtensionStatus?.userScriptsLastError,
-    chromeExtensionStatus?.userScriptsSupported,
-  ]);
+  }, [chromeExtensionStatus, getChromeExtensionSetupBlocker]);
 
   const steps = useMemo<UnifiedSetupStepDefinition[]>(() => {
     const result: UnifiedSetupStepDefinition[] = [
@@ -785,8 +787,9 @@ export function UnifiedSetupWizard({
 
       if (currentStepKey === 'chrome-extension' && !showChromeJsFallbackStep) {
         const status = await refreshChromeExtensionStatus();
-        if (shouldShowChromeExtensionSetup(status)) {
-          setNextValidationMessage('Finish Chrome extension setup before continuing.');
+        const blocker = getChromeExtensionSetupBlocker(status);
+        if (blocker) {
+          setNextValidationMessage(`Finish Chrome extension setup before continuing. ${blocker}`);
           return;
         }
       }
@@ -829,9 +832,9 @@ export function UnifiedSetupWizard({
     checkGeminiReady,
     currentStepKey,
     enterpriseMaintenanceSkipped,
+    getChromeExtensionSetupBlocker,
     isLastStep,
     refreshChromeExtensionStatus,
-    shouldShowChromeExtensionSetup,
     showChromeJsFallbackStep,
     stepIndex,
     steps,

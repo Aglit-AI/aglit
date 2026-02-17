@@ -4,7 +4,7 @@ import { promises as fs } from 'fs';
 import { inject, singleton } from 'tsyringe';
 import mime from 'mime';
 
-import { BrowserService } from '../../../../core/browser/browser-automation-service';
+import type { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { BaseBrowserTool, BrowserToolRunResult } from '../../browser/base-browser-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
@@ -126,15 +126,6 @@ export class BrowserSelectFileTool extends BaseBrowserTool {
       };
 
       return { result, skipAutomaticCapture: true };
-    }
-
-    // If the extension/CDP path was attempted, surface the concrete backend error instead of
-    // silently falling back to JS injection. This keeps uploads "real" and avoids opaque E2BIG
-    // failures when large files are inlined into script payloads.
-    if (setResult.extensionAttempted || setResult.backend === 'extension') {
-      return this.errorResult(
-        `Path-based file upload failed via Chrome extension: ${setResult.error || 'Unknown error'}`
-      );
     }
 
     const maxJsFallbackBytes = 256 * 1024;

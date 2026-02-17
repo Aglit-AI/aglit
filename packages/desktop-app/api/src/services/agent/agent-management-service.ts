@@ -560,6 +560,7 @@ const ROOT_AGENT_PACKAGED_PROVIDER_FIELDS = [
  * never storing its own override. This prevents stale provider settings from persisting.
  */
 const ROOT_AGENT_SYSTEM_INHERITED_FIELDS = ['chatProvider', 'chatModel'] as const;
+const ROOT_AGENT_SYNC_CHECK_INTERVAL_MS = 2000;
 
 // Cache for resolved agent configs to avoid redundant hydration
 // during session init → stream request sequence (30 second TTL)
@@ -590,7 +591,9 @@ export class AgentManagementService {
   private toolExecutionFileMap: Map<string, string> = new Map();
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
   private agentsReloadInFlight: Promise<void> | null = null;
+  private rootAgentSyncInFlight: Promise<void> | null = null;
   private lastAgentsReloadAt = 0;
+  private lastRootAgentSyncCheckAt = 0;
   private deferredAutoContinueRequests = new Map<
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
@@ -1112,6 +1115,34 @@ export class AgentManagementService {
     await this.agentsReloadInFlight;
   }
 
+  private async ensureRootAgentUpToDateIfStale(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastRootAgentSyncCheckAt < ROOT_AGENT_SYNC_CHECK_INTERVAL_MS) {
+      if (this.rootAgentSyncInFlight) {
+        await this.rootAgentSyncInFlight;
+      }
+      return;
+    }
+    this.lastRootAgentSyncCheckAt = now;
+    if (this.rootAgentSyncInFlight) {
+      await this.rootAgentSyncInFlight;
+      return;
+    }
+
+    this.rootAgentSyncInFlight = this.ensureSystemAgentUpToDate()
+      .then(() => {
+        resolvedAgentCache.delete(ROOT_AGENT_ID);
+      })
+      .catch(error => {
+        console.warn('⚠️ [AgentManagement] Root-agent sync check failed:', error);
+      })
+      .finally(() => {
+        this.rootAgentSyncInFlight = null;
+      });
+
+    await this.rootAgentSyncInFlight;
+  }
+
   /**
    * Ensure the packaged system agent (root-agent) is refreshed when its version increases
    * or when its stored prompt drifts from packaged defaults.
@@ -1627,6 +1658,10 @@ export class AgentManagementService {
 
   // Get agent data (includes hidden agents)
   async getAgent(agentId: string, options?: { skipReload?: boolean }): Promise<AgentConfig | null> {
+    if (agentId === ROOT_AGENT_ID) {
+      await this.ensureRootAgentUpToDateIfStale();
+    }
+
     // Check short-lived cache first to avoid redundant hydration
     const now = Date.now();
     const cached = resolvedAgentCache.get(agentId);
@@ -4950,6 +4985,11 @@ export class AgentManagementService {
   ): boolean {
     const operation = this.getToolOperation(args)?.toLowerCase();
     const normalizedToolId = (requestedToolName || tool.id || tool.name || '').toLowerCase();
+    // p1_system is the control-plane tool (respond_to_user, wait_for_message, approvals, etc.).
+    // Requiring approval for it creates recursive "approve p1_system" deadlocks.
+    if (normalizedToolId === 'p1_system') {
+      return false;
+    }
     const toolTarget = typeof args?.tool === 'string' ? args.tool.toLowerCase() : undefined;
     const appTarget = typeof args?.app === 'string' ? args.app.toLowerCase() : undefined;
     const isContactsSearch =

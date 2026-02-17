@@ -1887,7 +1887,9 @@ declare global {
   // eslint-disable-next-line no-var
   var __sttWarmupIntervalId: NodeJS.Timeout | null | undefined;
   // eslint-disable-next-line no-var
-  var __sttPrewarmStarted: boolean | undefined;
+  var __sttPrewarmPromise: Promise<void> | null | undefined;
+  // eslint-disable-next-line no-var
+  var __sttPrewarmReady: boolean | undefined;
   // eslint-disable-next-line no-var
   var __sttWarmupFailureCount: number | undefined;
 }
@@ -1895,21 +1897,27 @@ declare global {
 if (global.__sttWarmupIntervalId === undefined) {
   global.__sttWarmupIntervalId = null;
 }
-if (global.__sttPrewarmStarted === undefined) {
-  global.__sttPrewarmStarted = false;
+if (global.__sttPrewarmPromise === undefined) {
+  global.__sttPrewarmPromise = null;
+}
+if (global.__sttPrewarmReady === undefined) {
+  global.__sttPrewarmReady = false;
 }
 if (global.__sttWarmupFailureCount === undefined) {
   global.__sttWarmupFailureCount = 0;
 }
 
 export async function prewarmWhisper(): Promise<void> {
-  if (global.__sttPrewarmStarted) {
+  if (global.__sttPrewarmReady) {
     return;
   }
-  global.__sttPrewarmStarted = true;
-  sttLog('🎤 [STTBridge] Prewarming Whisper environment...');
+  if (global.__sttPrewarmPromise) {
+    return global.__sttPrewarmPromise;
+  }
 
-  try {
+  global.__sttPrewarmPromise = (async () => {
+    sttLog('🎤 [STTBridge] Prewarming Whisper environment...');
+
     if (USE_PERSISTENT_SERVER) {
       const server = getWhisperServer();
       await server.start();
@@ -1965,10 +1973,19 @@ export async function prewarmWhisper(): Promise<void> {
     ensurePreprocessingDeps().catch(err => {
       console.warn(`⚠️ [STTBridge] Audio preprocessing deps install failed:`, err.message);
     });
-  } catch (error: any) {
-    console.warn('⚠️ [STTBridge] Failed to prewarm Whisper:', error.message);
-    // Don't throw - prewarming is best-effort
-  }
+    global.__sttPrewarmReady = true;
+  })()
+    .catch((error: any) => {
+      global.__sttPrewarmReady = false;
+      const message = error instanceof Error ? error.message : String(error);
+      console.warn('⚠️ [STTBridge] Failed to prewarm Whisper:', message);
+      throw error instanceof Error ? error : new Error(message);
+    })
+    .finally(() => {
+      global.__sttPrewarmPromise = null;
+    });
+
+  return global.__sttPrewarmPromise;
 }
 
 // Track preprocessing deps installation

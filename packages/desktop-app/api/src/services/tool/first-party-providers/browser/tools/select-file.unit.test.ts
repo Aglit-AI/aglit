@@ -1,7 +1,18 @@
-import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, jest } from '@jest/globals';
+import {
+  beforeAll,
+  afterAll,
+  beforeEach,
+  afterEach,
+  describe,
+  expect,
+  it,
+  jest,
+} from '@jest/globals';
 import * as os from 'os';
 import * as path from 'path';
 import { promises as fs } from 'fs';
+import { ReadableStream, WritableStream, TransformStream } from 'stream/web';
+import { MessagePort, MessageChannel } from 'worker_threads';
 
 let BrowserSelectFileTool: typeof import('./select-file').BrowserSelectFileTool;
 
@@ -19,14 +30,28 @@ describe('BrowserSelectFileTool', () => {
   let mockBrowserService: any;
 
   beforeAll(() => {
+    if (typeof (globalThis as any).ReadableStream === 'undefined') {
+      (globalThis as any).ReadableStream = ReadableStream;
+    }
+    if (typeof (globalThis as any).WritableStream === 'undefined') {
+      (globalThis as any).WritableStream = WritableStream;
+    }
+    if (typeof (globalThis as any).TransformStream === 'undefined') {
+      (globalThis as any).TransformStream = TransformStream;
+    }
+    if (typeof (globalThis as any).MessagePort === 'undefined') {
+      (globalThis as any).MessagePort = MessagePort;
+    }
+    if (typeof (globalThis as any).MessageChannel === 'undefined') {
+      (globalThis as any).MessageChannel = MessageChannel;
+    }
+
     Object.defineProperty(process, 'platform', {
       value: 'darwin',
     });
 
     jest.isolateModules(() => {
-      BrowserSelectFileTool =
-        require('./select-file')
-          .BrowserSelectFileTool;
+      BrowserSelectFileTool = require('./select-file').BrowserSelectFileTool;
     });
   });
 
@@ -38,6 +63,12 @@ describe('BrowserSelectFileTool', () => {
 
   beforeEach(async () => {
     mockBrowserService = {
+      setFileInputFiles: jest.fn().mockResolvedValue({
+        success: false,
+        backend: 'extension',
+        extensionAttempted: true,
+        error: 'cdp_set_file_input_failed: Not allowed',
+      }),
       executeJavaScript: jest.fn(),
     };
 
@@ -127,15 +158,99 @@ describe('BrowserSelectFileTool', () => {
     );
 
     expect(result.isError).toBe(false);
-    expect(mockBrowserService.executeJavaScript).toHaveBeenCalledWith(
+    expect(mockBrowserService.setFileInputFiles).toHaveBeenCalledWith(
       'test-window-123',
-      expect.stringContaining('DataTransfer')
+      'input[type="file"]',
+      [tempFile],
+      { tabId: undefined }
     );
+    expect(mockBrowserService.executeJavaScript).toHaveBeenCalled();
 
     // Verify the JavaScript contains the file data
     const jsCode = mockBrowserService.executeJavaScript.mock.calls[0][1];
     expect(jsCode).toContain('input[type');
     expect(jsCode).toContain('upload.txt');
+  });
+
+  it('returns path-based success without JS fallback when setFileInputFiles succeeds', async () => {
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
+    mockBrowserService.setFileInputFiles.mockResolvedValue({
+      success: true,
+      backend: 'extension',
+      extensionAttempted: true,
+    });
+
+    const result = await tool.execute(
+      {
+        filePath: tempFile,
+        windowId: 'test-window-123',
+        selector: 'input[type="file"]',
+        agentId: 'test-agent',
+      },
+      { id: 'ctx-path-success', agentId: 'test-agent' }
+    );
+    const content = result.content as Array<{ text: string }>;
+
+    expect(result.isError).toBe(false);
+    expect(content?.[0]?.text).toContain('Backend: extension');
+    expect(mockBrowserService.executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  it('falls back to JS when extension path upload fails', async () => {
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
+    mockBrowserService.setFileInputFiles.mockResolvedValue({
+      success: false,
+      backend: 'extension',
+      extensionAttempted: true,
+      error: 'cdp_set_file_input_failed: Not allowed',
+    });
+    mockBrowserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: JSON.stringify({
+        success: true,
+        fileName: 'upload.txt',
+        fileSize: 18,
+        fileType: 'text/plain',
+      }),
+    });
+
+    const result = await tool.execute(
+      {
+        filePath: tempFile,
+        windowId: 'test-window',
+        agentId: 'test-agent',
+      },
+      { id: 'ctx-extension-fallback', agentId: 'test-agent' }
+    );
+
+    expect(result.isError).toBe(false);
+    expect(mockBrowserService.executeJavaScript).toHaveBeenCalled();
+  });
+
+  it('returns error when path upload fails and file is too large for JS fallback', async () => {
+    const tool = new BrowserSelectFileTool(mockBrowserService as any);
+    const largeFile = path.join(tempDir, 'large-upload.bin');
+    await fs.writeFile(largeFile, Buffer.alloc(300 * 1024, 1));
+    mockBrowserService.setFileInputFiles.mockResolvedValue({
+      success: false,
+      backend: 'extension',
+      extensionAttempted: true,
+      error: 'cdp_set_file_input_failed: Not allowed',
+    });
+
+    const result = await tool.execute(
+      {
+        filePath: largeFile,
+        windowId: 'test-window',
+        agentId: 'test-agent',
+      },
+      { id: 'ctx-large-file', agentId: 'test-agent' }
+    );
+    const content = result.content as Array<{ text: string }>;
+
+    expect(result.isError).toBe(true);
+    expect(content?.[0]?.text).toContain('JS fallback is disabled for files larger than');
+    expect(mockBrowserService.executeJavaScript).not.toHaveBeenCalled();
   });
 
   it('uses custom selector when provided', async () => {

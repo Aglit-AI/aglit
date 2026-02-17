@@ -2958,6 +2958,10 @@ class VoiceWebSocketService {
           chatSessionId
         );
         if (handledPendingApproval) {
+          if (session.wakeWordEnabled) {
+            session.awaitingWakeWord = true;
+          }
+          this.emitWakeWordListeningState(session);
           session.isProcessing = false;
           return;
         }
@@ -4960,7 +4964,15 @@ class VoiceWebSocketService {
             voiceConsoleLog(
               `🛑 [BargeIn] Session has ${pendingApprovals.length} pending approval(s) - routing utterance to approval handler: "${text}"`
             );
-            void this.handlePendingApprovalUtterance(session, text, chatSessionId);
+            const handledPendingApproval = await this.handlePendingApprovalUtterance(
+              session,
+              text,
+              chatSessionId
+            );
+            if (handledPendingApproval && session.wakeWordEnabled) {
+              session.awaitingWakeWord = true;
+            }
+            this.emitWakeWordListeningState(session);
             return;
           }
         }
@@ -5687,6 +5699,15 @@ class VoiceWebSocketService {
       timestamp: now,
     });
     return true;
+  }
+
+  private emitWakeWordListeningState(session: VoiceSession): void {
+    const active = session.wakeWordEnabled === true;
+    this.sendJson(session.ws, {
+      type: 'wake_word_listening',
+      active,
+      wakeWords: active ? session.wakeWords : [],
+    });
   }
 
   /**
@@ -6670,6 +6691,8 @@ class VoiceWebSocketService {
 
       this.sendJson(session.ws, {
         type: 'voice_approval_result',
+        sessionId: chatSessionId,
+        agentId: session.config.activeAgentId || session.config.agentId || undefined,
         action,
         success: resolution.success && approvalSummary.success,
         ...(resolution.toolExecutionId ? { toolExecutionId: resolution.toolExecutionId } : {}),
@@ -6687,6 +6710,9 @@ class VoiceWebSocketService {
 
       intentLog(action, approvalText, 'high', resolution.success ? 'handled' : 'failed');
       this.resetApprovalPromptState(session);
+      if (session.wakeWordEnabled) {
+        session.awaitingWakeWord = true;
+      }
       return true;
     } catch (error) {
       console.error(`❌ [VoiceWS] Error handling pending approval utterance:`, error);

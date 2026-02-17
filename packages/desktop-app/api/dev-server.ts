@@ -76,6 +76,9 @@ let httpServer: http.Server;
 let wss: WebSocketServer;
 let cachedServices: any = null;
 let localSdkServer: LocalSdkServerHandle | null = null;
+const STT_PREWARM_RETRY_MS = Number(process.env.AGLIT_API_STT_PREWARM_RETRY_MS || 10000);
+let sttPrewarmRetryTimer: NodeJS.Timeout | null = null;
+let sttPrewarmInFlight: Promise<void> | null = null;
 
 // Wrapper app that delegates to the current inner app
 const wrapperApp = express();
@@ -101,6 +104,36 @@ class RouterHotSwapRegistry {
 }
 
 const routerHotSwap = new RouterHotSwapRegistry();
+
+function scheduleSttPrewarmRetry(): void {
+  if (sttPrewarmRetryTimer) {
+    return;
+  }
+  sttPrewarmRetryTimer = setTimeout(() => {
+    sttPrewarmRetryTimer = null;
+    startMandatorySttPrewarm();
+  }, STT_PREWARM_RETRY_MS);
+}
+
+function startMandatorySttPrewarm(): void {
+  if (sttPrewarmInFlight) {
+    return;
+  }
+
+  sttPrewarmInFlight = (async () => {
+    const { prewarmWhisper } = require('./src/services/stt-bridge');
+    await prewarmWhisper();
+    console.log('[HMR] ✅ Whisper STT prewarmed');
+  })()
+    .catch((err: any) => {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(`[HMR] STT prewarm failed; retrying in ${STT_PREWARM_RETRY_MS}ms: ${message}`);
+      scheduleSttPrewarmRetry();
+    })
+    .finally(() => {
+      sttPrewarmInFlight = null;
+    });
+}
 
 const ROUTER_FILE_TO_PATHS: Record<string, string[]> = {
   'agent-router.ts': ['/agents', '/api/agents'],
@@ -257,16 +290,8 @@ async function loadApp(isInitial: boolean = false) {
       }
     }
 
-    if (isInitial && process.env.AGLIT_API_HMR_SKIP_STT_WARMUP !== 'true') {
-      try {
-        const { prewarmWhisper } = require('./src/services/stt-bridge');
-        prewarmWhisper().catch((err: any) => {
-          console.warn('[HMR] STT prewarm failed:', err.message);
-        });
-      } catch (err) {
-        console.warn('[HMR] Failed to import STT bridge:', err);
-      }
-
+    if (isInitial) {
+      startMandatorySttPrewarm();
       try {
         const { prewarmStreamingSTT } = require('./src/services/streaming-stt-bridge');
         prewarmStreamingSTT().catch((err: any) => {

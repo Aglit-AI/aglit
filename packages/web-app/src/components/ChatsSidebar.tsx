@@ -111,7 +111,6 @@ export function ChatsSidebar({ isOpen, onClose }: ChatsSidebarProps) {
 
   // Subscribe to active sessions stream for real-time status
   const { sessions: activeSessions } = useActiveSessionsStream({
-    agentId: ROOT_AGENT_ID,
     enabled: isOpen,
   });
 
