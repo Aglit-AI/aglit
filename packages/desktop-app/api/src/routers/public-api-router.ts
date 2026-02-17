@@ -248,6 +248,17 @@ export function createPublicApiRouter(
       const conversationsWithStatus: ConversationSummary[] = conversations.map(
         (conv: SessionConversation | ConversationSummary) => {
           const fullConv = conv as any;
+          const sessionContext = fullConv?.sessionContext as Record<string, unknown> | undefined;
+          const lastMessageActivityRaw =
+            (fullConv?.lastMessageActivity as unknown) ?? sessionContext?.lastMessageActivity;
+          const lastMessageActivity =
+            typeof lastMessageActivityRaw === 'number'
+              ? new Date(lastMessageActivityRaw)
+              : typeof lastMessageActivityRaw === 'string'
+                ? new Date(lastMessageActivityRaw)
+                : lastMessageActivityRaw instanceof Date
+                  ? lastMessageActivityRaw
+                  : undefined;
           // hasPendingApproval from active sessions (SSOT), not from disk
           const activeEntry = activeSessionMap.get(conv.id);
           const hasPendingApproval = activeEntry?.hasPendingApproval ?? false;
@@ -265,6 +276,9 @@ export function createPublicApiRouter(
             agentName: conv.agentName,
             title: conv.title,
             lastActivity: conv.lastActivity,
+            ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())
+              ? { lastMessageActivity }
+              : {}),
             messageCount:
               'messageCount' in conv
                 ? conv.messageCount

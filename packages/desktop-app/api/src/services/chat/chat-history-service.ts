@@ -750,6 +750,9 @@ export class ChatHistoryService {
         ...(voiceMode !== undefined ? { voiceMode } : {}),
         ...(sceneState ? { sceneState } : {}),
         ...(logScan.firstUserMessage ? { firstUserMessage: logScan.firstUserMessage } : {}),
+        ...(logScan.lastMessageActivityMs !== null
+          ? { lastMessageActivity: logScan.lastMessageActivityMs }
+          : {}),
         ...(lastDialogContent ? { lastDialogContent } : {}),
         ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
         ...(lastDialogKind ? { lastDialogKind } : {}),
@@ -1051,6 +1054,8 @@ ${toolsList}
       }
     }
 
+    const lastMessageActivityMs = this.getLastVisibleUserAssistantMessageTimestamp(allMessages);
+
     // Generate title using first user message (persist for stability unless user renames)
     const generatedTitle = this.generateTitle(
       allMessages,
@@ -1101,6 +1106,7 @@ ${toolsList}
       ...(lastDialogAudioPath ? { lastDialogAudioPath } : {}),
       ...(lastDialogKind ? { lastDialogKind } : {}),
       ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
+      ...(lastMessageActivityMs !== null ? { lastMessageActivity: lastMessageActivityMs } : {}),
       ...(effectiveHiddenUntilUserMessage ? { hiddenUntilUserMessage: true } : {}),
       ...(effectiveAwaitingUserMessage ? { awaitingUserMessage: true } : {}),
     };
@@ -1820,14 +1826,40 @@ ${toolsList}
     return null;
   }
 
+  private getLastVisibleUserAssistantMessageTimestamp(messages: SessionMessage[]): number | null {
+    let latest: number | null = null;
+    for (const message of messages) {
+      if (!message || (message.role !== 'user' && message.role !== 'assistant')) {
+        continue;
+      }
+      if (message.hidden === true) {
+        continue;
+      }
+      const timestamp =
+        message.timestamp instanceof Date
+          ? message.timestamp.getTime()
+          : Date.parse(String(message.timestamp));
+      if (Number.isFinite(timestamp) && (latest === null || timestamp > latest)) {
+        latest = timestamp;
+      }
+    }
+    return latest;
+  }
+
   private async scanConversationLogLight(sessionPath: string): Promise<{
     firstUserMessage: string | null;
     hasUserMessage: boolean;
     hasHiddenPrewarmGreeting: boolean;
+    lastMessageActivityMs: number | null;
   }> {
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     if (!fs.existsSync(conversationLogPath)) {
-      return { firstUserMessage: null, hasUserMessage: false, hasHiddenPrewarmGreeting: false };
+      return {
+        firstUserMessage: null,
+        hasUserMessage: false,
+        hasHiddenPrewarmGreeting: false,
+        lastMessageActivityMs: null,
+      };
     }
     try {
       const content = fs.readFileSync(conversationLogPath, 'utf-8');
@@ -1835,6 +1867,7 @@ ${toolsList}
       let firstUserMessage: string | null = null;
       let hasUserMessage = false;
       let hasHiddenPrewarmGreeting = false;
+      let lastMessageActivityMs: number | null = null;
       for (const rawLine of normalizedLines) {
         const candidateSegments = splitConcatenatedJson(rawLine.trim());
         for (const segment of candidateSegments) {
@@ -1844,6 +1877,18 @@ ${toolsList}
           }
           try {
             const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
+            if (
+              (entry.role === 'user' || entry.role === 'assistant') &&
+              !this.isConversationEntryHidden(entry)
+            ) {
+              const timestampMs = Date.parse(entry.timestamp);
+              if (
+                Number.isFinite(timestampMs) &&
+                (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
+              ) {
+                lastMessageActivityMs = timestampMs;
+              }
+            }
             if (entry.role === 'user') {
               if (this.isConversationEntryHidden(entry)) {
                 continue;
@@ -1872,11 +1917,16 @@ ${toolsList}
           }
         }
       }
-      return { firstUserMessage, hasUserMessage, hasHiddenPrewarmGreeting };
+      return { firstUserMessage, hasUserMessage, hasHiddenPrewarmGreeting, lastMessageActivityMs };
     } catch (error) {
       console.warn('⚠️  [SessionHistoryService] Failed to scan conversation log:', error);
     }
-    return { firstUserMessage: null, hasUserMessage: false, hasHiddenPrewarmGreeting: false };
+    return {
+      firstUserMessage: null,
+      hasUserMessage: false,
+      hasHiddenPrewarmGreeting: false,
+      lastMessageActivityMs: null,
+    };
   }
 
   /**

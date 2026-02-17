@@ -96,6 +96,9 @@ const normalizeSummary = (
   const visibleToolExecutions =
     conversation.toolExecutions?.filter(tool => tool?.hiddenFromConversation !== true) ?? [];
   const sessionContext = conversation.sessionContext ?? {};
+  const lastMessageActivity = toIsoString(
+    (sessionContext as Record<string, unknown>).lastMessageActivity
+  );
 
   // Extract messageCount from visible messages array
   const messageCount = visibleMessages.length;
@@ -129,6 +132,7 @@ const normalizeSummary = (
     agentName: conversation.agentName,
     title: sanitizedTitle,
     lastActivity: toIsoString(conversation.lastActivity) ?? new Date().toISOString(),
+    ...(lastMessageActivity ? { lastMessageActivity } : {}),
     messageCount,
     toolExecutionCount,
     hasErrors,
@@ -423,7 +427,33 @@ export class ChatHistoryTool extends BaseTool {
 
     console.log(`[chat-history-tool] Loaded ${allSummaries.length} summaries`);
 
-    const filteredSummaries = allSummaries.slice(0, requestedLimit);
+    const resolveSortTimestamp = (summary: Record<string, unknown>): number => {
+      const candidate = summary.lastMessageActivity ?? summary.lastActivity;
+      if (typeof candidate === 'number' && Number.isFinite(candidate)) {
+        return candidate;
+      }
+      if (typeof candidate === 'string') {
+        const parsed = Date.parse(candidate);
+        if (Number.isFinite(parsed)) {
+          return parsed;
+        }
+      }
+      if (candidate instanceof Date) {
+        const parsed = candidate.getTime();
+        if (Number.isFinite(parsed)) {
+          return parsed;
+        }
+      }
+      return 0;
+    };
+
+    const sortedSummaries = [...allSummaries].sort(
+      (a, b) =>
+        resolveSortTimestamp(b as Record<string, unknown>) -
+        resolveSortTimestamp(a as Record<string, unknown>)
+    );
+
+    const filteredSummaries = sortedSummaries.slice(0, requestedLimit);
     const hasMore = filteredSummaries.length >= requestedLimit && seenIds.size < fetchedTotal;
     const estimatedTotal = fetchedTotal;
 

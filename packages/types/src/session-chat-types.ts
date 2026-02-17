@@ -242,6 +242,8 @@ export interface SessionContext {
   prewarmGreeting?: string | null;
   /** Suggested example phrases to show while awaiting the first user message. */
   prewarmExamplePhrases?: string[];
+  /** Last visible user/assistant message timestamp in epoch ms. */
+  lastMessageActivity?: number;
 }
 
 /**
@@ -545,6 +547,8 @@ export interface RemoteConversationSummary {
   agentName: string;
   title: string;
   lastActivity: Date;
+  /** Last visible user/assistant message timestamp. */
+  lastMessageActivity?: Date;
   messageCount?: number;
   toolExecutionCount?: number;
   hasErrors?: boolean;
@@ -563,6 +567,8 @@ export interface ConversationSummary {
   agentName: string;
   title: string;
   lastActivity: Date;
+  /** Last visible user/assistant message timestamp. */
+  lastMessageActivity?: Date;
   messageCount: number;
   toolExecutionCount: number;
   hasErrors: boolean;

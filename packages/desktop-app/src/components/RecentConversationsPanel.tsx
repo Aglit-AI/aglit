@@ -161,6 +161,46 @@ const sanitizeTitle = (title?: string | null, fallback?: string): string => {
   return cleanedFallback || fallback || '';
 };
 
+const toTimestampMs = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (value instanceof Date) {
+    const parsed = value.getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const getLastMessageActivityMs = (
+  summary: P1ChatConversationSummary,
+  activeEntry?: ActiveSessionEntry
+): number => {
+  const summaryRecord = summary as unknown as Record<string, unknown>;
+  const summaryContext =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? (summary.sessionContext as Record<string, unknown>)
+      : undefined;
+
+  const fromSummary =
+    toTimestampMs(summaryRecord.lastMessageActivity) ??
+    toTimestampMs(summaryContext?.lastMessageActivity);
+  if (fromSummary !== null) {
+    return fromSummary;
+  }
+
+  const fallback =
+    toTimestampMs(activeEntry?.lastActivity) ??
+    toTimestampMs(summary.lastActivity) ??
+    toTimestampMs(activeEntry?.startedAt) ??
+    Date.now();
+  return fallback;
+};
+
 const HIGHLIGHT_START = '__AGLIT_HIGHLIGHT_START__';
 const HIGHLIGHT_END = '__AGLIT_HIGHLIGHT_END__';
 
@@ -582,8 +622,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     });
 
     const sorted = Array.from(entries.values()).sort((a, b) => {
-      const aTime = new Date(a.summary.lastActivity).getTime();
-      const bTime = new Date(b.summary.lastActivity).getTime();
+      const aTime = getLastMessageActivityMs(a.summary, a.activeEntry);
+      const bTime = getLastMessageActivityMs(b.summary, b.activeEntry);
       return bTime - aTime;
     });
 
@@ -1143,7 +1183,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         <span className="flex-shrink-0">{summary.agentName}</span>
                         <span className="flex-shrink-0">•</span>
                         <span className="flex-shrink-0">
-                          {formatRelativeTime(summary.lastActivity)}
+                          {formatRelativeTime(getLastMessageActivityMs(summary, activeEntry))}
                         </span>
                         {metadata?.statusLabel && (
                           <>

@@ -2268,6 +2268,46 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               ? fullConv.toolExecutions.length
               : 0;
 
+            const lastMessageActivity = (() => {
+              const fromMessages = Array.isArray(fullConv.messages)
+                ? fullConv.messages.reduce((latest: number | null, message: any) => {
+                    if (
+                      !message ||
+                      (message.role !== 'user' && message.role !== 'assistant') ||
+                      message.hidden === true
+                    ) {
+                      return latest;
+                    }
+                    const timestamp =
+                      typeof message.timestamp === 'number'
+                        ? message.timestamp
+                        : Date.parse(String(message.timestamp ?? ''));
+                    if (!Number.isFinite(timestamp)) {
+                      return latest;
+                    }
+                    if (latest === null || timestamp > latest) {
+                      return timestamp;
+                    }
+                    return latest;
+                  }, null)
+                : null;
+              if (fromMessages !== null) {
+                return new Date(fromMessages);
+              }
+              const raw = sessionContext?.lastMessageActivity;
+              if (typeof raw === 'number') {
+                return new Date(raw);
+              }
+              if (typeof raw === 'string') {
+                const parsed = Date.parse(raw);
+                return Number.isFinite(parsed) ? new Date(parsed) : undefined;
+              }
+              if (raw instanceof Date) {
+                return raw;
+              }
+              return undefined;
+            })();
+
             // Extract preview from first user message
             const preview = fullConv.messages
               ?.find((m: any) => m.role === 'user')
@@ -2293,6 +2333,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               agentName: conv.agentName,
               title: conv.title,
               lastActivity: conv.lastActivity,
+              ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())
+                ? { lastMessageActivity }
+                : {}),
               messageCount,
               toolExecutionCount,
               hasErrors,
