@@ -3,7 +3,7 @@
  * Provides core system functionality for agent operations
  */
 
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -43,7 +43,6 @@ import {
   ManualActionChoice,
   PausedToolService,
   PendingApprovalEntry,
-  toSessionPausedAction,
 } from '../../../agent/paused-tool-service';
 import {
   ChatHistoryService,
@@ -282,6 +281,21 @@ const MEMORY_SEARCH_STOPWORDS = new Set([
   'with',
 ]);
 
+type SpeechClipMusicAnalysisStatus = 'pending' | 'ready' | 'failed';
+
+type SpeechClipMusicAnalysis = {
+  status: SpeechClipMusicAnalysisStatus;
+  audioPath: string;
+  audioMtimeMs?: number;
+  audioSizeBytes?: number;
+  updatedAt: string;
+  midiPath?: string;
+  noteCount?: number;
+  rawNoteCount?: number;
+  elapsedMs?: number;
+  error?: string;
+};
+
 /**
  * NOTE: The following tool IDs are used by the *remote MCP server only*:
  *
@@ -347,6 +361,14 @@ export class SystemToolsProvider {
   private cachedWindowsAt = 0;
   private windowsRefreshPromise: Promise<DesktopWindow[]> | null = null;
   private memorySemanticService: SemanticMatchingService | null = null;
+  private speechClipMusicAnalysisCache = new Map<string, SpeechClipMusicAnalysis>();
+  private speechClipMusicAnalysisCacheLoaded = false;
+  private speechClipMusicAnalysisQueue: Array<{ audioPath: string; audioDurationMs?: number }> = [];
+  private speechClipMusicAnalysisQueued = new Set<string>();
+  private speechClipMusicAnalysisInFlight = new Set<string>();
+  private speechClipMusicAnalysisWorkers = 0;
+  private readonly BACKGROUND_SPEECH_CLIP_MUSIC_ANALYSIS_ENABLED = false;
+  private readonly SPEECH_CLIP_ANALYSIS_MAX_CONCURRENCY = 1;
 
   constructor(
     @inject('AgentManagementService') private agentService: AgentManagementService,
@@ -1992,27 +2014,6 @@ export class SystemToolsProvider {
       // Finalize immediately. Follow-ups should use p1_system wait_for_message.
       if (context?.sessionId) {
         const sessionId = context.sessionId;
-        if (sessionId && targetAgentId !== 'unknown') {
-          try {
-            const sessionPath = path.join(
-              PathManager.getUserDataPath(),
-              'agents',
-              targetAgentId,
-              'sessions',
-              sessionId
-            );
-            await updateSessionPrewarmState(sessionPath, { awaitingUserMessage: true });
-          } catch (error) {
-            console.warn('⚠️ [SystemTools] Failed to mark session awaiting user message:', error);
-          }
-        }
-
-        emitEventToSession(sessionId, {
-          type: 'session_paused',
-          reason: 'awaiting_user_message',
-          message: 'Session is ready and waiting for your message.',
-          timestamp: new Date().toISOString(),
-        });
 
         // After respond_to_user, terminate the provider process so the UI stops streaming
         // and any screen capture streams can be cleaned up.
@@ -2244,6 +2245,377 @@ export class SystemToolsProvider {
     return null;
   }
 
+  private getVoiceLearningDirPath(): string {
+    return path.join(PathManager.getUserDataPath(), 'logs', 'voice-learning');
+  }
+
+  private getSpeechClipMusicAnalysisCachePath(): string {
+    return path.join(this.getVoiceLearningDirPath(), 'basic-pitch-index.json');
+  }
+
+  private getSpeechClipMusicAnalysisOutputDir(): string {
+    return path.join(PathManager.getUserDataPath(), 'audio-outputs', 'basic-pitch', 'speech-clips');
+  }
+
+  private ensureSpeechClipMusicAnalysisCacheLoaded(): void {
+    if (this.speechClipMusicAnalysisCacheLoaded) {
+      return;
+    }
+    this.speechClipMusicAnalysisCacheLoaded = true;
+    const cachePath = this.getSpeechClipMusicAnalysisCachePath();
+    if (!fs.existsSync(cachePath)) {
+      return;
+    }
+
+    try {
+      const raw = fs.readFileSync(cachePath, 'utf-8');
+      const parsed = JSON.parse(raw) as { version?: number; entries?: SpeechClipMusicAnalysis[] };
+      const entries = Array.isArray(parsed?.entries) ? parsed.entries : [];
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object' || typeof entry.audioPath !== 'string') {
+          continue;
+        }
+        if (entry.status !== 'pending' && entry.status !== 'ready' && entry.status !== 'failed') {
+          continue;
+        }
+        this.speechClipMusicAnalysisCache.set(entry.audioPath, entry);
+      }
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to read basic-pitch speech index:', error);
+    }
+  }
+
+  private persistSpeechClipMusicAnalysisCache(): void {
+    this.ensureSpeechClipMusicAnalysisCacheLoaded();
+    const cachePath = this.getSpeechClipMusicAnalysisCachePath();
+    try {
+      fs.mkdirSync(path.dirname(cachePath), { recursive: true });
+      const payload = {
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        entries: Array.from(this.speechClipMusicAnalysisCache.values()),
+      };
+      const tmpPath = `${cachePath}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
+      fs.renameSync(tmpPath, cachePath);
+    } catch (error) {
+      console.warn('⚠️ [SystemTools] Failed to persist basic-pitch speech index:', error);
+    }
+  }
+
+  private readSpeechClipAudioFingerprint(
+    audioPath: string
+  ): { audioMtimeMs: number; audioSizeBytes: number } | null {
+    try {
+      const st = fs.statSync(audioPath);
+      if (!st.isFile()) {
+        return null;
+      }
+      return { audioMtimeMs: st.mtimeMs, audioSizeBytes: st.size };
+    } catch {
+      return null;
+    }
+  }
+
+  private getSpeechClipMusicAnalysis(audioPath: string): SpeechClipMusicAnalysis | undefined {
+    if (!audioPath) {
+      return undefined;
+    }
+    this.ensureSpeechClipMusicAnalysisCacheLoaded();
+    const cached = this.speechClipMusicAnalysisCache.get(audioPath);
+    if (!cached) {
+      return undefined;
+    }
+
+    const fingerprint = this.readSpeechClipAudioFingerprint(audioPath);
+    if (!fingerprint) {
+      return cached.status === 'pending' ? cached : undefined;
+    }
+
+    if (
+      cached.audioMtimeMs !== undefined &&
+      cached.audioSizeBytes !== undefined &&
+      (cached.audioMtimeMs !== fingerprint.audioMtimeMs ||
+        cached.audioSizeBytes !== fingerprint.audioSizeBytes)
+    ) {
+      this.speechClipMusicAnalysisCache.delete(audioPath);
+      this.persistSpeechClipMusicAnalysisCache();
+      return undefined;
+    }
+
+    if (cached.status === 'ready' && cached.midiPath && !fs.existsSync(cached.midiPath)) {
+      this.speechClipMusicAnalysisCache.delete(audioPath);
+      this.persistSpeechClipMusicAnalysisCache();
+      return undefined;
+    }
+
+    return cached;
+  }
+
+  private setSpeechClipMusicAnalysis(entry: SpeechClipMusicAnalysis): void {
+    this.ensureSpeechClipMusicAnalysisCacheLoaded();
+    this.speechClipMusicAnalysisCache.set(entry.audioPath, entry);
+    this.persistSpeechClipMusicAnalysisCache();
+  }
+
+  private decorateSpeechClipTagsWithMusicAnalysis(
+    tags: string[],
+    analysis?: SpeechClipMusicAnalysis
+  ): string[] {
+    if (!analysis) {
+      return tags;
+    }
+
+    const next = new Set(tags);
+    if (analysis.status === 'pending') {
+      next.add('basic_pitch_pending');
+      return Array.from(next);
+    }
+
+    if (analysis.status === 'failed') {
+      next.add('basic_pitch_failed');
+      return Array.from(next);
+    }
+
+    next.add('basic_pitch_ready');
+    if (analysis.midiPath) {
+      next.add('has_midi');
+    }
+
+    const noteCount = typeof analysis.noteCount === 'number' ? analysis.noteCount : 0;
+    if (noteCount > 0) {
+      next.add('music_notes_detected');
+      next.add('likely_music');
+      next.delete('likely_speech');
+    } else {
+      next.add('music_notes_empty');
+    }
+    return Array.from(next);
+  }
+
+  private shouldQueueSpeechClipMusicAnalysis(
+    audioPath: string,
+    audioDurationMs?: number,
+    tags?: string[],
+    transcript?: string
+  ): boolean {
+    if (!audioPath || this.speechClipMusicAnalysisQueued.has(audioPath)) {
+      return false;
+    }
+    if (this.speechClipMusicAnalysisInFlight.has(audioPath)) {
+      return false;
+    }
+    if (!fs.existsSync(audioPath)) {
+      return false;
+    }
+    if (
+      typeof audioDurationMs === 'number' &&
+      Number.isFinite(audioDurationMs) &&
+      (audioDurationMs < 1200 || audioDurationMs > 120000)
+    ) {
+      return false;
+    }
+
+    const normalizedTags = Array.isArray(tags) ? tags : [];
+    const transcriptText = (transcript || '').trim();
+    const clipLooksLikeMusic =
+      normalizedTags.includes('likely_music') ||
+      transcriptText.length === 0 ||
+      (typeof audioDurationMs === 'number' &&
+        Number.isFinite(audioDurationMs) &&
+        audioDurationMs >= 3500);
+    if (!clipLooksLikeMusic) {
+      return false;
+    }
+
+    const cached = this.getSpeechClipMusicAnalysis(audioPath);
+    if (cached?.status === 'ready' && cached.midiPath && fs.existsSync(cached.midiPath)) {
+      return false;
+    }
+    if (cached?.status === 'pending') {
+      return false;
+    }
+    if (cached?.status === 'failed') {
+      const lastAttemptMs = Date.parse(cached.updatedAt);
+      if (!Number.isNaN(lastAttemptMs) && Date.now() - lastAttemptMs < 5 * 60 * 1000) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private enqueueSpeechClipMusicAnalysis(
+    audioPath: string,
+    audioDurationMs?: number,
+    tags?: string[],
+    transcript?: string
+  ): void {
+    if (!this.BACKGROUND_SPEECH_CLIP_MUSIC_ANALYSIS_ENABLED) {
+      return;
+    }
+    if (!this.shouldQueueSpeechClipMusicAnalysis(audioPath, audioDurationMs, tags, transcript)) {
+      return;
+    }
+    this.speechClipMusicAnalysisQueued.add(audioPath);
+    this.speechClipMusicAnalysisQueue.push({ audioPath, audioDurationMs });
+    this.processSpeechClipMusicAnalysisQueue();
+  }
+
+  private processSpeechClipMusicAnalysisQueue(): void {
+    if (this.speechClipMusicAnalysisWorkers >= this.SPEECH_CLIP_ANALYSIS_MAX_CONCURRENCY) {
+      return;
+    }
+    const next = this.speechClipMusicAnalysisQueue.shift();
+    if (!next) {
+      return;
+    }
+    const { audioPath } = next;
+    this.speechClipMusicAnalysisQueued.delete(audioPath);
+    this.speechClipMusicAnalysisWorkers += 1;
+    this.speechClipMusicAnalysisInFlight.add(audioPath);
+
+    void this.runSpeechClipMusicAnalysis(audioPath)
+      .catch(error => {
+        console.warn('⚠️ [SystemTools] Background basic-pitch analysis failed:', error);
+      })
+      .finally(() => {
+        this.speechClipMusicAnalysisInFlight.delete(audioPath);
+        this.speechClipMusicAnalysisWorkers = Math.max(0, this.speechClipMusicAnalysisWorkers - 1);
+        this.processSpeechClipMusicAnalysisQueue();
+      });
+  }
+
+  private buildSpeechClipMidiOutputPath(
+    audioPath: string,
+    audioMtimeMs: number,
+    audioSizeBytes: number
+  ): string {
+    const stem = path.basename(audioPath, path.extname(audioPath));
+    const safeStem = stem.replace(/[^a-zA-Z0-9._-]+/g, '_').slice(0, 80) || 'speech-clip';
+    const fingerprint = createHash('sha1')
+      .update(`${audioPath}:${audioMtimeMs}:${audioSizeBytes}`)
+      .digest('hex')
+      .slice(0, 10);
+    const outDir = this.getSpeechClipMusicAnalysisOutputDir();
+    fs.mkdirSync(outDir, { recursive: true });
+    return path.join(outDir, `${safeStem}-${fingerprint}.mid`);
+  }
+
+  private getFirstToolText(result: CallToolResult): string | undefined {
+    const blocks = Array.isArray((result as any)?.content)
+      ? ((result as any).content as any[])
+      : [];
+    for (const block of blocks) {
+      if (!block || typeof block !== 'object') {
+        continue;
+      }
+      if ((block as any).type === 'text' && typeof (block as any).text === 'string') {
+        return (block as any).text;
+      }
+    }
+    return undefined;
+  }
+
+  private parseMusicToolResultPayload(result: CallToolResult): Record<string, any> | null {
+    const metaResult = result._meta?.result;
+    if (metaResult && typeof metaResult === 'object' && !Array.isArray(metaResult)) {
+      return metaResult as Record<string, any>;
+    }
+
+    const rawText = this.getFirstToolText(result);
+    if (!rawText || typeof rawText !== 'string') {
+      return null;
+    }
+    const start = rawText.indexOf('{');
+    const end = rawText.lastIndexOf('}');
+    if (start < 0 || end <= start) {
+      return null;
+    }
+    try {
+      return JSON.parse(rawText.slice(start, end + 1)) as Record<string, any>;
+    } catch {
+      return null;
+    }
+  }
+
+  private async runSpeechClipMusicAnalysis(audioPath: string): Promise<void> {
+    const fingerprint = this.readSpeechClipAudioFingerprint(audioPath);
+    if (!fingerprint) {
+      return;
+    }
+
+    this.setSpeechClipMusicAnalysis({
+      status: 'pending',
+      audioPath,
+      audioMtimeMs: fingerprint.audioMtimeMs,
+      audioSizeBytes: fingerprint.audioSizeBytes,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const outputPath = this.buildSpeechClipMidiOutputPath(
+      audioPath,
+      fingerprint.audioMtimeMs,
+      fingerprint.audioSizeBytes
+    );
+
+    try {
+      const toolResult = await this.musicTool.execute(
+        {
+          action: 'transcribe',
+          audio_path: audioPath,
+          output_path: outputPath,
+          force: true,
+        },
+        undefined
+      );
+      if (toolResult.isError) {
+        const message = this.getFirstToolText(toolResult) || 'basic-pitch transcribe failed';
+        throw new Error(message);
+      }
+
+      const parsed = this.parseMusicToolResultPayload(toolResult) || {};
+      const details =
+        parsed.details && typeof parsed.details === 'object'
+          ? parsed.details
+          : ({} as Record<string, any>);
+      const resolvedMidiPath =
+        typeof parsed.output_path === 'string' && parsed.output_path.trim().length > 0
+          ? parsed.output_path.trim()
+          : outputPath;
+
+      this.setSpeechClipMusicAnalysis({
+        status: 'ready',
+        audioPath,
+        audioMtimeMs: fingerprint.audioMtimeMs,
+        audioSizeBytes: fingerprint.audioSizeBytes,
+        updatedAt: new Date().toISOString(),
+        midiPath: resolvedMidiPath,
+        noteCount:
+          typeof details.noteCount === 'number' && Number.isFinite(details.noteCount)
+            ? details.noteCount
+            : undefined,
+        rawNoteCount:
+          typeof details.rawNoteCount === 'number' && Number.isFinite(details.rawNoteCount)
+            ? details.rawNoteCount
+            : undefined,
+        elapsedMs:
+          typeof details.elapsed_ms === 'number' && Number.isFinite(details.elapsed_ms)
+            ? details.elapsed_ms
+            : undefined,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.setSpeechClipMusicAnalysis({
+        status: 'failed',
+        audioPath,
+        audioMtimeMs: fingerprint.audioMtimeMs,
+        audioSizeBytes: fingerprint.audioSizeBytes,
+        updatedAt: new Date().toISOString(),
+        error: message.slice(0, 2000),
+      });
+    }
+  }
+
   private parseVoiceTimestamp(value: unknown): number | null {
     if (typeof value === 'number' && Number.isFinite(value)) {
       return value;
@@ -2352,6 +2724,193 @@ export class SystemToolsProvider {
     }
 
     return clips;
+  }
+
+  private normalizeSpeechClipTags(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+
+    const normalized: string[] = [];
+    const seen = new Set<string>();
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const tag = entry.trim().toLowerCase();
+      if (!tag || seen.has(tag)) {
+        continue;
+      }
+      seen.add(tag);
+      normalized.push(tag);
+    }
+    return normalized;
+  }
+
+  private buildSpeechClipQueryTerms(query: string): string[] {
+    if (!query) {
+      return [];
+    }
+
+    const stopWords = new Set([
+      'a',
+      'an',
+      'and',
+      'for',
+      'from',
+      'in',
+      'is',
+      'my',
+      'of',
+      'on',
+      'or',
+      'the',
+      'this',
+      'to',
+      'with',
+    ]);
+
+    const terms: string[] = [];
+    const seen = new Set<string>();
+    for (const rawTerm of query.split(/\s+/g)) {
+      const term = rawTerm.trim().toLowerCase();
+      if (!term || term.length <= 1 || stopWords.has(term) || seen.has(term)) {
+        continue;
+      }
+      seen.add(term);
+      terms.push(term);
+    }
+    return terms;
+  }
+
+  private isMidiSearchQuery(query: string): boolean {
+    if (!query) {
+      return false;
+    }
+    return /\b(midi|basic\s*pitch|musicxml|sheet\s*music|transcrib(?:e|ed|ing)|note(?:s)?|chord(?:s)?)\b/i.test(
+      query
+    );
+  }
+
+  private isMusicSearchQuery(query: string): boolean {
+    if (!query) {
+      return false;
+    }
+    if (this.isMidiSearchQuery(query)) {
+      return true;
+    }
+    return /\b(music|song|humming|hum|melody|instrumental|beat|remix)\b/i.test(query);
+  }
+
+  private scoreSpeechClipForIntent(
+    clip: { tags: string[]; musicAnalysis?: SpeechClipMusicAnalysis },
+    opts: { midiIntent: boolean; musicIntent: boolean }
+  ): number {
+    let score = 0;
+    const hasTag = (tag: string) => clip.tags.includes(tag);
+
+    if (opts.midiIntent) {
+      if (hasTag('has_midi')) {
+        score += 1000;
+      }
+      if (hasTag('basic_pitch_ready')) {
+        score += 400;
+      }
+      if (hasTag('music_notes_detected')) {
+        score += 160;
+      }
+      if (hasTag('likely_music')) {
+        score += 80;
+      }
+      if (hasTag('basic_pitch_pending')) {
+        score += 20;
+      }
+      return score;
+    }
+
+    if (opts.musicIntent) {
+      if (hasTag('likely_music')) {
+        score += 200;
+      }
+      if (hasTag('music_notes_detected')) {
+        score += 160;
+      }
+      if (hasTag('has_midi')) {
+        score += 100;
+      }
+      if (hasTag('basic_pitch_ready')) {
+        score += 50;
+      }
+    }
+
+    return score;
+  }
+
+  private isLikelyMusicTranscript(text: string): boolean {
+    if (!text) {
+      return false;
+    }
+    if (
+      /\b(music|song|melody|humming|hum|singing|sing|instrumental|beat|chorus|verse|hook)\b/i.test(
+        text
+      )
+    ) {
+      return true;
+    }
+    return /\b(la\s+){2,}la\b/i.test(text);
+  }
+
+  private inferSpeechClipTags(clip: {
+    source: 'voice' | 'wake_word' | 'unknown';
+    transcript: string;
+    audioDurationMs?: number;
+    speakers?: Array<{ speaker?: string; text?: string; start?: number; end?: number }>;
+  }): string[] {
+    const tags = new Set<string>();
+    const transcript = clip.transcript.trim();
+    const lowerTranscript = transcript.toLowerCase();
+    const durationMs = typeof clip.audioDurationMs === 'number' ? clip.audioDurationMs : 0;
+
+    tags.add(clip.source);
+    tags.add('clip');
+
+    if (transcript.length > 0) {
+      tags.add('has_transcript');
+    } else {
+      tags.add('empty_transcript');
+    }
+
+    if (durationMs > 0) {
+      tags.add('has_duration');
+      if (durationMs >= 10000) {
+        tags.add('long');
+      } else if (durationMs <= 2000) {
+        tags.add('short');
+      }
+    }
+
+    if (clip.speakers && clip.speakers.length > 0) {
+      tags.add('diarized');
+      if (clip.speakers.length > 1) {
+        tags.add('multi_speaker');
+      }
+    }
+
+    const repeatedChar = /(.)\1{10,}/.test(lowerTranscript.replace(/\s+/g, ''));
+    const nonAsciiChars = (transcript.match(/[^\x00-\x7F]/g) || []).length;
+    const latinChars = (transcript.match(/[A-Za-z]/g) || []).length;
+    const likelyMusicByTranscript = this.isLikelyMusicTranscript(transcript);
+    const likelyMusicBySilenceOrNonspeech =
+      durationMs >= 3000 &&
+      (transcript.length === 0 || repeatedChar || (nonAsciiChars > 5 && latinChars === 0));
+
+    if (likelyMusicByTranscript || likelyMusicBySilenceOrNonspeech) {
+      tags.add('likely_music');
+    } else if (transcript.length > 0) {
+      tags.add('likely_speech');
+    }
+
+    return Array.from(tags);
   }
 
   private findRecentVoiceDebugAudio(windowSeconds: number): Array<{ path: string; mtime: number }> {
@@ -2503,8 +3062,40 @@ export class SystemToolsProvider {
     const copyToSession = args?.copy_to_session === true;
     const sortRaw = typeof args?.sort === 'string' ? args.sort.trim().toLowerCase() : 'newest';
     const sort: 'newest' | 'oldest' = sortRaw === 'oldest' ? 'oldest' : 'newest';
+    const queryRaw =
+      typeof args?.query === 'string'
+        ? args.query
+        : typeof args?.transcriptQuery === 'string'
+          ? args.transcriptQuery
+          : '';
+    const query = queryRaw.trim().toLowerCase();
+    const queryTerms = this.buildSpeechClipQueryTerms(query);
+    const midiIntent = this.isMidiSearchQuery(queryRaw);
+    const musicIntent = this.isMusicSearchQuery(queryRaw);
+    const tagsAny = this.normalizeSpeechClipTags(args?.tagsAny);
+    const tagsAllRaw = this.normalizeSpeechClipTags(args?.tagsAll);
+    const tagsAll = tagsAllRaw.length > 0 ? tagsAllRaw : this.normalizeSpeechClipTags(args?.tags);
+    const hasExplicitTagFilters = tagsAny.length > 0 || tagsAll.length > 0;
 
-    let clips = this.readVoiceLearningFrames(startMs, endMs);
+    let clips = this.readVoiceLearningFrames(startMs, endMs).map(clip => {
+      const musicAnalysis = this.getSpeechClipMusicAnalysis(clip.audioPath);
+      const tags = this.decorateSpeechClipTagsWithMusicAnalysis(
+        this.inferSpeechClipTags(clip),
+        musicAnalysis
+      );
+      const searchText = [
+        clip.transcript,
+        clip.sessionId,
+        clip.audioPath,
+        path.basename(clip.audioPath, path.extname(clip.audioPath)),
+        musicAnalysis?.midiPath || '',
+        musicAnalysis?.status || '',
+        tags.join(' '),
+      ]
+        .join(' ')
+        .toLowerCase();
+      return { ...clip, tags, searchText, musicAnalysis };
+    });
     if (sessionFilter) {
       clips = clips.filter(clip => clip.sessionId === sessionFilter);
     }
@@ -2514,14 +3105,68 @@ export class SystemToolsProvider {
     if (!includeEmptyTranscripts) {
       clips = clips.filter(clip => clip.transcript.trim().length > 0);
     }
+    if (queryTerms.length > 0) {
+      clips = clips.filter(clip => queryTerms.every(term => clip.searchText.includes(term)));
+    } else if (query) {
+      clips = clips.filter(clip => clip.searchText.includes(query));
+    }
+    if (tagsAny.length > 0) {
+      clips = clips.filter(clip => tagsAny.some(tag => clip.tags.includes(tag)));
+    }
+    if (tagsAll.length > 0) {
+      clips = clips.filter(clip => tagsAll.every(tag => clip.tags.includes(tag)));
+    }
 
-    clips.sort((a, b) =>
-      sort === 'oldest' ? a.timestampMs - b.timestampMs : b.timestampMs - a.timestampMs
-    );
+    if (!hasExplicitTagFilters) {
+      if (midiIntent) {
+        const midiTagged = clips.filter(
+          clip => clip.tags.includes('has_midi') || clip.tags.includes('basic_pitch_ready')
+        );
+        if (midiTagged.length > 0) {
+          clips = midiTagged;
+        } else {
+          const likelyMusic = clips.filter(
+            clip => clip.tags.includes('likely_music') || clip.tags.includes('basic_pitch_pending')
+          );
+          if (likelyMusic.length > 0) {
+            clips = likelyMusic;
+          }
+        }
+      } else if (musicIntent) {
+        const likelyMusic = clips.filter(
+          clip =>
+            clip.tags.includes('likely_music') ||
+            clip.tags.includes('music_notes_detected') ||
+            clip.tags.includes('has_midi')
+        );
+        if (likelyMusic.length > 0) {
+          clips = likelyMusic;
+        }
+      }
+    }
+
+    clips.sort((a, b) => {
+      const scoreDelta =
+        this.scoreSpeechClipForIntent(b, { midiIntent, musicIntent }) -
+        this.scoreSpeechClipForIntent(a, { midiIntent, musicIntent });
+      if (scoreDelta !== 0) {
+        return scoreDelta;
+      }
+      return sort === 'oldest' ? a.timestampMs - b.timestampMs : b.timestampMs - a.timestampMs;
+    });
 
     const total = clips.length;
     const page = clips.slice(offset, offset + limit);
     const hasMore = offset + page.length < total;
+
+    for (const clip of page) {
+      this.enqueueSpeechClipMusicAnalysis(
+        clip.audioPath,
+        clip.audioDurationMs,
+        clip.tags,
+        clip.transcript
+      );
+    }
 
     const requesterSessionId = context?.sessionId;
     const requesterAgentId = context?.agentId || 'root-agent';
@@ -2561,6 +3206,19 @@ export class SystemToolsProvider {
         audioDurationMs: clip.audioDurationMs,
         staleAgeMs: clip.staleAgeMs,
         speakers: clip.speakers,
+        tags: clip.tags,
+        midiPath: clip.musicAnalysis?.midiPath,
+        musicAnalysis: clip.musicAnalysis
+          ? {
+              status: clip.musicAnalysis.status,
+              updatedAt: clip.musicAnalysis.updatedAt,
+              midiPath: clip.musicAnalysis.midiPath,
+              noteCount: clip.musicAnalysis.noteCount,
+              rawNoteCount: clip.musicAnalysis.rawNoteCount,
+              elapsedMs: clip.musicAnalysis.elapsedMs,
+              error: clip.musicAnalysis.error,
+            }
+          : undefined,
       };
     });
 
@@ -3030,7 +3688,7 @@ export class SystemToolsProvider {
     const sessionId = args?.sessionId || context?.sessionId || 'default';
     const agentId = context?.agentId;
     const captureMicrophoneAudio = args?.captureMicrophoneAudio !== false;
-    const captureSpeakerAudio = args?.captureSpeakerAudio !== false;
+    const captureSpeakerAudio = args?.captureSpeakerAudio === true;
     const filename = typeof args?.filename === 'string' ? args.filename : undefined;
 
     if (!captureMicrophoneAudio && !captureSpeakerAudio) {
@@ -3561,7 +4219,7 @@ export class SystemToolsProvider {
     }
 
     try {
-      pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
+      pauseSessionById(sessionId, { reason: 'user_stopped' });
       const cancelledToolExecutions = this.agentService.cancelActiveToolExecutions(
         sessionId,
         'Tool execution cancelled due to session stop',
@@ -3577,13 +4235,6 @@ export class SystemToolsProvider {
             resolvedAt,
             message: 'Session stopped',
           });
-          const resolvedAction = toSessionPausedAction({
-            ...approval,
-            status: 'rejected',
-            resolvedAt,
-            message: 'Session stopped',
-          });
-          emitEventToSession(sessionId, { type: 'paused_action_resolved', data: resolvedAction });
         }
         setSessionPendingApproval(sessionId, false);
       }
@@ -4634,12 +5285,13 @@ export class SystemToolsProvider {
       };
     }
 
-    const summary =
-      typeof args.summary === 'string' && args.summary.trim().length > 0
-        ? args.summary.trim()
-        : null;
     const details =
       typeof args.details === 'string' && args.details.trim().length > 0 ? args.details.trim() : '';
+    const summaryCandidate =
+      typeof args.summary === 'string' && args.summary.trim().length > 0
+        ? args.summary.trim()
+        : details;
+    const summary = summaryCandidate.length > 0 ? summaryCandidate : null;
 
     if (!summary) {
       return {
@@ -4713,14 +5365,6 @@ export class SystemToolsProvider {
 
     setSessionHiddenUntilUserMessage(sessionId, false);
 
-    emitEventToSession(sessionId, {
-      type: 'session_paused',
-      reason: 'awaiting_user_message',
-      message: details || summary,
-      hideConversation: false,
-      timestamp: new Date().toISOString(),
-    });
-
     markSessionAsClarificationRequested(sessionId);
 
     const keepAliveTimer = setInterval(() => {
@@ -4772,12 +5416,6 @@ export class SystemToolsProvider {
     emitEventToSession(sessionId, {
       type: 'follow_up_received',
       queuedAt: queuedAt ?? undefined,
-      timestamp: new Date().toISOString(),
-    });
-    emitEventToSession(sessionId, {
-      type: 'session_resumed',
-      reason: 'follow_up',
-      sessionId,
       timestamp: new Date().toISOString(),
     });
 

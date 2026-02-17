@@ -25,12 +25,10 @@ import {
   PausedToolService,
   type PendingApprovalEntry,
   type ManualActionChoice,
-  toSessionPausedAction,
 } from '../../../../agent/paused-tool-service';
 import {
   emitEventToSession,
   pauseSessionById,
-  setSessionHiddenUntilUserMessage,
   setSessionPendingApproval,
 } from '../../../../chat/chat-orchestrator-service';
 import { PathManager } from '../../../../../utils/path-manager';
@@ -81,8 +79,11 @@ export class WaitForMessageTool extends BaseTool {
       return this.createErrorResult('wait_for_message requires an active sessionId.');
     }
 
+    const allowPendingTodos =
+      args.interrupt_on_user_message === true || args.allow_pending_todos === true;
+
     // Check if todos are pending - must be resolved before waiting for message
-    if (agentId) {
+    if (agentId && !allowPendingTodos) {
       try {
         const todoSummary = await this.todoService.getSummary(agentId, sessionId);
         if (!todoSummary.allResolved && todoSummary.unresolvedItems.length > 0) {
@@ -219,35 +220,24 @@ export class WaitForMessageTool extends BaseTool {
       const deliveredMeta = pendingService.takeLastDeliveredMeta(sessionId);
       const displayMessage = deliveredMeta?.displayMessage?.trim() ?? '';
       const nextUserMessage = displayMessage || existingMessage;
-      if (agentId) {
-        try {
-          const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-          const sessionPath = storageManager.getFullFilePath(
-            ['agents', agentId, 'sessions', sessionId],
-            { ensureParent: false }
-          );
+      try {
+        const sessionPath = this.resolveSessionPath(sessionId, agentId);
+        if (sessionPath) {
           await updateSessionPrewarmState(sessionPath, {
             awaitingUserMessage: false,
             hiddenUntilUserMessage: false,
             prewarmGreeting: null,
             prewarmExamplePhrases: null,
           });
-          setSessionHiddenUntilUserMessage(sessionId, false);
-        } catch (error) {
-          console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
         }
+      } catch (error) {
+        console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
       }
 
       emitEventToSession(sessionId, {
         type: 'follow_up_received',
         queuedAt: queuedAt ?? undefined,
         timestamp: new Date().toISOString(),
-      });
-      emitEventToSession(sessionId, {
-        type: 'session_resumed',
-        reason: 'follow_up',
-        sessionId,
-        agentId: agentId || undefined,
       });
 
       const recommendedCustomTools = await this.getRecommendedTools(nextUserMessage);
@@ -305,13 +295,9 @@ export class WaitForMessageTool extends BaseTool {
       .slice(0, 8);
 
     // Mark session as awaiting user message so it can be found by session-init
-    if (agentId) {
-      try {
-        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-        const sessionPath = storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', sessionId],
-          { ensureParent: false }
-        );
+    try {
+      const sessionPath = this.resolveSessionPath(sessionId, agentId);
+      if (sessionPath) {
         await updateSessionPrewarmState(sessionPath, {
           awaitingUserMessage: true,
           hiddenUntilUserMessage: true,
@@ -319,22 +305,12 @@ export class WaitForMessageTool extends BaseTool {
           prewarmExamplePhrases: prewarmExamplePhrases.length > 0 ? prewarmExamplePhrases : null,
         });
         console.log(`[WaitForMessage] Marked session ${sessionId} as awaiting user message`);
-      } catch (error) {
-        console.warn(`⚠️ [WaitForMessage] Failed to mark session as awaiting user message:`, error);
       }
+    } catch (error) {
+      console.warn(`⚠️ [WaitForMessage] Failed to mark session as awaiting user message:`, error);
     }
 
-    emitEventToSession(sessionId, {
-      type: 'session_paused',
-      reason: 'awaiting_user_message',
-      sessionId,
-      agentId: agentId || undefined,
-      ...(greetingValue ? { message: greetingValue } : {}),
-      ...(greetingValue ? { greetingText: greetingValue } : {}),
-      ...(prewarmExamplePhrases.length > 0 ? { examplePhrases: prewarmExamplePhrases } : {}),
-      timestamp: new Date().toISOString(),
-    });
-    pauseSessionById(sessionId, { reason: 'awaiting_user_message', emitEvent: false });
+    pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
 
     const keepAliveTimer = setInterval(() => {
       emitEventToSession(sessionId, {
@@ -363,26 +339,21 @@ export class WaitForMessageTool extends BaseTool {
     const deliveredMeta = pendingService.takeLastDeliveredMeta(sessionId);
     const displayMessage = deliveredMeta?.displayMessage?.trim() ?? '';
     const nextUserMessage = displayMessage || message;
-    if (agentId) {
-      try {
-        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-        const sessionPath = storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', sessionId],
-          { ensureParent: false }
-        );
+    try {
+      const sessionPath = this.resolveSessionPath(sessionId, agentId);
+      if (sessionPath) {
         await updateSessionPrewarmState(sessionPath, {
           awaitingUserMessage: false,
           hiddenUntilUserMessage: false,
           prewarmGreeting: null,
           prewarmExamplePhrases: null,
         });
-        setSessionHiddenUntilUserMessage(sessionId, false);
-      } catch (error) {
-        console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
       }
+    } catch (error) {
+      console.warn(`⚠️ [WaitForMessage] Failed to clear awaiting user state:`, error);
     }
 
-    const recommendedCustomTools = await this.getRecommendedTools(message);
+    const recommendedCustomTools = await this.getRecommendedTools(nextUserMessage);
     let frontMostApps: FrontmostAppInfo | null = null;
     try {
       const settingsService = container.resolve(SystemSettingsService);
@@ -400,12 +371,6 @@ export class WaitForMessageTool extends BaseTool {
       type: 'follow_up_received',
       queuedAt: queuedAt ?? undefined,
       timestamp: new Date().toISOString(),
-    });
-    emitEventToSession(sessionId, {
-      type: 'session_resumed',
-      reason: 'follow_up',
-      sessionId,
-      agentId: agentId || undefined,
     });
 
     const responseMessage = ['User message received.', '', '[USER MESSAGE]', nextUserMessage]
@@ -459,7 +424,10 @@ export class WaitForMessageTool extends BaseTool {
     // Create pending approval entry
     const nowIso = new Date().toISOString();
     const manualEntry: PendingApprovalEntry = {
-      id: randomUUID(),
+      id:
+        typeof context?.id === 'string' && context.id.trim().length > 0
+          ? context.id.trim()
+          : randomUUID(),
       agentId: agentId || 'root-agent',
       toolName: 'p1_system',
       displayName: 'Wait for message',
@@ -485,13 +453,6 @@ export class WaitForMessageTool extends BaseTool {
     setSessionPendingApproval(sessionId, true);
     const toolApprovalService = container.resolve(PausedToolService);
     toolApprovalService.registerUserInputRequest(manualEntry);
-
-    // Emit paused action event
-    const pausedAction = toSessionPausedAction(manualEntry);
-    emitEventToSession(sessionId, {
-      type: 'paused_action_created',
-      data: pausedAction,
-    });
 
     // Stop recording
     try {
@@ -626,6 +587,32 @@ export class WaitForMessageTool extends BaseTool {
     } catch {
       return [];
     }
+  }
+
+  private resolveSessionPath(sessionId: string, agentId: string): string | null {
+    const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
+    if (agentId) {
+      return storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+        ensureParent: false,
+      });
+    }
+
+    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
+    try {
+      const agentDirs = fs.readdirSync(agentsRoot, { withFileTypes: true });
+      for (const entry of agentDirs) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const candidate = path.join(agentsRoot, entry.name, 'sessions', sessionId);
+        if (fs.existsSync(candidate)) {
+          return candidate;
+        }
+      }
+    } catch (error) {
+      console.warn(`⚠️ [WaitForMessage] Failed to resolve session path for ${sessionId}:`, error);
+    }
+    return null;
   }
 
   private normalizeManualActions(actionsInput: any): ManualActionChoice[] {

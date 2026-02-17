@@ -3,7 +3,7 @@ import type { YahooToolInput, YahooToolOutput } from './shared/action-tool-types
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type YahooAction = YahooToolInput['action'];
+type YahooAction = YahooToolInput['action'] | 'search_news';
 
 type NavigationResult = {
   windowId: string;
@@ -55,7 +55,7 @@ type NormalizedInput = YahooToolInput & {
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as YahooAction;
-  const allowed: YahooAction[] = ['open', 'search', 'latest_news'];
+  const allowed: YahooAction[] = ['open', 'search', 'latest_news', 'search_news'];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -155,6 +155,12 @@ const buildSearchUrl = (query: string): string => {
   return url.toString();
 };
 
+const buildNewsSearchUrl = (query: string): string => {
+  const url = new URL('https://news.search.yahoo.com/search');
+  url.searchParams.set('p', query);
+  return url.toString();
+};
+
 const collectHeadlines = async (windowId: string) => {
   const script = `(() => {
   const normalize = value => (value || '').toString().trim().replace(/\s+/g, ' ');
@@ -186,6 +192,9 @@ const run = async () => {
   if (input.action === 'latest_news') {
     targetUrl = NEWS_URL;
   }
+  if (input.action === 'search_news') {
+    targetUrl = input.query ? buildNewsSearchUrl(input.query) : NEWS_URL;
+  }
 
   const nav = await navigateTo(targetUrl, input, 'Open Yahoo');
 
@@ -194,7 +203,7 @@ const run = async () => {
   }
 
   let data: YahooToolOutput['data'] | undefined;
-  if (input.action === 'latest_news') {
+  if (input.action === 'latest_news' || input.action === 'search_news') {
     data = await collectHeadlines(nav.windowId);
   }
 

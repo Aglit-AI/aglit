@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "4.0.8",
+  "version": "4.0.9",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -285,6 +285,42 @@
       "node_modules/cloudflared/**"
     ],
     "extraResources": [
+      {
+        "from": "../../packages/web-tools/dist/tools",
+        "to": "action-tools/web-tools",
+        "filter": [
+          "**/*",
+          "!**/*.test.*",
+          "!**/*.e2e.*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/.DS_Store"
+        ]
+      },
+      {
+        "from": "../../packages/app-tools/dist/tools",
+        "to": "action-tools/app-tools",
+        "filter": [
+          "**/*",
+          "!**/*.test.*",
+          "!**/*.e2e.*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/.DS_Store"
+        ]
+      },
+      {
+        "from": "../../packages/device-tools/dist/tools",
+        "to": "action-tools/device-tools",
+        "filter": [
+          "**/*",
+          "!**/*.test.*",
+          "!**/*.e2e.*",
+          "!**/*.md",
+          "!**/*.markdown",
+          "!**/.DS_Store"
+        ]
+      },
       {
         "from": "../../packages/chrome-extension",
         "to": "chrome-extension",

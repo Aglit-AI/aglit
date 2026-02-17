@@ -1,4 +1,4 @@
-import { ChildProcess, execFile, spawn } from 'child_process';
+import { ChildProcess, execFile, execFileSync, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -76,6 +76,7 @@ class AudioCaptureHelperClient {
   private process: ChildProcess | null = null;
   private rl: readline.Interface | null = null;
   private logStream: fs.WriteStream | null = null;
+  private attemptedAutoBuild = false;
   private pendingRequests = new Map<
     string,
     {
@@ -214,7 +215,32 @@ class AudioCaptureHelperClient {
   }
 
   private resolveHelperPath(): string {
+    const workspaceRoot = PathManager.findWorkspaceRoot();
     const candidates = [
+      ...(workspaceRoot
+        ? [
+            path.join(
+              workspaceRoot,
+              'packages',
+              'desktop-app',
+              'native',
+              'audio-capture-helper',
+              '.build',
+              'debug',
+              'AudioCaptureHelper'
+            ),
+            path.join(
+              workspaceRoot,
+              'packages',
+              'desktop-app',
+              'native',
+              'audio-capture-helper',
+              '.build',
+              'release',
+              'AudioCaptureHelper'
+            ),
+          ]
+        : []),
       // Development paths
       path.resolve(
         __dirname,
@@ -242,9 +268,49 @@ class AudioCaptureHelperClient {
       }
     }
 
+    this.tryAutoBuildHelper(workspaceRoot);
+
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
     throw new Error(
       'Audio capture helper not found. Build it with: cd packages/desktop-app/native/audio-capture-helper && swift build'
     );
+  }
+
+  private tryAutoBuildHelper(workspaceRoot: string | null): void {
+    if (this.attemptedAutoBuild) {
+      return;
+    }
+    this.attemptedAutoBuild = true;
+
+    const helperDirCandidates = [
+      workspaceRoot
+        ? path.join(workspaceRoot, 'packages', 'desktop-app', 'native', 'audio-capture-helper')
+        : null,
+      path.resolve(__dirname, '../../../../native/audio-capture-helper'),
+      path.resolve(process.cwd(), 'packages/desktop-app/native/audio-capture-helper'),
+    ].filter((candidate): candidate is string => Boolean(candidate));
+
+    const helperDir = helperDirCandidates.find(candidate =>
+      fs.existsSync(path.join(candidate, 'Package.swift'))
+    );
+    if (!helperDir) {
+      return;
+    }
+
+    try {
+      execFileSync('swift', ['build', '-c', 'release'], {
+        cwd: helperDir,
+        stdio: 'pipe',
+      });
+      console.log(`[AudioCapture] Auto-built AudioCaptureHelper in ${helperDir}`);
+    } catch (error) {
+      console.warn('[AudioCapture] Failed to auto-build AudioCaptureHelper:', error);
+    }
   }
 
   private ensureLogStream(): void {

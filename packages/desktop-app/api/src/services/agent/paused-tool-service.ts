@@ -1,4 +1,3 @@
-import { SessionPausedAction } from '@aglit-ai/types';
 import fs from 'fs';
 import path from 'path';
 import { container, inject, singleton } from 'tsyringe';
@@ -27,7 +26,7 @@ export interface PendingApprovalEntry {
   status: 'pending' | 'approved' | 'rejected';
   resolvedAt?: string;
   message?: string;
-  /** LLM-generated natural approval request (e.g., "I need to open Chrome to do this. May I proceed?") */
+  /** LLM-generated user-facing approval prompt aligned with the tool reason */
   approvalRequest?: string;
   streamId?: string;
   appId?: string;
@@ -531,34 +530,4 @@ export class PausedToolService {
       this.approvalResolvers.delete(toolExecutionId);
     }
   }
-}
-
-export function toSessionPausedAction(entry: PendingApprovalEntry): SessionPausedAction {
-  const pausedType: SessionPausedAction['type'] = entry.pausedType === 'manual' ? 'manual' : 'tool';
-
-  return {
-    id: entry.id,
-    type: pausedType,
-    status: entry.status,
-    createdAt: new Date(entry.requestedAt),
-    updatedAt: entry.resolvedAt ? new Date(entry.resolvedAt) : undefined,
-    agentId: entry.agentId,
-    sessionId: entry.sessionId,
-    tool: {
-      name: entry.toolName,
-      displayName: entry.displayName,
-      resolvedId: entry.resolvedToolId,
-      arguments: entry.arguments,
-    },
-    streamId: entry.streamId,
-    appId: entry.appId,
-    appName: entry.appName,
-    windowId: entry.windowId,
-    windowName: entry.windowName,
-    appIcon: entry.appIcon,
-    message: entry.message,
-    approvalRequest: entry.approvalRequest,
-    manualActions: entry.manualActions,
-    chosenActionId: entry.chosenActionId,
-  };
 }

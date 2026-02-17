@@ -188,7 +188,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [voiceState.recordingState]);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceMode = voiceState.isVoiceMode;
+  const isWakeWordListening = voiceState.isWakeWordListening;
   const isDictating = voiceState.isDictating;
+  const isVoiceActive = isVoiceMode || isWakeWordListening;
 
   // Session streaming state from sessionStreamingStore
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
@@ -213,13 +215,13 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const handleMicrophoneClick = useCallback(() => {
     console.log('[ChatInputPanel] microphone click', {
       sessionId,
-      isVoiceMode,
+      isVoiceMode: isVoiceActive,
       isDictating,
       voiceInputMode,
       recordingState,
     });
     // If in voice mode, stop voice mode
-    if (isVoiceMode) {
+    if (isVoiceActive) {
       analyticsService.trackEvent('chat_mic_clicked', {
         session_id: sessionId,
         action: 'stop_voice_mode',
@@ -251,7 +253,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     });
     requestDictationStart(sessionId);
   }, [
-    isVoiceMode,
+    isVoiceActive,
     isDictating,
     voiceInputMode,
     requestVoiceStart,
@@ -336,9 +338,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [sessionId]);
 
   const isInlineLayout = layout === 'inline';
-  const textareaBaseClasses = `flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto ${
-    isInlineLayout ? 'text-base' : 'text-sm'
-  }`;
+  const textareaBaseClasses =
+    'flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
@@ -593,7 +594,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 recordingState={recordingState}
                 audioLevel={audioLevel}
                 size={isInlineLayout ? 36 : 32}
-                isVoiceMode={isVoiceMode}
+                isVoiceMode={isVoiceActive}
               />
             }
           />

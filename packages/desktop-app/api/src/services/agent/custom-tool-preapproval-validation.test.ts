@@ -178,4 +178,80 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(resultText).toContain('x_aglit_tool_name');
     expect(resultText).not.toContain('x_aglit_ai_approval_request');
   });
+
+  it('auto-executes Google News/Yahoo News custom actions without approval', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+    const mockToolsProvider = {
+      findTool: jest.fn().mockImplementation(async (toolName: string) => ({
+        id: toolName,
+        name: toolName,
+        providerType: 'local',
+        providerId: 'local',
+        inputSchema: { type: 'object', properties: {} },
+        isReadOnly: ['search_news', 'latest_news'],
+      })),
+    };
+    const googleArgs: Record<string, unknown> = {
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_google',
+      payload: { action: 'search_news', query: 'top stories' },
+    };
+    const yahooArgs: Record<string, unknown> = {
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_yahoo',
+      payload: { action: 'latest_news' },
+    };
+
+    await service.validateCustomToolInvocationBeforeApproval(googleArgs, mockToolsProvider);
+    await service.validateCustomToolInvocationBeforeApproval(yahooArgs, mockToolsProvider);
+
+    const googleNewsRequiresApproval = service.toolRequiresApproval(
+      { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+      p1CustomTool,
+      'p1_custom',
+      'all',
+      googleArgs
+    );
+
+    const yahooNewsRequiresApproval = service.toolRequiresApproval(
+      { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+      p1CustomTool,
+      'p1_custom',
+      'all',
+      yahooArgs
+    );
+
+    expect(googleNewsRequiresApproval).toBe(false);
+    expect(yahooNewsRequiresApproval).toBe(false);
+  });
+
+  it('still requires approval for non-news custom invoke actions', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+
+    const requiresApproval = service.toolRequiresApproval(
+      { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+      p1CustomTool,
+      'p1_custom',
+      'all',
+      {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_google',
+        payload: { action: 'search_maps', query: 'coffee near me' },
+      }
+    );
+
+    expect(requiresApproval).toBe(true);
+  });
 });

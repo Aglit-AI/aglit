@@ -240,9 +240,7 @@ export class ChatTool extends ChatInvocationTool {
           const { getActiveProviderInvocations, invokeSession } =
             await import('../../../../chat/chat-orchestrator-service');
           const hasRunningInvocation = getActiveProviderInvocations(true).some(
-            entry =>
-              entry.sessionId === sessionId &&
-              (entry.status === 'active' || entry.pausedByUser === true)
+            entry => entry.sessionId === sessionId && entry.status === 'active'
           );
 
           if (!hasRunningInvocation) {
@@ -1006,7 +1004,11 @@ export class ChatTool extends ChatInvocationTool {
         return;
       }
 
-      if (type === 'session_stop' || type === 'session_error') {
+      if (
+        type === 'session_stop' ||
+        type === 'provider_error' ||
+        type === 'provider_quota_exceeded'
+      ) {
         const eventMessage =
           typeof (event as { message?: string }).message === 'string'
             ? (event as { message?: string }).message

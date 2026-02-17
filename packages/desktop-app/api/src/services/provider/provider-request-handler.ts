@@ -1046,13 +1046,48 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             // eslint-disable-next-line no-labels
             break drainLoop;
           }
-          if (type === 'session_paused') {
-            const reason = typeof event.reason === 'string' ? event.reason : null;
-            if (reason === 'awaiting_user_message') {
-              stopped = true;
-              // eslint-disable-next-line no-labels
-              break drainLoop;
+          const waitingToolAction = (() => {
+            if (type !== 'tool_start' && type !== 'tool_started') {
+              return null;
             }
+            const data =
+              event.data && typeof event.data === 'object'
+                ? (event.data as Record<string, unknown>)
+                : null;
+            if (!data) {
+              return null;
+            }
+            const toolNameRaw = data.toolName ?? data.name;
+            const toolName = typeof toolNameRaw === 'string' ? toolNameRaw.trim() : '';
+            if (toolName === 'p1_system_wait_for_message') {
+              return 'wait_for_message';
+            }
+            if (toolName !== 'p1_system') {
+              return null;
+            }
+            const args =
+              (data.arguments && typeof data.arguments === 'object'
+                ? (data.arguments as Record<string, unknown>)
+                : null) ??
+              (data.args && typeof data.args === 'object'
+                ? (data.args as Record<string, unknown>)
+                : null) ??
+              (data.input && typeof data.input === 'object'
+                ? (data.input as Record<string, unknown>)
+                : null) ??
+              (data.parameters && typeof data.parameters === 'object'
+                ? (data.parameters as Record<string, unknown>)
+                : null);
+            const action = args?.action;
+            return typeof action === 'string' && action.trim().length > 0 ? action.trim() : null;
+          })();
+          if (
+            waitingToolAction === 'wait_for_message' ||
+            waitingToolAction === 'request_clarification'
+          ) {
+            stopped = true;
+            // eslint-disable-next-line no-labels
+            break drainLoop;
           }
         }
       }
@@ -1180,13 +1215,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           awaitingOnDisk = false;
         }
 
-        // Only deliver to a prewarm waiter if the provider invocation is still running
-        // OR paused awaiting a user message. Paused prewarm sessions are marked
-        // status="stopped" with pausedByUser=true, so treat them as eligible.
+        // Only deliver to a prewarm waiter if the provider invocation is still running.
         const activeInvocation = getActiveProviderInvocations(true).find(
-          entry =>
-            entry.sessionId === targetSessionId &&
-            (entry.status === 'active' || entry.pausedByUser === true)
+          entry => entry.sessionId === targetSessionId && entry.status === 'active'
         );
         if (!activeInvocation) {
           if (!awaitingOnDisk) {
@@ -2275,8 +2306,12 @@ For that user message, your FIRST tool call MUST be p1_avatar with action: "spea
 After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.
 VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, resource_link URI), your next read step must inspect that image first using provider-native core file/image reading tools before any p1_browser query_dom or execute_javascript.
 VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.
-IMAGE EDITING RULE: For image-editing and image-to-3D cleanup, default to the recommended ChatGPT cleanup skill workflow before downstream tools. Avoid local terminal-based image editing (ffmpeg/sips/python/imagemagick/etc.) unless explicitly requested by the user or the web workflow is unavailable.
-IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.`;
+IMAGE EDITING RULE: For image-editing and image-to-3D cleanup, default to custom_web_chatgpt action:"edit_image" before downstream tools. Avoid local terminal-based image editing (ffmpeg/sips/python/imagemagick/etc.) unless explicitly requested by the user or custom web tools are unavailable.
+IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.
+CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.
+SKILL-FIRST RULE: If wait_for_message returns recommendedSkills (array/text/snippet), treat them as the primary workflow instructions and execute matching skills first.
+SKILL-FIRST RULE: Do not run p1_custom describe/list or p1_mcp search/list to discover alternatives until after you have attempted matching recommended skills (unless recommendedCustomTools are already provided).
+SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Meshy generation, execute ChatGPT cleanup first, then Meshy generation.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig

@@ -720,7 +720,7 @@ class SSESubscriptionManager {
 
   /**
    * Handle global session events broadcast via the active sessions stream.
-   * Events like session_stop, paused_action_created/resolved are sent here
+   * Events like session_stop and tool lifecycle updates are sent here
    * so the frontend can update state without waiting for the next full snapshot.
    */
   private handleGlobalSessionEvent(
@@ -856,59 +856,6 @@ class SSESubscriptionManager {
       };
     };
 
-    const normalizePausedAction = (payload: any): SessionPausedAction | null => {
-      const candidate =
-        payload?.data && typeof payload.data === 'object'
-          ? payload.data
-          : payload?.pausedAction && typeof payload.pausedAction === 'object'
-            ? payload.pausedAction
-            : payload;
-      if (!candidate || typeof candidate !== 'object') {
-        return null;
-      }
-      const raw = candidate as Record<string, unknown>;
-      const rawId = raw.id;
-      if (typeof rawId !== 'string' || rawId.trim().length === 0) {
-        return null;
-      }
-      const rawCreatedAt = raw.createdAt ?? (raw['created_at'] as unknown);
-      const rawUpdatedAt = raw.updatedAt ?? (raw['updated_at'] as unknown);
-      const createdAt = rawCreatedAt ? new Date(rawCreatedAt as any) : new Date();
-      const updatedAt = rawUpdatedAt ? new Date(rawUpdatedAt as any) : undefined;
-      const base = raw as Partial<SessionPausedAction> & Record<string, unknown>;
-      const normalized: SessionPausedAction = {
-        id: rawId.trim(),
-        type: typeof base.type === 'string' ? (base.type as SessionPausedAction['type']) : 'tool',
-        status:
-          typeof base.status === 'string'
-            ? (base.status as SessionPausedAction['status'])
-            : 'pending',
-        createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
-        ...(updatedAt && !Number.isNaN(updatedAt.getTime()) ? { updatedAt } : {}),
-        agentId:
-          typeof base.agentId === 'string'
-            ? base.agentId
-            : (session?.agentId ?? eventAgentId ?? 'unknown-agent'),
-        sessionId: typeof base.sessionId === 'string' ? base.sessionId : (sessionId ?? undefined),
-        tool: base.tool as SessionPausedAction['tool'],
-        streamId: typeof base.streamId === 'string' ? base.streamId : undefined,
-        manualActions: Array.isArray(base.manualActions)
-          ? (base.manualActions as SessionPausedAction['manualActions'])
-          : undefined,
-        chosenActionId: typeof base.chosenActionId === 'string' ? base.chosenActionId : undefined,
-        permission: base.permission as SessionPausedAction['permission'],
-        message: typeof base.message === 'string' ? base.message : undefined,
-        approvalRequest:
-          typeof base.approvalRequest === 'string' ? base.approvalRequest : undefined,
-        appId: typeof base.appId === 'string' ? base.appId : undefined,
-        appName: typeof base.appName === 'string' ? base.appName : undefined,
-        windowId: typeof base.windowId === 'string' ? base.windowId : undefined,
-        windowName: typeof base.windowName === 'string' ? base.windowName : undefined,
-        appIcon: typeof base.appIcon === 'string' ? base.appIcon : undefined,
-      };
-      return normalized;
-    };
-
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
         if (session.status !== 'active') {
@@ -929,14 +876,47 @@ class SSESubscriptionManager {
           const isHiddenFromConversation =
             toolMeta?.hiddenFromConversation === true ||
             toolMeta?.hidden_from_conversation === true;
+          const approvalStatus =
+            typeof toolMeta?.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
+          const requiresApproval =
+            (toolMeta?.requiresApprovalConfigured as boolean) === true ||
+            (toolMeta?.requiresApproval as boolean) === true;
+          const isPendingApproval =
+            !isUserInitiated &&
+            (approvalStatus === 'pending' ||
+              (requiresApproval && approvalStatus !== 'approved' && approvalStatus !== 'rejected'));
           const isWaitForMessage =
             toolName === 'p1_system_wait_for_message' ||
             (toolName === 'p1_system' && toolAction === 'wait_for_message');
           const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
+          if (isPendingApproval) {
+            return false;
+          }
           return (
             !isUserInitiated && !isHiddenFromConversation && !isWaitForMessage && !isRespondToUser
           );
         })();
+        if (eventType === 'tool_start') {
+          const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+          const { toolArgs, toolMeta } = resolveToolData(toolPayload);
+          const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
+          const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
+          const approvalStatus =
+            typeof toolMeta?.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
+          const requiresApproval =
+            (toolMeta?.requiresApprovalConfigured as boolean) === true ||
+            (toolMeta?.requiresApproval as boolean) === true;
+          const isPendingApproval =
+            !isUserInitiated &&
+            (approvalStatus === 'pending' ||
+              (requiresApproval && approvalStatus !== 'approved' && approvalStatus !== 'rejected'));
+          if (isPendingApproval) {
+            session.hasPendingApproval = true;
+            session.messageStreamActive = false;
+            session.pausedAction = null;
+            this.clearToolExecutionState(sessionId);
+          }
+        }
         if (shouldMarkStreaming) {
           if (eventType === 'tool_start') {
             const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
@@ -1002,74 +982,6 @@ class SSESubscriptionManager {
         }
       }
       this.notifyListeners(true);
-    } else if (eventType === 'session_paused') {
-      if (session) {
-        session.messageStreamActive = false;
-        const pauseReason =
-          typeof (event as { reason?: string })?.reason === 'string'
-            ? (event as { reason?: string }).reason
-            : null;
-        if (pauseReason === 'awaiting_user_message') {
-          session.status = 'stopped';
-        } else if (!session.status) {
-          session.status = 'active';
-        }
-        this.clearToolExecutionState(sessionId);
-      }
-      if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-      }
-      this.notifyListeners(true);
-    } else if (eventType === 'session_resumed') {
-      this.clearLocalStoppedSession(sessionId);
-      if (session) {
-        session.status = 'active';
-        session.recentStopAt = undefined;
-        // Don't force streaming on resume. We only show loading/stop once a real
-        // message/tool stream begins, otherwise approvals can flip the UI into
-        // a misleading "Loading..." state.
-        session.messageStreamActive = false;
-        this.clearToolExecutionState(sessionId);
-        session.hasPendingApproval = false;
-      }
-      if (!hasSessionSubscription && session?.agentId) {
-        void sessionEventsManager.subscribeToSession(sessionId, session.agentId);
-      }
-      if (!hasSessionSubscription) {
-        sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-      }
-      this.notifyListeners(true);
-    } else if (eventType === 'paused_action_created') {
-      // Tool approval needed
-      const pausedAction = normalizePausedAction(event);
-      if (session) {
-        session.hasPendingApproval = true;
-        session.messageStreamActive = false;
-        if (pausedAction) {
-          session.pausedAction = pausedAction;
-        }
-        this.clearToolExecutionState(sessionId);
-        this.notifyListeners();
-      }
-      // Always forward to sessionEventsManager so per-session handlers receive it.
-      // Even when a per-session subscription exists, it may be stale/reconnecting,
-      // and approvals must never be dropped. sessionEventsManager de-duplicates events.
-      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
-    } else if (eventType === 'paused_action_resolved') {
-      // Tool approval resolved
-      const pausedAction = normalizePausedAction(event);
-      if (session) {
-        session.hasPendingApproval = false;
-        if (pausedAction) {
-          session.pausedAction = pausedAction;
-        } else if (session.pausedAction) {
-          session.pausedAction = null;
-        }
-        this.clearToolExecutionState(sessionId);
-        this.notifyListeners();
-      }
-      // Always forward resolution events for the same reason as creation events.
-      sessionEventsManager.injectEvent(sessionId, normalizedEvent);
     } else if (eventType === 'remote_camera_request') {
       // Camera requests must be resilient to per-session SSE reconnect races.
       // Always forward from global stream so the UI can show permission prompts.
@@ -1191,13 +1103,6 @@ class SSESubscriptionManager {
         hasPendingApproval: snapshot.hasPendingApproval ?? false,
         prewarm: snapshot.prewarm ?? false,
       };
-      const previousPausedAction = previousSession?.pausedAction ?? null;
-      if (
-        previousPausedAction &&
-        (session.hasPendingApproval || previousPausedAction.status === 'pending')
-      ) {
-        session.pausedAction = previousPausedAction;
-      }
       if (session.hasPendingApproval) {
         session.messageStreamActive = false;
         this.clearToolExecutionState(sessionId);
@@ -1326,15 +1231,7 @@ class SSESubscriptionManager {
         session.messageStreamActive = false;
         this.notifyListeners();
       }
-    } else if (
-      lastEvent.type === 'session_paused' &&
-      (lastEvent as { reason?: string }).reason === 'awaiting_user_message'
-    ) {
-      if (session.messageStreamActive) {
-        session.messageStreamActive = false;
-        this.notifyListeners();
-      }
-    } else if (lastEvent.type === 'session_resumed' || lastEvent.type === 'follow_up_received') {
+    } else if (lastEvent.type === 'follow_up_received') {
       if (session.status !== 'active') {
         session.status = 'active';
         this.notifyListeners();

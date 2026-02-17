@@ -218,7 +218,8 @@ Use the audio recording tools to capture microphone/speaker audio before transcr
 
     const shouldDiarize = diarize !== false;
     const shouldWriteFile = write_to_file !== false;
-    const shouldOpenFile = shouldWriteFile && open_file !== false;
+    // Default to no physical app launch; only open the transcript when explicitly requested.
+    const shouldOpenFile = shouldWriteFile && open_file === true;
 
     const agentId = context?.agentId;
     const sessionId = context?.sessionId;

@@ -219,6 +219,10 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
 
   // Check if this window is focused (for mic routing)
   isFocused: (): Promise<boolean> => {
+    // Preloaded windows poll this before being assigned; avoid noisy IPC churn.
+    if (!currentAgentId && !currentSessionId) {
+      return Promise.resolve(false);
+    }
     return ipcRenderer
       .invoke('session-overlay:is-focused')
       .then((result: { focused: boolean }) => result.focused);
@@ -247,11 +251,17 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
 
   // Request to start voice input
   startVoiceInput: () => {
+    if (!currentAgentId && !currentSessionId) {
+      return;
+    }
     ipcRenderer.send('session-overlay:start-voice');
   },
 
   // Request to stop voice input
   stopVoiceInput: () => {
+    if (!currentAgentId && !currentSessionId) {
+      return;
+    }
     ipcRenderer.send('session-overlay:stop-voice');
   },
 

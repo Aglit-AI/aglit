@@ -162,5 +162,30 @@ describe('ToolMatchingService', () => {
       expect(result.matches).toHaveLength(1);
       expect(result.matchType).toBe('fuzzy');
     });
+
+    it('matches explicit news shortcut phrases and preserves fixedInputs', async () => {
+      const yahooNewsTool: ProviderTool = {
+        id: 'custom_web_yahoo',
+        name: 'custom_web_yahoo',
+        providerId: 'local',
+        providerName: 'local',
+        providerType: 'local',
+        sampleUtterances: [
+          {
+            utterance: 'use yahoo news',
+            fixedInputs: { action: 'latest_news' },
+          },
+        ],
+      };
+
+      const result = await service.resolveCustomToolSampleUtterance({
+        utterance: 'use yahoo news',
+        allTools: [yahooNewsTool],
+      });
+
+      expect(result.matches).toHaveLength(1);
+      expect(result.matches[0]?.id).toBe('custom_web_yahoo');
+      expect(result.matchedFixedInputs).toEqual({ action: 'latest_news' });
+    });
   });
 });

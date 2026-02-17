@@ -778,20 +778,11 @@ const resolveParentToolReason = (): string | undefined => {
 };
 
 const composeToolReason = (reason: string, parentReason?: string): string => {
-  const normalizedReason = reason.trim();
-  if (!parentReason) {
-    return normalizedReason;
-  }
-  const normalizedParentReason = parentReason.trim();
-  if (!normalizedReason) {
+  const normalizedParentReason = typeof parentReason === 'string' ? parentReason.trim() : '';
+  if (normalizedParentReason) {
     return normalizedParentReason;
   }
-  if (normalizedReason.toLowerCase() === normalizedParentReason.toLowerCase()) {
-    return normalizedParentReason;
-  }
-  // Keep child-level reason detail so long-running custom tools show progress
-  // instead of repeating the same parent reason for every sub-step.
-  return normalizedReason;
+  return typeof reason === 'string' ? reason.trim() : '';
 };
 
 export const composeToolReasonForTest = composeToolReason;

@@ -141,7 +141,7 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
   ],
   seed_custom_web_weather: ['open', 'search'],
   seed_custom_web_wikipedia: ['open', 'search'],
-  seed_custom_web_yahoo: ['open', 'search', 'latest_news'],
+  seed_custom_web_yahoo: ['open', 'search', 'search_news', 'latest_news'],
 };
 
 describe('global-skills-service seed skills', () => {
@@ -427,10 +427,13 @@ describe('global-skills-service seed skills', () => {
     expect(linearSearchIssues?.content).toContain('"issues"');
 
     const yahooSearch = yahoo?.actions.find(action => action.name === 'search');
+    const yahooSearchNews = yahoo?.actions.find(action => action.name === 'search_news');
     const yahooLatestNews = yahoo?.actions.find(action => action.name === 'latest_news');
     expect(yahooSearch?.content).toContain('Search query templates:');
     expect(yahooSearch?.content).toContain('https://search.yahoo.com/search?p=<query>');
     expect(yahooSearch?.content).toContain('"results"');
+    expect(yahooSearchNews?.content).toContain('https://news.search.yahoo.com/search?p=<query>');
+    expect(yahooSearchNews?.content).toContain('"articles"');
     expect(yahooLatestNews?.content).toContain('https://news.yahoo.com');
     expect(yahooLatestNews?.content).toContain('"articles"');
   });

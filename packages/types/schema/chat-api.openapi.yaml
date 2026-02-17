@@ -292,7 +292,6 @@ components:
             - session_stop
             - session_finalized
             - provider_error
-            - paused_action_created
             - queued_messages_updated
             - todos_updated
             - remote_camera_request

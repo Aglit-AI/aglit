@@ -3,7 +3,7 @@ import type { GoogleToolInput, GoogleToolOutput } from './shared/action-tool-typ
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type GoogleAction = GoogleToolInput['action'] | 'google_login_assist';
+type GoogleAction = GoogleToolInput['action'] | 'google_login_assist' | 'latest_news';
 
 type NavigationResult = {
   windowId: string;
@@ -21,6 +21,7 @@ type ViewSummary = {
 };
 
 const BASE_URL = 'https://www.google.com';
+const NEWS_TOP_STORIES_URL = 'https://news.google.com/topstories';
 const DEFAULT_WAIT_MS = 1200;
 
 const parseString = (value: unknown): string | undefined => {
@@ -53,6 +54,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'search',
     'search_images',
     'search_news',
+    'latest_news',
     'search_maps',
     'open_gmail',
     'open_calendar',
@@ -170,6 +172,8 @@ const run = async () => {
     } else {
       targetUrl = buildSearchUrl(input.query);
     }
+  } else if (input.action === 'latest_news') {
+    targetUrl = NEWS_TOP_STORIES_URL;
   } else if (input.action === 'search_maps') {
     if (!input.query) {
       throw new Error('query is required for search_maps action.');

@@ -190,7 +190,7 @@ p1_office:
             description: "Optional output path for the transcript text file."
           open_file:
             type: boolean
-            default: true
+            default: false
             description: "Open the transcript file after transcription completes."
   outputSchema:
     type: object

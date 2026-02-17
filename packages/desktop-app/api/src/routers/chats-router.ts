@@ -7,7 +7,7 @@ import { container } from 'tsyringe';
 
 import { AgentManagementService } from '../services/agent/agent-management-service';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import { PausedToolService, toSessionPausedAction } from '../services/agent/paused-tool-service';
+import { PausedToolService } from '../services/agent/paused-tool-service';
 import { ApiKeyService } from '../services/auth/api-key-service';
 import {
   ChatOrchestratorService,
@@ -655,29 +655,6 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           }
         }
 
-        // Replay pending approvals so the UI can restore approval dialogs after SSE reconnection.
-        // The original paused_action_created event is emitted once and NOT replayed on reconnect,
-        // so without this the approval dialog disappears when the SSE stream drops and reconnects.
-        try {
-          const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
-          for (const entry of pendingApprovals) {
-            if (entry.status === 'pending') {
-              const pausedAction = toSessionPausedAction(entry);
-              console.log(
-                `🔄 [SSE] Replaying paused_action_created for ${sessionId}: ${entry.id} (${entry.toolName})`
-              );
-              sessionEventSubscriber({
-                type: 'paused_action_created',
-                data: pausedAction,
-              });
-            }
-          }
-        } catch (approvalError) {
-          console.warn(
-            `⚠️ [SessionEventsStream] Failed to replay pending approvals for ${sessionId}:`,
-            approvalError
-          );
-        }
         // Replay pending remote camera requests so clients can recover after SSE reconnects.
         // Without this replay, dropped one-shot events leave streams stuck in "pending".
         try {

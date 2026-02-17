@@ -7309,23 +7309,46 @@ true;
               // Handle global session events (tool approvals, session stops, etc.)
               const innerEvent = event.event as Record<string, unknown>;
               const sessionId = event.sessionId as string;
-              if (innerEvent.type === 'paused_action_created') {
-                // Tool approval needed - update active session's hasPendingApproval (SSOT)
+              if (
+                innerEvent.type === 'tool_start' ||
+                innerEvent.type === 'tool_complete' ||
+                innerEvent.type === 'tool_error'
+              ) {
+                const toolData =
+                  innerEvent.data && typeof innerEvent.data === 'object'
+                    ? (innerEvent.data as Record<string, unknown>)
+                    : null;
+                const toolMeta =
+                  toolData?.metadata && typeof toolData.metadata === 'object'
+                    ? (toolData.metadata as Record<string, unknown>)
+                    : {};
+                const approvalStatus =
+                  typeof toolMeta.approvalStatus === 'string'
+                    ? toolMeta.approvalStatus.trim().toLowerCase()
+                    : null;
+                const requiresApproval =
+                  toolData?.requiresApproval === true ||
+                  toolMeta.requiresApprovalConfigured === true ||
+                  toolMeta.requiresApproval === true;
+                const shouldSetPending =
+                  innerEvent.type === 'tool_start' &&
+                  (approvalStatus === 'pending' ||
+                    (requiresApproval && approvalStatus !== 'approved'));
+                const shouldClearPending =
+                  innerEvent.type === 'tool_complete' || innerEvent.type === 'tool_error';
+
+                if (!shouldSetPending && !shouldClearPending) {
+                  continue;
+                }
+
                 setActiveSessions(prev => {
                   const updated = new Map(prev);
                   const session = updated.get(sessionId);
                   if (session) {
-                    updated.set(sessionId, { ...session, hasPendingApproval: true });
-                  }
-                  return updated;
-                });
-              } else if (innerEvent.type === 'paused_action_resolved') {
-                // Tool approval resolved - clear hasPendingApproval
-                setActiveSessions(prev => {
-                  const updated = new Map(prev);
-                  const session = updated.get(sessionId);
-                  if (session) {
-                    updated.set(sessionId, { ...session, hasPendingApproval: false });
+                    updated.set(sessionId, {
+                      ...session,
+                      hasPendingApproval: shouldSetPending ? true : false,
+                    });
                   }
                   return updated;
                 });

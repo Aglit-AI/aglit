@@ -208,7 +208,6 @@ class SessionEventsManager {
   private readonly MAX_EVENTS_PER_SESSION = 2500;
   private recentHistoryRefreshTimer: number | null = null;
   private recentEventSignatures: Map<string, { order: string[]; set: Set<string> }> = new Map();
-  private resolvedApprovalIds: Map<string, { order: string[]; set: Set<string> }> = new Map();
   private wakeWordPipeline = createConversationPipeline({
     isEnabled: () => true,
     getSessionId: async sessionIdOverride => sessionIdOverride ?? null,
@@ -354,7 +353,7 @@ class SessionEventsManager {
 
   /**
    * Inject an event from an external source (e.g., global SSE stream).
-   * This is used to forward critical events like paused_action_created that might
+   * This is used to forward critical events that might
    * arrive via the global active sessions stream before the per-session SSE is ready.
    */
   injectEvent(sessionId: string, event: SessionEvent): void {
@@ -410,8 +409,12 @@ class SessionEventsManager {
       avatarMode.forwardSessionEvent(sessionId, String(eventType), { sessionId, event });
     }
 
-    // Use immediate notification for critical events
-    if (normalizedType === 'paused_action_created' || normalizedType === 'paused_action_resolved') {
+    // Use immediate notification for tool lifecycle/stop events.
+    if (
+      normalizedType === 'tool_start' ||
+      normalizedType === 'tool_complete' ||
+      normalizedType === 'tool_error'
+    ) {
       this.notifyListenersImmediate(sessionId);
     } else {
       this.notifyListeners(sessionId);
@@ -838,27 +841,6 @@ class SessionEventsManager {
         ? ((event as Record<string, unknown>).type as string | undefined)
         : undefined;
     const normalizedType = typeof rawType === 'string' ? rawType.trim().toLowerCase() : '';
-    const approvalId = this.getApprovalId(event);
-
-    if (normalizedType === 'paused_action_created' && approvalId) {
-      if (this.isApprovalResolved(sessionId, approvalId)) {
-        sessionEventsDebugLog(
-          `🧹 [SessionEventsManager] Dropping stale paused_action_created for ${sessionId}: ${approvalId}`
-        );
-        return;
-      }
-    }
-
-    if (normalizedType === 'paused_action_resolved' && approvalId) {
-      this.markApprovalResolved(sessionId, approvalId);
-      store.events = store.events.filter(
-        stored =>
-          !(
-            (stored as Record<string, unknown>).type === 'paused_action_created' &&
-            this.getApprovalId(stored) === approvalId
-          )
-      );
-    }
 
     if (this.isDuplicateEvent(sessionId, event)) {
       sessionEventsDebugLog(
@@ -1157,12 +1139,12 @@ class SessionEventsManager {
       avatarMode.forwardSessionEvent(sessionId, String(eventType), { sessionId, event });
     }
 
-    // Notify listeners - use immediate notification for critical events that require user action
-    // paused_action_created requires immediate UI update to show approval dialog
-    // paused_action_resolved also needs immediate update to dismiss the dialog
-    // To avoid dropping approvals due to debounce/visibility races, also explicitly
-    // nudge the per-session subscription to process events immediately.
-    if (normalizedType === 'paused_action_created' || normalizedType === 'paused_action_resolved') {
+    // Notify listeners - use immediate notification for tool lifecycle/stop events.
+    if (
+      normalizedType === 'tool_start' ||
+      normalizedType === 'tool_complete' ||
+      normalizedType === 'tool_error'
+    ) {
       this.notifyListenersImmediate(sessionId);
       // If throttled notification is pending, flush it so UI state catches up
       const existingTimer = this.notifyTimers.get(sessionId);
@@ -1211,45 +1193,6 @@ class SessionEventsManager {
 
     const excess = store.events.length - this.MAX_EVENTS_PER_SESSION;
     store.events.splice(0, excess);
-  }
-
-  private getApprovalId(event: SessionEvent): string | null {
-    if (!event || typeof event !== 'object') {
-      return null;
-    }
-    const record = event as Record<string, unknown>;
-    const data = (record.data as Record<string, unknown> | undefined) ?? record;
-    const rawId =
-      (typeof data?.id === 'string' && data.id) ||
-      (typeof (data as { toolExecutionId?: unknown }).toolExecutionId === 'string' &&
-        (data as { toolExecutionId: string }).toolExecutionId) ||
-      (typeof record.id === 'string' && record.id) ||
-      '';
-    const trimmed = typeof rawId === 'string' ? rawId.trim() : '';
-    return trimmed.length ? trimmed : null;
-  }
-
-  private markApprovalResolved(sessionId: string, approvalId: string): void {
-    let bucket = this.resolvedApprovalIds.get(sessionId);
-    if (!bucket) {
-      bucket = { order: [], set: new Set() };
-      this.resolvedApprovalIds.set(sessionId, bucket);
-    }
-    if (!bucket.set.has(approvalId)) {
-      bucket.set.add(approvalId);
-      bucket.order.push(approvalId);
-      if (bucket.order.length > 100) {
-        const oldest = bucket.order.shift();
-        if (oldest) {
-          bucket.set.delete(oldest);
-        }
-      }
-    }
-  }
-
-  private isApprovalResolved(sessionId: string, approvalId: string): boolean {
-    const bucket = this.resolvedApprovalIds.get(sessionId);
-    return bucket?.set.has(approvalId) ?? false;
   }
 
   private buildEventSignature(event: SessionEvent): string | null {

@@ -174,7 +174,7 @@ describe('AgentManagementService - rejection reason plumbing', () => {
     expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
   });
 
-  it('includes rejection reason in the immediate paused_action_resolved payload', async () => {
+  it('includes rejection reason in the immediate tool_error payload', async () => {
     const harness = await createDesktopAppTestHarness();
     const pausedToolService = (harness.agentManagementService as any)
       .toolApprovalService as PausedToolService;
@@ -206,10 +206,9 @@ describe('AgentManagementService - rejection reason plumbing', () => {
     expect(emitSpy).toHaveBeenCalledWith(
       sessionId,
       expect.objectContaining({
-        type: 'paused_action_resolved',
+        type: 'tool_error',
         data: expect.objectContaining({
-          status: 'rejected',
-          reason: rejectionReason,
+          error: rejectionReason,
           result: expect.objectContaining({
             isError: false,
             _meta: expect.objectContaining({

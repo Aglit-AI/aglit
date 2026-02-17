@@ -1545,6 +1545,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   );
   type DialogCandidate = { text: string; kind: DialogKind | null; timestamp: number };
   const latestDialogCandidate = useMemo(() => {
+    if (sessionDialogText && (sessionDialogKind === 'tool' || sessionDialogKind === 'spoken')) {
+      return {
+        text: sessionDialogText,
+        kind: sessionDialogKind,
+        timestamp: sessionDialogUpdatedAt,
+      };
+    }
     const candidates: DialogCandidate[] = [];
     if (sessionDialogText) {
       candidates.push({

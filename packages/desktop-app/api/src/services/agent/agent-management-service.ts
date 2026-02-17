@@ -55,11 +55,7 @@ import { ToolsProviderService } from '../tool/tools-provider-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { AgentLearningService } from './agent-learning-service';
 import { AgentScenarioService } from './agent-scenario-service';
-import {
-  PausedToolService,
-  PendingApprovalEntry,
-  toSessionPausedAction,
-} from './paused-tool-service';
+import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { BrowserProfileService } from '../profile/browser-profile-service';
@@ -175,101 +171,38 @@ const isMissingRequiredValue = (value: unknown): boolean => {
   return false;
 };
 
-const ensureApprovalQuestion = (value: string): string => {
+const normalizeApprovalPrompt = (value: string): string => {
   const trimmed = value.trim();
   if (!trimmed) {
-    return 'May I proceed?';
+    return '';
   }
-  if (/may i proceed\??/i.test(trimmed)) {
-    return trimmed.endsWith('?') ? trimmed : `${trimmed}?`;
-  }
-  if (trimmed.endsWith('?')) {
+  if (trimmed.endsWith('?') || trimmed.endsWith('!') || trimmed.endsWith('.')) {
     return trimmed;
   }
-  const cleaned = trimmed.replace(/[.!…]+$/u, '').trim();
+  const cleaned = trimmed.replace(/[.!?…]+$/u, '').trim();
   if (!cleaned) {
-    return 'May I proceed?';
+    return '';
   }
-  return `${cleaned}. May I proceed?`;
-};
-
-const buildFriendlyToolAction = (
-  toolName: string,
-  toolArgs: Record<string, any>,
-  displayName?: string
-): string => {
-  const action = typeof toolArgs.action === 'string' ? toolArgs.action.toLowerCase() : '';
-  const normalized = (toolName ?? '').toLowerCase();
-
-  if (normalized.startsWith('p1_browser')) {
-    if (action === 'navigate') return 'open a web page';
-    if (action === 'execute_javascript') return 'read the page';
-    return action ? `use the browser (${action.replace(/_/g, ' ')})` : 'use the browser';
-  }
-  if (normalized.startsWith('p1_desktop')) {
-    return 'use the desktop';
-  }
-  if (normalized.startsWith('p1_terminal')) {
-    const rawCommand = typeof toolArgs.command === 'string' ? toolArgs.command.trim() : '';
-    const rawText = typeof toolArgs.text === 'string' ? toolArgs.text.trim() : '';
-    const command = rawCommand || rawText;
-    if (command) {
-      const firstLine = command.split('\n')[0]?.trim();
-      const clipped =
-        firstLine && firstLine.length > 80 ? `${firstLine.slice(0, 77)}...` : firstLine;
-      if (clipped) {
-        return `run ${clipped}`;
-      }
-    }
-    if (action === 'open') return 'open a terminal';
-    if (action === 'type') return 'run a terminal command';
-    return 'use the terminal';
-  }
-  if (normalized.startsWith('p1_file')) {
-    if (action === 'view' || action === 'read') return 'read a file';
-    if (action === 'write' || action === 'update' || action === 'append' || action === 'revert') {
-      return 'save a file';
-    }
-    if (action === 'delete') return 'delete a file';
-    return 'work with files';
-  }
-  if (normalized.startsWith('p1_avatar')) {
-    if (action === 'speak') return 'speak';
-    if (action === 'emotion') return 'show an emotion';
-    if (action === 'animation') return 'animate the avatar';
-    return 'update the avatar';
-  }
-  if (normalized.startsWith('p1_system')) {
-    if (action === 'respond_to_user') return 'wrap up';
-    if (action === 'request_user_input') return 'ask for input';
-    return 'use system tools';
-  }
-  if (normalized.startsWith('mcp_')) {
-    return 'use an external tool';
-  }
-  if (displayName && displayName.trim().length > 0) {
-    return `use ${displayName.trim()}`;
-  }
-  return 'use a tool';
+  return `${cleaned}.`;
 };
 
 const buildApprovalRequest = (params: {
   provided?: string | null;
-  toolName: string;
-  toolArgs: Record<string, any>;
   displayName?: string;
   toolReason?: string | null;
 }): string => {
   const fallbackLabel = params.displayName?.trim() || undefined;
+  const reason = sanitizeToolReasonText(params.toolReason, fallbackLabel);
+  if (reason) {
+    return normalizeApprovalPrompt(reason);
+  }
+
   const provided = sanitizeToolReasonText(params.provided, fallbackLabel);
   if (provided) {
-    return ensureApprovalQuestion(provided);
+    return normalizeApprovalPrompt(provided);
   }
-  const action = buildFriendlyToolAction(params.toolName, params.toolArgs, fallbackLabel);
-  const detail = sanitizeToolReasonText(params.toolReason, fallbackLabel);
-  const detailSuffix =
-    detail && detail.toLowerCase() !== action.toLowerCase() ? ` (${detail})` : '';
-  return `I need to ${action}${detailSuffix} to do this. May I proceed?`;
+
+  return '';
 };
 
 // Terminal stream context helpers (moved from stream-snapshot-service)
@@ -3186,14 +3119,9 @@ export class AgentManagementService {
           }
 
           this.toolApprovalService.registerUserInputRequest(pendingEntry);
-          const pausedAction = toSessionPausedAction(pendingEntry);
 
           if (requestSessionId) {
             setSessionPendingApproval(requestSessionId, true);
-            emitEventToSession(requestSessionId, {
-              type: 'paused_action_created',
-              data: pausedAction,
-            });
           }
 
           verboseLog('⏸️ [AgentManagementService] Session stopped; pausing tool execution:', {
@@ -3211,16 +3139,6 @@ export class AgentManagementService {
           );
 
           if (approvalResult.status === 'rejected') {
-            if (requestSessionId) {
-              const resolvedAction = {
-                ...pausedAction,
-                status: 'rejected' as const,
-              };
-              emitEventToSession(requestSessionId, {
-                type: 'paused_action_resolved',
-                data: resolvedAction,
-              });
-            }
             const notCompletedResult: CallToolResult = {
               content: [
                 {
@@ -3268,17 +3186,6 @@ export class AgentManagementService {
             return;
           }
 
-          if (requestSessionId) {
-            const approvedAction = {
-              ...pausedAction,
-              status: 'approved' as const,
-            };
-            emitEventToSession(requestSessionId, {
-              type: 'paused_action_resolved',
-              data: approvedAction,
-            });
-          }
-
           pendingToolExecutionIdFromApproval = pendingEntry.id;
         }
       }
@@ -3316,7 +3223,7 @@ export class AgentManagementService {
               message: 'x_aglit_ai_approval_request is required for approval-gated tools',
               data: {
                 instructions:
-                  'Include a clear approval prompt in `x_aglit_ai_approval_request` for every tool that requires approval (for example: "I need to run a script in the browser to do this. May I proceed?").',
+                  'Include `x_aglit_ai_approval_request` for every approval-gated tool. Keep it short, user-facing, and aligned with `x_aglit_ai_tool_reason`.',
               },
             },
           };
@@ -3325,8 +3232,6 @@ export class AgentManagementService {
         }
         const approvalRequest = buildApprovalRequest({
           provided: providedApprovalRequest,
-          toolName: resolvedToolId,
-          toolArgs: args,
           displayName: toolDisplayName,
           toolReason: normalizedToolReason,
         });
@@ -3376,23 +3281,10 @@ export class AgentManagementService {
         }
 
         this.toolApprovalService.registerPendingApproval(pendingEntry);
-        const pausedAction = toSessionPausedAction(pendingEntry);
 
         if (requestSessionId) {
           // Update the active session's pending approval status for SSE broadcast
           setSessionPendingApproval(requestSessionId, true);
-
-          const emitted = emitEventToSession(requestSessionId, {
-            type: 'paused_action_created',
-            data: pausedAction,
-          });
-          // Don't warn for 'hidden' sessions - this is expected behavior
-          if (!emitted && requestSessionId !== 'hidden') {
-            console.warn(
-              '⚠️ [AgentManagementService] Failed to emit paused action event to session:',
-              requestSessionId
-            );
-          }
 
           // NOTE: We no longer kill the provider process here.
           // Instead, we poll for approval and return the result directly.
@@ -3470,19 +3362,6 @@ export class AgentManagementService {
           });
           const rejectionReason = approvalResult.entry?.message?.trim();
           const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
-          // Emit resolved event for UI
-          if (requestSessionId) {
-            const resolvedAction = {
-              ...pausedAction,
-              status: 'rejected' as const,
-              ...(!rejectionReason ? {} : { reason: rejectionReason }),
-              result: rejectionResult,
-            };
-            emitEventToSession(requestSessionId, {
-              type: 'paused_action_resolved',
-              data: resolvedAction,
-            });
-          }
           const rejectionResponse: JSONRPCResponse = {
             jsonrpc: '2.0',
             id: req.body.id || null,
@@ -3516,17 +3395,6 @@ export class AgentManagementService {
           toolExecutionId: pendingEntry.id,
           toolName,
         });
-
-        if (requestSessionId) {
-          const approvedAction = {
-            ...pausedAction,
-            status: 'approved' as const,
-          };
-          emitEventToSession(requestSessionId, {
-            type: 'paused_action_resolved',
-            data: approvedAction,
-          });
-        }
 
         // Fall through to execute the tool below (don't return)
         pendingToolExecutionIdFromApproval = pendingEntry.id;
@@ -3926,6 +3794,7 @@ export class AgentManagementService {
         // Strip internal flags from args before passing to the tool
         const cleanedArgs = { ...args };
         delete cleanedArgs.__userInitiated;
+        delete cleanedArgs.__customToolInvokeReadOnly;
         delete cleanedArgs.x_aglit_ai_set_chat_title;
         const executionPromise = toolsProviderService.executeTool(
           toolName, // Use toolName which is the full tool ID
@@ -4906,6 +4775,18 @@ export class AgentManagementService {
       args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
         ? (args.payload as Record<string, unknown>)
         : {};
+    const payloadAction =
+      typeof payload.action === 'string' ? payload.action.trim().toLowerCase() : undefined;
+    const customInvokeReadOnly = this.resolveAutoExecuteSetting(
+      resolvedCustomTool.isReadOnly,
+      payloadAction
+    );
+    if (customInvokeReadOnly === true) {
+      args.__customToolInvokeReadOnly = true;
+    } else {
+      delete args.__customToolInvokeReadOnly;
+    }
+
     const requiredFields = getRequiredSchemaFields(resolvedCustomTool.inputSchema);
     if (requiredFields.length === 0) {
       return null;
@@ -4976,6 +4857,10 @@ export class AgentManagementService {
     return undefined;
   }
 
+  private isCustomInvokeReadOnlyAction(args?: Record<string, any>): boolean {
+    return args?.__customToolInvokeReadOnly === true;
+  }
+
   private toolRequiresApproval(
     agentConfig: AgentConfig,
     tool: ProviderTool,
@@ -5020,6 +4905,10 @@ export class AgentManagementService {
       return true;
     }
     if (defaultOverride?.requires_approval === false) {
+      return false;
+    }
+
+    if (this.isCustomInvokeReadOnlyAction(args)) {
       return false;
     }
 
@@ -5630,8 +5519,7 @@ export class AgentManagementService {
         `📝 [AgentManagementService] Logged pending approval to tool-use: ${toolFileName}`
       );
 
-      // NOTE: Do NOT emit paused_action_created here - the main approval flow in
-      // handleToolExecute already emits it. Emitting here would cause duplicate events.
+      // Approval UI state is emitted through tool_* events only.
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log pending approval:', error);
     }
@@ -5906,8 +5794,6 @@ export class AgentManagementService {
       toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
     const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
 
-    const pausedAction = toSessionPausedAction(entry);
-
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
 
@@ -5982,6 +5868,7 @@ export class AgentManagementService {
         // Strip internal flags from args before passing to the tool
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
+        delete cleanedToolArgs.__customToolInvokeReadOnly;
         const executionPromise = toolsProviderService.executeTool(resolvedToolId, cleanedToolArgs, {
           id: toolExecutionId,
           agentId,
@@ -6019,24 +5906,38 @@ export class AgentManagementService {
           timeoutSeconds: toolTimeoutSeconds ?? null,
         });
 
-        // Send result through SSE response if available
+        const completionEvent = {
+          type: 'tool_complete',
+          data: {
+            id: toolExecutionId,
+            toolName: resolvedToolId,
+            displayName: tool?.displayName || resolvedToolId,
+            arguments: toolArgs,
+            result,
+            isError: false,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              provider: 'mcp',
+              agentId,
+              sessionId: sessionId ?? null,
+              source: 'automation',
+              isExecuting: false,
+              resolvedToolId,
+              requiresApprovalConfigured: true,
+              requiresApproval: true,
+              approvalStatus: 'approved',
+            },
+          },
+        };
+
+        // Send completion event through SSE response if available
         if (sseResponse && !sseResponse.writableEnded) {
           try {
-            // Update status to approved before sending
-            const resolvedAction = {
-              ...pausedAction,
-              status: 'approved' as const,
-              result,
-            };
-            const resolvedEvent = {
-              type: 'paused_action_resolved',
-              data: resolvedAction,
-            };
-            verboseLog('📤 [AgentManagementService] Sending paused_action_resolved via SSE:', {
+            verboseLog('📤 [AgentManagementService] Sending tool_complete via SSE:', {
               toolExecutionId,
-              event: resolvedEvent,
+              event: completionEvent,
             });
-            sseResponse.write(`data: ${JSON.stringify(resolvedEvent)}\n\n`);
+            sseResponse.write(`data: ${JSON.stringify(completionEvent)}\n\n`);
             sseResponse.end();
             verboseLog('✅ [AgentManagementService] Sent result via SSE response');
           } catch (err) {
@@ -6056,16 +5957,7 @@ export class AgentManagementService {
             }
           );
           if (sessionId) {
-            // Fallback to emitEventToSession for CLI mode
-            const resolvedAction = {
-              ...pausedAction,
-              status: 'approved' as const,
-              result,
-            };
-            const emitted = emitEventToSession(sessionId, {
-              type: 'paused_action_resolved',
-              data: resolvedAction,
-            });
+            const emitted = emitEventToSession(sessionId, completionEvent);
 
             // If emitEventToSession failed (no active provider), trigger session resume
             if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
@@ -6117,24 +6009,39 @@ export class AgentManagementService {
           );
         }
 
+        const errorResult = {
+          content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
+          isError: true,
+        };
+        const errorEvent = {
+          type: 'tool_error',
+          data: {
+            id: toolExecutionId,
+            toolName: resolvedToolId,
+            displayName: tool?.displayName || resolvedToolId,
+            arguments: toolArgs,
+            result: errorResult,
+            isError: true,
+            error: errorMessage,
+            timestamp: new Date().toISOString(),
+            metadata: {
+              provider: 'mcp',
+              agentId,
+              sessionId: sessionId ?? null,
+              source: 'automation',
+              isExecuting: false,
+              resolvedToolId,
+              requiresApprovalConfigured: true,
+              requiresApproval: true,
+              approvalStatus: 'rejected',
+            },
+          },
+        };
+
         // Send error through SSE response if available
         if (sseResponse && !sseResponse.writableEnded) {
           try {
-            // Update status to rejected (failed) before sending
-            const resolvedAction = {
-              ...pausedAction,
-              status: 'rejected' as const,
-              result: {
-                content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
-                isError: true,
-              },
-            };
-            sseResponse.write(
-              `data: ${JSON.stringify({
-                type: 'paused_action_resolved',
-                data: resolvedAction,
-              })}\n\n`
-            );
+            sseResponse.write(`data: ${JSON.stringify(errorEvent)}\n\n`);
             sseResponse.end();
             verboseLog('✅ [AgentManagementService] Sent error via SSE response');
           } catch (err) {
@@ -6144,20 +6051,7 @@ export class AgentManagementService {
             this.sseResponseRegistry.delete(toolExecutionId);
           }
         } else if (sessionId) {
-          // Fallback to emitEventToSession for CLI mode
-          const errorResult = {
-            content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
-            isError: true,
-          };
-          const resolvedAction = {
-            ...pausedAction,
-            status: 'rejected' as const,
-            result: errorResult,
-          };
-          const emitted = emitEventToSession(sessionId, {
-            type: 'paused_action_resolved',
-            data: resolvedAction,
-          });
+          const emitted = emitEventToSession(sessionId, errorEvent);
 
           // If emitEventToSession failed (no active provider), trigger session resume with error
           if (!emitted && sessionPath && !this.isSessionProviderActive(sessionId)) {
@@ -6251,6 +6145,7 @@ export class AgentManagementService {
         tool = await toolsProviderService.findTool(toolName);
         const cleanedToolArgs = { ...toolArgs };
         delete cleanedToolArgs.__userInitiated;
+        delete cleanedToolArgs.__customToolInvokeReadOnly;
 
         const executionPromise = toolsProviderService.executeTool(toolName, cleanedToolArgs, {
           id: toolExecutionId,
@@ -6503,8 +6398,31 @@ export class AgentManagementService {
       'primary'
     );
 
-    const pausedAction = toSessionPausedAction(entry);
     const rejectionResult = buildApprovalRejectionFollowUpResult(rejectionReason);
+    const rejectionEvent = {
+      type: 'tool_error',
+      data: {
+        id: toolExecutionId,
+        toolName: resolvedToolId,
+        displayName: entry.displayName || resolvedToolId,
+        arguments: toolArgs,
+        result: rejectionResult,
+        isError: true,
+        error: rejectionReason,
+        timestamp: new Date().toISOString(),
+        metadata: {
+          provider: 'mcp',
+          agentId,
+          sessionId: sessionId ?? null,
+          source: 'automation',
+          isExecuting: false,
+          resolvedToolId,
+          requiresApprovalConfigured: true,
+          requiresApproval: true,
+          approvalStatus: 'rejected',
+        },
+      },
+    };
 
     verboseLog('🛑 [AgentManagementService] Paused action rejected:', {
       toolExecutionId,
@@ -6518,21 +6436,7 @@ export class AgentManagementService {
     // Send rejection through SSE response if available
     if (sseResponse && !sseResponse.writableEnded) {
       try {
-        // Update status to rejected before sending
-        const resolvedAction = {
-          ...pausedAction,
-          status: 'rejected' as const,
-          ...(hideReasonFromConversation || !reason
-            ? {}
-            : { reason: reason || 'User rejected the request.' }),
-          result: rejectionResult,
-        };
-        sseResponse.write(
-          `data: ${JSON.stringify({
-            type: 'paused_action_resolved',
-            data: resolvedAction,
-          })}\n\n`
-        );
+        sseResponse.write(`data: ${JSON.stringify(rejectionEvent)}\n\n`);
         sseResponse.end();
         verboseLog('✅ [AgentManagementService] Sent rejection via SSE response');
       } catch (err) {
@@ -6542,19 +6446,7 @@ export class AgentManagementService {
         this.sseResponseRegistry.delete(toolExecutionId);
       }
     } else if (sessionId) {
-      // Fallback to emitEventToSession for CLI mode
-      const resolvedAction = {
-        ...pausedAction,
-        status: 'rejected' as const,
-        ...(hideReasonFromConversation || !reason
-          ? {}
-          : { reason: reason || 'User rejected the request.' }),
-        result: rejectionResult,
-      };
-      const emitted = emitEventToSession(sessionId, {
-        type: 'paused_action_resolved',
-        data: resolvedAction,
-      });
+      const emitted = emitEventToSession(sessionId, rejectionEvent);
 
       // If emitEventToSession failed (no active provider), trigger session resume
       // This happens when the app was restarted and the provider process died
@@ -6649,12 +6541,40 @@ export class AgentManagementService {
       pendingToolArgs: latest.arguments as Record<string, unknown>,
     });
     if (intentClassification.action === 'unknown') {
-      return {
-        handled: false,
-        success: false,
-        intentSource: intentClassification.source,
-        reason: intentClassification.reason,
-      };
+      // Voice approval flow contract: explicit approve -> approve, otherwise reject.
+      // When classifier is uncertain, default to reject so the conversation can continue.
+      const fallbackReason = message || intentClassification.reason || 'Rejected by user message';
+      try {
+        await this.rejectPendingTool(latest.agentId, latest.id, fallbackReason, {
+          fallbackToolInfo,
+        });
+        if (DEBUG_REJECTION_REASON) {
+          console.log('🔎 [RejectionReason] Rejected pending tool from unknown intent fallback', {
+            sessionId,
+            toolExecutionId: latest.id,
+            reasonPreview: fallbackReason.slice(0, 120),
+          });
+        }
+        return {
+          handled: true,
+          success: true,
+          action: 'reject',
+          toolExecutionId: latest.id,
+          reason: fallbackReason,
+          intentSource: intentClassification.source,
+        };
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        return {
+          handled: true,
+          success: false,
+          action: 'reject',
+          toolExecutionId: latest.id,
+          reason: fallbackReason,
+          intentSource: intentClassification.source,
+          error: errorMessage,
+        };
+      }
     }
     const shouldApprove = intentClassification.action === 'approve';
     if (DEBUG_REJECTION_REASON) {

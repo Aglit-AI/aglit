@@ -1,0 +1,171 @@
+import { useCallback, useRef } from 'react';
+
+import type { SessionPausedAction } from '@aglit-ai/types';
+import { isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
+
+type ToolStartPayload = {
+  toolName?: string;
+  name?: string;
+  metadata?: Record<string, unknown> | null;
+  arguments?: unknown;
+  displayName?: string;
+};
+
+type BuildPendingApprovalFromToolStartParams = {
+  executionId: string;
+  toolData: ToolStartPayload;
+  eventTimestamp: Date;
+  agentId: string;
+  sessionId: string;
+};
+
+export const buildPendingApprovalFromToolStart = ({
+  executionId,
+  toolData,
+  eventTimestamp,
+  agentId,
+  sessionId,
+}: BuildPendingApprovalFromToolStartParams): SessionPausedAction => {
+  const metadata =
+    toolData.metadata && typeof toolData.metadata === 'object'
+      ? (toolData.metadata as Record<string, unknown>)
+      : {};
+  const argumentsRecord =
+    toolData.arguments && typeof toolData.arguments === 'object'
+      ? (toolData.arguments as Record<string, any>)
+      : {};
+  const resolvedToolId =
+    typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
+      ? metadata.resolvedToolId.trim()
+      : null;
+  const toolName =
+    (typeof toolData.toolName === 'string' && toolData.toolName.trim().length > 0
+      ? toolData.toolName.trim()
+      : null) ||
+    (typeof toolData.name === 'string' && toolData.name.trim().length > 0
+      ? toolData.name.trim()
+      : null) ||
+    resolvedToolId ||
+    'tool';
+  const displayName =
+    (typeof toolData.displayName === 'string' && toolData.displayName.trim().length > 0
+      ? toolData.displayName.trim()
+      : null) ||
+    (typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
+      ? (metadata.displayName as string).trim()
+      : null) ||
+    toolName;
+  const approvalRequest =
+    typeof argumentsRecord.x_aglit_ai_approval_request === 'string' &&
+    argumentsRecord.x_aglit_ai_approval_request.trim().length > 0
+      ? argumentsRecord.x_aglit_ai_approval_request.trim()
+      : undefined;
+  const message =
+    typeof argumentsRecord.x_aglit_ai_tool_reason === 'string' &&
+    argumentsRecord.x_aglit_ai_tool_reason.trim().length > 0
+      ? argumentsRecord.x_aglit_ai_tool_reason.trim()
+      : undefined;
+
+  return {
+    id: executionId,
+    type: 'tool',
+    status: 'pending',
+    createdAt: eventTimestamp,
+    agentId,
+    sessionId,
+    tool: {
+      name: toolName,
+      displayName,
+      resolvedId: resolvedToolId,
+      arguments: argumentsRecord,
+    },
+    streamId: typeof metadata.streamId === 'string' ? metadata.streamId : undefined,
+    appId: typeof metadata.appId === 'string' ? metadata.appId : undefined,
+    appName: typeof metadata.appName === 'string' ? metadata.appName : undefined,
+    windowId: typeof metadata.windowId === 'string' ? metadata.windowId : undefined,
+    windowName: typeof metadata.windowName === 'string' ? metadata.windowName : undefined,
+    appIcon: typeof metadata.appIcon === 'string' ? metadata.appIcon : undefined,
+    approvalRequest,
+    message,
+  };
+};
+
+type UseToolApprovalNotificationsParams = {
+  agentId: string;
+  resolvedAgentId?: string | null;
+};
+
+export const useToolApprovalNotifications = ({
+  agentId,
+  resolvedAgentId,
+}: UseToolApprovalNotificationsParams) => {
+  const shownApprovalNotificationsRef = useRef<Set<string>>(new Set());
+
+  const showToolApprovalNotification = useCallback(
+    (approvalId: string, trackedSessionId: string) => {
+      if (isHiddenSessionId(trackedSessionId) || isHiddenAgentId(resolvedAgentId ?? agentId)) {
+        return;
+      }
+      if (shownApprovalNotificationsRef.current.has(approvalId)) {
+        return;
+      }
+      shownApprovalNotificationsRef.current.add(approvalId);
+
+      const notificationTitle = 'Aglit AI';
+      const notificationBody = 'An agent is asking for your approval';
+
+      if (window.electronAPI?.showNotification) {
+        window.electronAPI
+          .showNotification({
+            title: notificationTitle,
+            body: notificationBody,
+            silent: false,
+          })
+          .catch(error => {
+            console.error('📢 [ToolApproval] Notification error:', error);
+          });
+        return;
+      }
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
+        const notification = new Notification(notificationTitle, {
+          body: notificationBody,
+          icon: '/logo.png',
+          tag: `tool-approval-${approvalId}`,
+        });
+        notification.onclick = () => {
+          window.focus();
+          window.location.href = chatUrl;
+          notification.close();
+        };
+        return;
+      }
+
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
+        Notification.requestPermission().then(permission => {
+          if (permission === 'granted') {
+            const notification = new Notification(notificationTitle, {
+              body: notificationBody,
+              icon: '/logo.png',
+              tag: `tool-approval-${approvalId}`,
+            });
+            notification.onclick = () => {
+              window.focus();
+              window.location.href = chatUrl;
+              notification.close();
+            };
+          }
+        });
+      }
+    },
+    [agentId, resolvedAgentId]
+  );
+
+  return {
+    showToolApprovalNotification,
+    hasShownApprovalNotification: (approvalId: string) =>
+      shownApprovalNotificationsRef.current.has(approvalId),
+  };
+};

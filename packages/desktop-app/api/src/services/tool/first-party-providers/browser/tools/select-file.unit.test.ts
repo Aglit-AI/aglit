@@ -65,9 +65,9 @@ describe('BrowserSelectFileTool', () => {
     mockBrowserService = {
       setFileInputFiles: jest.fn().mockResolvedValue({
         success: false,
-        backend: 'extension',
-        extensionAttempted: true,
-        error: 'cdp_set_file_input_failed: Not allowed',
+        backend: 'playwright',
+        extensionAttempted: false,
+        error: 'set_file_input_failed: no matching input in active frame',
       }),
       executeJavaScript: jest.fn(),
     };
@@ -196,7 +196,7 @@ describe('BrowserSelectFileTool', () => {
     expect(mockBrowserService.executeJavaScript).not.toHaveBeenCalled();
   });
 
-  it('falls back to JS when extension path upload fails', async () => {
+  it('returns extension error when extension path upload fails', async () => {
     const tool = new BrowserSelectFileTool(mockBrowserService as any);
     mockBrowserService.setFileInputFiles.mockResolvedValue({
       success: false,
@@ -223,8 +223,10 @@ describe('BrowserSelectFileTool', () => {
       { id: 'ctx-extension-fallback', agentId: 'test-agent' }
     );
 
-    expect(result.isError).toBe(false);
-    expect(mockBrowserService.executeJavaScript).toHaveBeenCalled();
+    const content = result.content as Array<{ text: string }>;
+    expect(result.isError).toBe(true);
+    expect(content?.[0]?.text).toContain('Path-based file upload failed via Chrome extension');
+    expect(mockBrowserService.executeJavaScript).not.toHaveBeenCalled();
   });
 
   it('returns error when path upload fails and file is too large for JS fallback', async () => {
@@ -233,9 +235,9 @@ describe('BrowserSelectFileTool', () => {
     await fs.writeFile(largeFile, Buffer.alloc(300 * 1024, 1));
     mockBrowserService.setFileInputFiles.mockResolvedValue({
       success: false,
-      backend: 'extension',
-      extensionAttempted: true,
-      error: 'cdp_set_file_input_failed: Not allowed',
+      backend: 'playwright',
+      extensionAttempted: false,
+      error: 'set_file_input_failed: no matching input in active frame',
     });
 
     const result = await tool.execute(

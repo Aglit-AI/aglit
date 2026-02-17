@@ -198,7 +198,9 @@ export interface VoiceEvent {
     | 'tts_end'
     | 'interrupt'
     | 'session_stop_command'
-    | 'session_paused'
+    | 'tool_start'
+    | 'tool_complete'
+    | 'tool_error'
     | 'live_stream_event'
     | 'session_created'
     | 'voice_approval_result'
@@ -917,16 +919,6 @@ export function useAudioRecorder(options: UseAudioRecorderOptions): UseAudioReco
               spokenResponse: msg.spokenResponse,
               originalTranscription: msg.originalTranscription,
               timestamp: msg.timestamp,
-            });
-            break;
-
-          case 'session_paused':
-            // Session paused - likely waiting for tool approval
-            log('Session paused:', msg.reason, msg.data);
-            // Spread message to pass all fields through (data contains paused action)
-            onEvent?.({
-              ...msg,
-              type: 'session_paused',
             });
             break;
 

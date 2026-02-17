@@ -133,36 +133,13 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
       if (get().endedSessions[sessionId]) {
         return false;
       }
-      const stopGraceMs = 8000;
-      const activeStatusGraceMs = 12000;
-      const now = Date.now();
       // First check local store state (synced from main window)
       const localSession = get().activeSessions[sessionId];
       if (localSession) {
         if (localSession.hasPendingApproval) {
           return true;
         }
-        // Treat "awaiting user message" as inactive for UI purposes.
-        // Only report active when actual execution is in progress.
         if (localSession.isStreaming === true) {
-          return true;
-        }
-        if (localSession.status === 'active') {
-          const localLastActivity =
-            typeof localSession.lastActivity === 'number'
-              ? localSession.lastActivity
-              : typeof localSession.streamingUpdatedAt === 'number'
-                ? localSession.streamingUpdatedAt
-                : 0;
-          if (localLastActivity > 0 && now - localLastActivity < activeStatusGraceMs) {
-            return true;
-          }
-        }
-        if (
-          localSession.status === 'stopped' &&
-          typeof localSession.recentStopAt === 'number' &&
-          now - localSession.recentStopAt < stopGraceMs
-        ) {
           return true;
         }
         return false;
@@ -173,20 +150,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         return true;
       }
       if (session?.messageStreamActive === true || session?.toolExecutionActive === true) {
-        return true;
-      }
-      if (session?.status === 'active') {
-        const sessionLastActivity =
-          typeof session.lastActivity === 'number' ? session.lastActivity : 0;
-        if (sessionLastActivity > 0 && now - sessionLastActivity < activeStatusGraceMs) {
-          return true;
-        }
-      }
-      if (
-        session?.status === 'stopped' &&
-        typeof session.recentStopAt === 'number' &&
-        now - session.recentStopAt < stopGraceMs
-      ) {
         return true;
       }
       return false;

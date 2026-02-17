@@ -20,7 +20,6 @@ import {
   mcpOAuthSecurity,
 } from '../middleware/remote-api-access-security-middleware.js';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
-import { PausedToolService, toSessionPausedAction } from '../services/agent/paused-tool-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service.js';
@@ -68,56 +67,6 @@ const getMainServerPort = (): string => {
 
 const getMainServerUrl = (): string => {
   return `http://localhost:${getMainServerPort()}`;
-};
-
-const replayPendingApprovalEvents = ({
-  sessions,
-  safeWrite,
-  serializeEvent,
-  pausedToolService,
-}: {
-  sessions: ActiveSessionSnapshot[];
-  safeWrite: (data: string) => boolean;
-  serializeEvent: (payload: any) => any;
-  pausedToolService: PausedToolService;
-}): void => {
-  for (const session of sessions) {
-    const sessionId =
-      typeof session.sessionId === 'string' && session.sessionId.trim().length > 0
-        ? session.sessionId.trim()
-        : null;
-    if (!sessionId || session.hasPendingApproval !== true) {
-      continue;
-    }
-
-    let pendingApprovals: ReturnType<PausedToolService['listPendingApprovalsForSession']> = [];
-    try {
-      pendingApprovals = pausedToolService.listPendingApprovalsForSession(sessionId);
-    } catch (error) {
-      console.warn(
-        `⚠️ [UserChat] Failed to list pending approvals for session ${sessionId} during active stream replay:`,
-        error
-      );
-      continue;
-    }
-
-    for (const entry of pendingApprovals) {
-      if (entry.status !== 'pending') {
-        continue;
-      }
-      const pausedAction = toSessionPausedAction(entry);
-      const payload = serializeEvent({
-        type: 'session_event',
-        sessionId,
-        agentId: session.agentId,
-        event: {
-          type: 'paused_action_created',
-          data: pausedAction,
-        },
-      });
-      safeWrite(`data: ${JSON.stringify(payload)}\n\n`);
-    }
-  }
 };
 
 const replayPendingRemoteCameraEvents = ({
@@ -1952,7 +1901,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     }
 
     const remoteSessionService = container.resolve(RemoteSessionService);
-    const pausedToolService = container.resolve(PausedToolService);
     let remoteCameraService: RemoteCameraService | null = null;
     try {
       remoteCameraService = container.resolve(RemoteCameraService);
@@ -2018,13 +1966,6 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     });
 
     safeWrite(`data: ${JSON.stringify(initialPayload)}\n\n`);
-    // Recover one-shot approval prompts after remote stream reconnects.
-    replayPendingApprovalEvents({
-      sessions: initialSessions,
-      safeWrite,
-      serializeEvent,
-      pausedToolService,
-    });
     if (remoteCameraService) {
       replayPendingRemoteCameraEvents({
         sessions: initialSessions,

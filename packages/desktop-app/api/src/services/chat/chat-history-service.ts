@@ -108,6 +108,7 @@ type ExtractedLLMInfo = {
   lastDialogUpdatedAt?: number;
   hiddenUntilUserMessage?: boolean;
   awaitingUserMessage?: boolean;
+  prewarmStateUpdatedAtMs?: number;
   prewarmGreeting?: string | null;
   prewarmExamplePhrases?: string[];
 };
@@ -863,6 +864,35 @@ export class ChatHistoryService {
       }
       return latest;
     })();
+    const lastResolvedWaitTimestamp = (() => {
+      let latest: number | null = null;
+      for (const execution of allToolExecutions) {
+        if (execution.toolName !== 'p1_system' || execution.isError === true) {
+          continue;
+        }
+        const args =
+          execution.arguments && typeof execution.arguments === 'object'
+            ? (execution.arguments as Record<string, unknown>)
+            : {};
+        const action = typeof args.action === 'string' ? args.action : '';
+        if (action !== 'wait_for_message' && action !== 'request_clarification') {
+          continue;
+        }
+        const content = typeof execution.content === 'string' ? execution.content : '';
+        const resolved =
+          content.includes('[USER MESSAGE]') ||
+          content.toLowerCase().includes('user message received');
+        if (!resolved) {
+          continue;
+        }
+        const timestamp =
+          execution.timestamp instanceof Date ? execution.timestamp.getTime() : null;
+        if (timestamp !== null && (latest === null || timestamp > latest)) {
+          latest = timestamp;
+        }
+      }
+      return latest;
+    })();
     let effectiveHiddenUntilUserMessage = extractedInfo.hiddenUntilUserMessage === true;
     let effectiveAwaitingUserMessage = extractedInfo.awaitingUserMessage === true;
     if (effectiveHiddenUntilUserMessage && hasUserMessages) {
@@ -876,6 +906,14 @@ export class ChatHistoryService {
       lastRespondToUserTimestamp !== null &&
       lastUserMessageTimestamp !== null &&
       lastUserMessageTimestamp > lastRespondToUserTimestamp
+    ) {
+      effectiveAwaitingUserMessage = false;
+    }
+    if (
+      effectiveAwaitingUserMessage &&
+      lastResolvedWaitTimestamp !== null &&
+      (extractedInfo.prewarmStateUpdatedAtMs ?? Number.NEGATIVE_INFINITY) <=
+        lastResolvedWaitTimestamp
     ) {
       effectiveAwaitingUserMessage = false;
     }
@@ -2054,6 +2092,10 @@ ${toolsList}
         : undefined;
     const hiddenUntilUserMessage = sessionConfig?.hiddenUntilUserMessage === true;
     const awaitingUserMessage = sessionConfig?.awaitingUserMessage === true;
+    const prewarmStateUpdatedAtMs =
+      typeof sessionConfig?.updatedAt === 'string'
+        ? Date.parse(sessionConfig.updatedAt)
+        : undefined;
     const prewarmGreeting =
       typeof sessionConfig?.prewarmGreeting === 'string' ? sessionConfig.prewarmGreeting : null;
     const prewarmExamplePhrases = Array.isArray(sessionConfig?.prewarmExamplePhrases)
@@ -2100,6 +2142,7 @@ ${toolsList}
           ...(lastDialogUpdatedAt !== undefined ? { lastDialogUpdatedAt } : {}),
           ...(hiddenUntilUserMessage ? { hiddenUntilUserMessage } : {}),
           ...(awaitingUserMessage ? { awaitingUserMessage } : {}),
+          ...(Number.isFinite(prewarmStateUpdatedAtMs) ? { prewarmStateUpdatedAtMs } : {}),
           ...(prewarmGreeting ? { prewarmGreeting } : {}),
           ...(prewarmExamplePhrases && prewarmExamplePhrases.length > 0
             ? { prewarmExamplePhrases }

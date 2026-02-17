@@ -320,20 +320,31 @@ function createAvatarWindow(
   attachOverlayDiagnostics(avatarWindow, 'overlay');
   installOverlayNavigationGuard(avatarWindow, 'overlay', 'session-overlay.html');
 
+  const resolveCurrentWindowState = (): { key: string; state: AvatarWindowState | null } => {
+    for (const [key, ws] of state.windows.entries()) {
+      if (ws.window === avatarWindow) {
+        return { key, state: ws };
+      }
+    }
+    return { key: windowKey, state: state.windows.get(windowKey) ?? null };
+  };
+
   // Track focus changes for microphone routing
   // Send events to renderer so it can pause/resume voice recording
   avatarWindow.on('focus', () => {
-    state.focusedWindowKey = windowKey;
+    const resolved = resolveCurrentWindowState();
+    const activeWindowKey = resolved.key;
+    state.focusedWindowKey = activeWindowKey;
 
     // Notify other windows they lost focus
     for (const [key, ws] of state.windows) {
-      if (key !== windowKey && !ws.window.isDestroyed()) {
+      if (key !== activeWindowKey && !ws.window.isDestroyed()) {
         ws.window.webContents.send('session-overlay:focus', { focused: false });
       }
     }
 
     // Bring focused window and its companions to top
-    const windowState = state.windows.get(windowKey);
+    const windowState = resolved.state;
 
     if (!avatarWindow.isDestroyed()) {
       avatarWindow.webContents.send('session-overlay:focus', { focused: true });
@@ -373,8 +384,11 @@ function createAvatarWindow(
   });
 
   avatarWindow.on('blur', () => {
+    const resolved = resolveCurrentWindowState();
+    const activeWindowKey = resolved.key;
+
     // Only clear if this window was the focused one
-    if (state.focusedWindowKey === windowKey) {
+    if (state.focusedWindowKey === activeWindowKey) {
       // Don't immediately clear - another overlay might be getting focus
       setTimeout(() => {
         // Check if any overlay window is now focused
@@ -1463,12 +1477,12 @@ export function closeDialogPanel(sessionIdOrKey: string): { success: boolean } {
 
 /**
  * Queue an event for later delivery when window becomes available.
- * Critical events (like paused_action_created) are queued to prevent loss
+ * Critical events (tool lifecycle + stop) are queued to prevent loss
  * during window recreation.
  */
 function queueEventForSession(sessionIdOrKey: string, eventType: string, payload: unknown): void {
-  // Only queue critical events that need approval dialog
-  const criticalEvents = ['paused_action_created', 'paused_action_resolved'];
+  // Only queue critical lifecycle events that drive overlay UI state.
+  const criticalEvents = ['tool_start', 'tool_complete', 'tool_error'];
   if (!criticalEvents.includes(eventType)) {
     return;
   }
@@ -1766,6 +1780,24 @@ export function getFocusedWindowKey(): string | null {
 function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState | null {
   const senderId = sender.id;
 
+  // Check preloaded windows first - they intentionally have no session mapping yet.
+  for (const preloadWindow of state.preloadedWindows) {
+    if (!preloadWindow.isDestroyed() && preloadWindow.webContents === sender) {
+      console.log(
+        `[SessionOverlay] IPC from preloaded window ${senderId} (not yet assigned to session)`
+      );
+      return {
+        window: preloadWindow,
+        agentId: '',
+        sessionId: null,
+        windowKey: 'preloaded',
+        position: { x: 0, y: 0 },
+        size: { width: 0, height: 0 },
+        mode: 'voice',
+      };
+    }
+  }
+
   // First check registered session windows
   for (const [_key, ws] of state.windows) {
     // Check main window
@@ -1797,26 +1829,6 @@ function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState 
       .map(([k, v]) => `${k}:${v.window.webContents?.id}`)
       .join(', ') || 'empty'
   );
-
-  // Also check preloaded windows pool (they may send IPCs before being assigned to a session)
-  for (const preloadWindow of state.preloadedWindows) {
-    if (!preloadWindow.isDestroyed() && preloadWindow.webContents === sender) {
-      // Return a minimal state for preloaded windows - they don't have session info yet
-      // This allows IPC to work but handlers should check if sessionId exists
-      console.log(
-        `[SessionOverlay] IPC from preloaded window ${senderId} (not yet assigned to session)`
-      );
-      return {
-        window: preloadWindow,
-        agentId: '',
-        sessionId: null,
-        windowKey: 'preloaded',
-        position: { x: 0, y: 0 },
-        size: { width: 0, height: 0 },
-        mode: 'voice',
-      };
-    }
-  }
 
   console.log(
     `[SessionOverlay] Sender ${senderId} not found anywhere. Preloaded pool:`,

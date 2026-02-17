@@ -99,6 +99,9 @@ export interface CustomToolApiModel {
 export const LOCAL_TOOLS_PROVIDER_ORIGINAL_ID = 'custom';
 export const LOCAL_TOOLS_PROVIDER_ID = normalizeProviderId(LOCAL_TOOLS_PROVIDER_ORIGINAL_ID);
 const CUSTOM_TOOL_STORAGE_DIR = 'tools';
+const ACTION_TOOLS_EDITABLE_STORAGE_DIR = 'action-tools';
+const ACTION_TOOL_PACKAGE_IDS = ['web-tools', 'app-tools', 'device-tools'] as const;
+type ActionToolPackageId = (typeof ACTION_TOOL_PACKAGE_IDS)[number];
 const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
 // Some action tools can install their backing app, or run useful headless actions even when the
 // GUI app is not installed yet. These should remain discoverable in p1_custom.
@@ -258,6 +261,19 @@ const isMissingRequiredValue = (value: unknown): boolean => {
   return false;
 };
 
+const normalizeIsReadOnlySetting = (value: unknown): boolean | string[] | undefined => {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const normalized = value
+      .map(entry => (typeof entry === 'string' ? entry.trim() : ''))
+      .filter(Boolean);
+    return normalized.length > 0 ? normalized : undefined;
+  }
+  return undefined;
+};
+
 /** Metadata structure for action tools from tool packages (web-tools, app-tools, device-tools) */
 interface ActionToolMetadata {
   name: string;
@@ -275,6 +291,7 @@ interface ActionToolMetadata {
   sampleUtterances?: SampleUtteranceConfig[];
   dependencyAlias?: string;
   dependencies?: Record<string, unknown>;
+  isReadOnly?: boolean | string[];
 }
 
 const ACTION_TOOLS_WATCH_KEY = '__aglit_action_tools_watchers__';
@@ -284,11 +301,13 @@ const ACTION_TOOLS_WATCH_DEBOUNCE_MS = 200;
 export class LocalToolsProviderService implements ToolProviderAdapter {
   private userData: string;
   private toolStorageRoot: string;
+  private editableActionToolsRoot: string;
   private actionToolsRoots: string[] = [];
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolsInitialized = false;
   private actionToolsWatchTimer: NodeJS.Timeout | null = null;
+  private hasEditableActionToolsOverlay = false;
 
   // Cache for listTools result to avoid repeated file I/O
   private listToolsCache: ProviderTool[] | null = null;
@@ -314,7 +333,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   ) {
     this.userData = this.storageManager.userDataPath;
     this.toolStorageRoot = path.join(this.userData, CUSTOM_TOOL_STORAGE_DIR);
+    this.editableActionToolsRoot = path.join(this.userData, ACTION_TOOLS_EDITABLE_STORAGE_DIR);
     this.ensureDirectory(this.toolStorageRoot);
+    this.ensureDirectory(this.editableActionToolsRoot);
     this.initializeActionToolsPath();
     this.startActionToolsWatcher();
     // Start background app cache refresh (fire and forget)
@@ -517,7 +538,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
 
     const projectRoot = findProjectRoot();
-
+    const editableDistPaths = this.prepareEditableActionToolsDistRoots();
     const preferTypeScriptEntry = this.shouldPreferTypeScriptCustomToolEntry();
     const sourcePaths = [
       // From discovered project root
@@ -649,7 +670,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       ),
     ].filter(Boolean) as string[];
 
-    const possiblePaths = preferTypeScriptEntry ? [...sourcePaths, ...distPaths] : distPaths;
+    const possiblePaths = preferTypeScriptEntry
+      ? [...sourcePaths, ...editableDistPaths, ...distPaths]
+      : [...editableDistPaths, ...distPaths];
 
     console.log(`[ACTION-TOOLS] __dirname: ${__dirname}`);
     console.log(`[ACTION-TOOLS] cwd: ${process.cwd()}`);
@@ -663,7 +686,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           `${path.sep}dist${path.sep}tools`,
           `${path.sep}src${path.sep}tools`
         );
-        if (sourcePeerPath !== toolsPath && fs.existsSync(sourcePeerPath)) {
+        if (
+          sourcePeerPath !== toolsPath &&
+          fs.existsSync(sourcePeerPath) &&
+          this.hasLoadableActionToolMetadata(sourcePeerPath)
+        ) {
           console.log(
             `[ACTION-TOOLS] Skipping dist tools root (using source for HMR): ${toolsPath}`
           );
@@ -678,6 +705,158 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
 
     if (this.actionToolsRoots.length === 0) {
       console.warn('[ACTION-TOOLS] Could not find any action tool packages');
+    }
+  }
+
+  private getPackagedActionToolRootsByPackage(): Record<ActionToolPackageId, string[]> {
+    const roots: Record<ActionToolPackageId, string[]> = {
+      'web-tools': [],
+      'app-tools': [],
+      'device-tools': [],
+    };
+
+    for (const packageId of ACTION_TOOL_PACKAGE_IDS) {
+      if (process.resourcesPath) {
+        roots[packageId].push(path.join(process.resourcesPath, 'action-tools', packageId));
+      }
+    }
+
+    try {
+      for (const packageId of ACTION_TOOL_PACKAGE_IDS) {
+        roots[packageId].push(PathManager.getDesktopResourcesPath('action-tools', packageId));
+      }
+    } catch {
+      // Ignore path-manager failures; we still use available roots.
+    }
+
+    return roots;
+  }
+
+  private getEditableActionToolRoot(packageId: ActionToolPackageId): string {
+    return path.join(this.editableActionToolsRoot, packageId);
+  }
+
+  private computeActionToolsRootStamp(sourceRoot: string): string {
+    try {
+      const toolDirs = fs
+        .readdirSync(sourceRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .sort();
+      const fingerprintParts: string[] = [];
+      for (const toolDir of toolDirs) {
+        const toolRoot = path.join(sourceRoot, toolDir);
+        const metadataPath = path.join(toolRoot, 'metadata.json');
+        if (!fs.existsSync(metadataPath)) continue;
+        const metadataStats = fs.statSync(metadataPath);
+        const mainJsPath = path.join(toolRoot, 'main.js');
+        const mainTsPath = path.join(toolRoot, 'main.ts');
+        const mainJsStats = fs.existsSync(mainJsPath) ? fs.statSync(mainJsPath) : null;
+        const mainTsStats = fs.existsSync(mainTsPath) ? fs.statSync(mainTsPath) : null;
+        fingerprintParts.push(
+          [
+            toolDir,
+            metadataStats.mtimeMs.toString(36),
+            metadataStats.size.toString(36),
+            mainJsStats
+              ? `${mainJsStats.mtimeMs.toString(36)}:${mainJsStats.size.toString(36)}`
+              : '-',
+            mainTsStats
+              ? `${mainTsStats.mtimeMs.toString(36)}:${mainTsStats.size.toString(36)}`
+              : '-',
+          ].join('|')
+        );
+      }
+      return crypto.createHash('sha1').update(fingerprintParts.join('\n')).digest('hex');
+    } catch {
+      return '';
+    }
+  }
+
+  private syncActionToolsRootToEditableOverlay(
+    sourceRoot: string,
+    targetRoot: string
+  ): string | null {
+    if (!fs.existsSync(sourceRoot) || !this.hasLoadableActionToolMetadata(sourceRoot)) {
+      return null;
+    }
+
+    this.ensureDirectory(path.dirname(targetRoot));
+    const stampPath = path.join(targetRoot, '.aglit-sync-stamp.json');
+    const sourceStamp = this.computeActionToolsRootStamp(sourceRoot);
+
+    try {
+      if (fs.existsSync(targetRoot) && sourceStamp) {
+        try {
+          const raw = fs.readFileSync(stampPath, 'utf8');
+          const existing = JSON.parse(raw) as { sourceRoot?: string; sourceStamp?: string };
+          if (
+            existing?.sourceRoot === sourceRoot &&
+            existing?.sourceStamp === sourceStamp &&
+            this.hasLoadableActionToolMetadata(targetRoot)
+          ) {
+            return targetRoot;
+          }
+        } catch {
+          // Continue with full sync when stamp is missing/corrupt.
+        }
+      }
+
+      fs.rmSync(targetRoot, { recursive: true, force: true });
+      fs.cpSync(sourceRoot, targetRoot, { recursive: true, force: true, dereference: true });
+      const stamp = {
+        sourceRoot,
+        sourceStamp,
+        syncedAt: new Date().toISOString(),
+      };
+      fs.writeFileSync(stampPath, `${JSON.stringify(stamp, null, 2)}\n`, 'utf8');
+      return targetRoot;
+    } catch (error) {
+      console.warn(
+        `[ACTION-TOOLS] Failed to sync editable overlay from ${sourceRoot} to ${targetRoot}:`,
+        error
+      );
+      return null;
+    }
+  }
+
+  private prepareEditableActionToolsDistRoots(): string[] {
+    const rootsByPackage = this.getPackagedActionToolRootsByPackage();
+    const editableRoots: string[] = [];
+
+    for (const packageId of ACTION_TOOL_PACKAGE_IDS) {
+      const sourceRoot = Array.from(new Set(rootsByPackage[packageId])).find(
+        rootPath => fs.existsSync(rootPath) && this.hasLoadableActionToolMetadata(rootPath)
+      );
+      if (!sourceRoot) continue;
+      const targetRoot = this.getEditableActionToolRoot(packageId);
+      const syncedRoot = this.syncActionToolsRootToEditableOverlay(sourceRoot, targetRoot);
+      if (
+        syncedRoot &&
+        fs.existsSync(syncedRoot) &&
+        this.hasLoadableActionToolMetadata(syncedRoot)
+      ) {
+        editableRoots.push(syncedRoot);
+      }
+    }
+
+    this.hasEditableActionToolsOverlay = editableRoots.length > 0;
+    return editableRoots;
+  }
+
+  private hasLoadableActionToolMetadata(toolsRoot: string): boolean {
+    try {
+      const entries = fs.readdirSync(toolsRoot, { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const metadataPath = path.join(toolsRoot, entry.name, 'metadata.json');
+        if (fs.existsSync(metadataPath)) {
+          return true;
+        }
+      }
+      return false;
+    } catch {
+      return false;
     }
   }
 
@@ -771,6 +950,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           ...(Array.isArray(metadata.sampleUtterances)
             ? { sampleUtterances: metadata.sampleUtterances }
             : {}),
+          ...(normalizeIsReadOnlySetting(metadata.isReadOnly) !== undefined
+            ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
+            : {}),
           appId: metadata.appId,
           website: metadata.website,
         },
@@ -827,6 +1009,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           type: 'script',
           ...(Array.isArray(metadata.sampleUtterances)
             ? { sampleUtterances: metadata.sampleUtterances }
+            : {}),
+          ...(normalizeIsReadOnlySetting(metadata.isReadOnly) !== undefined
+            ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
             : {}),
           appId: metadata.appId,
           website: metadata.website,
@@ -1132,6 +1317,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       outputSchema: record.tool.outputSchema
         ? ensureObjectSchema(record.tool.outputSchema)
         : undefined,
+      isReadOnly: normalizeIsReadOnlySetting(record.tool.isReadOnly),
       requiresAuth: false,
       security,
     };
@@ -1465,7 +1651,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
    * Resolve the tsx binary path for running TypeScript tools.
    * tsx properly handles TypeScript imports without explicit .ts extensions.
    */
-  private resolveTsxBinary(): string {
+  private resolveTsxBinary(): string | null {
     const appPath = PathManager.getAppInstallationPath();
     const workspaceRoot = PathManager.findWorkspaceRoot();
     const possibleRoots = [appPath, workspaceRoot].filter(Boolean) as string[];
@@ -1477,12 +1663,27 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       }
     }
 
-    // Fallback to npx tsx if binary not found directly
-    return 'npx tsx';
+    // Development fallback only. In production, avoid assuming network/npm access.
+    if (process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV === 'development') {
+      return 'npx tsx';
+    }
+
+    return null;
   }
 
   private shouldPreferTypeScriptCustomToolEntry(): boolean {
-    return process.env.AGLIT_API_MODE === 'hmr' || process.env.NODE_ENV === 'development';
+    const forcedPreference = process.env.AGLIT_PREFER_TS_CUSTOM_TOOL_ENTRY?.trim().toLowerCase();
+    if (forcedPreference === '1' || forcedPreference === 'true') {
+      return true;
+    }
+    if (forcedPreference === '0' || forcedPreference === 'false') {
+      return false;
+    }
+    return (
+      process.env.AGLIT_API_MODE === 'hmr' ||
+      process.env.NODE_ENV === 'development' ||
+      this.hasEditableActionToolsOverlay
+    );
   }
 
   private getTypeScriptSiblingCandidates(entryPoint: string): string[] {
@@ -1497,6 +1698,23 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       path.join(parsed.dir, `${parsed.name}.mts`),
       path.join(parsed.dir, `${parsed.name}.cts`),
     ];
+  }
+
+  private getJavaScriptSiblingPath(scriptAbsolute: string): string | null {
+    const extension = path.extname(scriptAbsolute).toLowerCase();
+    if (!['.ts', '.tsx', '.mts', '.cts'].includes(extension)) {
+      return null;
+    }
+    const parsed = path.parse(scriptAbsolute);
+    const candidates = ['.js', '.mjs', '.cjs', '.jsx'].map(ext =>
+      path.join(parsed.dir, `${parsed.name}${ext}`)
+    );
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   private buildNodePathEnv(): string | undefined {
@@ -1644,17 +1862,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       };
     }
 
-    const relativeScriptPath =
-      path.relative(normalizedToolDir, scriptAbsolute) || path.basename(scriptAbsolute);
-    const normalizedRelativePath = relativeScriptPath.split(path.sep).join(path.posix.sep);
-
     const metadataLanguage =
       typeof toolMetadata.language === 'string' && toolMetadata.language.trim().length > 0
         ? toolMetadata.language.trim().toLowerCase()
         : '';
-    const extension = path.extname(scriptAbsolute).replace('.', '').toLowerCase();
-    const extensionLanguage = (() => {
-      switch (extension) {
+    const resolveLanguageFromExtension = (value: string): string => {
+      switch (value.replace('.', '').toLowerCase()) {
         case 'js':
         case 'jsx':
         case 'mjs':
@@ -1666,10 +1879,45 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         case 'cts':
           return 'typescript';
         default:
-          return extension;
+          return value.replace('.', '').toLowerCase();
       }
-    })();
-    const inferredLanguage = extensionLanguage || metadataLanguage;
+    };
+
+    let resolvedScriptAbsolute = scriptAbsolute;
+    let inferredLanguage =
+      resolveLanguageFromExtension(path.extname(resolvedScriptAbsolute)) || metadataLanguage;
+    let tsxBinary: string | null = null;
+
+    if (inferredLanguage === 'typescript' || inferredLanguage === 'ts') {
+      tsxBinary = this.resolveTsxBinary();
+      if (!tsxBinary) {
+        const javaScriptSiblingPath = this.getJavaScriptSiblingPath(resolvedScriptAbsolute);
+        if (javaScriptSiblingPath) {
+          resolvedScriptAbsolute = javaScriptSiblingPath;
+          inferredLanguage = 'javascript';
+          console.log(
+            `[USER-TOOLS] Falling back to JavaScript entry for ${customTool.id}: ${path.basename(javaScriptSiblingPath)}`
+          );
+        } else {
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `Custom tool "${customTool.tool.name}" resolved to a TypeScript entry ` +
+                  `(${path.basename(resolvedScriptAbsolute)}), but no tsx runtime was found in production.`,
+              },
+            ],
+            isError: true,
+          };
+        }
+      }
+    }
+
+    const relativeScriptPath =
+      path.relative(normalizedToolDir, resolvedScriptAbsolute) ||
+      path.basename(resolvedScriptAbsolute);
+    const normalizedRelativePath = relativeScriptPath.split(path.sep).join(path.posix.sep);
     let shellCommand = '';
 
     switch (inferredLanguage) {
@@ -1696,10 +1944,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       case 'typescript':
       case 'ts': {
         // Use tsx to run TypeScript files - it properly handles TS imports without explicit extensions
-        const tsxBinary = this.resolveTsxBinary();
+        if (!tsxBinary) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Custom tool "${customTool.tool.name}" could not execute TypeScript entry because tsx is unavailable.`,
+              },
+            ],
+            isError: true,
+          };
+        }
         const tsxTarget =
           tsxBinary.startsWith('npx ') || tsxBinary === 'npx'
-            ? scriptAbsolute
+            ? resolvedScriptAbsolute
             : normalizedRelativePath;
         shellCommand = `${tsxBinary} ${escapeArg(tsxTarget)}`;
         break;

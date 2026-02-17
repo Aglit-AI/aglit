@@ -544,6 +544,27 @@ p1_system:
             type: boolean
             default: false
             description: "Include clips where transcript text is empty."
+          query:
+            type: string
+            description: "Case-insensitive text search across transcript, clip ID, tags, audio filename, and indexed MIDI path (when available)."
+          transcriptQuery:
+            type: string
+            description: "Alias of query for transcript-oriented search."
+          tagsAny:
+            type: array
+            items:
+              type: string
+            description: "Match clips containing ANY of these tags (e.g., likely_music, has_midi, basic_pitch_ready)."
+          tagsAll:
+            type: array
+            items:
+              type: string
+            description: "Match clips containing ALL of these tags."
+          tags:
+            type: array
+            items:
+              type: string
+            description: "Alias of tagsAll."
           copy_to_session:
             type: boolean
             default: false
@@ -702,8 +723,8 @@ p1_system:
             description: "Record microphone input (default: true)."
           captureSpeakerAudio:
             type: boolean
-            default: true
-            description: "Record system/speaker audio (default: true)."
+            default: false
+            description: "Record system/speaker audio (default: false)."
           sessionId:
             type: string
             description: "Optional session ID to associate with recording."
@@ -1391,6 +1412,35 @@ p1_system:
                         type: number
                       end:
                         type: number
+                tags:
+                  type: array
+                  description: "Derived clip tags for filtering (example: likely_music, wake_word, has_transcript, has_midi, basic_pitch_ready)."
+                  items:
+                    type: string
+                midiPath:
+                  type: string
+                  description: "Background Basic Pitch MIDI output path when available."
+                musicAnalysis:
+                  type: object
+                  additionalProperties: false
+                  description: "Background Basic Pitch analysis metadata for this clip."
+                  properties:
+                    status:
+                      type: string
+                      enum: [ pending, ready, failed ]
+                    updatedAt:
+                      type: string
+                      format: date-time
+                    midiPath:
+                      type: string
+                    noteCount:
+                      type: number
+                    rawNoteCount:
+                      type: number
+                    elapsedMs:
+                      type: number
+                    error:
+                      type: string
               required: [ id, timestamp, sessionId, source, transcript, audioPath, audioExists ]
         required: [ action, success, windowStart, windowEnd, limit, offset, total, returned, hasMore, clips ]
         additionalProperties: false

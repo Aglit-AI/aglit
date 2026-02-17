@@ -4,7 +4,7 @@ import { buildSystemPromptWithAssets } from './agent-system-prompt-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
 
 describe('agent system prompt tool approval guidance', () => {
-  it('warns root agent to avoid tool IDs in approval requests', () => {
+  it('warns root agent to avoid tool IDs and use question-style approval requests', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
       name: 'Root Agent',
@@ -13,9 +13,11 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
+    expect(prompt).toContain('phrase it as a direct permission question to the user');
+    expect(prompt).toContain('Can I search Google for OpenClaw feedback?');
   });
 
-  it('warns custom agents to avoid tool IDs in approval requests', () => {
+  it('warns custom agents to avoid tool IDs and use question-style approval requests', () => {
     const prompt = buildSystemPromptWithAssets({
       id: 'custom-agent',
       name: 'Custom Agent',
@@ -24,6 +26,7 @@ describe('agent system prompt tool approval guidance', () => {
     } as any);
 
     expect(prompt).toContain('NEVER mention tool IDs like p1_browser');
+    expect(prompt).toContain('phrase it as a direct permission question to the user');
   });
 
   it('requires root-agent video proof guidance for UI/custom tool fixes', () => {
@@ -53,5 +56,44 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).not.toContain('VIDEO PROOF (UI/custom-web-tool fixes)');
     expect(prompt).not.toContain('CREATE-CHAT DELEGATION');
     expect(prompt).not.toContain('ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY)');
+  });
+
+  it('includes clip discovery and Suno-first guidance for audio-to-song requests', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('AUDIO CLIP WORKFLOW');
+    expect(prompt).toContain('Do NOT call p1_terminal or p1_file search/list just to locate clips');
+    expect(prompt).toContain('tagsAny that includes has_midi, basic_pitch_ready');
+    expect(prompt).toContain('use custom_web_suno first when available');
+    expect(prompt).toContain('do NOT call p1_music action="create"/"edit"');
+  });
+
+  it('includes recommended custom read-only actions in read-only macro output', () => {
+    const prompt = buildSystemPromptWithAssets(
+      {
+        id: ROOT_AGENT_ID,
+        name: 'Root Agent',
+        systemPrompt: '${knowledge:getP1ReadOnlyTools}',
+        toolIds: [],
+      } as any,
+      {
+        recommendedCustomTools: [
+          {
+            id: 'custom_web_google',
+            name: 'Google',
+            description: 'Google web automation',
+            readOnlyActions: ['search_news', 'latest_news'],
+          },
+        ],
+      }
+    );
+
+    expect(prompt).toContain('Recommended custom read-only actions (via p1_custom invoke):');
+    expect(prompt).toContain('custom_web_google: search_news, latest_news');
   });
 });

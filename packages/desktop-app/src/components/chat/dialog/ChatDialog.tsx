@@ -126,6 +126,7 @@ import { useRejectReasonDialog } from './useRejectReasonDialog';
 import { useSessionActions } from './useSessionActions';
 import { useSessionConfigSummary } from './useSessionConfigSummary';
 import { useSessionProfiles } from './useSessionProfiles';
+import { buildPendingApprovalFromToolStart } from './useToolApproval';
 import { useToolSummary } from './useToolSummary';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
@@ -161,14 +162,6 @@ const DEFAULT_FORMAT_TIMESTAMP = (value: Date | string): string => {
 
 const MAX_FOLLOW_UP_SUGGESTIONS = 6;
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
-const DEFAULT_STUCK_FILLER_PHRASES = [
-  'One moment.',
-  'Let me check.',
-  'Give me a second.',
-  'Give me a second...',
-  'Okay, one sec.',
-  'Checking now.',
-] as const;
 
 const CHAT_INPUT_PLACEHOLDER_HINTS: readonly string[] = ['Aa'];
 
@@ -213,40 +206,6 @@ const normalizeNonEmptyString = (value: unknown): string | null => {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : null;
-};
-
-const normalizeDialogPhrase = (value: string): string =>
-  value
-    .trim()
-    .toLowerCase()
-    .replace(/[.!?…]+$/g, '')
-    .replace(/\s+/g, ' ');
-
-const isLikelyStaleFillerDialog = (
-  dialogText: string | null | undefined,
-  configuredFillers?: string[] | null
-): boolean => {
-  if (typeof dialogText !== 'string') {
-    return false;
-  }
-  const normalizedDialog = normalizeDialogPhrase(dialogText);
-  if (!normalizedDialog || normalizedDialog.length > 80) {
-    return false;
-  }
-  const knownFillers = new Set<string>();
-  for (const phrase of DEFAULT_STUCK_FILLER_PHRASES) {
-    knownFillers.add(normalizeDialogPhrase(phrase));
-  }
-  for (const phrase of configuredFillers ?? []) {
-    if (typeof phrase !== 'string') {
-      continue;
-    }
-    const normalized = normalizeDialogPhrase(phrase);
-    if (normalized) {
-      knownFillers.add(normalized);
-    }
-  }
-  return knownFillers.has(normalizedDialog);
 };
 
 const isSketchAttachmentPayload = (
@@ -1497,7 +1456,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Wake word listening state - avatar shows "looking around" animation when waiting for wake word
   const [isWakeWordListening, setIsWakeWordListening] = useState(false);
   // Skip intro phrase due to prewarmed session (intro already spoken during prewarm)
-  const [skipIntroFromPrewarm, setSkipIntroFromPrewarm] = useState(false);
+  const [skipIntroFromPrewarm] = useState(false);
   // Counter to trigger greeting animation on focus (incremented on focus gain)
   const [greetingTrigger, setGreetingTrigger] = useState(0);
   const lastUserMessageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1619,9 +1578,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const now = Date.now();
       const lastSent = lastSentVoiceMessageRef.current;
       if (lastSent && lastSent.text === normalized && now - lastSent.timestamp < 5000) {
+        console.log('🎤 [ChatDialog:STT] Dropping duplicate voice message send', {
+          textPreview: normalized.slice(0, 120),
+          deltaMs: now - lastSent.timestamp,
+          dedupeWindowMs: 5000,
+        });
         return;
       }
       lastSentVoiceMessageRef.current = { text: normalized, timestamp: now };
+      console.log('🎤 [ChatDialog:STT] Dispatching voice message send', {
+        textPreview: normalized.slice(0, 120),
+      });
       void sendVoiceMessage(text);
     },
     [sendVoiceMessage]
@@ -1665,14 +1632,33 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     summonedViaWakeWord,
     onTranscription: text => {
       const trimmed = text.trim();
+      console.log('🎤 [ChatDialog:STT] Final transcription received', {
+        sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
+        textPreview: trimmed.slice(0, 120),
+        length: trimmed.length,
+        isVoiceMode: isVoiceModeRef.current,
+        voiceServerLoopEnabled,
+        pendingApprovalId: pendingToolApproval?.id ?? null,
+      });
       // Ignore empty or very short transcriptions (likely noise/silence)
       if (!trimmed || trimmed.length < 2) {
+        console.log('🎤 [ChatDialog:STT] Ignoring final transcription (too short)', {
+          textPreview: trimmed.slice(0, 120),
+          length: trimmed.length,
+        });
         return;
       }
       const suppressSend =
         intentResolvedTranscriptionRef.current === trimmed ||
         intentResolvedTranscriptionRef.current === text;
       if (suppressSend) {
+        console.log(
+          '🎤 [ChatDialog:STT] Suppressing final transcription (intent already handled)',
+          {
+            textPreview: trimmed.slice(0, 120),
+            intentResolvedPreview: (intentResolvedTranscriptionRef.current ?? '').slice(0, 120),
+          }
+        );
         intentResolvedTranscriptionRef.current = null;
       }
       const now = Date.now();
@@ -1682,6 +1668,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         areLikelyDuplicateTranscriptions(lastTranscription.text, trimmed) &&
         now - lastTranscription.timestamp < 1500
       ) {
+        console.log('🎤 [ChatDialog:STT] Ignoring near-duplicate final transcription', {
+          previous: lastTranscription.text.slice(0, 120),
+          next: trimmed.slice(0, 120),
+          deltaMs: now - lastTranscription.timestamp,
+        });
         return;
       }
       lastTranscriptionRef.current = { text: trimmed, timestamp: now };
@@ -1710,6 +1701,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           (normalizedFinal.startsWith(normalizedEarly) ||
             normalizedEarly.startsWith(normalizedFinal))
         ) {
+          console.log('🎤 [ChatDialog:STT] Ignoring final transcription (matched early commit)', {
+            finalPreview: normalizedFinal.slice(0, 120),
+            earlyPreview: normalizedEarly.slice(0, 120),
+            deltaMs: Date.now() - earlyCommit.timestamp,
+          });
           earlyCommitRef.current = null;
           return;
         }
@@ -1734,9 +1730,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!voiceServerLoopEnabled && !suppressSend) {
         // In voice mode, send the message. In text mode with mic, append to input.
         if (isVoiceModeRef.current) {
+          console.log('🎤 [ChatDialog:STT] Sending final transcription as voice message', {
+            sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
+            textPreview: trimmed.slice(0, 120),
+          });
           sendVoiceMessageOnce(trimmed);
         } else {
           // Text mode dictation - append transcription to input field
+          console.log('🎤 [ChatDialog:STT] Appending final transcription to text input', {
+            textPreview: trimmed.slice(0, 120),
+          });
           setMessage(prev => {
             const separator = prev.trim() ? ' ' : '';
             return prev + separator + trimmed;
@@ -1749,6 +1752,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!trimmed) {
         return;
       }
+      console.log('🎤 [ChatDialog:STT] Partial transcription received', {
+        sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
+        textPreview: trimmed.slice(0, 120),
+        isVoiceMode: isVoiceModeRef.current,
+        voiceServerLoopEnabled,
+      });
       setVoiceTranscription(trimmed);
       // Clear fade timer while user is still speaking (partials coming in)
       if (voiceTranscriptionTimerRef.current) {
@@ -1766,14 +1775,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       partialCommitTimerRef.current = window.setTimeout(() => {
         partialCommitTimerRef.current = null;
         if (lastPartialRef.current !== trimmed) {
+          console.log('🎤 [ChatDialog:STT] Skipping partial early-commit (partial changed)', {
+            currentPartialPreview: (lastPartialRef.current ?? '').slice(0, 120),
+            commitCandidatePreview: trimmed.slice(0, 120),
+          });
           return;
         }
         if (Date.now() < bargeInUntilRef.current) {
+          console.log(
+            '🎤 [ChatDialog:STT] Skipping partial early-commit (barge-in cooldown active)',
+            {
+              commitCandidatePreview: trimmed.slice(0, 120),
+              remainingMs: bargeInUntilRef.current - Date.now(),
+            }
+          );
           return;
         }
         earlyCommitRef.current = { text: trimmed, timestamp: Date.now() };
         // Only early-commit in voice mode (not text mode dictation)
         if (!voiceServerLoopEnabled && isVoiceModeRef.current) {
+          console.log('🎤 [ChatDialog:STT] Sending early-commit transcription as voice message', {
+            sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
+            textPreview: trimmed.slice(0, 120),
+          });
           sendVoiceMessageOnce(trimmed);
         }
       }, EARLY_ENDPOINT_DEBOUNCE_MS);
@@ -1903,6 +1927,17 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             : null;
         const approvalSessionId =
           eventSessionId ?? activeVoiceSessionId ?? sessionIdForStreams ?? null;
+        console.log('🎤 [ChatDialog:STT] Received voice_approval_result', {
+          sessionId: approvalSessionId,
+          action: event.action ?? 'unknown',
+          success: event.success,
+          toolExecutionId:
+            typeof (event as { toolExecutionId?: unknown }).toolExecutionId === 'string'
+              ? (event as { toolExecutionId?: string }).toolExecutionId
+              : null,
+          originalTranscription: event.originalTranscription?.slice(0, 120) ?? null,
+          errorMessage: event.errorMessage ?? null,
+        });
         // Show the spoken response in the dialog
         if (event.spokenResponse) {
           queueVoiceDialogUpdate(approvalSessionId, event.spokenResponse, 'spoken', Date.now());
@@ -1947,120 +1982,65 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // The approval service will emit events that update the UI
       }
 
-      // Handle session paused (waiting for tool approval or user message)
-      if (event.type === 'session_paused') {
-        const pausedEvent = event as {
-          reason?: string;
-          data?: SessionPausedAction;
-          message?: string;
-          skipIntro?: boolean;
+      if (
+        event.type === 'tool_start' ||
+        event.type === 'tool_complete' ||
+        event.type === 'tool_error'
+      ) {
+        const toolEvent = event as {
+          type: 'tool_start' | 'tool_complete' | 'tool_error';
+          timestamp?: number;
+          data?: {
+            id?: string;
+            toolName?: string;
+            name?: string;
+            displayName?: string;
+            arguments?: Record<string, unknown>;
+            metadata?: Record<string, unknown>;
+            requiresApproval?: boolean;
+          };
         };
-
-        // Handle prewarmed session waiting for user message
-        if (pausedEvent.reason === 'awaiting_user_message') {
-          const greetingText =
-            (pausedEvent as { greetingText?: string }).greetingText ??
-            (typeof pausedEvent.message === 'string' ? pausedEvent.message : undefined);
-          if (activeVoiceSessionId) {
-            const last = lastPrewarmHandledRef.current[activeVoiceSessionId];
-            const samePayload =
-              last &&
-              last.skipIntro === pausedEvent.skipIntro &&
-              (last.greetingText ?? null) === (greetingText ?? null) &&
-              Date.now() - last.ts < 1500;
-            if (samePayload) {
-              return;
-            }
-            lastPrewarmHandledRef.current[activeVoiceSessionId] = {
-              ts: Date.now(),
-              skipIntro: pausedEvent.skipIntro,
-              greetingText: greetingText ?? null,
-            };
-          }
-          console.log(
-            '[ChatDialog] Prewarmed session ready - awaiting user message, skipIntro:',
-            pausedEvent.skipIntro,
-            'greeting:',
-            greetingText?.slice(0, 60)
-          );
-          const activeSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
-          const existingConversation = activeSessionId
-            ? useSessionConversationStore.getState().getConversation(activeSessionId)
+        const toolData = toolEvent.data;
+        const toolMeta =
+          toolData?.metadata && typeof toolData.metadata === 'object' ? toolData.metadata : {};
+        const approvalStatus =
+          typeof toolMeta.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
+        const requiresApproval =
+          toolData?.requiresApproval === true ||
+          toolMeta.requiresApprovalConfigured === true ||
+          toolMeta.requiresApproval === true;
+        const toolExecutionId =
+          typeof toolData?.id === 'string' && toolData.id.trim().length > 0
+            ? toolData.id.trim()
             : null;
-          const existingContext = existingConversation?.sessionContext ?? null;
-          const clearStaleFillerDialog =
-            !greetingText &&
-            isLikelyStaleFillerDialog(existingContext?.lastDialogContent, agent?.fillerPhrases);
-          const hasUserMessage = Boolean(
-            existingConversation?.messages?.some(
-              message => message.role === 'user' && message.hidden !== true
-            )
-          );
-          if (activeSessionId) {
-            const alreadyAwaiting = existingContext?.awaitingUserMessage === true;
-            updateLocalSessionContext(activeSessionId, {
-              awaitingUserMessage: true,
-              hiddenUntilUserMessage: true,
-              prewarmGreeting: greetingText ?? null,
-              ...(clearStaleFillerDialog
-                ? {
-                    lastDialogContent: '',
-                    lastDialogUpdatedAt: Date.now(),
-                  }
-                : {}),
-            });
-            if (!alreadyAwaiting) {
-              markSessionActive(activeSessionId, {
-                agentId,
-                agentName: agent?.name ?? agentId,
-                lastActivity: Date.now(),
-                isStreaming: false,
-                prewarm: true,
-                hasPendingApproval: false,
-              });
-            }
-          }
-          // Disable wake word listening - user can speak immediately
-          setIsWakeWordListening(false);
-          // Skip intro phrase - backend already spoke the prewarmed greeting
-          if (pausedEvent.skipIntro) {
-            setSkipIntroFromPrewarm(true);
-          }
-          // Show prewarmed greeting text in voice dialog if available
-          if (greetingText && hasUserMessage && existingContext?.hiddenUntilUserMessage !== true) {
-            queueVoiceDialogUpdate(activeSessionId, greetingText, 'assistant', Date.now());
-          }
-          // Clear any stale approval UI while waiting for user input
-          setPendingToolApproval(null);
-          const approvalSessionId = sessionIdForStreams ?? null;
-          if (approvalSessionId) {
-            setPendingApproval(approvalSessionId, null);
-            setApprovalLoading(approvalSessionId, false, false);
-          }
-          return;
-        }
 
-        // Set pending approval from WebSocket data (for voice mode / overlay window)
-        // This is needed because the overlay may not receive SSE events
-        const pausedData = pausedEvent.data;
-        if (pausedData && pausedData.id) {
-          const lastPause = lastApprovalPauseRef.current;
-          const now = Date.now();
-          if (lastPause && lastPause.id === pausedData.id && now - lastPause.ts < 1500) {
-            return;
-          }
-          lastApprovalPauseRef.current = { id: pausedData.id, ts: now };
-          console.log(
-            '[ChatDialog] Voice WS session_paused - setting pendingToolApproval:',
-            pausedData.id
-          );
-          setPendingToolApproval(pausedData);
-          const approvalSessionId = pausedData.sessionId ?? sessionIdForStreams ?? null;
+        if (
+          toolEvent.type === 'tool_start' &&
+          toolExecutionId &&
+          (approvalStatus === 'pending' || (requiresApproval && approvalStatus !== 'approved'))
+        ) {
+          const approvalSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
           if (approvalSessionId) {
-            setPendingApproval(approvalSessionId, pausedData);
+            const pendingApproval = buildPendingApprovalFromToolStart({
+              executionId: toolExecutionId,
+              toolData: {
+                ...(toolData ?? {}),
+                metadata: toolMeta,
+              },
+              eventTimestamp: new Date(toolEvent.timestamp ?? Date.now()),
+              agentId,
+              sessionId: approvalSessionId,
+            });
+            setPendingToolApproval(prev =>
+              prev && prev.id === pendingApproval.id && prev.status === pendingApproval.status
+                ? prev
+                : pendingApproval
+            );
+            setPendingApproval(approvalSessionId, pendingApproval);
             setApprovalLoading(approvalSessionId, false, false);
-            const approvalRequest = resolvePendingApprovalRequest(pausedData);
-            const approvalReason = approvalRequest ?? resolvePendingToolReason(pausedData);
+
+            const approvalRequest = resolvePendingApprovalRequest(pendingApproval);
+            const approvalReason = approvalRequest ?? resolvePendingToolReason(pendingApproval);
             if (approvalReason) {
               const existingContext = useSessionConversationStore
                 .getState()
@@ -2080,9 +2060,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 );
               }
             }
-          }
-          if (activeVoiceSessionId) {
-            markSessionActive(activeVoiceSessionId, {
+            markSessionActive(approvalSessionId, {
               agentId,
               agentName: agent?.name ?? agentId,
               lastActivity: Date.now(),
@@ -2090,15 +2068,24 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               hasPendingApproval: true,
             });
           }
-        } else {
-          // Fallback: show message only when provided
-          if (pausedEvent.message) {
-            queueVoiceDialogUpdate(
-              activeVoiceSessionId,
-              pausedEvent.message,
-              'assistant',
-              Date.now()
-            );
+        }
+
+        if (
+          (toolEvent.type === 'tool_complete' || toolEvent.type === 'tool_error') &&
+          toolExecutionId &&
+          pendingToolApproval?.id === toolExecutionId
+        ) {
+          const approvalSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
+          acknowledgeApprovalResolution(toolExecutionId, { sessionId: approvalSessionId });
+          if (approvalSessionId) {
+            setPendingApproval(approvalSessionId, null);
+            markSessionActive(approvalSessionId, {
+              agentId,
+              agentName: agent?.name ?? agentId,
+              lastActivity: Date.now(),
+              isStreaming: false,
+              hasPendingApproval: false,
+            });
           }
         }
       }
@@ -2494,10 +2481,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     updatedAt: number;
   } | null>(null);
   const lastVoiceSessionCreatedRef = useRef<{ id: string; ts: number } | null>(null);
-  const lastPrewarmHandledRef = useRef<
-    Record<string, { ts: number; skipIntro?: boolean; greetingText?: string | null }>
-  >({});
-  const lastApprovalPauseRef = useRef<{ id: string; ts: number } | null>(null);
   const setLastDialogContent = useSessionConversationStore(state => state.setLastDialogContent);
   const clearAwaitingUserMessage = useCallback(
     (targetSessionId: string | null) => {
@@ -4036,13 +4019,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return pendingMessages.length > 0 || pendingTools.length > 0;
   }, [streamingOutput]);
 
-  // Session status from SSE store
-  const sessionStatusKey = currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
-  // Check for pending approval in the SSE store as a fallback
-  const storeHasPendingApproval = useSessionStreamingStore(state =>
-    sessionStatusKey ? Boolean(state.activeSessions[sessionStatusKey]?.hasPendingApproval) : false
-  );
-
   useEffect(() => {
     if (!timelineContainerRef.current) {
       return;
@@ -4083,9 +4059,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const trimmedMessage = message.trim();
     const pendingAttachment = getPendingAttachment(attachmentSessionId);
-    const pendingApproval =
-      pendingToolApproval ??
-      (currentSession?.pausedAction?.status === 'pending' ? currentSession.pausedAction : null);
+    const pendingApproval = pendingToolApproval ?? null;
 
     if (pendingApproval && trimmedMessage) {
       if (pendingAttachment) {
@@ -4301,7 +4275,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     stopTTSPlayback,
     appendQueuedMessageLocally,
     pendingToolApproval,
-    currentSession?.pausedAction,
     handleRejectTool,
     handleQueuePendingMessage,
     isChatActive,
@@ -4774,15 +4747,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
-  // Stop button: show when we can freeze the current tool execution to allow a follow-up.
-  // Use effectivePendingApproval (includes sticky state) to match approval dialog visibility.
-  // Also check store hasPendingApproval for redundancy.
-  const hasPendingApproval = Boolean(effectivePendingApproval) || storeHasPendingApproval;
-  const hiddenUntilUserMessage =
-    conversationFromStore?.sessionContext?.hiddenUntilUserMessage === true;
-  const stopAvailable =
-    hasPendingApproval ||
-    (!hiddenUntilUserMessage && !awaitingUserMessage && (isChatActive || loading));
+  const stopAvailable = Boolean(loading || effectivePendingApproval?.status === 'pending');
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -5461,7 +5426,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }`}
       >
         <ChatInputPanel
-          sessionId={voiceSessionId}
+          sessionId={sessionIdForStreams ?? voiceSessionId}
           showUnsafeWarning={false}
           followUpMessage={message}
           placeholder={placeholder}

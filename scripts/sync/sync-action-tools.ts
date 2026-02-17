@@ -200,6 +200,7 @@ const buildMetadata = (params: {
   storagePrefix: string;
   dependencyAlias?: string;
   dependencies?: Record<string, unknown>;
+  isReadOnly?: boolean | string[];
 }) => ({
   name: params.name,
   description: params.description,
@@ -218,6 +219,7 @@ const buildMetadata = (params: {
   ...(params.appId ? { appId: params.appId } : {}),
   ...(params.dependencyAlias ? { dependencyAlias: params.dependencyAlias } : {}),
   ...(params.dependencies ? { dependencies: params.dependencies } : {}),
+  ...(params.isReadOnly !== undefined ? { isReadOnly: params.isReadOnly } : {}),
 });
 
 const transpileTsToJs = (inputPath: string, outputPath: string) => {
@@ -343,6 +345,15 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
   const categories = Array.isArray(spec['x-tool-categories'])
     ? spec['x-tool-categories'].map((value: any) => String(value)).filter(Boolean)
     : ['Web'];
+  const autoExecuteRaw = spec['x_aglit_ai_autoexecute'];
+  const isReadOnly =
+    typeof autoExecuteRaw === 'boolean'
+      ? autoExecuteRaw
+      : Array.isArray(autoExecuteRaw)
+        ? autoExecuteRaw
+            .map((value: any) => String(value).trim())
+            .filter((value: string) => value.length > 0)
+        : undefined;
 
   const website =
     typeof spec['x-tool-website'] === 'string' && spec['x-tool-website'].trim()
@@ -437,6 +448,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     storagePrefix: toolPackage.storagePrefix,
     dependencyAlias,
     dependencies,
+    ...(isReadOnly !== undefined ? { isReadOnly } : {}),
     ...(sampleUtterances ? { sampleUtterances } : {}),
     ...(website ? { website } : {}),
     ...(appId ? { appId } : {}),

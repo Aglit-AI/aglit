@@ -1247,7 +1247,18 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         };
 
         ws.onclose = event => {
-          console.log('🎤 [VoiceService] WebSocket closed:', event.code);
+          const latest = get();
+          console.log('🎤 [VoiceService] WebSocket closed:', {
+            code: event.code,
+            reason: event.reason || null,
+            activeAgentId: latest.activeAgentId,
+            activeSessionId: latest.activeSessionId,
+            subscriptions: Array.from(latest.subscriptions.values()).map(sub => ({
+              agentId: sub.agentId,
+              sessionId: sub.sessionId,
+              serverLoop: sub.serverLoop === true,
+            })),
+          });
           const currentState = get();
           if (currentState._ws !== ws) {
             return;
@@ -1591,9 +1602,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         await audioContext.audioWorklet.addModule(workletUrl);
         const workletNode = new AudioWorkletNode(audioContext, 'pcm-processor');
 
+        const overlayMode = isInOverlayWindow();
+
         // Frame counter for logging
         let framesSent = 0;
         let framesDropped = 0;
+        let framesSuppressedDuringTTS = 0;
+        let framesSuppressedPostTTS = 0;
+        let framesSentDuringTTS = 0;
         let lastLogTime = Date.now();
         const LOG_INTERVAL_MS = 5000; // Log every 5 seconds
 
@@ -1662,8 +1678,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
               }
             }
 
-            if (energy < sendThreshold) {
+            if (!overlayMode && energy < sendThreshold) {
               shouldSend = false;
+              framesSuppressedDuringTTS++;
             }
           }
 
@@ -1672,8 +1689,9 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           if (ttsEnd > 0) {
             const timeSinceTTSEnd = now - ttsEnd;
             if (timeSinceTTSEnd < POST_TTS_SILENCE_MS) {
-              if (energy < POST_TTS_SILENCE_MIN_ENERGY) {
+              if (!overlayMode && energy < POST_TTS_SILENCE_MIN_ENERGY) {
                 shouldSend = false;
+                framesSuppressedPostTTS++;
               }
             } else {
               set({ _ttsEndTime: 0 });
@@ -1700,10 +1718,24 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
           } else {
             currentWs.send(pcmData.buffer);
             framesSent++;
+            if (currentState.isTTSPlaying) {
+              framesSentDuringTTS++;
+            }
           }
 
           // Update lastLogTime for internal tracking
           if (now - lastLogTime > LOG_INTERVAL_MS) {
+            const liveState = get();
+            console.log('🎤 [VoiceService] Audio pipeline stats:', {
+              sessionId: liveState.activeSessionId,
+              overlayMode,
+              isTTSPlaying: liveState.isTTSPlaying,
+              framesSent,
+              framesDropped,
+              framesSentDuringTTS,
+              framesSuppressedDuringTTS,
+              framesSuppressedPostTTS,
+            });
             lastLogTime = now;
           }
         };
@@ -2282,6 +2314,28 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
         normalizedEventSessionId,
         normalizedEventAgentId
       );
+      const routedSubSessionId = normalizeVoiceSessionId(routedSub?.sessionId);
+      const routedSubAgentId = routedSub?.agentId ?? null;
+      if (
+        msg.type === 'transcription' ||
+        msg.type === 'transcription_partial' ||
+        msg.type === 'voice_approval_result'
+      ) {
+        console.log('🎤 [VoiceService:STT] Incoming voice event', {
+          type: msg.type,
+          eventSessionId: normalizedEventSessionId || null,
+          eventAgentId: normalizedEventAgentId || null,
+          routedAgentId: routedSubAgentId,
+          routedSessionId: routedSubSessionId || null,
+          hasRoutedSub: Boolean(routedSub),
+          textPreview:
+            typeof msg.text === 'string'
+              ? msg.text.trim().slice(0, 120)
+              : typeof msg.originalTranscription === 'string'
+                ? msg.originalTranscription.trim().slice(0, 120)
+                : null,
+        });
+      }
 
       // ─── Forward Voice Events to Overlay (Main Window Only) ─────────────────
       // When in main window, forward voice events to overlay via IPC.
@@ -2430,6 +2484,14 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             msg.intentResolved === true &&
             (msg as { reason?: string }).reason === 'awaiting_wake_word';
           if (isDisplayOnlyAwaitingWakeWord) {
+            console.log(
+              '🎤 [VoiceService:STT] Display-only final transcription (awaiting wake word)',
+              {
+                eventSessionId: normalizedEventSessionId || null,
+                eventAgentId: normalizedEventAgentId || null,
+                textPreview: (msg.text ?? '').trim().slice(0, 120),
+              }
+            );
             state.subscriptions.get('wake-word-summon-listener')?.onEvent?.(msg);
             break;
           }
@@ -2440,6 +2502,15 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             // whether to send the transcription to the conversation pipeline.
             transcriptionSub.onEvent?.(msg);
             transcriptionSub.onTranscription?.(msg.text || '', msg.speakers);
+          } else {
+            console.warn(
+              '🎤 [VoiceService:STT] Dropped final transcription (no routed subscription)',
+              {
+                eventSessionId: normalizedEventSessionId || null,
+                eventAgentId: normalizedEventAgentId || null,
+                textPreview: (msg.text ?? '').trim().slice(0, 120),
+              }
+            );
           }
           break;
         }
@@ -2451,12 +2522,30 @@ export const useVoiceServiceStore = create<VoiceServiceState>()(
             msg.intentResolved === true &&
             (msg as { reason?: string }).reason === 'awaiting_wake_word';
           if (isDisplayOnlyAwaitingWakeWord) {
+            console.log(
+              '🎤 [VoiceService:STT] Display-only partial transcription (awaiting wake word)',
+              {
+                eventSessionId: normalizedEventSessionId || null,
+                eventAgentId: normalizedEventAgentId || null,
+                textPreview: (msg.text ?? '').trim().slice(0, 120),
+              }
+            );
             state.subscriptions.get('wake-word-summon-listener')?.onEvent?.(msg);
             break;
           }
 
           const sub = routedSub;
           sub?.onEvent?.(msg);
+          if (!sub) {
+            console.warn(
+              '🎤 [VoiceService:STT] Dropped partial transcription (no routed subscription)',
+              {
+                eventSessionId: normalizedEventSessionId || null,
+                eventAgentId: normalizedEventAgentId || null,
+                textPreview: (msg.text ?? '').trim().slice(0, 120),
+              }
+            );
+          }
           break;
         }
 

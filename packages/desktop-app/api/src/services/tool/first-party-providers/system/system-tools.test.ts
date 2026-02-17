@@ -32,9 +32,11 @@ function createProviderWithStubs(): SystemToolsProvider {
     {} as any, // CameraCaptureService
     {} as any, // RemoteCameraService
     {} as any, // DesktopService
+    {} as any, // AudioRecordingService
     {} as any, // DesktopAppProfileService
     { stopAllStreamsForSession: noop } as any, // WindowRecordingService
-    pausedToolService as any
+    pausedToolService as any, // PausedToolService
+    {} as any // SystemSettingsService
   );
 }
 
@@ -155,6 +157,196 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(payload.clips[0].source).toBe('wake_word');
       expect(payload.clips[0].transcript).toContain('wake up command');
       expect(payload.clips[0].audioPath).toBe(audioWake);
+      expect(Array.isArray(payload.clips[0].tags)).toBe(true);
+      expect(payload.clips[0].tags).toContain('wake_word');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('filters speech clips by query and derived tags', async () => {
+    const provider = createProviderWithStubs();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `voice-clips-tags-${Date.now()}-`));
+    const framesPath = path.join(tmpDir, 'frames.jsonl');
+    const audioMusic = path.join(tmpDir, 'music.wav');
+    const audioSpeech = path.join(tmpDir, 'speech.wav');
+
+    try {
+      fs.writeFileSync(audioMusic, Buffer.from([0x01, 0x02]), 'binary');
+      fs.writeFileSync(audioSpeech, Buffer.from([0x03, 0x04]), 'binary');
+
+      const now = Date.now();
+      const frames = [
+        {
+          timestamp: now - 2000,
+          sessionId: 'session-a',
+          transcript: 'humming melody la la',
+          audioPath: audioMusic,
+          source: 'voice',
+          audioDurationMs: 6000,
+        },
+        {
+          timestamp: now - 1000,
+          sessionId: 'session-a',
+          transcript: 'open my calendar please',
+          audioPath: audioSpeech,
+          source: 'voice',
+          audioDurationMs: 1800,
+        },
+      ];
+      fs.writeFileSync(framesPath, frames.map(frame => JSON.stringify(frame)).join('\n'), 'utf-8');
+
+      (provider as any).getVoiceLearningFramesPath = () => framesPath;
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'list_speech_clips',
+          windowSeconds: 60,
+          query: 'melody',
+          tagsAny: ['likely_music'],
+        },
+        { id: 'exec-2', sessionId: 'current-session', agentId: 'root-agent' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.total).toBe(1);
+      expect(payload.returned).toBe(1);
+      expect(payload.clips[0].audioPath).toBe(audioMusic);
+      expect(payload.clips[0].tags).toContain('likely_music');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('returns cached background basic-pitch metadata for clips', async () => {
+    const provider = createProviderWithStubs();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `voice-clips-midi-${Date.now()}-`));
+    const framesPath = path.join(tmpDir, 'frames.jsonl');
+    const audioMusic = path.join(tmpDir, 'music.wav');
+    const midiPath = path.join(tmpDir, 'music.mid');
+
+    try {
+      fs.writeFileSync(audioMusic, Buffer.from([0x01, 0x02]), 'binary');
+      fs.writeFileSync(midiPath, Buffer.from([0x4d, 0x54, 0x68, 0x64]), 'binary');
+
+      const now = Date.now();
+      fs.writeFileSync(
+        framesPath,
+        JSON.stringify({
+          timestamp: now - 1000,
+          sessionId: 'session-midi',
+          transcript: 'humming melody',
+          audioPath: audioMusic,
+          source: 'voice',
+          audioDurationMs: 5000,
+        }),
+        'utf-8'
+      );
+
+      (provider as any).getVoiceLearningFramesPath = () => framesPath;
+      (provider as any).getSpeechClipMusicAnalysis = jest.fn(() => ({
+        status: 'ready',
+        audioPath: audioMusic,
+        updatedAt: new Date(now).toISOString(),
+        midiPath,
+        noteCount: 24,
+        rawNoteCount: 24,
+        elapsedMs: 18000,
+      }));
+      (provider as any).enqueueSpeechClipMusicAnalysis = jest.fn();
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'list_speech_clips',
+          windowSeconds: 60,
+          query: 'midi',
+        },
+        { id: 'exec-midi', sessionId: 'current-session', agentId: 'root-agent' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.total).toBe(1);
+      expect(payload.clips[0].midiPath).toBe(midiPath);
+      expect(payload.clips[0].musicAnalysis?.status).toBe('ready');
+      expect(payload.clips[0].tags).toContain('basic_pitch_ready');
+      expect(payload.clips[0].tags).toContain('has_midi');
+      expect(payload.clips[0].tags).toContain('music_notes_detected');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('prioritizes implicit MIDI tag search when query asks for transcription', async () => {
+    const provider = createProviderWithStubs();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `voice-clips-midi-intent-${Date.now()}-`));
+    const framesPath = path.join(tmpDir, 'frames.jsonl');
+    const audioMidi = path.join(tmpDir, 'midi-source.wav');
+    const audioSpeech = path.join(tmpDir, 'speech-source.wav');
+    const midiPath = path.join(tmpDir, 'midi-source.mid');
+
+    try {
+      fs.writeFileSync(audioMidi, Buffer.from([0x01, 0x02]), 'binary');
+      fs.writeFileSync(audioSpeech, Buffer.from([0x03, 0x04]), 'binary');
+      fs.writeFileSync(midiPath, Buffer.from([0x4d, 0x54, 0x68, 0x64]), 'binary');
+
+      const now = Date.now();
+      const frames = [
+        {
+          timestamp: now - 2500,
+          sessionId: 'session-midi',
+          transcript: 'this audio should become a song',
+          audioPath: audioMidi,
+          source: 'voice',
+          audioDurationMs: 7000,
+        },
+        {
+          timestamp: now - 1000,
+          sessionId: 'session-midi',
+          transcript: 'this audio is my spoken request',
+          audioPath: audioSpeech,
+          source: 'voice',
+          audioDurationMs: 1800,
+        },
+      ];
+      fs.writeFileSync(framesPath, frames.map(frame => JSON.stringify(frame)).join('\n'), 'utf-8');
+
+      (provider as any).getVoiceLearningFramesPath = () => framesPath;
+      (provider as any).getSpeechClipMusicAnalysis = jest.fn((audioPath: string) => {
+        if (audioPath === audioMidi) {
+          return {
+            status: 'ready',
+            audioPath,
+            updatedAt: new Date(now).toISOString(),
+            midiPath,
+            noteCount: 18,
+            rawNoteCount: 18,
+            elapsedMs: 12000,
+          };
+        }
+        return undefined;
+      });
+      (provider as any).enqueueSpeechClipMusicAnalysis = jest.fn();
+
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'list_speech_clips',
+          windowSeconds: 120,
+          query: 'find midi transcription for this audio',
+        },
+        { id: 'exec-midi-intent', sessionId: 'current-session', agentId: 'root-agent' } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.returned).toBe(1);
+      expect(payload.clips[0].audioPath).toBe(audioMidi);
+      expect(payload.clips[0].tags).toContain('has_midi');
+      expect(payload.clips[0].tags).toContain('basic_pitch_ready');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

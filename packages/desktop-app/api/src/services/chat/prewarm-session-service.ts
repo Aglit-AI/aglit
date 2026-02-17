@@ -192,6 +192,10 @@ const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): s
     parts.push(`Context for generating suggestions:\n${macroContext}`);
   }
 
+  parts.push(
+    'When wait_for_message returns recommendedCustomTools, prioritize matching custom tools first. When wait_for_message returns recommendedSkills, treat those skills as your primary workflow instructions. Execute matching skills before any p1_custom describe/list or p1_mcp search/list discovery unless recommendedCustomTools are already provided.'
+  );
+
   // Provide context for the eventual follow-up suggestions once the user message arrives.
   if (phrases.examplePhrases.length > 0) {
     const phrasesJson = JSON.stringify(phrases.examplePhrases);
@@ -200,7 +204,7 @@ const buildPrewarmQuery = (phrases: PrewarmPhrases, context?: PrewarmContext): s
     );
   } else {
     parts.push(
-      'When you receive the next user message, include followUpSuggestions based on the frontmost app and recommended tools context above.'
+      'When you receive the next user message, include followUpSuggestions based on the frontmost app and recommended skills context above.'
     );
   }
 

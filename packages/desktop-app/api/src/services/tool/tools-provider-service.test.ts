@@ -406,5 +406,86 @@ describe('ToolsProviderService Integration', () => {
       expect(ids[1]).toBe('custom_web_meshy_ai');
       expect(ids).not.toContain('custom_web_datadog');
     });
+
+    it('prefers news tools for top-news queries and excludes unrelated 3d tools', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_web_chatgpt',
+          tool: {
+            id: 'custom_web_chatgpt',
+            name: 'ChatGPT',
+            description: 'Image editing and 3D cleanup workflows',
+            categories: ['Web', 'AI', '3D'],
+            sampleUtterances: [{ utterance: 'make this image 3d-ready' }],
+          },
+        },
+        {
+          id: 'custom_web_meshy_ai',
+          tool: {
+            id: 'custom_web_meshy_ai',
+            name: 'Meshy.ai',
+            description: 'Create 3D models from images',
+            categories: ['Web', '3D'],
+            sampleUtterances: [{ utterance: 'create a 3d model from image' }],
+          },
+        },
+        {
+          id: 'custom_web_yahoo',
+          tool: {
+            id: 'custom_web_yahoo',
+            name: 'Yahoo',
+            description: 'Yahoo news automation',
+            categories: ['Web', 'News'],
+            sampleUtterances: [{ utterance: 'latest news on yahoo' }],
+          },
+        },
+        {
+          id: 'custom_web_google',
+          tool: {
+            id: 'custom_web_google',
+            name: 'Google',
+            description: 'Google search and news automation',
+            categories: ['Web', 'Search', 'News'],
+            sampleUtterances: [{ utterance: 'top stories on google news' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools(
+        'tell me the top news article today',
+        5
+      );
+      const ids = recommendations.map(tool => tool.id);
+
+      expect(ids).toContain('custom_web_yahoo');
+      expect(ids).toContain('custom_web_google');
+      expect(ids).not.toContain('custom_web_chatgpt');
+      expect(ids).not.toContain('custom_web_meshy_ai');
+    });
+
+    it('includes read-only custom actions from schema-derived metadata', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_web_google',
+          tool: {
+            id: 'custom_web_google',
+            name: 'Google',
+            description: 'Search and top stories',
+            categories: ['Web', 'News'],
+            sampleUtterances: [{ utterance: 'google news lookup' }],
+            isReadOnly: ['search_news', 'latest_news'],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools('google news lookup', 5);
+      expect(recommendations.length).toBeGreaterThan(0);
+      expect(recommendations[0]).toEqual(
+        expect.objectContaining({
+          id: 'custom_web_google',
+          readOnlyActions: ['search_news', 'latest_news'],
+        })
+      );
+    });
   });
 });

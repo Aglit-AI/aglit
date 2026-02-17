@@ -1823,11 +1823,78 @@ async function main() {
     setupPort: discoveredEndpoint.port,
   });
 
-  // 0) Packaged first-party custom tools were removed with web/app/device tool package deletion.
-  if (skipCustomCanary) {
-    ok('skipping packaged custom-tool assertions (AGLIT_SMOKE_SKIP_CUSTOM_CANARY=1)');
+  // 0) Validate packaged custom-tool catalog includes key tools from bundles.
+  if (!skipCustomCanary) {
+    const requiredBundledCustomTools = [
+      'custom_web_chatgpt',
+      'custom_web_gemini',
+      'custom_web_foxnews',
+    ];
+    const packagedResourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+    if (packagedResourcesRoot) {
+      assertBundledCustomToolRuntimeModules(
+        path.resolve(packagedResourcesRoot),
+        requiredBundledCustomTools
+      );
+    } else {
+      ok(
+        'skipping packaged custom-tool module graph check (AGLIT_SMOKE_APP_RESOURCES_ROOT is unset)'
+      );
+    }
+
+    const userToolsResponse = await local.GET('/user/tools');
+    const discoveredToolIds = extractToolIdsFromListPayload(
+      (userToolsResponse && userToolsResponse.data) || userToolsResponse
+    );
+    for (const toolId of requiredBundledCustomTools) {
+      if (!discoveredToolIds.has(toolId)) {
+        fail(
+          `required packaged custom tool missing from /user/tools: ${toolId} (found ${discoveredToolIds.size} tools)`
+        );
+      }
+    }
+    ok(
+      `packaged custom tools are discoverable: ${requiredBundledCustomTools
+        .map(id => `${id}`)
+        .join(', ')}`
+    );
+    for (const toolId of requiredBundledCustomTools) {
+      const described = await executeTool({
+        agentId,
+        timeoutMs: 120_000,
+        request: {
+          jsonrpc: '2.0',
+          id: `smoke-custom-describe-${toolId}-${Date.now()}`,
+          params: {
+            name: 'p1_custom',
+            arguments: {
+              action: 'describe',
+              query: toolId,
+              x_aglit_ai_tool_reason: `Smoke: verify packaged custom tool metadata for ${toolId}`,
+            },
+          },
+          context: { agentId, sessionId },
+        },
+      });
+      const describedResult =
+        described.data && described.data.result ? described.data.result : null;
+      if (!describedResult || describedResult.isError) {
+        const detail = describedResult ? extractJsonText(describedResult) : '';
+        fail(`p1_custom describe failed for ${toolId}${detail ? `: ${detail.slice(0, 400)}` : ''}`);
+      }
+      const describeText = extractJsonText(describedResult).toLowerCase();
+      if (!describeText.includes(toolId.toLowerCase())) {
+        fail(
+          `p1_custom describe output for ${toolId} did not include tool id. output="${describeText.slice(
+            0,
+            400
+          )}"`
+        );
+      }
+    }
+    ok('p1_custom describe resolves required packaged custom tools');
   } else {
-    ok('skipping packaged custom-tool assertions (no bundled web/app/device custom tools)');
+    ok('skipping packaged custom-tool assertions (AGLIT_SMOKE_SKIP_CUSTOM_CANARY=1)');
   }
 
   // 1) Generate speech audio for STT validation.

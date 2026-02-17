@@ -426,13 +426,9 @@ function broadcastSessionEventGlobally(
   // Note: text_delta, message_start, message_added are needed for voice mode to update dialog text
   const broadcastableEventTypes = new Set([
     'agent_learning_updated',
-    'paused_action_created',
-    'paused_action_resolved',
     'remote_camera_request',
     'session_stop',
     'session_finalized',
-    'session_resumed', // Prewarm-resume: triggers per-session subscription on frontend
-    'session_paused',
     'todos_updated',
     'tool_started',
     'tool_start', // Both variants used
@@ -597,14 +593,12 @@ const getDesktopServiceForActivity = (): DesktopService | null => {
   }
 };
 
-const DESKTOP_ACTIVITY_IGNORE_EVENTS = new Set(['session_stop', 'session_error']);
-
 const shouldTrackDesktopActivity = (event: Record<string, unknown>): boolean => {
   const typeValue = typeof event?.type === 'string' ? event.type.toLowerCase() : '';
   if (!typeValue) {
     return true;
   }
-  return !DESKTOP_ACTIVITY_IGNORE_EVENTS.has(typeValue);
+  return typeValue !== 'session_stop';
 };
 
 const recordDesktopActivityForSession = (
@@ -877,53 +871,50 @@ const schedulePauseTimeout = (sessionId: string): void => {
   pauseTimeouts.set(sessionId, timeout);
 };
 
-export function pauseSessionById(
-  sessionId: string,
-  options?: { reason?: string; emitEvent?: boolean }
-): boolean {
+export function pauseSessionById(sessionId: string, options?: { reason?: string }): boolean {
   if (!sessionId) {
     return false;
   }
   let paused = false;
   const reason = options?.reason ?? 'awaiting_user_message';
+  const isAwaitingUserMessage = reason === 'awaiting_user_message';
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
     if (entry.sessionId !== sessionId) {
       continue;
     }
-    entry.status = 'stopped';
-    entry.pausedByUser = true;
-    entry.pauseReason = reason;
-    entry.pausedAt = Date.now();
+    // Awaiting-user-message is a logical wait state, not a hard process pause.
+    // Keep hard stop semantics only for explicit user stops/other pause reasons.
+    entry.status = isAwaitingUserMessage ? 'active' : 'stopped';
+    entry.pausedByUser = isAwaitingUserMessage ? false : true;
+    entry.pauseReason = isAwaitingUserMessage ? undefined : reason;
+    entry.pausedAt = isAwaitingUserMessage ? undefined : Date.now();
     entry.lastActivity = Date.now();
     persistActiveInvocationRecord(streamId, entry);
     paused = true;
 
-    if (options?.emitEvent !== false) {
-      emitEventToSession(sessionId, {
-        type: 'session_paused',
-        reason,
-        sessionId,
-        agentId: entry.agentId,
-      });
-    }
-
-    const pid = entry.pid;
-    if (pid && process.platform !== 'win32') {
-      const target = -pid;
-      try {
-        process.kill(target, 'SIGSTOP');
-      } catch (error) {
-        console.warn(
-          `⚠️ [ProviderInvocationRegistry] Failed to pause process for session ${sessionId}:`,
-          error
-        );
+    if (!isAwaitingUserMessage) {
+      const pid = entry.pid;
+      if (pid && process.platform !== 'win32') {
+        const target = -pid;
+        try {
+          process.kill(target, 'SIGSTOP');
+        } catch (error) {
+          console.warn(
+            `⚠️ [ProviderInvocationRegistry] Failed to pause process for session ${sessionId}:`,
+            error
+          );
+        }
       }
     }
   }
 
   if (paused) {
-    schedulePauseTimeout(sessionId);
+    if (isAwaitingUserMessage) {
+      clearPauseTimeout(sessionId);
+    } else {
+      schedulePauseTimeout(sessionId);
+    }
     notifyActiveSessionsChanged('session-refresh');
   }
   return paused;
@@ -989,7 +980,6 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
   }
 
   let resumed = false;
-  let agentId: string | undefined;
   const now = Date.now();
 
   for (const [streamId, entry] of activeProviderInvocations.entries()) {
@@ -997,7 +987,6 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
       continue;
     }
     resumed = true;
-    agentId = agentId ?? entry.agentId;
 
     entry.status = 'active';
     entry.pausedByUser = false;
@@ -1031,12 +1020,6 @@ export function resumePausedSession(sessionId: string, message?: string): { resu
   if (resumed) {
     clearPauseTimeout(sessionId);
     notifyActiveSessionsChanged('session-refresh');
-    emitEventToSession(sessionId, {
-      type: 'session_resumed',
-      reason: 'user_message',
-      sessionId,
-      agentId,
-    });
   }
 
   return { resumed };
@@ -2244,8 +2227,7 @@ const drainSseStream = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   options: {
     stopOnEventTypes?: string[];
-    stopOnPauseReasons?: string[];
-    onPause?: (reason: string) => void;
+    stopOnSystemToolActions?: string[];
     onEvent?: (event: Record<string, unknown>) => void;
   } = {}
 ): Promise<{ stopped: boolean }> => {
@@ -2253,8 +2235,7 @@ const drainSseStream = async (
   let buffer = '';
 
   const stopOnEventTypes = new Set(options.stopOnEventTypes ?? []);
-  const stopOnPauseReasons = new Set(options.stopOnPauseReasons ?? []);
-  const onPause = typeof options.onPause === 'function' ? options.onPause : null;
+  const stopOnSystemToolActions = new Set(options.stopOnSystemToolActions ?? []);
   const onEvent = typeof options.onEvent === 'function' ? options.onEvent : null;
 
   let stopped = false;
@@ -2290,20 +2271,48 @@ const drainSseStream = async (
         // eslint-disable-next-line no-labels
         break streamLoop;
       }
-      if (type === 'session_paused') {
-        const reason = typeof event.reason === 'string' ? event.reason : null;
-        if (reason && onPause) {
-          try {
-            onPause(reason);
-          } catch {
-            // Ignore callback errors to keep draining the stream.
-          }
+      const toolAction = (() => {
+        if (type !== 'tool_start' && type !== 'tool_started') {
+          return null;
         }
-        if (reason && stopOnPauseReasons.has(reason)) {
-          stopped = true;
-          // eslint-disable-next-line no-labels
-          break streamLoop;
+        const data =
+          event.data && typeof event.data === 'object'
+            ? (event.data as Record<string, unknown>)
+            : null;
+        if (!data) {
+          return null;
         }
+        const toolNameRaw = data.toolName ?? data.name;
+        const toolName = typeof toolNameRaw === 'string' ? toolNameRaw.trim() : '';
+        if (!toolName) {
+          return null;
+        }
+        if (toolName === 'p1_system_wait_for_message') {
+          return 'wait_for_message';
+        }
+        if (toolName !== 'p1_system') {
+          return null;
+        }
+        const args =
+          (data.arguments && typeof data.arguments === 'object'
+            ? (data.arguments as Record<string, unknown>)
+            : null) ??
+          (data.args && typeof data.args === 'object'
+            ? (data.args as Record<string, unknown>)
+            : null) ??
+          (data.input && typeof data.input === 'object'
+            ? (data.input as Record<string, unknown>)
+            : null) ??
+          (data.parameters && typeof data.parameters === 'object'
+            ? (data.parameters as Record<string, unknown>)
+            : null);
+        const action = args?.action;
+        return typeof action === 'string' && action.trim().length > 0 ? action.trim() : null;
+      })();
+      if (toolAction && stopOnSystemToolActions.has(toolAction)) {
+        stopped = true;
+        // eslint-disable-next-line no-labels
+        break streamLoop;
       }
     }
   }
@@ -2380,9 +2389,8 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
     const reader = response.body.getReader();
 
     if (prewarm) {
-      // For prewarm, keep the SSE stream alive after the session pauses so the
-      // provider process stays warm and waiting for the next user message.
-      const pauseReasons = new Set(['awaiting_user_message']);
+      // For prewarm, keep the SSE stream alive after the model calls wait_for_message
+      // so the provider process stays warm and waiting for the next user message.
       let readyResolved = false;
       let readyResolve: ((value: boolean) => void) | null = null;
       let lastPrewarmEvent: {
@@ -2414,10 +2422,44 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
           if (!readyResolved && type === 'session_finalized') {
             readyResolved = true;
             readyResolve?.(true);
+            return;
           }
-        },
-        onPause: reason => {
-          if (!readyResolved && pauseReasons.has(reason)) {
+          const toolAction = (() => {
+            if (type !== 'tool_start' && type !== 'tool_started') {
+              return null;
+            }
+            const data =
+              event.data && typeof event.data === 'object'
+                ? (event.data as Record<string, unknown>)
+                : null;
+            if (!data) {
+              return null;
+            }
+            const toolNameRaw = data.toolName ?? data.name;
+            const toolName = typeof toolNameRaw === 'string' ? toolNameRaw.trim() : '';
+            if (toolName === 'p1_system_wait_for_message') {
+              return 'wait_for_message';
+            }
+            if (toolName !== 'p1_system') {
+              return null;
+            }
+            const args =
+              (data.arguments && typeof data.arguments === 'object'
+                ? (data.arguments as Record<string, unknown>)
+                : null) ??
+              (data.args && typeof data.args === 'object'
+                ? (data.args as Record<string, unknown>)
+                : null) ??
+              (data.input && typeof data.input === 'object'
+                ? (data.input as Record<string, unknown>)
+                : null) ??
+              (data.parameters && typeof data.parameters === 'object'
+                ? (data.parameters as Record<string, unknown>)
+                : null);
+            const action = args?.action;
+            return typeof action === 'string' && action.trim().length > 0 ? action.trim() : null;
+          })();
+          if (!readyResolved && toolAction === 'wait_for_message') {
             readyResolved = true;
             readyResolve?.(true);
           }
@@ -2461,7 +2503,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
 
     const drainResult = await drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
-      stopOnPauseReasons: ['awaiting_user_message'],
+      stopOnSystemToolActions: ['wait_for_message', 'request_clarification'],
     });
     if (drainResult.stopped) {
       try {

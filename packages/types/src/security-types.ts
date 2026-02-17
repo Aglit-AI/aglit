@@ -168,11 +168,7 @@ export interface RegisteredPushDevice {
   status: PushNotificationStatus;
 }
 
-export type PushNotificationType =
-  | 'tool_approval_required'
-  | 'session_completed'
-  | 'session_error'
-  | 'session_paused';
+export type PushNotificationType = 'tool_approval_required' | 'session_completed' | 'session_error';
 
 /**
  * Action button for actionable notifications

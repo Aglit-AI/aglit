@@ -530,6 +530,32 @@ Search query templates:
     );
   }
 
+  if (action.startsWith('search_')) {
+    const isNewsSearch = action === 'search_news';
+    const returnFormat = isNewsSearch ? NEWS_RETURN_FORMAT : SEARCH_RESULTS_RETURN_FORMAT;
+    const resultDescription = isNewsSearch ? 'matching news headlines' : 'matching results';
+    if (actionUrl) {
+      return withReturnDataFormat(
+        `Use direct query routing: navigate to ${actionUrl} after inserting the URL-encoded query value, then return ${resultDescription}.
+
+Search query templates:
+- Plain term: "<query>"
+- Attribute scoped: "<attribute>:<value> <query>"
+- Exact phrase: "\\"<exact phrase>\\""`,
+        returnFormat
+      );
+    }
+    return withReturnDataFormat(
+      `Use the in-page search/filter flow for ${formatActionLabel(action.slice('search_'.length)).toLowerCase()} and return ${resultDescription}.
+
+Search query templates:
+- Plain term: "<query>"
+- Attribute scoped: "<attribute>:<value> <query>"
+- Exact phrase: "\\"<exact phrase>\\""`,
+      returnFormat
+    );
+  }
+
   if (actionUrl) {
     return withReturnDataFormat(
       `Navigate to ${actionUrl} in the existing tab, confirm the section has loaded, and return key visible rows/cards for the requested workflow.`,
@@ -541,18 +567,6 @@ Search query templates:
     return withReturnDataFormat(
       `Open the ${formatActionLabel(action.slice('view_'.length)).toLowerCase()} section and return the visible entities needed for the task.`,
       SECTION_ROWS_RETURN_FORMAT
-    );
-  }
-
-  if (action.startsWith('search_')) {
-    return withReturnDataFormat(
-      `Use the in-page search/filter flow for ${formatActionLabel(action.slice('search_'.length)).toLowerCase()} and return matching results.
-
-Search query templates:
-- Plain term: "<query>"
-- Attribute scoped: "<attribute>:<value> <query>"
-- Exact phrase: "\\"<exact phrase>\\""`,
-      SEARCH_RESULTS_RETURN_FORMAT
     );
   }
 
@@ -854,6 +868,13 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
         description: 'Run Google News search',
         content: 'Navigate to search URL with tbm=nws for the given query.',
         tags: ['google', 'news', 'search'],
+      },
+      {
+        id: 'action_latest_news',
+        name: 'latest_news',
+        description: 'Open Google News top stories',
+        content: 'Navigate to https://news.google.com/topstories.',
+        tags: ['google', 'news', 'top-stories'],
       },
       {
         id: 'action_search_maps',
@@ -2105,9 +2126,10 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     name: 'Yahoo',
     website: 'yahoo.com',
     tags: ['news', 'finance', 'email'],
-    actions: ['open', 'search', 'latest_news'],
+    actions: ['open', 'search', 'search_news', 'latest_news'],
     actionUrls: {
       search: 'https://search.yahoo.com/search?p=<query>',
+      search_news: 'https://news.search.yahoo.com/search?p=<query>',
       latest_news: 'https://news.yahoo.com',
     },
   }),

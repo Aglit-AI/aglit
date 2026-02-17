@@ -1,18 +1,18 @@
 /**
  * Tests for session events notification timing.
  *
- * These tests verify that critical events like `paused_action_created` are
+ * These tests verify that critical events like `tool_start` are
  * notified immediately to listeners, while other events can be throttled.
  *
  * The bug was:
- * 1. All events (including paused_action_created) went through 100ms throttle
+ * 1. All events (including tool_start) went through 100ms throttle
  * 2. When Cloudflare proxy introduced latency, the throttle could delay
  *    or batch critical approval events with other events
  * 3. The UI wouldn't show the approval dialog until the throttle timer fired
  * 4. In some cases, rapid events would reset the throttle, further delaying
  *    the critical event notification
  *
- * The fix: paused_action_created and paused_action_resolved events now bypass
+ * The fix: tool_start and tool_complete events now bypass
  * the throttle and notify listeners immediately.
  */
 
@@ -22,12 +22,7 @@ describe('Session Events Notification Timing', () => {
    * This extracts the core decision logic for testing without browser dependencies.
    */
   const THROTTLE_MS = 100;
-  const CRITICAL_EVENT_TYPES = new Set([
-    'paused_action_created',
-    'paused_action_resolved',
-    'session_stop',
-    'stopped',
-  ]);
+  const CRITICAL_EVENT_TYPES = new Set(['tool_start', 'tool_complete', 'tool_error']);
 
   interface NotificationCall {
     sessionId: string;
@@ -40,28 +35,24 @@ describe('Session Events Notification Timing', () => {
   }
 
   describe('Event Classification', () => {
-    it('should classify paused_action_created as immediate', () => {
-      expect(shouldNotifyImmediately('paused_action_created')).toBe(true);
+    it('should classify tool_start as immediate', () => {
+      expect(shouldNotifyImmediately('tool_start')).toBe(true);
     });
 
-    it('should classify paused_action_resolved as immediate', () => {
-      expect(shouldNotifyImmediately('paused_action_resolved')).toBe(true);
+    it('should classify tool_complete as immediate', () => {
+      expect(shouldNotifyImmediately('tool_complete')).toBe(true);
     });
 
-    it('should classify session_stop as immediate', () => {
-      expect(shouldNotifyImmediately('session_stop')).toBe(true);
-    });
-
-    it('should classify stopped as immediate', () => {
-      expect(shouldNotifyImmediately('stopped')).toBe(true);
+    it('should classify tool_error as immediate', () => {
+      expect(shouldNotifyImmediately('tool_error')).toBe(true);
     });
 
     it('should NOT classify message_added as immediate', () => {
       expect(shouldNotifyImmediately('message_added')).toBe(false);
     });
 
-    it('should NOT classify tool_complete as immediate', () => {
-      expect(shouldNotifyImmediately('tool_complete')).toBe(false);
+    it('should NOT classify tool_log as immediate', () => {
+      expect(shouldNotifyImmediately('tool_log')).toBe(false);
     });
 
     it('should NOT classify live_stream_frame as immediate', () => {
@@ -135,11 +126,11 @@ describe('Session Events Notification Timing', () => {
       }
     }
 
-    it('should notify immediately for paused_action_created', async () => {
+    it('should notify immediately for tool_start', async () => {
       const manager = new MockNotificationManager();
       const sessionId = 'test-session';
 
-      manager.notifyListeners(sessionId, 'paused_action_created');
+      manager.notifyListeners(sessionId, 'tool_start');
 
       const notifications = manager.getNotifications();
       expect(notifications.length).toBe(1);
@@ -149,11 +140,11 @@ describe('Session Events Notification Timing', () => {
       manager.clearPendingTimers();
     });
 
-    it('should notify immediately for paused_action_resolved', async () => {
+    it('should notify immediately for tool_complete', async () => {
       const manager = new MockNotificationManager();
       const sessionId = 'test-session';
 
-      manager.notifyListeners(sessionId, 'paused_action_resolved');
+      manager.notifyListeners(sessionId, 'tool_complete');
 
       const notifications = manager.getNotifications();
       expect(notifications.length).toBe(1);
@@ -182,7 +173,7 @@ describe('Session Events Notification Timing', () => {
       manager.clearPendingTimers();
     });
 
-    it('should prioritize paused_action_created over pending throttled events', async () => {
+    it('should prioritize tool_start over pending throttled events', async () => {
       const manager = new MockNotificationManager();
       const sessionId = 'test-session';
 
@@ -194,7 +185,7 @@ describe('Session Events Notification Timing', () => {
       expect(manager.getNotifications().length).toBe(0);
 
       // Critical event arrives
-      manager.notifyListeners(sessionId, 'paused_action_created');
+      manager.notifyListeners(sessionId, 'tool_start');
 
       // Critical event should be immediately notified
       const notifications = manager.getNotifications();
@@ -215,7 +206,7 @@ describe('Session Events Notification Timing', () => {
       manager.notifyListeners(sessionId, 'message_added');
 
       // Critical event arrives amidst the noise
-      manager.notifyListeners(sessionId, 'paused_action_created');
+      manager.notifyListeners(sessionId, 'tool_start');
 
       // More noise after critical event
       manager.notifyListeners(sessionId, 'live_stream_frame');
@@ -233,9 +224,9 @@ describe('Session Events Notification Timing', () => {
       const sessionId = 'test-session';
 
       // Multiple approval requests in sequence
-      manager.notifyListeners(sessionId, 'paused_action_created');
-      manager.notifyListeners(sessionId, 'paused_action_resolved');
-      manager.notifyListeners(sessionId, 'paused_action_created');
+      manager.notifyListeners(sessionId, 'tool_start');
+      manager.notifyListeners(sessionId, 'tool_complete');
+      manager.notifyListeners(sessionId, 'tool_start');
 
       const notifications = manager.getNotifications();
       expect(notifications.length).toBe(3);
@@ -248,7 +239,7 @@ describe('Session Events Notification Timing', () => {
   describe('Race Condition Prevention', () => {
     it('should ensure approval dialog appears before throttle window', () => {
       // This test documents the expected behavior:
-      // When paused_action_created arrives, the listener should be
+      // When tool_start arrives, the listener should be
       // notified within the same event loop tick, not after 100ms.
       //
       // In the real implementation, this is achieved by calling
@@ -257,21 +248,21 @@ describe('Session Events Notification Timing', () => {
       // The UI will receive the event and can show the approval dialog
       // without waiting for other events to settle.
 
-      const CRITICAL_EVENT = 'paused_action_created';
+      const CRITICAL_EVENT = 'tool_start';
       const shouldBypassThrottle = shouldNotifyImmediately(CRITICAL_EVENT);
       expect(shouldBypassThrottle).toBe(true);
     });
 
     it('should prevent approval dialog from being delayed by streaming events', () => {
       // Scenario: Browser stream sending 60fps frames while tool requests approval
-      // Without the fix: paused_action_created would be queued with frames
-      // With the fix: paused_action_created notifies immediately
+      // Without the fix: tool_start would be queued with frames
+      // With the fix: tool_start notifies immediately
 
       const events = [
         'live_stream_frame', // Throttled
         'live_stream_frame', // Throttled (resets timer)
         'live_stream_frame', // Throttled (resets timer)
-        'paused_action_created', // IMMEDIATE
+        'tool_start', // IMMEDIATE
         'live_stream_frame', // Throttled
         'live_stream_frame', // Throttled
       ];
@@ -279,7 +270,7 @@ describe('Session Events Notification Timing', () => {
       const immediateEvents = events.filter(e => shouldNotifyImmediately(e));
       const throttledEvents = events.filter(e => !shouldNotifyImmediately(e));
 
-      expect(immediateEvents).toEqual(['paused_action_created']);
+      expect(immediateEvents).toEqual(['tool_start']);
       expect(throttledEvents.length).toBe(5);
     });
   });
@@ -296,9 +287,9 @@ describe('Session Events Notification Timing', () => {
 
     it('should be case-sensitive for event types', () => {
       // Event types are expected to be lowercase
-      expect(shouldNotifyImmediately('PAUSED_ACTION_CREATED')).toBe(false);
-      expect(shouldNotifyImmediately('Paused_Action_Created')).toBe(false);
-      expect(shouldNotifyImmediately('paused_action_created')).toBe(true);
+      expect(shouldNotifyImmediately('TOOL_START')).toBe(false);
+      expect(shouldNotifyImmediately('Tool_Start')).toBe(false);
+      expect(shouldNotifyImmediately('tool_start')).toBe(true);
     });
   });
 });

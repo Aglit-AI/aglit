@@ -259,6 +259,7 @@ interface WhisperResponse {
 class WhisperServer {
   private process: ChildProcess | null = null;
   private rl: readline.Interface | null = null;
+  private startupTimeout: NodeJS.Timeout | null = null;
   private stderrLines: string[] = [];
   private readonly maxStderrLines = 30;
   private consecutiveTimeouts = 0;
@@ -337,11 +338,19 @@ class WhisperServer {
       const resolveOnce = () => {
         if (settled) return;
         settled = true;
+        if (this.startupTimeout) {
+          clearTimeout(this.startupTimeout);
+          this.startupTimeout = null;
+        }
         resolve();
       };
       const rejectOnce = (err: Error) => {
         if (settled) return;
         settled = true;
+        if (this.startupTimeout) {
+          clearTimeout(this.startupTimeout);
+          this.startupTimeout = null;
+        }
         reject(err);
       };
 
@@ -354,6 +363,7 @@ class WhisperServer {
         })
       );
       console.log(`🎤 [STTServer] PID ${this.process.pid}`);
+      const spawnedProcess = this.process;
       if (this.process.pid) {
         writeSttPid(this.process.pid);
         killOtherServerProcesses(path.basename(serverPath), this.process.pid);
@@ -502,7 +512,17 @@ class WhisperServer {
 
       // Timeout for initial startup - 3 minutes to allow for slow model downloads
       const startupTimeoutMs = parseInt(process.env.AGLIT_STT_STARTUP_TIMEOUT_MS || '300000', 10);
-      setTimeout(() => {
+      if (this.startupTimeout) {
+        clearTimeout(this.startupTimeout);
+      }
+      this.startupTimeout = setTimeout(() => {
+        // Ignore stale timers from older start attempts.
+        if (settled) {
+          return;
+        }
+        if (!this.process || this.process !== spawnedProcess) {
+          return;
+        }
         if (!this.isReady) {
           console.error(`❌ [STTServer] Startup timeout after ${startupTimeoutMs}ms`);
           logResourceSnapshot('startup-timeout');
@@ -723,6 +743,10 @@ class WhisperServer {
     this.startPromise = null;
     this.stderrLines = [];
     this.consecutiveTimeouts = 0;
+    if (this.startupTimeout) {
+      clearTimeout(this.startupTimeout);
+      this.startupTimeout = null;
+    }
 
     if (this.rl) {
       this.rl.close();
