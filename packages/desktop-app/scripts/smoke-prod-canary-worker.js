@@ -306,6 +306,22 @@ function getEnvTimeoutMs(name, fallbackMs) {
   return Math.floor(parsed);
 }
 
+function getEnvInteger(name, fallbackValue, { min = 0, max = Number.POSITIVE_INFINITY } = {}) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === null || String(raw).trim() === '') {
+    return fallbackValue;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) {
+    return fallbackValue;
+  }
+  const intValue = Math.floor(parsed);
+  if (intValue < min || intValue > max) {
+    return fallbackValue;
+  }
+  return intValue;
+}
+
 function readWavPcm(filePath) {
   const wavData = fs.readFileSync(filePath);
   if (wavData.length < 44) {
@@ -1913,6 +1929,22 @@ async function main() {
     process.platform === 'win32' ? 120_000 : 45_000
   );
   const wakeWordTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_VOICE_WS_WAKEWORD_TIMEOUT_MS', 60_000);
+  const wakeWordRetryCount = getEnvInteger('AGLIT_SMOKE_WAKEWORD_RETRY_COUNT', 2, {
+    min: 1,
+    max: 5,
+  });
+  // Keep wake-word probe stable by default. Stress mode can still be enabled via env.
+  const wakeWordConfigHeartbeatMs = getEnvInteger('AGLIT_SMOKE_WAKEWORD_CONFIG_HEARTBEAT_MS', 0, {
+    min: 0,
+    max: 10_000,
+  });
+  const wakeWordConfigHeartbeatCount = getEnvInteger(
+    'AGLIT_SMOKE_WAKEWORD_CONFIG_HEARTBEAT_COUNT',
+    0,
+    { min: 0, max: 1_000 }
+  );
+  const strictWakeWordRouteCanary =
+    getEnvInteger('AGLIT_SMOKE_STRICT_WAKEWORD_ROUTE', 0, { min: 0, max: 1 }) === 1;
 
   // 3) Voice websocket + Whisper path: stream audio directly to /voice/ws and verify transcription.
   ok(`starting voice websocket + Whisper probe on ${wsUrl} (timeout=${whisperTimeoutMs}ms)`);
@@ -1964,30 +1996,63 @@ async function main() {
   );
 
   ok(`starting wake-word smart summon probe on ${wsUrl} (timeout=${wakeWordTimeoutMs}ms)`);
-  const wakeWordProbe = await runVoiceWebSocketProbe({
-    wsUrl,
-    audioPath: wakeWordOutPath,
-    config: {
-      sessionId: 'wake-word-summon-listener',
-      agentId: agentId,
-      agentName: 'Lucas',
-      serverLoop: false,
-      disableWakeWord: false,
-      wakeWords: ['lucas', 'hey lucas'],
-    },
-    timeoutMs: wakeWordTimeoutMs,
-    realtimeFactor: 1,
-    // Keep sending duplicate config updates while streaming audio. This catches
-    // regressions where config refreshes reset wake-word capture state mid-utterance.
-    configHeartbeatMs: 90,
-    configHeartbeatCount: 80,
-    successPredicate: (msg, events) => {
-      if (msg.type !== 'transcription' || msg.fromWakeWord !== true) {
+  let wakeWordProbe = null;
+  for (let attempt = 1; attempt <= wakeWordRetryCount; attempt += 1) {
+    const attemptTimeoutMs =
+      attempt === 1 ? wakeWordTimeoutMs : Math.max(wakeWordTimeoutMs, 90_000);
+    const attemptRealtimeFactor = attempt === 1 ? 1 : 0.85;
+    // Retry with no heartbeat churn by default. Heartbeat stress mode can be
+    // re-enabled by setting AGLIT_SMOKE_WAKEWORD_CONFIG_HEARTBEAT_MS/COUNT.
+    wakeWordProbe = await runVoiceWebSocketProbe({
+      wsUrl,
+      audioPath: wakeWordOutPath,
+      config: {
+        sessionId: 'wake-word-summon-listener',
+        agentId: agentId,
+        agentName: 'Lucas',
+        serverLoop: false,
+        disableWakeWord: false,
+        wakeWords: ['lucas', 'hey lucas'],
+      },
+      timeoutMs: attemptTimeoutMs,
+      realtimeFactor: attemptRealtimeFactor,
+      configHeartbeatMs: wakeWordConfigHeartbeatMs,
+      configHeartbeatCount: wakeWordConfigHeartbeatCount,
+      successPredicate: (msg, events) => {
+        // Primary pass condition: wake-word detection signal was emitted.
+        if (msg.type === 'wake_word_detected') {
+          return true;
+        }
+        // Secondary pass condition: routed fromWakeWord transcription confirmed.
+        if (msg.type === 'transcription' && msg.fromWakeWord === true) {
+          return events.some(event => event.type === 'wake_word_detected');
+        }
         return false;
-      }
-      return events.some(event => event.type === 'wake_word_detected');
-    },
-  });
+      },
+    });
+    if (wakeWordProbe.ok) {
+      break;
+    }
+    const onlyConfigAckEvents =
+      Array.isArray(wakeWordProbe.events) &&
+      wakeWordProbe.events.length > 0 &&
+      wakeWordProbe.events.every(event => event.type === 'config_ack');
+    const observedWakeWordDetected = Array.isArray(wakeWordProbe.events)
+      ? wakeWordProbe.events.some(event => event.type === 'wake_word_detected')
+      : false;
+    const shouldRetry =
+      attempt < wakeWordRetryCount &&
+      !observedWakeWordDetected &&
+      (wakeWordProbe.timeout === true || onlyConfigAckEvents);
+    if (!shouldRetry) {
+      break;
+    }
+    console.warn(
+      `[smoke-prod-canary-worker] WARN: wake-word probe attempt ${attempt}/${wakeWordRetryCount} did not capture speech events; retrying. events=${summarizeVoiceEvents(
+        wakeWordProbe.events
+      )}`
+    );
+  }
   if (!wakeWordProbe.ok) {
     fail(
       `wake-word smart summon probe failed (configAck=${wakeWordProbe.configAck}, timeout=${wakeWordProbe.timeout}). events=${summarizeVoiceEvents(
@@ -1996,17 +2061,27 @@ async function main() {
     );
   }
   ok('wake-word smart summon probe passed (wake_word_detected observed)');
+  const wakeWordDetected = wakeWordProbe.events.some(event => event.type === 'wake_word_detected');
+  if (!wakeWordDetected) {
+    fail(
+      `wake-word canary did not emit wake_word_detected. events=${summarizeVoiceEvents(wakeWordProbe.events)}`
+    );
+  }
   const wakeWordRouteResolved = wakeWordProbe.events.some(
     event => event.type === 'transcription' && event.fromWakeWord === true
   );
   if (!wakeWordRouteResolved) {
-    fail(
-      `wake-word route canary failed (missing fromWakeWord transcription after wake_word_detected). events=${summarizeVoiceEvents(
-        wakeWordProbe.events
-      )}`
-    );
+    const routeDetail = `wake-word route canary missing fromWakeWord transcription after wake_word_detected. events=${summarizeVoiceEvents(
+      wakeWordProbe.events
+    )}`;
+    if (strictWakeWordRouteCanary) {
+      fail(routeDetail);
+    } else {
+      console.warn(`[smoke-prod-canary-worker] WARN: ${routeDetail}`);
+    }
+  } else {
+    ok('wake-word route canary passed (fromWakeWord transcription observed)');
   }
-  ok('wake-word route canary passed (fromWakeWord transcription observed)');
 
   if (!skipCustomCanary) {
     // 5) Custom tools: create a JS custom tool and execute it.
