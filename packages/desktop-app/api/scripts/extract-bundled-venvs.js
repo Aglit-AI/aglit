@@ -16,7 +16,7 @@ const os = require('os');
 const https = require('https');
 const http = require('http');
 const crypto = require('crypto');
-const { fileURLToPath } = require('url');
+const { fileURLToPath, pathToFileURL } = require('url');
 const { spawn, spawnSync } = require('child_process');
 
 const MAX_REDIRECTS = 5;
@@ -185,6 +185,39 @@ function resolveRuntimeAssetBaseUrl() {
   if (override && String(override).trim()) {
     return String(override).trim().replace(/\/+$/, '');
   }
+
+  // Local packaged/canary runs from release*/win-unpacked often have staged runtime
+  // assets in a sibling runtime-assets directory. Use it automatically when present.
+  try {
+    const appPath = getAppInstallationPath();
+    const localAssetCandidates = [
+      path.join(appPath, 'runtime-assets'),
+      path.join(appPath, '..', 'runtime-assets'),
+      path.join(appPath, '..', '..', 'runtime-assets'),
+    ];
+    for (const candidate of localAssetCandidates) {
+      if (!candidate) {
+        continue;
+      }
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      try {
+        const hasAnyArchive = ['stt.tar.gz', 'tts.tar.gz', 'home-assistant.tar.gz'].some(name =>
+          fs.existsSync(path.join(candidate, name))
+        );
+        if (!hasAnyArchive) {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+      return pathToFileURL(path.resolve(candidate)).toString().replace(/\/+$/, '');
+    }
+  } catch {
+    // Fall through to GitHub release URL resolution.
+  }
+
   const version = getAppVersion();
   if (!version) {
     return null;
