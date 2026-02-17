@@ -68,6 +68,34 @@ describe('WindowedChatApp session wiring', () => {
     expect(lastProps?.initialSession?.id).toBe('session-1');
   });
 
+  it('clears stale session id when a new init arrives with null session', () => {
+    render(<WindowedChatApp />);
+
+    act(() => {
+      initCallbacks.forEach(cb =>
+        cb({
+          agentId: 'agent-1',
+          sessionId: 'session-1',
+          mode: 'voice',
+        })
+      );
+    });
+
+    expect(lastProps?.initialSession?.id).toBe('session-1');
+
+    act(() => {
+      initCallbacks.forEach(cb =>
+        cb({
+          agentId: 'agent-1',
+          sessionId: null,
+          mode: 'voice',
+        })
+      );
+    });
+
+    expect(lastProps?.initialSession).toBeNull();
+  });
+
   it('updates the overlay session when a new session id is reported', () => {
     render(<WindowedChatApp />);
 

@@ -212,6 +212,16 @@ const DIALOG_PANEL_GAP = 8; // Gap between panels
 const getOverlayAlwaysOnTopLevel = (): 'screen-saver' | 'floating' =>
   process.platform === 'win32' ? 'screen-saver' : 'floating';
 
+const buildUninitializedOverlayState = () => ({
+  isActive: false,
+  agentId: null,
+  sessionId: null,
+  mode: undefined as 'text' | 'voice' | undefined,
+  position: { x: -1, y: -1 },
+  isFocused: false,
+  windowCount: state.windows.size,
+});
+
 /**
  * Get the preload script path for avatar overlay
  */
@@ -2076,17 +2086,18 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
             console.log(
               '[SessionOverlay] getState called from preloaded window - returning uninitialized state'
             );
-            return {
-              isActive: false,
-              agentId: null,
-              sessionId: null,
-              mode: undefined,
-              position: { x: -1, y: -1 },
-              isFocused: false,
-              windowCount: state.windows.size,
-            };
+            return buildUninitializedOverlayState();
           }
           sessionIdOrKey = sender.windowKey;
+        } else {
+          const senderUrl = _event.sender.getURL();
+          const isOverlayCaller = isAllowedOverlayRoute(senderUrl, 'session-overlay.html');
+          if (isOverlayCaller) {
+            console.log(
+              '[SessionOverlay] getState sender not mapped yet for overlay - returning uninitialized state'
+            );
+            return buildUninitializedOverlayState();
+          }
         }
       }
       return getSessionOverlayState(sessionIdOrKey);

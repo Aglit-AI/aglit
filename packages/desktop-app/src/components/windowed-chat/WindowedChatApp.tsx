@@ -182,9 +182,7 @@ export function WindowedChatApp() {
       setAgentId(state.agentId);
 
       // Always set sessionId - if null, start fresh (don't retain old session from preloaded window)
-      if (nextSessionId) {
-        sessionIdRef.current = nextSessionId;
-      }
+      sessionIdRef.current = nextSessionId;
       setSessionId(nextSessionId);
 
       if (state.mode) {
@@ -240,9 +238,7 @@ export function WindowedChatApp() {
           console.log('[WindowedChat] getState: sessionId already set by onInit, skipping');
           return prev;
         }
-        if (state.sessionId) {
-          sessionIdRef.current = state.sessionId;
-        }
+        sessionIdRef.current = state.sessionId ?? null;
         return state.sessionId ?? null;
       });
 
