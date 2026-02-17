@@ -8727,20 +8727,30 @@ true;
         return;
       }
       suppressAutoTwoFactorDialogRef.current = true;
-      pinnedRemoteDeviceIdRef.current = device.deviceId;
-      applyRemoteSessionForDevice(device.deviceId);
-      setAgentsError(null);
-      setChatsError(null);
-      InteractionManager.runAfterInteractions(() => {
-        suppressAutoTwoFactorDialogRef.current = false;
-      });
+      void (async () => {
+        try {
+          pinnedRemoteDeviceIdRef.current = device.deviceId;
+          const reused = await tryReuseServerSessionForDevice(device.deviceId);
+          if (reused) {
+            setAgentsError(null);
+            setChatsError(null);
+            return;
+          }
+
+          // Linked device token exists locally but could be stale/revoked on desktop.
+          // Force a fresh challenge for this exact device instead of entering a retry loop.
+          suppressAutoTwoFactorDialogRef.current = false;
+          InteractionManager.runAfterInteractions(() => {
+            openTwoFactorDialogForDevice(device.deviceId, { mode: 'add' });
+          });
+        } finally {
+          if (suppressAutoTwoFactorDialogRef.current) {
+            suppressAutoTwoFactorDialogRef.current = false;
+          }
+        }
+      })();
     },
-    [
-      devicePickerMode,
-      openTwoFactorDialogForDevice,
-      applyRemoteSessionForDevice,
-      tryReuseServerSessionForDevice,
-    ]
+    [devicePickerMode, openTwoFactorDialogForDevice, tryReuseServerSessionForDevice]
   );
 
   const handleDevicePickerDelete = useCallback(
