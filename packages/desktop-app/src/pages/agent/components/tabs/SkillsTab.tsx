@@ -119,7 +119,7 @@ export function SkillsTab({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Linked Skills"
+        title="Skills"
         description="Attach global skills this agent should receive as recommended guidance."
         headerRight={
           <button

@@ -81,6 +81,7 @@ const MAX_ACTIONS_PER_SKILL = 64;
 const MAX_ACTION_NAME_LENGTH = 120;
 const MAX_ACTION_DESCRIPTION_LENGTH = 400;
 const MAX_ACTION_CONTENT_BYTES = 32 * 1024;
+const ROOT_AGENT_ID = 'root-agent';
 const ALLOWED_KINDS = new Set<GlobalSkillKind>(['website', 'app', 'general']);
 
 const APP_DISPLAY_NAME_OVERRIDES: Record<string, string> = {
@@ -142,7 +143,7 @@ const normalizeTags = (value: unknown): string[] => {
   return tags;
 };
 
-const normalizeAgentIds = (value: unknown): string[] => {
+const normalizeUniqueIds = (value: unknown): string[] => {
   if (!Array.isArray(value)) {
     return [];
   }
@@ -159,21 +160,16 @@ const normalizeAgentIds = (value: unknown): string[] => {
   return ids;
 };
 
-const normalizeSeededPresetIds = (value: unknown): string[] => {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const ids: string[] = [];
-  for (const entry of value) {
-    const trimmed = normalizeString(entry);
-    if (!trimmed || seen.has(trimmed)) {
-      continue;
-    }
-    seen.add(trimmed);
-    ids.push(trimmed);
+const normalizeAgentIds = (value: unknown): string[] => {
+  const ids = normalizeUniqueIds(value);
+  if (!ids.includes(ROOT_AGENT_ID)) {
+    ids.unshift(ROOT_AGENT_ID);
   }
   return ids;
+};
+
+const normalizeSeededPresetIds = (value: unknown): string[] => {
+  return normalizeUniqueIds(value);
 };
 
 const normalizeKind = (value: unknown): GlobalSkillKind => {
@@ -405,6 +401,34 @@ const mergeTags = (existing: readonly string[], incoming: readonly string[]): st
   return merged;
 };
 
+const isLegacyBasicWebsiteDescription = (skill: GlobalSkillRecord): boolean =>
+  skill.kind === 'website' && skill.description === `${skill.name} website actions.`;
+
+const isLegacyBasicWebsiteContent = (skill: GlobalSkillRecord): boolean =>
+  skill.kind === 'website' && skill.content === `${skill.name} browsing workflow.`;
+
+const isLegacyBasicWebsiteOpenActionDescription = (
+  skill: GlobalSkillRecord,
+  action: GlobalSkillActionRecord
+): boolean =>
+  skill.kind === 'website' && normalizeString(action.name).toLowerCase() === 'open'
+    ? action.description === `Open ${skill.name}`
+    : false;
+
+const isLegacyBasicWebsiteOpenActionContent = (
+  skill: GlobalSkillRecord,
+  action: GlobalSkillActionRecord
+): boolean => {
+  if (skill.kind !== 'website' || normalizeString(action.name).toLowerCase() !== 'open') {
+    return false;
+  }
+  const website = normalizeString(skill.website);
+  if (!website) {
+    return false;
+  }
+  return action.content === `Navigate to https://${website} and continue with the requested task.`;
+};
+
 const mergeSeedPresetTagsIntoSkill = (
   existing: GlobalSkillRecord,
   preset: GlobalSkillRecord
@@ -412,6 +436,26 @@ const mergeSeedPresetTagsIntoSkill = (
   let changed = false;
   const mergedSkillTags = mergeTags(existing.tags, preset.tags);
   if (!arraysEqual(existing.tags, mergedSkillTags)) {
+    changed = true;
+  }
+
+  let mergedDescription = existing.description;
+  if (
+    (!mergedDescription && preset.description) ||
+    (isLegacyBasicWebsiteDescription(existing) &&
+      preset.description &&
+      preset.description !== existing.description)
+  ) {
+    mergedDescription = preset.description;
+    changed = true;
+  }
+
+  let mergedContent = existing.content;
+  if (
+    (!mergedContent && preset.content) ||
+    (isLegacyBasicWebsiteContent(existing) && preset.content && preset.content !== existing.content)
+  ) {
+    mergedContent = preset.content;
     changed = true;
   }
 
@@ -429,16 +473,65 @@ const mergeSeedPresetTagsIntoSkill = (
     if (!presetAction) {
       return action;
     }
+
     const mergedActionTags = mergeTags(action.tags, presetAction.tags);
-    if (arraysEqual(action.tags, mergedActionTags)) {
-      return action;
+    let nextAction = action;
+    if (!arraysEqual(action.tags, mergedActionTags)) {
+      nextAction = {
+        ...nextAction,
+        tags: mergedActionTags,
+      };
+      changed = true;
     }
-    changed = true;
-    return {
-      ...action,
-      tags: mergedActionTags,
-    };
+
+    if (
+      ((!normalizeString(nextAction.description) && normalizeString(presetAction.description)) ||
+        isLegacyBasicWebsiteOpenActionDescription(existing, nextAction)) &&
+      nextAction.description !== presetAction.description
+    ) {
+      nextAction = {
+        ...nextAction,
+        description: presetAction.description,
+      };
+      changed = true;
+    }
+
+    if (
+      ((!normalizeString(nextAction.content) && normalizeString(presetAction.content)) ||
+        isLegacyBasicWebsiteOpenActionContent(existing, nextAction)) &&
+      nextAction.content !== presetAction.content
+    ) {
+      nextAction = {
+        ...nextAction,
+        content: presetAction.content,
+      };
+      changed = true;
+    }
+
+    return nextAction;
   });
+
+  const seenActionIds = new Set(
+    mergedActions.map(action => normalizeString(action.id).toLowerCase())
+  );
+  const seenActionNames = new Set(
+    mergedActions.map(action => normalizeString(action.name).toLowerCase())
+  );
+
+  for (const presetAction of preset.actions) {
+    const idKey = normalizeString(presetAction.id).toLowerCase();
+    const nameKey = normalizeString(presetAction.name).toLowerCase();
+    if (seenActionIds.has(idKey) || seenActionNames.has(nameKey)) {
+      continue;
+    }
+    mergedActions.push({
+      ...presetAction,
+      tags: [...presetAction.tags],
+    });
+    seenActionIds.add(idKey);
+    seenActionNames.add(nameKey);
+    changed = true;
+  }
 
   if (!changed) {
     return { skill: existing, changed: false };
@@ -448,6 +541,8 @@ const mergeSeedPresetTagsIntoSkill = (
     changed: true,
     skill: {
       ...existing,
+      description: mergedDescription,
+      content: mergedContent,
       tags: mergedSkillTags,
       actions: mergedActions,
       updatedAt: new Date().toISOString(),
@@ -477,7 +572,7 @@ const toGlobalSkillRecordFromPreset = (
         tags: normalizeTags(action.tags),
       }))
       .filter(action => action.id && action.name),
-    agentIds: [],
+    agentIds: [ROOT_AGENT_ID],
     createdAt: now,
     updatedAt: now,
   };
@@ -773,8 +868,56 @@ export async function listGlobalSkillsForAgent(agentId: string): Promise<GlobalS
   if (!normalizedAgentId) {
     return [];
   }
+  if (normalizedAgentId === ROOT_AGENT_ID) {
+    return listGlobalSkills();
+  }
   const skills = await listGlobalSkills();
   return skills.filter(skill => skill.agentIds.includes(normalizedAgentId));
+}
+
+export async function addGlobalSkillsToAgent(
+  agentId: string,
+  skillIds: string[]
+): Promise<GlobalSkillRecord[]> {
+  const normalizedAgentId = normalizeString(agentId);
+  if (!normalizedAgentId) {
+    return [];
+  }
+  if (normalizedAgentId === ROOT_AGENT_ID) {
+    return listGlobalSkills();
+  }
+
+  const desiredIds = new Set(normalizeUniqueIds(skillIds));
+  if (desiredIds.size === 0) {
+    return listGlobalSkillsForAgent(normalizedAgentId);
+  }
+
+  return serializeWrite(async () => {
+    const store = await readStore();
+    let changed = false;
+    const now = new Date().toISOString();
+
+    store.skills = store.skills.map(skill => {
+      if (!desiredIds.has(skill.id) || skill.agentIds.includes(normalizedAgentId)) {
+        return skill;
+      }
+
+      changed = true;
+      return {
+        ...skill,
+        agentIds: [...skill.agentIds, normalizedAgentId],
+        updatedAt: now,
+      };
+    });
+
+    if (changed) {
+      await writeStore(store);
+    }
+
+    return store.skills
+      .filter(skill => skill.agentIds.includes(normalizedAgentId))
+      .map(enrichSkillDisplay);
+  });
 }
 
 export async function replaceGlobalSkillsForAgent(
@@ -785,7 +928,10 @@ export async function replaceGlobalSkillsForAgent(
   if (!normalizedAgentId) {
     return [];
   }
-  const desiredIds = new Set(normalizeAgentIds(skillIds));
+  if (normalizedAgentId === ROOT_AGENT_ID) {
+    return listGlobalSkills();
+  }
+  const desiredIds = new Set(normalizeUniqueIds(skillIds));
 
   return serializeWrite(async () => {
     const store = await readStore();
