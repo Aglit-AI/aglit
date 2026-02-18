@@ -14,6 +14,8 @@
  * - AGLIT_SMOKE_OAUTH_MODE (default: relogin)
  * - AGLIT_SMOKE_OAUTH_TIMEOUT_MS
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
+ * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
+ * - AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1
  */
 
 const fs = require('fs');
@@ -228,6 +230,50 @@ function extractJsonText(result) {
     .filter(c => c && c.type === 'text' && typeof c.text === 'string')
     .map(c => c.text)
     .join('\n');
+}
+
+function extractCallToolResult(response) {
+  return response && response.data && response.data.result ? response.data.result : null;
+}
+
+function readJsonObjectFileSafe(filePath) {
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function listPendingApprovalIdsFromStorage(smokeUserData) {
+  if (!smokeUserData) {
+    return [];
+  }
+  const approvalsPath = path.join(smokeUserData, 'tool-approvals.json');
+  const parsed = readJsonObjectFileSafe(approvalsPath);
+  return Object.entries(parsed)
+    .filter(([, value]) => {
+      if (!value || typeof value !== 'object') {
+        return false;
+      }
+      return value.status === 'pending';
+    })
+    .map(([id]) => id)
+    .filter(Boolean);
+}
+
+async function promiseSettledWithin(promise, timeoutMs) {
+  const settled = Symbol('settled');
+  const pending = Symbol('pending');
+  const outcome = await Promise.race([
+    Promise.resolve(promise).then(
+      () => settled,
+      () => settled
+    ),
+    sleep(Math.max(1, timeoutMs)).then(() => pending),
+  ]);
+  return outcome === settled;
 }
 
 function extractToolIdsFromListPayload(payload) {
@@ -1651,6 +1697,239 @@ async function assertKokoroCanarySignal({ smokeUserData, timeoutMs }) {
   return false;
 }
 
+async function runToolApprovalLifecycleCanary({ local, agentId, smokeUserData }) {
+  if ((process.env.AGLIT_SMOKE_SKIP_APPROVAL_CANARY || '').trim() === '1') {
+    ok('skipping tool approval lifecycle canary (AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1)');
+    return;
+  }
+
+  const approvalPendingTimeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_APPROVAL_PENDING_TIMEOUT_MS',
+    40_000
+  );
+  const approvalClearTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_APPROVAL_CLEAR_TIMEOUT_MS', 15_000);
+  const approvalToolDelayMs = getEnvInteger('AGLIT_SMOKE_APPROVAL_TOOL_DELAY_MS', 5000, {
+    min: 1500,
+    max: 120_000,
+  });
+
+  ok('starting tool approval lifecycle canary (pending -> approve -> clear before completion)');
+
+  try {
+    await local.PUT('/system/user-settings', {
+      body: {
+        biometricToolApprovalEnabled: false,
+      },
+    });
+    ok('tool approval canary disabled biometric approvals for this smoke profile');
+  } catch (error) {
+    console.warn(
+      `[smoke-prod-canary-worker] WARN: failed to disable biometric tool approvals before approval canary: ${
+        error?.message || error
+      }`
+    );
+  }
+
+  const sessionId = `smoke-approval-canary-${Date.now()}`;
+  const baselinePendingIds = new Set(listPendingApprovalIdsFromStorage(smokeUserData));
+  ok(`tool approval canary using synthetic session context (${sessionId})`);
+
+  const nonce = `${Date.now()}_${Math.random().toString(16).slice(2)}`
+    .replace(/[^a-z0-9_]/gi, '')
+    .toLowerCase();
+  const toolId = `custom_prod_canary_approval_${nonce}`;
+  const approvalRequest = 'Can I run the approval lifecycle smoke tool now?';
+  const toolScript = `const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+(async () => {
+  console.log('CANARY_APPROVAL_TOOL_START');
+  await wait(${approvalToolDelayMs});
+  console.log('CANARY_APPROVAL_TOOL_DONE');
+  process.exit(0);
+})().catch(err => {
+  console.error('CANARY_APPROVAL_TOOL_FAIL');
+  console.error(err && err.stack ? err.stack : String(err));
+  process.exit(1);
+});`;
+  const toolMetadata = {
+    entryPoint: 'main.js',
+    language: 'javascript',
+  };
+
+  let toolCreated = false;
+  try {
+    await local.POST('/user/tools', {
+      body: {
+        tool: {
+          id: toolId,
+          name: `Prod Canary Approval ${new Date().toISOString()}`,
+          description:
+            'Smoke canary tool (approval lifecycle) - verifies pending approval clears after approve and before tool completion.',
+          categories: ['System'],
+          type: 'script',
+          providerId: 'custom',
+          body: {
+            kind: 'code',
+            filePath: 'main.js',
+            language: 'javascript',
+            documentation: 'Created by smoke-prod-canary-worker.js approval canary',
+          },
+          inputSchema: {
+            type: 'object',
+            properties: {},
+          },
+          outputSchema: {
+            type: 'object',
+            properties: {},
+          },
+        },
+        testCases: [],
+      },
+    });
+    toolCreated = true;
+
+    await local.POST('/system/write-tool-file', {
+      body: {
+        toolId,
+        filePath: 'metadata.json',
+        content: JSON.stringify(toolMetadata, null, 2),
+        makeExecutable: false,
+      },
+    });
+    await local.POST('/system/write-tool-file', {
+      body: {
+        toolId,
+        filePath: 'main.js',
+        content: toolScript,
+        makeExecutable: true,
+      },
+    });
+    ok(`tool approval canary created custom tool ${toolId}`);
+
+    const pendingExecution = executeTool({
+      agentId,
+      timeoutMs: 180_000,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-approval-exec-${Date.now()}`,
+        params: {
+          name: toolId,
+          arguments: {
+            requires_approval: true,
+            x_aglit_ai_tool_reason: 'Smoke: verify pending approval lifecycle behavior',
+            x_aglit_ai_approval_request: approvalRequest,
+          },
+        },
+        context: { agentId, sessionId },
+        _meta: {
+          useDesktopApprovals: true,
+        },
+      },
+    });
+
+    let pendingApprovalId = '';
+    const pendingDeadline = Date.now() + approvalPendingTimeoutMs;
+    while (Date.now() < pendingDeadline) {
+      const pendingIds = listPendingApprovalIdsFromStorage(smokeUserData);
+      const maybePendingId = pendingIds.find(id => !baselinePendingIds.has(id));
+      if (maybePendingId) {
+        pendingApprovalId = maybePendingId;
+        break;
+      }
+      await sleep(300);
+    }
+    if (!pendingApprovalId) {
+      fail(
+        `tool approval canary did not observe pending approval state within ${approvalPendingTimeoutMs}ms`
+      );
+    }
+    ok(`tool approval canary observed pending approval (${pendingApprovalId})`);
+
+    const approveResponse = await executeTool({
+      agentId,
+      timeoutMs: 120_000,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-approval-approve-${Date.now()}`,
+        params: {
+          name: 'p1_system',
+          arguments: {
+            action: 'approve',
+            toolExecutionId: pendingApprovalId,
+            targetSessionId: sessionId,
+            x_aglit_ai_tool_reason: 'Smoke: approve pending tool for approval lifecycle canary',
+          },
+        },
+        context: { agentId, sessionId },
+      },
+    });
+    const approveResult = extractCallToolResult(approveResponse);
+    if (!approveResult || approveResult.isError) {
+      const detail = approveResult ? extractJsonText(approveResult) : '';
+      fail(
+        `tool approval canary approve action failed${detail ? `: ${detail.slice(0, 400)}` : ''}`
+      );
+    }
+    ok('tool approval canary approved pending tool');
+
+    const clearDeadline = Date.now() + approvalClearTimeoutMs;
+    let clearedWhileStillRunning = false;
+    while (Date.now() < clearDeadline) {
+      const executionAlreadySettled = await promiseSettledWithin(pendingExecution, 100);
+      const pendingIds = listPendingApprovalIdsFromStorage(smokeUserData);
+      const stillPending = pendingIds.includes(pendingApprovalId);
+
+      if (!stillPending) {
+        if (executionAlreadySettled) {
+          fail(
+            'tool approval canary observed pending approval clear only after execution completion'
+          );
+        }
+        clearedWhileStillRunning = true;
+        break;
+      }
+      await sleep(250);
+    }
+    if (!clearedWhileStillRunning) {
+      fail(
+        `tool approval canary pending state did not clear within ${approvalClearTimeoutMs}ms after approval`
+      );
+    }
+    ok('tool approval canary confirmed pending approval clears before tool completion');
+
+    const executionResponse = await pendingExecution;
+    const executionResult = extractCallToolResult(executionResponse);
+    if (!executionResult || executionResult.isError) {
+      const detail = executionResult ? extractJsonText(executionResult) : '';
+      fail(
+        `tool approval canary execution failed after approval${detail ? `: ${detail.slice(0, 400)}` : ''}`
+      );
+    }
+    const executionText = extractJsonText(executionResult);
+    if (!executionText.includes('CANARY_APPROVAL_TOOL_DONE')) {
+      fail(
+        `tool approval canary output missing completion marker. output="${executionText.slice(
+          0,
+          400
+        )}"`
+      );
+    }
+    ok('tool approval lifecycle canary passed');
+  } finally {
+    if (toolCreated) {
+      try {
+        await local.DELETE('/user/tools/{toolId}', { params: { path: { toolId } } });
+      } catch (error) {
+        console.warn(
+          `[smoke-prod-canary-worker] WARN: failed to delete approval canary tool ${toolId}: ${
+            error?.message || error
+          }`
+        );
+      }
+    }
+  }
+}
+
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
   if (process.platform !== 'darwin') {
     return false;
@@ -1691,6 +1970,16 @@ async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, tex
     });
 
     let settled = false;
+    const waitForOutputFile = async (timeoutMs = 2000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (fileExists(outputPath)) {
+          return true;
+        }
+        await sleep(50);
+      }
+      return fileExists(outputPath);
+    };
     const done = ok => {
       if (settled) return;
       settled = true;
@@ -1729,11 +2018,13 @@ async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, tex
       }
       if (message && message.id === 'smoke-synth') {
         clearTimeout(timer);
-        if (!message.error && fileExists(outputPath)) {
-          done(true);
-        } else {
+        void (async () => {
+          if (!message.error && (await waitForOutputFile())) {
+            done(true);
+            return;
+          }
           done(false);
-        }
+        })();
         return;
       }
       if (message && message.error && message.id === 'init') {
@@ -1812,10 +2103,21 @@ async function main() {
   const sessionId = `smoke-prod-canary-${Date.now()}`;
   const agentId = 'root-agent';
   const skipCustomCanary = (process.env.AGLIT_SMOKE_SKIP_CUSTOM_CANARY || '').trim() === '1';
+  const approvalCanaryOnly = (process.env.AGLIT_SMOKE_APPROVAL_CANARY_ONLY || '').trim() === '1';
 
   // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
   await runNodePtySetupCanary({ local });
   await runWindowsTerminalGpuCanary({ local });
+  await runToolApprovalLifecycleCanary({ local, agentId, smokeUserData });
+  if (approvalCanaryOnly) {
+    ok('AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1 set; skipping non-approval smoke checks');
+    ok('PASS');
+    try {
+      closeLocalSdkIpcConnections();
+    } catch {}
+    process.exit(0);
+  }
+
   // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
   await runProviderOAuthLaunchCanary({
     local,

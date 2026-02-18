@@ -123,6 +123,9 @@ const TodoItemCard = memo(function TodoItemCard({
   const { t } = useTypedTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const streamId = proofStream?.streamId ?? null;
+  const isManualUserCompletionProof =
+    item.proof?.toolName === 'user_action' ||
+    (typeof item.proof?.id === 'string' && item.proof.id.startsWith('user-completed-'));
 
   return (
     <div
@@ -223,8 +226,53 @@ const TodoItemCard = memo(function TodoItemCard({
             </div>
           )}
         </div>
-        {item.status === 'completed' && item.proof && proofExecution && (
-          <div className="w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 overflow-hidden">
+        {item.status === 'completed' &&
+          item.proof &&
+          proofExecution &&
+          !isManualUserCompletionProof && (
+            <div className="w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 overflow-hidden">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => onViewProof?.(item.proof!)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
+                }}
+                className="cursor-pointer p-2.5"
+              >
+                {hasFormattedProof ? (
+                  <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} />
+                ) : (
+                  <div className="text-[11px] text-slate-400 text-center py-2">
+                    {item.proof.displayName || item.proof.toolName}
+                  </div>
+                )}
+              </div>
+              {streamId && onViewStream && (
+                <div className="px-2.5 pb-2">
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      onViewStream(streamId, proofTimestamp);
+                    }}
+                    className="flex items-center gap-1.5 text-[11px] text-sky-400 hover:text-sky-300 transition-colors"
+                  >
+                    <ExternalLink size={12} />
+                    {t('chat.viewLiveStream')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        {item.status === 'completed' &&
+          item.proof &&
+          !proofExecution &&
+          (isManualUserCompletionProof ? (
+            <div className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/20 p-3">
+              <span className="text-[11px] text-slate-400">Manually completed by user</span>
+            </div>
+          ) : (
             <div
               role="button"
               tabIndex={0}
@@ -232,48 +280,13 @@ const TodoItemCard = memo(function TodoItemCard({
               onKeyDown={e => {
                 if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
               }}
-              className="cursor-pointer p-2.5"
+              className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-3"
             >
-              {hasFormattedProof ? (
-                <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} />
-              ) : (
-                <div className="text-[11px] text-slate-400 text-center py-2">
-                  {item.proof.displayName || item.proof.toolName}
-                </div>
-              )}
+              <span className="text-[11px] text-slate-400">
+                {item.proof.displayName || item.proof.toolName}
+              </span>
             </div>
-            {streamId && onViewStream && (
-              <div className="px-2.5 pb-2">
-                <button
-                  type="button"
-                  onClick={e => {
-                    e.stopPropagation();
-                    onViewStream(streamId, proofTimestamp);
-                  }}
-                  className="flex items-center gap-1.5 text-[11px] text-sky-400 hover:text-sky-300 transition-colors"
-                >
-                  <ExternalLink size={12} />
-                  {t('chat.viewLiveStream')}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-        {item.status === 'completed' && item.proof && !proofExecution && (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={() => onViewProof?.(item.proof!)}
-            onKeyDown={e => {
-              if (e.key === 'Enter' || e.key === ' ') onViewProof?.(item.proof!);
-            }}
-            className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-3"
-          >
-            <span className="text-[11px] text-slate-400">
-              {item.proof.displayName || item.proof.toolName}
-            </span>
-          </div>
-        )}
+          ))}
       </div>
     </div>
   );

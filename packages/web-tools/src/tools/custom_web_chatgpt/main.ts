@@ -37,6 +37,34 @@ const MAX_RESULT_WAIT_MS = 300000;
 const INTERNAL_TOOL_CALL_HIDDEN = true;
 let lastRequestedAction: ChatgptAction | 'open' = 'open';
 
+const CHATGPT_LOGIN_HINT =
+  'Hint: make sure you are logged in to chatgpt.com in the opened browser window.';
+const THREE_JS_3D_FALLBACK_HINT =
+  'Fallback hint: if 3D web tools keep failing, create the model directly in Three.js (legacy fallback).';
+
+const withChatgptFailureHints = (message: unknown, action?: ChatgptAction | 'open'): string => {
+  const base = String(message ?? 'unknown_error').trim() || 'unknown_error';
+  let result = base;
+  const loginLowered = result.toLowerCase();
+  if (
+    !(
+      loginLowered.includes('login') ||
+      loginLowered.includes('log in') ||
+      loginLowered.includes('logged in') ||
+      loginLowered.includes('sign in')
+    )
+  ) {
+    result = `${result} ${CHATGPT_LOGIN_HINT}`;
+  }
+  if (action === 'edit_image') {
+    const fallbackLowered = result.toLowerCase();
+    if (!(fallbackLowered.includes('three.js') || fallbackLowered.includes('3js'))) {
+      result = `${result} ${THREE_JS_3D_FALLBACK_HINT}`;
+    }
+  }
+  return result;
+};
+
 const waitForFileReady = async (
   filePath: string,
   timeoutMs = 30000,
@@ -1727,7 +1755,11 @@ const run = async () => {
     const hardTimer = setTimeout(() => {
       const msg = `Hard timeout after ${hardTimeoutMs}ms during ${input.action} (phase=${phase})`;
       console.error(`[custom_web_chatgpt] ${msg}`);
-      const output: ChatgptToolOutput = { success: false, action: input.action, error: msg };
+      const output: ChatgptToolOutput = {
+        success: false,
+        action: input.action,
+        error: withChatgptFailureHints(msg, input.action),
+      };
       console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
       process.exit(1);
     }, hardTimeoutMs);
@@ -2014,7 +2046,10 @@ run().catch(error => {
   const output: ChatgptToolOutput = {
     success: false,
     action: lastRequestedAction,
-    error: error instanceof Error ? error.message : String(error),
+    error: withChatgptFailureHints(
+      error instanceof Error ? error.message : String(error),
+      lastRequestedAction
+    ),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exit(1);

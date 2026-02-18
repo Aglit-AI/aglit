@@ -1609,6 +1609,45 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     !isFinalizationApproval &&
     (!autoApproveTools || pendingToolApproval?.type === 'manual');
   const pendingApproval = shouldShowPendingApprovalBanner ? pendingToolApproval : null;
+  useEffect(() => {
+    const hasApprovalDebugState =
+      Boolean(pendingToolApprovalOverride) ||
+      Boolean(pendingToolApproval) ||
+      shouldShowPendingApprovalBanner;
+    if (!hasApprovalDebugState) {
+      return;
+    }
+    console.warn(
+      `[ToolApprovalDebug][TextChatTimeline] ${JSON.stringify({
+        sessionId,
+        pendingToolApprovalOverride: pendingToolApprovalOverride
+          ? {
+              id: pendingToolApprovalOverride.id,
+              status: pendingToolApprovalOverride.status,
+            }
+          : pendingToolApprovalOverride,
+        pendingToolApproval: pendingToolApproval
+          ? { id: pendingToolApproval.id, status: pendingToolApproval.status }
+          : null,
+        shouldShowPendingApprovalBanner,
+        pendingApproval: pendingApproval
+          ? { id: pendingApproval.id, status: pendingApproval.status }
+          : null,
+        isFinalizationApproval,
+        autoApproveTools,
+        hasOpenApprovalDialogHandler: Boolean(onOpenApprovalDialog),
+      })}`
+    );
+  }, [
+    autoApproveTools,
+    isFinalizationApproval,
+    onOpenApprovalDialog,
+    pendingApproval,
+    pendingToolApproval,
+    pendingToolApprovalOverride,
+    sessionId,
+    shouldShowPendingApprovalBanner,
+  ]);
   const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);

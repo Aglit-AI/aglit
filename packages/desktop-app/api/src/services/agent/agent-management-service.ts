@@ -411,17 +411,24 @@ const parsedGlobalTimeout = parseDefaultToolTimeout(
 const GLOBAL_TOOL_TIMEOUT_SECONDS =
   parsedGlobalTimeout === undefined ? DEFAULT_TOOL_TIMEOUT_SECONDS : parsedGlobalTimeout;
 
-// Disable response soft-timeout by default. The old 10s soft-timeout returned
-// "still running in the background" for normal workloads, which caused callers
-// (and tests) to re-invoke tools and accidentally start multiple heavy jobs.
-const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS: number | null = null;
-const parsedSoftToolResponseTimeout = parseDefaultToolTimeout(
+// Keep a finite response soft-timeout enabled so long-running tools can return
+// a deferred status instead of stalling the turn indefinitely.
+const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 20;
+const parseResponseSoftTimeoutSeconds = (raw?: string | null): number | undefined => {
+  if (!raw || !raw.trim()) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return undefined;
+  }
+  return Math.round(parsed);
+};
+const parsedSoftToolResponseTimeout = parseResponseSoftTimeoutSeconds(
   process.env.AGLIT_DEFAULT_TOOL_RESPONSE_TIMEOUT_SECONDS ?? null
 );
 const GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS =
-  parsedSoftToolResponseTimeout === undefined
-    ? DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS
-    : parsedSoftToolResponseTimeout;
+  parsedSoftToolResponseTimeout ?? DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -687,10 +694,6 @@ export class AgentManagementService {
     toolArgs?: Record<string, any> | null
   ): number | null {
     if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
-      return null;
-    }
-
-    if (GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS === null) {
       return null;
     }
 

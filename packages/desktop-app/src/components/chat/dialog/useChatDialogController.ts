@@ -29,6 +29,7 @@ import {
   resolveToolApprovalSignal,
   useToolApprovalNotifications,
 } from './useToolApproval';
+import { deriveQueuedTodoPendingCount, isTodoPendingLikeStatus } from './todoPendingCount';
 
 import {
   examplePhrasesToStrings,
@@ -45,7 +46,6 @@ import analyticsService from '../../../analytics';
 import { executeTool } from '../../../hooks/useToolsAPI';
 import type { ApiAgent } from '../../../types/api';
 import { sessionEventsManager } from '../../../hooks/internal/sessionEventsManager';
-import { getAgentFillerPhrase } from '../voice/useSpeechQueue';
 import {
   sseSubscriptionManager,
   type SSEConnectionState,
@@ -262,6 +262,23 @@ const STREAM_STALE_BASE_MS = 15000;
 const STREAM_STALE_WITH_TEXT_MS = 20000;
 const STREAM_STALE_WHILE_RECONNECTING_MS = 6000;
 const EXECUTING_TOOL_ACTIVE_GRACE_MS = 2 * 60 * 1000;
+const TEXT_CHAT_SLOW_FILLER_VARIATIONS = [
+  'Give me a second.',
+  'Still thinking.',
+  'Sorry, this is taking a bit longer.',
+  'Working through it now.',
+  'I am still on it.',
+  'Thanks for your patience.',
+  'Hang tight, almost there.',
+  'I am checking a few things.',
+  'I am still processing that.',
+  'Taking a little longer than usual.',
+  'I am piecing this together.',
+  'I am validating the details.',
+  'Still working through the response.',
+  'I have not forgotten, still thinking.',
+  'Almost done, thanks for waiting.',
+] as const;
 
 type QueuedTodoSnapshot = {
   items: SessionTodoItem[];
@@ -2176,6 +2193,7 @@ export function useChatDialogController({
   const [streamingOutput, setStreamingOutput] = useState('');
   // Buffer for throttled streaming output updates (reduces UI flashing)
   const streamingBufferRef = useRef('');
+  const streamingOutputRef = useRef('');
   const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syntheticFillerTextRef = useRef<string | null>(null);
   const isSyntheticFillerOutput = useCallback((value: string | null | undefined): boolean => {
@@ -2189,16 +2207,22 @@ export function useChatDialogController({
     return value.trim() === marker.trim();
   }, []);
 
-  // Filler phrase timer - shows filler text after 3 seconds if no streaming text
-  // Uses agent's configured filler phrases (no filler shown if agent has none configured)
+  // Filler phrase timers for slow text responses.
   const fillerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const FILLER_DELAY_MS = 3000;
+  const fillerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fillerRotationIndexRef = useRef(0);
+  const FILLER_INITIAL_DELAY_MS = 3000;
+  const FILLER_ROTATION_INTERVAL_MS = 5000;
   const [streamHealthTick, setStreamHealthTick] = useState(0);
   const [activeSessionsConnectionState, setActiveSessionsConnectionState] =
     useState<SSEConnectionState>(() => sseSubscriptionManager.getConnectionState());
   const isConnectionDegraded =
     activeSessionsConnectionState === 'reconnecting' ||
     activeSessionsConnectionState === 'disconnected';
+
+  useEffect(() => {
+    streamingOutputRef.current = streamingOutput;
+  }, [streamingOutput]);
 
   useEffect(
     () => sseSubscriptionManager.subscribeToConnectionState(setActiveSessionsConnectionState),
@@ -2647,12 +2671,7 @@ export function useChatDialogController({
       }
 
       const computeRemainingCount = (items: SessionTodoItem[]): number =>
-        (items ?? []).filter(
-          item =>
-            item.status === 'pending' ||
-            item.status === 'in_progress' ||
-            item.status === 'processing'
-        ).length;
+        (items ?? []).filter(item => isTodoPendingLikeStatus(item.status)).length;
 
       const normalizeTodos = (items: SessionTodoItem[] | any[]): SessionTodoItem[] => {
         const nowIso = new Date().toISOString();
@@ -2719,20 +2738,12 @@ export function useChatDialogController({
               return null;
             }
             const rawTodos = (result.data as any).todos ?? (result.data as any).items ?? [];
-            const summary = (result.data as any).summary;
-            const summaryPending = summary?.pending;
-            const summaryInProgress = summary?.inProgress;
-            // Normalize to the same "remaining" semantics used in TodoListDialog:
-            // pending + inProgress (processing is counted as inProgress server-side).
-            const pendingCount =
-              typeof (result.data as any).pending === 'number'
-                ? (result.data as any).pending
-                : typeof summaryPending === 'number' && typeof summaryInProgress === 'number'
-                  ? summaryPending + summaryInProgress
-                  : typeof summaryPending === 'number'
-                    ? summaryPending
-                    : undefined;
             const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
+            const pendingCount = deriveQueuedTodoPendingCount({
+              items: todos,
+              pendingCount: (result.data as any).pending,
+              summary: (result.data as any).summary,
+            });
             const snapshot: QueuedTodoSnapshot = {
               items: todos,
               pendingCount:
@@ -3501,7 +3512,17 @@ export function useChatDialogController({
     setProviderQuotaDialogOpen(true);
   }, [currentSession, resolvedAgent?.providerSettings?.chatProvider]);
 
-  const fillerPhrases = resolvedApiAgent?.fillerPhrases;
+  const fillerPhrases = useMemo(() => {
+    const configured = Array.isArray(resolvedApiAgent?.fillerPhrases)
+      ? resolvedApiAgent.fillerPhrases
+          .filter((value): value is string => typeof value === 'string')
+          .map(value => value.trim())
+          .filter(value => value.length > 0)
+      : [];
+
+    // Always keep a robust fallback set for slow/stalled text turns.
+    return Array.from(new Set([...configured, ...TEXT_CHAT_SLOW_FILLER_VARIATIONS]));
+  }, [resolvedApiAgent?.fillerPhrases]);
 
   const applySnapshotsToLiveStreamStore = useCallback(
     (
@@ -4721,53 +4742,95 @@ export function useChatDialogController({
     sessionId,
   ]);
 
-  // Effect to manage filler phrase timer (text mode only)
-  // Voice server loop mode handles filler server-side via voice-websocket-service.ts
+  // Rotate filler phrases while text mode is waiting on a slow response.
+  // Voice server loop mode handles filler server-side via voice-websocket-service.ts.
   useEffect(() => {
-    // Clear existing timer
-    if (fillerTimerRef.current) {
-      clearTimeout(fillerTimerRef.current);
-      fillerTimerRef.current = null;
-    }
+    const clearFillerTimers = () => {
+      if (fillerTimerRef.current) {
+        clearTimeout(fillerTimerRef.current);
+        fillerTimerRef.current = null;
+      }
+      if (fillerIntervalRef.current) {
+        clearInterval(fillerIntervalRef.current);
+        fillerIntervalRef.current = null;
+      }
+    };
 
-    // Skip client-side filler if voice server loop is enabled (server handles it)
+    const emitNextFiller = () => {
+      if (!fillerPhrases.length) {
+        return;
+      }
+      if (streamingBufferRef.current) {
+        return;
+      }
+      const currentOutput = streamingOutputRef.current;
+      const hasRealStreamingOutput =
+        currentOutput.trim().length > 0 && !isSyntheticFillerOutput(currentOutput);
+      if (hasRealStreamingOutput) {
+        return;
+      }
+
+      const nextIndex = fillerRotationIndexRef.current % fillerPhrases.length;
+      const nextFiller = fillerPhrases[nextIndex];
+      fillerRotationIndexRef.current += 1;
+      syntheticFillerTextRef.current = nextFiller;
+      setStreamingOutput(nextFiller);
+    };
+
+    clearFillerTimers();
+
     const voiceSession = sessionId ? useVoiceSessionStore.getState().sessions[sessionId] : null;
     if (voiceSession?.voiceServerLoopEnabled) {
       return;
     }
 
-    if (!effectiveLoading && isSyntheticFillerOutput(streamingOutput)) {
+    const currentOutput = streamingOutputRef.current;
+
+    if (!effectiveLoading && isSyntheticFillerOutput(currentOutput)) {
       syntheticFillerTextRef.current = null;
       setStreamingOutput('');
+      fillerRotationIndexRef.current = 0;
       return;
     }
 
-    // Skip if no filler phrases configured
     if (!fillerPhrases?.length) {
       return;
     }
 
-    // Start timer if loading and no streaming content yet
-    if (effectiveLoading && !streamingOutput && !streamingBufferRef.current) {
+    if (!effectiveLoading) {
+      fillerRotationIndexRef.current = 0;
+      return;
+    }
+
+    const hasRealStreamingOutput =
+      currentOutput.trim().length > 0 && !isSyntheticFillerOutput(currentOutput);
+    if (hasRealStreamingOutput || streamingBufferRef.current) {
+      return;
+    }
+
+    // If we are already showing a synthetic filler, rotate in-place.
+    // Otherwise, wait a short delay before the first filler appears.
+    const startRotating = () => {
+      emitNextFiller();
+      fillerIntervalRef.current = setInterval(() => {
+        emitNextFiller();
+      }, FILLER_ROTATION_INTERVAL_MS);
+    };
+
+    if (isSyntheticFillerOutput(currentOutput)) {
+      fillerIntervalRef.current = setInterval(() => {
+        emitNextFiller();
+      }, FILLER_ROTATION_INTERVAL_MS);
+    } else {
       fillerTimerRef.current = setTimeout(() => {
-        // Double-check no content arrived while timer was pending
-        if (!streamingBufferRef.current) {
-          const filler = getAgentFillerPhrase(fillerPhrases);
-          if (filler) {
-            syntheticFillerTextRef.current = filler;
-            setStreamingOutput(filler);
-          }
-        }
-      }, FILLER_DELAY_MS);
+        startRotating();
+      }, FILLER_INITIAL_DELAY_MS);
     }
 
     return () => {
-      if (fillerTimerRef.current) {
-        clearTimeout(fillerTimerRef.current);
-        fillerTimerRef.current = null;
-      }
+      clearFillerTimers();
     };
-  }, [effectiveLoading, fillerPhrases, isSyntheticFillerOutput, sessionId, streamingOutput]);
+  }, [effectiveLoading, fillerPhrases, isSyntheticFillerOutput, sessionId]);
 
   // Proactively hydrate live streams when an active session has too few frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
@@ -5725,19 +5788,16 @@ export function useChatDialogController({
         if (items) {
           setQueuedMessages(items);
         }
-        const pendingCount = payload?.pendingCount ?? payload?.summary?.pending ?? null;
-        const inProgressCount = payload?.summary?.inProgress ?? 0;
+        const pendingCount = deriveQueuedTodoPendingCount({
+          items: items ?? null,
+          pendingCount: payload?.pendingCount ?? null,
+          summary: payload?.summary ?? null,
+        });
         if (typeof pendingCount === 'number') {
-          nextPendingCount =
-            pendingCount + (typeof inProgressCount === 'number' ? inProgressCount : 0);
+          nextPendingCount = pendingCount;
           setQueuedPendingCount(nextPendingCount);
         } else if (items) {
-          nextPendingCount = items.filter(
-            item =>
-              item.status === 'pending' ||
-              item.status === 'in_progress' ||
-              item.status === 'processing'
-          ).length;
+          nextPendingCount = items.filter(item => isTodoPendingLikeStatus(item.status)).length;
           setQueuedPendingCount(nextPendingCount);
         }
 
@@ -5748,12 +5808,7 @@ export function useChatDialogController({
             pendingCount:
               typeof nextPendingCount === 'number'
                 ? nextPendingCount
-                : items.filter(
-                    item =>
-                      item.status === 'pending' ||
-                      item.status === 'in_progress' ||
-                      item.status === 'processing'
-                  ).length,
+                : items.filter(item => isTodoPendingLikeStatus(item.status)).length,
             fetchedAt: Date.now(),
           });
         } else {
@@ -6370,11 +6425,17 @@ export function useChatDialogController({
           });
         }
 
-        // Save any partial streaming output as an assistant message before hydration
-        if (streamingOutput && streamingOutput.trim().length > 0) {
+        // Save any partial streaming output as an assistant message before hydration.
+        // Use ref-backed latest text to avoid stale closure values inside event handler.
+        const latestStreamingOutput = streamingOutputRef.current;
+        if (
+          latestStreamingOutput &&
+          latestStreamingOutput.trim().length > 0 &&
+          !isSyntheticFillerOutput(latestStreamingOutput)
+        ) {
           const partialAssistantMessage: SessionMessage = {
             role: 'assistant',
-            content: streamingOutput.trim(),
+            content: latestStreamingOutput.trim(),
             timestamp: new Date(),
             id: crypto.randomUUID(),
             messageType: 'thought',
@@ -6394,6 +6455,7 @@ export function useChatDialogController({
 
         // Clear streaming output after saving it as a message
         setStreamingOutput('');
+        streamingOutputRef.current = '';
         syntheticFillerTextRef.current = null;
 
         // Hydrate session first, then streams after backend finalization completes
@@ -6702,6 +6764,8 @@ export function useChatDialogController({
           action?: string;
         };
         const executionId = deriveToolExecutionId(trackedSessionId, toolData);
+        const approvalSignal = resolveToolApprovalSignal(toolData);
+        const approvalExecutionId = approvalSignal?.toolExecutionId ?? executionId;
         const toolArgs =
           toolData.arguments ?? toolData.args ?? toolData.input ?? toolData.parameters ?? undefined;
         const toolMeta = toolData.metadata;
@@ -6762,11 +6826,17 @@ export function useChatDialogController({
         if (shouldHoldStop) {
           activateStopLatch(1500);
         }
-        if (pendingToolApproval?.id === executionId) {
-          rememberResolvedApproval(executionId);
+        const pausedApprovalId = storeActiveSession?.pausedAction?.id ?? null;
+        const shouldResolveApproval =
+          approvalExecutionId !== null &&
+          (pendingToolApproval?.id === approvalExecutionId ||
+            pausedApprovalId === approvalExecutionId ||
+            approvalSignal?.hasResolvedApprovalStatus === true);
+        if (shouldResolveApproval && approvalExecutionId) {
+          rememberResolvedApproval(approvalExecutionId);
           setApprovingToolId(null);
           setRejectingToolId(null);
-          setPendingToolApproval(null);
+          setPendingToolApproval(prev => (prev?.id === approvalExecutionId ? null : prev));
           clearPausedAction(trackedSessionId);
           markSessionActive(trackedSessionId, {
             lastActivity: Date.now(),
@@ -8844,6 +8914,29 @@ export function useChatDialogController({
     wasResolvedApproval,
     hydrateSession,
     isOpen,
+  ]);
+
+  // Guard against stale paused-action rehydration for approvals that were already resolved locally.
+  useEffect(() => {
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
+    const pausedApprovalId = storeActiveSession?.pausedAction?.id ?? null;
+    if (!targetSessionId || !pausedApprovalId) {
+      return;
+    }
+    if (!wasResolvedApproval(pausedApprovalId)) {
+      return;
+    }
+    clearPausedAction(targetSessionId);
+    setPendingToolApproval(prev => (prev?.id === pausedApprovalId ? null : prev));
+  }, [
+    clearPausedAction,
+    initialSession?.id,
+    pendingToolApproval?.id,
+    sessionId,
+    storeActiveSession?.pausedAction?.id,
+    storeSessionKey,
+    wasResolvedApproval,
   ]);
 
   // Cross-window sync: Subscribe to shared conversation store

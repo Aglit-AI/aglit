@@ -376,8 +376,15 @@ export class TodoTool extends BaseTool {
                 line += ` (id: ${item.id})`;
 
                 if (item.status === 'completed' && item.proof && shouldIncludeProofs) {
-                  const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
-                  line += `\n   Proof: ${proofSummary}`;
+                  const isManualUserCompletion =
+                    item.proof.toolName === 'user_action' ||
+                    item.proof.id.startsWith('user-completed-');
+                  if (isManualUserCompletion) {
+                    line += '\n   Completed manually by user (no captured proof artifact)';
+                  } else {
+                    const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
+                    line += `\n   Proof: ${proofSummary}`;
+                  }
                 } else if (
                   item.status === 'cancelled' &&
                   (item.cancelledReason || item.reasonNotPossible)

@@ -2714,6 +2714,16 @@ export async function synthesizeToFile(
         mlxResult = await synthesizeMLX(processedText, outputPath, { voice, speed, lang });
       }
       if (mlxResult) {
+        const producedPath = mlxResult.outputPath || outputPath;
+        if (producedPath !== outputPath && fs.existsSync(producedPath)) {
+          fs.copyFileSync(producedPath, outputPath);
+        }
+        if (!fs.existsSync(outputPath)) {
+          return {
+            success: false,
+            error: `MLX synthesis completed but output file was not created at ${outputPath}`,
+          };
+        }
         console.log(
           `🔊 [KokoroBridge] MLX TTS: ${mlxResult.duration?.toFixed(2)}s audio in ${Date.now() - mlxStart}ms`
         );

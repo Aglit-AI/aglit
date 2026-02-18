@@ -61,10 +61,34 @@ function resolveUserDataPath() {
   return path.join(os.homedir(), '.config', appName);
 }
 
+function isDevUserDataPath(candidatePath) {
+  if (!candidatePath || typeof candidatePath !== 'string') {
+    return process.env.NODE_ENV === 'development' || process.env.AGLIT_ENV === 'development';
+  }
+  const normalized = candidatePath.replace(/\\/g, '/').toLowerCase();
+  if (normalized.includes('aglit ai (dev)')) {
+    return true;
+  }
+  if (normalized.includes('/aglit ai')) {
+    return false;
+  }
+  return process.env.NODE_ENV === 'development' || process.env.AGLIT_ENV === 'development';
+}
+
+function getNativeHostPortRange() {
+  if (isDevUserDataPath(userDataPath)) {
+    return { start: 49300, end: 49304, mode: 'development' };
+  }
+  return { start: 49305, end: 49310, mode: 'production' };
+}
+
+const userDataPath = resolveUserDataPath();
+const nativeHostPortRange = getNativeHostPortRange();
+
 // Log file for debugging (Chrome captures stdout, so we log to a file)
-const logDir = path.join(resolveUserDataPath(), 'logs');
+const logDir = path.join(userDataPath, 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
-const sharedScriptsPath = path.join(resolveUserDataPath(), 'tools', 'user-scripts.json');
+const sharedScriptsPath = path.join(userDataPath, 'tools', 'user-scripts.json');
 let portFilePath = null;
 
 const MAX_LOG_FILE_BYTES = 50 * 1024 * 1024; // 50MB
@@ -278,7 +302,7 @@ const crypto = require('crypto');
 
 // Shared secret stored in a secure location
 // In production, this should be generated during app installation and stored securely
-const SECRET_FILE = path.join(resolveUserDataPath(), '.extension-secret');
+const SECRET_FILE = path.join(userDataPath, '.extension-secret');
 
 let SHARED_SECRET = null;
 
@@ -382,7 +406,13 @@ function startHttpServer() {
 
     if (req.method === 'GET' && req.url === '/health') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ ok: true }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          userDataPath,
+          mode: nativeHostPortRange.mode,
+        })
+      );
       return;
     }
 
@@ -433,9 +463,11 @@ function startHttpServer() {
     });
   });
 
-  // Try ports 49300-49310 in case one is in use
-  let port = 49300;
-  const maxPort = 49310;
+  let port = nativeHostPortRange.start;
+  const maxPort = nativeHostPortRange.end;
+  log(
+    `Using native host port range ${nativeHostPortRange.start}-${nativeHostPortRange.end} (${nativeHostPortRange.mode})`
+  );
 
   const tryListen = () => {
     server.listen(port, '127.0.0.1', () => {

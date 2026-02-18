@@ -79,6 +79,32 @@ const isTimeoutError = (error: unknown): boolean => {
   return message.toLowerCase().includes('timed out');
 };
 
+const MESHY_LOGIN_HINT =
+  'Hint: make sure you are logged in to meshy.ai in the opened browser window.';
+const THREE_JS_3D_FALLBACK_HINT =
+  'Fallback hint: if 3D web tools keep failing, create the model directly in Three.js (legacy fallback).';
+
+const withMeshyFailureHints = (message: unknown): string => {
+  const base = String(message ?? 'unknown_error').trim() || 'unknown_error';
+  let result = base;
+  const loginLowered = result.toLowerCase();
+  if (
+    !(
+      loginLowered.includes('login') ||
+      loginLowered.includes('log in') ||
+      loginLowered.includes('logged in') ||
+      loginLowered.includes('sign in')
+    )
+  ) {
+    result = `${result} ${MESHY_LOGIN_HINT}`;
+  }
+  const fallbackLowered = result.toLowerCase();
+  if (!(fallbackLowered.includes('three.js') || fallbackLowered.includes('3js'))) {
+    result = `${result} ${THREE_JS_3D_FALLBACK_HINT}`;
+  }
+  return result;
+};
+
 const getDefaultUserDataPath = (): string => {
   if (process.env.AGLIT_USER_DATA_PATH && process.env.AGLIT_USER_DATA_PATH.trim()) {
     return process.env.AGLIT_USER_DATA_PATH.trim();
@@ -5673,7 +5699,7 @@ if (isDirectRun) {
     const output: MeshyWebToolOutput = {
       success: false,
       action: 'open',
-      error: error instanceof Error ? error.message : String(error),
+      error: withMeshyFailureHints(error instanceof Error ? error.message : String(error)),
     };
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     // IMPORTANT: Always exit 0 so p1_custom returns stdout (the JSON error payload) to callers.

@@ -414,6 +414,7 @@ const collectFollowUpSuggestions = (
   }
 
   const candidateSources: unknown[] = [
+    execution.arguments,
     execution.result,
     (execution as any).fullToolData,
     execution.metadata,
@@ -685,6 +686,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     state => state.biometricToolApprovalEnabled
   );
   const [stickyPendingApproval, setStickyPendingApproval] = useState<SessionPausedAction | null>(
+    null
+  );
+  const [suppressedPendingApprovalId, setSuppressedPendingApprovalId] = useState<string | null>(
     null
   );
   const lastStickyApprovalRef = useRef<{
@@ -1194,15 +1198,147 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [approvingToolId, rejectingToolId]);
 
+  useEffect(() => {
+    if (!pendingToolApproval || pendingToolApproval.status === 'pending') {
+      return;
+    }
+    setSuppressedPendingApprovalId(prev =>
+      prev === pendingToolApproval.id ? prev : pendingToolApproval.id
+    );
+  }, [pendingToolApproval]);
+
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval ?? null;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
+  useEffect(() => {
+    setSuppressedPendingApprovalId(prev => {
+      if (!prev) {
+        return prev;
+      }
+      // Keep suppression latched across transient nulls while approval state reconciles
+      // between local controller state and streamed session hydration.
+      if (!effectivePendingApproval) {
+        return prev;
+      }
+      if (effectivePendingApproval.id !== prev) {
+        return null;
+      }
+      return prev;
+    });
+  }, [effectivePendingApproval]);
+  useEffect(() => {
+    setSuppressedPendingApprovalId(null);
+  }, [sessionIdForStreams]);
   const isPendingApprovalActionInFlight = Boolean(
     effectivePendingApprovalId &&
     (approvingToolId === effectivePendingApprovalId ||
       rejectingToolId === effectivePendingApprovalId)
   );
-  const visiblePendingApproval = isPendingApprovalActionInFlight ? null : effectivePendingApproval;
+  const isPendingApprovalSuppressed =
+    Boolean(effectivePendingApproval) &&
+    effectivePendingApproval?.status === 'pending' &&
+    suppressedPendingApprovalId === effectivePendingApprovalId;
+  const visiblePendingApproval =
+    isPendingApprovalActionInFlight || isPendingApprovalSuppressed
+      ? null
+      : effectivePendingApproval;
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
+  useEffect(() => {
+    const debugSessionId =
+      sessionIdForStreams ?? currentSession?.id ?? sessionId ?? initialSession?.id ?? null;
+    const hasApprovalState =
+      Boolean(pendingToolApproval) ||
+      Boolean(stickyPendingApproval) ||
+      Boolean(effectivePendingApproval) ||
+      Boolean(visiblePendingApproval) ||
+      Boolean(suppressedPendingApprovalId);
+    if (!hasApprovalState) {
+      return;
+    }
+    console.warn(
+      `[ToolApprovalDebug][ChatDialog] ${JSON.stringify({
+        sessionId: debugSessionId,
+        pendingToolApproval: pendingToolApproval
+          ? { id: pendingToolApproval.id, status: pendingToolApproval.status }
+          : null,
+        stickyPendingApproval: stickyPendingApproval
+          ? { id: stickyPendingApproval.id, status: stickyPendingApproval.status }
+          : null,
+        effectivePendingApproval: effectivePendingApproval
+          ? { id: effectivePendingApproval.id, status: effectivePendingApproval.status }
+          : null,
+        visiblePendingApproval: visiblePendingApproval
+          ? { id: visiblePendingApproval.id, status: visiblePendingApproval.status }
+          : null,
+        suppressedPendingApprovalId,
+        isPendingApprovalActionInFlight,
+        isPendingApprovalSuppressed,
+        approvingToolId,
+        rejectingToolId,
+      })}`
+    );
+  }, [
+    approvingToolId,
+    currentSession?.id,
+    effectivePendingApproval,
+    initialSession?.id,
+    isPendingApprovalActionInFlight,
+    isPendingApprovalSuppressed,
+    pendingToolApproval,
+    rejectingToolId,
+    sessionId,
+    sessionIdForStreams,
+    stickyPendingApproval,
+    suppressedPendingApprovalId,
+    visiblePendingApproval,
+  ]);
+  useEffect(() => {
+    if (
+      pendingToolApproval ||
+      !stickyPendingApproval ||
+      stickyPendingApproval.status !== 'pending'
+    ) {
+      return;
+    }
+    const approvalId = stickyPendingApproval.id;
+    const executionCandidates = [
+      ...(currentSession?.toolExecutions ?? []),
+      ...(initialSession?.toolExecutions ?? []),
+    ];
+    const matchingExecution = executionCandidates.find(execution => execution.id === approvalId);
+    if (!matchingExecution) {
+      return;
+    }
+    const metadata =
+      matchingExecution.metadata && typeof matchingExecution.metadata === 'object'
+        ? (matchingExecution.metadata as Record<string, unknown>)
+        : {};
+    const topLevelApprovalStatus =
+      typeof matchingExecution.approvalStatus === 'string'
+        ? matchingExecution.approvalStatus.toLowerCase()
+        : null;
+    const metadataApprovalStatus =
+      typeof metadata.approvalStatus === 'string' ? metadata.approvalStatus.toLowerCase() : null;
+    const metadataLifecycleStatus =
+      typeof metadata.status === 'string' ? metadata.status.toLowerCase() : null;
+    const hasCompletedAt = typeof metadata.completedAt === 'string';
+    const hasResolvedApprovalStatus =
+      (topLevelApprovalStatus && topLevelApprovalStatus !== 'pending') ||
+      (metadataApprovalStatus && metadataApprovalStatus !== 'pending');
+    const hasResolvedLifecycleStatus =
+      metadataLifecycleStatus !== null &&
+      metadataLifecycleStatus !== 'pending' &&
+      metadataLifecycleStatus !== 'pending_approval';
+    if (!hasCompletedAt && !hasResolvedApprovalStatus && !hasResolvedLifecycleStatus) {
+      return;
+    }
+    setSuppressedPendingApprovalId(prev => (prev === approvalId ? prev : approvalId));
+    setStickyPendingApproval(null);
+  }, [
+    currentSession?.toolExecutions,
+    initialSession?.toolExecutions,
+    pendingToolApproval,
+    stickyPendingApproval,
+  ]);
 
   // Reject reason dialog hook - compute loading state and provide handlers
   const rejectDialogLoadingState = useMemo(() => {
@@ -3338,6 +3474,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!item.data || item.data.role !== 'assistant') {
         continue;
       }
+      const messageMetadataSuggestions = sanitizeSuggestionList(
+        (item.data as { metadata?: Record<string, unknown> }).metadata?.followUpSuggestions
+      );
+      if (messageMetadataSuggestions.length > 0) {
+        const messageTimestamp = toTimestamp(item.timestamp) ?? 0;
+        if (!latest || messageTimestamp > latest.timestamp) {
+          latest = {
+            suggestions: messageMetadataSuggestions,
+            timestamp: messageTimestamp,
+          };
+        }
+      }
       const tools = Array.isArray(item.data.tools)
         ? (item.data.tools as ToolExecutionRecord[])
         : [];
@@ -3389,6 +3537,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [sessionForTimeline, timelineItems]);
 
   const followUpSuggestions = latestFollowUp?.suggestions ?? [];
+  const fallbackFollowUpSuggestions = useMemo(() => {
+    const prewarmSuggestions = sanitizeSuggestionList(
+      sessionForTimeline?.sessionContext?.prewarmExamplePhrases
+    );
+    if (prewarmSuggestions.length > 0) {
+      return prewarmSuggestions;
+    }
+    const learnedSuggestions = sanitizeSuggestionList(suggestedPhrases?.examplePhrases);
+    if (learnedSuggestions.length > 0) {
+      return learnedSuggestions;
+    }
+    return sanitizeSuggestionList(examplePhrases);
+  }, [
+    examplePhrases,
+    sessionForTimeline?.sessionContext?.prewarmExamplePhrases,
+    suggestedPhrases?.examplePhrases,
+  ]);
+  const visibleFollowUpSuggestions =
+    followUpSuggestions.length > 0
+      ? followUpSuggestions
+      : awaitingUserMessage
+        ? fallbackFollowUpSuggestions
+        : [];
   const showFollowUpSuggestions = !isVoiceMode;
 
   const handleFollowUpSuggestionClick = useCallback(
@@ -5483,7 +5654,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
             suggestedFollowUps:
-              !showFollowUpSuggestions || stopAvailable ? [] : followUpSuggestions,
+              !showFollowUpSuggestions || (stopAvailable && !awaitingUserMessage)
+                ? []
+                : visibleFollowUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           quotaNotice={providerQuotaNotice ?? undefined}
