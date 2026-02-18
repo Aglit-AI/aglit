@@ -711,6 +711,33 @@ function handleMessage(message) {
       });
       break;
 
+    case 'dispatchKeyEvent':
+      sendMessage({
+        type: 'dispatchKeyEvent',
+        tabId: message.tabId,
+        keyEventType: message.keyEventType,
+        key: message.key,
+        code: message.code,
+        text: message.text,
+        windowsVirtualKeyCode: message.windowsVirtualKeyCode,
+        nativeVirtualKeyCode: message.nativeVirtualKeyCode,
+        modifiers: message.modifiers,
+        requestId: message.requestId,
+        auth: createMessageAuth('dispatchKeyEvent'),
+      });
+      break;
+
+    case 'sendDebuggerCommand':
+      sendMessage({
+        type: 'sendDebuggerCommand',
+        tabId: message.tabId,
+        method: message.method,
+        params: message.params,
+        requestId: message.requestId,
+        auth: createMessageAuth('sendDebuggerCommand'),
+      });
+      break;
+
     case 'download':
       // Forward download request to extension
       sendMessage({

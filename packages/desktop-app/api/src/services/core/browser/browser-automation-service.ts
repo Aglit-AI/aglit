@@ -2584,6 +2584,31 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       };
 
+      const isDebuggerUnavailableError = (message: string): boolean => {
+        const normalized = message.trim().toLowerCase();
+        if (!normalized) {
+          return false;
+        }
+
+        const availabilityMarkers = [
+          'chrome extension not available',
+          'no active tab found',
+          'tab not found',
+          'no tab with id',
+          'cannot attach',
+          'already attached',
+          'inspected target',
+          'target closed',
+          'debugger is not attached',
+          'no debuggee',
+          'detached',
+          'session closed',
+          'context closed',
+        ];
+
+        return availabilityMarkers.some(marker => normalized.includes(marker));
+      };
+
       try {
         if (shouldClear) {
           const clearResult = await this.chromeExtensionService.executeJavaScript(
@@ -2669,7 +2694,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       } catch (error) {
         const cdpError = error instanceof Error ? error.message : String(error);
-        return await runSyntheticFallback(cdpError);
+        if (isDebuggerUnavailableError(cdpError)) {
+          return await runSyntheticFallback(cdpError);
+        }
+        return {
+          success: false,
+          error: cdpError || 'CDP typing failed',
+          typedText: text,
+          typingMethod: 'cdp-failed',
+        };
       }
     }
     if (this.isDesktopAutomationSession(sessionId)) {

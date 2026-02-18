@@ -69,13 +69,13 @@ type NormalizedInput = GoogleAnalyticsToolInput & {
 };
 
 const BASE_URL = 'https://analytics.google.com/analytics/web/';
-const DEFAULT_WAIT_MS = 1500;
-const MAX_WAIT_MS = 6000;
+const DEFAULT_WAIT_MS = 800;
+const MAX_WAIT_MS = 4000;
 const NAVIGATION_TIMEOUT_MS = 95_000;
 const BROWSER_NAV_TIMEOUT_MS = 60_000;
 const SCRIPT_TIMEOUT_MS = 25_000;
-const RESPONSE_POLL_INTERVAL_MS = 1500;
-const RESPONSE_POLL_ATTEMPTS = 16;
+const RESPONSE_POLL_INTERVAL_MS = 20_000;
+const RESPONSE_POLL_ATTEMPTS = 6;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -396,9 +396,9 @@ const findAdvisorInput = async (
 };
 
 /**
- * Open advisor, click the input, type the query via CDP, and submit.
- * Uses real keyboard input (CDP type_text) instead of synthetic DOM events,
- * which is critical for Angular Material forms.
+ * Open advisor and submit the query.
+ * Primary path: real keyboard typing via p1_browser type_text (CDP) + Enter submit.
+ * Fallback path: synthetic execCommand/value-set typing + send click.
  */
 const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskResult> => {
   const info = await findAdvisorInput(windowId);
@@ -411,35 +411,50 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
     };
   }
 
-  // Click the input field to focus it
+  // Click the input field to focus it via CDP
   await browserClick(
     windowId,
     info.inputCenter.x,
     info.inputCenter.y,
     'Click Analytics Advisor input'
   );
-  await sleep(200);
+  await sleep(300);
 
-  // Type the query and press Enter to submit.
-  // The browser automation service now tries real CDP Input.dispatchKeyEvent for Enter
-  // in extension mode, falling back to synthetic JS events.
-  await browserTypeText(
+  // Primary path: real typing via CDP-backed browser type_text, then Enter submit.
+  try {
+    const typeResult = await browserTypeText(
+      windowId,
+      query,
+      { submit: true, clear: true },
+      'Type Analytics Advisor query with real keyboard and press Enter'
+    );
+    const typeError =
+      (typeof typeResult?.error === 'string' && typeResult.error.trim()) ||
+      (typeof typeResult?.message === 'string' && typeResult.message.trim()) ||
+      '';
+    const hasTypeFailure =
+      Boolean(typeError) || typeResult?.isError === true || typeResult?.success === false;
+
+    if (!hasTypeFailure) {
+      return {
+        advisorOpened: true,
+        querySubmitted: true,
+        advisorQuery: query,
+        openMethod: info.openMethod,
+        inputMethod: 'type_text',
+        submitMethod: 'enter-key',
+      };
+    }
+  } catch {
+    // Fall through to synthetic fallback below.
+  }
+
+  // Fallback path: synthetic typing script + send click (or Enter if no send button).
+  const submitResult = await runBrowserScript(
     windowId,
-    query,
-    { submit: true, clear: true },
-    'Type query and submit in Analytics Advisor'
-  );
-
-  let submitMethod = 'type-text-enter';
-
-  // Wait briefly, then check if the query was actually submitted by looking for
-  // the send button. If it's still visible and enabled, the Enter didn't work —
-  // click it as a fallback.
-  await sleep(800);
-
-  const sendInfo = await runBrowserScript(
-    windowId,
-    `(() => {
+    `(async () => {
+      const delay = ms => new Promise(r => setTimeout(r, ms));
+      const query = ${JSON.stringify(query)};
       const visible = el => {
         if (!(el instanceof HTMLElement)) return false;
         const s = getComputedStyle(el);
@@ -452,78 +467,121 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
         return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + Math.min(20, r.height / 2)) };
       };
 
-      // Check if the input still has text (meaning Enter didn't submit)
+      // Find the focused input
       const inputSels = [
         'material-input.chat-input textarea',
         'textarea.textarea.input-area',
         'textarea[placeholder*="Type message" i]',
         'textarea[placeholder*="message" i]',
+        'textarea',
       ];
-      let inputStillHasText = false;
+      let input = null;
       for (const sel of inputSels) {
         try {
           const el = document.querySelector(sel);
-          if (el && visible(el) && (el.value || el.textContent || '').trim().length > 0) {
-            inputStillHasText = true;
-            break;
-          }
+          if (el && visible(el)) { input = el; break; }
         } catch {}
       }
+      if (!input) return { ok: false, reason: 'Input not found after click' };
 
-      if (!inputStillHasText) {
-        // Input is empty — Enter worked, query was submitted
-        return { submitted: true };
+      // Focus and clear the input
+      input.focus();
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      await delay(100);
+
+      // Use execCommand insertText — this triggers Angular's change detection
+      document.execCommand('insertText', false, query);
+      await delay(200);
+
+      // Verify the text was inserted
+      const currentValue = (input.value || input.textContent || '').trim();
+      if (!currentValue) {
+        // execCommand didn't work, fall back to direct value set + Angular-specific events
+        input.value = query;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        // Also try Angular's ngModelChange pattern
+        const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
+          window.HTMLTextAreaElement.prototype, 'value'
+        )?.set;
+        if (nativeInputValueSetter) {
+          nativeInputValueSetter.call(input, query);
+          input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        }
+        await delay(200);
       }
 
-      // Enter didn't work — find the send button to click
+      // Find the send button
       const sendSels = [
         'material-button.send-button button',
         'material-button.send-button',
         'material-button[aria-label*="send" i]',
         'button[aria-label*="Send" i]',
         '[role="button"][aria-label*="Send" i]',
-        'button[title*="Send" i]',
-        'button[data-testid*="send" i]',
       ];
-
-      const panel = document.querySelector('analytics-chat-panel, [role="dialog"], aside, section') || document.body;
+      const panelRoot = input.closest('analytics-chat-panel, [role="dialog"], aside, section') || document.body;
+      let sendCenter = null;
+      let sendSelector = null;
       for (const sel of sendSels) {
         try {
-          const el = panel.querySelector(sel);
-          if (el && visible(el)) return { submitted: false, sendCenter: center(el), selector: sel };
+          const el = panelRoot.querySelector(sel);
+          if (el && visible(el)) {
+            sendCenter = center(el);
+            sendSelector = sel;
+            break;
+          }
         } catch {}
       }
-
-      const buttons = Array.from(panel.querySelectorAll('button, [role="button"], material-button'));
-      for (const btn of buttons) {
-        if (!(btn instanceof HTMLElement) || !visible(btn)) continue;
-        const text = [
-          btn.getAttribute('aria-label') || '',
-          btn.getAttribute('title') || '',
-          btn.textContent || '',
-        ].join(' ').toLowerCase();
-        if (/send|submit|ask/i.test(text)) {
-          return { submitted: false, sendCenter: center(btn), selector: 'nearby-send' };
+      if (!sendCenter) {
+        // Try finding any send-like button
+        const buttons = Array.from(panelRoot.querySelectorAll('button, [role="button"], material-button'));
+        for (const btn of buttons) {
+          if (!(btn instanceof HTMLElement) || !visible(btn)) continue;
+          const text = [btn.getAttribute('aria-label')||'', btn.getAttribute('title')||'', btn.textContent||''].join(' ').toLowerCase();
+          if (/send|submit/i.test(text)) {
+            sendCenter = center(btn);
+            sendSelector = 'nearby-send';
+            break;
+          }
         }
       }
 
-      return { submitted: false, noSendButton: true };
+      return {
+        ok: true,
+        textInserted: currentValue.length > 0 ? 'execCommand' : 'valueSetter',
+        sendCenter,
+        sendSelector,
+        inputValue: (input.value || '').slice(0, 50),
+      };
     })()`,
-    'Check if query was submitted or find send button',
-    8000
+    'Type query and find send button',
+    15_000
   );
 
-  if (sendInfo && !sendInfo.submitted && sendInfo.sendCenter) {
-    // Enter didn't work — click the send button via CDP as fallback
+  if (!submitResult?.ok) {
+    return {
+      advisorOpened: true,
+      querySubmitted: false,
+      reason: submitResult?.reason || 'Failed to type query in advisor input.',
+    };
+  }
+
+  let submitMethod = 'click-send';
+
+  // Click the send button
+  if (submitResult.sendCenter) {
     await browserClick(
       windowId,
-      sendInfo.sendCenter.x,
-      sendInfo.sendCenter.y,
-      'Click send button (Enter fallback)'
+      submitResult.sendCenter.x,
+      submitResult.sendCenter.y,
+      'Click send button'
     );
-    submitMethod = 'cdp-click-send:' + (sendInfo.selector || 'send');
-  } else if (sendInfo?.submitted) {
-    submitMethod = 'enter-cdp';
+    submitMethod = 'click-send';
+  } else {
+    // No send button found — try Enter via type_text as last resort
+    await browserTypeText(windowId, '', { submit: true, clear: false }, 'Press Enter to submit');
+    submitMethod = 'enter-key';
   }
 
   return {
@@ -531,7 +589,7 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
     querySubmitted: true,
     advisorQuery: query,
     openMethod: info.openMethod,
-    inputMethod: info.inputSelector || 'cdp-click',
+    inputMethod: submitResult.textInserted || 'synthetic-fallback',
     submitMethod,
   };
 };
@@ -544,58 +602,120 @@ const pollAdvisorResponse = async (windowId: string, originalQuery: string): Pro
   const readCode = `(() => {
     const clean = s => String(s || '').replace(/\\s+/g, ' ').trim();
 
-    // Look for the advisor's response container — GA uses analytics-chat-panel
-    const containerSels = [
+    const visible = el => {
+      if (!(el instanceof HTMLElement)) return false;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+    };
+
+    const panelSelectors = [
       'analytics-chat-panel',
-      '[data-message-author-role="assistant"]',
-      '[data-message-author-role="model"]',
-      'article',
-      '[role="article"]',
-      'div[aria-live="polite"]',
-      'section[aria-live]',
+      'ads-guide',
+      '[class*="analytics-chat" i]',
+      '[class*="advisor-panel" i]',
+      '[class*="assistant-panel" i]',
+      '[data-testid*="advisor" i]',
     ];
 
     let panelRoot = null;
-    for (const sel of containerSels) {
-      const el = document.querySelector(sel);
-      if (el) { panelRoot = el; break; }
+    for (const sel of panelSelectors) {
+      try {
+        const el = document.querySelector(sel);
+        if (el && visible(el)) {
+          panelRoot = el;
+          break;
+        }
+      } catch {}
     }
 
-    const scope = panelRoot || document.body;
-
-    // Capture the full innerHTML of the advisor panel for the response
-    const panelHtml = panelRoot ? panelRoot.innerHTML : '';
-
-    // Also extract text for stability detection
-    const nodes = Array.from(scope.querySelectorAll('p, li, div, span, pre, td'));
-    const greetings = ["hi, i'm analytics", "what can i help", "type message", "send"];
-
-    const texts = [];
-    const seen = new Set();
-    for (const node of nodes) {
-      if (node.querySelector('p, li, div, pre, td')) continue;
-      const t = clean(node.textContent);
-      if (t.length < 5) continue;
-      if (seen.has(t)) continue;
-      seen.add(t);
-      const lower = t.toLowerCase();
-      if (greetings.some(g => lower.includes(g))) continue;
-      texts.push(t);
+    if (!panelRoot) {
+      const input = document.querySelector('material-input.chat-input textarea, textarea.textarea.input-area, textarea[placeholder*="Type message" i]');
+      if (input) {
+        let parent = input.parentElement;
+        for (let i = 0; i < 8 && parent; i += 1) {
+          if (visible(parent) && parent.innerText && parent.innerText.length > 80) {
+            panelRoot = parent;
+            break;
+          }
+          parent = parent.parentElement;
+        }
+      }
     }
 
+    if (!panelRoot) {
+      return { text: '', html: '', candidateCount: 0, totalScanned: 0, reason: 'advisor_panel_not_found' };
+    }
+
+    const panelHtml = String(panelRoot.innerHTML || '').slice(0, 50000);
     const queryLower = clean(${JSON.stringify(originalQuery)}).toLowerCase();
-    const filtered = texts.filter(t => {
-      const lower = t.toLowerCase();
-      return lower !== queryLower && !lower.startsWith(queryLower);
-    });
 
-    const best = filtered.sort((a, b) => b.length - a.length)[0] || '';
+    const assistantSelectors = [
+      '[data-message-author-role="assistant"]',
+      '[data-message-author-role="model"]',
+      '[data-author-role="assistant"]',
+      '[data-author="assistant"]',
+      '[class*="assistant-message" i]',
+      '[class*="message-assistant" i]',
+      '[class*="model-message" i]',
+      '[class*="assistant-response" i]',
+      '[class*="advisor-response" i]',
+    ];
+
+    const assistantNodes = [];
+    for (const sel of assistantSelectors) {
+      try {
+        for (const el of Array.from(panelRoot.querySelectorAll(sel))) {
+          if (visible(el)) assistantNodes.push(el);
+        }
+      } catch {}
+    }
+
+    const extractTexts = nodes => {
+      const out = [];
+      const seen = new Set();
+      const noise = [
+        "hi, i'm analytics",
+        'what can i help',
+        'type message',
+        'analytics intelligence',
+        'try asking',
+      ];
+
+      for (const node of nodes) {
+        const t = clean(node.textContent);
+        if (t.length < 8) continue;
+        const lower = t.toLowerCase();
+        if (noise.some(n => lower.includes(n))) continue;
+        if (lower === queryLower || lower.startsWith(queryLower)) continue;
+        if (seen.has(t)) continue;
+        seen.add(t);
+        out.push(t);
+      }
+      return out;
+    };
+
+    let assistantTexts = extractTexts(assistantNodes);
+
+    // If explicit assistant nodes aren't present, fall back to message-like nodes
+    // inside the advisor panel only (never full document body).
+    if (assistantTexts.length === 0) {
+      const fallbackNodes = Array.from(
+        panelRoot.querySelectorAll('p, li, span, pre, td, [class*="message" i], [class*="response" i], [role="article"], article')
+      ).filter(visible);
+      assistantTexts = extractTexts(fallbackNodes);
+    }
+
+    // Prefer latest substantial assistant message after query-like echoes.
+    const withData = assistantTexts.filter(t => /\\d/.test(t));
+    const ranked = (withData.length > 0 ? withData : assistantTexts).sort((a, b) => b.length - a.length);
+    const best = ranked[0] || '';
 
     return {
       text: best,
       html: panelHtml,
-      candidateCount: filtered.length,
-      totalScanned: nodes.length,
+      candidateCount: assistantTexts.length,
+      totalScanned: assistantNodes.length,
     };
   })()`;
 
@@ -638,10 +758,10 @@ const pollAdvisorResponse = async (windowId: string, originalQuery: string): Pro
     responseFound: bestResponse.length > 0,
     responseText: bestResponse || undefined,
     responseHtml: bestHtml || undefined,
-    responseMethod: 'execute-javascript-poll',
+    responseMethod: 'assistant-message-poll',
     reason: bestResponse
       ? undefined
-      : 'Advisor response not visible after polling. The query was submitted successfully.',
+      : 'Assistant message not found in Analytics Advisor panel after polling.',
   };
 };
 
