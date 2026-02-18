@@ -236,6 +236,63 @@ function extractCallToolResult(response) {
   return response && response.data && response.data.result ? response.data.result : null;
 }
 
+function extractDeferredToolUseFilePath(callToolResult) {
+  if (!callToolResult || typeof callToolResult !== 'object') {
+    return '';
+  }
+  const meta =
+    callToolResult._meta && typeof callToolResult._meta === 'object' ? callToolResult._meta : null;
+  if (meta && typeof meta.toolUseFilePath === 'string' && meta.toolUseFilePath.trim()) {
+    return meta.toolUseFilePath.trim();
+  }
+  const text = extractJsonText(callToolResult);
+  const match = text.match(/^\s*Result file:\s*(.+)\s*$/im);
+  return match && match[1] ? match[1].trim() : '';
+}
+
+async function waitForDeferredToolResult({ toolUseFilePath, timeoutMs, pollMs = 400 }) {
+  const deadline = Date.now() + Math.max(1_000, timeoutMs);
+  while (Date.now() < deadline) {
+    const toolUseEntry = readJsonObjectFileSafe(toolUseFilePath);
+    const metadata =
+      toolUseEntry && typeof toolUseEntry.metadata === 'object' ? toolUseEntry.metadata : null;
+    const isExecuting = metadata ? metadata.isExecuting === true : false;
+    const response =
+      toolUseEntry && toolUseEntry.response && typeof toolUseEntry.response === 'object'
+        ? toolUseEntry.response
+        : null;
+    if (!isExecuting && response) {
+      return response;
+    }
+    await sleep(Math.max(100, pollMs));
+  }
+  throw new Error(
+    `Timed out waiting for deferred tool result after ${Math.round(
+      Math.max(1_000, timeoutMs) / 1000
+    )}s`
+  );
+}
+
+async function resolveDeferredToolResultIfNeeded({ callToolResult, timeoutMs }) {
+  if (!callToolResult || typeof callToolResult !== 'object' || callToolResult.isError !== true) {
+    return callToolResult;
+  }
+
+  const meta =
+    callToolResult._meta && typeof callToolResult._meta === 'object' ? callToolResult._meta : null;
+  const isDeferred = Boolean(meta && meta.deferred === true && meta.isExecuting === true);
+  if (!isDeferred) {
+    return callToolResult;
+  }
+
+  const toolUseFilePath = extractDeferredToolUseFilePath(callToolResult);
+  if (!toolUseFilePath || !fileExists(toolUseFilePath)) {
+    return callToolResult;
+  }
+
+  return await waitForDeferredToolResult({ toolUseFilePath, timeoutMs });
+}
+
 function readJsonObjectFileSafe(filePath) {
   try {
     const raw = fs.readFileSync(filePath, 'utf8');
@@ -2274,7 +2331,11 @@ async function main() {
       context: { agentId, sessionId },
     },
   });
-  const trResult = transcribe.data && transcribe.data.result ? transcribe.data.result : null;
+  const initialTrResult = transcribe.data && transcribe.data.result ? transcribe.data.result : null;
+  const trResult = await resolveDeferredToolResultIfNeeded({
+    callToolResult: initialTrResult,
+    timeoutMs: 600_000,
+  });
   if (!trResult || trResult.isError) {
     const text = trResult ? extractJsonText(trResult) : '';
     fail(`p1_office transcribe failed${text ? `: ${text.slice(0, 400)}` : ''}`);

@@ -39,6 +39,16 @@ const REQUIRED_SWIFTPM_BUNDLES = [
   'MisakiSwift_MisakiSwift.bundle',
   'ZIPFoundation_ZIPFoundation.bundle',
 ];
+const THIRD_PARTY_DYNAMIC_MANIFESTS = [
+  {
+    name: 'kokoro-ios',
+    manifestPath: path.join(helperSourceDir, '.build', 'checkouts', 'kokoro-ios', 'Package.swift'),
+  },
+  {
+    name: 'MisakiSwift',
+    manifestPath: path.join(helperSourceDir, '.build', 'checkouts', 'MisakiSwift', 'Package.swift'),
+  },
+];
 
 function log(message) {
   console.log(`[kokoro-tts-helper] ${message}`);
@@ -194,10 +204,13 @@ function ensureSwiftBinary() {
   }
 
   const missingArtifacts = inspectBuildArtifacts().missing;
+  const binaryDeps = resolveBinaryDeps(binaryPath);
+  const linksDynamicKokoroDeps = binaryDeps.needsKokoroSwift || binaryDeps.needsMisakiSwift;
   const shouldRebuild =
     forceRebuild() ||
     needsRebuild(binaryPath, helperSourceDir, 'kokoro-tts-helper') ||
-    missingArtifacts.length > 0;
+    missingArtifacts.length > 0 ||
+    linksDynamicKokoroDeps;
 
   if (!shouldRebuild) {
     ensureMetallibBundlePresent();
@@ -207,6 +220,24 @@ function ensureSwiftBinary() {
   if (missingArtifacts.length > 0) {
     log(`Missing build artifacts detected, rebuilding:\n  - ${missingArtifacts.join('\n  - ')}`);
   }
+  if (linksDynamicKokoroDeps) {
+    log(
+      'Helper currently links dynamic Kokoro/Misaki dylibs; rebuilding with static-linked Swift packages to avoid MLX runtime duplication.'
+    );
+  }
+
+  const resolveResult = spawnSync('swift', ['package', 'resolve'], {
+    cwd: helperSourceDir,
+    stdio: 'inherit',
+  });
+  if (resolveResult.error) {
+    throw new Error(`Failed to run "swift package resolve": ${resolveResult.error.message}`);
+  }
+  if (resolveResult.status !== 0) {
+    throw new Error('Failed to resolve Swift package dependencies for kokoro-tts-helper.');
+  }
+
+  patchThirdPartyDynamicManifests();
 
   const buildArgs = ['build'];
   if (!isDevBuild) {
@@ -230,6 +261,14 @@ function ensureSwiftBinary() {
 
   if (!fs.existsSync(binaryPath)) {
     throw new Error(`Kokoro TTS helper binary not found after build: ${binaryPath}`);
+  }
+
+  const postBuildDeps = resolveBinaryDeps(binaryPath);
+  if (postBuildDeps.needsKokoroSwift || postBuildDeps.needsMisakiSwift) {
+    throw new Error(
+      'Kokoro helper still links dynamic Kokoro/Misaki dylibs after rebuild. ' +
+        'This can load duplicate MLX runtimes and cause synthesis crashes.'
+    );
   }
 
   const remainingMissing = inspectBuildArtifacts().missing;
@@ -277,6 +316,16 @@ function copyBinaryToDist() {
     const dest = path.join(outputDir, name);
     fs.copyFileSync(src, dest);
     fs.chmodSync(dest, 0o755);
+  }
+  const staleDylibs = ['libKokoroSwift.dylib', 'libMisakiSwift.dylib'];
+  for (const dylibName of staleDylibs) {
+    const shouldExist = dylibsToCopy.some(item => item.name === dylibName);
+    if (!shouldExist) {
+      const stalePath = path.join(outputDir, dylibName);
+      if (fs.existsSync(stalePath)) {
+        fs.rmSync(stalePath, { force: true });
+      }
+    }
   }
 
   // Copy metallib bundle (remove existing to avoid nested copy)
@@ -329,6 +378,28 @@ function copyBinaryToDist() {
   }
 
   log(`Helper copied to ${outputBinaryPath}`);
+}
+
+function patchThirdPartyDynamicManifests() {
+  for (const { name, manifestPath } of THIRD_PARTY_DYNAMIC_MANIFESTS) {
+    if (!fs.existsSync(manifestPath)) {
+      continue;
+    }
+    const original = fs.readFileSync(manifestPath, 'utf8');
+    if (!original.includes('type: .dynamic')) {
+      continue;
+    }
+    const patched = original.replace(/^(\s*)type:\s*\.dynamic,\s*$/gm, '');
+    if (patched !== original) {
+      try {
+        fs.chmodSync(manifestPath, 0o644);
+      } catch {
+        // Best-effort: SwiftPM checkouts can be read-only; write may still work on some setups.
+      }
+      fs.writeFileSync(manifestPath, patched, 'utf8');
+      log(`Patched ${name} manifest to static/automatic library type.`);
+    }
+  }
 }
 
 function ensureModelFiles() {
