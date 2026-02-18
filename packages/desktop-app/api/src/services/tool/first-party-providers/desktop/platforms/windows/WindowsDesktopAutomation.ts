@@ -74,6 +74,62 @@ namespace NativeAutomation {
 }
 `;
 const POWERSHELL_HELPERS = String.raw`
+function Resolve-DesktopAutomationAlias {
+  param([string]$value)
+  if ([string]::IsNullOrWhiteSpace($value)) {
+    return $null
+  }
+
+  $normalized = $value.Trim().ToLowerInvariant()
+  if ($normalized -eq 'org.blenderfoundation.blender') {
+    $programFiles = $env:ProgramFiles
+    if (-not $programFiles) { $programFiles = 'C:\Program Files' }
+    $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    if (-not $programFilesX86) { $programFilesX86 = 'C:\Program Files (x86)' }
+    $candidates = @()
+    $roots = @(
+      (Join-Path $programFiles 'Blender Foundation'),
+      (Join-Path $programFilesX86 'Blender Foundation')
+    )
+    foreach ($root in $roots) {
+      if (-not (Test-Path -LiteralPath $root)) { continue }
+      try {
+        $dirs = Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue |
+          Sort-Object Name -Descending
+        foreach ($dir in $dirs) {
+          $candidates += (Join-Path $dir.FullName 'blender.exe')
+        }
+      } catch { }
+    }
+
+    if ($env:USERPROFILE) {
+      $candidates += (Join-Path $env:USERPROFILE 'scoop\apps\blender\current\blender.exe')
+    }
+
+    foreach ($candidate in $candidates) {
+      if (Test-Path -LiteralPath $candidate) {
+        return $candidate
+      }
+    }
+
+    return 'blender.exe'
+  }
+
+  if ($normalized -eq 'org.kde.kdenlive') {
+    return 'kdenlive.exe'
+  }
+
+  if ($normalized -eq 'gimp.gimp') {
+    return 'gimp.exe'
+  }
+
+  if ($normalized -eq 'musescore.musescore' -or $normalized -eq 'org.musescore.musescore') {
+    return 'musescore.exe'
+  }
+
+  return $null
+}
+
 function Get-DesktopAutomationTargetInfo {
   param([string]$value)
   if ([string]::IsNullOrWhiteSpace($value)) {
@@ -82,6 +138,10 @@ function Get-DesktopAutomationTargetInfo {
       Path = $null
       ProcessName = $null
     }
+  }
+  $alias = Resolve-DesktopAutomationAlias $value
+  if ($alias) {
+    $value = $alias
   }
   if (Test-Path -LiteralPath $value) {
     try {

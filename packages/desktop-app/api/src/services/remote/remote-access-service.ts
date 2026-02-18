@@ -627,6 +627,7 @@ export class RemoteAccessService extends EventEmitter {
     this.remoteChatServerPromise = (async () => {
       try {
         const handle = await ensureRemoteChatServerSingleton({ port, host: '127.0.0.1' });
+        process.env.REMOTE_CHAT_PORT = String(handle.port);
         this.remoteChatServer = { server: handle.server, port: handle.port };
         this.remoteChatBaseUrl = `http://127.0.0.1:${handle.port}`;
         this.log(`✅ [RemoteAccess] Remote chat server listening on ${this.remoteChatBaseUrl}`);

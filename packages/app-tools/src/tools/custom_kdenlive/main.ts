@@ -116,6 +116,19 @@ const hasCommand = command => {
   }
 };
 
+const runCommand = command => {
+  try {
+    execSync(command, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 const safeWhich = names => {
   for (const name of names) {
     if (!hasCommand(name)) continue;
@@ -167,6 +180,80 @@ const resolveKdenliveExecutable = explicitPath => {
   }
 
   return safeWhich(['kdenlive']);
+};
+
+const installKdenliveBinary = explicitPath => {
+  if (resolveKdenliveExecutable(explicitPath)) {
+    return { installed: true, attempts: [] };
+  }
+
+  const commands = [];
+  if (process.platform === 'win32') {
+    if (hasCommand('winget')) {
+      commands.push({
+        method: 'winget',
+        command:
+          'winget install --id KDE.Kdenlive --exact --accept-source-agreements --accept-package-agreements --silent',
+      });
+    }
+    if (hasCommand('choco')) {
+      commands.push({ method: 'choco', command: 'choco install kdenlive -y' });
+    }
+    if (hasCommand('scoop')) {
+      commands.push({ method: 'scoop', command: 'scoop install kdenlive' });
+    }
+  } else if (process.platform === 'darwin') {
+    if (hasCommand('brew')) {
+      commands.push({ method: 'brew', command: 'brew install --cask kdenlive' });
+    }
+  } else {
+    if (hasCommand('flatpak')) {
+      commands.push({ method: 'flatpak', command: 'flatpak install -y flathub org.kde.kdenlive' });
+    }
+    if (hasCommand('apt-get')) {
+      commands.push({ method: 'apt-get', command: 'apt-get install -y kdenlive' });
+    }
+    if (hasCommand('dnf')) {
+      commands.push({ method: 'dnf', command: 'dnf install -y kdenlive' });
+    }
+    if (hasCommand('pacman')) {
+      commands.push({ method: 'pacman', command: 'pacman -S --noconfirm kdenlive' });
+    }
+  }
+
+  const attempts = [];
+  for (const candidate of commands) {
+    attempts.push(candidate.method);
+    const ok = runCommand(candidate.command);
+    if (!ok) continue;
+    if (resolveKdenliveExecutable(explicitPath)) {
+      return { installed: true, attempts };
+    }
+  }
+
+  return { installed: false, attempts };
+};
+
+const ensureKdenliveExecutable = explicitPath => {
+  const existing = resolveKdenliveExecutable(explicitPath);
+  if (existing) {
+    return { kdenlivePath: existing, installedNow: false, attempts: [] };
+  }
+
+  const installResult = installKdenliveBinary(explicitPath);
+  const resolved = resolveKdenliveExecutable(explicitPath);
+  if (resolved) {
+    return {
+      kdenlivePath: resolved,
+      installedNow: installResult.installed,
+      attempts: installResult.attempts,
+    };
+  }
+
+  const attempted = installResult.attempts.length ? installResult.attempts.join(', ') : 'none';
+  throw new Error(
+    `Kdenlive is not installed and auto-install did not complete (attempted: ${attempted}).`
+  );
 };
 
 const resolveFfmpegExecutable = (explicitPath, kdenlivePath) => {
@@ -769,9 +856,9 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const kdenlivePath = resolveKdenliveExecutable(input.kdenlivePath);
-  const ffmpegPath = resolveFfmpegExecutable(input.ffmpegPath, kdenlivePath);
-  const ffprobePath = resolveFfprobeExecutable(input.ffprobePath, ffmpegPath, kdenlivePath);
+  let kdenlivePath = resolveKdenliveExecutable(input.kdenlivePath);
+  let ffmpegPath = resolveFfmpegExecutable(input.ffmpegPath, kdenlivePath);
+  let ffprobePath = resolveFfprobeExecutable(input.ffprobePath, ffmpegPath, kdenlivePath);
 
   const output = {
     success: true,
@@ -786,6 +873,17 @@ const run = async () => {
   };
 
   try {
+    if (input.action !== 'check_install' && !kdenlivePath) {
+      const ensured = ensureKdenliveExecutable(input.kdenlivePath);
+      kdenlivePath = ensured.kdenlivePath;
+      ffmpegPath = resolveFfmpegExecutable(input.ffmpegPath, kdenlivePath);
+      ffprobePath = resolveFfprobeExecutable(input.ffprobePath, ffmpegPath, kdenlivePath);
+      output.installed = true;
+      output.kdenlivePath = kdenlivePath;
+      output.ffmpegPath = ffmpegPath;
+      output.ffprobePath = ffprobePath;
+    }
+
     if (input.action === 'check_install') {
       output.message = kdenlivePath
         ? 'Kdenlive detected.'

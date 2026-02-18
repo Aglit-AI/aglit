@@ -518,10 +518,15 @@ const startRemoteChatServerWithApp = async (
 
   return new Promise<RemoteChatServerHandle>((resolve, reject) => {
     const server = app.listen(port, host, () => {
+      const address = server.address();
+      const actualPort =
+        address && typeof address === 'object' && typeof address.port === 'number'
+          ? address.port
+          : port;
       console.log(`💬 Remote Chat Server running on http://${host}:${port}`);
       const handle: RemoteChatServerHandle = {
         server,
-        port,
+        port: actualPort,
         host,
         app,
         setApp: (nextApp: Application) => {
@@ -549,6 +554,13 @@ const startRemoteChatServerWithApp = async (
   });
 };
 
+const isAddressInUseError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  const err = error as NodeJS.ErrnoException;
+  return err.code === 'EADDRINUSE';
+};
 export async function startRemoteChatServer(config: RemoteChatServerConfig = {}) {
   const app = createRemoteChatServer(config);
   const handle = await startRemoteChatServerWithApp(app, config);
@@ -585,7 +597,18 @@ export async function ensureRemoteChatServerSingleton(
     }
 
     const app = createRemoteChatServer(config);
-    const handle = await startRemoteChatServerWithApp(app, { port, host });
+    let handle: RemoteChatServerHandle;
+    try {
+      handle = await startRemoteChatServerWithApp(app, { port, host });
+    } catch (error) {
+      if (!isAddressInUseError(error) || port === 0) {
+        throw error;
+      }
+
+      console.warn(`[RemoteChat] Port ${port} is already in use, retrying with an ephemeral port.`);
+      const fallbackApp = createRemoteChatServer(config);
+      handle = await startRemoteChatServerWithApp(fallbackApp, { port: 0, host });
+    }
     state.handle = handle;
     return handle;
   })().finally(() => {

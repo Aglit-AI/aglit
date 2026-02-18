@@ -1047,6 +1047,151 @@ const ensureDate = (value: Date | string | number): Date => {
   return new Date();
 };
 
+const resolveTimestampMs = (value: unknown): number => {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : Number.NaN;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : Number.NaN;
+  }
+  return Number.NaN;
+};
+
+const resolveLatestAssistantFinalMessageMs = (messages: SessionMessage[]): number | null => {
+  let latestMs: number | null = null;
+  messages.forEach(message => {
+    if (!message || message.role !== 'assistant') {
+      return;
+    }
+    const metadata = asRecord(message.metadata);
+    const isFinalMessage =
+      message.messageType === 'message' || metadata?.fromRespondToUserTool === true;
+    if (!isFinalMessage) {
+      return;
+    }
+    const timestampMs = resolveTimestampMs(message.timestamp);
+    if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
+      return;
+    }
+    if (latestMs === null || timestampMs > latestMs) {
+      latestMs = timestampMs;
+    }
+  });
+  return latestMs;
+};
+
+const normalizeExecutingToolRecord = ({
+  execution,
+  nowMs,
+  latestAssistantFinalMessageMs,
+  awaitingUserMessage,
+  forceComplete = false,
+}: {
+  execution: ToolExecutionRecord;
+  nowMs: number;
+  latestAssistantFinalMessageMs: number | null;
+  awaitingUserMessage: boolean;
+  forceComplete?: boolean;
+}): ToolExecutionRecord => {
+  const executionStatus = execution.toolExecutionContext?.status;
+  const metadata = asRecord(execution.metadata);
+  const metadataExecuting = metadata?.isExecuting === true;
+  const isExecuting = executionStatus === 'executing' || metadataExecuting;
+  if (!isExecuting) {
+    return execution;
+  }
+
+  const args = asRecord(execution.arguments);
+  const actionFromArgs = typeof args?.action === 'string' ? args.action.trim().toLowerCase() : '';
+  const actionFromMetadata =
+    typeof metadata?.action === 'string' ? metadata.action.trim().toLowerCase() : '';
+  const action = actionFromArgs || actionFromMetadata;
+  const isFinalizationSystemAction =
+    execution.toolName === 'p1_system' &&
+    (action === 'wait_for_message' ||
+      action === 'request_clarification' ||
+      action === 'respond_to_user');
+  const pendingByMetadata =
+    typeof metadata?.approvalStatus === 'string' &&
+    metadata.approvalStatus.trim().toLowerCase() === 'pending';
+  const isPendingApproval = execution.approvalStatus === 'pending' || pendingByMetadata;
+  const timestampMs = resolveTimestampMs(execution.timestamp);
+  const startedBeforeFinalMessage =
+    latestAssistantFinalMessageMs !== null &&
+    (Number.isFinite(timestampMs)
+      ? timestampMs <= latestAssistantFinalMessageMs
+      : latestAssistantFinalMessageMs > 0);
+  const isStale =
+    Number.isFinite(timestampMs) && timestampMs > 0
+      ? nowMs - timestampMs >= EXECUTING_TOOL_ACTIVE_GRACE_MS
+      : true;
+  const shouldClearExecuting =
+    forceComplete ||
+    awaitingUserMessage ||
+    isPendingApproval ||
+    isFinalizationSystemAction ||
+    startedBeforeFinalMessage ||
+    isStale;
+  if (!shouldClearExecuting) {
+    return execution;
+  }
+
+  const nextMetadata: Record<string, unknown> = {
+    ...(metadata ?? {}),
+    isExecuting: false,
+  };
+
+  let nextStatus = executionStatus;
+  if (isPendingApproval) {
+    nextStatus = 'pending';
+  } else if (executionStatus === 'executing') {
+    nextStatus = 'completed';
+  }
+
+  const nextToolExecutionContext =
+    nextStatus && nextStatus !== executionStatus
+      ? ({
+          ...(execution.toolExecutionContext ?? {}),
+          status: nextStatus,
+        } as ToolExecutionRecord['toolExecutionContext'])
+      : execution.toolExecutionContext;
+
+  return {
+    ...execution,
+    metadata: nextMetadata,
+    ...(nextToolExecutionContext ? { toolExecutionContext: nextToolExecutionContext } : {}),
+  };
+};
+
+const normalizeConversationToolExecutions = ({
+  toolExecutions,
+  messages,
+  awaitingUserMessage,
+  forceComplete = false,
+}: {
+  toolExecutions: ToolExecutionRecord[];
+  messages: SessionMessage[];
+  awaitingUserMessage: boolean;
+  forceComplete?: boolean;
+}): ToolExecutionRecord[] => {
+  const nowMs = Date.now();
+  const latestAssistantFinalMessageMs = resolveLatestAssistantFinalMessageMs(messages);
+  return toolExecutions.map(execution =>
+    normalizeExecutingToolRecord({
+      execution,
+      nowMs,
+      latestAssistantFinalMessageMs,
+      awaitingUserMessage,
+      forceComplete,
+    })
+  );
+};
+
 const normalizeSessionEvent = (event: SessionEvent): SessionEvent => {
   if (event.kind === 'message') {
     const resolvedTimestamp = ensureDate(event.message.timestamp ?? event.timestamp);
@@ -1446,13 +1591,20 @@ const buildConversationFromEvents = (
     toolExecutions.push(pendingRecord);
   });
 
-  const hasPendingApproval = toolExecutions.some(
+  const awaitingUserMessage = context.sessionContext?.awaitingUserMessage === true;
+  const normalizedToolExecutions = normalizeConversationToolExecutions({
+    toolExecutions,
+    messages,
+    awaitingUserMessage,
+  });
+
+  const hasPendingApproval = normalizedToolExecutions.some(
     record => record.requiresApproval && record.approvalStatus === 'pending'
   );
 
   const sessionContext: SessionConversation['sessionContext'] = {
     ...context.sessionContext,
-    totalToolCalls: toolExecutions.length,
+    totalToolCalls: normalizedToolExecutions.length,
     hasPendingApproval,
   };
 
@@ -1468,7 +1620,7 @@ const buildConversationFromEvents = (
     lastActivity,
     title: displayTitle,
     messages,
-    toolExecutions,
+    toolExecutions: normalizedToolExecutions,
     pausedAction: null,
     sessionContext,
     liveStreamSnapshots: context.liveStreamSnapshots,
@@ -2986,43 +3138,21 @@ export function useChatDialogController({
     if (executions.length === 0) {
       return false;
     }
-
-    const now = Date.now();
-    return executions.some(execution => {
+    const normalized = normalizeConversationToolExecutions({
+      toolExecutions: executions,
+      messages: currentSession?.messages ?? [],
+      awaitingUserMessage: currentSession?.sessionContext?.awaitingUserMessage === true,
+    });
+    return normalized.some(execution => {
       const executionStatus = execution.toolExecutionContext?.status;
       const metadata = asRecord(execution.metadata);
-      const metadataExecuting = metadata?.isExecuting === true;
-      const isExecuting = executionStatus === 'executing' || metadataExecuting;
-      if (!isExecuting) {
-        return false;
-      }
-
-      const args = asRecord(execution.arguments);
-      const action = typeof args?.action === 'string' ? args.action : null;
-      if (
-        execution.toolName === 'p1_system' &&
-        (action === 'wait_for_message' ||
-          action === 'request_clarification' ||
-          action === 'respond_to_user')
-      ) {
-        return false;
-      }
-
-      const timestampValue = execution.timestamp;
-      const timestampMs =
-        timestampValue instanceof Date
-          ? timestampValue.getTime()
-          : typeof timestampValue === 'number' && Number.isFinite(timestampValue)
-            ? timestampValue
-            : typeof timestampValue === 'string'
-              ? Date.parse(timestampValue)
-              : Number.NaN;
-      if (Number.isFinite(timestampMs) && timestampMs > 0) {
-        return now - timestampMs < EXECUTING_TOOL_ACTIVE_GRACE_MS;
-      }
-      return true;
+      return executionStatus === 'executing' || metadata?.isExecuting === true;
     });
-  }, [currentSession?.toolExecutions]);
+  }, [
+    currentSession?.messages,
+    currentSession?.sessionContext?.awaitingUserMessage,
+    currentSession?.toolExecutions,
+  ]);
 
   // Note: hydratingSession is intentionally NOT included here.
   // It's returned separately so UI can decide when to show loading indicators
@@ -6039,6 +6169,64 @@ export function useChatDialogController({
             }
             return nextSession;
           });
+        }
+        awaitingUserMessageRef.current[trackedSessionId] = true;
+        updateLocalSessionContext(trackedSessionId, {
+          awaitingUserMessage: true,
+          hiddenUntilUserMessage: false,
+          prewarmGreeting: null,
+          prewarmExamplePhrases: [],
+        });
+        updateAwaitingUserMessageState(trackedSessionId);
+        markSessionActive(trackedSessionId, {
+          isStreaming: false,
+          lastActivity: Date.now(),
+        });
+
+        setCurrentSession(prev => {
+          if (!prev) {
+            return prev;
+          }
+          const normalizedTools = normalizeConversationToolExecutions({
+            toolExecutions: prev.toolExecutions ?? [],
+            messages: prev.messages ?? [],
+            awaitingUserMessage: true,
+            forceComplete: true,
+          });
+          const toolsChanged =
+            normalizedTools.length !== (prev.toolExecutions ?? []).length ||
+            normalizedTools.some((tool, index) => tool !== (prev.toolExecutions ?? [])[index]);
+          if (!toolsChanged) {
+            return prev;
+          }
+          return {
+            ...prev,
+            toolExecutions: normalizedTools,
+            lastActivity: new Date(),
+          };
+        });
+
+        const store = useSessionConversationStore.getState();
+        const storeConversation = store.conversations[trackedSessionId];
+        if (storeConversation) {
+          const normalizedStoreTools = normalizeConversationToolExecutions({
+            toolExecutions: storeConversation.toolExecutions ?? [],
+            messages: storeConversation.messages ?? [],
+            awaitingUserMessage: true,
+            forceComplete: true,
+          });
+          const storeToolsChanged =
+            normalizedStoreTools.length !== (storeConversation.toolExecutions ?? []).length ||
+            normalizedStoreTools.some(
+              (tool, index) => tool !== (storeConversation.toolExecutions ?? [])[index]
+            );
+          if (storeToolsChanged) {
+            store.updateConversation(trackedSessionId, {
+              ...storeConversation,
+              toolExecutions: normalizedStoreTools,
+              lastActivity: new Date(),
+            });
+          }
         }
         // Set loading to false since the current turn is complete, but do NOT mark
         // session as ended. The backend is waiting for a follow-up message and will

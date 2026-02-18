@@ -1,5 +1,5 @@
 #!/usr/bin/env -S npx ts-node
-import { execFile } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,7 +21,20 @@ type NormalizedInput = BlenderToolInput & {
 
 const DEFAULT_APP_ID = 'org.blenderfoundation.blender';
 const DEFAULT_WAIT_MS = 800;
-const DEFAULT_FOREST_HDRI_URL = 'https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/forest_slope_2k.hdr';
+const DEFAULT_FOREST_HDRI_URL =
+  'https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/forest_slope_2k.hdr';
+
+type CommandResult = {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+};
+
+type CommandAttempt = {
+  method: string;
+  command: string;
+  args: string[];
+};
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -37,6 +50,80 @@ const parseNumber = (value: unknown): number | undefined => {
 const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
+};
+
+const runCommandSync = (command: string, args: string[] = []): CommandResult => {
+  try {
+    const result = spawnSync(command, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    return {
+      ok: result.status === 0,
+      stdout: result.stdout || '',
+      stderr: result.stderr || '',
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      stdout: '',
+      stderr: error instanceof Error ? error.message : String(error),
+    };
+  }
+};
+
+const hasCommand = (command: string): boolean => {
+  if (process.platform === 'win32') {
+    return runCommandSync('where', [command]).ok;
+  }
+  return runCommandSync('which', [command]).ok;
+};
+
+const safeWhich = (candidates: string[]): string | undefined => {
+  for (const candidate of candidates) {
+    if (!hasCommand(candidate)) continue;
+    const probe =
+      process.platform === 'win32'
+        ? runCommandSync('where', [candidate])
+        : runCommandSync('which', [candidate]);
+    if (!probe.ok) continue;
+    const line = probe.stdout
+      .split(/\r?\n/)
+      .map(value => value.trim())
+      .find(Boolean);
+    if (line) {
+      return line;
+    }
+  }
+  return undefined;
+};
+
+const collectWindowsBlenderCandidates = (): string[] => {
+  const candidates: string[] = [];
+  const pf = process.env.ProgramFiles || 'C:\\Program Files';
+  const pfx86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+  const userProfile = process.env.USERPROFILE || '';
+  const roots = [path.join(pf, 'Blender Foundation'), path.join(pfx86, 'Blender Foundation')];
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    try {
+      const dirs = fs
+        .readdirSync(root, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' }));
+      for (const dir of dirs) {
+        candidates.push(path.join(root, dir, 'blender.exe'));
+      }
+    } catch {
+      // ignore directory walk failures
+    }
+  }
+  if (userProfile) {
+    candidates.push(path.join(userProfile, 'scoop', 'apps', 'blender', 'current', 'blender.exe'));
+  }
+  return candidates;
 };
 
 const normalizeVector = (value: unknown): { x?: number; y?: number; z?: number } | undefined => {
@@ -173,21 +260,145 @@ const resolveHdriPath = async (input: NormalizedInput): Promise<string> => {
   return downloadAsset({ ...input, downloadUrl: url, outputPath: input.downloadPath });
 };
 
-const resolveBlenderBinary = (): string => {
+const resolveBlenderExecutable = (): string | undefined => {
   const envPath = parseString(process.env.BLENDER_PATH);
-  if (envPath) return envPath;
+  if (envPath && fs.existsSync(envPath)) return envPath;
+
+  if (process.platform === 'win32') {
+    const candidates = collectWindowsBlenderCandidates();
+    for (const candidate of candidates) {
+      if (fs.existsSync(candidate)) return candidate;
+    }
+    return safeWhich(['blender.exe', 'blender']);
+  }
+
   if (process.platform === 'darwin') {
     const macPath = '/Applications/Blender.app/Contents/MacOS/Blender';
     if (fs.existsSync(macPath)) return macPath;
   }
-  return 'blender';
+
+  return safeWhich(['blender']);
 };
 
-const buildOpenCommand = (filePath: string): { command: string; args: string[] } => {
-  if (process.platform === 'darwin') {
-    return { command: 'open', args: ['-a', 'Blender', filePath] };
+const installBlenderBinary = (): { installed: boolean; attempts: string[] } => {
+  if (resolveBlenderExecutable()) {
+    return { installed: true, attempts: [] };
   }
-  return { command: resolveBlenderBinary(), args: [filePath] };
+
+  const commands: CommandAttempt[] = [];
+  if (process.platform === 'win32') {
+    if (hasCommand('winget')) {
+      commands.push({
+        method: 'winget',
+        command: 'winget',
+        args: [
+          'install',
+          '--id',
+          'BlenderFoundation.Blender',
+          '--exact',
+          '--accept-source-agreements',
+          '--accept-package-agreements',
+          '--silent',
+        ],
+      });
+    }
+    if (hasCommand('choco')) {
+      commands.push({
+        method: 'choco',
+        command: 'choco',
+        args: ['install', 'blender', '-y'],
+      });
+    }
+    if (hasCommand('scoop')) {
+      commands.push({
+        method: 'scoop',
+        command: 'scoop',
+        args: ['install', 'blender'],
+      });
+    }
+  } else if (process.platform === 'darwin') {
+    if (hasCommand('brew')) {
+      commands.push({
+        method: 'brew',
+        command: 'brew',
+        args: ['install', '--cask', 'blender'],
+      });
+    }
+  } else {
+    if (hasCommand('flatpak')) {
+      commands.push({
+        method: 'flatpak',
+        command: 'flatpak',
+        args: ['install', '-y', 'flathub', 'org.blender.Blender'],
+      });
+    }
+    if (hasCommand('apt-get')) {
+      commands.push({
+        method: 'apt-get',
+        command: 'apt-get',
+        args: ['install', '-y', 'blender'],
+      });
+    }
+    if (hasCommand('dnf')) {
+      commands.push({
+        method: 'dnf',
+        command: 'dnf',
+        args: ['install', '-y', 'blender'],
+      });
+    }
+    if (hasCommand('pacman')) {
+      commands.push({
+        method: 'pacman',
+        command: 'pacman',
+        args: ['-S', '--noconfirm', 'blender'],
+      });
+    }
+  }
+
+  const attempts: string[] = [];
+  for (const attempt of commands) {
+    attempts.push(attempt.method);
+    const result = runCommandSync(attempt.command, attempt.args);
+    if (!result.ok) continue;
+    if (resolveBlenderExecutable()) {
+      return { installed: true, attempts };
+    }
+  }
+
+  return { installed: false, attempts };
+};
+
+const ensureBlenderExecutable = (): {
+  executablePath: string;
+  installedNow: boolean;
+  attempts: string[];
+} => {
+  const existing = resolveBlenderExecutable();
+  if (existing) {
+    return { executablePath: existing, installedNow: false, attempts: [] };
+  }
+
+  const install = installBlenderBinary();
+  const resolved = resolveBlenderExecutable();
+  if (resolved) {
+    return {
+      executablePath: resolved,
+      installedNow: install.installed,
+      attempts: install.attempts,
+    };
+  }
+
+  const attempted = install.attempts.length > 0 ? install.attempts.join(', ') : 'none';
+  throw new Error(
+    `Blender is not installed and auto-install did not complete (attempted: ${attempted}).`
+  );
+};
+
+const buildOpenCommand = (
+  filePath: string,
+  blenderExecutable: string
+): { command: string; args: string[] } => {
+  return { command: blenderExecutable, args: [filePath] };
 };
 
 const ensureFileExists = (filePath: string): void => {
@@ -288,9 +499,20 @@ def add_camera_for_objects(objects, lens=50.0, margin=1.2):\n    if not objects:
 
   fs.writeFileSync(scriptPath, script, 'utf-8');
 
-  const blenderBin = resolveBlenderBinary();
+  const { executablePath: blenderBin } = ensureBlenderExecutable();
   const args = ['--background', '--python', scriptPath, '--', paramsPath, resultPath];
-  await execFileAsync(blenderBin, args, { timeout: 120000, maxBuffer: 1024 * 1024 });
+  try {
+    await execFileAsync(blenderBin, args, { timeout: 120000, maxBuffer: 8 * 1024 * 1024 });
+  } catch (error: any) {
+    const stderr = typeof error?.stderr === 'string' ? error.stderr : '';
+    const stdout = typeof error?.stdout === 'string' ? error.stdout : '';
+    const details = [stderr, stdout].filter(Boolean).join('\n').trim();
+    throw new Error(`Blender script execution failed.${details ? `\n${details}` : ''}`);
+  }
+
+  if (!fs.existsSync(resultPath)) {
+    throw new Error('Blender script did not write a result payload.');
+  }
 
   const resultRaw = fs.readFileSync(resultPath, 'utf-8');
   const result = JSON.parse(resultRaw) as {
@@ -312,7 +534,8 @@ def add_camera_for_objects(objects, lens=50.0, margin=1.2):\n    if not objects:
 };
 
 const openApp = async (input: NormalizedInput): Promise<{ appId: string; windowId?: string }> => {
-  const appId = input.appId || DEFAULT_APP_ID;
+  const { executablePath } = ensureBlenderExecutable();
+  const appId = input.appId || (process.platform === 'win32' ? executablePath : DEFAULT_APP_ID);
   const response = await runTool({
     toolName: 'p1_desktop',
     args: { action: 'open', appId },
@@ -325,8 +548,11 @@ const openApp = async (input: NormalizedInput): Promise<{ appId: string; windowI
   return { appId, windowId: result.windowId };
 };
 
-const viewApp = async (input: NormalizedInput): Promise<{ appId: string; view?: BlenderToolOutput['view'] }> => {
-  const appId = input.appId || DEFAULT_APP_ID;
+const viewApp = async (
+  input: NormalizedInput
+): Promise<{ appId: string; view?: BlenderToolOutput['view'] }> => {
+  const { executablePath } = ensureBlenderExecutable();
+  const appId = input.appId || (process.platform === 'win32' ? executablePath : DEFAULT_APP_ID);
   const response = await runTool({
     toolName: 'p1_desktop',
     args: { action: 'view', appId },
@@ -345,8 +571,11 @@ const viewApp = async (input: NormalizedInput): Promise<{ appId: string; view?: 
   };
 };
 
-const openFileInApp = async (input: NormalizedInput): Promise<{ appId: string; message: string }> => {
-  const appId = input.appId || DEFAULT_APP_ID;
+const openFileInApp = async (
+  input: NormalizedInput
+): Promise<{ appId: string; message: string }> => {
+  const { executablePath } = ensureBlenderExecutable();
+  const appId = input.appId || (process.platform === 'win32' ? executablePath : DEFAULT_APP_ID);
   if (!input.filePath) {
     throw new Error('open_file requires filePath.');
   }
@@ -358,7 +587,7 @@ const openFileInApp = async (input: NormalizedInput): Promise<{ appId: string; m
     reason: 'Open Blender app',
   });
 
-  const openCmd = buildOpenCommand(input.filePath);
+  const openCmd = buildOpenCommand(input.filePath, executablePath);
   await execFileAsync(openCmd.command, openCmd.args, { timeout: 15000, maxBuffer: 1024 * 1024 });
 
   if (input.waitMs) {
