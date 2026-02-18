@@ -92,8 +92,10 @@ describe('web tool runtime wrapper', () => {
     expect(persisted.customToolId).toBe('unknown-web-tool');
   });
 
-  it('uses parent reason for child tool calls when parent reason is set', () => {
-    expect(composeToolReasonForTest('Child action detail', 'Parent reason')).toBe('Parent reason');
+  it('prefers child reason when parent reason is set', () => {
+    expect(composeToolReasonForTest('Child action detail', 'Parent reason')).toBe(
+      'Child action detail'
+    );
   });
 
   it('uses child reason when no parent reason is set', () => {

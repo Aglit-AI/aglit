@@ -933,7 +933,44 @@ export class ChromeExtensionService {
     const port = parseInt(fs.readFileSync(portFile, 'utf-8').trim(), 10);
     if (isNaN(port) || port < 1024 || port > 65535) {
       console.warn('⚠️ [ChromeExtensionService] Invalid native host port:', port);
+      this.clearNativeHostPortFile();
       void this.ensureNativeHostInstalled('invalid-port');
+      return await this.discoverNativeHostPort();
+    }
+
+    const preferredRange = this.getNativeHostPortRange();
+    if (port < preferredRange.start || port > preferredRange.end) {
+      console.warn('⚠️ [ChromeExtensionService] Native host port outside preferred range:', {
+        port,
+        preferredRange,
+      });
+      this.clearNativeHostPortFile();
+      return await this.discoverNativeHostPort();
+    }
+
+    const probe = await this.probeNativeHostPortDetailed(port);
+    if (!probe.ok) {
+      console.warn('⚠️ [ChromeExtensionService] Native host port file points to unhealthy host:', {
+        port,
+      });
+      this.clearNativeHostPortFile();
+      return await this.discoverNativeHostPort();
+    }
+
+    const expectedUserDataPath = this.getExpectedUserDataPathForHost();
+    if (
+      probe.userDataPath &&
+      this.normalizePathForComparison(probe.userDataPath) !== expectedUserDataPath
+    ) {
+      console.warn(
+        '⚠️ [ChromeExtensionService] Native host port file points to a different userData path:',
+        {
+          port,
+          expectedUserDataPath,
+          discoveredUserDataPath: probe.userDataPath,
+        }
+      );
+      this.clearNativeHostPortFile();
       return await this.discoverNativeHostPort();
     }
 
@@ -967,12 +1004,29 @@ export class ChromeExtensionService {
       }
 
       if (preferredMatches.length === 1) {
+        const onlyMatch = preferredMatches[0];
+        const hasPath = typeof onlyMatch.probe.userDataPath === 'string';
+        const matchesExpectedPath =
+          hasPath &&
+          this.normalizePathForComparison(onlyMatch.probe.userDataPath as string) ===
+            expectedUserDataPath;
+        if (hasPath && !matchesExpectedPath) {
+          console.warn(
+            '⚠️ [ChromeExtensionService] Ignoring preferred native host from different userData path',
+            {
+              expectedUserDataPath,
+              discoveredUserDataPath: onlyMatch.probe.userDataPath,
+              port: onlyMatch.port,
+            }
+          );
+          return null;
+        }
         try {
-          fs.writeFileSync(portFile, String(preferredMatches[0].port));
+          fs.writeFileSync(portFile, String(onlyMatch.port));
         } catch (error) {
           console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
         }
-        return preferredMatches[0].port;
+        return onlyMatch.port;
       }
 
       console.warn(
@@ -1004,16 +1058,33 @@ export class ChromeExtensionService {
     }
 
     if (legacyMatches.length === 1) {
+      const onlyMatch = legacyMatches[0];
+      const hasPath = typeof onlyMatch.probe.userDataPath === 'string';
+      const matchesExpectedPath =
+        hasPath &&
+        this.normalizePathForComparison(onlyMatch.probe.userDataPath as string) ===
+          expectedUserDataPath;
+      if (hasPath && !matchesExpectedPath) {
+        console.warn(
+          '⚠️ [ChromeExtensionService] Ignoring fallback native host from different userData path',
+          {
+            expectedUserDataPath,
+            discoveredUserDataPath: onlyMatch.probe.userDataPath,
+            port: onlyMatch.port,
+          }
+        );
+        return null;
+      }
       console.warn(
         '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
-        legacyMatches[0].port
+        onlyMatch.port
       );
       try {
-        fs.writeFileSync(portFile, String(legacyMatches[0].port));
+        fs.writeFileSync(portFile, String(onlyMatch.port));
       } catch (error) {
         console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
       }
-      return legacyMatches[0].port;
+      return onlyMatch.port;
     }
 
     if (legacyMatches.length > 1) {
@@ -1604,6 +1675,100 @@ export class ChromeExtensionService {
         };
       }
       return { success: false, error: response.error || 'Mouse wheel dispatch failed' };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Dispatch a keyboard event via Chrome Debugger (CDP Input.dispatchKeyEvent).
+   * This sends real keyboard events that Angular Material and other frameworks respond to.
+   */
+  async dispatchKeyEvent(options: {
+    tabId?: number;
+    type?: 'keyDown' | 'keyUp' | 'rawKeyDown' | 'char';
+    key?: string;
+    code?: string;
+    text?: string;
+    windowsVirtualKeyCode?: number;
+    nativeVirtualKeyCode?: number;
+    modifiers?: number;
+    skipAvailabilityCheck?: boolean;
+  }): Promise<{ success: boolean; error?: string; tabId?: number }> {
+    try {
+      const available = await this.ensureAvailable(options);
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const keyEventType = options.type || 'keyDown';
+      const response = await this.sendNativeMessage(
+        {
+          type: 'dispatchKeyEvent',
+          tabId: options.tabId,
+          keyEventType,
+          key: options.key,
+          code: options.code,
+          text: options.text,
+          windowsVirtualKeyCode: options.windowsVirtualKeyCode,
+          nativeVirtualKeyCode: options.nativeVirtualKeyCode,
+          modifiers: options.modifiers,
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+        };
+      }
+      return { success: false, error: response.error || 'Key event dispatch failed' };
+    } catch (error) {
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  /**
+   * Send a raw CDP debugger command via the Chrome extension.
+   * This is a generic passthrough for any Chrome DevTools Protocol command.
+   */
+  async sendDebuggerCommand(options: {
+    tabId?: number;
+    method: string;
+    params?: Record<string, unknown>;
+    skipAvailabilityCheck?: boolean;
+  }): Promise<{ success: boolean; result?: unknown; error?: string; tabId?: number }> {
+    try {
+      const available = await this.ensureAvailable(options);
+      if (!available) {
+        return { success: false, error: 'Chrome extension not available' };
+      }
+
+      const response = await this.sendNativeMessage(
+        {
+          type: 'sendDebuggerCommand',
+          tabId: options.tabId,
+          method: options.method,
+          params: options.params || {},
+        },
+        10000
+      );
+
+      if (response.ok) {
+        return {
+          success: true,
+          result: response.result,
+          tabId: typeof response.tabId === 'number' ? response.tabId : undefined,
+        };
+      }
+      return { success: false, error: response.error || 'Debugger command failed' };
     } catch (error) {
       return {
         success: false,

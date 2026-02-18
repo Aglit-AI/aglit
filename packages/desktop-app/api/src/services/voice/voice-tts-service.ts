@@ -119,6 +119,16 @@ function normalizeTtsTextForDedupe(text: string): string {
   return cleaned.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
+const SHORT_DEDUPE_WINDOW_MS = 1500;
+const PROCEDURAL_DEDUPE_WINDOW_MS = 30_000;
+
+function isProceduralSpeechForDedupe(normalizedText: string): boolean {
+  if (!normalizedText) return false;
+  return /^(can i\b|clicking\b|navigating\b|opening\b|searching\b|retrying\b|invoking\b|waiting\b|give me a second\b|let me\b|i need to\b)/.test(
+    normalizedText
+  );
+}
+
 /**
  * Split text into sentence-sized chunks for low-latency TTS streaming.
  * First sentence starts playing while remaining sentences are generated.
@@ -250,6 +260,8 @@ interface SessionQueueState {
   config: TTSConfig; // Store config per session for consistent voice settings
   lastQueuedText?: string;
   lastQueuedAt?: number;
+  lastProceduralQueuedText?: string;
+  lastProceduralQueuedAt?: number;
 }
 
 // ─── VoiceTTSService ──────────────────────────────────────────────────────────
@@ -364,13 +376,33 @@ class VoiceTTSService {
       normalized &&
       state.lastQueuedText === normalized &&
       state.lastQueuedAt &&
-      now - state.lastQueuedAt < 1500
+      now - state.lastQueuedAt < SHORT_DEDUPE_WINDOW_MS
     ) {
-      ttsLog(`Dedupe: skipping duplicate speech within 1.5s: "${text.slice(0, 50)}..."`);
+      ttsLog(
+        `Dedupe: skipping duplicate speech within ${SHORT_DEDUPE_WINDOW_MS}ms: "${text.slice(0, 50)}..."`
+      );
       return Promise.resolve();
     }
+
+    if (
+      normalized &&
+      isProceduralSpeechForDedupe(normalized) &&
+      state.lastProceduralQueuedText === normalized &&
+      state.lastProceduralQueuedAt &&
+      now - state.lastProceduralQueuedAt < PROCEDURAL_DEDUPE_WINDOW_MS
+    ) {
+      ttsLog(
+        `Dedupe: skipping repeated procedural speech within ${PROCEDURAL_DEDUPE_WINDOW_MS}ms: "${text.slice(0, 50)}..."`
+      );
+      return Promise.resolve();
+    }
+
     state.lastQueuedText = normalized || state.lastQueuedText;
     state.lastQueuedAt = now;
+    if (normalized && isProceduralSpeechForDedupe(normalized)) {
+      state.lastProceduralQueuedText = normalized;
+      state.lastProceduralQueuedAt = now;
+    }
 
     console.log(
       `[VoiceTTS] queueSpeech: chatSessionId=${chatSessionId}, text="${text.slice(0, 50)}..."`

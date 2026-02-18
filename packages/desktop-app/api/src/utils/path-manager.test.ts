@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from './path-manager';
 
@@ -30,5 +32,49 @@ describe('PathManager.getCloudflaredBinaryCandidates', () => {
       );
       expect(candidates).toContain(expectedPath);
     });
+  });
+});
+
+describe('PathManager.getCanonicalRuntimeRoot', () => {
+  const originalRuntimeRoot = process.env.AGLIT_RUNTIME_ROOT;
+  const originalNodeEnv = process.env.NODE_ENV;
+
+  afterEach(() => {
+    if (originalRuntimeRoot === undefined) {
+      delete process.env.AGLIT_RUNTIME_ROOT;
+    } else {
+      process.env.AGLIT_RUNTIME_ROOT = originalRuntimeRoot;
+    }
+    if (originalNodeEnv === undefined) {
+      delete process.env.NODE_ENV;
+    } else {
+      process.env.NODE_ENV = originalNodeEnv;
+    }
+  });
+
+  it('rejects runtime roots missing dist-electron/runtime/node', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-root-missing-node-'));
+    fs.mkdirSync(path.join(tempRoot, 'dist-electron'), { recursive: true });
+    fs.mkdirSync(path.join(tempRoot, 'node_modules'), { recursive: true });
+
+    process.env.AGLIT_RUNTIME_ROOT = tempRoot;
+    process.env.NODE_ENV = 'production';
+
+    expect(() => PathManager.getCanonicalRuntimeRoot()).toThrow(
+      'Configured runtime root does not contain required runtime markers'
+    );
+  });
+
+  it('accepts runtime roots that include dist-electron/runtime/node', () => {
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-root-valid-'));
+    const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+    fs.mkdirSync(path.join(tempRoot, 'dist-electron', 'runtime'), { recursive: true });
+    fs.mkdirSync(path.join(tempRoot, 'node_modules'), { recursive: true });
+    fs.writeFileSync(path.join(tempRoot, 'dist-electron', 'runtime', runtimeNodeName), 'node');
+
+    process.env.AGLIT_RUNTIME_ROOT = tempRoot;
+    process.env.NODE_ENV = 'production';
+
+    expect(PathManager.getCanonicalRuntimeRoot()).toBe(path.resolve(tempRoot));
   });
 });

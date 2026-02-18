@@ -2368,112 +2368,309 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const shouldClear = options.clearBehavior === 'selectAllDelete';
       const shouldPressEnter = Boolean(options.pressEnter);
       const typingVariability = this.resolveExtensionTypingVariability();
-      const code = `(async () => {
-        const value = ${JSON.stringify(text)};
-        const clear = ${JSON.stringify(shouldClear)};
-        const pressEnter = ${JSON.stringify(shouldPressEnter)};
-        const variability = ${JSON.stringify(typingVariability)};
-        const sleep = (ms) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
-        const randomInt = (min, max) => {
-          const floorMin = Math.floor(Math.max(0, min));
-          const floorMax = Math.floor(Math.max(floorMin, max));
-          return floorMin + Math.floor(Math.random() * (floorMax - floorMin + 1));
-        };
-        const nextTypingDelay = () =>
-          variability.enabled ? randomInt(variability.minDelayMs, variability.maxDelayMs) : 0;
-        const maybePauseAfterChar = async char => {
-          if (!variability.enabled) return;
-          if (!/[\\s,.;:!?]/.test(char)) return;
-          if (Math.random() >= variability.pauseChance) return;
-          await sleep(randomInt(variability.pauseMinMs, variability.pauseMaxMs));
-        };
-        const el = document.activeElement;
-        if (!el) return { ok: false, error: 'No active element' };
-        const isEditable = el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
-        if (!isEditable) return { ok: false, error: 'Active element is not editable' };
-        const dispatchInput = char => {
-          try {
-            el.dispatchEvent(
-              new InputEvent('input', {
-                bubbles: true,
-                cancelable: false,
-                data: typeof char === 'string' ? char : null,
-                inputType: 'insertText',
-              })
-            );
-          } catch {
-            el.dispatchEvent(new Event('input', { bubbles: true }));
-          }
-        };
-        const dispatchChange = () => {
-          el.dispatchEvent(new Event('change', { bubbles: true }));
-        };
-        const setTypedValue = nextValue => {
-          if (el.isContentEditable) {
-            el.innerText = nextValue;
-            return;
-          }
-          el.value = nextValue;
-          if (typeof el.setSelectionRange === 'function') {
-            const caret = nextValue.length;
-            el.setSelectionRange(caret, caret);
-          }
-        };
+      let resolvedTabId =
+        typeof tabId === 'number'
+          ? tabId
+          : typeof extensionSession?.tabId === 'number'
+            ? extensionSession.tabId
+            : undefined;
 
-        if (el.isContentEditable) {
-          if (clear) {
-            el.innerText = '';
-          }
-        } else if (clear) {
-          el.value = '';
-          if (typeof el.setSelectionRange === 'function') {
-            el.setSelectionRange(0, 0);
+      const updateResolvedTabId = (candidate?: number): void => {
+        if (typeof candidate !== 'number') {
+          return;
+        }
+        resolvedTabId = candidate;
+        if (extensionSession) {
+          this.updateExtensionSessionTab(sessionId, candidate);
+        }
+      };
+
+      const sleep = (ms: number): Promise<void> =>
+        new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+
+      const randomInt = (min: number, max: number): number => {
+        const floorMin = Math.floor(Math.max(0, min));
+        const floorMax = Math.floor(Math.max(floorMin, max));
+        return floorMin + Math.floor(Math.random() * (floorMax - floorMin + 1));
+      };
+
+      const nextTypingDelay = (): number =>
+        typingVariability.enabled
+          ? randomInt(typingVariability.minDelayMs, typingVariability.maxDelayMs)
+          : 0;
+
+      const maybePauseAfterChar = async (char: string): Promise<void> => {
+        if (!typingVariability.enabled) {
+          return;
+        }
+        if (!/[\s,.;:!?]/.test(char)) {
+          return;
+        }
+        if (Math.random() >= typingVariability.pauseChance) {
+          return;
+        }
+        await sleep(randomInt(typingVariability.pauseMinMs, typingVariability.pauseMaxMs));
+      };
+
+      const sendEnterViaCdp = async (): Promise<{ success: boolean; error?: string }> => {
+        const enterCommands: Array<Record<string, unknown>> = [
+          {
+            type: 'rawKeyDown',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+          },
+          {
+            type: 'char',
+            key: 'Enter',
+            code: 'Enter',
+            text: '\r',
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+          },
+          {
+            type: 'keyUp',
+            key: 'Enter',
+            code: 'Enter',
+            windowsVirtualKeyCode: 13,
+            nativeVirtualKeyCode: 13,
+          },
+        ];
+
+        for (const params of enterCommands) {
+          const result = await this.chromeExtensionService.sendDebuggerCommand({
+            tabId: resolvedTabId,
+            method: 'Input.dispatchKeyEvent',
+            params,
+            skipAvailabilityCheck: true,
+          });
+          updateResolvedTabId(result.tabId);
+          if (!result.success) {
+            return { success: false, error: result.error || 'CDP Enter dispatch failed' };
           }
         }
 
-        let typedValue = '';
-        for (const char of value) {
-          typedValue += char;
-          setTypedValue(typedValue);
-          dispatchInput(char);
+        return { success: true };
+      };
+
+      const runSyntheticFallback = async (
+        cdpError?: string
+      ): Promise<{ success: boolean; error?: string; typedText: string; typingMethod: string }> => {
+        const code = `(async () => {
+          const value = ${JSON.stringify(text)};
+          const clear = ${JSON.stringify(shouldClear)};
+          const pressEnter = ${JSON.stringify(shouldPressEnter)};
+          const variability = ${JSON.stringify(typingVariability)};
+          const sleep = (ms) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
+          const randomInt = (min, max) => {
+            const floorMin = Math.floor(Math.max(0, min));
+            const floorMax = Math.floor(Math.max(floorMin, max));
+            return floorMin + Math.floor(Math.random() * (floorMax - floorMin + 1));
+          };
+          const nextTypingDelay = () =>
+            variability.enabled ? randomInt(variability.minDelayMs, variability.maxDelayMs) : 0;
+          const maybePauseAfterChar = async char => {
+            if (!variability.enabled) return;
+            if (!/[\\s,.;:!?]/.test(char)) return;
+            if (Math.random() >= variability.pauseChance) return;
+            await sleep(randomInt(variability.pauseMinMs, variability.pauseMaxMs));
+          };
+          const el = document.activeElement;
+          if (!el) return { ok: false, error: 'No active element' };
+          const isEditable = el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+          if (!isEditable) return { ok: false, error: 'Active element is not editable' };
+          const dispatchInput = char => {
+            try {
+              el.dispatchEvent(
+                new InputEvent('input', {
+                  bubbles: true,
+                  cancelable: false,
+                  data: typeof char === 'string' ? char : null,
+                  inputType: 'insertText',
+                })
+              );
+            } catch {
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          };
+          const dispatchChange = () => {
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+          };
+          const setTypedValue = nextValue => {
+            if (el.isContentEditable) {
+              el.innerText = nextValue;
+              return;
+            }
+            el.value = nextValue;
+            if (typeof el.setSelectionRange === 'function') {
+              const caret = nextValue.length;
+              el.setSelectionRange(caret, caret);
+            }
+          };
+
+          if (el.isContentEditable) {
+            if (clear) {
+              el.innerText = '';
+            }
+          } else if (clear) {
+            el.value = '';
+            if (typeof el.setSelectionRange === 'function') {
+              el.setSelectionRange(0, 0);
+            }
+          }
+
+          let typedValue = '';
+          for (const char of value) {
+            typedValue += char;
+            setTypedValue(typedValue);
+            dispatchInput(char);
+            await sleep(nextTypingDelay());
+            await maybePauseAfterChar(char);
+          }
+
+          if (value.length === 0) {
+            setTypedValue('');
+          } else {
+            setTypedValue(typedValue);
+          }
+          dispatchChange();
+
+          if (pressEnter) {
+            const eventInit = {
+              key: 'Enter',
+              code: 'Enter',
+              bubbles: true,
+              cancelable: true,
+            };
+            el.dispatchEvent(new KeyboardEvent('keydown', eventInit));
+            el.dispatchEvent(new KeyboardEvent('keypress', eventInit));
+            el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+            await sleep(nextTypingDelay());
+          }
+          return { ok: true, typedCharacters: value.length, variabilityEnabled: variability.enabled };
+        })()`;
+
+        const result = await this.chromeExtensionService.executeJavaScript(
+          code,
+          this.withExtensionAvailability({ tabId: resolvedTabId })
+        );
+        updateResolvedTabId(result.tabId);
+
+        if (shouldPressEnter && result.success) {
+          try {
+            await sendEnterViaCdp();
+          } catch {
+            // Best-effort real Enter dispatch after synthetic fallback typing.
+          }
+        }
+
+        if (result.success && result.result?.ok !== false) {
+          return {
+            success: true,
+            typedText: text,
+            typingMethod: 'synthetic-fallback',
+          };
+        }
+        return {
+          success: false,
+          error:
+            cdpError ||
+            result.error ||
+            (result.result?.error as string | undefined) ||
+            'Synthetic typing fallback failed',
+          typedText: text,
+          typingMethod: 'synthetic-fallback',
+        };
+      };
+
+      try {
+        if (shouldClear) {
+          const clearResult = await this.chromeExtensionService.executeJavaScript(
+            `(() => {
+              const el = document.activeElement;
+              if (!el) return { ok: false, error: 'No active element' };
+              const isEditable =
+                el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA';
+              if (!isEditable) return { ok: false, error: 'Active element is not editable' };
+              if (el.isContentEditable) {
+                el.innerText = '';
+              } else {
+                el.value = '';
+                if (typeof el.setSelectionRange === 'function') {
+                  el.setSelectionRange(0, 0);
+                }
+              }
+              el.dispatchEvent(new Event('input', { bubbles: true }));
+              el.dispatchEvent(new Event('change', { bubbles: true }));
+              return { ok: true };
+            })()`,
+            this.withExtensionAvailability({ tabId: resolvedTabId })
+          );
+          updateResolvedTabId(clearResult.tabId);
+          if (!clearResult.success || clearResult.result?.ok === false) {
+            const clearError =
+              clearResult.error ||
+              (clearResult.result?.error as string | undefined) ||
+              'Failed to clear active element before CDP typing';
+            throw new Error(clearError);
+          }
+        }
+
+        let previousWasCarriageReturn = false;
+        for (const char of Array.from(text)) {
+          if (char === '\n' && previousWasCarriageReturn) {
+            previousWasCarriageReturn = false;
+            continue;
+          }
+
+          if (char === '\r' || char === '\n') {
+            const enterResult = await sendEnterViaCdp();
+            if (!enterResult.success) {
+              throw new Error(enterResult.error || 'Failed to dispatch Enter key via CDP');
+            }
+            previousWasCarriageReturn = char === '\r';
+            await sleep(nextTypingDelay());
+            await maybePauseAfterChar(char);
+            continue;
+          }
+
+          previousWasCarriageReturn = false;
+          const codePoint = char.codePointAt(0);
+          const keyCode = typeof codePoint === 'number' && codePoint <= 65535 ? codePoint : 0;
+          const charResult = await this.chromeExtensionService.dispatchKeyEvent({
+            tabId: resolvedTabId,
+            type: 'char',
+            key: char,
+            text: char,
+            windowsVirtualKeyCode: keyCode,
+            nativeVirtualKeyCode: keyCode,
+            skipAvailabilityCheck: true,
+          });
+          updateResolvedTabId(charResult.tabId);
+          if (!charResult.success) {
+            throw new Error(charResult.error || `Failed to dispatch CDP char event for "${char}"`);
+          }
           await sleep(nextTypingDelay());
           await maybePauseAfterChar(char);
         }
 
-        if (value.length === 0) {
-          setTypedValue('');
-        } else {
-          setTypedValue(typedValue);
+        if (shouldPressEnter) {
+          const enterResult = await sendEnterViaCdp();
+          if (!enterResult.success) {
+            throw new Error(enterResult.error || 'Failed to dispatch Enter key via CDP');
+          }
         }
-        dispatchChange();
 
-        if (pressEnter) {
-          const eventInit = {
-            key: 'Enter',
-            code: 'Enter',
-            bubbles: true,
-            cancelable: true,
-          };
-          el.dispatchEvent(new KeyboardEvent('keydown', eventInit));
-          el.dispatchEvent(new KeyboardEvent('keypress', eventInit));
-          el.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-          await sleep(nextTypingDelay());
-        }
-        return { ok: true, typedCharacters: value.length, variabilityEnabled: variability.enabled };
-      })()`;
-      const result = await this.chromeExtensionService.executeJavaScript(
-        code,
-        this.withExtensionAvailability({ tabId })
-      );
-      const resolvedTabId = typeof tabId === 'number' ? tabId : result.tabId;
-      if (extensionSession && typeof resolvedTabId === 'number') {
-        this.updateExtensionSessionTab(sessionId, resolvedTabId);
+        return {
+          success: true,
+          typedText: text,
+          typingMethod: 'cdp-dispatch',
+        };
+      } catch (error) {
+        const cdpError = error instanceof Error ? error.message : String(error);
+        return await runSyntheticFallback(cdpError);
       }
-      return {
-        success: result.success && result.result?.ok !== false,
-        error: result.success ? undefined : result.error,
-        typedText: text,
-      };
     }
     if (this.isDesktopAutomationSession(sessionId)) {
       return this.desktopProvider.type(sessionId, text, {

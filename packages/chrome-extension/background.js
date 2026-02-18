@@ -1638,6 +1638,35 @@ async function dispatchMouseWheel(tabId, params) {
   });
 }
 
+/**
+ * Dispatch a real CDP keyboard event via Input.dispatchKeyEvent.
+ * Supports keyDown, keyUp, and char event types.
+ */
+async function dispatchKeyEvent(tabId, params) {
+  const keyEventType = params?.keyEventType || 'keyDown';
+  const key = params?.key || '';
+  const code = params?.code || '';
+  const text = params?.text || '';
+  const windowsVirtualKeyCode = Number.isFinite(params?.windowsVirtualKeyCode)
+    ? params.windowsVirtualKeyCode
+    : 0;
+  const nativeVirtualKeyCode = Number.isFinite(params?.nativeVirtualKeyCode)
+    ? params.nativeVirtualKeyCode
+    : 0;
+  const modifiers = Number.isFinite(params?.modifiers) ? params.modifiers : 0;
+
+  await withDebugger(tabId, async () => {
+    const eventParams = { type: keyEventType, modifiers };
+    if (key) eventParams.key = key;
+    if (code) eventParams.code = code;
+    if (text) eventParams.text = text;
+    if (windowsVirtualKeyCode) eventParams.windowsVirtualKeyCode = windowsVirtualKeyCode;
+    if (nativeVirtualKeyCode) eventParams.nativeVirtualKeyCode = nativeVirtualKeyCode;
+
+    await sendDebuggerCommand(tabId, 'Input.dispatchKeyEvent', eventParams);
+  });
+}
+
 function executeScriptInTab(tabId, code, options = {}) {
   const preferredWorld = options.world || 'MAIN';
   const allFrames = options.allFrames === true;
@@ -2951,6 +2980,39 @@ async function handleNativeMessage(message) {
         return { ok: true, tabId: tab.id };
       } catch (error) {
         return { ok: false, error: error?.message || 'Failed to dispatch mouse wheel' };
+      }
+    }
+
+    case 'dispatchKeyEvent': {
+      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+      if (!tab || !tab.id) {
+        return { ok: false, error: 'No active tab found.' };
+      }
+      try {
+        await dispatchKeyEvent(tab.id, message);
+        return { ok: true, tabId: tab.id };
+      } catch (error) {
+        return { ok: false, error: error?.message || 'Failed to dispatch key event' };
+      }
+    }
+
+    case 'sendDebuggerCommand': {
+      const method = message?.method;
+      const params = message?.params || {};
+      if (!method || typeof method !== 'string') {
+        return { ok: false, error: 'method is required for sendDebuggerCommand' };
+      }
+      const tab = message?.tabId ? await getTabById(message.tabId) : await getActiveTab();
+      if (!tab || !tab.id) {
+        return { ok: false, error: 'No active tab found.' };
+      }
+      try {
+        const result = await withDebugger(tab.id, async () => {
+          return await sendDebuggerCommand(tab.id, method, params);
+        });
+        return { ok: true, tabId: tab.id, result };
+      } catch (error) {
+        return { ok: false, error: error?.message || 'Failed to send debugger command' };
       }
     }
 

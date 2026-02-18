@@ -487,5 +487,48 @@ describe('ToolsProviderService Integration', () => {
         })
       );
     });
+
+    it('ranks google analytics for user-count-yesterday queries', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_web_google_analytics',
+          tool: {
+            id: 'custom_web_google_analytics',
+            name: 'Google Analytics',
+            description:
+              'Ask Analytics Advisor about GA4 active users, sessions, traffic, and yesterday reports.',
+            categories: ['Web', 'Analytics', 'GA4', 'Reporting', 'Users'],
+            sampleUtterances: [
+              { utterance: 'how many users did we have yesterday in google analytics' },
+              { utterance: 'show active users yesterday in ga4' },
+            ],
+            isReadOnly: ['ask'],
+          },
+        },
+        {
+          id: 'custom_web_facebook',
+          tool: {
+            id: 'custom_web_facebook',
+            name: 'Facebook',
+            description: 'Open feed, messages, and people lookup',
+            categories: ['Web', 'Social'],
+            sampleUtterances: [{ utterance: 'open facebook messages' }],
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools(
+        'How many users did we have yesterday?',
+        5
+      );
+
+      expect(recommendations.length).toBeGreaterThan(0);
+      expect(recommendations[0]).toEqual(
+        expect.objectContaining({
+          id: 'custom_web_google_analytics',
+          readOnlyActions: ['ask'],
+        })
+      );
+    });
   });
 });

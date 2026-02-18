@@ -789,8 +789,14 @@ export function UnifiedSetupWizard({
         const status = await refreshChromeExtensionStatus();
         const blocker = getChromeExtensionSetupBlocker(status);
         if (blocker) {
-          setNextValidationMessage(`Finish Chrome extension setup before continuing. ${blocker}`);
-          return;
+          const isSoftConnectionBlocker =
+            Boolean(status?.extensionInstalled) &&
+            status?.connected === false &&
+            status?.nativeHostManifestExists !== false;
+          if (!isSoftConnectionBlocker) {
+            setNextValidationMessage(`Finish Chrome extension setup before continuing. ${blocker}`);
+            return;
+          }
         }
       }
 

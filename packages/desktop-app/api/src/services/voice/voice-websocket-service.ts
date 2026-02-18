@@ -531,6 +531,8 @@ interface VoiceSession {
   approvalPromptSpoken?: boolean;
   /** Last approval ID that triggered a spoken prompt */
   approvalPromptLastId?: string;
+  /** Normalized approval prompt text used to dedupe repeated speech */
+  approvalPromptLastMessage?: string;
   /** Timestamp of the last approval prompt */
   approvalPromptLastAt?: number;
   /** Most recent pending approval ID for reminder prompts */
@@ -727,7 +729,12 @@ class VoiceWebSocketService {
       timestamp: Date.now(),
     });
 
-    if (this.shouldSpeakApprovalPrompt(session, normalizedApprovalId || null)) {
+    if (
+      this.shouldSpeakApprovalPrompt(session, {
+        approvalId: normalizedApprovalId || null,
+        approvalMessage,
+      })
+    ) {
       void this.speakFiller(
         session,
         `\${action:typing} ${approvalMessage}`,
@@ -738,21 +745,35 @@ class VoiceWebSocketService {
     voiceLog(`🗣️ [VoiceWS] ${sourceLabel}: approval prompt skipped (recently spoken)`);
   }
 
-  private shouldSpeakApprovalPrompt(session: VoiceSession, approvalId?: string | null): boolean {
+  private shouldSpeakApprovalPrompt(
+    session: VoiceSession,
+    params: {
+      approvalId?: string | null;
+      approvalMessage?: string | null;
+    }
+  ): boolean {
+    const { approvalId, approvalMessage } = params;
     const now = Date.now();
     const trimmedId = typeof approvalId === 'string' ? approvalId.trim() : '';
+    const normalizedMessage =
+      typeof approvalMessage === 'string' ? normalizeSpokenText(approvalMessage) : '';
     const lastAt = session.approvalPromptLastAt ?? 0;
     const lastId = session.approvalPromptLastId ?? '';
+    const lastMessage = session.approvalPromptLastMessage ?? '';
     const isSameId = Boolean(trimmedId && trimmedId === lastId);
+    const isSameMessage = Boolean(normalizedMessage && normalizedMessage === lastMessage);
     const withinCooldown = now - lastAt < APPROVAL_PROMPT_COOLDOWN_MS;
 
-    if (isSameId && withinCooldown) {
+    if (withinCooldown && (isSameId || isSameMessage)) {
       return false;
     }
 
     session.approvalPromptLastAt = now;
     if (trimmedId) {
       session.approvalPromptLastId = trimmedId;
+    }
+    if (normalizedMessage) {
+      session.approvalPromptLastMessage = normalizedMessage;
     }
     session.approvalPromptSpoken = true;
     return true;
@@ -761,6 +782,7 @@ class VoiceWebSocketService {
   private resetApprovalPromptState(session: VoiceSession): void {
     session.approvalPromptSpoken = false;
     session.approvalPromptLastId = undefined;
+    session.approvalPromptLastMessage = undefined;
     session.approvalPromptLastAt = undefined;
     session.lastPendingApprovalId = undefined;
   }
@@ -1900,9 +1922,8 @@ class VoiceWebSocketService {
               typeof metadata?.approvalStatus === 'string'
                 ? metadata.approvalStatus.trim().toLowerCase()
                 : '';
-            const requiresApproval =
+            const requiresRuntimeApproval =
               (data as Record<string, unknown> | undefined)?.requiresApproval === true ||
-              metadata?.requiresApprovalConfigured === true ||
               metadata?.requiresApproval === true;
             const hasMetadataApprovalRequest =
               typeof metadata?.approvalRequest === 'string' &&
@@ -1921,8 +1942,7 @@ class VoiceWebSocketService {
               normalizedApprovalStatus === 'not_required';
             const isApprovalPending =
               normalizedApprovalStatus === 'pending' ||
-              (hasApprovalRequest && !hasResolvedApprovalStatus) ||
-              (requiresApproval && normalizedApprovalStatus !== 'approved');
+              (!hasResolvedApprovalStatus && (hasApprovalRequest || requiresRuntimeApproval));
 
             const duplicateToolEvent = isDuplicateToolEvent(
               typeof executionId === 'string' ? executionId : undefined
@@ -4482,9 +4502,8 @@ class VoiceWebSocketService {
             typeof metadata?.approvalStatus === 'string'
               ? metadata.approvalStatus.trim().toLowerCase()
               : '';
-          const requiresApproval =
+          const requiresRuntimeApproval =
             (data as Record<string, unknown> | undefined)?.requiresApproval === true ||
-            metadata?.requiresApprovalConfigured === true ||
             metadata?.requiresApproval === true;
           const hasApprovalRequest =
             typeof args?.x_aglit_ai_approval_request === 'string' &&
@@ -4495,8 +4514,7 @@ class VoiceWebSocketService {
             normalizedApprovalStatus === 'not_required';
           const isApprovalPending =
             normalizedApprovalStatus === 'pending' ||
-            (hasApprovalRequest && !hasResolvedApprovalStatus) ||
-            (requiresApproval && !hasResolvedApprovalStatus);
+            (!hasResolvedApprovalStatus && (hasApprovalRequest || requiresRuntimeApproval));
           const wasPendingApproval =
             typeof executionId === 'string' &&
             executionId.length > 0 &&

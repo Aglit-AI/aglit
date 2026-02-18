@@ -778,11 +778,15 @@ const resolveParentToolReason = (): string | undefined => {
 };
 
 const composeToolReason = (reason: string, parentReason?: string): string => {
+  const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
+  if (normalizedReason) {
+    return normalizedReason;
+  }
   const normalizedParentReason = typeof parentReason === 'string' ? parentReason.trim() : '';
   if (normalizedParentReason) {
     return normalizedParentReason;
   }
-  return typeof reason === 'string' ? reason.trim() : '';
+  return '';
 };
 
 export const composeToolReasonForTest = composeToolReason;
@@ -791,6 +795,11 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
+  // Child calls from custom tools should stay internal by default so approval/chat UX
+  // behaves like a single custom-tool action unless explicitly overridden.
+  const hiddenFromConversation =
+    request.hiddenFromConversation === true ||
+    (request.hiddenFromConversation !== false && Boolean(parentReason));
   const requestArgs: Record<string, unknown> = { ...request.args };
 
   // Web/action tools should avoid stealing user focus by default.
@@ -875,12 +884,12 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     params: {
       name: request.toolName,
       arguments: toolArgs,
-      ...(request.hiddenFromConversation === true ? { hiddenFromConversation: true } : {}),
+      ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
     },
     context: { agentId, sessionId },
     // AgentManagementService currently reads hidden flags from _meta.
     // Keep params.hiddenFromConversation for backward compatibility.
-    ...(request.hiddenFromConversation === true ? { _meta: { hiddenFromConversation: true } } : {}),
+    ...(hiddenFromConversation ? { _meta: { hiddenFromConversation: true } } : {}),
   };
 
   const debug =

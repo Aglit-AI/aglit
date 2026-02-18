@@ -3805,6 +3805,7 @@ export class AgentManagementService {
           agentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
+          isRemoteSession: Boolean((req as any).remoteSession),
           provider: resolvedChatProvider,
           model: resolvedChatModel,
           visionProvider:

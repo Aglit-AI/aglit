@@ -69,6 +69,17 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
     'search_logs',
   ],
   seed_custom_web_doordash: ['open', 'find_food'],
+  seed_custom_web_facebook: [
+    'open',
+    'view_timeline',
+    'list_friends',
+    'search_people',
+    'open_profile',
+    'view_messages',
+    'send_message',
+  ],
+  seed_custom_web_facebook_friends: ['open', 'list_friends', 'search_friends'],
+  seed_custom_web_facebook_message: ['open_profile', 'send_message'],
   seed_custom_web_foxnews: ['open', 'latest_news'],
   seed_custom_web_gemini: [
     'open',
@@ -159,6 +170,7 @@ describe('global-skills-service seed skills', () => {
     const byId = new Map(skills.map(skill => [skill.id, skill]));
     const googleSheets = byId.get('seed_custom_web_google_sheets');
     const google = byId.get('seed_custom_web_google');
+    const googleAnalytics = byId.get('seed_custom_web_google_analytics');
     const gmail = byId.get('seed_custom_web_gmail');
     const googleCalendar = byId.get('seed_custom_web_google_calendar');
     const youtube = byId.get('seed_custom_web_youtube');
@@ -176,6 +188,7 @@ describe('global-skills-service seed skills', () => {
 
     expect(googleSheets).toBeDefined();
     expect(google).toBeDefined();
+    expect(googleAnalytics).toBeDefined();
     expect(gmail).toBeDefined();
     expect(googleCalendar).toBeDefined();
     expect(youtube).toBeDefined();
@@ -204,6 +217,12 @@ describe('global-skills-service seed skills', () => {
     expect(gmailActions.has('list_messages')).toBe(true);
     expect(gmailActions.has('compose_email')).toBe(true);
     expect(gmailActions.has('send_email')).toBe(true);
+
+    const googleAnalyticsActions = new Set(
+      (googleAnalytics?.actions || []).map(action => action.name)
+    );
+    expect(googleAnalyticsActions.has('ask')).toBe(true);
+    expect(googleAnalyticsActions.size).toBe(1);
 
     const calendarActions = new Set((googleCalendar?.actions || []).map(action => action.name));
     expect(calendarActions.has('list_events')).toBe(true);
@@ -264,6 +283,7 @@ describe('global-skills-service seed skills', () => {
     };
     expect(Array.isArray(stored.seededPresetIds)).toBe(true);
     expect(stored.seededPresetIds).toContain('seed_custom_web_google_sheets');
+    expect(stored.seededPresetIds).toContain('seed_custom_web_google_analytics');
     expect(stored.seededPresetIds).toContain('seed_custom_web_gmail');
     expect(stored.seededPresetIds).toContain('seed_custom_web_google_calendar');
     expect(stored.seededPresetIds).toContain('seed_custom_web_youtube');

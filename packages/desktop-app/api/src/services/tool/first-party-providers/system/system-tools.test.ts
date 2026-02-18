@@ -3,9 +3,33 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 
-import { SystemToolsProvider } from './system-tools';
+import * as biometricApproval from './tools/biometric-approval';
+import type { SystemToolsProvider as SystemToolsProviderType } from './system-tools';
 
-function createProviderWithStubs(): SystemToolsProvider {
+if (!(globalThis as any).ReadableStream) {
+  const streamWeb = require('node:stream/web') as { ReadableStream: typeof ReadableStream };
+  (globalThis as any).ReadableStream = streamWeb.ReadableStream;
+}
+if (!(globalThis as any).MessagePort || !(globalThis as any).MessageChannel) {
+  const workerThreads = require('node:worker_threads') as {
+    MessagePort: typeof MessagePort;
+    MessageChannel: typeof MessageChannel;
+  };
+  (globalThis as any).MessagePort = workerThreads.MessagePort;
+  (globalThis as any).MessageChannel = workerThreads.MessageChannel;
+}
+
+const { SystemToolsProvider } = require('./system-tools') as {
+  SystemToolsProvider: typeof SystemToolsProviderType;
+};
+
+function createProviderWithStubs(options?: {
+  agentService?: Partial<{
+    approvePendingTool: jest.Mock;
+    rejectPendingTool: jest.Mock;
+  }>;
+  systemSettingsService?: Record<string, unknown>;
+}): SystemToolsProvider {
   const noop = () => {};
   const pausedToolService = {
     registerUserInputRequest: jest.fn(),
@@ -13,9 +37,14 @@ function createProviderWithStubs(): SystemToolsProvider {
     listPendingApprovalsForSession: jest.fn().mockReturnValue([]),
     getPendingApprovalsForSession: jest.fn().mockReturnValue([]),
   };
+  const agentService = {
+    approvePendingTool: jest.fn().mockResolvedValue({ success: true }),
+    rejectPendingTool: jest.fn().mockResolvedValue({ success: true }),
+    ...(options?.agentService ?? {}),
+  };
 
   return new SystemToolsProvider(
-    {} as any, // AgentManagementService
+    agentService as any, // AgentManagementService
     {} as any, // SessionManager
     {} as any, // ChatOrchestratorService
     {} as any, // RemoteMcpSessionService
@@ -36,7 +65,7 @@ function createProviderWithStubs(): SystemToolsProvider {
     {} as any, // DesktopAppProfileService
     { stopAllStreamsForSession: noop } as any, // WindowRecordingService
     pausedToolService as any, // PausedToolService
-    {} as any // SystemSettingsService
+    (options?.systemSettingsService ?? {}) as any // SystemSettingsService
   );
 }
 
@@ -350,5 +379,87 @@ describe('SystemToolsProvider voice helpers', () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('SystemToolsProvider approval gating', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('requires biometric approval for local tool approvals', async () => {
+    const approvePendingTool = jest.fn().mockResolvedValue({ success: true });
+    const provider = createProviderWithStubs({
+      agentService: { approvePendingTool },
+    });
+    const biometricSpy = jest
+      .spyOn(biometricApproval, 'requireBiometricToolApproval')
+      .mockResolvedValue({ success: true });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'approve',
+        toolExecutionId: 'tool-local-1',
+        tool: {
+          name: 'p1_browser',
+          arguments: {},
+        },
+      },
+      {
+        id: 'exec-local-1',
+        sessionId: 'session-local-1',
+        agentId: 'agent-local-1',
+        isRemoteSession: false,
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(biometricSpy).toHaveBeenCalledTimes(1);
+    expect(approvePendingTool).toHaveBeenCalledTimes(1);
+    expect(approvePendingTool).toHaveBeenCalledWith(
+      'agent-local-1',
+      'tool-local-1',
+      expect.any(Object),
+      undefined
+    );
+  });
+
+  it('skips biometric approval for remote-session tool approvals', async () => {
+    const approvePendingTool = jest.fn().mockResolvedValue({ success: true });
+    const provider = createProviderWithStubs({
+      agentService: { approvePendingTool },
+    });
+    const biometricSpy = jest
+      .spyOn(biometricApproval, 'requireBiometricToolApproval')
+      .mockResolvedValue({ success: true });
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'approve',
+        toolExecutionId: 'tool-remote-1',
+        tool: {
+          name: 'p1_browser',
+          arguments: {},
+        },
+      },
+      {
+        id: 'exec-remote-1',
+        sessionId: 'session-remote-1',
+        agentId: 'agent-remote-1',
+        isRemoteSession: true,
+      } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(biometricSpy).not.toHaveBeenCalled();
+    expect(approvePendingTool).toHaveBeenCalledTimes(1);
+    expect(approvePendingTool).toHaveBeenCalledWith(
+      'agent-remote-1',
+      'tool-remote-1',
+      expect.any(Object),
+      undefined
+    );
   });
 });

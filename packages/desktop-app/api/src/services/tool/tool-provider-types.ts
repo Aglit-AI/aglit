@@ -1,4 +1,10 @@
-import { AgentToolContext, CallToolResult, ExtendedJSONSchema, MCPTool, Provider } from '@aglit-ai/types';
+import {
+  AgentToolContext,
+  CallToolResult,
+  ExtendedJSONSchema,
+  MCPTool,
+  Provider,
+} from '@aglit-ai/types';
 import type { SampleUtteranceConfig } from './sample-utterance-matching-service';
 
 /**
@@ -66,6 +72,8 @@ export type ToolExecutionContext = {
   displayName?: string;
   /** Tool ID being executed */
   toolId?: string;
+  /** Whether this invocation originated from an authenticated remote session */
+  isRemoteSession?: boolean;
   /** Provider used for this session (e.g., 'claude', 'codex', 'gemini') */
   provider?: Provider;
   /** Model used for this session */
@@ -368,7 +376,11 @@ export interface ToolProviderAdapter {
    * Used to compute diffs/previews for approval UI before the tool runs.
    * @param sessionId - Optional session ID for resolving relative file paths
    */
-  getToolPreview?(toolName: string, args: Record<string, any>, sessionId?: string): Promise<Record<string, any> | null>;
+  getToolPreview?(
+    toolName: string,
+    args: Record<string, any>,
+    sessionId?: string
+  ): Promise<Record<string, any> | null>;
 }
 
 export interface SampleUtteranceCandidate {

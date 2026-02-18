@@ -884,7 +884,11 @@ export class PathManager {
 
     const hasDist = fs.existsSync(path.join(resolved, 'dist-electron'));
     const hasNodeModules = fs.existsSync(path.join(resolved, 'node_modules'));
-    if (!hasDist || !hasNodeModules) {
+    const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+    const hasBundledRuntimeNode = fs.existsSync(
+      path.join(resolved, 'dist-electron', 'runtime', runtimeNodeName)
+    );
+    if (!hasDist || !hasNodeModules || !hasBundledRuntimeNode) {
       return undefined;
     }
 

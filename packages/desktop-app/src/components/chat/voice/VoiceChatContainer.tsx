@@ -1252,7 +1252,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         : undefined;
     void (async () => {
       try {
-        await executeTool({
+        const approveResult = await executeTool({
           toolName: 'p1_system',
           args: {
             action: 'approve',
@@ -1264,6 +1264,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
           agentId: approvalAgentId,
           x_aglit_ai_tool_reason: 'UI: Approve pending tool (voice fallback)',
         });
+        if (!approveResult.success || approveResult.isError) {
+          throw new Error(approveResult.error || 'Voice fallback approval failed');
+        }
       } catch (error) {
         console.error('[VoiceChat] Fallback approve failed:', error);
         setDismissedApproval(null);
@@ -1313,7 +1316,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
         : undefined;
     void (async () => {
       try {
-        await executeTool({
+        const rejectResult = await executeTool({
           toolName: 'p1_system',
           args: {
             action: effectivePendingApproval.type === 'manual' ? 'approve' : 'reject',
@@ -1331,6 +1334,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
               ? 'UI: Resolve manual action (voice fallback)'
               : 'UI: Reject pending tool (voice fallback)',
         });
+        if (!rejectResult.success || rejectResult.isError) {
+          throw new Error(rejectResult.error || 'Voice fallback rejection failed');
+        }
       } catch (error) {
         console.error('[VoiceChat] Fallback reject failed:', error);
         setDismissedApproval(null);

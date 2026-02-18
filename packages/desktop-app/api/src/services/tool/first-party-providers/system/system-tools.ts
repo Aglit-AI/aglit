@@ -4308,32 +4308,37 @@ export class SystemToolsProvider {
 
     try {
       if (action === 'approve') {
-        const approvalLabel =
-          (typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
-            ? tool.displayName.trim()
-            : typeof tool?.name === 'string' && tool.name.trim().length > 0
-              ? tool.name.trim()
-              : 'tool execution') || 'tool execution';
-        const approvalSessionKey =
-          (typeof sessionId === 'string' && sessionId.trim().length > 0
-            ? sessionId.trim()
-            : `${agentId}:${toolExecutionId}`) || `${agentId}:${toolExecutionId}`;
-        const authResult = await requireBiometricToolApproval({
-          cacheKey: approvalSessionKey,
-          reason: `Approve ${approvalLabel}`,
-          systemSettingsService: this.systemSettingsService,
-          cacheTtlMs: 0,
-        });
-        if (!authResult.success) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: authResult.error ?? 'Touch ID is required to approve tools.',
-              },
-            ],
-            isError: true,
-          };
+        // Remote sessions are already guarded by OAuth + 2FA + signed requests.
+        // Keep local desktop approvals gated by Touch ID, but avoid blocking
+        // remote/mobile approvals on a local biometric prompt.
+        if (context?.isRemoteSession !== true) {
+          const approvalLabel =
+            (typeof tool?.displayName === 'string' && tool.displayName.trim().length > 0
+              ? tool.displayName.trim()
+              : typeof tool?.name === 'string' && tool.name.trim().length > 0
+                ? tool.name.trim()
+                : 'tool execution') || 'tool execution';
+          const approvalSessionKey =
+            (typeof sessionId === 'string' && sessionId.trim().length > 0
+              ? sessionId.trim()
+              : `${agentId}:${toolExecutionId}`) || `${agentId}:${toolExecutionId}`;
+          const authResult = await requireBiometricToolApproval({
+            cacheKey: approvalSessionKey,
+            reason: `Approve ${approvalLabel}`,
+            systemSettingsService: this.systemSettingsService,
+            cacheTtlMs: 0,
+          });
+          if (!authResult.success) {
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: authResult.error ?? 'Touch ID is required to approve tools.',
+                },
+              ],
+              isError: true,
+            };
+          }
         }
 
         const fallbackToolInfo =

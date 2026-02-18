@@ -422,13 +422,61 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         .filter(entry => entry.isDirectory())
         .map(entry => entry.name);
       for (const toolDir of toolDirs) {
-        const metadataPath = path.join(toolsRoot, toolDir, 'metadata.json');
-        if (fs.existsSync(metadataPath)) {
+        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir);
+        if (metadataPath) {
           count += 1;
         }
       }
     }
     return count;
+  }
+
+  private getPeerDistToolsPath(candidatePath: string): string | null {
+    const normalized = path.normalize(candidatePath);
+    const marker = `${path.sep}src${path.sep}tools`;
+    const markerIndex = normalized.indexOf(marker);
+    if (markerIndex === -1) {
+      return null;
+    }
+    return `${normalized.slice(0, markerIndex)}${path.sep}dist${path.sep}tools${normalized.slice(
+      markerIndex + marker.length
+    )}`;
+  }
+
+  private resolveActionToolMetadataPathForRoot(toolsRoot: string, toolDir: string): string | null {
+    const directPath = path.join(toolsRoot, toolDir, 'metadata.json');
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return directPath;
+    }
+
+    const peerDistRoot = this.getPeerDistToolsPath(toolsRoot);
+    if (!peerDistRoot) {
+      return null;
+    }
+
+    const peerDistPath = path.join(peerDistRoot, toolDir, 'metadata.json');
+    if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
+      return peerDistPath;
+    }
+    return null;
+  }
+
+  private resolveActionToolMetadataPathForDirectory(toolDirectory: string): string | null {
+    const directPath = path.join(toolDirectory, 'metadata.json');
+    if (fs.existsSync(directPath) && fs.statSync(directPath).isFile()) {
+      return directPath;
+    }
+
+    const peerDistDirectory = this.getPeerDistToolsPath(toolDirectory);
+    if (!peerDistDirectory) {
+      return null;
+    }
+
+    const peerDistPath = path.join(peerDistDirectory, 'metadata.json');
+    if (fs.existsSync(peerDistPath) && fs.statSync(peerDistPath).isFile()) {
+      return peerDistPath;
+    }
+    return null;
   }
 
   private async refreshActionToolsCacheIfStale(): Promise<void> {
@@ -746,8 +794,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const fingerprintParts: string[] = [];
       for (const toolDir of toolDirs) {
         const toolRoot = path.join(sourceRoot, toolDir);
-        const metadataPath = path.join(toolRoot, 'metadata.json');
-        if (!fs.existsSync(metadataPath)) continue;
+        const metadataPath = this.resolveActionToolMetadataPathForRoot(sourceRoot, toolDir);
+        if (!metadataPath) continue;
         const metadataStats = fs.statSync(metadataPath);
         const mainJsPath = path.join(toolRoot, 'main.js');
         const mainTsPath = path.join(toolRoot, 'main.ts');
@@ -849,8 +897,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       const entries = fs.readdirSync(toolsRoot, { withFileTypes: true });
       for (const entry of entries) {
         if (!entry.isDirectory()) continue;
-        const metadataPath = path.join(toolsRoot, entry.name, 'metadata.json');
-        if (fs.existsSync(metadataPath)) {
+        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, entry.name);
+        if (metadataPath) {
           return true;
         }
       }
@@ -876,8 +924,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         .map(entry => entry.name);
 
       for (const toolDir of toolDirs) {
-        const metadataPath = path.join(toolsRoot, toolDir, 'metadata.json');
-        if (!fs.existsSync(metadataPath)) {
+        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir);
+        if (!metadataPath) {
           continue;
         }
 
@@ -980,8 +1028,8 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (!toolDir) {
       return null;
     }
-    const metadataPath = path.join(toolDir, 'metadata.json');
-    if (!fs.existsSync(metadataPath)) {
+    const metadataPath = this.resolveActionToolMetadataPathForDirectory(toolDir);
+    if (!metadataPath) {
       return null;
     }
     try {
@@ -1404,9 +1452,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     // Check if this is an action tool from tool packages
     const actionToolDir = this.getActionToolDirectory(customTool.id);
     if (actionToolDir) {
-      const metadataPath = path.join(actionToolDir, 'metadata.json');
+      const metadataPath = this.resolveActionToolMetadataPathForDirectory(actionToolDir);
       let toolMetadata: Record<string, any> = {};
-      if (fs.existsSync(metadataPath)) {
+      if (metadataPath) {
         try {
           toolMetadata = JSON.parse(fs.readFileSync(metadataPath, 'utf-8')) || {};
         } catch (e) {

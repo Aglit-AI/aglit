@@ -5514,7 +5514,7 @@ export function useChatDialogController({
         });
         // Include tool info in body as fallback for cases where pending approval
         // entry is not found (e.g., after app restart or race condition)
-        await executeTool({
+        const approveResult = await executeTool({
           toolName: 'p1_system',
           args: {
             action: 'approve',
@@ -5526,6 +5526,9 @@ export function useChatDialogController({
           agentId,
           x_aglit_ai_tool_reason: 'UI: Approve pending tool',
         });
+        if (!approveResult.success || approveResult.isError) {
+          throw new Error(approveResult.error || 'Tool approval request failed');
+        }
         // Clear pending approval immediately after API success.
         // The tool executes in the background and results will appear in the session.
         // Let tool/message start events drive loading state to avoid stuck "Loading..."
@@ -5607,7 +5610,7 @@ export function useChatDialogController({
       }
       setRejectingToolId(toolExecutionId);
       try {
-        await executeTool({
+        const rejectResult = await executeTool({
           toolName: 'p1_system',
           args: {
             action: 'reject',
@@ -5621,6 +5624,9 @@ export function useChatDialogController({
           agentId,
           x_aglit_ai_tool_reason: 'UI: Reject pending tool',
         });
+        if (!rejectResult.success || rejectResult.isError) {
+          throw new Error(rejectResult.error || 'Tool rejection request failed');
+        }
         setPendingToolApproval(null);
         rememberResolvedApproval(toolExecutionId);
         if (approval.sessionId) {
