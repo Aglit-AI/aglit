@@ -247,6 +247,25 @@ plotly-*.html
 
 # Mobile local artifacts
 packages/mobile-app/android/app/release.keystore.bak
+packages/mobile-app/android/debug-repro-artifacts/*
+!packages/mobile-app/android/debug-repro-artifacts/README.md
 
 # Local build cache
 .gradle-local/
+
+# Android OAuth/local emulator repro captures (repo root scratch files)
+/repro*.xml
+/repro*.txt
+/repro*.png
+/repro*.apk
+/verify*.xml
+/verify*.txt
+/verify*.png
+/verify*.apk
+/emulator*.xml
+/emulator*.png
+/google_*.xml
+/gcloud_sdkconfig_android.json
+/packages/mobile-app/android/bundle_info.txt
+/packages/mobile-app/android/dep_release.txt
+/packages/mobile-app/android/app/google-services.json.bak.*

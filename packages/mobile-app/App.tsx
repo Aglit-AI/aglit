@@ -6011,12 +6011,13 @@ true;
 
   const handleSignIn = useCallback(async () => {
     try {
+      const isAndroid = Platform.OS === 'android';
       pendingGoogleBrowserOAuthStateRef.current = null;
       setAuthError(null);
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'google' });
 
-      if (Platform.OS === 'android') {
+      if (isAndroid) {
         try {
           await startAndroidGoogleBrowserOAuthFallback();
           logAppEvent('signin_fallback_started', {
@@ -6025,14 +6026,19 @@ true;
           });
           return;
         } catch (browserOAuthError) {
-          console.error(
-            '[auth] Primary browser OAuth launch failed; retrying with native Google Sign-In',
-            browserOAuthError
+          console.error('[auth] Primary browser OAuth launch failed', browserOAuthError);
+          setAuthError(
+            'Unable to open a browser for Google Sign-In. Enable Chrome or another browser and try again.'
           );
+          logAppEvent('signin_failed', {
+            provider: 'google',
+            reason: 'browser_open_failed',
+          });
+          return;
         }
       }
 
-      if (Platform.OS === 'android' && GoogleSignin.hasPlayServices) {
+      if (isAndroid && GoogleSignin.hasPlayServices) {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
       }
 
@@ -6105,8 +6111,7 @@ true;
       } catch (initialError) {
         const diagnostics = describeGoogleSignInError(initialError);
         const shouldRetryWithReset =
-          Platform.OS === 'android' &&
-          (diagnostics.isInternalError || diagnostics.isServiceInvalid);
+          isAndroid && (diagnostics.isInternalError || diagnostics.isServiceInvalid);
         if (!shouldRetryWithReset) {
           throw initialError;
         }
@@ -6147,7 +6152,7 @@ true;
           hasServerAuthCode: signInResult.hasRootServerAuthCode,
           hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
         });
-        if (Platform.OS === 'android') {
+        if (isAndroid) {
           await startAndroidGoogleBrowserOAuthFallback();
           logAppEvent('signin_fallback_started', {
             provider: 'google',

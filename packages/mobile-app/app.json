@@ -54,6 +54,9 @@
         }
       ]
     },
+    "autolinking": {
+      "exclude": ["@react-native-firebase/analytics"]
+    },
     "web": {
       "bundler": "metro"
     },
