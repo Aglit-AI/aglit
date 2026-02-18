@@ -126,6 +126,36 @@ function normalizeTtsTextForDedupe(text: string): string {
 export function splitIntoSentenceChunks(text: string): string[] {
   if (!text || !text.trim()) return [];
 
+  const MAX_CHUNK_CHARS = 140;
+  const pushChunk = (list: string[], value: string) => {
+    const normalized = value.trim();
+    if (!normalized) return;
+    if (normalized.length <= MAX_CHUNK_CHARS) {
+      list.push(normalized);
+      return;
+    }
+
+    // Bound TTS chunk length to prevent oversized synthesis requests.
+    let remaining = normalized;
+    while (remaining.length > MAX_CHUNK_CHARS) {
+      let splitAt = remaining.lastIndexOf(' ', MAX_CHUNK_CHARS);
+      if (splitAt < Math.floor(MAX_CHUNK_CHARS * 0.5)) {
+        splitAt = remaining.indexOf(' ', MAX_CHUNK_CHARS);
+      }
+      if (splitAt <= 0) {
+        splitAt = MAX_CHUNK_CHARS;
+      }
+      const piece = remaining.slice(0, splitAt).trim();
+      if (piece) {
+        list.push(piece);
+      }
+      remaining = remaining.slice(splitAt).trim();
+    }
+    if (remaining) {
+      list.push(remaining);
+    }
+  };
+
   const lines = text
     .split(/\n+/)
     .map(line => line.trim())
@@ -140,12 +170,12 @@ export function splitIntoSentenceChunks(text: string): string[] {
         .replace(/^[\*\-•]\s+/, '')
         .replace(/^\d+\.\s+/, '')
         .trim();
-      if (cleaned) chunks.push(cleaned);
+      if (cleaned) pushChunk(chunks, cleaned);
     } else {
       const sentences = line.split(/(?<=[.!?。！？])\s+/).filter(Boolean);
       for (const sentence of sentences) {
         const trimmed = sentence.trim();
-        if (trimmed) chunks.push(trimmed);
+        if (trimmed) pushChunk(chunks, trimmed);
       }
     }
   }
@@ -464,17 +494,6 @@ class VoiceTTSService {
           continue;
         }
 
-        // Pipeline: pre-generate next chunk while streaming current one
-        // pendingAudio holds pre-generated audio for the CURRENT chunk (generated in previous iteration)
-        let pendingAudio: { audio: Buffer; cachePath: string; voice: string; lang: string } | null =
-          null;
-        let nextGenPromise: Promise<{
-          audio: Buffer | null;
-          error?: string;
-          cachePath: string;
-          voice: string;
-          lang: string;
-        }> | null = null;
         let anyChunkSent = false;
         const debugChunks: Buffer[] | null = TTS_DEBUG_ENABLED ? [] : null;
 
@@ -497,96 +516,12 @@ class VoiceTTSService {
             : undefined;
           const cachePath = getTtsOutputPath(cacheKey);
           const hasCachedAudio = TTS_CACHE_ENABLED && fs.existsSync(cachePath);
-
-          // Wait for any pending pre-generation from previous iteration
-          if (nextGenPromise) {
-            const result = await nextGenPromise;
-            nextGenPromise = null;
-            if (result.audio && !result.error) {
-              pendingAudio = {
-                audio: result.audio,
-                cachePath: result.cachePath,
-                voice: result.voice,
-                lang: result.lang,
-              };
-            }
-          }
-
-          // Determine audio source and start streaming
           let audioToStream: Buffer | null = null;
-          let streamingNow = false;
-
           if (hasCachedAudio) {
             ttsLog(`📦 [TTS] Using cached: ${cacheKey}`);
             audioToStream = fs.readFileSync(cachePath);
-          } else if (pendingAudio) {
-            ttsLog(`⚡ [TTS] Using pre-generated audio`);
-            audioToStream = pendingAudio.audio;
-            // Cache it in background
-            if (TTS_CACHE_ENABLED) {
-              void synthesizeToFile(chunk, pendingAudio.cachePath, {
-                voice: pendingAudio.voice,
-                speed,
-                lang: pendingAudio.lang as KokoroLangCode,
-                preprocessText: false,
-              }).catch(() => {});
-            } else {
-              cleanupTempTtsPath(pendingAudio.cachePath);
-            }
-            pendingAudio = null;
           } else {
-            streamingNow = true;
-          }
-
-          // Start pre-generating NEXT chunk while we stream/send current
-          const nextChunk = chunks[i + 1];
-          if (nextChunk) {
-            const nextResolved = resolveVoiceAndLanguage(requestedVoice, requestedLang, nextChunk);
-            const nextCacheKey = TTS_CACHE_ENABLED
-              ? getTTSCacheKey(nextChunk, {
-                  voice: requestedVoice || 'am_adam:0.5+af_nicole:0.5',
-                  speed,
-                  lang: requestedLang,
-                })
-              : undefined;
-            const nextCachePath = getTtsOutputPath(nextCacheKey);
-            if (!TTS_CACHE_ENABLED || !fs.existsSync(nextCachePath)) {
-              ttsLog(`🔄 [TTS] Pre-generating chunk ${i + 1}...`);
-              // Pre-generate to cache file, then read it when needed
-              nextGenPromise = synthesizeToFile(nextChunk, nextCachePath, {
-                voice: nextResolved.voice,
-                speed,
-                lang: nextResolved.lang as KokoroLangCode,
-                preprocessText: false,
-              }).then(result => {
-                const audio =
-                  result.success && fs.existsSync(nextCachePath)
-                    ? fs.readFileSync(nextCachePath)
-                    : null;
-                if (!TTS_CACHE_ENABLED) {
-                  cleanupTempTtsPath(nextCachePath);
-                }
-                return {
-                  audio,
-                  error: result.error,
-                  cachePath: nextCachePath,
-                  voice: nextResolved.voice,
-                  lang: nextResolved.lang,
-                };
-              });
-            }
-          }
-
-          // Now stream the audio - send complete WAV file (frontend needs complete file for decodeAudioData)
-          if (audioToStream) {
-            ttsLog(`📤 [TTS] Sending ${audioToStream.length} bytes`);
-            markFirstChunk();
-            callbacks.sendChunk(audioToStream);
-            debugChunks?.push(audioToStream);
-            anyChunkSent = true;
-          } else if (streamingNow) {
             ttsLog(`🎤 [TTS] Generating: voice=${voice}, speed=${speed}, lang=${lang}`);
-            // Generate complete WAV file and send it (frontend needs complete WAV for decodeAudioData)
             const synthStart = Date.now();
             const result = await synthesizeToFile(chunk, cachePath, {
               voice,
@@ -596,18 +531,21 @@ class VoiceTTSService {
             });
             ttsLog(`⏱️ [TTS] synthesizeToFile ${Date.now() - synthStart}ms (voice=${voice})`);
             if (result.success && fs.existsSync(cachePath)) {
-              const audioData = fs.readFileSync(cachePath);
-              ttsLog(`📤 [TTS] Sending generated ${audioData.length} bytes`);
-              markFirstChunk();
-              callbacks.sendChunk(audioData);
-              debugChunks?.push(audioData);
-              anyChunkSent = true;
+              audioToStream = fs.readFileSync(cachePath);
               if (!TTS_CACHE_ENABLED) {
                 cleanupTempTtsPath(cachePath);
               }
             } else if (result.error) {
               ttsLog(`⚠️ [TTS] Error: ${result.error}`);
             }
+          }
+
+          if (audioToStream) {
+            ttsLog(`📤 [TTS] Sending ${audioToStream.length} bytes`);
+            markFirstChunk();
+            callbacks.sendChunk(audioToStream);
+            debugChunks?.push(audioToStream);
+            anyChunkSent = true;
           }
         }
 
@@ -625,11 +563,6 @@ class VoiceTTSService {
           } catch (error) {
             ttsLog(`⚠️ [TTS] Failed to save debug audio: ${error}`);
           }
-        }
-
-        // Clean up any remaining pre-gen promise
-        if (nextGenPromise) {
-          await nextGenPromise.catch(() => {});
         }
 
         item.resolve();

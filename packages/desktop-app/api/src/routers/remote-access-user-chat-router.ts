@@ -2543,7 +2543,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   // Remote Camera Endpoints
   // ============================================================================
   addRemoteCameraRoutes(apiRouter, {
-    securityMiddleware: userChatSecurity,
+    securityMiddleware: [userChatSecurity, requireTwoFactorSession],
     logPrefix: 'UserChat',
     getAgentId: req => req.query?.agentId as string | undefined,
   });

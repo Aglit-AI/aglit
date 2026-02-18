@@ -77,6 +77,10 @@ export function addRemoteCameraRoutes(router: Router, options: RemoteCameraSubro
     ? [...securityMiddleware]
     : [securityMiddleware];
   framesMiddleware.push(remoteCameraUpload.single('frame'));
+  if (cryptoMiddleware) {
+    // For JSON uploads, decrypt/verify after body parsing and multer pass-through.
+    framesMiddleware.push(cryptoMiddleware);
+  }
 
   // Start remote camera - client confirms camera access was granted
   router.post(

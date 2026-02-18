@@ -126,7 +126,7 @@ import { useRejectReasonDialog } from './useRejectReasonDialog';
 import { useSessionActions } from './useSessionActions';
 import { useSessionConfigSummary } from './useSessionConfigSummary';
 import { useSessionProfiles } from './useSessionProfiles';
-import { buildPendingApprovalFromToolStart } from './useToolApproval';
+import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './useToolApproval';
 import { useToolSummary } from './useToolSummary';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
@@ -1196,6 +1196,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const effectivePendingApproval = pendingToolApproval ?? stickyPendingApproval ?? null;
   const effectivePendingApprovalId = effectivePendingApproval?.id ?? null;
+  const isPendingApprovalActionInFlight = Boolean(
+    effectivePendingApprovalId &&
+    (approvingToolId === effectivePendingApprovalId ||
+      rejectingToolId === effectivePendingApprovalId)
+  );
+  const visiblePendingApproval = isPendingApprovalActionInFlight ? null : effectivePendingApproval;
   const shouldVoiceShowLoading = loading && effectivePendingApproval?.status !== 'pending';
 
   // Reject reason dialog hook - compute loading state and provide handlers
@@ -1809,7 +1815,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       const eventSessionId =
         typeof (event as { sessionId?: string }).sessionId === 'string'
           ? ((event as { sessionId?: string }).sessionId ?? null)
-          : null;
+          : typeof (event as { data?: { sessionId?: string } }).data?.sessionId === 'string'
+            ? ((event as { data?: { sessionId?: string } }).data?.sessionId ?? null)
+            : null;
       const activeVoiceSessionId = eventSessionId ?? sessionIdForStreams ?? null;
       if (event.type === 'live_stream_event') {
         const envelope = event as {
@@ -1962,7 +1970,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         const resolvedToolExecutionId =
           typeof toolExecutionIdFromEvent === 'string' && toolExecutionIdFromEvent.trim().length > 0
             ? toolExecutionIdFromEvent.trim()
-            : (pendingToolApproval?.id ?? null);
+            : (effectivePendingApproval?.id ?? null);
         acknowledgeApprovalResolution(resolvedToolExecutionId, {
           sessionId: approvalSessionId,
         });
@@ -1982,44 +1990,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         // The approval service will emit events that update the UI
       }
 
+      const voiceEventType = (event as { type?: string }).type;
       if (
-        event.type === 'tool_start' ||
-        event.type === 'tool_complete' ||
-        event.type === 'tool_error'
+        voiceEventType === 'tool_start' ||
+        voiceEventType === 'tool_started' ||
+        voiceEventType === 'tool_complete' ||
+        voiceEventType === 'tool_error'
       ) {
         const toolEvent = event as {
-          type: 'tool_start' | 'tool_complete' | 'tool_error';
+          type: 'tool_start' | 'tool_started' | 'tool_complete' | 'tool_error';
           timestamp?: number;
-          data?: {
-            id?: string;
-            toolName?: string;
-            name?: string;
-            displayName?: string;
-            arguments?: Record<string, unknown>;
-            metadata?: Record<string, unknown>;
-            requiresApproval?: boolean;
-          };
+          data?: Record<string, unknown>;
+          sessionId?: string;
         };
-        const toolData = toolEvent.data;
-        const toolMeta =
-          toolData?.metadata && typeof toolData.metadata === 'object' ? toolData.metadata : {};
-        const approvalStatus =
-          typeof toolMeta.approvalStatus === 'string' ? toolMeta.approvalStatus : null;
-        const requiresApproval =
-          toolData?.requiresApproval === true ||
-          toolMeta.requiresApprovalConfigured === true ||
-          toolMeta.requiresApproval === true;
-        const toolExecutionId =
-          typeof toolData?.id === 'string' && toolData.id.trim().length > 0
-            ? toolData.id.trim()
-            : null;
+        const approvalSignal = resolveToolApprovalSignal(toolEvent);
+        if (!approvalSignal) {
+          return;
+        }
+        const toolData = approvalSignal.toolData;
+        const toolMeta = approvalSignal.metadata;
+        const toolDataRecord = toolData as Record<string, unknown>;
+        const toolExecutionId = approvalSignal.toolExecutionId;
+        const toolEventSessionId =
+          typeof toolEvent.sessionId === 'string' && toolEvent.sessionId.trim().length > 0
+            ? toolEvent.sessionId.trim()
+            : typeof toolDataRecord.sessionId === 'string' &&
+                toolDataRecord.sessionId.trim().length > 0
+              ? toolDataRecord.sessionId.trim()
+              : typeof toolMeta.sessionId === 'string' && toolMeta.sessionId.trim().length > 0
+                ? toolMeta.sessionId.trim()
+                : null;
+        const approvalSessionId =
+          toolEventSessionId ?? activeVoiceSessionId ?? sessionIdForStreams ?? null;
 
         if (
-          toolEvent.type === 'tool_start' &&
+          (toolEvent.type === 'tool_start' || toolEvent.type === 'tool_started') &&
           toolExecutionId &&
-          (approvalStatus === 'pending' || (requiresApproval && approvalStatus !== 'approved'))
+          approvalSignal.isPendingApproval
         ) {
-          const approvalSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
           if (approvalSessionId) {
             const pendingApproval = buildPendingApprovalFromToolStart({
               executionId: toolExecutionId,
@@ -2073,9 +2081,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         if (
           (toolEvent.type === 'tool_complete' || toolEvent.type === 'tool_error') &&
           toolExecutionId &&
-          pendingToolApproval?.id === toolExecutionId
+          effectivePendingApproval?.id === toolExecutionId
         ) {
-          const approvalSessionId = activeVoiceSessionId ?? sessionIdForStreams ?? null;
           acknowledgeApprovalResolution(toolExecutionId, { sessionId: approvalSessionId });
           if (approvalSessionId) {
             setPendingApproval(approvalSessionId, null);
@@ -2343,24 +2350,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync pending approval
   useEffect(() => {
-    const approvalSessionId = pendingToolApproval?.sessionId ?? sessionIdForStreams ?? null;
+    const approvalSessionId =
+      effectivePendingApproval?.sessionId ?? voiceStoreSessionId ?? sessionIdForStreams ?? null;
     if (!approvalSessionId) return;
     const storeApproval =
       useVoiceSessionStore.getState().sessions[approvalSessionId]?.pendingApproval ?? null;
-    if (!pendingToolApproval && !storeApproval) {
+    if (!effectivePendingApproval && !storeApproval) {
       return;
     }
     if (
-      pendingToolApproval &&
+      effectivePendingApproval &&
       storeApproval &&
-      pendingToolApproval.id === storeApproval.id &&
-      pendingToolApproval.status === storeApproval.status &&
-      pendingToolApproval.type === storeApproval.type
+      effectivePendingApproval.id === storeApproval.id &&
+      effectivePendingApproval.status === storeApproval.status &&
+      effectivePendingApproval.type === storeApproval.type
     ) {
       return;
     }
-    setPendingApproval(approvalSessionId, pendingToolApproval ?? null);
-  }, [pendingToolApproval, sessionId, sessionIdForStreams, currentSession?.id, setPendingApproval]);
+    setPendingApproval(approvalSessionId, effectivePendingApproval ?? null);
+  }, [effectivePendingApproval, sessionIdForStreams, setPendingApproval, voiceStoreSessionId]);
 
   // NOTE: Approval loading state sync is done later in the component,
   // after avatarApprovalLoadingState is declared (around line 3501)
@@ -2648,6 +2656,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
 
+    // Session can transiently be null during create/adopt/hydration flows.
+    // Don't force-toggle UI mode during that window.
+    if (!activeSessionId) {
+      prevVoiceModeSessionRef.current = activeSessionId;
+      return;
+    }
+
     // Prefer recent override (e.g., just toggled) to avoid UI flicker
     if (override && Date.now() - override.timestamp < 10_000) {
       // Skip reset - recent override
@@ -2664,14 +2679,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       } else if (sessionVoiceMode === false) {
         // Session was previously in text mode - restore it
         setIsVoiceMode(false);
-      } else {
-        // No session context - default to text mode for new sessions
-        setIsVoiceMode(false);
       }
     }
 
     prevVoiceModeSessionRef.current = activeSessionId;
-  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, isVoiceMode, mode]);
+  }, [currentSession?.id, currentSession?.sessionContext?.voiceMode, mode]);
 
   // Voice WebSocket and recording management for avatar mode
   // Consolidated into a single effect to avoid race conditions
@@ -3981,7 +3993,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Register approval handlers for voice session
   // These handlers are called from VoiceChatContainer via useApprovalHandlers hook
   useEffect(() => {
-    const approvalSessionId = pendingToolApproval?.sessionId ?? sessionIdForStreams ?? null;
+    const approvalSessionId =
+      effectivePendingApproval?.sessionId ?? voiceStoreSessionId ?? sessionIdForStreams ?? null;
     if (!approvalSessionId) return;
     registerApprovalHandlers(approvalSessionId, {
       onApproveTool: handleAvatarApproveTool,
@@ -3993,14 +4006,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       unregisterApprovalHandlers(approvalSessionId);
     };
   }, [
-    pendingToolApproval?.sessionId,
-    sessionId,
+    effectivePendingApproval?.sessionId,
     sessionIdForStreams,
-    currentSession?.id,
     handleAvatarApproveTool,
     handleAvatarRejectTool,
     handleAvatarApproveAllTools,
     handleAvatarViewApprovalDetails,
+    voiceStoreSessionId,
   ]);
 
   // Note: handleToggleMessageCollapsed, handleToggleToolExpanded, handleToggleArgsExpanded
@@ -4059,7 +4071,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
     const trimmedMessage = message.trim();
     const pendingAttachment = getPendingAttachment(attachmentSessionId);
-    const pendingApproval = pendingToolApproval ?? null;
+    const pendingApproval = effectivePendingApproval ?? null;
 
     if (pendingApproval && trimmedMessage) {
       if (pendingAttachment) {
@@ -4274,7 +4286,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isVoiceMode,
     stopTTSPlayback,
     appendQueuedMessageLocally,
-    pendingToolApproval,
+    effectivePendingApproval,
     handleRejectTool,
     handleQueuePendingMessage,
     isChatActive,
@@ -4396,28 +4408,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         clearTimeout(voiceTranscriptionTimerRef.current);
         voiceTranscriptionTimerRef.current = null;
       }
-      const allowToggleOff = mode !== 'voice' || typeof onModeChange === 'function';
-      if (!allowToggleOff) {
-        setIsVoiceMode(true);
-      } else {
-        voiceModeOverrideRef.current = { value: false, timestamp: Date.now() };
-        setIsVoiceMode(false);
-        setPreferredUIMode('text').catch(err => {
-          console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
-        });
-      }
+      voiceModeOverrideRef.current = { value: false, timestamp: Date.now() };
+      setIsVoiceMode(false);
+      setPreferredUIMode('text').catch(err => {
+        console.warn('[ChatDialog] Failed to persist UI mode preference:', err);
+      });
     } catch (error) {
       console.error('❌ Failed to stop live chat:', error);
-      if (mode !== 'voice') {
-        setIsVoiceMode(false);
-      }
+      setIsVoiceMode(false);
     } finally {
       voiceModeTransitioningRef.current = false;
       setIdle();
     }
   }, [
-    mode,
-    onModeChange,
     recordingState,
     stopRecording,
     stopTTSPlayback,
@@ -4747,7 +4750,41 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
-  const stopAvailable = Boolean(loading || effectivePendingApproval?.status === 'pending');
+  const stopAvailable = Boolean(
+    loading ||
+    effectivePendingApproval?.status === 'pending' ||
+    (isChatActive && !awaitingUserMessage)
+  );
+  const hasFinalizingSystemActionInFlight = useMemo(() => {
+    const executions = sessionForTimeline?.toolExecutions ?? [];
+    for (let index = executions.length - 1; index >= 0; index -= 1) {
+      const execution = executions[index];
+      if (!execution || execution.toolName !== 'p1_system') {
+        continue;
+      }
+      const action =
+        typeof execution.arguments?.action === 'string'
+          ? execution.arguments.action.trim().toLowerCase()
+          : '';
+      if (action !== 'request_clarification' && action !== 'respond_to_user') {
+        continue;
+      }
+      const executionStatus = execution.toolExecutionContext?.status;
+      const isExecuting =
+        executionStatus === 'executing' ||
+        (execution.metadata as Record<string, unknown> | undefined)?.isExecuting === true;
+      if (isExecuting) {
+        return true;
+      }
+    }
+    return false;
+  }, [sessionForTimeline?.toolExecutions]);
+  const showQueuePendingButton = Boolean(
+    isChatActive &&
+    !awaitingUserMessage &&
+    effectivePendingApproval?.status !== 'pending' &&
+    !hasFinalizingSystemActionInFlight
+  );
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -5330,6 +5367,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       onRejectTool={toolId => requestToolRejection(toolId)}
                       onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                       streamingText={streamingOutput}
+                      pendingToolApprovalOverride={visiblePendingApproval}
                       isRequestInFlight={loading}
                       showHiddenMessages={showHiddenMessages}
                       userMessageSentCounter={userMessageSentCounter}
@@ -5343,7 +5381,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       onLoadOlderHistory={loadOlderHistory}
                       hidePrewarmGreeting={hidePrewarmGreeting}
                       onOpenApprovalDialog={
-                        effectivePendingApproval?.status === 'pending'
+                        visiblePendingApproval?.status === 'pending'
                           ? handleAvatarViewApprovalDetails
                           : undefined
                       }
@@ -5384,6 +5422,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                   // Optional UI props
                   streamingText={streamingOutput}
+                  pendingToolApprovalOverride={visiblePendingApproval}
                   isRequestInFlight={loading}
                   showHiddenMessages={showHiddenMessages}
                   userMessageSentCounter={userMessageSentCounter}
@@ -5398,7 +5437,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onLoadOlderHistory={loadOlderHistory}
                   hidePrewarmGreeting={hidePrewarmGreeting}
                   onOpenApprovalDialog={
-                    effectivePendingApproval?.status === 'pending'
+                    visiblePendingApproval?.status === 'pending'
                       ? handleAvatarViewApprovalDetails
                       : undefined
                   }
@@ -5434,6 +5473,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onAbort={stopAvailable ? abortStreaming : undefined}
           onSendClick={() => void handleSend()}
           followUpDisabled={sendDisabled}
+          showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
           allowAppCapture={resolvedAllowAppCapture}
@@ -5809,7 +5849,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         onToolClick={setReasoningSelectedTool}
         compact={useUniversalWindowedSizing}
         scrollRef={assistantReasoningScrollRef}
-        pendingToolApproval={pendingToolApproval}
+        pendingToolApproval={effectivePendingApproval}
         approvingToolId={approvingToolId}
         quotaNotice={providerQuotaNotice ?? undefined}
       />
@@ -5977,6 +6017,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {reasoningToolDialog}
           {providerQuotaDialogElement}
           {providerReloginDialogElement}
+          {autopilotConfirmDialog}
           {/* Tool execution dialog from todo Done pill */}
           {todoSelectedExecution && (
             <ToolDetailDialog

@@ -6,7 +6,7 @@ import MLXUtilsLibrary
 // JSON protocol for communication with Node.js
 struct Request: Codable {
     let id: String
-    let text: String
+    let text: String?
     let voice: String?
     let speed: Float?
     let lang: String?
@@ -225,6 +225,11 @@ final class KokoroServer {
             return Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
                            error: "Not initialized", ready: nil, pong: nil, shutdown: nil)
         }
+        
+        guard let text = request.text, !text.isEmpty else {
+            return Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
+                           error: "Missing text", ready: nil, pong: nil, shutdown: nil)
+        }
 
         let voiceSpec = request.voice ?? "af_heart"
 
@@ -250,11 +255,17 @@ final class KokoroServer {
 
         let start = CFAbsoluteTimeGetCurrent()
 
-        do {
-            let (audio, _) = try engine.generateAudio(voice: voice, language: lang, text: request.text, speed: speed)
-
-            // Clean up after synthesis
+        defer {
+            // Force MLX cleanup after every request to prevent GPU resource buildup.
             Memory.clearCache()
+            Stream.gpu.synchronize()
+        }
+
+        do {
+            let audio: [Float] = try autoreleasepool {
+                let (generatedAudio, _) = try engine.generateAudio(voice: voice, language: lang, text: text, speed: speed)
+                return generatedAudio
+            }
 
             let elapsed = CFAbsoluteTimeGetCurrent() - start
             let duration = Double(audio.count) / 24000.0
@@ -284,24 +295,34 @@ final class KokoroServer {
                              error: nil, ready: true, pong: nil, shutdown: nil))
 
         while let line = readLine() {
-            guard !line.isEmpty,
-                  let data = line.data(using: .utf8),
-                  let request = try? JSONDecoder().decode(Request.self, from: data) else { continue }
+            var shouldShutdown = false
+            autoreleasepool {
+                guard !line.isEmpty,
+                      let data = line.data(using: .utf8),
+                      let request = try? JSONDecoder().decode(Request.self, from: data) else { return }
 
-            if request.cmd == "ping" {
-                sendResponse(Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
-                                     error: nil, ready: nil, pong: true, shutdown: nil))
-            } else if request.cmd == "shutdown" {
-                sendResponse(Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
-                                     error: nil, ready: nil, pong: nil, shutdown: true))
+                if request.cmd == "ping" {
+                    sendResponse(Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
+                                         error: nil, ready: nil, pong: true, shutdown: nil))
+                } else if request.cmd == "shutdown" {
+                    sendResponse(Response(id: request.id, output_path: nil, duration: nil, elapsed: nil,
+                                         error: nil, ready: nil, pong: nil, shutdown: true))
+                    shouldShutdown = true
+                } else if request.cmd == "voices" {
+                    // List available voices
+                    let voiceList = voices.keys.sorted().joined(separator: ",")
+                    sendResponse(Response(id: request.id, output_path: voiceList, duration: nil, elapsed: nil,
+                                         error: nil, ready: nil, pong: nil, shutdown: nil))
+                } else {
+                    sendResponse(synthesize(request: request))
+                }
+
+                Memory.clearCache()
+                Stream.gpu.synchronize()
+            }
+
+            if shouldShutdown {
                 break
-            } else if request.cmd == "voices" {
-                // List available voices
-                let voiceList = voices.keys.sorted().joined(separator: ",")
-                sendResponse(Response(id: request.id, output_path: voiceList, duration: nil, elapsed: nil,
-                                     error: nil, ready: nil, pong: nil, shutdown: nil))
-            } else {
-                sendResponse(synthesize(request: request))
             }
         }
         log("Shutdown")

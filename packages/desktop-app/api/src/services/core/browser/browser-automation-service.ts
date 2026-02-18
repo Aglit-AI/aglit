@@ -168,6 +168,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  private isExtensionUploadNotAllowedError(error: string | undefined): boolean {
+    if (!error || typeof error !== 'string') {
+      return false;
+    }
+    const normalized = error.toLowerCase();
+    return normalized.includes('not allowed') || normalized.includes('cdp_set_file_input_failed');
+  }
+
   getExtensionStreamId(windowId: string): string {
     return `${BrowserAutomationService.EXTENSION_STREAM_PREFIX}${windowId}`;
   }
@@ -2138,6 +2146,45 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           });
 
         let result = await attemptSetOnTab(resolvedTabId);
+
+        if (!result.success && this.isExtensionUploadNotAllowedError(result.error)) {
+          console.warn(
+            '⚠️ [BrowserAutomationService] setFileInputFiles returned "Not allowed"; refreshing extension state and retrying once.',
+            {
+              tabId: resolvedTabId,
+              selector: normalizedSelector,
+            }
+          );
+          this.chromeExtensionService.refreshAvailability();
+          cachedTabs = null;
+          if (typeof resolvedTabId === 'number') {
+            try {
+              await this.chromeExtensionService.activateTab(
+                resolvedTabId,
+                this.withExtensionAvailability()
+              );
+            } catch {
+              // Best-effort only.
+            }
+          } else {
+            try {
+              const tabs = await getTabs();
+              const activeScriptableTab = tabs.find(
+                tab =>
+                  tab.active === true &&
+                  typeof tab.id === 'number' &&
+                  !this.isExtensionRestrictedUrl(tab.url)
+              );
+              const firstScriptableTab = tabs.find(
+                tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
+              );
+              resolvedTabId = activeScriptableTab?.id ?? firstScriptableTab?.id;
+            } catch {
+              // Ignore tab refresh errors; retry below will return concrete error.
+            }
+          }
+          result = await attemptSetOnTab(resolvedTabId);
+        }
 
         // Retry once on another scriptable tab only when no tab target was explicitly pinned.
         if (!result.success && !explicitTargetRequested) {

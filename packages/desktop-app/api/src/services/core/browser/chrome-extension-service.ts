@@ -24,6 +24,15 @@ const EXTENSION_ID_DEV = 'eachkimkigjndnpfnaonddkfhpmahpkf';
 const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
 const SECRET_FILE_NAME = '.extension-secret';
 const EXTENSION_NAMES = ['Aglit AI', 'Aglit AI (Dev)'];
+const NATIVE_HOST_PORT_RANGE = {
+  dev: { start: 49300, end: 49304 },
+  prod: { start: 49305, end: 49310 },
+} as const;
+
+interface NativeHostProbeResult {
+  ok: boolean;
+  userDataPath?: string | null;
+}
 
 interface ExtensionExecuteResult {
   success: boolean;
@@ -876,6 +885,43 @@ export class ChromeExtensionService {
     });
   }
 
+  private normalizePathForComparison(input: string): string {
+    return path.normalize(input).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  }
+
+  private isDevUserDataPath(): boolean {
+    const normalizedUserDataPath = this.normalizePathForComparison(PathManager.getUserDataPath());
+    if (normalizedUserDataPath.includes('aglit ai (dev)')) {
+      return true;
+    }
+    if (normalizedUserDataPath.includes('/aglit ai')) {
+      return false;
+    }
+    return PathManager.isDevMode();
+  }
+
+  private getExpectedUserDataPathForHost(): string {
+    return this.normalizePathForComparison(PathManager.getUserDataPath());
+  }
+
+  private getNativeHostPortRange(): { start: number; end: number } {
+    return this.isDevUserDataPath() ? NATIVE_HOST_PORT_RANGE.dev : NATIVE_HOST_PORT_RANGE.prod;
+  }
+
+  private async findHealthyNativeHostPorts(
+    startPort: number,
+    endPort: number
+  ): Promise<Array<{ port: number; probe: NativeHostProbeResult }>> {
+    const healthyPorts: Array<{ port: number; probe: NativeHostProbeResult }> = [];
+    for (let port = startPort; port <= endPort; port += 1) {
+      const probe = await this.probeNativeHostPortDetailed(port);
+      if (probe.ok) {
+        healthyPorts.push({ port, probe });
+      }
+    }
+    return healthyPorts;
+  }
+
   private async resolveNativeHostPort(): Promise<number | null> {
     const portFile = this.getNativeHostPortFilePath();
     if (!fs.existsSync(portFile)) {
@@ -896,23 +942,100 @@ export class ChromeExtensionService {
 
   private async discoverNativeHostPort(): Promise<number | null> {
     const portFile = this.getNativeHostPortFilePath();
-    const startPort = 49300;
-    const endPort = 49310;
-    for (let port = startPort; port <= endPort; port += 1) {
-      const ok = await this.probeNativeHostPort(port);
-      if (ok) {
+    const expectedUserDataPath = this.getExpectedUserDataPathForHost();
+    const preferredRange = this.getNativeHostPortRange();
+    const preferredMatches = await this.findHealthyNativeHostPorts(
+      preferredRange.start,
+      preferredRange.end
+    );
+
+    if (preferredMatches.length > 0) {
+      const exactPreferredMatches = preferredMatches.filter(({ probe }) => {
+        if (!probe.userDataPath || typeof probe.userDataPath !== 'string') {
+          return false;
+        }
+        return this.normalizePathForComparison(probe.userDataPath) === expectedUserDataPath;
+      });
+
+      if (exactPreferredMatches.length === 1) {
         try {
-          fs.writeFileSync(portFile, String(port));
+          fs.writeFileSync(portFile, String(exactPreferredMatches[0].port));
         } catch (error) {
           console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
         }
-        return port;
+        return exactPreferredMatches[0].port;
       }
+
+      if (preferredMatches.length === 1) {
+        try {
+          fs.writeFileSync(portFile, String(preferredMatches[0].port));
+        } catch (error) {
+          console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+        }
+        return preferredMatches[0].port;
+      }
+
+      console.warn(
+        '⚠️ [ChromeExtensionService] Multiple healthy native hosts in preferred range; refusing ambiguous discovery',
+        {
+          expectedUserDataPath,
+          preferredRange,
+          ports: preferredMatches.map(match => match.port),
+        }
+      );
+      return null;
     }
+
+    const legacyMatches = await this.findHealthyNativeHostPorts(49300, 49310);
+    const exactLegacyMatches = legacyMatches.filter(({ probe }) => {
+      if (!probe.userDataPath || typeof probe.userDataPath !== 'string') {
+        return false;
+      }
+      return this.normalizePathForComparison(probe.userDataPath) === expectedUserDataPath;
+    });
+
+    if (exactLegacyMatches.length === 1) {
+      try {
+        fs.writeFileSync(portFile, String(exactLegacyMatches[0].port));
+      } catch (error) {
+        console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+      }
+      return exactLegacyMatches[0].port;
+    }
+
+    if (legacyMatches.length === 1) {
+      console.warn(
+        '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
+        legacyMatches[0].port
+      );
+      try {
+        fs.writeFileSync(portFile, String(legacyMatches[0].port));
+      } catch (error) {
+        console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+      }
+      return legacyMatches[0].port;
+    }
+
+    if (legacyMatches.length > 1) {
+      console.warn(
+        '⚠️ [ChromeExtensionService] Multiple healthy native hosts found; refusing ambiguous discovery',
+        {
+          expectedUserDataPath,
+          preferredRange,
+          ports: legacyMatches.map(match => match.port),
+        }
+      );
+    }
+
     return null;
   }
 
   private async probeNativeHostPort(port: number): Promise<boolean> {
+    const result = await this.probeNativeHostPortDetailed(port);
+    return result.ok;
+  }
+
+  private async probeNativeHostPortDetailed(port: number): Promise<NativeHostProbeResult> {
     return new Promise(resolve => {
       const http = require('http');
       const req = http.request(
@@ -924,17 +1047,33 @@ export class ChromeExtensionService {
           timeout: 300,
         },
         (res: any) => {
-          res.on('data', () => {});
+          let body = '';
+          res.on('data', (chunk: Buffer) => {
+            body += chunk.toString();
+          });
           res.on('end', () => {
-            resolve(res.statusCode === 200);
+            if (res.statusCode !== 200) {
+              resolve({ ok: false });
+              return;
+            }
+            try {
+              const parsed = JSON.parse(body);
+              resolve({
+                ok: parsed?.ok === true,
+                userDataPath: typeof parsed?.userDataPath === 'string' ? parsed.userDataPath : null,
+              });
+            } catch {
+              // Older hosts may return a minimal health payload; status 200 is still healthy.
+              resolve({ ok: true });
+            }
           });
         }
       );
 
-      req.on('error', () => resolve(false));
+      req.on('error', () => resolve({ ok: false }));
       req.on('timeout', () => {
         req.destroy();
-        resolve(false);
+        resolve({ ok: false });
       });
       req.end();
     });

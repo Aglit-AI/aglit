@@ -112,6 +112,8 @@ export interface ChatInputPanelProps {
   onSendClick: () => void;
   /** Whether the send button is disabled */
   followUpDisabled: boolean;
+  /** Override visibility for the pending-message (+) button */
+  showEnqueueButtonOverride?: boolean;
   /** Helper text shown below the input */
   followUpHelperText?: string;
   /** Layout mode */
@@ -153,6 +155,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   onAbort,
   onSendClick,
   followUpDisabled,
+  showEnqueueButtonOverride,
   followUpHelperText,
   layout,
   voiceInputMode = 'dictation',
@@ -188,9 +191,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [voiceState.recordingState]);
   const audioLevel = voiceState.micAudioLevel;
   const isVoiceMode = voiceState.isVoiceMode;
-  const isWakeWordListening = voiceState.isWakeWordListening;
   const isDictating = voiceState.isDictating;
-  const isVoiceActive = isVoiceMode || isWakeWordListening;
+  const isVoiceActive = isVoiceMode || (recordingState !== 'idle' && !isDictating);
 
   // Session streaming state from sessionStreamingStore
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
@@ -200,8 +202,17 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isStreaming = useMemo(() => {
     // Use override if provided (for local loading states like hydration)
     if (isLoadingOverride !== undefined) return isLoadingOverride;
-    return Boolean(activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval);
-  }, [isLoadingOverride, activeSessionEntry?.isStreaming, activeSessionEntry?.hasPendingApproval]);
+    return Boolean(
+      activeSessionEntry?.status === 'active' ||
+      activeSessionEntry?.isStreaming ||
+      activeSessionEntry?.hasPendingApproval
+    );
+  }, [
+    isLoadingOverride,
+    activeSessionEntry?.status,
+    activeSessionEntry?.isStreaming,
+    activeSessionEntry?.hasPendingApproval,
+  ]);
 
   // isSending is effectively the same as isStreaming for UI purposes
   const isSending = isStreaming;
@@ -267,6 +278,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const hasSuggestedFollowUps = Boolean(suggestions?.suggestedFollowUps?.length);
   const canQueueCurrentMessage =
     !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
+  const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
 
   // Handle external queue dialog signal
   useEffect(() => {
@@ -308,9 +320,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     }
   }, [canQueueCurrentMessage, sessionId, todo, trimmedMessage.length]);
 
-  // Check if we have a valid session (not a placeholder/fallback ID)
-  const hasActiveSession = Boolean(
-    activeSessionEntry?.isStreaming || activeSessionEntry?.hasPendingApproval
+  const shouldShowEnqueueButton = Boolean(
+    enqueuePendingMessage && canQueueCurrentMessage && (showEnqueueButtonOverride ?? true)
   );
 
   const handleKeyDown = useCallback(
@@ -611,16 +622,16 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           {/* Right buttons */}
           <div className="flex items-center gap-1">
             {/* + button to enqueue message during active session */}
-            {hasActiveSession && todo?.onEnqueueClick && followUpMessage?.trim() && (
+            {shouldShowEnqueueButton && (
               <button
                 onClick={() => {
                   analyticsService.trackEvent('chat_enqueue_button_clicked', {
                     session_id: sessionId,
-                    message_length: followUpMessage.trim().length,
+                    message_length: trimmedMessage.length,
                   });
-                  void todo.onEnqueueClick?.();
+                  void enqueuePendingMessage?.();
                 }}
-                disabled={todo.queueDisabled}
+                disabled={todo?.queueDisabled}
                 className={`inline-flex ${actionButtonSizeClass} items-center justify-center rounded-full border border-sky-400/60 bg-sky-500/20 text-sky-300 transition-all hover:bg-sky-500/30 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60`}
                 type="button"
                 aria-label={t('chat.addToQueue')}

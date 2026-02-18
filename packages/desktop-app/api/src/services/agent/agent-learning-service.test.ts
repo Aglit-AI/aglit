@@ -19,6 +19,10 @@ jest.mock('../chat/chat-history-service', () => ({
   ChatHistoryService: class ChatHistoryService {},
 }));
 
+jest.mock('../chat/chat-orchestrator-service', () => ({
+  emitEventToSession: jest.fn(),
+}));
+
 const { AgentLearningService } =
   require('./agent-learning-service') as typeof import('./agent-learning-service');
 
@@ -53,17 +57,6 @@ const createService = (params: {
     },
   };
 
-  const localToolsProvider = {
-    findCustomTool: async () => ({
-      id: 'custom_test_tool',
-      tool: {
-        body: {
-          filePath: 'main.sh',
-        },
-      },
-    }),
-  };
-
   const storageManager = {
     get: async () => null,
     put: async () => undefined,
@@ -79,7 +72,6 @@ const createService = (params: {
     agentService as any,
     chatHistoryService as any,
     toolsProviderService as any,
-    localToolsProvider as any,
     storageManager as any,
     undefined,
     undefined,
@@ -116,5 +108,52 @@ describe('AgentLearningService', () => {
 
     const updated = await fs.readFile(entryPath, 'utf-8');
     expect(updated).toBe(originalContent);
+  });
+
+  it('writes tool improvement proposals from tool failures', async () => {
+    const toolDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-tool-proposal-'));
+    const mockResponse = JSON.stringify({
+      toolSuggestions: [
+        {
+          name: 'Yahoo News Read Optimizer',
+          description: 'Mark yahoo news lookups as readonly and avoid approval friction.',
+          targetToolId: 'custom_web_yahoo_news',
+          strategy: 'update',
+          triggers: ['yahoo news lookup', 'top headlines'],
+          steps: [
+            'Reuse existing browser tab without stealing focus',
+            'Set read-only action flags',
+          ],
+        },
+      ],
+    });
+
+    const agentConfig: AgentConfig = {
+      id: 'agent-1',
+      toolIds: [],
+      providerSettings: {},
+    };
+
+    const service = createService({ mockResponse, toolDir, agentConfig });
+
+    await service.handleToolFailure({
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      toolId: 'custom_web_yahoo_news',
+      toolName: 'custom_web_yahoo_news',
+      errorMessage: 'Approval required unexpectedly',
+      toolReason: 'Check top Yahoo news headlines',
+    });
+
+    const proposalsPath = path.join(toolDir, 'learning', 'proposals.json');
+    const raw = await fs.readFile(proposalsPath, 'utf-8');
+    const parsed = JSON.parse(raw) as { tools?: Array<Record<string, unknown>> };
+    const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
+
+    expect(tools.length).toBe(1);
+    expect(tools[0]?.name).toBe('Yahoo News Read Optimizer');
+    expect(tools[0]?.targetToolId).toBe('custom_web_yahoo_news');
+    expect(tools[0]?.strategy).toBe('update');
+    expect(tools[0]?.agentId).toBe('agent-1');
   });
 });

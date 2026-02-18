@@ -77,7 +77,9 @@ export const DEFAULT_ROOT_AGENT_CORRECTIONS: SttCorrectionsMap = {
   'aglit a i': 'Aglit AI',
   'a glit ai': 'Aglit AI',
   aglet: 'Aglit',
+  aglid: 'Aglit',
   aglit: 'Aglit',
+  aglidai: 'Aglit AI',
 };
 
 class SttCorrectionsService {

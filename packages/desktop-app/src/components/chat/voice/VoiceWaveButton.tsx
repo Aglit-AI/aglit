@@ -95,12 +95,15 @@ export function VoiceWaveButton({
   const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 
   useEffect(() => {
-    console.log('[VoiceWaveButton] state', {
-      disabled,
-      recordingState,
-      isVoiceMode,
-      isActive,
-    });
+    console.log(
+      '[VoiceWaveButton] state',
+      JSON.stringify({
+        disabled,
+        recordingState,
+        isVoiceMode,
+        isActive,
+      })
+    );
   }, [disabled, recordingState, isVoiceMode, isActive]);
 
   // Animation state for smooth wave motion
@@ -182,12 +185,15 @@ export function VoiceWaveButton({
   };
 
   const handleClick = useCallback(() => {
-    console.log('[VoiceWaveButton] click', {
-      disabled,
-      recordingState,
-      isVoiceMode,
-      isActive,
-    });
+    console.log(
+      '[VoiceWaveButton] click',
+      JSON.stringify({
+        disabled,
+        recordingState,
+        isVoiceMode,
+        isActive,
+      })
+    );
     onClick();
   }, [disabled, recordingState, isVoiceMode, isActive, onClick]);
 

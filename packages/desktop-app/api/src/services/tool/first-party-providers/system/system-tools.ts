@@ -4469,12 +4469,9 @@ export class SystemToolsProvider {
       const parsed = JSON.parse(raw) as { agents?: any[]; tools?: any[]; updatedAt?: string };
       const normalized = {
         agents: Array.isArray(parsed.agents) ? parsed.agents : [],
-        tools: [] as any[],
+        tools: Array.isArray(parsed.tools) ? parsed.tools : [],
         updatedAt: parsed.updatedAt,
       };
-      if (Array.isArray(parsed.tools) && parsed.tools.length > 0) {
-        this.writeLearningProposalsFile(normalized);
-      }
       return normalized;
     } catch {
       const fallback = { agents: [], tools: [], updatedAt: new Date().toISOString() };
@@ -4495,7 +4492,7 @@ export class SystemToolsProvider {
       JSON.stringify(
         {
           agents: Array.isArray(data.agents) ? data.agents : [],
-          tools: [],
+          tools: Array.isArray(data.tools) ? data.tools : [],
           updatedAt: data.updatedAt,
         },
         null,

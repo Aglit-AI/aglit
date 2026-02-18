@@ -92,53 +92,6 @@ function normalizeSpokenText(text: string): string {
     .replace(/[^\p{L}\p{N}\s'".,!?-]/gu, ''); // drop control chars/odd markers
 }
 
-const SPOKEN_NEAR_DUPLICATE_WINDOW_MS = 20_000;
-const SPOKEN_NEAR_DUPLICATE_MIN_LENGTH = 90;
-const SPOKEN_NEAR_DUPLICATE_OVERLAP = 0.5;
-
-function spokenTokenOverlapScore(left: string, right: string): number {
-  const normalizeTokens = (value: string): Set<string> =>
-    new Set(
-      normalizeSpokenText(value)
-        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
-        .split(/\s+/)
-        .map(token => token.trim())
-        .filter(token => token.length > 2)
-    );
-
-  const leftTokens = normalizeTokens(left);
-  const rightTokens = normalizeTokens(right);
-  if (leftTokens.size === 0 || rightTokens.size === 0) {
-    return 0;
-  }
-
-  let overlap = 0;
-  for (const token of leftTokens) {
-    if (rightTokens.has(token)) {
-      overlap += 1;
-    }
-  }
-  return overlap / Math.min(leftTokens.size, rightTokens.size);
-}
-
-function isNearDuplicateSpokenText(left: string, right: string): boolean {
-  const normalizedLeft = normalizeSpokenText(left);
-  const normalizedRight = normalizeSpokenText(right);
-  if (!normalizedLeft || !normalizedRight) {
-    return false;
-  }
-  if (normalizedLeft === normalizedRight) {
-    return true;
-  }
-  if (
-    normalizedLeft.length < SPOKEN_NEAR_DUPLICATE_MIN_LENGTH ||
-    normalizedRight.length < SPOKEN_NEAR_DUPLICATE_MIN_LENGTH
-  ) {
-    return false;
-  }
-  return spokenTokenOverlapScore(normalizedLeft, normalizedRight) >= SPOKEN_NEAR_DUPLICATE_OVERLAP;
-}
-
 function sanitizeStreamSegment(value: string): string {
   return String(value || '')
     .trim()
@@ -729,6 +682,60 @@ class VoiceWebSocketService {
     const approvalId =
       typeof idCandidate === 'string' && idCandidate.trim().length > 0 ? idCandidate : null;
     return { approvalId, approvalMessage };
+  }
+
+  private clearPendingApproval(session: VoiceSession, approvalId?: string | null): void {
+    const normalizedId = typeof approvalId === 'string' ? approvalId.trim() : '';
+    if (!normalizedId) {
+      return;
+    }
+    session.pendingApprovalToolIds?.delete(normalizedId);
+  }
+
+  private emitPendingApprovalPrompt(
+    session: VoiceSession,
+    params: {
+      approvalId?: string | null;
+      approvalMessage: string;
+      sourceLabel: string;
+      markLlmStarted?: () => void;
+    }
+  ): void {
+    const { approvalId, approvalMessage, sourceLabel, markLlmStarted } = params;
+    const normalizedApprovalId = typeof approvalId === 'string' ? approvalId.trim() : '';
+
+    session.ttsBuffer = '';
+    session.ttsQueue = [];
+    this.clearSpeechQueue(session);
+
+    if (normalizedApprovalId) {
+      session.pendingApprovalToolIds?.add(normalizedApprovalId);
+      session.lastPendingApprovalId = normalizedApprovalId;
+    }
+
+    markLlmStarted?.();
+    this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
+    this.sendJson(session.ws, {
+      type: 'llm_chunk',
+      text: approvalMessage,
+      spoken: false,
+      timestamp: Date.now(),
+    });
+    this.sendJson(session.ws, {
+      type: 'llm_end',
+      text: approvalMessage,
+      timestamp: Date.now(),
+    });
+
+    if (this.shouldSpeakApprovalPrompt(session, normalizedApprovalId || null)) {
+      void this.speakFiller(
+        session,
+        `\${action:typing} ${approvalMessage}`,
+        session.config.language || 'en'
+      );
+      return;
+    }
+    voiceLog(`🗣️ [VoiceWS] ${sourceLabel}: approval prompt skipped (recently spoken)`);
   }
 
   private shouldSpeakApprovalPrompt(session: VoiceSession, approvalId?: string | null): boolean {
@@ -1770,39 +1777,17 @@ class VoiceWebSocketService {
             if (!approvalMessage) {
               return;
             }
-            session.ttsBuffer = '';
-            session.ttsQueue = [];
-            if (approvalId) {
-              session.pendingApprovalToolIds?.add(approvalId);
-              session.lastPendingApprovalId = approvalId;
-            }
-            this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-            this.sendJson(session.ws, {
-              type: 'llm_chunk',
-              text: approvalMessage,
-              spoken: false,
-              timestamp: Date.now(),
+            this.emitPendingApprovalPrompt(session, {
+              approvalId,
+              approvalMessage,
+              sourceLabel: 'Global',
             });
-            this.sendJson(session.ws, {
-              type: 'llm_end',
-              text: approvalMessage,
-              timestamp: Date.now(),
-            });
-            if (this.shouldSpeakApprovalPrompt(session, approvalId)) {
-              void this.speakFiller(
-                session,
-                `\${action:typing} ${approvalMessage}`,
-                session.config.language || 'en'
-              );
-            }
             return;
           }
 
           if (type === 'paused_action_resolved') {
             const { approvalId } = this.resolvePausedApprovalPrompt(event);
-            if (approvalId) {
-              session.pendingApprovalToolIds?.delete(approvalId);
-            }
+            this.clearPendingApproval(session, approvalId);
             return;
           }
 
@@ -1952,13 +1937,6 @@ class VoiceWebSocketService {
               }
 
               voiceLog(`⏸️ [VoiceWS] Approval pending (tool_start metadata)`);
-              session.ttsBuffer = '';
-              session.ttsQueue = [];
-
-              if (executionId) {
-                session.pendingApprovalToolIds?.add(executionId);
-                session.lastPendingApprovalId = executionId;
-              }
 
               const approvalMessage = this.resolveApprovalPromptText({
                 args,
@@ -1974,28 +1952,11 @@ class VoiceWebSocketService {
                 return;
               }
 
-              this.sendJson(session.ws, { type: 'llm_start', timestamp: Date.now() });
-              this.sendJson(session.ws, {
-                type: 'llm_chunk',
-                text: approvalMessage,
-                spoken: false,
-                timestamp: Date.now(),
+              this.emitPendingApprovalPrompt(session, {
+                approvalId: executionId ?? null,
+                approvalMessage,
+                sourceLabel: 'Global',
               });
-              this.sendJson(session.ws, {
-                type: 'llm_end',
-                text: approvalMessage,
-                timestamp: Date.now(),
-              });
-
-              if (this.shouldSpeakApprovalPrompt(session, executionId ?? null)) {
-                void this.speakFiller(
-                  session,
-                  `\${action:typing} ${approvalMessage}`,
-                  session.config.language || 'en'
-                );
-              } else {
-                voiceLog(`🗣️ [VoiceWS] Approval prompt skipped (recently spoken)`);
-              }
               return;
             }
 
@@ -2005,7 +1966,7 @@ class VoiceWebSocketService {
             }
 
             if (wasPendingApproval && executionId) {
-              session.pendingApprovalToolIds?.delete(executionId);
+              this.clearPendingApproval(session, executionId);
             }
 
             // Skip tool_reason for tools that have their own speech content or were pending approval
@@ -2044,7 +2005,7 @@ class VoiceWebSocketService {
                 voiceLog(`🗣️ [VoiceWS] Global: duplicate avatar speak retry skipped`);
                 return;
               }
-              // Always record the last avatar speak text for `respond_to_user` dedupe, even when
+              // Always record the last avatar speak text for exact duplicate suppression, even when
               // the active stream subscriber is handling UI updates.
               session.lastAvatarSpeakText = typeof speakText === 'string' ? speakText : undefined;
               session.lastAvatarSpeakAt = Date.now();
@@ -2086,8 +2047,8 @@ class VoiceWebSocketService {
                   return;
                 }
 
-                // Dedupe: if the agent already used p1_avatar speak with the same text, don't speak it again.
-                // (Voice mode users perceive this as "it repeats itself".)
+                // Dedupe only exact duplicates: if the agent already used p1_avatar speak with
+                // exactly the same text, don't speak it again.
                 try {
                   const lastSpeakAt = session.lastAvatarSpeakAt ?? 0;
                   const withinWindow = Date.now() - lastSpeakAt < 2 * 60 * 1000; // 2 minutes
@@ -2096,8 +2057,7 @@ class VoiceWebSocketService {
                   const lastSpeakNormalized = normalizeSpokenText(lastSpeak);
                   const isExactDuplicate =
                     lastSpeakNormalized.length > 0 && lastSpeakNormalized === finalNormalized;
-                  const isNearDuplicate = isNearDuplicateSpokenText(lastSpeak, finalMessage);
-                  if (withinWindow && (isExactDuplicate || isNearDuplicate)) {
+                  if (withinWindow && isExactDuplicate) {
                     voiceLog(
                       `🗣️ [VoiceWS] respond_to_user duplicates recent avatar speak for ${routingSessionId} - skipping TTS`
                     );
@@ -4058,10 +4018,7 @@ class VoiceWebSocketService {
     if (normalizedPreviousSpeak.length > 0 && normalizedPreviousSpeak === normalizedSpeak) {
       return elapsed <= 8000;
     }
-    if (elapsed > SPOKEN_NEAR_DUPLICATE_WINDOW_MS) {
-      return false;
-    }
-    return isNearDuplicateSpokenText(previousSpeak, speakText);
+    return false;
   }
 
   private buildSessionEventDedupeSignature(event: Record<string, unknown>): string | null {
@@ -4483,43 +4440,19 @@ class VoiceWebSocketService {
           if (!approvalMessage) {
             return;
           }
-          session.ttsBuffer = '';
-          session.ttsQueue = [];
-          if (approvalId) {
-            session.pendingApprovalToolIds?.add(approvalId);
-            session.lastPendingApprovalId = approvalId;
-          }
-
-          llmStarted = true;
-          this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
-          this.sendJson(ws, {
-            type: 'llm_chunk',
-            text: approvalMessage,
-            spoken: false,
-            timestamp: Date.now(),
+          this.emitPendingApprovalPrompt(session, {
+            approvalId,
+            approvalMessage,
+            sourceLabel: 'Stream',
+            markLlmStarted: () => {
+              llmStarted = true;
+            },
           });
-          this.sendJson(ws, {
-            type: 'llm_end',
-            text: approvalMessage,
-            timestamp: Date.now(),
-          });
-
-          if (this.shouldSpeakApprovalPrompt(session, approvalId)) {
-            void this.speakFiller(
-              session,
-              `\${action:typing} ${approvalMessage}`,
-              session.config.language || 'en'
-            );
-          } else {
-            voiceLog(`🗣️ [VoiceWS] Stream: approval prompt skipped (recently spoken)`);
-          }
           return;
         }
         if (type === 'paused_action_resolved') {
           const { approvalId } = this.resolvePausedApprovalPrompt(event);
-          if (approvalId) {
-            session.pendingApprovalToolIds?.delete(approvalId);
-          }
+          this.clearPendingApproval(session, approvalId);
           return;
         }
         if (type && type.startsWith('tool_')) {
@@ -4543,14 +4476,17 @@ class VoiceWebSocketService {
             (data as Record<string, unknown> | undefined)?.requiresApproval === true ||
             metadata?.requiresApprovalConfigured === true ||
             metadata?.requiresApproval === true;
+          const hasApprovalRequest =
+            typeof args?.x_aglit_ai_approval_request === 'string' &&
+            args.x_aglit_ai_approval_request.trim().length > 0;
+          const hasResolvedApprovalStatus =
+            normalizedApprovalStatus === 'approved' ||
+            normalizedApprovalStatus === 'rejected' ||
+            normalizedApprovalStatus === 'not_required';
           const isApprovalPending =
             normalizedApprovalStatus === 'pending' ||
-            (typeof args?.x_aglit_ai_approval_request === 'string' &&
-              args.x_aglit_ai_approval_request.trim().length > 0 &&
-              normalizedApprovalStatus !== 'approved' &&
-              normalizedApprovalStatus !== 'rejected' &&
-              normalizedApprovalStatus !== 'not_required') ||
-            (requiresApproval && normalizedApprovalStatus !== 'approved');
+            (hasApprovalRequest && !hasResolvedApprovalStatus) ||
+            (requiresApproval && !hasResolvedApprovalStatus);
           const wasPendingApproval =
             typeof executionId === 'string' &&
             executionId.length > 0 &&
@@ -4592,13 +4528,6 @@ class VoiceWebSocketService {
               return;
             }
 
-            session.ttsBuffer = '';
-            session.ttsQueue = [];
-            if (executionId) {
-              session.pendingApprovalToolIds?.add(executionId);
-              session.lastPendingApprovalId = executionId;
-            }
-
             const approvalMessage = this.resolveApprovalPromptText({
               args,
               metadata,
@@ -4613,29 +4542,14 @@ class VoiceWebSocketService {
               return;
             }
 
-            llmStarted = true;
-            this.sendJson(ws, { type: 'llm_start', timestamp: Date.now() });
-            this.sendJson(ws, {
-              type: 'llm_chunk',
-              text: approvalMessage,
-              spoken: false,
-              timestamp: Date.now(),
+            this.emitPendingApprovalPrompt(session, {
+              approvalId: executionId ?? null,
+              approvalMessage,
+              sourceLabel: 'Stream',
+              markLlmStarted: () => {
+                llmStarted = true;
+              },
             });
-            this.sendJson(ws, {
-              type: 'llm_end',
-              text: approvalMessage,
-              timestamp: Date.now(),
-            });
-
-            if (this.shouldSpeakApprovalPrompt(session, executionId ?? null)) {
-              void this.speakFiller(
-                session,
-                `\${action:typing} ${approvalMessage}`,
-                session.config.language || 'en'
-              );
-            } else {
-              voiceLog(`🗣️ [VoiceWS] Stream: approval prompt skipped (recently spoken)`);
-            }
             return;
           }
 
@@ -4654,7 +4568,7 @@ class VoiceWebSocketService {
             wasPendingApproval &&
             executionId
           ) {
-            session.pendingApprovalToolIds?.delete(executionId);
+            this.clearPendingApproval(session, executionId);
           }
 
           const isAvatarSpeakAttempt =
@@ -4662,16 +4576,26 @@ class VoiceWebSocketService {
             args?.action === 'speak' &&
             typeof args?.text === 'string';
           const isAvatarSpeak = isAvatarSpeakAttempt && this.hasValidAvatarSpeakArgs(args);
-          if (isAvatarSpeakAttempt && !isAvatarSpeak && type === 'tool_start') {
+          if (
+            isAvatarSpeakAttempt &&
+            !isAvatarSpeak &&
+            (type === 'tool_start' || type === 'tool_started')
+          ) {
             voiceLog(`🗣️ [VoiceWS] Ignoring avatar speak tool_start with incomplete args`);
           }
 
-          if (isAvatarSpeak && type === 'tool_start') {
+          if (isAvatarSpeak && (type === 'tool_start' || type === 'tool_started')) {
             const speakText = args?.text as string;
             if (this.shouldSkipAvatarSpeakRetry(session, speakText)) {
               voiceLog(`🗣️ [VoiceWS] Duplicate avatar speak retry skipped`);
               return;
             }
+            const ttsKey = executionId || speakText;
+            if (ttsQueuedForExecution.has(ttsKey)) {
+              voiceLog(`🔊 [VoiceWS] TTS skipped (duplicate): "${speakText.slice(0, 50)}..."`);
+              return;
+            }
+            ttsQueuedForExecution.add(ttsKey);
             voiceLog(`🗣️ [VoiceWS] Avatar speak detected: "${speakText.slice(0, 50)}..."`);
             session.lastAvatarSpeakText = speakText;
             session.lastAvatarSpeakAt = Date.now();
@@ -4700,20 +4624,17 @@ class VoiceWebSocketService {
                 console.error('[VoiceWS] Error in substituteVariables:', err);
               });
 
-            // Queue TTS synthesis for the speak text (TTS will also process variables)
-            // Use execution ID to prevent duplicate TTS when event is delivered multiple times
-            const ttsKey = executionId || speakText;
-            if (!ttsQueuedForExecution.has(ttsKey)) {
-              ttsQueuedForExecution.add(ttsKey);
-              voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
-              this.queueTTSSegment(session, speakText);
-            } else if (ttsQueuedForExecution.has(ttsKey)) {
-              voiceLog(`🔊 [VoiceWS] TTS skipped (duplicate): "${speakText.slice(0, 50)}..."`);
-            }
+            // Queue TTS synthesis for the speak text (TTS will also process variables).
+            // Dedup is handled above so duplicated tool_start/tool_started events don't
+            // repeat either speech or dialog text.
+            voiceLog(`🔊 [VoiceWS] TTS queued for speak tool: "${speakText.slice(0, 50)}..."`);
+            this.queueTTSSegment(session, speakText);
           }
 
           const isRespondToUserMessage =
-            toolName === 'p1_system' && args?.action === 'respond_to_user' && type === 'tool_start';
+            toolName === 'p1_system' &&
+            args?.action === 'respond_to_user' &&
+            (type === 'tool_start' || type === 'tool_started');
           if (isRespondToUserMessage && chatSessionId) {
             const finalMessage = args?.finalMessage;
             if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {

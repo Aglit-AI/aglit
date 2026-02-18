@@ -1824,6 +1824,11 @@ async function handleSetFileInputFiles(message) {
       await sendDebuggerCommand(tab.id, 'DOM.enable');
       await sendDebuggerCommand(tab.id, 'Runtime.enable');
       await sendDebuggerCommand(tab.id, 'Page.enable');
+      try {
+        await sendDebuggerCommand(tab.id, 'Page.bringToFront');
+      } catch {
+        // Best-effort only.
+      }
 
       const doc = await sendDebuggerCommand(tab.id, 'DOM.getDocument', { depth: 1 });
       const rootNodeId = doc?.root?.nodeId;
@@ -1877,6 +1882,100 @@ async function handleSetFileInputFiles(message) {
         }
       };
 
+      const resolveNodeIdForTrustedClick = async () => {
+        if (typeof nodeId === 'number') {
+          return nodeId;
+        }
+        if (typeof backendNodeId === 'number') {
+          try {
+            const pushed = await sendDebuggerCommand(
+              tab.id,
+              'DOM.pushNodesByBackendIdsToFrontend',
+              {
+                backendNodeIds: [backendNodeId],
+              }
+            );
+            const frontNodeId = Array.isArray(pushed?.nodeIds) ? pushed.nodeIds[0] : null;
+            if (typeof frontNodeId === 'number') {
+              return frontNodeId;
+            }
+          } catch {
+            // Fall through.
+          }
+        }
+        if (objectId) {
+          try {
+            const requested = await sendDebuggerCommand(tab.id, 'DOM.requestNode', { objectId });
+            if (typeof requested?.nodeId === 'number') {
+              return requested.nodeId;
+            }
+          } catch {
+            // Fall through.
+          }
+        }
+        return null;
+      };
+
+      const dispatchTrustedClick = async () => {
+        const clickableNodeId = await resolveNodeIdForTrustedClick();
+        if (typeof clickableNodeId !== 'number') {
+          return { ok: false, reason: 'node_resolution_failed' };
+        }
+
+        try {
+          await sendDebuggerCommand(tab.id, 'DOM.scrollIntoViewIfNeeded', {
+            nodeId: clickableNodeId,
+          });
+        } catch {}
+        try {
+          await sendDebuggerCommand(tab.id, 'DOM.focus', { nodeId: clickableNodeId });
+        } catch {}
+
+        const model = await sendDebuggerCommand(tab.id, 'DOM.getBoxModel', {
+          nodeId: clickableNodeId,
+        });
+        const content = model?.model?.content;
+        if (!Array.isArray(content) || content.length < 8) {
+          return { ok: false, reason: 'missing_box_model', nodeId: clickableNodeId };
+        }
+
+        const xs = [content[0], content[2], content[4], content[6]].filter(Number.isFinite);
+        const ys = [content[1], content[3], content[5], content[7]].filter(Number.isFinite);
+        if (xs.length === 0 || ys.length === 0) {
+          return { ok: false, reason: 'invalid_box_model', nodeId: clickableNodeId };
+        }
+        const minX = Math.min(...xs);
+        const maxX = Math.max(...xs);
+        const minY = Math.min(...ys);
+        const maxY = Math.max(...ys);
+        const x = Math.round((minX + maxX) / 2);
+        const y = Math.round((minY + maxY) / 2);
+
+        await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
+          type: 'mouseMoved',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
+          type: 'mousePressed',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+        await sendDebuggerCommand(tab.id, 'Input.dispatchMouseEvent', {
+          type: 'mouseReleased',
+          x,
+          y,
+          button: 'left',
+          clickCount: 1,
+        });
+
+        return { ok: true, nodeId: clickableNodeId, x, y };
+      };
+
       let setSucceeded = false;
       setSucceeded =
         (await attemptSetFileInputFiles('nodeId', { nodeId, files: normalizedPaths })) ||
@@ -1910,12 +2009,21 @@ async function handleSetFileInputFiles(message) {
       // Some pages only permit this after a chooser-initiating click path.
       let clickProbe = null;
       if (!setSucceeded) {
+        let cdpClickProbe = null;
         try {
           await sendDebuggerCommand(tab.id, 'Page.setInterceptFileChooserDialog', {
             enabled: true,
           });
         } catch {}
         try {
+          try {
+            cdpClickProbe = await dispatchTrustedClick();
+          } catch (error) {
+            cdpClickProbe = {
+              ok: false,
+              reason: String(error?.message || error || 'cdp_click_failed'),
+            };
+          }
           const clickResult = await sendDebuggerCommand(tab.id, 'Runtime.evaluate', {
             expression: `(() => {
               const el = document.querySelector(${JSON.stringify(selector)});
@@ -1930,7 +2038,10 @@ async function handleSetFileInputFiles(message) {
             awaitPromise: true,
             returnByValue: true,
           });
-          clickProbe = clickResult?.result?.value || null;
+          clickProbe = {
+            cdpClick: cdpClickProbe,
+            domClick: clickResult?.result?.value || null,
+          };
         } catch (error) {
           clickProbe = {
             ok: false,

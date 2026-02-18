@@ -9,7 +9,11 @@ import {
   useState,
 } from 'react';
 
-import type { SessionConversation, ToolExecutionRecord } from '@aglit-ai/types';
+import type {
+  SessionConversation,
+  SessionPausedAction,
+  ToolExecutionRecord,
+} from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
 import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
@@ -971,6 +975,7 @@ interface TextChatTimelineProps {
 
   // Optional UI props
   streamingText?: string;
+  pendingToolApprovalOverride?: SessionPausedAction | null;
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
   isRequestInFlight?: boolean;
@@ -1368,6 +1373,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // Optional UI props
   streamingText,
+  pendingToolApprovalOverride,
   showHiddenMessages = false,
   userMessageSentCounter,
   isRequestInFlight = false,
@@ -1555,6 +1561,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Use controller hook to get store values and local UI state
   const controller = useTextChatTimelineController({
     sessionId,
+    pendingToolApprovalOverride,
   });
 
   // Destructure controller state

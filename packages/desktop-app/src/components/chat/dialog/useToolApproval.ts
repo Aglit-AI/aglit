@@ -4,11 +4,128 @@ import type { SessionPausedAction } from '@aglit-ai/types';
 import { isHiddenAgentId, isHiddenSessionId } from '@aglit-ai/types';
 
 type ToolStartPayload = {
+  id?: string;
+  toolExecutionId?: string;
+  executionId?: string;
   toolName?: string;
   name?: string;
   metadata?: Record<string, unknown> | null;
   arguments?: unknown;
+  args?: unknown;
+  input?: unknown;
+  parameters?: unknown;
+  requiresApproval?: boolean;
+  approvalStatus?: string;
+  approvalRequest?: string;
+  x_aglit_ai_approval_request?: string;
   displayName?: string;
+};
+
+const toObjectRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object') {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const toNonEmptyString = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const resolveApprovalRequestText = (
+  payload: ToolStartPayload,
+  metadata: Record<string, unknown>,
+  argumentsRecord: Record<string, unknown>
+): string | null => {
+  const candidates: unknown[] = [
+    argumentsRecord.x_aglit_ai_approval_request,
+    payload.x_aglit_ai_approval_request,
+    payload.approvalRequest,
+    metadata.approvalRequest,
+    metadata.x_aglit_ai_approval_request,
+  ];
+  for (const candidate of candidates) {
+    const normalized = toNonEmptyString(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return null;
+};
+
+export type ToolApprovalSignal = {
+  toolData: ToolStartPayload;
+  metadata: Record<string, unknown>;
+  argumentsRecord: Record<string, unknown>;
+  toolExecutionId: string | null;
+  approvalStatus: string | null;
+  hasResolvedApprovalStatus: boolean;
+  hasApprovalRequest: boolean;
+  requiresApproval: boolean;
+  isPendingApproval: boolean;
+};
+
+/**
+ * Accepts either a raw tool payload or a full event with `data`,
+ * then derives normalized approval state used by both text and voice UIs.
+ */
+export const resolveToolApprovalSignal = (payloadOrEvent: unknown): ToolApprovalSignal | null => {
+  const eventRecord = toObjectRecord(payloadOrEvent);
+  const nestedData = toObjectRecord(eventRecord?.data);
+  const payloadRecord = (nestedData ?? eventRecord) as ToolStartPayload | null;
+  if (!payloadRecord) {
+    return null;
+  }
+
+  const metadataRecord = toObjectRecord(payloadRecord.metadata) ?? {};
+  const argumentsRecord =
+    toObjectRecord(payloadRecord.arguments) ??
+    toObjectRecord(payloadRecord.args) ??
+    toObjectRecord(payloadRecord.input) ??
+    toObjectRecord(payloadRecord.parameters) ??
+    {};
+
+  const toolExecutionId =
+    toNonEmptyString(payloadRecord.id) ??
+    toNonEmptyString(payloadRecord.toolExecutionId) ??
+    toNonEmptyString(payloadRecord.executionId) ??
+    toNonEmptyString(metadataRecord.toolExecutionId) ??
+    toNonEmptyString(metadataRecord.executionId);
+
+  const approvalStatusRaw =
+    toNonEmptyString(payloadRecord.approvalStatus) ??
+    toNonEmptyString(metadataRecord.approvalStatus);
+  const approvalStatus = approvalStatusRaw ? approvalStatusRaw.toLowerCase() : null;
+  const hasResolvedApprovalStatus =
+    approvalStatus === 'approved' ||
+    approvalStatus === 'rejected' ||
+    approvalStatus === 'not_required';
+  const hasApprovalRequest =
+    resolveApprovalRequestText(payloadRecord, metadataRecord, argumentsRecord) !== null;
+  const requiresApproval =
+    payloadRecord.requiresApproval === true ||
+    metadataRecord.requiresApprovalConfigured === true ||
+    metadataRecord.requiresApproval === true;
+  const isPendingApproval =
+    approvalStatus === 'pending' ||
+    (hasApprovalRequest && !hasResolvedApprovalStatus) ||
+    (requiresApproval && !hasResolvedApprovalStatus);
+
+  return {
+    toolData: payloadRecord,
+    metadata: metadataRecord,
+    argumentsRecord,
+    toolExecutionId,
+    approvalStatus,
+    hasResolvedApprovalStatus,
+    hasApprovalRequest,
+    requiresApproval,
+    isPendingApproval,
+  };
 };
 
 type BuildPendingApprovalFromToolStartParams = {
@@ -26,14 +143,9 @@ export const buildPendingApprovalFromToolStart = ({
   agentId,
   sessionId,
 }: BuildPendingApprovalFromToolStartParams): SessionPausedAction => {
-  const metadata =
-    toolData.metadata && typeof toolData.metadata === 'object'
-      ? (toolData.metadata as Record<string, unknown>)
-      : {};
-  const argumentsRecord =
-    toolData.arguments && typeof toolData.arguments === 'object'
-      ? (toolData.arguments as Record<string, any>)
-      : {};
+  const approvalSignal = resolveToolApprovalSignal(toolData);
+  const metadata = approvalSignal?.metadata ?? {};
+  const argumentsRecord = (approvalSignal?.argumentsRecord ?? {}) as Record<string, any>;
   const resolvedToolId =
     typeof metadata.resolvedToolId === 'string' && metadata.resolvedToolId.trim().length > 0
       ? metadata.resolvedToolId.trim()
@@ -56,10 +168,7 @@ export const buildPendingApprovalFromToolStart = ({
       : null) ||
     toolName;
   const approvalRequest =
-    typeof argumentsRecord.x_aglit_ai_approval_request === 'string' &&
-    argumentsRecord.x_aglit_ai_approval_request.trim().length > 0
-      ? argumentsRecord.x_aglit_ai_approval_request.trim()
-      : undefined;
+    resolveApprovalRequestText(toolData, metadata, argumentsRecord) ?? undefined;
   const message =
     typeof argumentsRecord.x_aglit_ai_tool_reason === 'string' &&
     argumentsRecord.x_aglit_ai_tool_reason.trim().length > 0

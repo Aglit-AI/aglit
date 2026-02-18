@@ -186,20 +186,20 @@ const normalizeApprovalPrompt = (value: string): string => {
   return `${cleaned}.`;
 };
 
-const buildApprovalRequest = (params: {
+export const buildApprovalRequest = (params: {
   provided?: string | null;
   displayName?: string;
   toolReason?: string | null;
 }): string => {
   const fallbackLabel = params.displayName?.trim() || undefined;
-  const reason = sanitizeToolReasonText(params.toolReason, fallbackLabel);
-  if (reason) {
-    return normalizeApprovalPrompt(reason);
-  }
-
   const provided = sanitizeToolReasonText(params.provided, fallbackLabel);
   if (provided) {
     return normalizeApprovalPrompt(provided);
+  }
+
+  const reason = sanitizeToolReasonText(params.toolReason, fallbackLabel);
+  if (reason) {
+    return normalizeApprovalPrompt(reason);
   }
 
   return '';
@@ -3006,6 +3006,7 @@ export class AgentManagementService {
       }
 
       let pendingToolExecutionIdFromApproval: string | null = null;
+      let pendingToolStartEmitted = false;
       // User-initiated tools (e.g., user typing in terminal live stream) bypass approval
       const userInitiated = args.__userInitiated === true;
       const hiddenToolCallRequested =
@@ -3283,6 +3284,35 @@ export class AgentManagementService {
         this.toolApprovalService.registerPendingApproval(pendingEntry);
 
         if (requestSessionId) {
+          const pendingToolStartTimestamp = new Date().toISOString();
+          const pendingToolStartEvent = {
+            type: 'tool_start' as const,
+            provider: cachedSessionConfig?.provider,
+            model: cachedSessionConfig?.model,
+            data: {
+              id: pendingEntry.id,
+              toolName,
+              displayName: toolDisplayName,
+              arguments: argsWithPreview,
+              timestamp: pendingToolStartTimestamp,
+              metadata: {
+                provider: 'mcp',
+                agentId,
+                sessionId: requestSessionId ?? null,
+                source: _meta?.source === 'user' ? 'user' : 'automation',
+                displayName: toolDisplayName,
+                resolvedToolId,
+                hiddenFromConversation: false,
+                isExecuting: false,
+                requiresApprovalConfigured: requiresApproval,
+                requiresApproval: true,
+                approvalStatus: 'pending',
+              },
+            },
+          };
+          emitEventToSession(requestSessionId, pendingToolStartEvent);
+          pendingToolStartEmitted = true;
+
           // Update the active session's pending approval status for SSE broadcast
           setSessionPendingApproval(requestSessionId, true);
 
@@ -3480,14 +3510,16 @@ export class AgentManagementService {
       };
       emitToolEventFn = emitToolEvent;
 
-      emitToolEvent('tool_start', {
-        id: toolExecutionId,
-        toolName,
-        displayName: toolDisplayName,
-        arguments: args,
-        timestamp: toolStartIso,
-        metadata: { ...baseMetadata },
-      });
+      if (!pendingToolStartEmitted) {
+        emitToolEvent('tool_start', {
+          id: toolExecutionId,
+          toolName,
+          displayName: toolDisplayName,
+          arguments: args,
+          timestamp: toolStartIso,
+          metadata: { ...baseMetadata },
+        });
+      }
 
       // Write initial tool-use file with isExecuting: true
       if (sessionPath) {

@@ -36,6 +36,9 @@ const LEARNING_DB_NAME = 'agent-learning';
 const DEFAULT_INTERVAL_MS = 5 * 60 * 1000;
 const MAX_CONTEXT_MESSAGES = 24;
 const MAX_TOOL_SUMMARY = 16;
+const MAX_TOOL_PROPOSALS = 200;
+const MAX_TOOL_SUGGESTIONS_PER_PASS = 3;
+const MAX_TOOL_HINTS = 8;
 
 interface PendingLearningSession {
   agentId: string;
@@ -83,6 +86,7 @@ interface LearningOutput {
   scenarios?: AgentScenario[];
   evaluation?: LearningEvaluationOutput;
   skillSuggestions?: LearningSkillSuggestion[];
+  toolSuggestions?: LearningToolSuggestion[];
 }
 
 interface LearningSkillSuggestion {
@@ -95,6 +99,41 @@ interface LearningSkillSuggestion {
   tags?: string[];
   content?: string;
   actions?: GlobalSkillActionInput[];
+}
+
+interface LearningToolSuggestion {
+  id?: string;
+  name?: string;
+  description?: string;
+  rationale?: string;
+  targetToolId?: string;
+  strategy?: 'create' | 'update';
+  triggers?: string[];
+  steps?: string[];
+}
+
+interface LearningToolProposalRecord {
+  id: string;
+  name: string;
+  description: string;
+  rationale?: string;
+  targetToolId?: string;
+  strategy: 'create' | 'update';
+  triggers?: string[];
+  steps?: string[];
+  source: 'tool_failure' | 'session_learning';
+  agentId: string;
+  sessionId?: string;
+  occurrences: number;
+  latestError?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+interface LearningProposalsFile {
+  agents: unknown[];
+  tools: LearningToolProposalRecord[];
+  updatedAt?: string;
 }
 
 interface ToolFailureRecord {
@@ -241,10 +280,45 @@ export class AgentLearningService {
     }
   }
 
-  async handleToolFailure(_failure: ToolFailureRecord): Promise<void> {
-    // Tool creation/update proposals and auto-fixes are intentionally disabled.
-    // Session-level debugging/fixes happen through the root agent + p1_code.
-    return;
+  async handleToolFailure(failure: ToolFailureRecord): Promise<void> {
+    try {
+      const agentConfig = await this.safeGetAgent(failure.agentId);
+      if (!agentConfig || agentConfig.memoryEnabled === false) {
+        return;
+      }
+
+      const prompt = this.buildToolFailurePrompt(agentConfig, failure);
+      const learningResult = await this.requestLearningOutput(agentConfig, prompt, 'tool-fix');
+      const output = this.parseLearningJson<LearningOutput>(learningResult) ?? {};
+
+      const toolUpdates = await this.applyToolLearningUpdates({
+        agentId: failure.agentId,
+        sessionId: failure.sessionId,
+        rawToolSuggestions: output.toolSuggestions,
+        source: 'tool_failure',
+        latestError: failure.errorMessage,
+      });
+
+      if (toolUpdates.applied && failure.sessionId) {
+        emitEventToSession(failure.sessionId, {
+          type: 'agent_learning_updated',
+          agentId: failure.agentId,
+          sessionId: failure.sessionId,
+          updates: {
+            tools: {
+              created: toolUpdates.created,
+              improved: toolUpdates.improved,
+            },
+          },
+          timestamp: new Date().toISOString(),
+        });
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [AgentLearning] Failed to process tool failure for ${failure.toolId}:`,
+        error
+      );
+    }
   }
 
   private async processSessionLearning(
@@ -311,8 +385,19 @@ export class AgentLearningService {
       };
     }
 
-    // Agent learning stores evaluations/memory updates and may upsert skill suggestions.
-    // It does not mutate shortcuts/scenarios or tool proposals.
+    const toolUpdates = await this.applyToolLearningUpdates({
+      agentId: agentConfig.id,
+      sessionId: entry.sessionId,
+      rawToolSuggestions: output.toolSuggestions,
+      source: 'session_learning',
+    });
+    if (toolUpdates.applied) {
+      updates.tools = {
+        created: toolUpdates.created,
+        improved: toolUpdates.improved,
+      };
+    }
+
     return { applied: Object.keys(updates).length > 0, updates };
   }
 
@@ -699,6 +784,299 @@ export class AgentLearningService {
     return { applied: true, created, improved, linked };
   }
 
+  private buildToolFailurePrompt(agentConfig: AgentConfig, failure: ToolFailureRecord): string {
+    const toolArgsText = failure.toolArgs ? JSON.stringify(failure.toolArgs) : '{}';
+    const toolReason =
+      typeof failure.toolReason === 'string' && failure.toolReason.trim().length > 0
+        ? failure.toolReason.trim()
+        : '';
+
+    return [
+      'You are the Agent Learning Service. A tool execution failed.',
+      'Return JSON ONLY, no markdown.',
+      'Output schema:',
+      '{',
+      '  "toolSuggestions"?: [{',
+      '    "id"?: string,',
+      '    "name"?: string,',
+      '    "description"?: string,',
+      '    "rationale"?: string,',
+      '    "targetToolId"?: string,',
+      '    "strategy"?: "create" | "update",',
+      '    "triggers"?: string[],',
+      '    "steps"?: string[]',
+      '  }]',
+      '}',
+      `Agent: ${agentConfig.name || agentConfig.id}`,
+      `Failed tool id: ${failure.toolId}`,
+      `Failed tool name: ${failure.toolDisplayName || failure.toolName}`,
+      failure.toolDescription ? `Tool description: ${failure.toolDescription}` : null,
+      `Tool args: ${toolArgsText}`,
+      toolReason ? `Tool reason: ${toolReason}` : null,
+      `Error: ${failure.errorMessage}`,
+      'If helpful, include up to 2 toolSuggestions focused on reliability and lower friction.',
+      'Prefer non-invasive approaches: avoid focus stealing and unnecessary approvals.',
+      'Prefer read-only actions for lookups/checks that do not mutate state.',
+      'Do not propose shortcuts, scenarios, phrase updates, or direct code execution.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  private normalizeLearningToolStrategy(value: unknown): 'create' | 'update' {
+    if (typeof value !== 'string') {
+      return 'update';
+    }
+    return value.trim().toLowerCase() === 'create' ? 'create' : 'update';
+  }
+
+  private normalizeToolHints(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+
+    const seen = new Set<string>();
+    const normalized: string[] = [];
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const trimmed = entry.trim();
+      if (!trimmed) {
+        continue;
+      }
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      normalized.push(trimmed);
+      if (normalized.length >= MAX_TOOL_HINTS) {
+        break;
+      }
+    }
+
+    return normalized;
+  }
+
+  private normalizeLearningToolSuggestions(input: unknown): LearningToolSuggestion[] {
+    if (!Array.isArray(input)) {
+      return [];
+    }
+
+    const normalized: LearningToolSuggestion[] = [];
+    for (const rawSuggestion of input) {
+      if (!rawSuggestion || typeof rawSuggestion !== 'object') {
+        continue;
+      }
+      const suggestion = rawSuggestion as Record<string, unknown>;
+      const id = typeof suggestion.id === 'string' ? suggestion.id.trim() : '';
+      const name = typeof suggestion.name === 'string' ? suggestion.name.trim() : '';
+      const description =
+        typeof suggestion.description === 'string' ? suggestion.description.trim() : '';
+      const rationale = typeof suggestion.rationale === 'string' ? suggestion.rationale.trim() : '';
+      const targetToolId =
+        typeof suggestion.targetToolId === 'string' ? suggestion.targetToolId.trim() : '';
+      const strategy = this.normalizeLearningToolStrategy(suggestion.strategy);
+      const triggers = this.normalizeToolHints(suggestion.triggers);
+      const steps = this.normalizeToolHints(suggestion.steps);
+
+      if (!id && !name && !targetToolId) {
+        continue;
+      }
+
+      normalized.push({
+        ...(id ? { id } : {}),
+        ...(name ? { name } : {}),
+        ...(description ? { description } : {}),
+        ...(rationale ? { rationale } : {}),
+        ...(targetToolId ? { targetToolId } : {}),
+        strategy,
+        ...(triggers.length > 0 ? { triggers } : {}),
+        ...(steps.length > 0 ? { steps } : {}),
+      });
+
+      if (normalized.length >= MAX_TOOL_SUGGESTIONS_PER_PASS) {
+        break;
+      }
+    }
+
+    return normalized;
+  }
+
+  private mergeDistinctStrings(
+    existing: string[] | undefined,
+    incoming: string[]
+  ): string[] | undefined {
+    const current = Array.isArray(existing) ? existing : [];
+    const merged = this.normalizeToolHints([...current, ...incoming]);
+    return merged.length > 0 ? merged : undefined;
+  }
+
+  private async readLearningProposalsFile(): Promise<LearningProposalsFile> {
+    const proposalsPath = path.join(this.storageManager.userDataPath, 'learning', 'proposals.json');
+    try {
+      const raw = await fs.readFile(proposalsPath, 'utf8');
+      const parsed = JSON.parse(raw) as {
+        agents?: unknown;
+        tools?: unknown;
+        updatedAt?: unknown;
+      };
+
+      const tools = Array.isArray(parsed.tools)
+        ? parsed.tools.filter(entry => entry && typeof entry === 'object')
+        : [];
+      return {
+        agents: Array.isArray(parsed.agents) ? parsed.agents : [],
+        tools: tools as LearningToolProposalRecord[],
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : undefined,
+      };
+    } catch {
+      return {
+        agents: [],
+        tools: [],
+        updatedAt: new Date().toISOString(),
+      };
+    }
+  }
+
+  private async writeLearningProposalsFile(data: LearningProposalsFile): Promise<void> {
+    const proposalsPath = path.join(this.storageManager.userDataPath, 'learning', 'proposals.json');
+    await fs.mkdir(path.dirname(proposalsPath), { recursive: true });
+    await fs.writeFile(
+      proposalsPath,
+      JSON.stringify(
+        {
+          agents: Array.isArray(data.agents) ? data.agents : [],
+          tools: Array.isArray(data.tools) ? data.tools : [],
+          updatedAt: data.updatedAt || new Date().toISOString(),
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  }
+
+  private async applyToolLearningUpdates(params: {
+    agentId: string;
+    sessionId?: string;
+    rawToolSuggestions: unknown;
+    source: 'tool_failure' | 'session_learning';
+    latestError?: string;
+  }): Promise<{ applied: boolean; created: number; improved: number }> {
+    const suggestions = this.normalizeLearningToolSuggestions(params.rawToolSuggestions);
+    if (suggestions.length === 0) {
+      return { applied: false, created: 0, improved: 0 };
+    }
+
+    const proposals = await this.readLearningProposalsFile();
+    const now = new Date().toISOString();
+    let created = 0;
+    let improved = 0;
+
+    for (const suggestion of suggestions) {
+      const suggestionId =
+        typeof suggestion.id === 'string' && suggestion.id.trim().length > 0
+          ? suggestion.id.trim()
+          : null;
+      const targetToolId =
+        typeof suggestion.targetToolId === 'string' && suggestion.targetToolId.trim().length > 0
+          ? suggestion.targetToolId.trim()
+          : undefined;
+      const strategy = this.normalizeLearningToolStrategy(suggestion.strategy);
+      const name = (suggestion.name || targetToolId || 'Tool Improvement').trim();
+      const description =
+        suggestion.description?.trim() ||
+        suggestion.rationale?.trim() ||
+        (strategy === 'create'
+          ? 'Create a focused tool to reduce user friction.'
+          : 'Improve tool reliability and reduce friction.');
+      const triggers = this.normalizeToolHints(suggestion.triggers);
+      const steps = this.normalizeToolHints(suggestion.steps);
+
+      const matchingIndex = proposals.tools.findIndex(existing => {
+        if (!existing || typeof existing !== 'object') {
+          return false;
+        }
+        if (existing.agentId !== params.agentId) {
+          return false;
+        }
+        if (suggestionId && existing.id === suggestionId) {
+          return true;
+        }
+        if (
+          targetToolId &&
+          typeof existing.targetToolId === 'string' &&
+          existing.targetToolId === targetToolId &&
+          existing.strategy === strategy
+        ) {
+          return true;
+        }
+        return existing.name.trim().toLowerCase() === name.toLowerCase();
+      });
+
+      if (matchingIndex >= 0) {
+        const existing = proposals.tools[matchingIndex];
+        proposals.tools[matchingIndex] = {
+          ...existing,
+          ...(suggestionId ? { id: suggestionId } : {}),
+          name,
+          description,
+          rationale: suggestion.rationale?.trim() || existing.rationale,
+          targetToolId: targetToolId || existing.targetToolId,
+          strategy,
+          triggers: this.mergeDistinctStrings(existing.triggers, triggers),
+          steps: this.mergeDistinctStrings(existing.steps, steps),
+          source: params.source,
+          agentId: params.agentId,
+          sessionId: params.sessionId || existing.sessionId,
+          occurrences: Math.max(1, Number(existing.occurrences || 0) + 1),
+          latestError: params.latestError || existing.latestError,
+          updatedAt: now,
+          createdAt: existing.createdAt || now,
+        };
+        improved += 1;
+        continue;
+      }
+
+      proposals.tools.push({
+        id: suggestionId || `tool-proposal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name,
+        description,
+        rationale: suggestion.rationale?.trim() || undefined,
+        targetToolId,
+        strategy,
+        triggers: triggers.length > 0 ? triggers : undefined,
+        steps: steps.length > 0 ? steps : undefined,
+        source: params.source,
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        occurrences: 1,
+        latestError: params.latestError,
+        updatedAt: now,
+        createdAt: now,
+      });
+      created += 1;
+    }
+
+    if (created === 0 && improved === 0) {
+      return { applied: false, created: 0, improved: 0 };
+    }
+
+    proposals.tools = proposals.tools
+      .sort((a, b) => {
+        const left = new Date(a.updatedAt || a.createdAt || 0).getTime();
+        const right = new Date(b.updatedAt || b.createdAt || 0).getTime();
+        return right - left;
+      })
+      .slice(0, MAX_TOOL_PROPOSALS);
+    proposals.updatedAt = now;
+    await this.writeLearningProposalsFile(proposals);
+
+    return { applied: true, created, improved };
+  }
+
   private async applyEvaluationUpdates(
     agentConfig: AgentConfig,
     entry: PendingLearningSession,
@@ -849,6 +1227,16 @@ export class AgentLearningService {
       '    "content"?: string,',
       '    "actions"?: [{ "name": string, "description"?: string, "content"?: string, "tags"?: string[] }]',
       '  }],',
+      '  "toolSuggestions"?: [{',
+      '    "id"?: string,',
+      '    "name"?: string,',
+      '    "description"?: string,',
+      '    "rationale"?: string,',
+      '    "targetToolId"?: string,',
+      '    "strategy"?: "create" | "update",',
+      '    "triggers"?: string[],',
+      '    "steps"?: string[]',
+      '  }],',
       '}',
       '',
       `Agent: ${agent.name || agent.id}`,
@@ -862,7 +1250,9 @@ export class AgentLearningService {
         : 'Custom tools observed in session: none',
       'When runs repeatedly fail or are inefficient, include up to 2 skillSuggestions to create or improve skills.',
       'Skill suggestions must be additive and efficiency-focused: avoid removing existing actions unless absolutely required.',
-      'Do not propose tools, scenarios, shortcuts, or phrase updates.',
+      'When tool runs are flaky, invasive, slow, or approval-heavy, include up to 2 toolSuggestions.',
+      'Tool suggestions should prioritize read-only actions when possible and avoid focus-stealing behavior.',
+      'Do not propose scenarios, shortcuts, or phrase updates.',
       'Memory, if provided, should be a compact <=5KB rewrite for future sessions.',
       'Do not include testArgs or attempt to execute tools.',
     ]
