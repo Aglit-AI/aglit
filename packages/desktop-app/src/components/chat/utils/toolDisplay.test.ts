@@ -54,6 +54,20 @@ describe('toolDisplay utilities', () => {
     );
   });
 
+  it('formats p1_custom tool names without web/app prefix noise', () => {
+    const yahooExecution = {
+      toolName: 'p1_custom',
+      arguments: { action: 'invoke', x_aglit_tool_name: 'custom_web_yahoo' },
+    } as any;
+    expect(resolveToolDisplayName(yahooExecution)).toBe('Yahoo');
+
+    const cnnExecution = {
+      toolName: 'p1_custom',
+      arguments: { action: 'invoke', x_aglit_tool_name: 'custom_web_cnn' },
+    } as any;
+    expect(resolveToolDisplayName(cnnExecution)).toBe('CNN');
+  });
+
   it('matches pending approvals by id or tool name', () => {
     // Executions should match pending approvals through multiple identifiers.
     const execution = { id: 'exec-123', toolName: 'p1_system_wait' } as any;

@@ -120,6 +120,8 @@ export interface ChatInputPanelProps {
   layout?: 'default' | 'inline';
   /** Behavior for mic click when not in voice mode */
   voiceInputMode?: 'dictation' | 'voice';
+  /** Optional explicit voice-mode UI state from parent (used when session IDs are transitioning) */
+  voiceModeActiveOverride?: boolean;
   /**
    * Override for isSending/isStreaming state. When provided, uses this instead of
    * reading from sessionStreamingStore. Useful for local loading states (hydration).
@@ -159,6 +161,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   followUpHelperText,
   layout,
   voiceInputMode = 'dictation',
+  voiceModeActiveOverride,
   isLoadingOverride,
   attachment,
   allowAppCapture = true,
@@ -190,7 +193,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     return 'idle';
   }, [voiceState.recordingState]);
   const audioLevel = voiceState.micAudioLevel;
-  const isVoiceMode = voiceState.isVoiceMode;
+  const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
   const isDictating = voiceState.isDictating;
   const isVoiceActive = isVoiceMode || (recordingState !== 'idle' && !isDictating);
 
@@ -321,8 +324,38 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   }, [canQueueCurrentMessage, sessionId, todo, trimmedMessage.length]);
 
   const shouldShowEnqueueButton = Boolean(
-    enqueuePendingMessage && canQueueCurrentMessage && (showEnqueueButtonOverride ?? true)
+    enqueuePendingMessage &&
+    trimmedMessage.length > 0 &&
+    ((showEnqueueButtonOverride ?? true) || isVoiceMode)
   );
+  useEffect(() => {
+    if (!isVoiceMode && trimmedMessage.length === 0) {
+      return;
+    }
+    console.log(
+      `[QueueButtonDebug][ChatInputPanel] visibility ${JSON.stringify({
+        sessionId,
+        isVoiceMode,
+        trimmedMessageLength: trimmedMessage.length,
+        queueing: Boolean(todo?.queueing),
+        queueDisabled: todo?.queueDisabled ?? null,
+        showEnqueueButtonOverride: showEnqueueButtonOverride ?? null,
+        hasEnqueueHandler: Boolean(enqueuePendingMessage),
+        canQueueCurrentMessage,
+        shouldShowEnqueueButton,
+      })}`
+    );
+  }, [
+    canQueueCurrentMessage,
+    enqueuePendingMessage,
+    isVoiceMode,
+    sessionId,
+    shouldShowEnqueueButton,
+    showEnqueueButtonOverride,
+    todo?.queueDisabled,
+    todo?.queueing,
+    trimmedMessage.length,
+  ]);
 
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {

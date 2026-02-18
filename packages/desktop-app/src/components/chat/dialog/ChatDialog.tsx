@@ -130,6 +130,7 @@ import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './
 import { useToolSummary } from './useToolSummary';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
+const ENABLE_QUEUE_BUTTON_DEBUG_LOGS = true;
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
 
 const chatDialogStreamLog = (...args: unknown[]): void => {
@@ -2236,8 +2237,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (event.type === 'queued_message') {
         if (event.text) {
           setLastUserMessage(event.text);
-          if (sessionIdForStreams) {
-            storeSetLastUserMessage(sessionIdForStreams, event.text);
+          if (voiceStoreSessionId) {
+            storeSetLastUserMessage(voiceStoreSessionId, event.text);
           }
           const queuedSessionId = sessionIdForStreams ?? null;
           appendQueuedMessageLocally(event.text, queuedSessionId);
@@ -2377,7 +2378,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // ============================================================================
   // SYNC STATE TO voiceSessionStore
   // This enables VoiceChatContainer to read state directly from the store instead
-  // of receiving props, eliminating prop drilling. Uses sessionIdForStreams as the key.
+  // of receiving props, eliminating prop drilling. Uses a stable voice store key.
   // ============================================================================
   const {
     setRecordingState: setVoiceRecordingState,
@@ -2429,57 +2430,57 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Sync TTS playback state
   useEffect(() => {
-    if (!sessionIdForStreams || !shouldSyncTTSState) return;
-    setTTSPlaying(sessionIdForStreams, effectiveTTSPlaying);
-  }, [sessionIdForStreams, effectiveTTSPlaying, setTTSPlaying, shouldSyncTTSState]);
+    if (!voiceStoreSessionId || !shouldSyncTTSState) return;
+    setTTSPlaying(voiceStoreSessionId, effectiveTTSPlaying);
+  }, [voiceStoreSessionId, effectiveTTSPlaying, setTTSPlaying, shouldSyncTTSState]);
 
   // Sync TTS audio level
   useEffect(() => {
-    if (!sessionIdForStreams || !shouldSyncTTSState) return;
-    setTTSAudioLevel(sessionIdForStreams, ttsAudioLevel);
-  }, [sessionIdForStreams, ttsAudioLevel, setTTSAudioLevel, shouldSyncTTSState]);
+    if (!voiceStoreSessionId || !shouldSyncTTSState) return;
+    setTTSAudioLevel(voiceStoreSessionId, ttsAudioLevel);
+  }, [voiceStoreSessionId, ttsAudioLevel, setTTSAudioLevel, shouldSyncTTSState]);
 
   // Sync transcription
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    storeSetVoiceTranscription(sessionIdForStreams, voiceTranscription);
-  }, [sessionIdForStreams, voiceTranscription, storeSetVoiceTranscription]);
+    if (!voiceStoreSessionId) return;
+    storeSetVoiceTranscription(voiceStoreSessionId, voiceTranscription);
+  }, [voiceStoreSessionId, voiceTranscription, storeSetVoiceTranscription]);
 
   // Sync last user message
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    storeSetLastUserMessage(sessionIdForStreams, lastUserMessage);
-  }, [sessionIdForStreams, lastUserMessage, storeSetLastUserMessage]);
+    if (!voiceStoreSessionId) return;
+    storeSetLastUserMessage(voiceStoreSessionId, lastUserMessage);
+  }, [voiceStoreSessionId, lastUserMessage, storeSetLastUserMessage]);
 
   // Sync speaker segments
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setSpeakerSegments(sessionIdForStreams, speakerSegments);
-  }, [sessionIdForStreams, speakerSegments, setSpeakerSegments]);
+    if (!voiceStoreSessionId) return;
+    setSpeakerSegments(voiceStoreSessionId, speakerSegments);
+  }, [voiceStoreSessionId, speakerSegments, setSpeakerSegments]);
 
   // Sync voice error
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setVoiceError(sessionIdForStreams, voiceError);
-  }, [sessionIdForStreams, voiceError, setVoiceError]);
+    if (!voiceStoreSessionId) return;
+    setVoiceError(voiceStoreSessionId, voiceError);
+  }, [voiceStoreSessionId, voiceError, setVoiceError]);
 
   // Sync wake word listening state
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setWakeWordListening(sessionIdForStreams, isWakeWordListening);
-  }, [sessionIdForStreams, isWakeWordListening, setWakeWordListening]);
+    if (!voiceStoreSessionId) return;
+    setWakeWordListening(voiceStoreSessionId, isWakeWordListening);
+  }, [voiceStoreSessionId, isWakeWordListening, setWakeWordListening]);
 
   // Sync loading state
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setVoiceLoading(sessionIdForStreams, shouldVoiceShowLoading);
-  }, [sessionIdForStreams, shouldVoiceShowLoading, setVoiceLoading]);
+    if (!voiceStoreSessionId) return;
+    setVoiceLoading(voiceStoreSessionId, shouldVoiceShowLoading);
+  }, [voiceStoreSessionId, shouldVoiceShowLoading, setVoiceLoading]);
 
   // Sync streaming output
   useEffect(() => {
-    if (!sessionIdForStreams) return;
-    setStreamingOutput(sessionIdForStreams, streamingOutput || null);
-  }, [sessionIdForStreams, streamingOutput, setStreamingOutput]);
+    if (!voiceStoreSessionId) return;
+    setStreamingOutput(voiceStoreSessionId, streamingOutput || null);
+  }, [voiceStoreSessionId, streamingOutput, setStreamingOutput]);
 
   // NOTE: Session metadata sync (agentId, agentName) is done later in the file
   // after resolvedAgentName is declared (around line 2870)
@@ -3560,8 +3561,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       : awaitingUserMessage
         ? fallbackFollowUpSuggestions
         : [];
-  const showFollowUpSuggestions = !isVoiceMode;
-
   const handleFollowUpSuggestionClick = useCallback(
     (suggestion: string) => {
       const normalizedSuggestion = suggestion.trim();
@@ -4236,33 +4235,97 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     (window as any).__firstOutputLogged = false; // Reset for new message
     (window as any).__firstTextDeltaLogged = false; // Reset text delta timing
 
-    if (!canSend) {
-      return;
-    }
-
     const trimmedMessage = message.trim();
     const pendingAttachment = getPendingAttachment(attachmentSessionId);
-    const pendingApproval = effectivePendingApproval ?? null;
+    const pendingApproval = visiblePendingApproval ?? effectivePendingApproval ?? null;
+    const canSubmitPendingApprovalMessage = Boolean(pendingApproval && trimmedMessage);
+
+    if (!canSend && !canSubmitPendingApprovalMessage) {
+      return;
+    }
 
     if (pendingApproval && trimmedMessage) {
       if (pendingAttachment) {
         showError('Attachments are not supported while a tool approval is pending.');
         return;
       }
+      if (isVoiceMode) {
+        stopTTSPlayback();
+        if (lastUserMessageTimerRef.current) {
+          clearTimeout(lastUserMessageTimerRef.current);
+        }
+        setLastUserMessage(trimmedMessage);
+        if (voiceStoreSessionId) {
+          storeSetLastUserMessage(voiceStoreSessionId, trimmedMessage);
+        }
+        lastUserMessageTimerRef.current = setTimeout(() => {
+          setLastUserMessage(null);
+        }, 5000);
+      }
       console.log('[ChatDialog] Treating typed message as tool rejection', {
         sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
         approvalId: pendingApproval.id,
         approvalTool: pendingApproval.tool?.name ?? pendingApproval.tool?.resolvedId,
       });
+      const followUpText = trimmedMessage;
       setMessage('');
       clearPendingAttachment(attachmentSessionId);
-      await handleRejectTool(pendingApproval.id, trimmedMessage, pendingApproval);
+      // Reject first, then continue with the typed message as a normal user follow-up.
+      const rejected = await handleRejectTool(pendingApproval.id, undefined, pendingApproval);
+      if (rejected) {
+        setStickyPendingApproval(null);
+        setSuppressedPendingApprovalId(prev =>
+          prev === pendingApproval.id ? prev : pendingApproval.id
+        );
+        acknowledgeApprovalResolution(pendingApproval.id, {
+          sessionId:
+            pendingApproval.sessionId ?? sessionIdForStreams ?? currentSession?.id ?? sessionId,
+        });
+        const activeSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
+        if (activeSessionId) {
+          updateLocalSessionContext(activeSessionId, {
+            awaitingUserMessage: false,
+            hiddenUntilUserMessage: false,
+          });
+        }
+        if (isVoiceMode) {
+          if (voiceServerLoopEnabled) {
+            if (activeSessionId) {
+              markSessionActive(activeSessionId, {
+                agentId,
+                agentName: agent?.name ?? agentId,
+                lastActivity: Date.now(),
+                isStreaming: true,
+              });
+            }
+            await sendUserText(followUpText, { source: 'voice-input' });
+          } else {
+            await sendVoiceMessage(followUpText);
+          }
+        } else {
+          await sendTextMessage(followUpText);
+        }
+      }
       return;
     }
 
     // While a run is active, Enter/send should queue a follow-up message instead of
     // starting a fresh turn. Pending approvals are handled above as rejection text.
     if (trimmedMessage && isChatActive && !pendingAttachment) {
+      if (isVoiceMode) {
+        // Mirror spoken-message UX in voice mode: show typed text bubble immediately.
+        stopTTSPlayback();
+        if (lastUserMessageTimerRef.current) {
+          clearTimeout(lastUserMessageTimerRef.current);
+        }
+        setLastUserMessage(trimmedMessage);
+        if (voiceStoreSessionId) {
+          storeSetLastUserMessage(voiceStoreSessionId, trimmedMessage);
+        }
+        lastUserMessageTimerRef.current = setTimeout(() => {
+          setLastUserMessage(null);
+        }, 5000);
+      }
       trackChatInteraction('chat_follow_up_queued', {
         source: 'send_during_active_run',
         message_length: trimmedMessage.length,
@@ -4385,6 +4448,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       lastUserMessageTimerRef.current = setTimeout(() => {
         setLastUserMessage(null);
       }, 5000);
+      if (voiceStoreSessionId) {
+        storeSetLastUserMessage(voiceStoreSessionId, trimmedMessage);
+      }
       const queuedSessionId = sessionIdForStreams ?? null;
       if (queuedSessionId) {
         appendQueuedMessageLocally(trimmedMessage, queuedSessionId);
@@ -4440,6 +4506,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     message,
     handleSendMessage,
     sendVoiceMessage,
+    sendTextMessage,
     sendTextMessageViaWs,
     voiceServerLoopEnabled,
     currentSession?.id,
@@ -4458,9 +4525,16 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     stopTTSPlayback,
     appendQueuedMessageLocally,
     effectivePendingApproval,
+    visiblePendingApproval,
     handleRejectTool,
+    acknowledgeApprovalResolution,
     handleQueuePendingMessage,
     isChatActive,
+    setStickyPendingApproval,
+    setSuppressedPendingApprovalId,
+    lastUserMessageTimerRef,
+    storeSetLastUserMessage,
+    voiceStoreSessionId,
     trackChatInteraction,
   ]);
 
@@ -4926,36 +5000,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval?.status === 'pending' ||
     (isChatActive && !awaitingUserMessage)
   );
-  const hasFinalizingSystemActionInFlight = useMemo(() => {
-    const executions = sessionForTimeline?.toolExecutions ?? [];
-    for (let index = executions.length - 1; index >= 0; index -= 1) {
-      const execution = executions[index];
-      if (!execution || execution.toolName !== 'p1_system') {
-        continue;
-      }
-      const action =
-        typeof execution.arguments?.action === 'string'
-          ? execution.arguments.action.trim().toLowerCase()
-          : '';
-      if (action !== 'request_clarification' && action !== 'respond_to_user') {
-        continue;
-      }
-      const executionStatus = execution.toolExecutionContext?.status;
-      const isExecuting =
-        executionStatus === 'executing' ||
-        (execution.metadata as Record<string, unknown> | undefined)?.isExecuting === true;
-      if (isExecuting) {
-        return true;
-      }
-    }
-    return false;
-  }, [sessionForTimeline?.toolExecutions]);
   const showQueuePendingButton = Boolean(
-    isChatActive &&
-    !awaitingUserMessage &&
-    effectivePendingApproval?.status !== 'pending' &&
-    !hasFinalizingSystemActionInFlight
+    visiblePendingApproval?.status !== 'pending' &&
+    (isVoiceMode ? message.trim().length > 0 : isChatActive && !awaitingUserMessage)
   );
+  useEffect(() => {
+    if (!ENABLE_QUEUE_BUTTON_DEBUG_LOGS) {
+      return;
+    }
+    if (!isVoiceMode && message.trim().length === 0) {
+      return;
+    }
+    console.log(
+      `[QueueButtonDebug][ChatDialog] gate ${JSON.stringify({
+        sessionId: sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null,
+        voiceSessionId: voiceStoreSessionId,
+        isVoiceMode,
+        isChatActive,
+        loading,
+        awaitingUserMessage,
+        pendingApprovalStatus: (visiblePendingApproval ?? effectivePendingApproval)?.status ?? null,
+        messageLength: message.trim().length,
+        showQueuePendingButton,
+      })}`
+    );
+  }, [
+    awaitingUserMessage,
+    currentSession?.id,
+    effectivePendingApproval?.status,
+    visiblePendingApproval?.status,
+    isChatActive,
+    isVoiceMode,
+    loading,
+    message,
+    sessionId,
+    sessionIdForStreams,
+    showQueuePendingButton,
+    voiceStoreSessionId,
+  ]);
 
   // Log sidebar visibility changes
   useEffect(() => {
@@ -4984,7 +5066,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     orderedStreams,
   ]);
 
-  const sendDisabled = !canSend;
+  const sendDisabled =
+    !canSend &&
+    !((visiblePendingApproval ?? effectivePendingApproval) && message.trim().length > 0);
 
   const providerQuotaNotice = providerQuotaDialog
     ? {
@@ -5647,6 +5731,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           showEnqueueButtonOverride={showQueuePendingButton}
           layout={inlineMode ? 'inline' : 'default'}
           voiceInputMode={resolvedVoiceInputMode}
+          voiceModeActiveOverride={isVoiceMode}
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}
           allowAudioCapture={resolvedAllowAudioCapture}
@@ -5654,9 +5739,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
             suggestedFollowUps:
-              !showFollowUpSuggestions || (stopAvailable && !awaitingUserMessage)
-                ? []
-                : visibleFollowUpSuggestions,
+              stopAvailable && !awaitingUserMessage ? [] : visibleFollowUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           quotaNotice={providerQuotaNotice ?? undefined}

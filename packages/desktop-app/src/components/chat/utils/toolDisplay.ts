@@ -16,8 +16,14 @@ const formatOperationLabel = (operation: string): string => {
 
 const formatCustomToolName = (toolName: string): string => {
   const withoutPrefix = toolName.replace(/^custom_/, '');
-  return withoutPrefix
-    .split('_')
+  const rawWords = withoutPrefix.split('_').filter(Boolean);
+  const words = rawWords.filter(
+    (word, index) =>
+      !(index === 0 && (word.toLowerCase() === 'web' || word.toLowerCase() === 'app'))
+  );
+  const normalizedWords = words.length > 0 ? words : rawWords;
+
+  return normalizedWords
     .map(word => {
       if (word.length <= 3) {
         return word.toUpperCase();

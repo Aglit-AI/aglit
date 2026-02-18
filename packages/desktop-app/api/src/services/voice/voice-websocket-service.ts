@@ -2899,10 +2899,15 @@ class VoiceWebSocketService {
     reason: 'complete' | 'timeout' | 'max_duration'
   ): Promise<void> {
     try {
-      // Get session IDs for later use
-      // Use activeSessionId if set (overlay's session), otherwise fall back to sessionId
-      const chatSessionId = session.config.activeSessionId?.trim() || session.config.sessionId;
-      const agentId = session.config.activeAgentId || session.config.agentId;
+      // Resolve routing through the shared route selector so wake-word listener
+      // sessions can still target active chat sessions (e.g. pending approvals).
+      const resolvedRoute = this.resolveInvocationRoute(session);
+      const chatSessionId = resolvedRoute?.sessionId;
+      const agentId =
+        resolvedRoute?.agentId || session.config.activeAgentId || session.config.agentId;
+      if (chatSessionId) {
+        session.activeChatSessionId = chatSessionId;
+      }
 
       // Basic filtering: skip very short or empty transcriptions
       const trimmed = transcription.trim();
@@ -2915,6 +2920,11 @@ class VoiceWebSocketService {
       voiceConsoleLog(
         `🎤 [VoiceWS:STT] Utterance received session=${chatSessionId ?? 'unknown'} agent=${agentId ?? 'unknown'} reason=${reason} len=${trimmed.length} awaitingWakeWord=${session.awaitingWakeWord} ttsPlaying=${session.ttsPlaying} text="${trimmed.slice(0, 120)}"`
       );
+      if (resolvedRoute) {
+        voiceConsoleLog(
+          `🎤 [VoiceWS:STT] Route resolved session=${resolvedRoute.sessionId} agent=${resolvedRoute.agentId ?? 'unknown'}`
+        );
+      }
       voiceLog(
         `🎤 [VoiceLatency] WS transcription session=${chatSessionId ?? 'unknown'} chars=${normalizedTranscription.length} reason=${reason}`
       );
@@ -6982,6 +6992,16 @@ class VoiceWebSocketService {
             ? '${action:head_nod_yes} Tool approved. Proceeding now.'
             : '${action:shake_head_no} Approval not confirmed.'
           : '';
+
+      if (operationSucceeded) {
+        const resolvedApprovalId =
+          resolution.toolExecutionId || session.lastPendingApprovalId || undefined;
+        if (resolvedApprovalId) {
+          this.clearPendingApproval(session, resolvedApprovalId);
+        } else {
+          session.pendingApprovalToolIds?.clear();
+        }
+      }
 
       this.sendJson(session.ws, {
         type: 'voice_approval_result',

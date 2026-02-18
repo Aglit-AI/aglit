@@ -163,7 +163,7 @@ const buildNewsSearchUrl = (query: string): string => {
 
 const collectHeadlines = async (windowId: string) => {
   const script = `(() => {
-  const normalize = value => (value || '').toString().trim().replace(/\s+/g, ' ');
+  const normalize = value => (value || '').toString().trim().replace(/\\s+/g, ' ');
   const links = Array.from(document.querySelectorAll('a[href]'));
   const headlines = [];
   for (const link of links) {
@@ -224,6 +224,7 @@ const run = async () => {
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+  process.exit(0);
 };
 
 run().catch(error => {
