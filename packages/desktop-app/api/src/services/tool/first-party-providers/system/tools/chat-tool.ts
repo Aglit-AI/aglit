@@ -813,6 +813,15 @@ export class ChatTool extends ChatInvocationTool {
     const history = loadConversationHistory({ agentId, sessionId, limit: historyLimit });
     const filteredHistory = history.filter(entry => {
       if (entry.role !== 'tool') return true;
+      const metadata =
+        entry.metadata && typeof entry.metadata === 'object'
+          ? (entry.metadata as Record<string, unknown>)
+          : {};
+      // Placeholder tool rows are UI/runtime state, not semantic conversation.
+      // Including them in follow-up prompts can trap providers in a fake "still waiting" loop.
+      if (entry.content.trim() === 'PENDING_EXECUTION' || metadata.isExecuting === true) {
+        return false;
+      }
       const toolName = entry.toolName?.toLowerCase();
       if (!toolName) return true;
       return !['p1_system_chat', 'p1_system_wait'].includes(toolName);

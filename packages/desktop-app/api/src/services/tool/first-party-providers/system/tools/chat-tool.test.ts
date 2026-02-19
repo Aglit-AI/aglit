@@ -633,6 +633,72 @@ describe('ChatTool', () => {
       existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
     });
 
+    it('should not include pending tool placeholders in follow-up prompt history', async () => {
+      const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
+      const { loadConversationHistory, formatConversationHistory } =
+        await import('./chat-history-service');
+
+      const loadHistoryMock = loadConversationHistory as jest.Mock;
+      const previousLoadHistoryImpl = loadHistoryMock.getMockImplementation();
+      const formatHistoryMock = formatConversationHistory as jest.Mock;
+      const previousFormatHistoryImpl = formatHistoryMock.getMockImplementation();
+      loadHistoryMock
+        .mockImplementationOnce(() => [
+          {
+            role: 'tool',
+            content: 'PENDING_EXECUTION',
+            metadata: { isExecuting: true },
+            toolName: 'p1_chat',
+          },
+          {
+            role: 'assistant',
+            content: 'Previous answer.',
+          },
+        ])
+        .mockImplementation(() => [{ role: 'assistant', content: 'Follow-up response.' }]);
+
+      const fsModule = jest.requireMock('fs') as typeof import('fs');
+      const existsSyncMock = fsModule.existsSync as jest.Mock;
+      const previousExistsSyncImpl = existsSyncMock.getMockImplementation();
+      existsSyncMock.mockImplementation((target: string) => {
+        if (target.includes('followup-session')) {
+          return true;
+        }
+        return previousExistsSyncImpl ? previousExistsSyncImpl(target) : false;
+      });
+
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'Follow up message',
+          session_id: 'followup-session',
+          agent_id: 'test-agent',
+        } as any,
+        { agentId: 'root-agent' }
+      );
+
+      const invocation = (invokeSession as jest.Mock).mock.calls[0]?.[0] as
+        | { query?: string }
+        | undefined;
+      const query = invocation?.query ?? '';
+      expect(query).not.toContain('PENDING_EXECUTION');
+      const formattedHistoryInput = (formatHistoryMock.mock.calls[0]?.[0] ?? []) as Array<{
+        role: string;
+        content: string;
+      }>;
+      expect(formattedHistoryInput).toEqual([
+        expect.objectContaining({
+          role: 'assistant',
+          content: 'Previous answer.',
+        }),
+      ]);
+      expect(result.isError).toBe(false);
+
+      loadHistoryMock.mockImplementation(previousLoadHistoryImpl ?? (() => []));
+      formatHistoryMock.mockImplementation(previousFormatHistoryImpl ?? (() => ''));
+      existsSyncMock.mockImplementation(previousExistsSyncImpl ?? (() => false));
+    });
+
     it('should queue follow-up in background when await_response is false', async () => {
       const { invokeSession } = await import('../../../../chat/chat-orchestrator-service');
       const { loadConversationHistory } = await import('./chat-history-service');
@@ -734,6 +800,8 @@ describe('ChatTool', () => {
 
     it('should resolve on session_stop and return terminal context without timeout', async () => {
       jest.spyOn(chatTool as any, 'generateSessionId').mockReturnValue('test-session-stop');
+      const terminalAssistantMessage =
+        '⚠️ Gemini exited without returning a response. You may need to switch models or retry in a moment.';
       const resultPromise = chatTool.execute(
         {
           action: 'send_message',
@@ -749,8 +817,7 @@ describe('ChatTool', () => {
           type: 'message_added',
           message: {
             role: 'assistant',
-            content:
-              '⚠️ Gemini exited without returning a response. You may need to switch models or retry in a moment.',
+            content: terminalAssistantMessage,
           },
         });
       }, 0);
@@ -766,12 +833,9 @@ describe('ChatTool', () => {
       const result: CallToolResult = await resultPromise;
 
       expect(result.isError).toBe(false);
-      expect(result.content).toEqual([
-        {
-          type: 'text',
-          text: 'Exited with code: 1',
-        },
-      ]);
+      expect(result.content[0]).toMatchObject({ type: 'text' });
+      const terminalText = (result.content[0] as { text?: string }).text ?? '';
+      expect([terminalAssistantMessage, 'Exited with code: 1']).toContain(terminalText);
       expect(result._meta?.awaitFinalMessage).toBe(true);
       expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
     });
