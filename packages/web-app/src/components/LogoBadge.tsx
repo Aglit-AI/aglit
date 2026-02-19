@@ -8,7 +8,7 @@ export const LogoBadge = ({ variant = 'default', className = '' }: LogoBadgeProp
 
   const wrapperClasses = isHero
     ? 'inline-flex items-center gap-3 rounded-full border border-blue-400/35 bg-gradient-to-r from-blue-500/20 via-slate-800/20 to-blue-500/20 px-6 py-3 backdrop-blur-2xl shadow-[0_0_40px_rgba(56,189,248,0.3)] transition-all duration-500 hover:shadow-[0_0_80px_rgba(56,189,248,0.6)]'
-    : 'inline-flex items-center gap-2.5 rounded-full border border-blue-400/30 bg-gradient-to-r from-blue-500/18 via-slate-900/18 to-blue-500/18 px-3.5 py-1.5 backdrop-blur-lg shadow-[0_0_26px_rgba(56,189,248,0.25)]';
+    : 'inline-flex items-center gap-2.5 rounded-full border border-blue-400/30 bg-gradient-to-r from-blue-500/18 via-slate-900/18 to-blue-500/18 px-3.5 py-1.5 backdrop-blur-lg';
 
   const imageClasses = isHero
     ? 'h-6 w-6 brightness-0 invert transition-transform duration-700 group-hover:scale-110 group-hover:rotate-[360deg]'
