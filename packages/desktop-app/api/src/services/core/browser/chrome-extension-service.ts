@@ -903,7 +903,11 @@ export class ChromeExtensionService {
       return false;
     }
     const normalized = this.normalizePathForComparison(candidate);
-    return normalized.includes('/aglit ai');
+    return (
+      normalized.includes('/aglit ai') ||
+      normalized.includes('/aglit-smoke-canary-userdata') ||
+      normalized.includes('/aglit smoke canary userdata')
+    );
   }
 
   private isDevUserDataPath(): boolean {

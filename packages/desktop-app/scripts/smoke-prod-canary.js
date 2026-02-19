@@ -46,6 +46,78 @@ function fileExists(p) {
   }
 }
 
+const NATIVE_HOST_MANIFEST_NAMES = [
+  'com.aglit.ai.chrome_bridge.dev.json',
+  'com.aglit.ai.chrome_bridge.prod.json',
+  'com.aglit.ai.chrome_bridge.json',
+];
+
+function getNativeMessagingHostDirs() {
+  if (process.platform === 'darwin') {
+    const base = path.join(os.homedir(), 'Library', 'Application Support');
+    return [
+      path.join(base, 'Google', 'Chrome', 'NativeMessagingHosts'),
+      path.join(base, 'Google', 'Chrome Beta', 'NativeMessagingHosts'),
+      path.join(base, 'Google', 'Chrome Canary', 'NativeMessagingHosts'),
+      path.join(base, 'Chromium', 'NativeMessagingHosts'),
+    ];
+  }
+
+  if (process.platform === 'linux') {
+    const base = path.join(os.homedir(), '.config');
+    return [
+      path.join(base, 'google-chrome', 'NativeMessagingHosts'),
+      path.join(base, 'google-chrome-beta', 'NativeMessagingHosts'),
+      path.join(base, 'google-chrome-unstable', 'NativeMessagingHosts'),
+      path.join(base, 'chromium', 'NativeMessagingHosts'),
+    ];
+  }
+
+  return [];
+}
+
+function snapshotNativeHostManifests() {
+  const snapshot = [];
+  const dirs = getNativeMessagingHostDirs();
+  for (const dir of dirs) {
+    for (const manifestName of NATIVE_HOST_MANIFEST_NAMES) {
+      const manifestPath = path.join(dir, manifestName);
+      const exists = fileExists(manifestPath);
+      snapshot.push({
+        manifestPath,
+        existed: exists,
+        content: exists ? fs.readFileSync(manifestPath, 'utf8') : null,
+      });
+    }
+  }
+  return snapshot;
+}
+
+function restoreNativeHostManifests(snapshot) {
+  if (!Array.isArray(snapshot) || snapshot.length === 0) {
+    return;
+  }
+
+  for (const entry of snapshot) {
+    try {
+      if (!entry.existed) {
+        if (fileExists(entry.manifestPath)) {
+          fs.rmSync(entry.manifestPath, { force: true });
+        }
+        continue;
+      }
+
+      ensureDir(path.dirname(entry.manifestPath));
+      fs.writeFileSync(entry.manifestPath, entry.content || '', 'utf8');
+    } catch (error) {
+      console.warn(
+        `[smoke-prod-canary] WARN: Failed to restore native host manifest ${entry.manifestPath}:`,
+        error?.message || error
+      );
+    }
+  }
+}
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function waitForFile(targetPath, timeoutMs) {
@@ -285,6 +357,8 @@ async function main() {
     REMOTE_CHAT_PORT: String(remoteChatPort),
   };
 
+  const nativeHostManifestSnapshot = snapshotNativeHostManifests();
+
   if (shouldSimulateWindowsLegacyVenvCanary()) {
     ok('preparing Windows legacy pyvenv.cfg canary state');
     runBundledVenvExtraction({
@@ -362,6 +436,7 @@ async function main() {
     ok('PASS');
   } finally {
     await cleanup();
+    restoreNativeHostManifests(nativeHostManifestSnapshot);
   }
 }
 
