@@ -239,6 +239,9 @@ type PersistParams = LiveStreamSnapshotPersistRequest;
 @singleton()
 export class LiveStreamControllerService implements LiveStreamController {
   private static readonly MAX_TERMINAL_SNAPSHOT_CHARS = 200_000;
+  private static readonly TERMINAL_BACKLOG_SWEEP_INTERVAL_MS = 60 * 1000;
+  private static readonly TERMINAL_BACKLOG_MAX_TIMESTAMPED_FILES = 20;
+  private static readonly TERMINAL_BACKLOG_TIMESTAMPED_MAX_AGE_MS = 2 * 24 * 60 * 60 * 1000;
 
   private readonly controllers = new Map<ManagedStreamType, StreamController>();
   private readonly turnCache = new Map<
@@ -261,6 +264,7 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   // Session-level locks to prevent race conditions on state.json writes
   private readonly persistLocks = new Map<string, Promise<void>>();
+  private readonly terminalBacklogPruneByDirectory = new Map<string, number>();
   private readonly windowManagementService = container.resolve(WindowManagementService);
 
   constructor(
@@ -967,15 +971,17 @@ export class LiveStreamControllerService implements LiveStreamController {
       const truncatedBacklog = this.truncateTerminalBacklog(backlog);
       const now = Date.now();
 
-      // Determine backlog file path (with timestamp for unique frames)
-      const backlogFilename = `${streamId}-${now}.ansi`;
+      // Keep terminal backlog in a stable asset file to avoid unbounded file growth.
+      const backlogFilename = `${streamId}.ansi`;
       const backlogPath = this.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
         { ensureParent: true } // Only ensure parent directory, not the file itself
       );
+      const terminalAssetsDir = path.dirname(backlogPath);
 
       // Write backlog to file
-      fs.writeFileSync(backlogPath, backlog, 'utf-8');
+      fs.writeFileSync(backlogPath, truncatedBacklog, 'utf-8');
+      this.maybePruneTimestampedTerminalBacklogs(terminalAssetsDir, streamId);
 
       // Update stream state with backlog as a terminal frame
       const updatedState = this.streamStateRepository.loadState(agentId, sessionId);
@@ -992,7 +998,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         // Create terminal frame pointing to the asset file (with timestamp for unique frames)
         const terminalFrame: TerminalFrame = {
           type: 'terminal',
-          path: this.buildTerminalBacklogPath(agentId, sessionId, streamId, now),
+          path: this.buildTerminalBacklogPath(agentId, sessionId, streamId),
           format: 'ansi',
           timestamp: now,
         };
@@ -1022,14 +1028,73 @@ export class LiveStreamControllerService implements LiveStreamController {
     }
   }
 
-  private buildTerminalBacklogPath(
-    agentId: string,
-    sessionId: string,
-    streamId: string,
-    timestamp?: number
-  ): string {
-    const filename = timestamp ? `${streamId}-${timestamp}.ansi` : `${streamId}.ansi`;
+  private buildTerminalBacklogPath(agentId: string, sessionId: string, streamId: string): string {
+    const filename = `${streamId}.ansi`;
     return `/session-assets/${agentId}/${sessionId}/terminal-assets/${filename}`;
+  }
+
+  private maybePruneTimestampedTerminalBacklogs(directory: string, streamId: string): void {
+    const now = Date.now();
+    const key = `${directory}:${streamId}`;
+    const lastSweep = this.terminalBacklogPruneByDirectory.get(key) ?? 0;
+    if (now - lastSweep < LiveStreamControllerService.TERMINAL_BACKLOG_SWEEP_INTERVAL_MS) {
+      return;
+    }
+    this.terminalBacklogPruneByDirectory.set(key, now);
+    void this.pruneTimestampedTerminalBacklogs(directory, streamId);
+  }
+
+  private async pruneTimestampedTerminalBacklogs(
+    directory: string,
+    streamId: string
+  ): Promise<void> {
+    try {
+      const entries = await fs.promises.readdir(directory, { withFileTypes: true });
+      const now = Date.now();
+      const candidates: Array<{ filePath: string; mtimeMs: number }> = [];
+
+      for (const entry of entries) {
+        if (!entry.isFile()) {
+          continue;
+        }
+        if (!entry.name.startsWith(`${streamId}-`) || !entry.name.endsWith('.ansi')) {
+          continue;
+        }
+        const filePath = path.join(directory, entry.name);
+        try {
+          const stats = await fs.promises.stat(filePath);
+          if (
+            now - stats.mtimeMs >
+            LiveStreamControllerService.TERMINAL_BACKLOG_TIMESTAMPED_MAX_AGE_MS
+          ) {
+            await fs.promises.unlink(filePath);
+            continue;
+          }
+          candidates.push({ filePath, mtimeMs: stats.mtimeMs });
+        } catch {
+          // Ignore races with concurrent cleanup.
+        }
+      }
+
+      candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const toDelete = candidates.slice(
+        LiveStreamControllerService.TERMINAL_BACKLOG_MAX_TIMESTAMPED_FILES
+      );
+      for (const file of toDelete) {
+        try {
+          await fs.promises.unlink(file.filePath);
+        } catch {
+          // Ignore races with concurrent cleanup.
+        }
+      }
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') {
+        console.warn(
+          `⚠️ [LiveStreamControllerService] Failed to prune terminal backlog artifacts in ${directory}:`,
+          error
+        );
+      }
+    }
   }
 
   private ensureSessionStateManifest(agentId: string, sessionId: string): void {

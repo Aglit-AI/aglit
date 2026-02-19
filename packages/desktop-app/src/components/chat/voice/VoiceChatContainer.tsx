@@ -776,7 +776,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
   const {
     onApproveTool: onApprovePendingTool,
     onRejectTool: onRejectPendingTool,
-    onApproveAllTools,
     onViewApprovalDetails,
   } = useApprovalHandlers(resolvedSessionId ?? undefined);
 
@@ -1352,22 +1351,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     effectivePendingApproval,
     isManualApproval,
     onRejectPendingTool,
-    resolvedSessionId,
-    setPendingApproval,
-    suppressFillerAfterApproval,
-  ]);
-
-  const handleAutopilotClick = useCallback(() => {
-    suppressFillerAfterApproval();
-    if (effectivePendingApproval?.id && resolvedSessionId) {
-      setDismissedApproval({ id: effectivePendingApproval.id, ts: Date.now() });
-      setPendingApproval(resolvedSessionId, null);
-      setStickyPendingApproval(null);
-    }
-    onApproveAllTools?.();
-  }, [
-    effectivePendingApproval?.id,
-    onApproveAllTools,
     resolvedSessionId,
     setPendingApproval,
     suppressFillerAfterApproval,
@@ -2550,7 +2533,6 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
               rejecting={effectiveIsRejecting}
               primaryLabel={approvalPrimaryLabel}
               secondaryLabel={approvalSecondaryLabel}
-              onAutopilot={isManualApproval ? undefined : handleAutopilotClick}
               onApprove={handleApprovePendingToolClick}
               onReject={handleRejectPendingToolClick}
               onViewDetails={onViewApprovalDetails}

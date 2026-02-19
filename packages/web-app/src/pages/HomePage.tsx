@@ -540,25 +540,25 @@ function MarketingHomePage() {
                 <div className="flex items-center">
                   <LogoBadge className="origin-left scale-90" />
                 </div>
-                <div className="space-y-3">
-                  <h1 className="max-w-xl text-3xl font-semibold leading-tight tracking-tight text-white sm:text-4xl lg:text-5xl">
+                <div className="space-y-3.5">
+                  <h1 className="max-w-xl text-4xl font-bold leading-[0.98] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4rem]">
                     Let your computer{' '}
-                    <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent">
+                    <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_32px_rgba(56,189,248,0.55)]">
                       work for you.
                     </span>
                   </h1>
-                  <p className="max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
+                  <p className="max-w-xl text-base leading-relaxed text-slate-200/95 sm:text-lg">
                     With Lucas, you can do anything on your computer while staying in control.
                   </p>
                 </div>
 
-                <ul className="grid gap-2.5">
+                <ul className="grid gap-2">
                   {HERO_BENEFITS.map(benefit => (
                     <li
                       key={benefit}
-                      className="flex items-start gap-3 py-1 text-sm text-slate-200 sm:text-[0.95rem]"
+                      className="flex items-start gap-3 rounded-lg border border-slate-800/70 bg-slate-950/45 px-3 py-2 text-sm text-slate-200 sm:text-[0.95rem]"
                     >
-                      <span className="mt-2 inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300/90" />
+                      <span className="mt-1.5 inline-flex h-2 w-2 shrink-0 rounded-full bg-cyan-300/90 shadow-[0_0_14px_rgba(125,211,252,0.8)]" />
                       <span>{benefit}</span>
                     </li>
                   ))}
@@ -574,23 +574,28 @@ function MarketingHomePage() {
                     <span>{t('webApp.loginToContinue')}</span>
                   </button>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadFor('mac')}
-                      className="shine-button inline-flex h-11 items-center gap-2 rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-sky-500 px-4 text-sm font-semibold text-white shadow-[0_10px_24px_-20px_rgba(56,189,248,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:border-cyan-200/85"
-                    >
-                      <Apple className="h-4 w-4" />
-                      <span>Download macOS</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadFor('win')}
-                      className="shine-button inline-flex h-11 items-center gap-2 rounded-lg border border-sky-300/45 bg-gradient-to-r from-slate-800/95 via-slate-700/90 to-slate-800/95 px-4 text-sm font-semibold text-slate-100 shadow-[0_12px_28px_-20px_rgba(59,130,246,0.7)] transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-200/70 hover:from-slate-700/95 hover:via-slate-600/90 hover:to-slate-700/95"
-                    >
-                      <Windows className="h-4 w-4" />
-                      <span>Download Windows</span>
-                    </button>
+                  <div className="space-y-3">
+                    <div className="inline-flex flex-wrap items-center gap-2 rounded-2xl border border-cyan-300/35 bg-slate-950/60 p-2 shadow-[0_20px_46px_-32px_rgba(6,182,212,0.75)] backdrop-blur-sm">
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadFor('mac')}
+                        className="shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-5 text-sm font-semibold text-white shadow-[0_20px_38px_-24px_rgba(56,189,248,0.9)] transition-all duration-200 hover:-translate-y-0.5 hover:border-cyan-100"
+                      >
+                        <Apple className="h-4 w-4" />
+                        <span>Download macOS</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadFor('win')}
+                        className="shine-button inline-flex h-12 items-center gap-2 rounded-xl border border-slate-400/75 bg-gradient-to-r from-slate-900/90 to-slate-800/85 px-5 text-sm font-semibold text-slate-100 shadow-[0_16px_30px_-24px_rgba(71,85,105,0.9)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-200/70 hover:from-slate-800/90 hover:to-slate-700/85"
+                      >
+                        <Windows className="h-4 w-4" />
+                        <span>Download Windows</span>
+                      </button>
+                    </div>
+                    <p className="text-xs font-semibold text-cyan-100/95">
+                      Free Trial. Full desktop control with explicit approvals.
+                    </p>
                   </div>
                 )}
 
@@ -634,8 +639,12 @@ function MarketingHomePage() {
                 onMouseLeave={() => setIsShowcasePaused(false)}
               >
                 <article className="p-1 sm:p-2">
-                  <div className="relative overflow-hidden rounded-2xl bg-slate-950/35 shadow-[0_28px_62px_-42px_rgba(15,23,42,0.9)]">
+                  <div className="relative overflow-hidden rounded-2xl border border-cyan-300/32 bg-slate-950/46 shadow-[0_32px_70px_-40px_rgba(6,182,212,0.55)]">
                     <div className="relative aspect-[16/10]">
+                      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-16 bg-gradient-to-b from-slate-950/45 to-transparent" />
+                      <span className="absolute left-3 top-3 z-20 rounded-full border border-cyan-300/40 bg-slate-950/78 px-2 py-0.5 text-[0.62rem] font-semibold uppercase tracking-[0.1em] text-cyan-100">
+                        Live Product
+                      </span>
                       {isImageSlide(activeSlide) ? (
                         <img
                           key={activeSlide.id}
@@ -692,10 +701,10 @@ function MarketingHomePage() {
                           key={`preview-${slide.id}`}
                           type="button"
                           onClick={() => setActiveSlideIndex(index)}
-                          className={`relative w-24 shrink-0 overflow-hidden rounded-lg sm:w-[6.6rem] ${
+                          className={`relative w-24 shrink-0 overflow-hidden rounded-lg transition-all duration-200 sm:w-[6.6rem] ${
                             isActive
-                              ? 'ring-1 ring-cyan-300/45'
-                              : 'opacity-80 transition-opacity duration-200 hover:opacity-100'
+                              ? 'scale-[1.02] ring-1 ring-cyan-300/55 opacity-100'
+                              : 'opacity-70 hover:scale-[1.01] hover:opacity-100'
                           }`}
                           aria-label={`Preview ${slide.title}`}
                         >

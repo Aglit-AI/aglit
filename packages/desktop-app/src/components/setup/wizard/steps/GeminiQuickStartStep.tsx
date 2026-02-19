@@ -1,4 +1,9 @@
+import type { Provider } from '@aglit-ai/types';
+import { providerDisplayLabel } from '@aglit-ai/types';
+
 type GeminiQuickStartStepProps = {
+  provider: Provider;
+  requiresAuth: boolean;
   isReady: boolean;
   isLaunching: boolean;
   errorMessage: string | null;
@@ -6,32 +11,39 @@ type GeminiQuickStartStepProps = {
 };
 
 export function GeminiQuickStartStep({
+  provider,
+  requiresAuth,
   isReady,
   isLaunching,
   errorMessage,
   onRetryStart,
 }: GeminiQuickStartStepProps) {
+  const providerLabel = providerDisplayLabel(provider);
+
   return (
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-lg font-semibold text-slate-100">Quick start with Gemini</p>
+          <p className="text-lg font-semibold text-slate-100">Connect {providerLabel}</p>
         </div>
-        <button
-          type="button"
-          onClick={onRetryStart}
-          disabled={isLaunching}
-          className="shrink-0 text-xs text-cyan-200 underline underline-offset-2 transition hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {isLaunching ? 'Launching…' : "Didn't launch? Click to retry"}
-        </button>
+        {requiresAuth ? (
+          <button
+            type="button"
+            onClick={onRetryStart}
+            disabled={isLaunching}
+            className="shrink-0 text-xs text-cyan-200 underline underline-offset-2 transition hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {isLaunching ? 'Launching…' : "Didn't launch? Click to retry"}
+          </button>
+        ) : null}
       </div>
 
       <div>
         <p className="mt-1 text-slate-300">
-          We&apos;re starting Gemini login in the background. You should see a browser OAuth prompt.
-          After authentication completes, come back here and continue. You can change chat and
-          vision models anytime in Settings → System.
+          {requiresAuth
+            ? `We're starting ${providerLabel} login in the background. Complete the auth flow, then come back here and continue.`
+            : `${providerLabel} does not require CLI login. Press Continue when you're ready.`}{' '}
+          You can change chat and vision models anytime in Settings → System.
         </p>
       </div>
 
@@ -43,8 +55,10 @@ export function GeminiQuickStartStep({
         }`}
       >
         {isReady
-          ? 'Gemini is configured and authenticated.'
-          : 'Gemini setup is incomplete. Start OAuth, then press Continue once complete.'}
+          ? `${providerLabel} is configured and ready.`
+          : requiresAuth
+            ? `${providerLabel} setup is incomplete. Complete sign-in, then press Continue.`
+            : `${providerLabel} is selected but not saved yet. Press Continue to apply this provider.`}
       </div>
 
       {errorMessage ? (

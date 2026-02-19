@@ -28,6 +28,7 @@ type DesktopChatHeaderBarProps = {
   variant?: 'default' | 'publicChat' | 'windowed';
   onBack?: (() => void) | null;
   chatTitle?: string;
+  chatSubtitle?: string;
   onOpenSettings?: () => void;
   onOpenMemory?: () => void;
   onExpand?: () => void;
@@ -47,18 +48,26 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   variant = 'default',
   onBack,
   chatTitle,
+  chatSubtitle,
   onOpenSettings,
   onOpenMemory,
   onExpand,
 }: DesktopChatHeaderBarProps) {
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
-  const subtitleText = agent?.shortDescription || agent?.description || 'Interactive session';
   const showSettingsButton = typeof onOpenSettings === 'function';
   const settingsLabel = chatTitle ? `Chat settings for ${chatTitle}` : 'Chat settings';
 
   const isPublicChat = variant === 'publicChat';
   const isWindowed = variant === 'windowed';
+  const normalizedChatSubtitle = typeof chatSubtitle === 'string' ? chatSubtitle.trim() : '';
+  const normalizedChatTitle = typeof chatTitle === 'string' ? chatTitle.trim() : '';
+  const subtitleText =
+    normalizedChatSubtitle ||
+    normalizedChatTitle ||
+    agent?.shortDescription ||
+    agent?.description ||
+    'Interactive session';
   const useCompactSizing = isPublicChat || isWindowed;
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
@@ -380,6 +389,7 @@ export function DesktopChatHeader({
   variant = 'default',
   onBack,
   chatTitle,
+  chatSubtitle,
   onExpand,
   onAgentClick,
   loadPublishAgent,
@@ -443,6 +453,7 @@ export function DesktopChatHeader({
         variant={variant}
         onBack={onBack ?? undefined}
         chatTitle={chatTitle}
+        chatSubtitle={chatSubtitle}
         onOpenSettings={
           externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)
         }

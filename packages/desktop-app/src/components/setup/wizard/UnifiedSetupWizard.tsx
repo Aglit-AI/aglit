@@ -5,19 +5,25 @@ import { copyToClipboard } from '@/utils/urlUtils';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { Provider } from '@aglit-ai/types';
+import { providerDisplayLabel } from '@aglit-ai/types';
+
 import { useProviderSettingsStore as providerSettingsStore } from '../../../stores/providerSettingsStore';
+import { isProviderAuthenticated } from '../../../utils/providerAuth';
 import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
   providerSupportsVision,
 } from '../../../utils/providerSettings';
 import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
+import { type ProviderSelectorOption } from '../../chat/shared/ProviderSelectorChips';
 import { SetupWizardDialog } from './SetupWizardDialog';
 import { AnywhereAccessMobileStep } from './steps/AnywhereAccessMobileStep';
 import { ChromeExtensionStep } from './steps/ChromeExtensionStep';
 import { ChromeJsFallbackStep } from './steps/ChromeJsFallbackStep';
 import { EnterpriseExtensionMaintenanceStep } from './steps/EnterpriseExtensionMaintenanceStep';
 import { GeminiQuickStartStep } from './steps/GeminiQuickStartStep';
+import { ProviderSelectionStep } from './steps/ProviderSelectionStep';
 import { SmartSummonsStep } from './steps/SmartSummonsStep';
 import type { UnifiedSetupStepDefinition, UnifiedSetupStepKey } from './types';
 
@@ -42,6 +48,13 @@ const CHROME_EXTENSION_STORE_URL =
 const CHROME_EXTENSION_STORE_ID = 'bbobmchijgohbkajmidhccpdgmdfinno';
 const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
+const SETUP_PROVIDER_ORDER: Provider[] = ['gemini', 'codex', 'claude', 'qwen', 'ollama'];
+const CLI_AUTH_COMMANDS: Partial<Record<Provider, string[]>> = {
+  gemini: ['', '/auth', ''],
+  codex: ['/login', 'login'],
+  claude: ['', '', '', '/login', ''],
+  qwen: ['', '', '/auth', ''],
+};
 
 export function UnifiedSetupWizard({
   initialSetupChecked,
@@ -50,7 +63,13 @@ export function UnifiedSetupWizard({
   isWindows,
 }: UnifiedSetupWizardProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [currentStepKey, setCurrentStepKey] = useState<UnifiedSetupStepKey>('gemini');
+  const [currentStepKey, setCurrentStepKey] = useState<UnifiedSetupStepKey>('provider-selection');
+
+  const chatProviderSetting = providerSettingsStore(state => state.chatProvider);
+  const [selectedProvider, setSelectedProvider] = useState<Provider>(
+    chatProviderSetting ?? 'gemini'
+  );
+  const [providerConfigured, setProviderConfigured] = useState(Boolean(chatProviderSetting));
 
   const [geminiReady, setGeminiReady] = useState(false);
   const [geminiLaunching, setGeminiLaunching] = useState(false);
@@ -89,44 +108,111 @@ export function UnifiedSetupWizard({
     state => state.showEnterpriseExtensionSetup
   );
 
+  const providerOptions = useMemo<ProviderSelectorOption[]>(
+    () =>
+      SETUP_PROVIDER_ORDER.map(provider => ({
+        value: provider,
+        label: providerDisplayLabel(provider),
+      })),
+    []
+  );
+  const selectedProviderLabel = useMemo(
+    () => providerDisplayLabel(selectedProvider),
+    [selectedProvider]
+  );
+  const selectedProviderRequiresCliAuth = Boolean(CLI_AUTH_COMMANDS[selectedProvider]);
+
   const geminiTerminalState = useStandaloneTerminalStream({
     windowId: geminiTerminalWindowId,
-    enabled: isOpen && currentStepKey === 'gemini' && Boolean(geminiTerminalWindowId),
+    enabled: isOpen && currentStepKey === 'provider-selection' && Boolean(geminiTerminalWindowId),
   });
 
   const primeGeminiProviderDefaults = useCallback(async () => {
+    const existingStatus = await fetchProviderSetupStatus().catch(() => null);
+    const existingSettings = existingStatus?.providerSettings ?? null;
+    const supportsVision = providerSupportsVision(selectedProvider);
+    const hasExistingChatModel =
+      existingSettings?.chatProvider === selectedProvider &&
+      typeof existingSettings.chatModel === 'string' &&
+      existingSettings.chatModel.trim().length > 0;
+    const hasExistingVisionModel =
+      existingSettings?.visionProvider === selectedProvider &&
+      typeof existingSettings.visionModel === 'string' &&
+      existingSettings.visionModel.trim().length > 0;
+
     await typedApi.put('/system/user-settings', {
       providerSettings: {
-        chatProvider: 'gemini',
-        chatModel: getDefaultModelForProvider('gemini') ?? '',
-        visionProvider: 'gemini',
-        visionModel: getDefaultVisionModelForProvider('gemini') ?? '',
+        chatProvider: selectedProvider,
+        chatModel: hasExistingChatModel
+          ? (existingSettings?.chatModel ?? '')
+          : (getDefaultModelForProvider(selectedProvider) ?? ''),
+        visionProvider: supportsVision ? selectedProvider : null,
+        visionModel: supportsVision
+          ? hasExistingVisionModel
+            ? (existingSettings?.visionModel ?? '')
+            : (getDefaultVisionModelForProvider(selectedProvider) ?? '')
+          : null,
       },
     });
-  }, []);
+    setProviderConfigured(true);
+  }, [selectedProvider]);
 
   const checkGeminiReady = useCallback(async () => {
     try {
-      const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
-      const hasGeminiCredentials = Boolean(credentialsResponse?.data?.exists);
-
       const providerStatus = await fetchProviderSetupStatus();
-      const chatProvider = providerStatus.providerSettings?.chatProvider ?? null;
-      const normalizedChatProvider =
-        typeof chatProvider === 'string' ? chatProvider.trim().toLowerCase() : null;
-      const isGeminiTarget = !normalizedChatProvider || normalizedChatProvider === 'gemini';
-      const providerReady =
-        providerStatus.providerAuthenticated &&
-        (!providerSupportsVision(chatProvider) || providerStatus.visionProviderAuthenticated);
+      const configuredProvider = providerStatus.providerSettings?.chatProvider ?? null;
+      const effectiveProvider = configuredProvider ?? selectedProvider;
 
-      const ready = !isGeminiTarget || (hasGeminiCredentials && providerReady);
+      if (configuredProvider && configuredProvider !== selectedProvider) {
+        setSelectedProvider(configuredProvider);
+      }
+
+      const isConfigured = configuredProvider === effectiveProvider;
+      setProviderConfigured(Boolean(configuredProvider));
+
+      const chatReady =
+        isConfigured && isProviderAuthenticated(effectiveProvider, providerStatus.cliStatus);
+      const visionProvider =
+        providerStatus.providerSettings?.visionProvider ??
+        (providerSupportsVision(effectiveProvider) ? effectiveProvider : null);
+      const visionReady =
+        !visionProvider || !providerSupportsVision(visionProvider)
+          ? true
+          : isProviderAuthenticated(visionProvider, providerStatus.cliStatus);
+
+      let ready = chatReady && visionReady;
+      if (ready && effectiveProvider === 'gemini') {
+        const credentialsResponse = await typedApi.get(
+          '/system/setup/providers/gemini/credentials'
+        );
+        ready = Boolean(credentialsResponse?.data?.exists);
+      }
+
       setGeminiReady(ready);
       return ready;
     } catch (error) {
-      console.warn('[UnifiedSetupWizard] Failed to check Gemini status:', error);
+      console.warn('[UnifiedSetupWizard] Failed to check selected provider status:', error);
       return false;
     }
-  }, []);
+  }, [selectedProvider]);
+
+  const checkSelectedProviderConnected = useCallback(async (): Promise<boolean> => {
+    try {
+      const providerStatus = await fetchProviderSetupStatus();
+      const connected = isProviderAuthenticated(selectedProvider, providerStatus.cliStatus);
+      if (!connected) {
+        return false;
+      }
+      if (selectedProvider !== 'gemini') {
+        return true;
+      }
+      const credentialsResponse = await typedApi.get('/system/setup/providers/gemini/credentials');
+      return Boolean(credentialsResponse?.data?.exists);
+    } catch (error) {
+      console.warn('[UnifiedSetupWizard] Failed to check selected provider connection:', error);
+      return false;
+    }
+  }, [selectedProvider]);
 
   const getChromeExtensionSetupBlocker = useCallback((status?: any): string | null => {
     if (!status?.chromeInstalled) {
@@ -226,13 +312,17 @@ export function UnifiedSetupWizard({
   }, [chromeJsStatus]);
 
   const refreshSetupStatuses = useCallback(async () => {
-    const [nextGeminiReady, nextChromeStatus] = await Promise.all([
+    const [nextGeminiReady, nextChromeStatus, nextProviderSetupStatus] = await Promise.all([
       checkGeminiReady(),
       refreshChromeExtensionStatus(),
+      fetchProviderSetupStatus(),
     ]);
     const nextChromeJs = showChromeJsFallbackStep ? await checkChromeJsStatus() : chromeJsStatus;
+    const nextProviderConfigured = Boolean(nextProviderSetupStatus.providerSettings?.chatProvider);
+    setProviderConfigured(nextProviderConfigured);
 
     return {
+      providerConfigured: nextProviderConfigured,
       geminiReady: nextGeminiReady,
       chromeNeedsSetup:
         !showChromeJsFallbackStep && shouldShowChromeExtensionSetup(nextChromeStatus),
@@ -261,9 +351,9 @@ export function UnifiedSetupWizard({
   const steps = useMemo<UnifiedSetupStepDefinition[]>(() => {
     const result: UnifiedSetupStepDefinition[] = [
       {
-        key: 'gemini',
-        label: 'Quick start with Gemini',
-        description: 'Authenticate Gemini and confirm credentials.',
+        key: 'provider-selection',
+        label: 'LLM provider',
+        description: `Choose and connect your primary chat provider (${selectedProviderLabel}).`,
       },
       {
         key: 'chrome-extension',
@@ -304,7 +394,7 @@ export function UnifiedSetupWizard({
     }
 
     return result;
-  }, [isWindows, showChromeJsFallbackStep, showEnterpriseExtensionSetup]);
+  }, [isWindows, selectedProviderLabel, showChromeJsFallbackStep, showEnterpriseExtensionSetup]);
 
   const isChromeExtensionReady = useMemo(
     () => showChromeJsFallbackStep || !shouldShowChromeExtensionSetup(chromeExtensionStatus),
@@ -324,7 +414,7 @@ export function UnifiedSetupWizard({
     const completed = new Set<UnifiedSetupStepKey>();
 
     if (geminiReady) {
-      completed.add('gemini');
+      completed.add('provider-selection');
     }
     if (isChromeExtensionReady) {
       completed.add('chrome-extension');
@@ -363,18 +453,20 @@ export function UnifiedSetupWizard({
 
   const determineInitialStep = useCallback(
     (status?: {
+      providerConfigured: boolean;
       geminiReady: boolean;
       chromeNeedsSetup: boolean;
       chromeJsReady: boolean;
     }): UnifiedSetupStepKey | null => {
       const source = status ?? {
+        providerConfigured,
         geminiReady,
         chromeNeedsSetup: !isChromeExtensionReady,
         chromeJsReady: isChromeJsReady,
       };
 
       if (!source.geminiReady) {
-        return 'gemini';
+        return 'provider-selection';
       }
       if (source.chromeNeedsSetup) {
         return 'chrome-extension';
@@ -390,7 +482,7 @@ export function UnifiedSetupWizard({
   const openWizard = useCallback(
     async (options?: OpenSetupWizardOptions) => {
       const status = await refreshSetupStatuses();
-      const target = options?.step ?? determineInitialStep(status) ?? 'gemini';
+      const target = options?.step ?? determineInitialStep(status) ?? 'provider-selection';
       setCurrentStepKey(target);
       setIsOpen(true);
     },
@@ -423,6 +515,18 @@ export function UnifiedSetupWizard({
       setIsOpen(false);
     }
   }, [skipSetupFlag]);
+
+  useEffect(() => {
+    if (isOpen) {
+      return;
+    }
+    if (chatProviderSetting) {
+      setSelectedProvider(chatProviderSetting);
+      setProviderConfigured(true);
+      return;
+    }
+    setProviderConfigured(false);
+  }, [chatProviderSetting, isOpen]);
 
   useEffect(() => {
     if (!dependencyInstallChecked || !deferredOpenOptionsRef.current) {
@@ -469,7 +573,7 @@ export function UnifiedSetupWizard({
     if (steps.some(step => step.key === currentStepKey)) {
       return;
     }
-    setCurrentStepKey(steps[0]?.key ?? 'gemini');
+    setCurrentStepKey(steps[0]?.key ?? 'provider-selection');
   }, [currentStepKey, steps]);
 
   useEffect(() => {
@@ -488,7 +592,10 @@ export function UnifiedSetupWizard({
   const sendGeminiAuthSequence = useCallback(
     (reason: 'initial' | 'retry') => {
       const lineBreak = isWindows ? '\r\n' : '\r';
-      const commands = ['', '/auth', ''];
+      const commands = CLI_AUTH_COMMANDS[selectedProvider];
+      if (!commands || commands.length === 0) {
+        return;
+      }
       const baseDelay = reason === 'retry' ? 120 : 220;
       const stepDelay = isWindows ? 420 : 320;
 
@@ -511,11 +618,11 @@ export function UnifiedSetupWizard({
         );
       }
     },
-    [geminiTerminalState.sendInput, isWindows]
+    [geminiTerminalState.sendInput, isWindows, selectedProvider]
   );
 
   useEffect(() => {
-    if (!isOpen || currentStepKey !== 'gemini' || !geminiTerminalWindowId) {
+    if (!isOpen || currentStepKey !== 'provider-selection' || !geminiTerminalWindowId) {
       return;
     }
     const timer = setTimeout(() => {
@@ -525,7 +632,11 @@ export function UnifiedSetupWizard({
   }, [currentStepKey, geminiTerminalWindowId, isOpen, sendGeminiAuthSequence]);
 
   useEffect(() => {
-    if (!isOpen || currentStepKey !== 'gemini' || geminiTerminalState.status !== 'ended') {
+    if (
+      !isOpen ||
+      currentStepKey !== 'provider-selection' ||
+      geminiTerminalState.status !== 'ended'
+    ) {
       return;
     }
     void checkGeminiReady();
@@ -561,7 +672,7 @@ export function UnifiedSetupWizard({
     const refreshOnFocus = () => {
       if (currentStepKey === 'chrome-extension') {
         void refreshChromeExtensionStatus();
-      } else if (currentStepKey === 'gemini') {
+      } else if (currentStepKey === 'provider-selection') {
         void checkGeminiReady();
       }
     };
@@ -584,24 +695,37 @@ export function UnifiedSetupWizard({
       setGeminiTerminalWindowId(null);
       try {
         await primeGeminiProviderDefaults();
+        const alreadyConnected = await checkSelectedProviderConnected();
+        if (alreadyConnected) {
+          setGeminiReady(true);
+          return;
+        }
+        if (!selectedProviderRequiresCliAuth) {
+          await checkGeminiReady();
+          return;
+        }
+
         const response = await typedApi.post(
           '/system/setup/providers/{providerId}/login-terminal',
           { mode: isManualRetry ? 'relogin' : 'login' },
-          { params: { providerId: 'gemini' } }
+          { params: { providerId: selectedProvider } }
         );
 
         if (!response?.success || !response?.data) {
-          throw new Error(response?.error || 'Unable to launch Gemini CLI login.');
+          throw new Error(response?.error || `Unable to launch ${selectedProviderLabel} login.`);
         }
 
         const windowId = response.data.windowId ?? response.data.sessionId ?? null;
         if (!windowId) {
-          throw new Error('Gemini login terminal did not return a valid window ID.');
+          throw new Error(
+            `${selectedProviderLabel} login terminal did not return a valid window ID.`
+          );
         }
         setGeminiTerminalWindowId(windowId);
       } catch (error) {
         const baseMessage =
-          (error as Error)?.message || 'Unable to launch Gemini CLI login. Please try again.';
+          (error as Error)?.message ||
+          `Unable to launch ${selectedProviderLabel} login. Please try again.`;
         const windowsHint =
           isWindows && !/retry/i.test(baseMessage)
             ? ' If this keeps failing on Windows, restart the app and retry.'
@@ -611,13 +735,22 @@ export function UnifiedSetupWizard({
         setGeminiLaunching(false);
       }
     },
-    [geminiLaunching, isWindows, primeGeminiProviderDefaults]
+    [
+      checkSelectedProviderConnected,
+      checkGeminiReady,
+      geminiLaunching,
+      isWindows,
+      primeGeminiProviderDefaults,
+      selectedProvider,
+      selectedProviderLabel,
+      selectedProviderRequiresCliAuth,
+    ]
   );
 
   useEffect(() => {
     if (
       !isOpen ||
-      currentStepKey !== 'gemini' ||
+      currentStepKey !== 'provider-selection' ||
       geminiReady ||
       geminiTerminalWindowId ||
       geminiAutoLaunchAttemptedRef.current
@@ -777,10 +910,19 @@ export function UnifiedSetupWizard({
     setNextValidationMessage(null);
     setNextPending(true);
     try {
-      if (currentStepKey === 'gemini') {
+      if (currentStepKey === 'provider-selection') {
+        await primeGeminiProviderDefaults();
+        setGeminiReady(false);
+        setGeminiErrorMessage(null);
+        setGeminiTerminalWindowId(null);
+        geminiAutoLaunchAttemptedRef.current = false;
+
         const ready = await checkGeminiReady();
         if (!ready) {
-          setNextValidationMessage('Complete Gemini quick start before continuing.');
+          const guidance = selectedProviderRequiresCliAuth
+            ? `Complete ${selectedProviderLabel} sign-in before continuing.`
+            : `Unable to configure ${selectedProviderLabel}. Check your local setup and try again.`;
+          setNextValidationMessage(guidance);
           return;
         }
       }
@@ -840,7 +982,10 @@ export function UnifiedSetupWizard({
     enterpriseMaintenanceSkipped,
     getChromeExtensionSetupBlocker,
     isLastStep,
+    primeGeminiProviderDefaults,
     refreshChromeExtensionStatus,
+    selectedProviderLabel,
+    selectedProviderRequiresCliAuth,
     showChromeJsFallbackStep,
     stepIndex,
     steps,
@@ -849,16 +994,33 @@ export function UnifiedSetupWizard({
 
   const currentStepContent = useMemo(() => {
     switch (currentStepKey) {
-      case 'gemini':
+      case 'provider-selection':
         return (
-          <GeminiQuickStartStep
-            isReady={geminiReady}
-            isLaunching={geminiLaunching}
-            errorMessage={geminiErrorMessage}
-            onRetryStart={() => {
-              void handleStartGeminiQuickStart({ manual: true });
-            }}
-          />
+          <div className="flex h-full flex-col gap-5">
+            <ProviderSelectionStep
+              selectedProvider={selectedProvider}
+              providerOptions={providerOptions}
+              onSelectProvider={provider => {
+                setSelectedProvider(provider);
+                setProviderConfigured(false);
+                setGeminiReady(false);
+                setGeminiErrorMessage(null);
+                setGeminiTerminalWindowId(null);
+                geminiAutoLaunchAttemptedRef.current = false;
+              }}
+            />
+            <div className="h-px w-full bg-slate-700/70" />
+            <GeminiQuickStartStep
+              provider={selectedProvider}
+              requiresAuth={selectedProviderRequiresCliAuth}
+              isReady={geminiReady}
+              isLaunching={geminiLaunching}
+              errorMessage={geminiErrorMessage}
+              onRetryStart={() => {
+                void handleStartGeminiQuickStart({ manual: true });
+              }}
+            />
+          </div>
         );
       case 'chrome-extension':
         return (
@@ -981,7 +1143,10 @@ export function UnifiedSetupWizard({
     isChromeExtensionReady,
     isLastStep,
     isWindows,
+    providerOptions,
     refreshChromeExtensionStatus,
+    selectedProvider,
+    selectedProviderRequiresCliAuth,
     smartSummonsSkipped,
     wakeWordSummonEnabled,
   ]);

@@ -106,4 +106,91 @@ describe('DesktopChatHeader', () => {
 
     await cleanup();
   });
+
+  it('shows the chat title as subtitle in windowed mode', async () => {
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
+    const onAutopilotToggle = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="windowed"
+        chatTitle="Sprint planning notes"
+        onAutopilotToggle={onAutopilotToggle}
+        loadPublishAgent={loadPublishAgent}
+        sessionId="session-1"
+      />
+    );
+
+    expect(host.textContent).toContain('Atlas');
+    expect(host.textContent).toContain('Autopilot');
+    expect(host.textContent).toContain('Sprint planning notes');
+    expect(host.textContent).not.toContain('Short');
+
+    await cleanup();
+  });
+
+  it('shows the chat title as subtitle in public chat mode', async () => {
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
+    const onAutopilotToggle = jest.fn();
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="publicChat"
+        chatTitle="Remote incident triage"
+        onAutopilotToggle={onAutopilotToggle}
+        loadPublishAgent={loadPublishAgent}
+        sessionId="session-1"
+      />
+    );
+
+    expect(host.textContent).toContain('Atlas');
+    expect(host.textContent).toContain('Autopilot');
+    expect(host.textContent).toContain('Remote incident triage');
+    expect(host.textContent).not.toContain('Short');
+
+    await cleanup();
+  });
+
+  it('prefers an explicit chat subtitle over chat title and agent description', async () => {
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="windowed"
+        chatTitle="Session title"
+        chatSubtitle="First real user message"
+        loadPublishAgent={loadPublishAgent}
+        sessionId="session-1"
+      />
+    );
+
+    expect(host.textContent).toContain('First real user message');
+    expect(host.textContent).not.toContain('Short');
+
+    await cleanup();
+  });
 });

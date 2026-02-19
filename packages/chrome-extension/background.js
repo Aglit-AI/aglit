@@ -2718,14 +2718,46 @@ chrome.downloads.onChanged.addListener(delta => {
 // Listen for messages from the desktop app via native messaging
 
 let nativePort = null;
+const NATIVE_HOSTS = {
+  legacy: 'com.aglit.ai.chrome_bridge',
+  dev: 'com.aglit.ai.chrome_bridge.dev',
+  prod: 'com.aglit.ai.chrome_bridge.prod',
+};
 const NATIVE_HOST_KEEPALIVE_ALARM = 'aglit-native-host-keepalive';
 const NATIVE_HOST_KEEPALIVE_MINUTES = 1;
 let nativeHostReconnectTimer = null;
 let nativeHostReconnectAttempts = 0;
+let nativeHostCandidateIndex = 0;
 const NATIVE_HOST_RECONNECT_BASE_MS = 500;
 const NATIVE_HOST_RECONNECT_MAX_MS = 30000;
 let offscreenKeepalivePort = null;
 let offscreenSetupPromise = null;
+
+function getNativeHostCandidates() {
+  const manifest = chrome.runtime.getManifest();
+  const isStoreBuild = typeof manifest?.update_url === 'string' && manifest.update_url.length > 0;
+  return isStoreBuild
+    ? [NATIVE_HOSTS.prod, NATIVE_HOSTS.legacy, NATIVE_HOSTS.dev]
+    : [NATIVE_HOSTS.dev, NATIVE_HOSTS.legacy, NATIVE_HOSTS.prod];
+}
+
+function getCurrentNativeHostCandidate() {
+  const candidates = getNativeHostCandidates();
+  if (candidates.length === 0) {
+    return NATIVE_HOSTS.legacy;
+  }
+  const index =
+    ((nativeHostCandidateIndex % candidates.length) + candidates.length) % candidates.length;
+  return candidates[index];
+}
+
+function advanceNativeHostCandidate() {
+  const candidates = getNativeHostCandidates();
+  if (candidates.length <= 1) {
+    return;
+  }
+  nativeHostCandidateIndex = (nativeHostCandidateIndex + 1) % candidates.length;
+}
 
 function scheduleNativeHostKeepalive() {
   try {
@@ -2785,8 +2817,9 @@ function connectToNativeHost() {
     return;
   }
 
+  const nativeHostName = getCurrentNativeHostCandidate();
   try {
-    nativePort = chrome.runtime.connectNative('com.aglit.ai.chrome_bridge');
+    nativePort = chrome.runtime.connectNative(nativeHostName);
 
     nativePort.onMessage.addListener(async message => {
       if (message?.requestId && sharedScriptRequests.has(message.requestId)) {
@@ -2814,13 +2847,22 @@ function connectToNativeHost() {
     nativePort.onDisconnect.addListener(() => {
       const err = chrome.runtime.lastError;
       if (err) {
-        console.warn('[Aglit] Native host disconnected:', err.message);
+        console.warn('[Aglit] Native host disconnected:', nativeHostName, err.message);
+        const normalizedError = String(err.message || '').toLowerCase();
+        if (
+          normalizedError.includes('host not found') ||
+          normalizedError.includes('not found') ||
+          normalizedError.includes('forbidden') ||
+          normalizedError.includes('not registered')
+        ) {
+          advanceNativeHostCandidate();
+        }
       }
       nativePort = null;
       scheduleNativeHostReconnect();
     });
 
-    console.log('[Aglit] Connected to native messaging host');
+    console.log('[Aglit] Connected to native messaging host:', nativeHostName);
     nativeHostReconnectAttempts = 0;
     if (nativeHostReconnectTimer) {
       clearTimeout(nativeHostReconnectTimer);
@@ -2828,7 +2870,8 @@ function connectToNativeHost() {
     }
     void hydrateScriptsFromSharedStore(state.userScripts);
   } catch (error) {
-    console.warn('[Aglit] Failed to connect to native host:', error.message);
+    console.warn('[Aglit] Failed to connect to native host:', nativeHostName, error.message);
+    advanceNativeHostCandidate();
     nativePort = null;
     scheduleNativeHostReconnect();
   }

@@ -39,15 +39,10 @@ interface ToolDetailDialogProps {
   } | null;
   /** Approval handlers */
   onApprove?: () => void;
-  /** Approve all tools for session */
-  onApproveAll?: () => void;
   onReject?: () => void;
   /** Loading states for approval actions */
   isApproving?: boolean;
   isRejecting?: boolean;
-  /** Autopilot toggle */
-  onAutopilot?: () => void;
-  isAutopilotEnabled?: boolean;
   /** Timestamp formatter */
   formatTimestamp?: (date: Date) => string;
   /** Function to resolve asset paths to URLs */
@@ -108,12 +103,9 @@ function ToolDetailDialogComponent({
   approvalRequest,
   streamPreview,
   onApprove,
-  onApproveAll: _onApproveAll,
   onReject,
   isApproving = false,
   isRejecting = false,
-  onAutopilot,
-  isAutopilotEnabled: _isAutopilotEnabled = false,
   resolveAssetUrl,
   liveStreams = EMPTY_STREAMS,
   resolveStreamById,
@@ -661,16 +653,6 @@ function ToolDetailDialogComponent({
             >
               {isApproving ? '...' : primaryActionLabel}
             </button>
-            {onAutopilot && (
-              <button
-                type="button"
-                className={`${approvalButtonBase} bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white shadow-[0_0_24px_rgba(59,130,246,0.25)] transition-all hover:brightness-110`}
-                onClick={onAutopilot}
-                disabled={isApproving || isRejecting}
-              >
-                Autopilot
-              </button>
-            )}
           </div>
         )}
       </div>

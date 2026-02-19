@@ -21,7 +21,11 @@ const execAsync = promisify(exec);
 const EXTENSION_ID_WEBSTORE = 'bbobmchijgohbkajmidhccpdgmdfinno';
 // Dev unpacked extension ID (changes each time it's loaded)
 const EXTENSION_ID_DEV = 'eachkimkigjndnpfnaonddkfhpmahpkf';
-const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
+const NATIVE_HOST_NAMES = {
+  legacy: 'com.aglit.ai.chrome_bridge',
+  dev: 'com.aglit.ai.chrome_bridge.dev',
+  prod: 'com.aglit.ai.chrome_bridge.prod',
+} as const;
 const SECRET_FILE_NAME = '.extension-secret';
 const EXTENSION_NAMES = ['Aglit AI', 'Aglit AI (Dev)'];
 const NATIVE_HOST_PORT_RANGE = {
@@ -153,13 +157,18 @@ export class ChromeExtensionService {
       const parsed = parseInt(raw, 10);
       portFilePort = Number.isNaN(parsed) ? null : parsed;
     }
+    const preferredHostName = this.getPreferredNativeHostName();
     const manifestPath =
       process.platform === 'win32'
-        ? path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${NATIVE_HOST_NAME}.json`)
+        ? path.join(
+            PathManager.getUserDataPath(),
+            'chrome-native-host',
+            `${preferredHostName}.json`
+          )
         : path.join(
             process.env.HOME || '',
             'Library/Application Support/Google/Chrome/NativeMessagingHosts',
-            `${NATIVE_HOST_NAME}.json`
+            `${preferredHostName}.json`
           );
     const manifestExists = fs.existsSync(manifestPath);
     return { portFilePath, portFileExists, portFilePort, manifestPath, manifestExists };
@@ -889,6 +898,14 @@ export class ChromeExtensionService {
     return path.normalize(input).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   }
 
+  private isTrustedAglitUserDataPath(candidate: string | null | undefined): boolean {
+    if (!candidate || typeof candidate !== 'string') {
+      return false;
+    }
+    const normalized = this.normalizePathForComparison(candidate);
+    return normalized.includes('/aglit ai');
+  }
+
   private isDevUserDataPath(): boolean {
     const normalizedUserDataPath = this.normalizePathForComparison(PathManager.getUserDataPath());
     if (normalizedUserDataPath.includes('aglit ai (dev)')) {
@@ -906,6 +923,14 @@ export class ChromeExtensionService {
 
   private getNativeHostPortRange(): { start: number; end: number } {
     return this.isDevUserDataPath() ? NATIVE_HOST_PORT_RANGE.dev : NATIVE_HOST_PORT_RANGE.prod;
+  }
+
+  private getPreferredNativeHostName(): string {
+    return this.isDevUserDataPath() ? NATIVE_HOST_NAMES.dev : NATIVE_HOST_NAMES.prod;
+  }
+
+  private getNativeHostNamesForInstall(): string[] {
+    return [this.getPreferredNativeHostName(), NATIVE_HOST_NAMES.legacy];
   }
 
   private async findHealthyNativeHostPorts(
@@ -962,8 +987,20 @@ export class ChromeExtensionService {
       probe.userDataPath &&
       this.normalizePathForComparison(probe.userDataPath) !== expectedUserDataPath
     ) {
+      if (this.isTrustedAglitUserDataPath(probe.userDataPath)) {
+        console.warn(
+          '⚠️ [ChromeExtensionService] Native host port file points to a different Aglit userData path; using it as fallback:',
+          {
+            port,
+            expectedUserDataPath,
+            discoveredUserDataPath: probe.userDataPath,
+          }
+        );
+        return port;
+      }
+
       console.warn(
-        '⚠️ [ChromeExtensionService] Native host port file points to a different userData path:',
+        '⚠️ [ChromeExtensionService] Native host port file points to an untrusted userData path:',
         {
           port,
           expectedUserDataPath,
@@ -1011,15 +1048,26 @@ export class ChromeExtensionService {
           this.normalizePathForComparison(onlyMatch.probe.userDataPath as string) ===
             expectedUserDataPath;
         if (hasPath && !matchesExpectedPath) {
+          if (!this.isTrustedAglitUserDataPath(onlyMatch.probe.userDataPath as string)) {
+            console.warn(
+              '⚠️ [ChromeExtensionService] Ignoring preferred native host from untrusted userData path',
+              {
+                expectedUserDataPath,
+                discoveredUserDataPath: onlyMatch.probe.userDataPath,
+                port: onlyMatch.port,
+              }
+            );
+            return null;
+          }
+
           console.warn(
-            '⚠️ [ChromeExtensionService] Ignoring preferred native host from different userData path',
+            '⚠️ [ChromeExtensionService] Using preferred native host from different Aglit userData path as fallback',
             {
               expectedUserDataPath,
               discoveredUserDataPath: onlyMatch.probe.userDataPath,
               port: onlyMatch.port,
             }
           );
-          return null;
         }
         try {
           fs.writeFileSync(portFile, String(onlyMatch.port));
@@ -1065,15 +1113,26 @@ export class ChromeExtensionService {
         this.normalizePathForComparison(onlyMatch.probe.userDataPath as string) ===
           expectedUserDataPath;
       if (hasPath && !matchesExpectedPath) {
+        if (!this.isTrustedAglitUserDataPath(onlyMatch.probe.userDataPath as string)) {
+          console.warn(
+            '⚠️ [ChromeExtensionService] Ignoring fallback native host from untrusted userData path',
+            {
+              expectedUserDataPath,
+              discoveredUserDataPath: onlyMatch.probe.userDataPath,
+              port: onlyMatch.port,
+            }
+          );
+          return null;
+        }
+
         console.warn(
-          '⚠️ [ChromeExtensionService] Ignoring fallback native host from different userData path',
+          '⚠️ [ChromeExtensionService] Using fallback native host from different Aglit userData path',
           {
             expectedUserDataPath,
             discoveredUserDataPath: onlyMatch.probe.userDataPath,
             port: onlyMatch.port,
           }
         );
-        return null;
       }
       console.warn(
         '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
@@ -1213,16 +1272,16 @@ export class ChromeExtensionService {
         );
       }
 
-      // Create the native messaging host manifest
-      const manifest = {
-        name: NATIVE_HOST_NAME,
+      const hostNames = this.getNativeHostNamesForInstall();
+      const manifests = hostNames.map(name => ({
+        name,
         description: 'Aglit AI Chrome Extension Bridge',
         path: hostExecutablePath,
         type: 'stdio',
         allowed_origins: Array.from(allowedOrigins),
-      };
+      }));
 
-      let manifestPaths: string[] = [];
+      const manifestPathMap = new Map<string, string[]>();
 
       if (platform === 'darwin') {
         const roots = this.getChromeProfileRoots();
@@ -1230,14 +1289,19 @@ export class ChromeExtensionService {
           roots.length > 0
             ? roots
             : [path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome')];
-        manifestPaths = uniqueRoots.map(root =>
-          path.join(root, 'NativeMessagingHosts', `${NATIVE_HOST_NAME}.json`)
-        );
+        for (const hostName of hostNames) {
+          manifestPathMap.set(
+            hostName,
+            uniqueRoots.map(root => path.join(root, 'NativeMessagingHosts', `${hostName}.json`))
+          );
+        }
       } else if (platform === 'win32') {
         const manifestDir = this.storageManager.getFullFilePath(['chrome-native-host'], {
           ensureDirectory: true,
         });
-        manifestPaths = [path.join(manifestDir, `${NATIVE_HOST_NAME}.json`)];
+        for (const hostName of hostNames) {
+          manifestPathMap.set(hostName, [path.join(manifestDir, `${hostName}.json`)]);
+        }
       } else {
         return {
           success: false,
@@ -1245,24 +1309,35 @@ export class ChromeExtensionService {
         };
       }
 
-      for (const manifestPath of manifestPaths) {
-        const manifestDir = path.dirname(manifestPath);
-        await fs.promises.mkdir(manifestDir, { recursive: true });
-        await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+      for (const manifest of manifests) {
+        const targetPaths = manifestPathMap.get(manifest.name) || [];
+        for (const manifestPath of targetPaths) {
+          const manifestDir = path.dirname(manifestPath);
+          await fs.promises.mkdir(manifestDir, { recursive: true });
+          await fs.promises.writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+        }
       }
 
       if (platform === 'win32') {
-        const regPath = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${NATIVE_HOST_NAME}`;
-        const command = `reg add \"${regPath}\" /ve /t REG_SZ /d \"${manifestPaths[0]}\" /f`;
-        await execAsync(command);
+        for (const hostName of hostNames) {
+          const paths = manifestPathMap.get(hostName) || [];
+          if (paths.length === 0) {
+            continue;
+          }
+          const regPath = `HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\${hostName}`;
+          const command = `reg add \"${regPath}\" /ve /t REG_SZ /d \"${paths[0]}\" /f`;
+          await execAsync(command);
+        }
       }
 
+      const installedManifestPaths = Array.from(manifestPathMap.values()).flat();
+
       console.log(
-        `✅ [ChromeExtensionService] Native messaging host manifest installed at ${manifestPaths.join(', ')}`
+        `✅ [ChromeExtensionService] Native messaging host manifest installed at ${installedManifestPaths.join(', ')}`
       );
       console.log(`   Host script: ${hostExecutablePath}`);
 
-      return { success: true, path: manifestPaths[0] };
+      return { success: true, path: installedManifestPaths[0] };
     } catch (error) {
       console.error('❌ [ChromeExtensionService] Failed to install native messaging host:', error);
       return {

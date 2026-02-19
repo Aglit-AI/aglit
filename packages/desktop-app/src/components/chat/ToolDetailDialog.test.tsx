@@ -118,7 +118,6 @@ describe('ToolDetailDialog', () => {
     // Approval mode should invoke callbacks and close.
     const onClose = jest.fn();
     const onApprove = jest.fn();
-    const onApproveAll = jest.fn();
     const onReject = jest.fn();
     const { host, cleanup } = await renderDialog(
       <ToolDetailDialog
@@ -133,7 +132,6 @@ describe('ToolDetailDialog', () => {
         onClose={onClose}
         onApprove={onApprove}
         onReject={onReject}
-        onApproveAll={onApproveAll}
       />
     );
 

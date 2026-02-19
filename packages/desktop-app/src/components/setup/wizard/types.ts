@@ -1,5 +1,5 @@
 export type UnifiedSetupStepKey =
-  | 'gemini'
+  | 'provider-selection'
   | 'chrome-extension'
   | 'chrome-js-fallback'
   | 'smart-summons'

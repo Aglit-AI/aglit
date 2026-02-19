@@ -105,6 +105,60 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return undefined; // Unknown provider
 };
 
+const readSessionProviderLockFromConversation = (
+  conversationLogPath: string,
+  maxBytes: number = 256 * 1024,
+  maxLines: number = 300
+): Provider | undefined => {
+  try {
+    if (!fs.existsSync(conversationLogPath)) {
+      return undefined;
+    }
+    const stat = fs.statSync(conversationLogPath);
+    if (stat.size <= 0) {
+      return undefined;
+    }
+
+    const readSize = Math.min(stat.size, maxBytes);
+    const buffer = Buffer.alloc(readSize);
+    const fd = fs.openSync(conversationLogPath, 'r');
+    try {
+      fs.readSync(fd, buffer, 0, readSize, 0);
+    } finally {
+      fs.closeSync(fd);
+    }
+
+    const lines = buffer.toString('utf-8').split(/\r?\n/).slice(0, maxLines);
+    for (const line of lines) {
+      if (!line.trim()) {
+        continue;
+      }
+      try {
+        const entry = JSON.parse(line) as {
+          provider?: string;
+          metadata?: {
+            provider?: string;
+          };
+        };
+        const providerFromMetadata =
+          typeof entry?.metadata?.provider === 'string' ? entry.metadata.provider : undefined;
+        const providerFromEntry = typeof entry?.provider === 'string' ? entry.provider : undefined;
+        const normalized =
+          normalizeProvider(providerFromMetadata) ?? normalizeProvider(providerFromEntry);
+        if (normalized) {
+          return normalized;
+        }
+      } catch {
+        // Ignore malformed lines while scanning for the initial provider lock.
+      }
+    }
+  } catch {
+    // Best-effort: fall back to session-config provider if history scan fails.
+  }
+
+  return undefined;
+};
+
 const resolveWorkspaceRoot = (): string | null => {
   const envWorkspaceRoot = process.env.AGLIT_WORKSPACE_ROOT?.trim();
   if (envWorkspaceRoot) {
@@ -1924,8 +1978,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Provider/Model precedence:
-      // 1) Keep existing session provider for recovery/continuation when request provider looks ambient
-      // 2) Explicit request body provider override
+      // 1) Lock existing/recovery sessions to their established session provider
+      //    (conversation-derived first, then persisted session-config provider)
+      // 2) Explicit request body provider override (new sessions without history)
       // 3) Explicit session override from ChatTool (providerSource=session)
       // 4) Persisted session provider
       // 5) Agent provider settings
@@ -1939,9 +1994,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const normalizedRequestBodyProvider = requestBodyProvider
         ? normalizeProvider(requestBodyProvider as string)
         : undefined;
-      const normalizedAgentProvider = agentProvider
-        ? (normalizeProvider(agentProvider as string) as Provider)
-        : undefined;
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
       const sessionHasHistory = (() => {
         try {
@@ -1950,41 +2002,55 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           return false;
         }
       })();
-      const requestMatchesAmbientDefault =
-        !!normalizedRequestBodyProvider &&
-        (normalizedRequestBodyProvider === normalizedAgentProvider ||
-          normalizedRequestBodyProvider === systemDefaultProvider);
-      const shouldKeepSessionProvider =
-        !!sessionPersistedProvider &&
-        !!normalizedRequestBodyProvider &&
-        normalizedRequestBodyProvider !== sessionPersistedProvider &&
-        sessionConfigProviderSource !== 'session' &&
-        (isRecoverySession === true || (sessionHasHistory && requestMatchesAmbientDefault));
+      const sessionProviderFromHistory = sessionHasHistory
+        ? readSessionProviderLockFromConversation(conversationLogPath)
+        : undefined;
+      const lockedSessionProvider = sessionProviderFromHistory ?? sessionPersistedProvider;
+      const shouldLockSessionProvider =
+        !!lockedSessionProvider && (sessionHasHistory || isRecoverySession === true);
 
       let providerSource: 'request' | 'session' | 'agent' | 'system' | null = null;
-      if (shouldKeepSessionProvider && sessionPersistedProvider) {
-        effectiveProviderForAgent = sessionPersistedProvider;
+      if (shouldLockSessionProvider && lockedSessionProvider) {
+        effectiveProviderForAgent = lockedSessionProvider;
         providerSource = 'session';
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Keeping session provider ${effectiveProviderForAgent} (ignoring ambient request provider ${normalizedRequestBodyProvider})`
-        );
-      } else if (normalizedRequestBodyProvider) {
-        effectiveProviderForAgent = normalizedRequestBodyProvider;
-        providerSource = 'request';
-        verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using request body provider override: ${effectiveProviderForAgent}`
-        );
+        if (
+          sessionPersistedProvider &&
+          sessionPersistedProvider !== sessionProviderFromHistory &&
+          sessionProviderFromHistory
+        ) {
+          verboseLog(
+            `ℹ️ [ProviderInvocationRouter] Session provider drift detected in config (${sessionPersistedProvider}); keeping conversation-locked provider ${sessionProviderFromHistory}`
+          );
+        }
+        if (
+          normalizedRequestBodyProvider &&
+          normalizedRequestBodyProvider !== lockedSessionProvider
+        ) {
+          verboseLog(
+            `ℹ️ [ProviderInvocationRouter] Keeping locked session provider ${lockedSessionProvider} (ignoring request provider ${normalizedRequestBodyProvider})`
+          );
+        } else {
+          verboseLog(
+            `ℹ️ [ProviderInvocationRouter] Using locked session provider: ${lockedSessionProvider}`
+          );
+        }
       } else if (sessionConfigProvider) {
         effectiveProviderForAgent = sessionConfigProvider;
         providerSource = 'session';
         verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using session-config provider override: ${effectiveProviderForAgent}`
+          `ℹ️ [ProviderInvocationRouter] Using session-config provider override: ${effectiveProviderForAgent}`
         );
       } else if (sessionPersistedProvider) {
         effectiveProviderForAgent = sessionPersistedProvider;
         providerSource = 'session';
         verboseLog(
-          `â„¹ï¸ [ProviderInvocationRouter] Using persisted session provider: ${effectiveProviderForAgent}`
+          `ℹ️ [ProviderInvocationRouter] Using persisted session provider: ${effectiveProviderForAgent}`
+        );
+      } else if (normalizedRequestBodyProvider) {
+        effectiveProviderForAgent = normalizedRequestBodyProvider;
+        providerSource = 'request';
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Using request body provider override: ${effectiveProviderForAgent}`
         );
       } else if (agentProvider) {
         effectiveProviderForAgent = normalizeProvider(agentProvider) as Provider;

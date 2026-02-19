@@ -100,4 +100,17 @@ describe('agent system prompt tool approval guidance', () => {
       'custom_web_google (actions: search_news, latest_news) (read-only actions: search_news, latest_news): Google web automation'
     );
   });
+
+  it('instructs tool-result inspection via p1_system view_tool_result instead of p1_file view on tool-use json', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('TOOL RESULT INSPECTION');
+    expect(prompt).toContain('p1_system action="view_tool_result"');
+    expect(prompt).toContain('Do NOT open session tool-use JSON files via p1_file action="view"');
+  });
 });

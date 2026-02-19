@@ -104,6 +104,20 @@ const detectMobileEmbed = (): boolean => {
   return params.get('embed') === 'mobile';
 };
 
+const isAppHostPage = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const { hostname, port } = window.location;
+  if (hostname === 'app.aglit.ai' || hostname.startsWith('app.')) {
+    return true;
+  }
+  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+    return port === '6173';
+  }
+  return false;
+};
+
 type RemoteAgentSummary = components['schemas']['RemoteAgentSummary'] & {
   scenarios?: AgentScenario[];
 };
@@ -871,6 +885,13 @@ export function AppPortalHomePage() {
   }, [showNavDrawer]);
 
   useEffect(() => {
+    if (!isAppHostPage()) {
+      if (typeof document !== 'undefined') {
+        document.body.style.overflow = '';
+      }
+      return;
+    }
+
     const updateLayout = () => {
       if (typeof document === 'undefined') {
         return;

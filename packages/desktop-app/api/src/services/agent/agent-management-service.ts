@@ -5283,7 +5283,7 @@ export class AgentManagementService {
       let terminalPath: string | undefined;
       if (message && message.length > 0) {
         try {
-          const backlogFilename = `${context.streamId}-${now}.ansi`;
+          const backlogFilename = `${context.streamId}.ansi`;
           const backlogFullPath = this.storageManager.getFullFilePath(
             ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
             { ensureParent: true }

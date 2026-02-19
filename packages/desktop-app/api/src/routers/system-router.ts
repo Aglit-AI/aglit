@@ -75,7 +75,11 @@ let lastOAuthResolutionLoggedAt = 0;
 const CHROME_EXTENSION_NAME = 'Aglit AI';
 const CHROME_EXTENSION_FOLDER_NAME = 'chrome-extension';
 const CHROME_APP_PATH = '/Applications/Google Chrome.app';
-const NATIVE_HOST_NAME = 'com.aglit.ai.chrome_bridge';
+const NATIVE_HOST_NAMES = {
+  legacy: 'com.aglit.ai.chrome_bridge',
+  dev: 'com.aglit.ai.chrome_bridge.dev',
+  prod: 'com.aglit.ai.chrome_bridge.prod',
+} as const;
 const CHROME_EXTENSION_TARGET_PATH = path.join(
   PathManager.getUserDataPath(),
   CHROME_EXTENSION_FOLDER_NAME
@@ -3754,15 +3758,25 @@ export function createSystemRouter(
         ? readExtensionVersion(extensionRecord.path)
         : null;
     const installedVersion = installedVersionFromPath ?? extensionStatus?.extensionVersion ?? null;
-    const manifestPath =
+    const normalizedUserDataPath = PathManager.getUserDataPath().replace(/\\/g, '/').toLowerCase();
+    const preferredHostName = normalizedUserDataPath.includes('aglit ai (dev)')
+      ? NATIVE_HOST_NAMES.dev
+      : NATIVE_HOST_NAMES.prod;
+    const manifestCandidates =
       process.platform === 'win32'
-        ? path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${NATIVE_HOST_NAME}.json`)
-        : path.join(
-            process.env.HOME || '',
-            'Library/Application Support/Google/Chrome/NativeMessagingHosts',
-            `${NATIVE_HOST_NAME}.json`
+        ? [preferredHostName, NATIVE_HOST_NAMES.legacy].map(hostName =>
+            path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${hostName}.json`)
+          )
+        : [preferredHostName, NATIVE_HOST_NAMES.legacy].map(hostName =>
+            path.join(
+              process.env.HOME || '',
+              'Library/Application Support/Google/Chrome/NativeMessagingHosts',
+              `${hostName}.json`
+            )
           );
-    const nativeHostManifestExists = fs.existsSync(manifestPath);
+    const manifestPath =
+      manifestCandidates.find(candidate => fs.existsSync(candidate)) ?? manifestCandidates[0];
+    const nativeHostManifestExists = manifestCandidates.some(candidate => fs.existsSync(candidate));
 
     if (isAvailable) {
       return res.json({

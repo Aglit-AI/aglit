@@ -14,6 +14,9 @@
  * - AGLIT_SMOKE_OAUTH_MODE (default: relogin)
  * - AGLIT_SMOKE_OAUTH_TIMEOUT_MS
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
+ * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS (default: 1)
+ * - AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (default: 180000)
+ * - AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1
  * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
  * - AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1
  */
@@ -1987,6 +1990,87 @@ async function runToolApprovalLifecycleCanary({ local, agentId, smokeUserData })
   }
 }
 
+async function runGeminiHelloCanary({ agentId }) {
+  const attempts = getEnvInteger('AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS', 1, { min: 1, max: 10 });
+  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS', 180_000);
+
+  ok(`starting Gemini hello canary (${attempts} attempt${attempts === 1 ? '' : 's'})`);
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const chatSessionId = `smoke-gemini-hello-${Date.now()}-${attempt}`;
+    const response = await executeTool({
+      agentId,
+      timeoutMs,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-gemini-hello-${Date.now()}-${attempt}`,
+        params: {
+          name: 'p1_chat',
+          arguments: {
+            action: 'send_message',
+            agent_id: agentId,
+            provider: 'gemini',
+            message: 'hello',
+            await_response: true,
+            x_aglit_ai_tool_reason:
+              'Smoke: verify Gemini first chat message returns assistant output',
+          },
+        },
+        context: { agentId, sessionId: chatSessionId },
+      },
+    });
+
+    const initialResult = extractCallToolResult(response);
+    const result = await resolveDeferredToolResultIfNeeded({
+      callToolResult: initialResult,
+      timeoutMs,
+    });
+    if (!result || result.isError) {
+      const detail = result ? extractJsonText(result) : '';
+      fail(
+        `Gemini hello canary failed on attempt ${attempt}/${attempts}${detail ? `: ${detail.slice(0, 500)}` : ''}`
+      );
+    }
+
+    const outputText = extractJsonText(result).trim();
+    if (!outputText) {
+      fail(
+        `Gemini hello canary returned empty assistant output on attempt ${attempt}/${attempts}. sessionId=${chatSessionId}`
+      );
+    }
+
+    const normalized = outputText.toLowerCase();
+    if (
+      normalized.includes('timed out waiting') ||
+      normalized.includes('timeout waiting') ||
+      normalized.includes('no response')
+    ) {
+      fail(
+        `Gemini hello canary saw timeout-like output on attempt ${attempt}/${attempts}. output="${outputText.slice(0, 500)}"`
+      );
+    }
+
+    const meta = result && typeof result._meta === 'object' ? result._meta : null;
+    const providerInMeta =
+      meta && typeof meta.provider === 'string' ? meta.provider.trim().toLowerCase() : '';
+    if (providerInMeta && providerInMeta !== 'gemini') {
+      fail(
+        `Gemini hello canary used unexpected provider "${providerInMeta}" on attempt ${attempt}/${attempts}`
+      );
+    }
+
+    const resolvedSessionId =
+      meta && typeof meta.sessionId === 'string' && meta.sessionId.trim()
+        ? meta.sessionId.trim()
+        : '';
+    ok(
+      `Gemini hello canary attempt ${attempt}/${attempts} passed${
+        resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
+      }`
+    );
+  }
+}
+
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
   if (process.platform !== 'darwin') {
     return false;
@@ -2161,18 +2245,24 @@ async function main() {
   const agentId = 'root-agent';
   const skipCustomCanary = (process.env.AGLIT_SMOKE_SKIP_CUSTOM_CANARY || '').trim() === '1';
   const approvalCanaryOnly = (process.env.AGLIT_SMOKE_APPROVAL_CANARY_ONLY || '').trim() === '1';
+  const geminiChatCanaryOnly =
+    (process.env.AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY || '').trim() === '1';
 
-  // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
-  await runNodePtySetupCanary({ local });
-  await runWindowsTerminalGpuCanary({ local });
-  await runToolApprovalLifecycleCanary({ local, agentId, smokeUserData });
-  if (approvalCanaryOnly) {
-    ok('AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1 set; skipping non-approval smoke checks');
-    ok('PASS');
-    try {
-      closeLocalSdkIpcConnections();
-    } catch {}
-    process.exit(0);
+  if (!geminiChatCanaryOnly) {
+    // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
+    await runNodePtySetupCanary({ local });
+    await runWindowsTerminalGpuCanary({ local });
+    await runToolApprovalLifecycleCanary({ local, agentId, smokeUserData });
+    if (approvalCanaryOnly) {
+      ok('AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1 set; skipping non-approval smoke checks');
+      ok('PASS');
+      try {
+        closeLocalSdkIpcConnections();
+      } catch {}
+      process.exit(0);
+    }
+  } else {
+    ok('AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1 set; skipping PTY/approval/voice/custom canaries');
   }
 
   // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
@@ -2181,6 +2271,14 @@ async function main() {
     setupHost: discoveredEndpoint.host,
     setupPort: discoveredEndpoint.port,
   });
+  await runGeminiHelloCanary({ agentId });
+  if (geminiChatCanaryOnly) {
+    ok('PASS');
+    try {
+      closeLocalSdkIpcConnections();
+    } catch {}
+    process.exit(0);
+  }
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {

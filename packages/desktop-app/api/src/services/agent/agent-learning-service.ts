@@ -2,6 +2,7 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 
 import {
+  isHiddenAgentId,
   AgentConfig,
   AgentScenario,
   CallToolResult,
@@ -39,6 +40,8 @@ const MAX_TOOL_SUMMARY = 16;
 const MAX_TOOL_PROPOSALS = 200;
 const MAX_TOOL_SUGGESTIONS_PER_PASS = 3;
 const MAX_TOOL_HINTS = 8;
+const PROCESSED_SESSIONS_MAX_ENTRIES = 2000;
+const PROCESSED_SESSIONS_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 
 interface PendingLearningSession {
   agentId: string;
@@ -203,7 +206,7 @@ export class AgentLearningService {
 
   async recordFinalizedSession(entry: PendingLearningSessionInput): Promise<void> {
     const agentConfig = await this.safeGetAgent(entry.agentId);
-    if (!agentConfig || agentConfig.memoryEnabled === false) {
+    if (!this.isEligibleForLearning(entry.agentId, agentConfig)) {
       return;
     }
 
@@ -237,7 +240,7 @@ export class AgentLearningService {
         }
 
         const agentConfig = await this.safeGetAgent(agentId);
-        if (!agentConfig || agentConfig.memoryEnabled === false) {
+        if (!this.isEligibleForLearning(agentId, agentConfig)) {
           queue.pendingSessions = {};
           await this.saveQueue(agentId, queue);
           continue;
@@ -283,7 +286,7 @@ export class AgentLearningService {
   async handleToolFailure(failure: ToolFailureRecord): Promise<void> {
     try {
       const agentConfig = await this.safeGetAgent(failure.agentId);
-      if (!agentConfig || agentConfig.memoryEnabled === false) {
+      if (!this.isEligibleForLearning(failure.agentId, agentConfig)) {
         return;
       }
 
@@ -1265,12 +1268,19 @@ export class AgentLearningService {
     prompt: string,
     taskLabel: string
   ): Promise<CallToolResult> {
+    const sourceAgentId = agentConfig.id;
+    if (!this.isEligibleForLearning(sourceAgentId, agentConfig)) {
+      throw new Error(
+        `[AgentLearning] Refusing to invoke learning model for hidden/ephemeral agent ${sourceAgentId}`
+      );
+    }
+
     const mockResponse = await this.getMockLearningResponse(taskLabel);
     if (mockResponse) {
       return mockResponse;
     }
 
-    const ephemeralAgentId = `agent-learning-${taskLabel}-${agentConfig.id}-${Date.now()}`;
+    const ephemeralAgentId = `agent-learning-${taskLabel}-${sourceAgentId}-${Date.now()}`;
     const hiddenAgent = this.agentService.registerEphemeralAgent(
       {
         id: ephemeralAgentId,
@@ -1431,6 +1441,45 @@ export class AgentLearningService {
     }
   }
 
+  private isEligibleForLearning(
+    agentId: string,
+    agentConfig: AgentConfig | null
+  ): agentConfig is AgentConfig {
+    if (!agentConfig || agentConfig.memoryEnabled === false) {
+      return false;
+    }
+    if (agentConfig.hidden === true) {
+      return false;
+    }
+    if (isHiddenAgentId(agentId) || isHiddenAgentId(agentConfig.id)) {
+      return false;
+    }
+    return true;
+  }
+
+  private pruneProcessedSessions(
+    processedSessions: Record<string, string>
+  ): Record<string, string> {
+    const now = Date.now();
+    const cutoff = now - PROCESSED_SESSIONS_RETENTION_MS;
+
+    const sortedEntries = Object.entries(processedSessions)
+      .map(([sessionId, isoTimestamp]) => ({
+        sessionId,
+        isoTimestamp,
+        numericTimestamp: Date.parse(isoTimestamp),
+      }))
+      .filter(entry => Number.isFinite(entry.numericTimestamp) && entry.numericTimestamp >= cutoff)
+      .sort((a, b) => b.numericTimestamp - a.numericTimestamp)
+      .slice(0, PROCESSED_SESSIONS_MAX_ENTRIES);
+
+    const pruned: Record<string, string> = {};
+    for (const entry of sortedEntries) {
+      pruned[entry.sessionId] = entry.isoTimestamp;
+    }
+    return pruned;
+  }
+
   private async loadQueue(agentId: string): Promise<AgentLearningQueue> {
     const cached = this.queueCache.get(agentId);
     if (cached) {
@@ -1438,16 +1487,33 @@ export class AgentLearningService {
     }
 
     const stored = await this.storageManager.get<AgentLearningQueue>(LEARNING_DB_NAME, agentId);
+    const rawProcessedSessions = stored?.processedSessions || {};
+    const processedSessions = this.pruneProcessedSessions(rawProcessedSessions);
     const queue: AgentLearningQueue = {
       pendingSessions: stored?.pendingSessions || {},
-      processedSessions: stored?.processedSessions || {},
+      processedSessions,
     };
 
     this.queueCache.set(agentId, queue);
+
+    const rawCount = Object.keys(rawProcessedSessions).length;
+    const prunedCount = Object.keys(processedSessions).length;
+    if (prunedCount !== rawCount) {
+      try {
+        await this.storageManager.put(LEARNING_DB_NAME, agentId, queue);
+      } catch (error) {
+        console.warn(
+          `⚠️ [AgentLearning] Failed to persist pruned processed sessions for ${agentId}:`,
+          error
+        );
+      }
+    }
+
     return queue;
   }
 
   private async saveQueue(agentId: string, queue: AgentLearningQueue): Promise<void> {
+    queue.processedSessions = this.pruneProcessedSessions(queue.processedSessions);
     this.queueCache.set(agentId, queue);
     await this.storageManager.put(LEARNING_DB_NAME, agentId, queue);
   }

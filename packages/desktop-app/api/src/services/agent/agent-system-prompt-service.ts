@@ -836,6 +836,8 @@ export function buildSystemPromptWithAssets(
     'TODO PLANNING: Use p1_todo for multi-step or long-running tasks. Skip todos for simple Q&A or single-step replies. Break tracked work into clear steps and keep todos updated as you progress. When you receive x_aglit_user_msg follow-ups during tool execution, add them as new todos immediately so nothing is lost. Mark todos complete as you finish them; resolve all before finalizing. For p1_todo action="mark_done", provide exactly one mode: toolExecutionId (proof-based), userCompleted: true (manual completion), or cancelledType + cancelledReason (cancellation).';
   const toolWaitingGuidance =
     'TOOL WAITING: NEVER finish/stop a run just because a tool is taking a while. Treat "PENDING_EXECUTION" or metadata.isExecuting=true as "tool still running" (not a result). Do NOT mark related todos as completed and do NOT finalize while waiting. Instead: keep waiting (p1_system action:"wait" for a few seconds and then continue), retry with a larger timeout, switch approach/tool, or ask the user for input if truly blocked. Only cancel a todo when it is actually not possible and include a concrete reason.';
+  const toolResultInspectionGuidance =
+    'TOOL RESULT INSPECTION: To inspect prior/deferred tool execution output, use p1_system action="view_tool_result" with toolExecutionId. Do NOT open session tool-use JSON files via p1_file action="view" unless the user explicitly asks for the raw JSON file.';
 
   const parts: string[] = [];
 
@@ -866,6 +868,7 @@ export function buildSystemPromptWithAssets(
   if (agentModeGuidance) {
     parts.push(agentModeGuidance);
   }
+  parts.push(toolResultInspectionGuidance);
   // parts.push(terminalWorkflowChecklist);
 
   // Include the agent's identity

@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "4.0.17",
+  "version": "4.0.18",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -88,6 +88,8 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "test:integration": "jest --config ./api/jest.integration.config.js",
+    "test:e2e:memory-soak": "RUN_MEMORY_STRESS_E2E=true pnpm exec jest --config jest.e2e.config.js api/src/services/core/memory-soak.e2e.test.ts --runInBand",
+    "test:e2e:write-retention": "RUN_RETENTION_STRESS_E2E=true pnpm exec jest --config jest.e2e.config.js api/src/services/core/write-retention-stress.e2e.test.ts --runInBand",
     "test:all": "pnpm run test && pnpm run test:integration",
     "deploy:no-sign": "node scripts/deploy.js --no-sign",
     "deploy:minor": "node scripts/deploy.js minor",

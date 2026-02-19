@@ -15,7 +15,16 @@ declare global {
 
 export type ConsentStatus = 'granted' | 'denied' | 'pending';
 type AnalyticsParamValue = string | number | boolean;
-type AnalyticsParams = Record<string, AnalyticsParamValue | null | undefined>;
+export type AnalyticsParams = Record<string, AnalyticsParamValue | null | undefined>;
+export type FunnelEventName =
+  | 'lp_view'
+  | 'cta_watch_demo_click'
+  | 'cta_download_click'
+  | 'os_selected'
+  | 'download_started'
+  | 'installer_opened'
+  | 'onboarding_completed'
+  | (string & {});
 type TrackedUrlOptions = {
   source?: string;
   medium?: string;
@@ -212,6 +221,14 @@ export const trackEvent = (action: string, params?: AnalyticsParams) => {
     return;
   }
   window.gtag?.('event', action, withDomainContext(params));
+};
+
+export const trackFunnelEvent = (eventName: FunnelEventName, params?: AnalyticsParams) => {
+  trackEvent(eventName, params);
+};
+
+export const trackOnboardingCompleted = (params?: AnalyticsParams) => {
+  trackFunnelEvent('onboarding_completed', params);
 };
 
 export const buildTrackedExternalUrl = (

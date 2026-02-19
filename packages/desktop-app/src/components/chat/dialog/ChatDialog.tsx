@@ -7,6 +7,7 @@ import type {
   Provider,
   ProviderModelSettings,
   SessionConversation,
+  SessionMessage,
   SessionPausedAction,
   ToolExecutionRecord,
   VisualFrame,
@@ -19,7 +20,7 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Brain, GripVertical, Settings, X } from 'lucide-react';
+import { Brain, Settings, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { chatAPI } from '../../../api/chat-api';
@@ -491,6 +492,51 @@ function collectToolNames(executions: ToolExecutionRecord[] | undefined): string
   return Array.from(names).sort();
 }
 
+const normalizeHeaderSubtitleText = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const withoutTags = stripPastedTags(value);
+  return withoutTags.replace(/\s+/g, ' ').trim();
+};
+
+const isSyntheticUserMessageForHeader = (message: SessionMessage): boolean => {
+  if (message.hidden === true) {
+    return true;
+  }
+  const metadata = message.metadata as Record<string, unknown> | undefined;
+  if (!metadata) {
+    return false;
+  }
+  if (metadata.synthetic === true || metadata.isSynthetic === true) {
+    return true;
+  }
+  const source = typeof metadata.source === 'string' ? metadata.source.trim().toLowerCase() : '';
+  if (!source) {
+    return false;
+  }
+  return source.includes('synthetic') || source.includes('prewarm');
+};
+
+const findFirstActualUserMessage = (messages: SessionMessage[] | undefined): string => {
+  if (!Array.isArray(messages)) {
+    return '';
+  }
+  for (const message of messages) {
+    if (!message || message.role !== 'user') {
+      continue;
+    }
+    if (isSyntheticUserMessageForHeader(message)) {
+      continue;
+    }
+    const normalized = normalizeHeaderSubtitleText(message.content);
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+  return '';
+};
+
 function createPlaceholderSession({
   agentId,
   agentName,
@@ -703,10 +749,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
-  const sessionTitle = useMemo(
-    () => currentSession?.title ?? initialSession?.title ?? 'Session',
-    [currentSession?.title, initialSession?.title]
+  const sessionTitle = useMemo(() => {
+    const rawTitle = currentSession?.title ?? initialSession?.title;
+    return normalizeHeaderSubtitleText(rawTitle);
+  }, [currentSession?.title, initialSession?.title]);
+  const firstActualUserMessage = useMemo(
+    () => findFirstActualUserMessage(currentSession?.messages ?? initialSession?.messages),
+    [currentSession?.messages, initialSession?.messages]
   );
+  const agentDescriptionFallback = useMemo(
+    () => normalizeHeaderSubtitleText(agent?.shortDescription ?? agent?.description),
+    [agent?.shortDescription, agent?.description]
+  );
+  const headerSubtitle = useMemo(() => {
+    if (sessionTitle.length > 0) {
+      return sessionTitle;
+    }
+    if (firstActualUserMessage.length > 0) {
+      return firstActualUserMessage;
+    }
+    if (agentDescriptionFallback.length > 0) {
+      return agentDescriptionFallback;
+    }
+    return 'Interactive session';
+  }, [sessionTitle, firstActualUserMessage, agentDescriptionFallback]);
   const settingsLabel = useMemo(
     () => (sessionTitle ? `Chat settings for ${sessionTitle}` : 'Chat settings'),
     [sessionTitle]
@@ -5479,6 +5545,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           variant={windowed ? 'windowed' : headerVariant}
           onBack={!windowed && isPublicLayout ? (onBack ?? undefined) : undefined}
           chatTitle={sessionTitle}
+          chatSubtitle={headerSubtitle}
           onExpand={!windowed && hasElectronOverlay ? handlePopOutToOverlay : undefined}
           onAgentClick={allowAgentNavigation ? handleAgentClick : undefined}
           autopilotEnabled={autoApproveTools}
@@ -6080,16 +6147,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         isApproving={approvalLoadingState.isApproving}
         isRejecting={approvalLoadingState.isRejecting}
         resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-        onApproveAll={() => {
-          trackChatInteraction('chat_tool_approve_all_clicked', {
-            approval_id: effectivePendingApproval?.id ?? undefined,
-          });
-          void handleAvatarApproveAllTools();
-        }}
-        onAutopilot={() => {
-          void handleAutoApproveToggle(!autoApproveTools, 'voice_panel');
-        }}
-        isAutopilotEnabled={autoApproveTools}
       />
     ) : null;
 
@@ -6322,10 +6379,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
           }}
         >
-          {/* Compact Header / Drag Region - taller for easier dragging */}
+          {/* Compact Header / Drag Region */}
           <div
-            className="drag-region flex items-center justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
-            style={{ minHeight: '40px', WebkitAppRegion: 'drag' } as React.CSSProperties}
+            className="drag-region flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
+            style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
             onMouseDown={event => {
               if (event.button !== 0) {
                 return;
@@ -6341,45 +6398,54 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               }
             }}
           >
-            <div className="flex items-center gap-2 min-w-0">
-              <GripVertical size={16} className="text-slate-400 shrink-0" />
-              <span className="text-xs font-medium text-slate-300 truncate">
-                {resolvedAgentName}
-              </span>
-              {/* Autopilot button - next to agent name */}
-              <div
-                className="no-drag shrink-0"
-                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-              >
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoApproveTools}
-                  onClick={() => {
-                    void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
-                  }}
-                  disabled={!allowSessionActions}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                    autoApproveTools
-                      ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                      : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
-                  }`}
-                  title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
-                  aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+            <div className="flex items-stretch min-w-0 self-stretch">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-medium text-slate-300 truncate">
+                    {resolvedAgentName}
+                  </span>
+                  {/* Autopilot button - next to agent name */}
+                  <div
+                    className="no-drag shrink-0"
+                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  >
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoApproveTools}
+                      onClick={() => {
+                        void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
+                      }}
+                      disabled={!allowSessionActions}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        autoApproveTools
+                          ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                          : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+                      }`}
+                      title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+                      aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+                    >
+                      Autopilot
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          autoApproveTools
+                            ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                            : 'bg-slate-500'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+                <p
+                  className="text-[9px] leading-tight text-slate-400 truncate"
+                  title={headerSubtitle}
                 >
-                  Autopilot
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      autoApproveTools
-                        ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                        : 'bg-slate-500'
-                    }`}
-                  />
-                </button>
+                  {headerSubtitle}
+                </p>
               </div>
             </div>
             <div
-              className="no-drag flex items-center gap-2 shrink-0"
+              className="no-drag flex items-center gap-2 shrink-0 self-center"
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             >
               {/* Memory button */}
@@ -6391,21 +6457,21 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   });
                   setIsMemoryDialogOpen(true);
                 }}
-                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
                 title="Agent Memory"
                 aria-label="Agent Memory"
               >
-                <Brain size={14} />
+                <Brain size={12} />
               </button>
               {allowSessionActions ? (
                 <button
                   type="button"
                   onClick={handleOpenSettings}
-                  className="p-1.5 rounded-lg bg-slate-700/50 text-slate-300 hover:bg-slate-600/70 hover:text-white transition-colors"
+                  className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
                   title={settingsLabel}
                   aria-label={settingsLabel}
                 >
-                  <Settings size={14} />
+                  <Settings size={12} />
                 </button>
               ) : null}
               <button
@@ -6425,10 +6491,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     resetAndClose();
                   }
                 }}
-                className="p-1.5 rounded-lg bg-slate-700/50 text-slate-400 hover:bg-red-500/20 hover:text-red-400 transition-colors"
+                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
                 title="Close window"
               >
-                <X size={14} />
+                <X size={12} />
               </button>
             </div>
           </div>

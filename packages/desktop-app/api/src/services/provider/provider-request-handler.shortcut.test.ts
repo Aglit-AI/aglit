@@ -227,6 +227,7 @@ const createHandler = (
   toolsProviderService: ToolsProviderService,
   overrides?: {
     agentManagementService?: Record<string, unknown>;
+    sessionOrchestratorService?: Record<string, unknown>;
     toolApprovalService?: Record<string, unknown>;
     sessionTodoService?: Record<string, unknown>;
     pendingUserMessageService?: Record<string, unknown>;
@@ -263,8 +264,9 @@ const createHandler = (
     },
     sessionOrchestratorService: {
       startInvocation: jest.fn(),
-      getAdapter: jest.fn(),
+      getAdapter: jest.fn(() => ({})),
       handleStreamEvent: jest.fn(),
+      ...(overrides?.sessionOrchestratorService ?? {}),
     },
     storageManager: {
       get: jest.fn((namespace: string, key: string) => {
@@ -461,6 +463,87 @@ describe('ProviderRequestHandler shortcut matching', () => {
     expect(
       writes.some(line => line.includes('"session_stop"') && line.includes('sample_utterance'))
     ).toBe(true);
+
+    fs.rmSync(storageRoot, { recursive: true, force: true });
+  });
+
+  it('locks existing sessions to the conversation provider and ignores request provider drift', async () => {
+    const toolsProviderService = createToolsProviderService([]);
+    const agentConfig = {
+      id: 'agent-test',
+      name: 'Provider Lock Agent',
+      providerSettings: {
+        chatProvider: 'codex',
+        chatModel: 'gpt-4o-mini',
+      },
+      toolIds: [],
+      toolIdToAgentSpecificToolContext: {},
+      memoryEnabled: false,
+    } as AgentConfig;
+
+    const { handler, storageRoot } = createHandler(agentConfig, toolsProviderService);
+
+    const sessionId = 'session-provider-lock-1';
+    const sessionPath = path.join(storageRoot, 'agents', agentConfig.id, 'sessions', sessionId);
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.writeFileSync(
+      path.join(sessionPath, 'conversation.jsonl'),
+      `${JSON.stringify({
+        role: 'assistant',
+        content: 'Existing response',
+        timestamp: new Date().toISOString(),
+        metadata: {
+          provider: 'codex',
+          mode: 'one-shot',
+        },
+      })}\n`,
+      'utf-8'
+    );
+    fs.writeFileSync(
+      path.join(sessionPath, 'session-config.json'),
+      JSON.stringify(
+        {
+          providerSettings: {
+            chatProvider: 'claude',
+            chatModel: 'gpt-5.3-codex',
+          },
+          providerSource: 'session',
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const { res } = createTestResponse();
+    const req = {
+      params: { agentId: agentConfig.id },
+      body: {
+        query: 'continue from the previous work',
+        sessionId,
+        provider: 'claude',
+        model: 'claude-3-7-sonnet',
+        prewarm: true,
+      },
+      headers: {},
+    };
+
+    await handler(req as any, res);
+
+    expect(res.end).toHaveBeenCalled();
+
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(sessionPath, 'session-config.json'), 'utf-8')
+    ) as {
+      providerSettings?: {
+        chatProvider?: string;
+        chatModel?: string;
+      };
+    };
+    expect(persisted.providerSettings?.chatProvider).toBe('codex');
+    expect(persisted.providerSettings?.chatModel).toBe('gpt-5.3-codex');
 
     fs.rmSync(storageRoot, { recursive: true, force: true });
   });

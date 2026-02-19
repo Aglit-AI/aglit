@@ -25,15 +25,11 @@ import { PastedContentInput } from '../PastedContentInput';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
 import { type AttachmentProps, ChatAttachmentControls } from './ChatAttachmentControls';
+import { ProviderSelectorChips, type ProviderSelectorOption } from './ProviderSelectorChips';
 import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
 import { formatFileSize } from './chatInputAttachmentUtils';
 
 export type { AttachmentProps } from './ChatAttachmentControls';
-
-interface ProviderOption {
-  value: Provider;
-  label: string;
-}
 
 export type RecordingState =
   | 'idle'
@@ -81,7 +77,7 @@ export interface QuotaNoticeProps {
 /** Provider selection props (optional) */
 export interface ProviderSelectorProps {
   /** Available provider options */
-  providerOptions: ProviderOption[];
+  providerOptions: ProviderSelectorOption[];
   /** Currently selected provider */
   currentProvider?: Provider;
   /** Callback when provider is changed */
@@ -512,34 +508,19 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     <div className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}>
       {/* Provider selector */}
       {provider?.onProviderChange && provider.currentProvider && (
-        <div className="flex flex-col gap-2">
-          <span className="text-xs font-semibold text-slate-300 uppercase tracking-wide">
-            {t('chat.provider')}
-          </span>
-          <div className="flex gap-2 flex-wrap">
-            {provider.providerOptions.map(option => (
-              <button
-                key={option.value}
-                onClick={() => {
-                  analyticsService.trackEvent('chat_provider_chip_clicked', {
-                    session_id: sessionId,
-                    provider: option.value,
-                  });
-                  provider.onProviderChange!(option.value);
-                }}
-                className={`px-3 py-2 rounded-lg border text-xs font-semibold transition-colors ${
-                  provider.currentProvider === option.value
-                    ? 'border-blue-400/70 bg-blue-500/20 text-blue-100 shadow-[0_0_14px_rgba(59,130,246,0.25)]'
-                    : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:border-blue-400/40 hover:text-blue-100'
-                }`}
-                disabled={isSending || isStreaming}
-                type="button"
-              >
-                {option.label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <ProviderSelectorChips
+          label={t('chat.provider')}
+          options={provider.providerOptions}
+          value={provider.currentProvider}
+          disabled={isSending || isStreaming}
+          onChange={nextProvider => {
+            analyticsService.trackEvent('chat_provider_chip_clicked', {
+              session_id: sessionId,
+              provider: nextProvider,
+            });
+            provider.onProviderChange!(nextProvider);
+          }}
+        />
       )}
 
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>

@@ -227,9 +227,13 @@ export class TerminalService {
   private static readonly SYSTEM_TMP_PATHS: string[] = ['/tmp', '/private/tmp'];
   private static readonly MAX_PTY_BACKLOG_CHARS = 200000;
   private static readonly STREAM_FLUSH_INTERVAL_MS = 50; // Batch chunks for 50ms before flushing
+  private static readonly TERMINAL_BACKLOG_SWEEP_INTERVAL_MS = 60 * 1000;
+  private static readonly MAX_TIMESTAMPED_BACKLOG_FILES = 20;
+  private static readonly MAX_TIMESTAMPED_BACKLOG_AGE_MS = 2 * 24 * 60 * 60 * 1000;
   private activeTerminalStreams = new Set<string>();
   private streamChunkBuffers = new Map<string, string>(); // windowId -> accumulated chunks
   private streamFlushTimers = new Map<string, NodeJS.Timeout>(); // windowId -> flush timer
+  private terminalBacklogSweepByDirectory = new Map<string, number>();
   private rawStreamBuffers = new Map<string, string>();
   private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
   private nodePtyPrewarmStarted = false;
@@ -294,24 +298,24 @@ export class TerminalService {
     agentId: string,
     sessionId: string,
     streamId: string,
-    content: string,
-    timestamp: number
+    content: string
   ): string | undefined {
     if (!content || content.length === 0) {
       return undefined;
     }
 
     try {
-      // Generate a timestamped filename to support multiple frames
-      const backlogFilename = `${streamId}-${timestamp}.ansi`;
+      const backlogFilename = `${streamId}.ansi`;
       const backlogPath = this.storageManager.getFullFilePath(
         ['agents', agentId, 'sessions', sessionId, 'terminal-assets', backlogFilename],
         { ensureParent: true }
       );
+      const terminalAssetsDir = path.dirname(backlogPath);
 
       // Write content to file synchronously
       const fsSync = require('fs');
       fsSync.writeFileSync(backlogPath, content, 'utf-8');
+      this.maybePruneLegacyTimestampedBacklogFiles(terminalAssetsDir, streamId);
 
       // Return the session-assets URI path
       return `/session-assets/${agentId}/${sessionId}/terminal-assets/${backlogFilename}`;
@@ -321,6 +325,69 @@ export class TerminalService {
         error
       );
       return undefined;
+    }
+  }
+
+  private maybePruneLegacyTimestampedBacklogFiles(directory: string, streamId: string): void {
+    const now = Date.now();
+    const key = `${directory}:${streamId}`;
+    const lastSweep = this.terminalBacklogSweepByDirectory.get(key) ?? 0;
+    if (now - lastSweep < TerminalService.TERMINAL_BACKLOG_SWEEP_INTERVAL_MS) {
+      return;
+    }
+    this.terminalBacklogSweepByDirectory.set(key, now);
+    this.pruneLegacyTimestampedBacklogFiles(directory, streamId, now);
+  }
+
+  private pruneLegacyTimestampedBacklogFiles(
+    directory: string,
+    streamId: string,
+    now: number
+  ): void {
+    try {
+      const entries = readdirSync(directory, { withFileTypes: true });
+      const prefix = `${streamId}-`;
+      const candidates: Array<{ filePath: string; mtimeMs: number }> = [];
+
+      for (const entry of entries) {
+        if (!entry.isFile()) {
+          continue;
+        }
+        if (!entry.name.startsWith(prefix) || !entry.name.endsWith('.ansi')) {
+          continue;
+        }
+
+        const filePath = path.join(directory, entry.name);
+        try {
+          const stats = statSync(filePath);
+          if (now - stats.mtimeMs > TerminalService.MAX_TIMESTAMPED_BACKLOG_AGE_MS) {
+            const fsSync = require('fs');
+            fsSync.unlinkSync(filePath);
+            continue;
+          }
+          candidates.push({ filePath, mtimeMs: stats.mtimeMs });
+        } catch {
+          // Ignore races with concurrent cleanup.
+        }
+      }
+
+      candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const toDelete = candidates.slice(TerminalService.MAX_TIMESTAMPED_BACKLOG_FILES);
+      for (const candidate of toDelete) {
+        try {
+          const fsSync = require('fs');
+          fsSync.unlinkSync(candidate.filePath);
+        } catch {
+          // Ignore races with concurrent cleanup.
+        }
+      }
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') {
+        console.warn(
+          `⚠️ [TerminalService] Failed to prune legacy terminal backlog files in ${directory}:`,
+          error
+        );
+      }
     }
   }
 
@@ -2304,8 +2371,7 @@ This README is generated once per session and provides guidance for analyzing te
           streamContext.agentId,
           streamContext.sessionId,
           streamContext.streamId,
-          session.ptyBacklog || '',
-          now
+          session.ptyBacklog || ''
         );
 
         const snapshot: LiveStream = {
@@ -3769,8 +3835,7 @@ This README is generated once per session and provides guidance for analyzing te
           context.agentId,
           context.sessionId,
           context.streamId,
-          session.ptyBacklog,
-          timestamp
+          session.ptyBacklog
         )
       : null;
 
@@ -3847,8 +3912,7 @@ This README is generated once per session and provides guidance for analyzing te
           context.agentId,
           context.sessionId,
           context.streamId,
-          chunk,
-          now
+          chunk
         );
 
         const snapshot: LiveStream = {
@@ -3984,8 +4048,7 @@ This README is generated once per session and provides guidance for analyzing te
             context.agentId,
             context.sessionId,
             context.streamId,
-            session.ptyBacklog,
-            now
+            session.ptyBacklog
           )
         : null;
 

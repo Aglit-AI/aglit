@@ -29,6 +29,10 @@ import { FileStorageManager } from '../core/file-storage-manager';
 
 /** Default max tool response size in bytes (20KB) */
 export const DEFAULT_MAX_TOOL_RESPONSE_SIZE = 20480;
+const FULL_RESPONSE_RETENTION_MAX_FILES = 200;
+const FULL_RESPONSE_RETENTION_MAX_BYTES = 50 * 1024 * 1024;
+const FULL_RESPONSE_RETENTION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const FULL_RESPONSE_RETENTION_SWEEP_INTERVAL_MS = 60 * 1000;
 const RECOMMENDED_TOOL_STOPWORDS = new Set([
   'about',
   'after',
@@ -178,6 +182,7 @@ export class ToolsProviderService {
   private readonly SAMPLE_UTTERANCE_CACHE_TTL_MS = 30000;
   private readonly SAMPLE_UTTERANCE_CACHE_MAX = 200;
   private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
+  private readonly fullResponseSweepByDirectory = new Map<string, number>();
 
   constructor(
     @inject(FirstPartyToolsProviderService)
@@ -220,6 +225,67 @@ export class ToolsProviderService {
       ['agents', context.agentId, 'sessions', context.sessionId],
       { ensureDirectory: false, ensureParent: true }
     );
+  }
+
+  private maybePruneFullResponseArtifacts(fullResponseDir: string): void {
+    const now = Date.now();
+    const lastSweep = this.fullResponseSweepByDirectory.get(fullResponseDir) ?? 0;
+    if (now - lastSweep < FULL_RESPONSE_RETENTION_SWEEP_INTERVAL_MS) {
+      return;
+    }
+    this.fullResponseSweepByDirectory.set(fullResponseDir, now);
+    void this.pruneFullResponseArtifacts(fullResponseDir);
+  }
+
+  private async pruneFullResponseArtifacts(fullResponseDir: string): Promise<void> {
+    try {
+      const entries = await fs.promises.readdir(fullResponseDir, { withFileTypes: true });
+      const now = Date.now();
+      const candidates: Array<{ filePath: string; mtimeMs: number; size: number }> = [];
+
+      for (const entry of entries) {
+        if (!entry.isFile()) {
+          continue;
+        }
+        const filePath = path.join(fullResponseDir, entry.name);
+        try {
+          const stats = await fs.promises.stat(filePath);
+          if (now - stats.mtimeMs > FULL_RESPONSE_RETENTION_MAX_AGE_MS) {
+            await fs.promises.unlink(filePath);
+            continue;
+          }
+          candidates.push({ filePath, mtimeMs: stats.mtimeMs, size: stats.size });
+        } catch {
+          // Ignore races with concurrent writers/cleanup.
+        }
+      }
+
+      let totalBytes = candidates.reduce((sum, item) => sum + item.size, 0);
+      candidates.sort((a, b) => a.mtimeMs - b.mtimeMs);
+
+      while (
+        candidates.length > FULL_RESPONSE_RETENTION_MAX_FILES ||
+        totalBytes > FULL_RESPONSE_RETENTION_MAX_BYTES
+      ) {
+        const oldest = candidates.shift();
+        if (!oldest) {
+          break;
+        }
+        try {
+          await fs.promises.unlink(oldest.filePath);
+          totalBytes -= oldest.size;
+        } catch {
+          // Ignore races with concurrent writers/cleanup.
+        }
+      }
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') {
+        console.warn(
+          `[ToolsProviderService] Failed to prune full response artifacts in ${fullResponseDir}:`,
+          error
+        );
+      }
+    }
   }
 
   /**
@@ -598,8 +664,9 @@ export class ToolsProviderService {
     let fullResponsePath: string | null = null;
     if (sessionPath && context?.id) {
       try {
+        const fullResponseDir = path.join(sessionPath, 'tool-use', 'full-response');
         const fileName = `${this.sanitizeFileToken(context.id)}.full-response.json`;
-        fullResponsePath = path.join(sessionPath, 'tool-use', 'full-response', fileName);
+        fullResponsePath = path.join(fullResponseDir, fileName);
         await fs.promises.mkdir(path.dirname(fullResponsePath), { recursive: true });
         await fs.promises.writeFile(
           fullResponsePath,
@@ -617,6 +684,7 @@ export class ToolsProviderService {
           ),
           'utf-8'
         );
+        this.maybePruneFullResponseArtifacts(fullResponseDir);
       } catch (error) {
         console.warn('[ToolsProviderService] Failed to persist full tool response:', error);
         fullResponsePath = null;
