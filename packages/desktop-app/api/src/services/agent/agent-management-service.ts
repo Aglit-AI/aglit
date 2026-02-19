@@ -5070,26 +5070,9 @@ export class AgentManagementService {
       return false;
     }
 
-    if (this.isCustomInvokeReadOnlyAction(args)) {
-      return false;
-    }
-
-    // Note: camera capture is treated like any other non-autoexecute action.
-    // The remote permission dialog is separate from our tool approval layer.
-
-    // Check auto-execute configuration from schema (x_aglit_ai_autoexecute)
-    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
-    if (overrideAutoExecute !== undefined) {
-      return overrideAutoExecute === false;
-    }
-
-    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
-    if (toolAutoExecute !== undefined) {
-      // Tool is configured for auto-execute - don't require approval
-      return toolAutoExecute === false;
-    }
-
-    // Now apply global approval mode settings as fallback
+    // Apply global approval mode next:
+    // - "none" bypasses all approvals
+    // - "all" forces approval for all tools (except explicit hardcoded and per-agent overrides above)
     if (toolApprovalMode === 'none') {
       return false;
     }
@@ -5097,7 +5080,25 @@ export class AgentManagementService {
       return true;
     }
 
-    // toolApprovalMode === 'read_only' - already handled by auto-execute checks above
+    if (this.isCustomInvokeReadOnlyAction(args)) {
+      return false;
+    }
+
+    // Note: camera capture is treated like any other non-autoexecute action.
+    // The remote permission dialog is separate from our tool approval layer.
+
+    // For "read_only", schema-level auto-execute determines which operations can run without approval.
+    const overrideAutoExecute = this.resolveAutoExecuteSetting(override?.isReadOnly, operation);
+    if (overrideAutoExecute !== undefined) {
+      return overrideAutoExecute === false;
+    }
+
+    const toolAutoExecute = this.resolveAutoExecuteSetting(tool?.isReadOnly, operation);
+    if (toolAutoExecute !== undefined) {
+      return toolAutoExecute === false;
+    }
+
+    // "read_only" fallback: require approval only when an operation is not marked read-only.
     return false;
   }
 

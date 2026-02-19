@@ -26,8 +26,7 @@ export function SmartSummonsStep({
       <div>
         <p className="text-lg font-semibold text-slate-100">Preferences</p>
         <p className="mt-1 text-slate-300">
-          Configure permissions for wake word smart summons. You can change these anytime in System
-          settings.
+          Set how wake word smart summons start and how much approval they require.
         </p>
       </div>
 
@@ -38,7 +37,7 @@ export function SmartSummonsStep({
             : 'border-slate-600/60 bg-slate-800/60 text-slate-200'
         }`}
       >
-        Wake word smart summons are {wakeWordEnabled ? 'enabled' : 'disabled'}.
+        Wake word smart summons are currently {wakeWordEnabled ? 'enabled' : 'disabled'}.
       </div>
 
       <div className="space-y-3">
@@ -47,7 +46,7 @@ export function SmartSummonsStep({
             Wake Word Smart Summons
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Choose whether wake words can start smart summon sessions.
+            Allow wake words to start a new smart summon session.
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <button
@@ -69,10 +68,10 @@ export function SmartSummonsStep({
 
         <section className="rounded-lg border border-slate-700/70 bg-slate-900/45 p-3">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-            Smart Summon Tool Permissions
+            Approval Level
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Choose how tool approvals work during wake word smart summon sessions.
+            Set the default approval policy for tools in smart summon sessions.
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <button
@@ -80,14 +79,14 @@ export function SmartSummonsStep({
               onClick={() => onApprovalModeChange('read_only')}
               className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition ${optionClass(readOnlyModeSelected)}`}
             >
-              Approve Read Only Actions
+              Approve Read-Only Actions
             </button>
             <button
               type="button"
               onClick={() => onApprovalModeChange('all')}
               className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition ${optionClass(!readOnlyModeSelected)}`}
             >
-              Require Approval on All Tools
+              Require Approval for All Tools
             </button>
           </div>
           <div
@@ -97,8 +96,8 @@ export function SmartSummonsStep({
                 : 'border-slate-700/80 bg-slate-900/70 text-slate-300'
             }`}
           >
-            Read Only Actions can allow the agent to read your files and photos during an active
-            session without your approval and can be risky for sensitive information.
+            Read-only actions let the agent view files and photos during an active session without
+            asking first. This can be risky for sensitive information.
           </div>
         </section>
       </div>

@@ -104,6 +104,8 @@ export function UnifiedSetupWizard({
 
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
+  const toolApprovalMode = providerSettingsStore(state => state.toolApprovalMode);
+  const setToolApprovalMode = providerSettingsStore(state => state.setToolApprovalMode);
   const showEnterpriseExtensionSetup = providerSettingsStore(
     state => state.showEnterpriseExtensionSetup
   );
@@ -372,8 +374,8 @@ export function UnifiedSetupWizard({
 
     result.push({
       key: 'smart-summons',
-      label: 'Smart Summons',
-      description: 'Enable wake-word summon or skip for now.',
+      label: 'Preferences',
+      description: 'Set wake word smart summon and tool approval permissions.',
       optional: true,
     });
 
@@ -873,10 +875,20 @@ export function UnifiedSetupWizard({
     }
   }, [checkChromeJsStatus]);
 
-  const handleEnableSmartSummons = useCallback(() => {
-    setSmartSummonsSkipped(false);
-    void setWakeWordSummonEnabled(true);
-  }, [setWakeWordSummonEnabled]);
+  const handleSetSmartSummonsEnabled = useCallback(
+    (enabled: boolean) => {
+      setSmartSummonsSkipped(false);
+      void setWakeWordSummonEnabled(enabled);
+    },
+    [setWakeWordSummonEnabled]
+  );
+
+  const handleSetSmartSummonsApprovalMode = useCallback(
+    (mode: 'all' | 'read_only') => {
+      void setToolApprovalMode(mode);
+    },
+    [setToolApprovalMode]
+  );
 
   const handleOpenIosStore = useCallback(async () => {
     setAnywhereAccessMobileSkipped(true);
@@ -1067,10 +1079,10 @@ export function UnifiedSetupWizard({
       case 'smart-summons':
         return (
           <SmartSummonsStep
-            enabled={wakeWordSummonEnabled}
-            skipped={smartSummonsSkipped}
-            onEnable={handleEnableSmartSummons}
-            advanceLabel={isLastStep ? 'Finish setup' : 'Continue'}
+            wakeWordEnabled={wakeWordSummonEnabled}
+            approvalMode={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
+            onWakeWordEnabledChange={handleSetSmartSummonsEnabled}
+            onApprovalModeChange={handleSetSmartSummonsApprovalMode}
           />
         );
       case 'anywhere-access-mobile':
@@ -1132,7 +1144,8 @@ export function UnifiedSetupWizard({
     handleCopyChromeExtensionsUrl,
     handleCopyChromeWebStoreUrl,
     handleDownloadEnterpriseBundle,
-    handleEnableSmartSummons,
+    handleSetSmartSummonsApprovalMode,
+    handleSetSmartSummonsEnabled,
     handleOpenAndroidStore,
     handleOpenChromeExtensionDetails,
     handleOpenChromeExtensionsPage,
@@ -1141,13 +1154,12 @@ export function UnifiedSetupWizard({
     handleStartChromeJsSetup,
     handleStartGeminiQuickStart,
     isChromeExtensionReady,
-    isLastStep,
     isWindows,
     providerOptions,
     refreshChromeExtensionStatus,
     selectedProvider,
     selectedProviderRequiresCliAuth,
-    smartSummonsSkipped,
+    toolApprovalMode,
     wakeWordSummonEnabled,
   ]);
 

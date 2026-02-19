@@ -179,7 +179,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(resultText).not.toContain('x_aglit_ai_approval_request');
   });
 
-  it('auto-executes Google News/Yahoo News custom actions without approval', async () => {
+  it('auto-executes Google News/Yahoo News custom actions in read_only mode', async () => {
     const harness = await createDesktopAppTestHarness();
     const service = harness.agentManagementService as any;
     const p1CustomTool = {
@@ -215,7 +215,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
       p1CustomTool,
       'p1_custom',
-      'all',
+      'read_only',
       googleArgs
     );
 
@@ -223,7 +223,7 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
       { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
       p1CustomTool,
       'p1_custom',
-      'all',
+      'read_only',
       yahooArgs
     );
 
