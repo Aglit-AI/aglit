@@ -1233,7 +1233,6 @@ export class GeminiAdapter implements ProviderAdapter {
   private enablePreviewFeatures(configDir: string): void {
     try {
       const settingsPath = path.join(configDir, 'settings.json');
-      const oauthPath = path.join(configDir, 'oauth_creds.json');
       let settings: Record<string, any> = {};
       if (fs.existsSync(settingsPath)) {
         settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
@@ -1242,13 +1241,17 @@ export class GeminiAdapter implements ProviderAdapter {
       const current = settings.general?.previewFeatures;
       const hasPreview = current === true;
       const authSelected = settings?.security?.auth?.selectedType;
-      const shouldSetAuth = !authSelected && fs.existsSync(oauthPath);
+      const hasOauthArtifacts = this.hasOauthArtifacts(configDir);
+      const shouldSetAuth = !authSelected && hasOauthArtifacts;
+      const shouldClearStaleAuth = authSelected === 'oauth-personal' && !hasOauthArtifacts;
+      let settingsUpdated = false;
 
       if (!hasPreview) {
         settings.general = {
           ...(settings.general ?? {}),
           previewFeatures: true,
         };
+        settingsUpdated = true;
       }
 
       if (shouldSetAuth) {
@@ -1259,9 +1262,14 @@ export class GeminiAdapter implements ProviderAdapter {
             selectedType: 'oauth-personal',
           },
         };
+        settingsUpdated = true;
       }
 
-      if (hasPreview && !shouldSetAuth) {
+      if (shouldClearStaleAuth && this.clearOauthSelectedType(settings)) {
+        settingsUpdated = true;
+      }
+
+      if (!settingsUpdated) {
         return;
       }
 
@@ -1346,7 +1354,9 @@ export class GeminiAdapter implements ProviderAdapter {
         settings = JSON.parse(fs.readFileSync(hostSettingsPath, 'utf8'));
       }
       let changed = false;
-      if (!settings?.security?.auth?.selectedType) {
+      const hostHasOauthArtifacts = this.hasOauthArtifacts(hostConfigDir);
+      const selectedType = settings?.security?.auth?.selectedType;
+      if (!selectedType && hostHasOauthArtifacts) {
         settings.security = {
           ...(settings.security ?? {}),
           auth: {
@@ -1355,6 +1365,8 @@ export class GeminiAdapter implements ProviderAdapter {
           },
         };
         changed = true;
+      } else if (selectedType === 'oauth-personal' && !hostHasOauthArtifacts) {
+        changed = this.clearOauthSelectedType(settings) || changed;
       }
 
       // Keep runtime deterministic: never let Gemini self-update inside bundled app sessions.
@@ -1381,6 +1393,43 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     return env;
+  }
+
+  private hasOauthArtifacts(configDir: string): boolean {
+    const oauthFiles = ['oauth_creds.json', 'google_accounts.json'];
+    return oauthFiles.some(fileName => fs.existsSync(path.join(configDir, fileName)));
+  }
+
+  private clearOauthSelectedType(settings: Record<string, any>): boolean {
+    if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
+      return false;
+    }
+
+    const nextAuth =
+      settings.security?.auth && typeof settings.security.auth === 'object'
+        ? { ...settings.security.auth }
+        : {};
+    delete nextAuth.selectedType;
+
+    if (Object.keys(nextAuth).length > 0) {
+      settings.security = {
+        ...(settings.security ?? {}),
+        auth: nextAuth,
+      };
+      return true;
+    }
+
+    const nextSecurity =
+      settings.security && typeof settings.security === 'object' ? { ...settings.security } : null;
+    if (nextSecurity) {
+      delete nextSecurity.auth;
+      if (Object.keys(nextSecurity).length > 0) {
+        settings.security = nextSecurity;
+      } else {
+        delete settings.security;
+      }
+    }
+    return true;
   }
 
   prepareSession(
