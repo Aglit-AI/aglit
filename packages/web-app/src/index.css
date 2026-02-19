@@ -246,6 +246,15 @@ h6 {
   }
 }
 
+@keyframes progress-fill {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
 @keyframes orbit {
   0% {
     transform: rotate(0deg) translateX(60px) rotate(0deg);

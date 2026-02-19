@@ -39,109 +39,6 @@ const HERO_BENEFITS = [
 ];
 const HERO_PROOF_POINTS = ['Free Trial', 'No credit card required', 'Local-first control'];
 
-type ShowcaseImageSlide = {
-  id: string;
-  title: string;
-  image: string;
-  imageAlt: string;
-  imageFit: 'cover' | 'contain';
-  imagePosition: string;
-};
-
-type ShowcaseTextSlide = {
-  id: string;
-  title: string;
-  text: string;
-  kind: 'text';
-};
-
-type ShowcaseSlide = ShowcaseImageSlide | ShowcaseTextSlide;
-
-const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
-  return !('kind' in slide);
-};
-
-const SHOWCASE_SLIDES: ShowcaseSlide[] = [
-  {
-    id: 'control-terminal',
-    title: 'Implement features and control your terminal',
-    image: productTerminalUsageScreenshot,
-    imageAlt: 'Aglit AI terminal usage',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'control-browser',
-    title: 'Control your browser',
-    image: productBrowserUsageScreenshot,
-    imageAlt: 'Aglit AI browser usage',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'control-apps',
-    title: 'Control your apps',
-    image: productAppUsageScreenshot,
-    imageAlt: 'Aglit AI app usage',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'secure-approvals',
-    title: 'Secure Approvals for sensitive actions',
-    image: productSecurityScreenshot,
-    imageAlt: 'Aglit AI approval workflow',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'voice-mode',
-    title: 'Voice mode',
-    image: productDashboardScreenshot,
-    imageAlt: 'Aglit AI voice mode interface',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'scheduled-tasks-webhooks',
-    title: 'Scheduled tasks and webhooks',
-    image: productWebhooksTasksScreenshot,
-    imageAlt: 'Aglit AI scheduled tasks and webhooks',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'smart-wake-word-summon',
-    title: 'Smart wake word summon',
-    text: 'Just say "hey Lucas..."',
-    kind: 'text',
-  },
-  {
-    id: 'anywhere-access-phone',
-    title: 'Anywhere access from your phone',
-    image: productMobileUsageScreenshot,
-    imageAlt: 'Aglit AI mobile app interface',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'memory-learning-custom-agents',
-    title: 'Memory, learning, and custom agent creation',
-    image: productMemoryAgentCreationScreenshot,
-    imageAlt: 'Aglit AI dashboard with custom agents',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-  {
-    id: 'integrate-existing-tools-actions',
-    title: 'Integrate with any of your existing tools and actions',
-    image: productToolsScreenshot,
-    imageAlt: 'Aglit browser extension setup',
-    imageFit: 'contain',
-    imagePosition: 'center center',
-  },
-];
-
 const BACKGROUND_SPARKLES = [
   { left: '8%', top: '12%', size: 2.2, opacity: 0.78, delay: '0s', duration: '6.2s' },
   { left: '16%', top: '28%', size: 2.6, opacity: 0.74, delay: '0.7s', duration: '6.8s' },
@@ -161,6 +58,121 @@ const BACKGROUND_SPARKLES = [
   { left: '79%', top: '60%', size: 2.2, opacity: 0.74, delay: '2s', duration: '6.4s' },
   { left: '87%', top: '76%', size: 1.9, opacity: 0.68, delay: '2.4s', duration: '6.9s' },
 ] as const;
+
+type ShowcaseImageSlide = {
+  id: string;
+  title: string;
+  shortTitle: string;
+  image: string;
+  imageAlt: string;
+  imageFit: 'cover' | 'contain';
+  imagePosition: string;
+};
+
+type ShowcaseTextSlide = {
+  id: string;
+  title: string;
+  shortTitle: string;
+  text: string;
+  kind: 'text';
+};
+
+type ShowcaseSlide = ShowcaseImageSlide | ShowcaseTextSlide;
+
+const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
+  return !('kind' in slide);
+};
+
+const SHOWCASE_SLIDES: ShowcaseSlide[] = [
+  {
+    id: 'control-terminal',
+    title: 'Implement features and control your terminal',
+    shortTitle: 'Terminal',
+    image: productTerminalUsageScreenshot,
+    imageAlt: 'Aglit AI terminal usage',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'control-browser',
+    title: 'Control your browser',
+    shortTitle: 'Browser',
+    image: productBrowserUsageScreenshot,
+    imageAlt: 'Aglit AI browser usage',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'control-apps',
+    title: 'Control your apps',
+    shortTitle: 'Apps',
+    image: productAppUsageScreenshot,
+    imageAlt: 'Aglit AI app usage',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'secure-approvals',
+    title: 'Secure Approvals for sensitive actions',
+    shortTitle: 'Approvals',
+    image: productSecurityScreenshot,
+    imageAlt: 'Aglit AI approval workflow',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'voice-mode',
+    title: 'Voice mode',
+    shortTitle: 'Voice',
+    image: productDashboardScreenshot,
+    imageAlt: 'Aglit AI voice mode interface',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'scheduled-tasks-webhooks',
+    title: 'Scheduled tasks and webhooks',
+    shortTitle: 'Tasks',
+    image: productWebhooksTasksScreenshot,
+    imageAlt: 'Aglit AI scheduled tasks and webhooks',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'smart-wake-word-summon',
+    title: 'Smart wake word summon',
+    shortTitle: 'Wake Word',
+    text: 'Just say "hey Lucas..."',
+    kind: 'text',
+  },
+  {
+    id: 'anywhere-access-phone',
+    title: 'Anywhere access from your phone',
+    shortTitle: 'Mobile',
+    image: productMobileUsageScreenshot,
+    imageAlt: 'Aglit AI mobile app interface',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'memory-learning-custom-agents',
+    title: 'Memory, learning, and custom agent creation',
+    shortTitle: 'Memory',
+    image: productMemoryAgentCreationScreenshot,
+    imageAlt: 'Aglit AI dashboard with custom agents',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+  {
+    id: 'integrate-existing-tools-actions',
+    title: 'Integrate with any of your existing tools and actions',
+    shortTitle: 'Tools',
+    image: productToolsScreenshot,
+    imageAlt: 'Aglit browser extension setup',
+    imageFit: 'contain',
+    imagePosition: 'center center',
+  },
+];
 
 function MarketingHomePage() {
   const { t } = useTypedTranslation();
@@ -495,8 +507,9 @@ function MarketingHomePage() {
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
 
   return (
-    <div className="home-page safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-slate-100">
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+    <div className="home-page safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-white">
+      {/* ── Background ── */}
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(circle_at_14%_12%,rgba(59,130,246,0.24),transparent_40%),radial-gradient(circle_at_86%_18%,rgba(56,189,248,0.18),transparent_38%),linear-gradient(to_bottom,rgba(15,23,42,0.52),rgba(2,6,23,0.9))]" />
         <div className="absolute inset-0 opacity-70 bg-[radial-gradient(circle_at_24%_76%,rgba(56,189,248,0.14),transparent_42%),radial-gradient(circle_at_78%_66%,rgba(37,99,235,0.16),transparent_46%),radial-gradient(circle_at_50%_18%,rgba(14,165,233,0.09),transparent_34%)] bg-[length:220%_220%] animate-gradient" />
         <div className="absolute left-[10%] top-[9%] h-[22rem] w-[22rem] rounded-full bg-blue-500/22 blur-[115px] animate-pulse" />
@@ -529,220 +542,250 @@ function MarketingHomePage() {
         <div className="absolute inset-0 bg-[linear-gradient(to_bottom,rgba(15,23,42,0.2),rgba(2,6,23,0.75))]" />
       </div>
 
-      <main
-        id="home"
-        className="relative z-10 flex flex-1 items-start justify-center px-4 pb-24 pt-4 sm:px-6 sm:pb-24 sm:pt-6"
-      >
-        <div className="w-full max-w-6xl space-y-5 sm:space-y-6">
-          <section className="animate-fade-in-up relative overflow-hidden py-2 sm:py-4">
-            <div className="grid items-start gap-8 lg:grid-cols-[1.02fr_0.98fr] lg:gap-10">
-              <div className="space-y-5 sm:space-y-6">
-                <div className="flex items-center">
-                  <LogoBadge className="origin-left scale-90" />
-                </div>
-                <div className="space-y-3.5">
-                  <h1 className="max-w-xl text-4xl font-bold leading-[0.98] tracking-[-0.03em] text-white sm:text-6xl lg:text-[4rem]">
-                    Let your computer{' '}
-                    <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_32px_rgba(56,189,248,0.55)]">
-                      work for you.
-                    </span>
-                  </h1>
-                  <p className="max-w-xl text-base leading-relaxed text-slate-200/95 sm:text-lg">
-                    With Lucas, you can do anything on your computer while staying in control.
-                  </p>
-                </div>
+      {/* ── Sticky Nav ── */}
+      <header className="fixed inset-x-0 top-0 z-50 border-b border-cyan-300/[0.07] bg-slate-950/80 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
+          <LogoBadge className="origin-left scale-90" />
+          {!isMobileApp && (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleDownloadFor('win')}
+                className="hidden items-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-800/60 px-3.5 py-2 text-xs font-medium text-slate-300 transition-all hover:border-slate-400/60 hover:bg-slate-700/60 hover:text-white sm:inline-flex"
+              >
+                <Windows className="h-3.5 w-3.5" />
+                Windows
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownloadFor('mac')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
+              >
+                <Apple className="h-3.5 w-3.5" />
+                Mac
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
 
-                <ul className="grid gap-2">
-                  {HERO_BENEFITS.map(benefit => (
-                    <li
-                      key={benefit}
-                      className="flex items-start gap-3 rounded-lg border border-slate-800/70 bg-slate-950/45 px-3 py-2 text-sm text-slate-200 sm:text-[0.95rem]"
-                    >
-                      <span className="mt-1.5 inline-flex h-2 w-2 shrink-0 rounded-full bg-cyan-300/90 shadow-[0_0_14px_rgba(125,211,252,0.8)]" />
-                      <span>{benefit}</span>
-                    </li>
-                  ))}
-                </ul>
+      {/* ── Main ── */}
+      <main className="relative z-10 flex flex-1 flex-col items-center px-4 pb-28 pt-28 sm:px-6 sm:pt-32">
+        {/* ── Hero ── */}
+        <section className="animate-fade-in-up w-full max-w-4xl text-center">
+          {/* Headline */}
+          <h1 className="mb-5 text-5xl font-black leading-none tracking-[-0.04em] text-white sm:text-6xl lg:text-[5.5rem]">
+            Let your computer <br className="hidden sm:block" />
+            <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
+              work for you.
+            </span>
+          </h1>
 
-                {isMobileApp ? (
-                  <button
-                    type="button"
-                    onClick={startOAuthFlow}
-                    className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-lg border border-cyan-300/35 bg-cyan-500/15 px-4 py-2.5 text-sm font-semibold text-cyan-100 transition-colors duration-200 hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    <span>{t('webApp.loginToContinue')}</span>
-                  </button>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="inline-flex flex-wrap items-center gap-2 rounded-2xl border border-cyan-300/35 bg-slate-950/60 p-2 shadow-[0_20px_46px_-32px_rgba(6,182,212,0.75)] backdrop-blur-sm">
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadFor('mac')}
-                        className="shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-5 text-sm font-semibold text-white shadow-[0_20px_38px_-24px_rgba(56,189,248,0.9)] transition-all duration-200 hover:-translate-y-0.5 hover:border-cyan-100"
-                      >
-                        <Apple className="h-4 w-4" />
-                        <span>Download macOS</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadFor('win')}
-                        className="shine-button inline-flex h-12 items-center gap-2 rounded-xl border border-slate-400/75 bg-gradient-to-r from-slate-900/90 to-slate-800/85 px-5 text-sm font-semibold text-slate-100 shadow-[0_16px_30px_-24px_rgba(71,85,105,0.9)] transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-200/70 hover:from-slate-800/90 hover:to-slate-700/85"
-                      >
-                        <Windows className="h-4 w-4" />
-                        <span>Download Windows</span>
-                      </button>
-                    </div>
-                    <p className="text-xs font-semibold text-cyan-100/95">
-                      Free Trial. Full desktop control with explicit approvals.
-                    </p>
-                  </div>
-                )}
+          {/* Tagline */}
+          <p className="mx-auto mb-10 max-w-lg text-base leading-relaxed text-slate-400 sm:text-lg">
+            With Lucas, you can do anything on your computer while staying in control.
+          </p>
 
-                <div className="flex flex-wrap items-center gap-2 text-[0.74rem] font-medium text-slate-300/90 sm:text-[0.78rem]">
-                  {HERO_PROOF_POINTS.map((point, index) => (
-                    <span key={point} className="inline-flex items-center gap-2">
-                      {index > 0 ? (
-                        <span className="text-slate-500/80" aria-hidden>
-                          •
-                        </span>
-                      ) : null}
-                      <span>{point}</span>
-                    </span>
-                  ))}
-                </div>
-
-                {!isMobileApp && (
-                  <p className="text-xs text-slate-400 sm:text-sm">
-                    By downloading, you agree to our{' '}
-                    <a
-                      href="https://aglit.ai/terms"
-                      className="text-sky-300 underline transition-colors duration-200 hover:text-sky-200"
-                    >
-                      Terms of Service
-                    </a>
-                    ,{' '}
-                    <a
-                      href="https://aglit.ai/privacy"
-                      className="text-sky-300 underline transition-colors duration-200 hover:text-sky-200"
-                    >
-                      Privacy Policy
-                    </a>
-                    , and consent to analytics tracking.
-                  </p>
-                )}
+          {/* CTAs */}
+          {isMobileApp ? (
+            <button
+              type="button"
+              onClick={startOAuthFlow}
+              className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-xl border border-cyan-300/35 bg-cyan-500/15 px-6 py-3 text-sm font-semibold text-cyan-100 transition-all hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>{t('webApp.loginToContinue')}</span>
+            </button>
+          ) : (
+            <div className="flex flex-col items-center gap-4">
+              <div className="flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadFor('mac')}
+                  className="shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-7 text-sm font-semibold text-white shadow-[0_0_40px_rgba(6,182,212,0.4)] transition-all hover:-translate-y-0.5 hover:shadow-[0_0_60px_rgba(6,182,212,0.6)]"
+                >
+                  <Apple className="h-4 w-4" />
+                  Download for Mac
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadFor('win')}
+                  className="inline-flex h-12 items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-800/60 px-7 text-sm font-semibold text-slate-200 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-slate-400/70 hover:bg-slate-700/70 hover:text-white"
+                >
+                  <Windows className="h-4 w-4" />
+                  Download for Windows
+                </button>
               </div>
 
-              <div
-                className="relative mx-auto w-full max-w-[620px]"
-                onMouseEnter={() => setIsShowcasePaused(true)}
-                onMouseLeave={() => setIsShowcasePaused(false)}
-              >
-                <article className="p-1 sm:p-2">
-                  <div className="relative overflow-hidden rounded-2xl border border-cyan-300/32 bg-slate-950/46 shadow-[0_32px_70px_-40px_rgba(6,182,212,0.55)]">
-                    <div className="relative aspect-[16/10]">
-                      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 h-16 bg-gradient-to-b from-slate-950/45 to-transparent" />
-                      <span className="absolute left-3 top-3 z-20 rounded-full border border-cyan-300/40 bg-slate-950/78 px-2 py-0.5 text-[0.62rem] font-semibold uppercase tracking-[0.1em] text-cyan-100">
-                        Live Product
-                      </span>
-                      {isImageSlide(activeSlide) ? (
-                        <img
-                          key={activeSlide.id}
-                          src={activeSlide.image}
-                          alt={activeSlide.imageAlt}
-                          className="h-full w-full transition-all duration-500"
-                          style={{
-                            objectFit: activeSlide.imageFit,
-                            objectPosition: activeSlide.imagePosition,
-                          }}
-                          loading="eager"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(56,189,248,0.2),transparent_45%),radial-gradient(circle_at_80%_80%,rgba(14,165,233,0.2),transparent_45%),linear-gradient(135deg,rgba(15,23,42,0.96),rgba(2,6,23,0.98))] p-8 text-center">
-                          <p className="text-lg font-semibold leading-relaxed text-cyan-100 sm:text-2xl">
-                            {activeSlide.text}
-                          </p>
-                        </div>
-                      )}
-                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/35 via-transparent to-transparent" />
-                    </div>
-                  </div>
+              {/* Proof points */}
+              <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-slate-500">
+                {HERO_PROOF_POINTS.map((point, index) => (
+                  <span key={point} className="inline-flex items-center gap-2">
+                    {index > 0 && <span className="text-slate-700">•</span>}
+                    {point}
+                  </span>
+                ))}
+              </div>
 
-                  <div className="mt-4 flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{activeSlide.title}</p>
-                      <p className="text-xs text-slate-400">
-                        {activeSlideIndex + 1} of {SHOWCASE_SLIDES.length}
+              {/* Legal */}
+              <p className="text-xs text-slate-600">
+                By downloading, you agree to our{' '}
+                <a
+                  href="https://aglit.ai/terms"
+                  className="text-slate-500 underline transition-colors hover:text-slate-400"
+                >
+                  Terms of Service
+                </a>
+                ,{' '}
+                <a
+                  href="https://aglit.ai/privacy"
+                  className="text-slate-500 underline transition-colors hover:text-slate-400"
+                >
+                  Privacy Policy
+                </a>
+                , and consent to analytics tracking.
+              </p>
+            </div>
+          )}
+        </section>
+
+        {/* ── Product Showcase ── */}
+        <section
+          className="mt-20 w-full max-w-6xl"
+          onMouseEnter={() => setIsShowcasePaused(true)}
+          onMouseLeave={() => setIsShowcasePaused(false)}
+        >
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-8">
+            {/* Left: feature list */}
+            <div className="flex shrink-0 flex-col lg:w-64 xl:w-72">
+              {SHOWCASE_SLIDES.map((slide, index) => {
+                const isActive = index === activeSlideIndex;
+                return (
+                  <button
+                    key={slide.id}
+                    type="button"
+                    onClick={() => setActiveSlideIndex(index)}
+                    className={`group w-full rounded-xl border px-4 py-3 text-left transition-all duration-200 ${
+                      isActive
+                        ? 'border-cyan-400/20 bg-cyan-500/[0.07]'
+                        : 'border-transparent hover:bg-white/[0.03]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span
+                        className={`mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full transition-all duration-300 ${
+                          isActive
+                            ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.9)]'
+                            : 'bg-slate-700 group-hover:bg-slate-500'
+                        }`}
+                      />
+                      <p
+                        className={`text-sm leading-snug transition-colors duration-200 ${
+                          isActive
+                            ? 'font-semibold text-white'
+                            : 'font-medium text-slate-500 group-hover:text-slate-400'
+                        }`}
+                      >
+                        {isActive ? slide.title : slide.shortTitle}
                       </p>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      {SHOWCASE_SLIDES.map((slide, index) => {
-                        const isActive = index === activeSlideIndex;
-                        return (
-                          <button
-                            key={slide.id}
-                            type="button"
-                            onClick={() => setActiveSlideIndex(index)}
-                            className={`h-2.5 rounded-full transition-all duration-200 ${
-                              isActive ? 'w-6 bg-cyan-300' : 'w-2.5 bg-slate-600 hover:bg-slate-400'
-                            }`}
-                            aria-label={`Show ${slide.title}`}
-                          />
-                        );
-                      })}
-                    </div>
-                  </div>
+                    {isActive && (
+                      <div className="ml-[18px] mt-2.5 h-[2px] overflow-hidden rounded-full bg-white/[0.07]">
+                        <div
+                          key={`progress-${activeSlideIndex}`}
+                          className="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400"
+                          style={{
+                            animation: 'progress-fill 5s linear forwards',
+                            animationPlayState: isShowcasePaused ? 'paused' : 'running',
+                          }}
+                        />
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
-                  <div className="mt-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
-                    {SHOWCASE_SLIDES.map((slide, index) => {
-                      const isActive = index === activeSlideIndex;
-                      return (
-                        <button
-                          key={`preview-${slide.id}`}
-                          type="button"
-                          onClick={() => setActiveSlideIndex(index)}
-                          className={`relative w-24 shrink-0 overflow-hidden rounded-lg transition-all duration-200 sm:w-[6.6rem] ${
-                            isActive
-                              ? 'scale-[1.02] ring-1 ring-cyan-300/55 opacity-100'
-                              : 'opacity-70 hover:scale-[1.01] hover:opacity-100'
-                          }`}
-                          aria-label={`Preview ${slide.title}`}
-                        >
-                          <div className="aspect-[16/10] bg-slate-900/35">
-                            {isImageSlide(slide) ? (
-                              <img
-                                src={slide.image}
-                                alt={slide.imageAlt}
-                                className="h-full w-full"
-                                style={{
-                                  objectFit: slide.imageFit,
-                                  objectPosition: slide.imagePosition,
-                                }}
-                                loading="lazy"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center bg-[linear-gradient(135deg,rgba(30,41,59,0.95),rgba(2,6,23,0.98))] px-2 text-center">
-                                <span className="text-[0.62rem] font-semibold leading-tight text-cyan-100">
-                                  {slide.text}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          <span className="pointer-events-none absolute inset-x-1 bottom-1 truncate rounded bg-slate-950/62 px-1 py-0.5 text-[0.55rem] font-medium text-slate-200">
-                            {slide.title}
-                          </span>
-                        </button>
-                      );
-                    })}
+            {/* Right: screenshot */}
+            <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.08] shadow-[0_0_0_1px_rgba(56,189,248,0.04),0_30px_80px_-20px_rgba(6,182,212,0.15),0_40px_80px_-20px_rgba(0,0,0,0.6)]">
+              <div className="relative aspect-[16/10] bg-slate-900/80">
+                {isImageSlide(activeSlide) ? (
+                  <img
+                    key={activeSlide.id}
+                    src={activeSlide.image}
+                    alt={activeSlide.imageAlt}
+                    className="h-full w-full transition-opacity duration-500"
+                    style={{
+                      objectFit: activeSlide.imageFit,
+                      objectPosition: activeSlide.imagePosition,
+                    }}
+                    loading="eager"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(56,189,248,0.15),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(14,165,233,0.12),transparent_50%),linear-gradient(135deg,rgba(15,23,42,0.98),rgba(2,6,23,0.99))] p-8 text-center">
+                    <p className="text-2xl font-bold text-cyan-100">{activeSlide.text}</p>
                   </div>
-                </article>
+                )}
+                <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/[0.05]" />
               </div>
             </div>
-          </section>
-        </div>
+          </div>
+        </section>
+
+        {/* ── Features ── */}
+        <section className="mt-28 w-full max-w-5xl">
+          <div className="mb-12 text-center">
+            <h2 className="mb-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
+              Full control. Full trust.
+            </h2>
+            <p className="text-sm text-slate-500 sm:text-base">
+              Lucas does the work — you stay in command.
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            {HERO_BENEFITS.map((benefit, index) => (
+              <div
+                key={benefit}
+                className="group rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 transition-all duration-200 hover:border-cyan-500/20 hover:bg-cyan-500/[0.03]"
+              >
+                <div className="mb-4 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-400/20">
+                  {index === 0 && (
+                    <svg
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      className="h-4.5 w-4.5 h-[18px] w-[18px]"
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M10 1.944A11.954 11.954 0 0 1 2.166 5C2.056 5.649 2 6.319 2 7c0 5.225 3.34 9.67 8 11.317C14.66 16.67 18 12.225 18 7c0-.682-.057-1.35-.166-2.001A11.954 11.954 0 0 1 10 1.944ZM11 14a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm0-7a1 1 0 1 0-2 0v3a1 1 0 1 0 2 0V7Z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  )}
+                  {index === 1 && (
+                    <svg viewBox="0 0 20 20" fill="currentColor" className="h-[18px] w-[18px]">
+                      <path
+                        fillRule="evenodd"
+                        d="M10 1a4.5 4.5 0 0 0-4.5 4.5V9H5a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2h-.5V5.5A4.5 4.5 0 0 0 10 1Zm3 8V5.5a3 3 0 1 0-6 0V9h6Z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  )}
+                  {index === 2 && (
+                    <svg viewBox="0 0 20 20" fill="currentColor" className="h-[18px] w-[18px]">
+                      <path d="M10 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM3.465 14.493a1.23 1.23 0 0 0 .41 1.412A9.957 9.957 0 0 0 10 18c2.31 0 4.438-.784 6.131-2.1.43-.333.604-.903.408-1.41a7.002 7.002 0 0 0-13.074.003Z" />
+                    </svg>
+                  )}
+                </div>
+                <p className="text-sm leading-relaxed text-slate-300">{benefit}</p>
+              </div>
+            ))}
+          </div>
+        </section>
       </main>
 
-      <Footer fixed />
+      <Footer />
     </div>
   );
 }
