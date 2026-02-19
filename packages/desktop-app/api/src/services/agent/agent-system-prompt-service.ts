@@ -25,14 +25,15 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary, followUpSuggestions (1-6), and memory rewrite (<=5KB) if enabled. finalMessage is the only user-visible output.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
   'Call p1_system respond_to_user with summary and followUpSuggestions.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =
-  'Memory rewrite <=5KB via p1_system respond_to_user. Include session IDs, files, and reusable context.';
-const MEMORY_GUIDELINES_COMPACT = 'Memory <=5KB; reusable context.';
+  'Memory is optional and should only be updated when it changed. Prefer additive globalMemoryUpdates (create/update/delete by id); use memories full-rewrite only as legacy fallback. Keep total global memory <=5KB and store reusable context only.';
+const MEMORY_GUIDELINES_COMPACT =
+  'Memory optional; update only when changed. Prefer globalMemoryUpdates patch ops; keep <=5KB.';
 
 const MARKDOWN_MATH_GUIDANCE =
   'Math formatting: Use ```math code blocks for block equations and `math:expression` in inline code for inline equations. Do NOT use $ or $$ delimiters for mathâ€”they will not render.';
@@ -930,12 +931,12 @@ export function buildSystemPromptWithAssets(
       ? FINALIZE_MESSAGE_DESCRIPTION_COMPACT
       : FINALIZE_MESSAGE_DESCRIPTION;
     const respondToUserDescription = memoryEnabled
-      ? `${baseFinalize}\n- Because this agent's memory is enabled, p1_system respond_to_user will fail unless you include the \`memories\` rewrite (<=5KB).`
+      ? `${baseFinalize}\n- Memory updates are optional. Only include them when memory changed; prefer \`globalMemoryUpdates\` patch operations over full \`memories\` rewrites.`
       : baseFinalize;
     parts.push(`Evaluation Tool Instructions:\n${respondToUserDescription}`);
   }
 
-  // Memory guidelines are always included when the agent allows memory rewrites
+  // Memory guidelines are always included when the agent allows memory updates
   if (memoryEnabled) {
     const memoryGuidance = MEMORY_GUIDELINES_COMPACT;
     parts.push(`Memory Guidelines:\n${memoryGuidance}`);

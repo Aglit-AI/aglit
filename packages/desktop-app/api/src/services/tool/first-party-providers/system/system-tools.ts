@@ -13,6 +13,7 @@ import {
   CallToolResult,
   EntityMemory,
   ExtendedJSONSchema,
+  GlobalMemoryOperation,
   type LiveStream,
   type LiveStreamSubtitleTrack,
   P1ChatInput,
@@ -34,7 +35,11 @@ import {
 import { PathManager } from '../../../../utils/path-manager';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
-import { readAgentMemories, writeAgentMemories } from '../../../agent/agent-memory-storage';
+import {
+  applyAgentGlobalMemoryUpdates,
+  readAgentMemories,
+  writeAgentMemories,
+} from '../../../agent/agent-memory-storage';
 import {
   buildSystemPromptWithAssets,
   type OpenAppInfo,
@@ -946,8 +951,8 @@ export class SystemToolsProvider {
         memorySection,
         '',
         memoryText
-          ? 'Use `p1_system` with action `respond_to_user` to revise these memories and keep them fresh for future sessions.'
-          : 'Call `p1_system` with action `respond_to_user` and include a new memory rewrite (<=5KB) so the agent can remember this session.',
+          ? 'Optionally use `p1_system` with action `respond_to_user` to add/update/delete global memories when you learn durable preferences.'
+          : 'Global memories are empty. Add them only when you learn durable preferences worth reusing.',
         '',
         '**Session Storage:**',
         '',
@@ -1471,6 +1476,8 @@ export class SystemToolsProvider {
         overallScore,
         subscores,
         memories: memoriesInput,
+        globalMemoryUpdates: camelGlobalMemoryUpdatesInput,
+        global_memory_updates: legacyGlobalMemoryUpdatesInput,
         appSpecificMemories: appSpecificMemoriesInput,
         websiteSpecificMemories: websiteSpecificMemoriesInput,
         followUpSuggestions: camelFollowUpInput,
@@ -1587,11 +1594,37 @@ export class SystemToolsProvider {
 
       const followUpSuggestions = this.sanitizeFollowUpSuggestions(followUpInput);
       const targetAgent = await this.agentService.getAgent(targetAgentId).catch(() => null);
+      const globalMemoryUpdatesInput =
+        camelGlobalMemoryUpdatesInput ?? (legacyGlobalMemoryUpdatesInput as unknown);
+      const normalizedGlobalMemoryUpdates =
+        this.normalizeGlobalMemoryUpdates(globalMemoryUpdatesInput);
+      let resolvedGlobalMemoryText: string | undefined;
 
       if (targetAgentId !== 'unknown') {
         try {
-          if (typeof memoriesInput === 'string' && targetAgent?.memoryEnabled !== false) {
-            await writeAgentMemories(targetAgentId, memoriesInput.trim());
+          if (targetAgent?.memoryEnabled !== false) {
+            if (normalizedGlobalMemoryUpdates.length > 0) {
+              const globalMemoryResult = await applyAgentGlobalMemoryUpdates(
+                targetAgentId,
+                normalizedGlobalMemoryUpdates
+              );
+              resolvedGlobalMemoryText = globalMemoryResult.text ?? undefined;
+            } else if (typeof memoriesInput === 'string') {
+              const trimmedMemory = memoriesInput.trim();
+              if (trimmedMemory.length > 0) {
+                const existingMemory = await readAgentMemories(targetAgentId).catch(() => null);
+                if ((existingMemory || '').trim() !== trimmedMemory) {
+                  await writeAgentMemories(targetAgentId, trimmedMemory);
+                }
+                resolvedGlobalMemoryText = trimmedMemory;
+              } else {
+                resolvedGlobalMemoryText =
+                  (await readAgentMemories(targetAgentId).catch(() => null)) ?? undefined;
+              }
+            } else {
+              resolvedGlobalMemoryText =
+                (await readAgentMemories(targetAgentId).catch(() => null)) ?? undefined;
+            }
           }
 
           if (Array.isArray(appSpecificMemoriesInput) && appSpecificMemoriesInput.length > 0) {
@@ -1949,7 +1982,7 @@ export class SystemToolsProvider {
               summary: typeof summary === 'string' ? summary : undefined,
               finalMessage:
                 typeof resolvedFinalMessage === 'string' ? resolvedFinalMessage.trim() : undefined,
-              memories: typeof memoriesInput === 'string' ? memoriesInput.trim() : undefined,
+              memories: resolvedGlobalMemoryText,
               feedback: typeof feedback === 'string' ? feedback : undefined,
               overallScore: overallScore ?? undefined,
               subscores: resolvedSubscores ?? undefined,
@@ -4795,6 +4828,10 @@ export class SystemToolsProvider {
     }
 
     return normalized;
+  }
+
+  private normalizeGlobalMemoryUpdates(rawUpdates: unknown): GlobalMemoryOperation[] {
+    return this.normalizeMemoryOperations(rawUpdates);
   }
 
   private normalizeAppMemoryUpdates(rawUpdates: unknown): AppMemoryUpdate[] {

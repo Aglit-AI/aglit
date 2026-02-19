@@ -353,21 +353,34 @@ export abstract class ChatInvocationTool extends BaseTool {
       throw new Error('Provider invocation failed');
     }
 
-    // Read the last assistant message from the conversation log
-    const history = loadConversationHistory({
-      agentId: params.agentId,
-      sessionId: params.sessionId,
-      limit: 50,
-    });
+    // Read the last assistant message from the conversation log.
+    // Allow a short grace window for async log flushes after stream completion.
+    const responsePollTimeoutMs = 5000;
+    const responsePollIntervalMs = 200;
+    const pollStart = Date.now();
 
-    // Find the last assistant message
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (history[i].role === 'assistant' && history[i].content.trim()) {
-        return history[i].content;
+    while (Date.now() - pollStart <= responsePollTimeoutMs) {
+      const history = loadConversationHistory({
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        limit: 50,
+      });
+
+      for (let i = history.length - 1; i >= 0; i--) {
+        if (history[i].role === 'assistant' && history[i].content.trim()) {
+          return history[i].content;
+        }
       }
+
+      if (Date.now() - pollStart >= responsePollTimeoutMs) {
+        break;
+      }
+      await new Promise(resolve => setTimeout(resolve, responsePollIntervalMs));
     }
 
-    throw new Error('Provider finished without returning any assistant response.');
+    throw new Error(
+      `Provider finished without returning any assistant response. sessionId=${params.sessionId} provider=${params.provider}`
+    );
   }
 }
 

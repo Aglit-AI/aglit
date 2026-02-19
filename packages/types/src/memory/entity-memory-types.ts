@@ -45,6 +45,29 @@ export interface WebsiteMemoryUpdate {
 }
 
 /**
+ * Global cross-session memory operation for respond_to_user tool.
+ * Used to create, update, or delete global memories by ID.
+ */
+export interface GlobalMemoryOperation {
+  /** Memory ID - include to update existing, omit to create new */
+  id?: string;
+  /** Memory content */
+  content: string;
+  /** Set to true to delete this memory by ID */
+  delete?: boolean;
+}
+
+/**
+ * Stored global memory record.
+ */
+export interface GlobalMemoryRecord {
+  id: string;
+  content: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
  * Storage structure for all app memories.
  * EntityMemory is imported from @aglit-ai/types (generated from YAML).
  */

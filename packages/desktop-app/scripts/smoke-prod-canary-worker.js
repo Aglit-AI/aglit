@@ -205,26 +205,93 @@ function getGeminiAuthArtifactMtimeMs(smokeUserData) {
   return latestMtime;
 }
 
-function getGeminiCliProcessCount() {
-  if (process.platform === 'win32') {
-    // Keep Windows behavior unchanged when process enumeration is unavailable.
-    return 0;
+function getSmokeGeminiCliPathHint() {
+  const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+  if (!resourcesRoot) {
+    return '';
   }
   try {
-    const result = spawnSync('pgrep', ['-f', '@google/gemini-cli/dist/index.js'], {
+    return path.join(
+      path.resolve(resourcesRoot),
+      'app.asar.unpacked',
+      'node_modules',
+      '@google',
+      'gemini-cli',
+      'dist',
+      'index.js'
+    );
+  } catch {
+    return '';
+  }
+}
+
+function listGeminiCliProcesses() {
+  if (process.platform === 'win32') {
+    return [];
+  }
+  const hintPath = getSmokeGeminiCliPathHint();
+  try {
+    const result = spawnSync('ps', ['-axo', 'pid=,args='], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     if (result.status !== 0 || typeof result.stdout !== 'string') {
-      return 0;
+      return [];
     }
     return result.stdout
       .split('\n')
       .map(line => line.trim())
-      .filter(Boolean).length;
+      .filter(Boolean)
+      .map(line => {
+        const match = line.match(/^(\d+)\s+(.+)$/);
+        if (!match) return null;
+        const pid = Number(match[1]);
+        const args = match[2];
+        if (!Number.isInteger(pid) || pid <= 0 || !args) {
+          return null;
+        }
+        return { pid, args };
+      })
+      .filter(Boolean)
+      .filter(entry => entry.args.includes('@google/gemini-cli/dist/index.js'))
+      .filter(entry => !hintPath || entry.args.includes(hintPath));
   } catch {
+    return [];
+  }
+}
+
+function getGeminiCliProcessCount() {
+  return listGeminiCliProcesses().length;
+}
+
+async function terminateGeminiCliProcesses(reason = 'cleanup') {
+  if (process.platform === 'win32') {
     return 0;
   }
+  const processes = listGeminiCliProcesses();
+  if (processes.length === 0) {
+    return 0;
+  }
+  console.warn(
+    `[smoke-prod-canary-worker] WARN: terminating ${processes.length} Gemini CLI process(es) after ${reason}: ${processes
+      .map(entry => entry.pid)
+      .join(', ')}`
+  );
+  for (const entry of processes) {
+    try {
+      process.kill(entry.pid, 'SIGTERM');
+    } catch {}
+  }
+  await sleep(800);
+  const survivors = listGeminiCliProcesses().filter(entry =>
+    processes.some(processInfo => processInfo.pid === entry.pid)
+  );
+  for (const entry of survivors) {
+    try {
+      process.kill(entry.pid, 'SIGKILL');
+    } catch {}
+  }
+  return processes.length;
 }
 
 function extractJsonText(result) {
@@ -1179,6 +1246,38 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   const geminiProcessBaselineCount = isGeminiProvider ? getGeminiCliProcessCount() : 0;
 
   let windowId = '';
+  const cleanupProviderLoginTerminal = async () => {
+    if (!windowId) {
+      return;
+    }
+    const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+    const cleanupInputs = ['\u0003', '\u0003', `exit${lineBreak}`];
+    for (const payload of cleanupInputs) {
+      try {
+        await writeSetupTerminalInput({ local, windowId, data: payload });
+      } catch {
+        // Ignore cleanup write failures.
+      }
+      await sleep(120);
+    }
+    if (isGeminiProvider) {
+      const settleDeadline = Date.now() + 2500;
+      while (Date.now() < settleDeadline) {
+        if (getGeminiCliProcessCount() <= geminiProcessBaselineCount) {
+          break;
+        }
+        await sleep(200);
+      }
+      const remaining = getGeminiCliProcessCount();
+      if (remaining > geminiProcessBaselineCount) {
+        await terminateGeminiCliProcesses('provider OAuth canary cleanup');
+      }
+    }
+  };
+  const finishPass = async message => {
+    await cleanupProviderLoginTerminal();
+    ok(message);
+  };
   try {
     let loginResponse = null;
     if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
@@ -1255,7 +1354,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
       browserLaunchHintPattern.test(readyPhaseHistory) ||
       readyPhaseMatchedUrl
     ) {
-      ok(
+      await finishPass(
         `provider OAuth canary passed during startup (${providerId}, mode=${requestedMode}${
           readyPhaseMatchedUrl ? `, url=${readyPhaseMatchedUrl}` : ''
         })`
@@ -1393,7 +1492,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
       const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
       const geminiProcessCount = getGeminiCliProcessCount();
       if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
-        ok(
+        await finishPass(
           `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-artifact-updated)`
         );
         return;
@@ -1408,7 +1507,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
         geminiProcessCount > 0 &&
         geminiProcessCount >= geminiProcessBaselineCount
       ) {
-        ok(
+        await finishPass(
           `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-process-alive)`
         );
         return;
@@ -1420,7 +1519,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     );
   }
 
-  ok(
+  await finishPass(
     `provider OAuth canary passed (${providerId}, mode=${requestedMode}${
       matchedUrl ? `, url=${matchedUrl}` : ''
     })`
@@ -1996,79 +2095,95 @@ async function runGeminiHelloCanary({ agentId }) {
 
   ok(`starting Gemini hello canary (${attempts} attempt${attempts === 1 ? '' : 's'})`);
 
+  let lastFailureMessage = 'Unknown Gemini hello canary failure';
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const chatSessionId = `smoke-gemini-hello-${Date.now()}-${attempt}`;
-    const response = await executeTool({
-      agentId,
-      timeoutMs,
-      request: {
-        jsonrpc: '2.0',
-        id: `smoke-gemini-hello-${Date.now()}-${attempt}`,
-        params: {
-          name: 'p1_chat',
-          arguments: {
-            action: 'send_message',
-            agent_id: agentId,
-            provider: 'gemini',
-            message: 'hello',
-            await_response: true,
-            x_aglit_ai_tool_reason:
-              'Smoke: verify Gemini first chat message returns assistant output',
+    try {
+      const response = await executeTool({
+        agentId,
+        timeoutMs,
+        request: {
+          jsonrpc: '2.0',
+          id: `smoke-gemini-hello-${Date.now()}-${attempt}`,
+          params: {
+            name: 'p1_chat',
+            arguments: {
+              action: 'send_message',
+              agent_id: agentId,
+              provider: 'gemini',
+              message: 'hello',
+              await_response: true,
+              x_aglit_ai_tool_reason:
+                'Smoke: verify Gemini first chat message returns assistant output',
+            },
           },
+          context: { agentId, sessionId: chatSessionId },
         },
-        context: { agentId, sessionId: chatSessionId },
-      },
-    });
+      });
 
-    const initialResult = extractCallToolResult(response);
-    const result = await resolveDeferredToolResultIfNeeded({
-      callToolResult: initialResult,
-      timeoutMs,
-    });
-    if (!result || result.isError) {
-      const detail = result ? extractJsonText(result) : '';
-      fail(
-        `Gemini hello canary failed on attempt ${attempt}/${attempts}${detail ? `: ${detail.slice(0, 500)}` : ''}`
+      const initialResult = extractCallToolResult(response);
+      const result = await resolveDeferredToolResultIfNeeded({
+        callToolResult: initialResult,
+        timeoutMs,
+      });
+      if (!result || result.isError) {
+        const detail = result ? extractJsonText(result) : '';
+        throw new Error(
+          `Gemini hello canary failed on attempt ${attempt}/${attempts}${detail ? `: ${detail.slice(0, 500)}` : ''}`
+        );
+      }
+
+      const outputText = extractJsonText(result).trim();
+      if (!outputText) {
+        throw new Error(
+          `Gemini hello canary returned empty assistant output on attempt ${attempt}/${attempts}. sessionId=${chatSessionId}`
+        );
+      }
+
+      const normalized = outputText.toLowerCase();
+      if (
+        normalized.includes('timed out waiting') ||
+        normalized.includes('timeout waiting') ||
+        normalized.includes('no response')
+      ) {
+        throw new Error(
+          `Gemini hello canary saw timeout-like output on attempt ${attempt}/${attempts}. output="${outputText.slice(0, 500)}"`
+        );
+      }
+
+      const meta = result && typeof result._meta === 'object' ? result._meta : null;
+      const providerInMeta =
+        meta && typeof meta.provider === 'string' ? meta.provider.trim().toLowerCase() : '';
+      if (providerInMeta && providerInMeta !== 'gemini') {
+        throw new Error(
+          `Gemini hello canary used unexpected provider "${providerInMeta}" on attempt ${attempt}/${attempts}`
+        );
+      }
+
+      const resolvedSessionId =
+        meta && typeof meta.sessionId === 'string' && meta.sessionId.trim()
+          ? meta.sessionId.trim()
+          : '';
+      ok(
+        `Gemini hello canary attempt ${attempt}/${attempts} passed${
+          resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
+        }`
       );
+      return;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      lastFailureMessage = errorMessage;
+      await terminateGeminiCliProcesses(`Gemini hello attempt ${attempt}/${attempts} failure`);
+      if (attempt < attempts) {
+        console.warn(
+          `[smoke-prod-canary-worker] WARN: Gemini hello attempt ${attempt}/${attempts} failed: ${errorMessage}`
+        );
+        await sleep(1500);
+        continue;
+      }
     }
-
-    const outputText = extractJsonText(result).trim();
-    if (!outputText) {
-      fail(
-        `Gemini hello canary returned empty assistant output on attempt ${attempt}/${attempts}. sessionId=${chatSessionId}`
-      );
-    }
-
-    const normalized = outputText.toLowerCase();
-    if (
-      normalized.includes('timed out waiting') ||
-      normalized.includes('timeout waiting') ||
-      normalized.includes('no response')
-    ) {
-      fail(
-        `Gemini hello canary saw timeout-like output on attempt ${attempt}/${attempts}. output="${outputText.slice(0, 500)}"`
-      );
-    }
-
-    const meta = result && typeof result._meta === 'object' ? result._meta : null;
-    const providerInMeta =
-      meta && typeof meta.provider === 'string' ? meta.provider.trim().toLowerCase() : '';
-    if (providerInMeta && providerInMeta !== 'gemini') {
-      fail(
-        `Gemini hello canary used unexpected provider "${providerInMeta}" on attempt ${attempt}/${attempts}`
-      );
-    }
-
-    const resolvedSessionId =
-      meta && typeof meta.sessionId === 'string' && meta.sessionId.trim()
-        ? meta.sessionId.trim()
-        : '';
-    ok(
-      `Gemini hello canary attempt ${attempt}/${attempts} passed${
-        resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
-      }`
-    );
   }
+  fail(lastFailureMessage);
 }
 
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {

@@ -183,7 +183,24 @@ p1_system:
               additionalProperties: false
           memories:
             type: string
-            description: "Global memory for cross-app knowledge."
+            description: "Legacy full global-memory rewrite (optional). Prefer globalMemoryUpdates for patch-style updates."
+          globalMemoryUpdates:
+            type: array
+            description: "Patch-style global memory operations (create/update/delete by id). Preferred over memories full rewrite."
+            items:
+              type: object
+              properties:
+                id:
+                  type: string
+                  description: "Memory ID. Include to update/delete an existing memory."
+                content:
+                  type: string
+                  description: "Memory content. Required for create/update; ignored for delete."
+                delete:
+                  type: boolean
+                  description: "Set true with id to delete that memory."
+              required: [ content ]
+              additionalProperties: false
           appSpecificMemories:
             type: array
             items:

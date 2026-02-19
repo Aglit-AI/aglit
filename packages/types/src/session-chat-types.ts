@@ -1,4 +1,5 @@
 import type { LiveStream, WindowIdentity } from './live-stream-types';
+import type { GlobalMemoryOperation } from './memory/entity-memory-types';
 import type { ProviderModelSettings } from './provider-types';
 
 // ============================================================================
@@ -647,6 +648,7 @@ export interface SystemFinalizeArguments {
   overallScore: number;
   followUpSuggestions: string[];
   bugs: SessionBugReport[];
+  globalMemoryUpdates?: GlobalMemoryOperation[];
   memories?: string;
   x_aglit_ai_tool_reason?: string;
 }

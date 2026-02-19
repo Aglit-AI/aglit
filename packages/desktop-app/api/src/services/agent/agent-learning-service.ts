@@ -2,10 +2,11 @@ import * as fs from 'fs/promises';
 import * as path from 'path';
 
 import {
-  isHiddenAgentId,
   AgentConfig,
   AgentScenario,
   CallToolResult,
+  GlobalMemoryOperation,
+  isHiddenAgentId,
   sanitizeBugReports,
   SessionBugReport,
 } from '@aglit-ai/types';
@@ -17,7 +18,11 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { normalizeSampleUtterances } from '../tool/sample-utterance-matching-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { AgentManagementService } from './agent-management-service';
-import { writeAgentMemories } from './agent-memory-storage';
+import {
+  applyAgentGlobalMemoryUpdates,
+  readAgentMemories,
+  writeAgentMemories,
+} from './agent-memory-storage';
 import { readSuggestedPhrases, writeSuggestedPhrases } from './agent-suggested-phrases-storage';
 import { AgentScenarioService } from './agent-scenario-service';
 import { SystemSettingsService } from '../system-settings-service';
@@ -83,6 +88,7 @@ interface LearningEvaluationOutput {
 
 interface LearningOutput {
   memory?: string;
+  globalMemoryUpdates?: GlobalMemoryOperation[];
   examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
   introductionPhrases?: string[];
   shortcuts?: ShortcutSuggestion[];
@@ -366,7 +372,12 @@ export class AgentLearningService {
       updates.evaluation = true;
     }
 
-    const memoryText = await this.applyMemoryUpdates(agentConfig, entry, output.memory);
+    const memoryText = await this.applyMemoryUpdates(
+      agentConfig,
+      entry,
+      output.memory,
+      output.globalMemoryUpdates
+    );
     if (memoryText) {
       updates.memories = true;
       const suggestedPhrasesUpdated = await this.applySuggestedPhraseUpdates(
@@ -404,13 +415,65 @@ export class AgentLearningService {
     return { applied: Object.keys(updates).length > 0, updates };
   }
 
+  private normalizeGlobalMemoryUpdates(input: unknown): GlobalMemoryOperation[] {
+    if (!Array.isArray(input)) {
+      return [];
+    }
+
+    const normalized: GlobalMemoryOperation[] = [];
+    for (const rawEntry of input) {
+      if (!rawEntry || typeof rawEntry !== 'object') {
+        continue;
+      }
+      const entry = rawEntry as Record<string, unknown>;
+      const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const content = typeof entry.content === 'string' ? entry.content.trim() : '';
+      const shouldDelete = entry.delete === true;
+
+      if (shouldDelete) {
+        if (!id) {
+          continue;
+        }
+        normalized.push({ id, content: '', delete: true });
+        continue;
+      }
+
+      if (!content) {
+        continue;
+      }
+      normalized.push(id ? { id, content } : { content });
+    }
+
+    return normalized;
+  }
+
   private async applyMemoryUpdates(
     agentConfig: AgentConfig,
     entry: PendingLearningSession,
-    learnedMemory: string | undefined
+    learnedMemory: string | undefined,
+    learnedGlobalMemoryUpdates: unknown
   ): Promise<string | null> {
     if (agentConfig.memoryEnabled === false) {
       return null;
+    }
+
+    const globalMemoryUpdates = this.normalizeGlobalMemoryUpdates(learnedGlobalMemoryUpdates);
+    if (globalMemoryUpdates.length > 0) {
+      try {
+        const before = await readAgentMemories(agentConfig.id);
+        const updated = await applyAgentGlobalMemoryUpdates(agentConfig.id, globalMemoryUpdates);
+        const after = updated.text?.trim() || '';
+        if ((before || '').trim() === after) {
+          return null;
+        }
+        return updated.text;
+      } catch (error) {
+        console.warn(
+          `⚠️ [AgentLearning] Failed to apply global memory updates for agent ${agentConfig.id}:`,
+          error
+        );
+        return null;
+      }
     }
 
     const memoryCandidate =
@@ -421,6 +484,10 @@ export class AgentLearningService {
     }
 
     try {
+      const existing = await readAgentMemories(agentConfig.id);
+      if ((existing || '').trim() === memoryCandidate) {
+        return null;
+      }
       await writeAgentMemories(agentConfig.id, memoryCandidate);
       return memoryCandidate;
     } catch (error) {
@@ -1206,11 +1273,12 @@ export class AgentLearningService {
       .join('\n');
 
     return [
-      'You are the Agent Learning Service. Produce a concise session evaluation and optional memory rewrite.',
+      'You are the Agent Learning Service. Produce a concise session evaluation and optional memory updates.',
       'Return JSON ONLY, no markdown.',
       'Output schema:',
       '{',
       '  "memory"?: string,',
+      '  "globalMemoryUpdates"?: [{ "id"?: string, "content": string, "delete"?: boolean }],',
       '  "evaluation": {',
       '    "summary"?: string,',
       '    "feedback"?: string,',
@@ -1256,7 +1324,8 @@ export class AgentLearningService {
       'When tool runs are flaky, invasive, slow, or approval-heavy, include up to 2 toolSuggestions.',
       'Tool suggestions should prioritize read-only actions when possible and avoid focus-stealing behavior.',
       'Do not propose scenarios, shortcuts, or phrase updates.',
-      'Memory, if provided, should be a compact <=5KB rewrite for future sessions.',
+      'Prefer additive globalMemoryUpdates when memory changed; avoid rewriting unchanged memory.',
+      'If "memory" is provided, keep it <=5KB and only when a full rewrite is necessary.',
       'Do not include testArgs or attempt to execute tools.',
     ]
       .filter(Boolean)

@@ -1449,6 +1449,7 @@ export class AgentTool extends BaseAgentBuilderTool {
   ): Record<string, unknown> {
     return {
       text: data?.text ?? '',
+      entries: data?.entries ?? [],
       updatedAt: data?.updatedAt ?? undefined,
       sizeBytes: data?.sizeBytes ?? 0,
       byteLimit: MEMORY_BYTE_LIMIT,
