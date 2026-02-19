@@ -78,14 +78,66 @@ describe('chat-orchestrator invokeSession', () => {
     jest.restoreAllMocks();
   });
 
-  it('stops sub-invocations on p1_system respond_to_user without waiting for session_stop', async () => {
+  it('does not stop sub-invocations on p1_system respond_to_user tool_start alone', async () => {
     const encoder = new TextEncoder();
+    let closeTimer: NodeJS.Timeout | null = null;
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
           encoder.encode(
             `data: ${JSON.stringify({
               type: 'tool_start',
+              data: {
+                toolName: 'p1_system',
+                arguments: {
+                  action: 'respond_to_user',
+                },
+              },
+            })}\n\n`
+          )
+        );
+        closeTimer = setTimeout(() => controller.close(), 250);
+      },
+      cancel() {
+        if (closeTimer) {
+          clearTimeout(closeTimer);
+          closeTimer = null;
+        }
+      },
+    });
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    const invocation = orchestrator.invokeSession({
+      agentId: 'root-agent',
+      sessionId: 'test-session',
+      query: 'hello',
+      provider: 'gemini',
+      isSubInvocation: true,
+    });
+
+    const resolvedEarly = await Promise.race([
+      invocation.then(() => true),
+      new Promise<boolean>(resolve => setTimeout(() => resolve(false), 100)),
+    ]);
+
+    expect(resolvedEarly).toBe(false);
+    await expect(invocation).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops sub-invocations on p1_system respond_to_user completion without waiting for session_stop', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'tool_complete',
               data: {
                 toolName: 'p1_system',
                 arguments: {

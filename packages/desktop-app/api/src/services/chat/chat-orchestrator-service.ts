@@ -2275,8 +2275,18 @@ const drainSseStream = async (
         // eslint-disable-next-line no-labels
         break streamLoop;
       }
-      const toolAction = (() => {
-        if (type !== 'tool_start' && type !== 'tool_started') {
+      const systemToolEvent = (() => {
+        if (!type) {
+          return null;
+        }
+        const normalizedType = type.trim().toLowerCase();
+        const isStartEvent = normalizedType === 'tool_start' || normalizedType === 'tool_started';
+        const isTerminalEvent =
+          normalizedType === 'tool_complete' ||
+          normalizedType === 'tool_completed' ||
+          normalizedType === 'tool_error' ||
+          normalizedType === 'tool_failed';
+        if (!isStartEvent && !isTerminalEvent) {
           return null;
         }
         const data =
@@ -2308,12 +2318,24 @@ const drainSseStream = async (
             ? (data.parameters as Record<string, unknown>)
             : null);
         const action = args?.action;
-        return typeof action === 'string' && action.trim().length > 0 ? action.trim() : null;
+        if (typeof action !== 'string' || action.trim().length === 0) {
+          return null;
+        }
+        return {
+          action: action.trim(),
+          isStartEvent,
+        };
       })();
-      if (toolAction && stopOnSystemToolActions.has(toolAction)) {
-        stopped = true;
-        // eslint-disable-next-line no-labels
-        break streamLoop;
+      if (systemToolEvent && stopOnSystemToolActions.has(systemToolEvent.action)) {
+        // Wait for respond_to_user completion before stopping; canceling on tool_start can
+        // interrupt finalization and drop the final assistant output.
+        const shouldStop =
+          systemToolEvent.action === 'respond_to_user' ? !systemToolEvent.isStartEvent : true;
+        if (shouldStop) {
+          stopped = true;
+          // eslint-disable-next-line no-labels
+          break streamLoop;
+        }
       }
     }
   }
