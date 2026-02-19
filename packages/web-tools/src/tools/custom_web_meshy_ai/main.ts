@@ -32,6 +32,14 @@ type ViewSummary = {
   windowId?: string;
 };
 
+type MeshyToolOutput = Omit<MeshyWebToolOutput, 'data'> & {
+  taskId?: string;
+  taskUrl?: string;
+  sourceTaskId?: string;
+  taskResolution?: string;
+  data?: Record<string, unknown>;
+};
+
 // Prefer the modern SPA entrypoint. Meshy will redirect as needed when logged out.
 const BASE_URLS = [
   'https://app.meshy.ai/assets',
@@ -219,6 +227,7 @@ const getBrowserCapturePaths = (
 
 type NormalizedInput = MeshyWebToolInput & {
   action: MeshyAction;
+  taskId?: string;
   waitMs: number;
   returnView: boolean;
   maxWaitMs: number;
@@ -4217,7 +4226,7 @@ const run = async () => {
     }
   }
 
-  let data: MeshyWebToolOutput['data'] | undefined;
+  let data: MeshyToolOutput['data'] | undefined;
   let finalUrl = nav.url;
   let finalTitle = nav.title;
 
@@ -5660,7 +5669,7 @@ const run = async () => {
   const inferredSourceTaskId = parseString((data as any)?.sourceTaskId);
   const inferredTaskResolution = parseString((data as any)?.taskResolution);
 
-  const output: MeshyWebToolOutput = {
+  const output: MeshyToolOutput = {
     success: true,
     action: input.action,
     prompt: input.prompt,
@@ -5696,7 +5705,7 @@ const isDirectRun = (() => {
 if (isDirectRun) {
   run().catch(error => {
     console.error('[custom_web_meshy_ai] Failed:', error);
-    const output: MeshyWebToolOutput = {
+    const output: MeshyToolOutput = {
       success: false,
       action: 'open',
       error: withMeshyFailureHints(error instanceof Error ? error.message : String(error)),

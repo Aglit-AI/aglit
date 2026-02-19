@@ -22,6 +22,8 @@ type ViewSummary = {
 
 const BASE_URL = 'https://dash.cloudflare.com';
 const DEFAULT_WAIT_MS = 1500;
+const NAVIGATION_TIMEOUT_MS = 8000;
+const NAVIGATION_TOOL_TIMEOUT_MS = 10000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;

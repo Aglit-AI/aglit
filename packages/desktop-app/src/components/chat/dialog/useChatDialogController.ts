@@ -176,6 +176,44 @@ export const isTerminalCapacityMessage = (value: string): boolean => {
   return TERMINAL_CAPACITY_TOKENS.some(token => normalized.includes(token));
 };
 
+type ExecutionApprovalStatus = NonNullable<ToolExecutionRecord['approvalStatus']>;
+
+const normalizeApprovalStatus = (
+  value: string | null | undefined
+): ExecutionApprovalStatus | undefined => {
+  if (!value) {
+    return undefined;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'pending' || normalized === 'approved' || normalized === 'rejected') {
+    return normalized;
+  }
+  if (normalized === 'not_required') {
+    return 'approved';
+  }
+  return undefined;
+};
+
+export const resolveCompletionApprovalStatus = ({
+  completionApprovalStatus,
+  previousApprovalStatus,
+  isError,
+}: {
+  completionApprovalStatus?: string | null;
+  previousApprovalStatus?: string | null;
+  isError: boolean;
+}): ExecutionApprovalStatus | undefined => {
+  const normalizedCompletion = normalizeApprovalStatus(completionApprovalStatus);
+  if (normalizedCompletion) {
+    return normalizedCompletion;
+  }
+  const normalizedPrevious = normalizeApprovalStatus(previousApprovalStatus);
+  if (normalizedPrevious === 'pending') {
+    return isError ? 'rejected' : 'approved';
+  }
+  return normalizedPrevious;
+};
+
 const isAuthErrorMessage = (value: string): boolean => {
   const normalized = value.trim().toLowerCase();
   if (!normalized) {
@@ -1102,6 +1140,8 @@ const resolveLatestAssistantFinalMessageMs = (messages: SessionMessage[]): numbe
   return latestMs;
 };
 
+const SYSTEM_TOOL_NAME = 'p1_system';
+
 const normalizeExecutingToolRecord = ({
   execution,
   nowMs,
@@ -1128,11 +1168,14 @@ const normalizeExecutingToolRecord = ({
   const actionFromMetadata =
     typeof metadata?.action === 'string' ? metadata.action.trim().toLowerCase() : '';
   const action = actionFromArgs || actionFromMetadata;
+  const isSystemTool = execution.toolName === SYSTEM_TOOL_NAME;
   const isFinalizationSystemAction =
-    execution.toolName === 'p1_system' &&
+    isSystemTool &&
     (action === 'wait_for_message' ||
       action === 'request_clarification' ||
       action === 'respond_to_user');
+  const hiddenFromConversation =
+    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
   const pendingByMetadata =
     typeof metadata?.approvalStatus === 'string' &&
     metadata.approvalStatus.trim().toLowerCase() === 'pending';
@@ -1150,6 +1193,7 @@ const normalizeExecutingToolRecord = ({
   const shouldClearExecuting =
     forceComplete ||
     awaitingUserMessage ||
+    hiddenFromConversation ||
     isPendingApproval ||
     isFinalizationSystemAction ||
     startedBeforeFinalMessage ||
@@ -2787,7 +2831,8 @@ export function useChatDialogController({
   // Mark active when the session is alive (not ended/stopped), even if it's between tool steps.
   const storeSessionActiveStatus =
     Boolean(storeActiveSession && storeActiveSession.status === 'active') && !storeSessionEnded;
-  const storeSessionAlive = (storeSessionActiveStatus || storeSessionIsActive) && !locallyAborted;
+  const storeSessionAlive =
+    (storeSessionActiveStatus || storeSessionIsActive) && !locallyAborted && !awaitingUserMessage;
   const activeStatusMismatchLoggedRef = useRef(false);
 
   useEffect(() => {
@@ -6630,12 +6675,15 @@ export function useChatDialogController({
         const toolName = toolData.toolName || toolData.name;
         const hiddenFromConversation =
           toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
-        const toolAction = typeof toolArgs?.action === 'string' ? toolArgs.action : null;
-        const isWaitForMessage =
-          toolName === 'p1_system_wait_for_message' ||
-          (toolName === 'p1_system' && toolAction === 'wait_for_message');
+        const toolAction =
+          typeof toolArgs?.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
+        const isSystemTool = toolName === SYSTEM_TOOL_NAME;
+        const normalizedSystemAction =
+          toolAction ||
+          (typeof toolMeta?.action === 'string' ? toolMeta.action.trim().toLowerCase() : '');
+        const isWaitForMessage = isSystemTool && normalizedSystemAction === 'wait_for_message';
         const isRequestClarification =
-          toolName === 'p1_system' && toolAction === 'request_clarification';
+          isSystemTool && normalizedSystemAction === 'request_clarification';
         const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
         const isPendingApproval =
           !isUserInitiated && approvalSignal ? approvalSignal.isPendingApproval : false;
@@ -6785,18 +6833,26 @@ export function useChatDialogController({
           (toolMeta && typeof toolMeta === 'object'
             ? (toolMeta as { action?: string }).action
             : undefined);
+        const toolActionNormalized =
+          typeof toolAction === 'string' ? toolAction.trim().toLowerCase() : '';
+        const isSystemTool = toolName === SYSTEM_TOOL_NAME;
+        const normalizedSystemAction =
+          toolActionNormalized ||
+          (toolMeta &&
+          typeof toolMeta === 'object' &&
+          typeof (toolMeta as { action?: string }).action === 'string'
+            ? ((toolMeta as { action?: string }).action ?? '').trim().toLowerCase()
+            : '');
         const hiddenFromConversation =
           toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
         const isUserInitiated =
           (toolArgs && typeof toolArgs === 'object'
             ? (toolArgs as { __userInitiated?: boolean }).__userInitiated === true
             : false) || toolSource === 'user';
-        const isWaitForMessage =
-          toolName === 'p1_system_wait_for_message' ||
-          (toolName === 'p1_system' && toolAction === 'wait_for_message');
+        const isWaitForMessage = isSystemTool && normalizedSystemAction === 'wait_for_message';
         const isRequestClarification =
-          toolName === 'p1_system' && toolAction === 'request_clarification';
-        const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
+          isSystemTool && normalizedSystemAction === 'request_clarification';
+        const isRespondToUser = isSystemTool && normalizedSystemAction === 'respond_to_user';
         if (isWaitForMessage || isRequestClarification) {
           awaitingUserMessageRef.current[trackedSessionId] = false;
           updateLocalSessionContext(trackedSessionId, {
@@ -6893,12 +6949,7 @@ export function useChatDialogController({
           typeof startMetadata.approvalStatus === 'string'
             ? startMetadata.approvalStatus.trim().toLowerCase()
             : null;
-        const normalizedStartApprovalStatus =
-          startApprovalStatus === 'pending' ||
-          startApprovalStatus === 'approved' ||
-          startApprovalStatus === 'rejected'
-            ? startApprovalStatus
-            : undefined;
+        const normalizedStartApprovalStatus = normalizeApprovalStatus(startApprovalStatus);
         const requiresApprovalConfigured =
           !isUserInitiated &&
           ((startMetadata.requiresApprovalConfigured as boolean) === true ||
@@ -7026,12 +7077,9 @@ export function useChatDialogController({
             typeof mergedMetadata.approvalStatus === 'string'
               ? mergedMetadata.approvalStatus
               : null;
-          const normalizedCompletionApprovalStatus =
-            completionApprovalStatusRaw === 'pending' ||
-            completionApprovalStatusRaw === 'approved' ||
-            completionApprovalStatusRaw === 'rejected'
-              ? completionApprovalStatusRaw
-              : undefined;
+          const normalizedCompletionApprovalStatus = normalizeApprovalStatus(
+            completionApprovalStatusRaw
+          );
           const requiresApprovalConfigured =
             !isUserInitiated &&
             ((mergedMetadata.requiresApprovalConfigured as boolean) === true ||
@@ -7070,11 +7118,11 @@ export function useChatDialogController({
               ? toolData.displayName
               : baseRecord.displayName;
 
-          const nextApprovalStatus =
-            normalizedCompletionApprovalStatus ??
-            (nextIsError && baseRecord.approvalStatus === 'pending'
-              ? 'rejected'
-              : baseRecord.approvalStatus);
+          const nextApprovalStatus = resolveCompletionApprovalStatus({
+            completionApprovalStatus: normalizedCompletionApprovalStatus,
+            previousApprovalStatus: baseRecord.approvalStatus ?? null,
+            isError: nextIsError,
+          });
           const nextToolStatus =
             nextApprovalStatus === 'pending' && !nextIsError ? ('pending' as const) : undefined;
 

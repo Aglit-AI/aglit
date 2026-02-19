@@ -3,6 +3,53 @@
 import { TodoTool } from './todo-tool';
 
 describe('TodoTool', () => {
+  it('accepts complete as an alias for mark_done', async () => {
+    const agentId = 'agent-test';
+    const sessionId = 'session-test';
+    const todoId = 'todo-1';
+
+    const todoService = {
+      getItem: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Do the thing',
+        status: 'pending',
+        type: 'todo',
+      }),
+      markTodoDone: jest.fn().mockResolvedValue({
+        id: todoId,
+        content: 'Do the thing',
+        status: 'completed',
+        type: 'todo',
+      }),
+    } as any;
+
+    const chatHistoryService = {
+      getConversationById: jest.fn(),
+    } as any;
+
+    const tool = new TodoTool(todoService, chatHistoryService);
+    const result = await tool.execute(
+      {
+        action: 'complete',
+        todoId,
+        userCompleted: true,
+        notes: 'done',
+      } as any,
+      { agentId, sessionId, id: 'exec-1' } as any
+    );
+
+    expect(result.isError).toBe(false);
+    expect(todoService.markTodoDone).toHaveBeenCalledWith(
+      agentId,
+      sessionId,
+      todoId,
+      expect.objectContaining({
+        toolName: 'user_action',
+      }),
+      'done'
+    );
+  });
+
   it('rejects using an executing tool execution as completion proof', async () => {
     const agentId = 'agent-test';
     const sessionId = 'session-test';

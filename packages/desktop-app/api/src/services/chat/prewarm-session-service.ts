@@ -821,8 +821,10 @@ export async function ensurePrewarmPoolForAgent(options: {
   minCount?: number;
   providerOverride?: Provider | null;
   modelOverride?: string | null;
+  urgent?: boolean;
 }): Promise<void> {
   const { agentManagementService, storageManager, agentId } = options;
+  const urgent = options.urgent === true;
 
   // Prevent concurrent calls for the same agent
   if (ENSURE_POOL_INFLIGHT.has(agentId)) {
@@ -850,13 +852,15 @@ export async function ensurePrewarmPoolForAgent(options: {
     let awaitingCount = await countAwaitingPrewarmSessions(agentId, storageManager);
     logPrewarmDebug(`ensurePrewarmPoolForAgent ${agentId} pool=${awaitingCount}/${minCount}`);
 
-    // Brief delay to let the user session settle before replenishing the pool.
-    // The prewarm is a lightweight greeting call that can run alongside user sessions.
-    await new Promise(resolve => setTimeout(resolve, PREWARM_REPLENISH_DELAY_MS));
+    if (!urgent) {
+      // Brief delay to let the user session settle before replenishing the pool.
+      // The prewarm is a lightweight greeting call that can run alongside user sessions.
+      await new Promise(resolve => setTimeout(resolve, PREWARM_REPLENISH_DELAY_MS));
+    }
 
     const expectedSettings = await resolveExpectedProviderSettings(agentId);
     const expectedProvider = options.providerOverride ?? expectedSettings.provider ?? null;
-    if (expectedProvider && isProviderBusy(expectedProvider)) {
+    if (!urgent && expectedProvider && awaitingCount > 0 && isProviderBusy(expectedProvider)) {
       logPrewarmDebug(
         `ensurePrewarmPoolForAgent provider busy globally for ${agentId}: ${expectedProvider}`
       );

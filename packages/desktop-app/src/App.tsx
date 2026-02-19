@@ -884,6 +884,7 @@ export default function App() {
                 sessionId?: string | null;
                 agentId?: string;
                 message: string;
+                summonedViaWakeWord?: boolean;
               }) => void
             ) => () => void;
           };
@@ -934,7 +935,7 @@ export default function App() {
           agentName: agent?.name ?? agentId,
           wakeWords: agent?.wakeWords ?? [],
           serverLoop: true,
-          summonedViaWakeWord: true,
+          summonedViaWakeWord: data.summonedViaWakeWord === true,
           ttsVoice: agent?.providerSettings?.ttsVoice ?? null,
           ttsSpeed: agent?.providerSettings?.ttsSpeed ?? null,
           onTranscription: () => {},

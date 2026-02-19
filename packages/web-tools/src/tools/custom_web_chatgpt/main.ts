@@ -1722,7 +1722,7 @@ const run = async () => {
     await sleep(input.waitMs);
   }
 
-  let data: ChatgptToolOutput['data'] | undefined;
+  let data: Record<string, unknown> | undefined;
   let imageUrls: string[] | undefined;
   let assistantText: string | undefined;
   let resultScreenshotPath: string | undefined;
@@ -2034,7 +2034,7 @@ const run = async () => {
     downloadedImageSource,
     assistantText,
     view,
-    data,
+    data: data as any,
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));

@@ -256,7 +256,9 @@ export async function initializeAgentSession(
                 clearKnownAwaiting(agentId, candidateId);
                 continue;
               }
-              if (!activeSessionIds.has(candidateId)) {
+              const hasActiveInvocation = activeSessionIds.has(candidateId);
+              const isReadyForClaim = parsed.awaitingUserMessage === true;
+              if (!hasActiveInvocation && !isReadyForClaim) {
                 clearKnownAwaiting(agentId, candidateId);
                 await updateSessionPrewarmState(path.join(sessionsRoot, candidateId), {
                   hiddenUntilUserMessage: false,
@@ -275,7 +277,7 @@ export async function initializeAgentSession(
                 clearKnownAwaiting(agentId, candidateId);
                 continue;
               }
-              if (!pendingUserMessageService.hasWaiter(candidateId)) {
+              if (hasActiveInvocation && !pendingUserMessageService.hasWaiter(candidateId)) {
                 pendingUserMessageService.ensureWaiter(candidateId, 24 * 60 * 60 * 1000);
               }
               return { id: candidateId, config: parsed, inFlight: null };
@@ -409,7 +411,8 @@ export async function initializeAgentSession(
               ? createdAt
               : 0;
           const hasActiveInvocation = activeSessionIds.has(sessionId);
-          if (!hasActiveInvocation) {
+          const isReadyForClaim = config?.awaitingUserMessage === true;
+          if (!hasActiveInvocation && !isReadyForClaim) {
             debugStats.inactiveInvocation += 1;
             await updateSessionPrewarmState(path.join(sessionsRoot, sessionId), {
               hiddenUntilUserMessage: false,
@@ -417,16 +420,16 @@ export async function initializeAgentSession(
             continue;
           }
 
-          let hasWaiter = pendingUserMessageService.hasWaiter(sessionId);
-          if (!hasWaiter) {
-            debugStats.noWaiter += 1;
-            pendingUserMessageService.ensureWaiter(sessionId, 24 * 60 * 60 * 1000);
-            hasWaiter = true;
+          if (hasActiveInvocation) {
+            if (!pendingUserMessageService.hasWaiter(sessionId)) {
+              debugStats.noWaiter += 1;
+              pendingUserMessageService.ensureWaiter(sessionId, 24 * 60 * 60 * 1000);
+            }
           }
 
           debugStats.eligible += 1;
 
-          if (!config?.awaitingUserMessage) {
+          if (!isReadyForClaim) {
             debugStats.notAwaiting += 1;
             if (!inFlightCandidate || timestamp > inFlightCandidate.updatedAt) {
               inFlightCandidate = {
@@ -548,6 +551,7 @@ export async function initializeAgentSession(
         agentId,
         providerOverride: prewarmedProvider ?? normalizedProvider ?? null,
         modelOverride: prewarmedModel ?? null,
+        urgent: true,
       }).catch(error => {
         console.warn(`⚠️ [SessionInit] Failed to replenish prewarm pool for ${agentId}:`, error);
       });

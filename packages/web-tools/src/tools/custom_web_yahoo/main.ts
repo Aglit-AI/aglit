@@ -47,7 +47,7 @@ const isTimeoutError = (error: unknown): boolean => {
   return message.toLowerCase().includes('timed out');
 };
 
-type NormalizedInput = YahooToolInput & {
+type NormalizedInput = Omit<YahooToolInput, 'action'> & {
   action: YahooAction;
   waitMs: number;
   returnView: boolean;
@@ -77,7 +77,7 @@ const navigateTo = async (
   url: string,
   input: NormalizedInput,
   reason: string,
-  allowTimeout: boolean
+  allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
   let navResponse: unknown;
   try {

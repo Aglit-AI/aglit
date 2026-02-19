@@ -8,6 +8,7 @@ type GoogleAnalyticsAction = 'ask';
 type GoogleAnalyticsToolInput = {
   action: GoogleAnalyticsAction;
   query: string;
+  prompt?: string;
   propertyId?: string;
   windowId?: string;
   browserType?: BrowserType;
@@ -26,6 +27,7 @@ type AskResult = {
   advisorOpened: boolean;
   querySubmitted: boolean;
   advisorQuery?: string;
+  baselineAssistantText?: string;
   responseFound?: boolean;
   responseText?: string;
   responseHtml?: string;
@@ -44,16 +46,19 @@ type GoogleAnalyticsToolOutput = {
   url?: string;
   title?: string;
   windowId?: string;
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
   view?: ViewSummary;
   data?: AskResult;
+  debugHint?: string;
   error?: string;
 };
 
 type NavigationResult = {
   windowId: string;
+  tabId?: string;
   appId?: string;
   url?: string;
   title?: string;
@@ -74,8 +79,24 @@ const MAX_WAIT_MS = 4000;
 const NAVIGATION_TIMEOUT_MS = 95_000;
 const BROWSER_NAV_TIMEOUT_MS = 60_000;
 const SCRIPT_TIMEOUT_MS = 25_000;
-const RESPONSE_POLL_INTERVAL_MS = 20_000;
-const RESPONSE_POLL_ATTEMPTS = 6;
+const RESPONSE_POLL_INTERVAL_MS = 5_000;
+const RESPONSE_MAX_WAIT_MS = 30_000;
+const FOLLOW_UP_POLL_INTERVAL_MS = 5_000;
+const FOLLOW_UP_MAX_WAIT_MS = 25_000;
+const ADVISOR_DOM_POLL_SELECTOR = [
+  'analytics-chat-panel [data-message-author-role]',
+  'analytics-chat-panel [data-author-role]',
+  'analytics-chat-panel [data-author]',
+  'analytics-chat-panel .markdown',
+  'analytics-chat-panel [class*="assistant" i]',
+  'analytics-chat-panel [class*="advisor" i]',
+  'analytics-chat-panel [class*="response" i]',
+  'analytics-chat-panel article',
+  'analytics-chat-panel [role="article"]',
+].join(', ');
+const DOM_QUERY_LIMIT = 160;
+const MIN_ANSWER_SCORE = 65;
+const STRONG_ANSWER_SCORE = 90;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -93,6 +114,13 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
+const parseIdentifier = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return parseString(value);
+};
+
 const normalizePropertyId = (value: unknown): string | undefined => {
   const parsed = parseString(value);
   if (!parsed) return undefined;
@@ -102,12 +130,14 @@ const normalizePropertyId = (value: unknown): string | undefined => {
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'ask') as GoogleAnalyticsAction;
   if (action !== 'ask') {
-    throw new Error(`Unsupported action "${action}". Only "ask" is supported.`);
+    throw new Error(
+      `Unsupported action "${action}". The required parameter is action="ask" (not "ask_advisor").`
+    );
   }
 
-  const query = parseString(raw.query);
+  const query = parseString(raw.query) || parseString(raw.prompt);
   if (!query) {
-    throw new Error('query is required for ask action.');
+    throw new Error('query (or prompt) is required for ask action.');
   }
 
   const waitMs = parseNumber(raw.waitMs);
@@ -123,6 +153,153 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     waitMs: normalizedWaitMs,
     returnView: parseBoolean(raw.returnView) ?? false,
   };
+};
+
+const normalizeAdvisorResponseText = (raw: string): string => {
+  const normalized = raw
+    .replace(/\bkeyboard_arrow_down\b/gi, ' ')
+    .replace(/\bthumb_up\b/gi, ' ')
+    .replace(/\bthumb_down\b/gi, ' ')
+    .replace(/\bmore_vert\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!normalized) return '';
+
+  const lines = normalized
+    .split(/(?<=[.!?])\s+/)
+    .map(line => line.trim())
+    .filter(Boolean);
+
+  if (lines.length <= 1) {
+    return normalized;
+  }
+
+  // Drop common interim "thinking/fetching" lines when a final answer line exists.
+  const interimPattern =
+    /\b(show thinking|fetching|gathering|retrieving|breaking down|analyzing|provide an update|processing|please wait)\b/i;
+  const finalLikeLines = lines.filter(line => !interimPattern.test(line));
+  return (finalLikeLines.length > 0 ? finalLikeLines : lines).join(' ').trim();
+};
+
+const splitAdvisorTextIntoCandidates = (raw: string): string[] => {
+  const normalized = normalizeAdvisorResponseText(raw);
+  if (!normalized) return [];
+  const segments = normalized
+    .split(/(?<=[.!?])\s+|\s{2,}|\n+/)
+    .map(value => normalizeAdvisorResponseText(value))
+    .filter(Boolean);
+  if (segments.length === 0) return [normalized];
+  return [normalized, ...segments];
+};
+
+const hasAnyNumber = (text: string): boolean => /\b\d[\d,]*(?:\.\d+)?\b/.test(text);
+
+const hasMetricKeyword = (text: string): boolean =>
+  /\b(new users?|active users?|users?|sessions?|event count|events?)\b/i.test(text);
+
+const hasMetricAnswerPattern = (text: string): boolean =>
+  /^\s*\d[\d,]*(?:\.\d+)?\s+(new users?|active users?|users?|sessions?|events?)\b/i.test(text);
+
+const isQuestionLikeText = (text: string): boolean =>
+  /\?\s*$/.test(text) || /^(how|why|what|which|when|where|who)\b/i.test(text);
+
+const isLikelyInterimAdvisorText = (text: string): boolean => {
+  if (!text) return true;
+  const lower = text.toLowerCase();
+  if (
+    /\b(show thinking|fetching|gathering|retrieving|breaking down|analyzing|provide an update|processing|please wait)\b/.test(
+      lower
+    )
+  ) {
+    return true;
+  }
+  if (/\.\.\.$/.test(text.trim()) && !/\d/.test(text)) {
+    return true;
+  }
+  return false;
+};
+
+const isNumericOnlyResponse = (text: string): boolean => {
+  if (!text) return false;
+  const normalized = text.replace(/[,\\s]+/g, '').trim();
+  return /^\\d+(\\.\\d+)?$/.test(normalized);
+};
+
+const isDefinitiveMetricAnswer = (text: string | undefined): boolean => {
+  if (!text) return false;
+  const normalized = normalizeAdvisorResponseText(text);
+  if (!normalized) return false;
+  if (isLikelyInterimAdvisorText(normalized)) return false;
+  if (isQuestionLikeText(normalized)) return false;
+  if (isNumericOnlyResponse(normalized)) return true;
+  return hasAnyNumber(normalized) && hasMetricKeyword(normalized);
+};
+
+const scoreAdvisorResponse = (text: string): number => {
+  const normalized = normalizeAdvisorResponseText(text);
+  if (!normalized) return -1000;
+
+  const lower = normalized.toLowerCase();
+  const isInterim = isLikelyInterimAdvisorText(normalized);
+  const hasDigits = hasAnyNumber(normalized);
+  const hasMetricSignal = hasMetricKeyword(normalized) || /\\bmetric\\b/i.test(normalized);
+  const questionLike = isQuestionLikeText(normalized);
+  const metricAnswer = hasMetricAnswerPattern(normalized);
+
+  let score = 0;
+  score += isInterim ? -55 : 8;
+  if (hasDigits) score += 14;
+  if (hasMetricSignal) score += 18;
+  if (hasDigits && hasMetricSignal) score += 24;
+  if (/\\b(last|past)\\s*24\\s*hours?\\b/i.test(lower)) score += 15;
+  if (isNumericOnlyResponse(normalized)) score += 80;
+  if (metricAnswer) score += 40;
+  if (questionLike) score -= 38;
+  if (/\b(show me|why did|how does|compare|trend)\b/i.test(lower) && questionLike) score -= 10;
+  if (/\\bview\\s+user\\s+acquisition\\b/i.test(lower)) score -= 20;
+  if (normalized.length < 12 && !hasDigits) score -= 20;
+  if (normalized.length > 280) score -= 15;
+
+  return score;
+};
+
+const shouldFollowUpForExactAnswer = (text: string | undefined): boolean => {
+  if (!text) return true;
+  const normalized = normalizeAdvisorResponseText(text);
+  if (!normalized) return true;
+  if (isDefinitiveMetricAnswer(normalized)) return false;
+  if (scoreAdvisorResponse(normalized) >= MIN_ANSWER_SCORE) return false;
+  return true;
+};
+
+const buildExactAnswerFollowUpQuery = (originalQuery: string): string => {
+  const normalized = originalQuery.replace(/\\s+/g, ' ').trim();
+  if (!normalized) {
+    return 'Provide the exact numeric answer only, followed by the GA4 metric label.';
+  }
+  return `Provide the exact numeric answer for: "${normalized}". Reply with only the number and the GA4 metric label used.`;
+};
+
+const isDebuggerUnavailableTypeError = (message: string): boolean => {
+  const normalized = message.trim().toLowerCase();
+  if (!normalized) return false;
+  const markers = [
+    'chrome extension not available',
+    'no active tab found',
+    'tab not found',
+    'no tab with id',
+    'cannot attach',
+    'already attached',
+    'inspected target',
+    'target closed',
+    'debugger is not attached',
+    'no debuggee',
+    'detached',
+    'session closed',
+    'context closed',
+  ];
+  return markers.some(marker => normalized.includes(marker));
 };
 
 const buildTargetUrl = (propertyId?: string): string => {
@@ -149,6 +326,90 @@ const runBrowserScript = async (
     (result as any)?.result ??
     result
   );
+};
+
+const parseTabIdNumber = (tabId?: string): number | undefined => {
+  if (!tabId) return undefined;
+  const parsed = Number(tabId);
+  return Number.isInteger(parsed) ? parsed : undefined;
+};
+
+const extractCandidateTexts = (
+  text: string,
+  originalQueryLower: string,
+  seen: Set<string>
+): string[] => {
+  const noise = [
+    "hi, i'm analytics",
+    'what can i help',
+    'type message',
+    'analytics intelligence',
+    'try asking',
+    'thumb up',
+    'thumb down',
+  ];
+  const out: string[] = [];
+  const candidates = splitAdvisorTextIntoCandidates(text);
+
+  for (const candidate of candidates) {
+    const normalized = normalizeAdvisorResponseText(candidate);
+    if (!normalized || normalized.length < 8) continue;
+    const lower = normalized.toLowerCase();
+    if (lower === originalQueryLower || lower.startsWith(originalQueryLower)) continue;
+    if (noise.some(value => lower.includes(value))) continue;
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    out.push(normalized);
+  }
+
+  return out;
+};
+
+const readAdvisorCandidatesWithQueryDom = async (
+  windowId: string,
+  originalQuery: string,
+  tabId?: string
+): Promise<string[]> => {
+  const queryArgs: Record<string, unknown> = {
+    action: 'query_dom',
+    windowId,
+    selector: ADVISOR_DOM_POLL_SELECTOR,
+    limit: DOM_QUERY_LIMIT,
+    includeText: true,
+    includeCoordinates: false,
+    visibleOnly: true,
+  };
+  const tabIdNumber = parseTabIdNumber(tabId);
+  if (typeof tabIdNumber === 'number') {
+    queryArgs.tabId = tabIdNumber;
+  }
+
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: queryArgs,
+    reason: 'Poll Analytics Advisor text via query_dom',
+    timeoutMs: 20_000,
+  });
+
+  const raw = unwrapToolResult(response) || {};
+  const queryDom =
+    raw.queryDom && typeof raw.queryDom === 'object'
+      ? raw.queryDom
+      : raw.returnValue && typeof raw.returnValue === 'object'
+        ? raw.returnValue
+        : raw;
+  const matches = Array.isArray(queryDom?.matches) ? queryDom.matches : [];
+  const seen = new Set<string>();
+  const queryLower = normalizeAdvisorResponseText(originalQuery).toLowerCase();
+  const candidates: string[] = [];
+
+  for (const match of matches) {
+    const text = typeof match?.text === 'string' ? match.text : '';
+    const extracted = extractCandidateTexts(text, queryLower, seen);
+    if (extracted.length > 0) candidates.push(...extracted);
+  }
+
+  return candidates;
 };
 
 const navigateTo = async (
@@ -183,19 +444,26 @@ const navigateTo = async (
   }
 
   const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = parseString(navResult.windowId) || input.windowId;
+  const windowId = parseIdentifier(navResult.windowId) || input.windowId;
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
+  const tabId = parseIdentifier(navResult.tabId) || windowId;
 
   return {
     windowId,
+    tabId,
     appId: parseString(navResult.appId),
     url: parseString(navResult.url) || url,
     title: parseString(navResult.title),
     capturePath: parseString(navResult.capturePath),
     screenshotPath: parseString(navResult.screenshotPath),
   };
+};
+
+const buildDebugHint = (tabId?: string, windowId?: string): string => {
+  const target = tabId || windowId || 'the active Analytics tab';
+  return `Debug hint: ask always begins with navigation and may open or target a different tab if windowId is omitted. Reuse windowId/tabId ${target} on retries. If progress is unclear, run p1_browser action="query_dom" every 5 seconds on the same tab/window with selector "${ADVISOR_DOM_POLL_SELECTOR}", visibleOnly=true, includeText=true, includeCoordinates=false, limit=${DOM_QUERY_LIMIT}. Prefer the latest line that contains a metric+number (for example: "43 New users").`;
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -252,6 +520,110 @@ const browserTypeText = async (
     timeoutMs: 30_000,
   });
   return unwrapToolResult(response);
+};
+
+const focusAdvisorInput = async (windowId: string, selector?: string): Promise<boolean> => {
+  const focusResult = await runBrowserScript(
+    windowId,
+    `(async () => {
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
+      const selectors = [
+        ${JSON.stringify(selector || '')},
+        'material-input.chat-input textarea',
+        'textarea.textarea.input-area',
+        'textarea[placeholder*="Type message" i]',
+        'textarea[aria-label*="Type message" i]',
+        'textarea[placeholder*="message" i]',
+        'textarea',
+      ].filter(Boolean);
+
+      for (const sel of selectors) {
+        try {
+          const el = document.querySelector(sel);
+          if (!el || !visible(el)) continue;
+          if (el instanceof HTMLElement) {
+            el.scrollIntoView({ block: 'center', inline: 'center' });
+            el.focus({ preventScroll: true });
+          }
+          return { ok: true, selector: sel };
+        } catch {}
+      }
+      return { ok: false };
+    })()`,
+    'Focus Analytics Advisor input without mouse click',
+    10_000
+  );
+  return focusResult?.ok === true;
+};
+
+const readLatestAdvisorAssistantText = async (windowId: string): Promise<string> => {
+  const result = await runBrowserScript(
+    windowId,
+    `(() => {
+      const clean = s => String(s || '').replace(/\\s+/g, ' ').trim();
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const s = getComputedStyle(el);
+        const r = el.getBoundingClientRect();
+        return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+      };
+      const panelSelectors = [
+        'analytics-chat-panel',
+        'ads-guide',
+        '[class*="analytics-chat" i]',
+        '[class*="advisor-panel" i]',
+        '[class*="assistant-panel" i]',
+        '[data-testid*="advisor" i]',
+      ];
+      let panelRoot = null;
+      for (const sel of panelSelectors) {
+        try {
+          const el = document.querySelector(sel);
+          if (el && visible(el)) {
+            panelRoot = el;
+            break;
+          }
+        } catch {}
+      }
+      if (!panelRoot) return { text: '' };
+
+      const nodes = Array.from(
+        panelRoot.querySelectorAll(
+          '[data-message-author-role], [data-author-role], [data-author], [class*="assistant" i], [class*="model" i], [class*="advisor" i], article, [role="article"]'
+        )
+      ).filter(visible);
+
+      let latest = '';
+      for (const node of nodes) {
+        const roleRaw = clean(
+          node.getAttribute('data-message-author-role') ||
+            node.getAttribute('data-author-role') ||
+            node.getAttribute('data-author')
+        ).toLowerCase();
+        const classRaw = clean(node.className || '').toLowerCase();
+        const isAssistant =
+          roleRaw.includes('assistant') ||
+          roleRaw.includes('model') ||
+          roleRaw.includes('advisor') ||
+          classRaw.includes('assistant') ||
+          classRaw.includes('model') ||
+          classRaw.includes('advisor');
+        if (!isAssistant) continue;
+        const text = clean(node.textContent);
+        if (text) latest = text;
+      }
+      return { text: latest };
+    })()`,
+    'Read baseline Analytics Advisor assistant message',
+    10_000
+  );
+  const raw = typeof result?.text === 'string' ? result.text : '';
+  return normalizeAdvisorResponseText(raw);
 };
 
 /**
@@ -411,16 +783,33 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
     };
   }
 
-  // Click the input field to focus it via CDP
-  await browserClick(
-    windowId,
-    info.inputCenter.x,
-    info.inputCenter.y,
-    'Click Analytics Advisor input'
-  );
-  await sleep(300);
+  // Prefer JS focus to avoid stealing foreground focus.
+  let focused = false;
+  try {
+    focused = await focusAdvisorInput(windowId, info.inputSelector);
+  } catch {
+    focused = false;
+  }
+  if (!focused) {
+    // Fallback only when programmatic focus failed.
+    await browserClick(
+      windowId,
+      info.inputCenter.x,
+      info.inputCenter.y,
+      'Click Analytics Advisor input as focus fallback'
+    );
+    await sleep(300);
+  }
+
+  let baselineAssistantText = '';
+  try {
+    baselineAssistantText = await readLatestAdvisorAssistantText(windowId);
+  } catch {
+    baselineAssistantText = '';
+  }
 
   // Primary path: real typing via CDP-backed browser type_text, then Enter submit.
+  let typeError = '';
   try {
     const typeResult = await browserTypeText(
       windowId,
@@ -428,7 +817,7 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
       { submit: true, clear: true },
       'Type Analytics Advisor query with real keyboard and press Enter'
     );
-    const typeError =
+    typeError =
       (typeof typeResult?.error === 'string' && typeResult.error.trim()) ||
       (typeof typeResult?.message === 'string' && typeResult.message.trim()) ||
       '';
@@ -440,13 +829,26 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
         advisorOpened: true,
         querySubmitted: true,
         advisorQuery: query,
+        baselineAssistantText,
         openMethod: info.openMethod,
         inputMethod: 'type_text',
         submitMethod: 'enter-key',
       };
     }
-  } catch {
-    // Fall through to synthetic fallback below.
+  } catch (error) {
+    typeError = error instanceof Error ? error.message : String(error);
+  }
+
+  // Only fall back to synthetic typing when debugger/CDP is unavailable.
+  if (!isDebuggerUnavailableTypeError(typeError)) {
+    return {
+      advisorOpened: true,
+      querySubmitted: false,
+      reason: typeError || 'CDP type_text failed and debugger appears to be available.',
+      openMethod: info.openMethod,
+      inputMethod: 'type_text',
+      submitMethod: 'enter-key',
+    };
   }
 
   // Fallback path: synthetic typing script + send click (or Enter if no send button).
@@ -588,8 +990,9 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
     advisorOpened: true,
     querySubmitted: true,
     advisorQuery: query,
+    baselineAssistantText,
     openMethod: info.openMethod,
-    inputMethod: submitResult.textInserted || 'synthetic-fallback',
+    inputMethod: 'synthetic-fallback',
     submitMethod,
   };
 };
@@ -598,156 +1001,111 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
  * Poll for the advisor response text. The advisor streams its reply, so we
  * poll until we see stable text with data in it.
  */
-const pollAdvisorResponse = async (windowId: string, originalQuery: string): Promise<AskResult> => {
-  const readCode = `(() => {
-    const clean = s => String(s || '').replace(/\\s+/g, ' ').trim();
-
-    const visible = el => {
-      if (!(el instanceof HTMLElement)) return false;
-      const style = getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
-      return style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
-    };
-
-    const panelSelectors = [
-      'analytics-chat-panel',
-      'ads-guide',
-      '[class*="analytics-chat" i]',
-      '[class*="advisor-panel" i]',
-      '[class*="assistant-panel" i]',
-      '[data-testid*="advisor" i]',
-    ];
-
-    let panelRoot = null;
-    for (const sel of panelSelectors) {
-      try {
-        const el = document.querySelector(sel);
-        if (el && visible(el)) {
-          panelRoot = el;
-          break;
-        }
-      } catch {}
-    }
-
-    if (!panelRoot) {
-      const input = document.querySelector('material-input.chat-input textarea, textarea.textarea.input-area, textarea[placeholder*="Type message" i]');
-      if (input) {
-        let parent = input.parentElement;
-        for (let i = 0; i < 8 && parent; i += 1) {
-          if (visible(parent) && parent.innerText && parent.innerText.length > 80) {
-            panelRoot = parent;
-            break;
-          }
-          parent = parent.parentElement;
-        }
-      }
-    }
-
-    if (!panelRoot) {
-      return { text: '', html: '', candidateCount: 0, totalScanned: 0, reason: 'advisor_panel_not_found' };
-    }
-
-    const panelHtml = String(panelRoot.innerHTML || '').slice(0, 50000);
-    const queryLower = clean(${JSON.stringify(originalQuery)}).toLowerCase();
-
-    const assistantSelectors = [
-      '[data-message-author-role="assistant"]',
-      '[data-message-author-role="model"]',
-      '[data-author-role="assistant"]',
-      '[data-author="assistant"]',
-      '[class*="assistant-message" i]',
-      '[class*="message-assistant" i]',
-      '[class*="model-message" i]',
-      '[class*="assistant-response" i]',
-      '[class*="advisor-response" i]',
-    ];
-
-    const assistantNodes = [];
-    for (const sel of assistantSelectors) {
-      try {
-        for (const el of Array.from(panelRoot.querySelectorAll(sel))) {
-          if (visible(el)) assistantNodes.push(el);
-        }
-      } catch {}
-    }
-
-    const extractTexts = nodes => {
-      const out = [];
-      const seen = new Set();
-      const noise = [
-        "hi, i'm analytics",
-        'what can i help',
-        'type message',
-        'analytics intelligence',
-        'try asking',
-      ];
-
-      for (const node of nodes) {
-        const t = clean(node.textContent);
-        if (t.length < 8) continue;
-        const lower = t.toLowerCase();
-        if (noise.some(n => lower.includes(n))) continue;
-        if (lower === queryLower || lower.startsWith(queryLower)) continue;
-        if (seen.has(t)) continue;
-        seen.add(t);
-        out.push(t);
-      }
-      return out;
-    };
-
-    let assistantTexts = extractTexts(assistantNodes);
-
-    // If explicit assistant nodes aren't present, fall back to message-like nodes
-    // inside the advisor panel only (never full document body).
-    if (assistantTexts.length === 0) {
-      const fallbackNodes = Array.from(
-        panelRoot.querySelectorAll('p, li, span, pre, td, [class*="message" i], [class*="response" i], [role="article"], article')
-      ).filter(visible);
-      assistantTexts = extractTexts(fallbackNodes);
-    }
-
-    // Prefer latest substantial assistant message after query-like echoes.
-    const withData = assistantTexts.filter(t => /\\d/.test(t));
-    const ranked = (withData.length > 0 ? withData : assistantTexts).sort((a, b) => b.length - a.length);
-    const best = ranked[0] || '';
-
-    return {
-      text: best,
-      html: panelHtml,
-      candidateCount: assistantTexts.length,
-      totalScanned: assistantNodes.length,
-    };
+const pollAdvisorResponse = async (
+  windowId: string,
+  originalQuery: string,
+  _baselineAssistantText?: string,
+  options?: {
+    maxWaitMs?: number;
+    pollIntervalMs?: number;
+    tabId?: string;
+  }
+): Promise<AskResult> => {
+  const maxWaitMs = options?.maxWaitMs ?? RESPONSE_MAX_WAIT_MS;
+  const pollIntervalMs = options?.pollIntervalMs ?? RESPONSE_POLL_INTERVAL_MS;
+  const queryLower = normalizeAdvisorResponseText(originalQuery).toLowerCase();
+  const fallbackReadCode = `(() => {
+    const root =
+      document.querySelector('analytics-chat-panel') ||
+      document.querySelector('ads-guide') ||
+      document.querySelector('[class*="advisor-panel" i]') ||
+      document.querySelector('[class*="analytics-chat" i]');
+    if (!root) return { text: '' };
+    const text = String(root.innerText || root.textContent || '');
+    return { text };
   })()`;
 
   let bestResponse = '';
-  let bestHtml = '';
+  let bestScore = -1000;
   let stableCount = 0;
+  const startTime = Date.now();
 
-  for (let attempt = 0; attempt < RESPONSE_POLL_ATTEMPTS; attempt++) {
-    await sleep(RESPONSE_POLL_INTERVAL_MS);
+  while (Date.now() - startTime < maxWaitMs) {
+    await sleep(pollIntervalMs);
+    const seen = new Set<string>();
+    const candidates: string[] = [];
 
     try {
-      const result = await runBrowserScript(
+      const domCandidates = await readAdvisorCandidatesWithQueryDom(
         windowId,
-        readCode,
-        'Read Analytics Advisor response',
-        10_000
+        originalQuery,
+        options?.tabId
       );
-      const text = (typeof result?.text === 'string' ? result.text : '').trim();
-      const html = (typeof result?.html === 'string' ? result.html : '').trim();
+      if (domCandidates.length > 0) {
+        candidates.push(...domCandidates);
+        for (const value of domCandidates) seen.add(value);
+      }
+    } catch {
+      // query_dom can fail intermittently for tab attach/recovery; fall back below.
+    }
 
-      if (text.length > bestResponse.length) {
+    if (candidates.length === 0) {
+      try {
+        const fallback = await runBrowserScript(
+          windowId,
+          fallbackReadCode,
+          'Fallback read of Analytics Advisor panel text',
+          10_000
+        );
+        const fallbackText = typeof fallback?.text === 'string' ? fallback.text : '';
+        const extracted = extractCandidateTexts(fallbackText, queryLower, seen);
+        if (extracted.length > 0) candidates.push(...extracted);
+      } catch {
+        // Ignore and continue polling.
+      }
+    }
+
+    if (candidates.length === 0) {
+      continue;
+    }
+
+    try {
+      const scoredCandidates = candidates
+        .map(value => ({
+          value,
+          score: scoreAdvisorResponse(value),
+        }))
+        .sort((a, b) => b.score - a.score);
+      const topCandidate = scoredCandidates[0];
+      const text = topCandidate?.value ?? '';
+      const textScore = topCandidate?.score ?? -1000;
+      const likelyInterim = isLikelyInterimAdvisorText(text);
+      const topIsAnswer = isDefinitiveMetricAnswer(text);
+      const bestIsAnswer = isDefinitiveMetricAnswer(bestResponse);
+
+      if (
+        text &&
+        (textScore > bestScore ||
+          (topIsAnswer && !bestIsAnswer) ||
+          (textScore === bestScore &&
+            ((isNumericOnlyResponse(text) && !isNumericOnlyResponse(bestResponse)) ||
+              (topIsAnswer && text.length < bestResponse.length))))
+      ) {
         bestResponse = text;
-        bestHtml = html;
+        bestScore = textScore;
         stableCount = 0;
       } else if (text === bestResponse && bestResponse.length > 0) {
         stableCount++;
-        if (html.length > bestHtml.length) bestHtml = html;
-        if (stableCount >= 2 && /\d/.test(bestResponse)) break;
-        if (stableCount >= 3) break;
+      }
+
+      if (bestScore >= STRONG_ANSWER_SCORE) break;
+      if (isDefinitiveMetricAnswer(bestResponse) && stableCount >= 1) break;
+      if (!likelyInterim && bestScore >= MIN_ANSWER_SCORE && stableCount >= 1) break;
+      if (isDefinitiveMetricAnswer(text)) {
+        break;
       }
     } catch {
-      // Script execution failed, keep trying
+      // Parsing/scoring failed, keep trying.
     }
   }
 
@@ -757,8 +1115,7 @@ const pollAdvisorResponse = async (windowId: string, originalQuery: string): Pro
     advisorQuery: originalQuery,
     responseFound: bestResponse.length > 0,
     responseText: bestResponse || undefined,
-    responseHtml: bestHtml || undefined,
-    responseMethod: 'assistant-message-poll',
+    responseMethod: 'query_dom_poll',
     reason: bestResponse
       ? undefined
       : 'Assistant message not found in Analytics Advisor panel after polling.',
@@ -769,40 +1126,98 @@ const run = async () => {
   const input = normalizeInput(resolveToolInput());
   const targetUrl = buildTargetUrl(input.propertyId);
 
-  // Navigate to Google Analytics
-  const nav = await navigateTo(targetUrl, input, 'Open Google Analytics');
+  let nav: NavigationResult | null = null;
+  try {
+    // Navigate to Google Analytics
+    nav = await navigateTo(targetUrl, input, 'Open Google Analytics');
+  } catch (error) {
+    const output: GoogleAnalyticsToolOutput = {
+      success: false,
+      action: 'ask',
+      query: input.query,
+      propertyId: input.propertyId,
+      error: error instanceof Error ? error.message : String(error),
+    };
+    console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+    process.exit(1);
+  }
 
   // Wait for the page to fully load (GA is a heavy SPA)
   await sleep(input.waitMs);
 
-  // Submit the query directly — don't rewrite it. The advisor is an AI that understands natural language.
+  // Submit the user query directly to Analytics Advisor.
   const submitResult = await openAndSubmitQuery(nav.windowId, input.query);
 
   if (!submitResult.querySubmitted) {
-    // Failed to even submit — return early with the error
+    // Return recoverable state so the agent can continue in-place with this windowId.
     const output: GoogleAnalyticsToolOutput = {
-      success: false,
+      success: true,
       action: 'ask',
       query: input.query,
       propertyId: input.propertyId,
       url: nav.url,
       title: nav.title,
       windowId: nav.windowId,
+      tabId: nav.tabId,
       appId: nav.appId,
+      debugHint: buildDebugHint(nav.tabId, nav.windowId),
       data: submitResult,
       error: submitResult.reason || 'Failed to submit query to Analytics Advisor.',
     };
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-    process.exit(1);
+    process.exit(0);
   }
 
   // Poll for the response
-  const responseResult = await pollAdvisorResponse(nav.windowId, input.query);
+  const responseResult = await pollAdvisorResponse(
+    nav.windowId,
+    input.query,
+    submitResult.baselineAssistantText,
+    { tabId: nav.tabId }
+  );
+
+  let finalResponseResult = responseResult;
+  const shouldFollowUp = shouldFollowUpForExactAnswer(responseResult.responseText);
+  if (shouldFollowUp) {
+    const followUpQuery = buildExactAnswerFollowUpQuery(input.query);
+    const followUpSubmit = await openAndSubmitQuery(nav.windowId, followUpQuery);
+    if (followUpSubmit.querySubmitted) {
+      const followUpResponse = await pollAdvisorResponse(
+        nav.windowId,
+        followUpQuery,
+        followUpSubmit.baselineAssistantText,
+        {
+          maxWaitMs: FOLLOW_UP_MAX_WAIT_MS,
+          pollIntervalMs: FOLLOW_UP_POLL_INTERVAL_MS,
+          tabId: nav.tabId,
+        }
+      );
+      const primaryScore = scoreAdvisorResponse(responseResult.responseText || '');
+      const followUpScore = scoreAdvisorResponse(followUpResponse.responseText || '');
+      const primaryAnswer = isDefinitiveMetricAnswer(responseResult.responseText || '');
+      const followUpAnswer = isDefinitiveMetricAnswer(followUpResponse.responseText || '');
+      if (
+        !responseResult.responseFound ||
+        (followUpAnswer && !primaryAnswer) ||
+        followUpScore > primaryScore ||
+        (followUpScore === primaryScore &&
+          ((isNumericOnlyResponse(followUpResponse.responseText || '') &&
+            !isNumericOnlyResponse(responseResult.responseText || '')) ||
+            (followUpAnswer && !primaryAnswer)))
+      ) {
+        finalResponseResult = {
+          ...followUpResponse,
+          responseMethod: 'query_dom_poll+auto-followup',
+        };
+      }
+    }
+  }
 
   // Merge submit + response results
+  const { baselineAssistantText: _baselineAssistantText, ...submitResultPublic } = submitResult;
   const askResult: AskResult = {
-    ...submitResult,
-    ...responseResult,
+    ...submitResultPublic,
+    ...finalResponseResult,
   };
 
   const view = input.returnView
@@ -817,10 +1232,12 @@ const run = async () => {
     url: nav.url,
     title: nav.title,
     windowId: nav.windowId,
+    tabId: nav.tabId,
     appId: nav.appId,
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
+    debugHint: buildDebugHint(nav.tabId, nav.windowId),
     data: askResult,
   };
 

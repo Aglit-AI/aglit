@@ -1059,9 +1059,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             }
             const toolNameRaw = data.toolName ?? data.name;
             const toolName = typeof toolNameRaw === 'string' ? toolNameRaw.trim() : '';
-            if (toolName === 'p1_system_wait_for_message') {
-              return 'wait_for_message';
-            }
             if (toolName !== 'p1_system') {
               return null;
             }

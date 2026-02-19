@@ -259,7 +259,6 @@ export function useDeleteAgent() {
       const result = await executeTool({
         toolName: 'p1_agent',
         args: { action: 'delete', agentId },
-        agentId,
         x_aglit_ai_tool_reason: 'UI: Delete agent',
       });
 

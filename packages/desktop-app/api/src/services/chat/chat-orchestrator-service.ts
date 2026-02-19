@@ -233,6 +233,10 @@ const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 const FINALIZATION_GUARD_IDLE_MS = 60 * 1000; // 60 seconds
 const FINALIZATION_GUARD_SWEEP_INTERVAL_MS = 2 * 1000; // every 2 seconds
 const FINALIZATION_GUARD_COOLDOWN_MS = 15 * 1000; // avoid repeated kills
+const PREWARM_READY_TIMEOUT_MS = Math.max(
+  5_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
+);
 
 const SWEEP_TIMER_KEY = '__aglit_idle_session_sweep_timer__';
 const FINALIZATION_GUARD_TIMER_KEY = '__aglit_finalization_guard_timer__';
@@ -2287,9 +2291,6 @@ const drainSseStream = async (
         if (!toolName) {
           return null;
         }
-        if (toolName === 'p1_system_wait_for_message') {
-          return 'wait_for_message';
-        }
         if (toolName !== 'p1_system') {
           return null;
         }
@@ -2392,6 +2393,7 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       // For prewarm, keep the SSE stream alive after the model calls wait_for_message
       // so the provider process stays warm and waiting for the next user message.
       let readyResolved = false;
+      let readyTimedOut = false;
       let readyResolve: ((value: boolean) => void) | null = null;
       let lastPrewarmEvent: {
         type?: string | null;
@@ -2404,6 +2406,14 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       const readyPromise = new Promise<boolean>(resolve => {
         readyResolve = resolve;
       });
+      const readyTimeout = setTimeout(() => {
+        if (readyResolved) {
+          return;
+        }
+        readyTimedOut = true;
+        readyResolved = true;
+        readyResolve?.(false);
+      }, PREWARM_READY_TIMEOUT_MS);
 
       const drainPromise = drainSseStream(reader, {
         stopOnEventTypes: ['session_stop'],
@@ -2437,9 +2447,6 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
             }
             const toolNameRaw = data.toolName ?? data.name;
             const toolName = typeof toolNameRaw === 'string' ? toolNameRaw.trim() : '';
-            if (toolName === 'p1_system_wait_for_message') {
-              return 'wait_for_message';
-            }
             if (toolName !== 'p1_system') {
               return null;
             }
@@ -2480,9 +2487,10 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
         });
 
       const ready = await readyPromise;
+      clearTimeout(readyTimeout);
       if (!ready) {
         console.warn(
-          `⚠️ [Prewarm] Session ${sessionId} ended before awaiting_user_message for ${agentId}`,
+          `⚠️ [Prewarm] Session ${sessionId} did not reach awaiting_user_message for ${agentId}${readyTimedOut ? ` within ${PREWARM_READY_TIMEOUT_MS}ms` : ''}`,
           lastPrewarmEvent ?? {}
         );
         try {
@@ -2490,6 +2498,9 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
         } catch {
           // Ignore cancel errors (connection may already be closed).
         }
+        void drainPromise.catch(error => {
+          console.warn('[invokeSession] Prewarm stream ended with error:', error);
+        });
         return false;
       }
 

@@ -252,25 +252,9 @@ export function WindowedChatApp() {
         modeInitializedRef.current = true;
       }
 
-      // For other values, also only set if not already set
-      setExamplePhraseTagFilter(prev => prev ?? state.examplePhraseTagFilter);
-      setSkipIntroPhrase(prev => prev || state.skipIntroPhrase || false);
-      setSummonedViaWakeWord(prev => prev || state.wakeWordDetected || false);
-
-      if (state.agentConfig) {
-        setAgentConfig(prev => prev ?? state.agentConfig ?? null);
-        setWakeWords(prev => prev ?? state.agentConfig?.wakeWords);
-      }
-
-      if (state.summonMessage) {
-        setSummonMessage(prev => {
-          if (prev) {
-            console.log('[WindowedChat] getState: summonMessage already set by onInit, skipping');
-            return prev;
-          }
-          return state.summonMessage;
-        });
-      }
+      // Do not hydrate behavior flags from fallback getState().
+      // If getState races and returns another window's focused state, these values
+      // can incorrectly force wake-word summon mode in manual launches.
     });
 
     return () => {
@@ -319,37 +303,14 @@ export function WindowedChatApp() {
             setModeInitialized(true);
             modeInitializedRef.current = true;
           }
-          if (!examplePhraseTagFilter && state.examplePhraseTagFilter) {
-            setExamplePhraseTagFilter(state.examplePhraseTagFilter);
-          }
-          if (!skipIntroPhrase && state.skipIntroPhrase) {
-            setSkipIntroPhrase(true);
-          }
-          if (!summonedViaWakeWord && state.wakeWordDetected) {
-            setSummonedViaWakeWord(true);
-          }
-          if (!summonMessage && state.summonMessage) {
-            setSummonMessage(state.summonMessage);
-          }
-          if (!agentConfig && state.agentConfig) {
-            setAgentConfig(state.agentConfig);
-            setWakeWords(state.agentConfig?.wakeWords);
-          }
+          // Keep retry fallback limited to identity/mode/session only.
+          // Wake-word/summon flags must come from this window's init payload.
         })
         .catch(() => undefined);
     }, 250);
 
     return () => clearInterval(intervalId);
-  }, [
-    agentId,
-    modeInitialized,
-    sessionId,
-    examplePhraseTagFilter,
-    skipIntroPhrase,
-    summonMessage,
-    summonedViaWakeWord,
-    agentConfig,
-  ]);
+  }, [agentId, modeInitialized, sessionId]);
 
   // Loading state - wait for both agentId AND mode to be initialized from onInit
   // This prevents rendering ChatDialog with wrong mode due to race conditions

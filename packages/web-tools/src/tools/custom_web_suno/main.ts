@@ -1540,16 +1540,18 @@ run().catch(error => {
     success: false,
     action: actionGuess as any,
     error: errorMessage,
-    errorDetails: {
-      message: errorMessage,
-      stack: errorStack,
-      hint: errorMessage.includes('IPC config not found')
-        ? 'The desktop app may not be running. Ensure Aglit AI is running before using this tool.'
-        : errorMessage.includes('windowId missing')
-          ? 'Browser navigation failed. The browser may not have opened correctly.'
-          : errorMessage.includes('prompt or lyrics')
-            ? 'You must provide either a prompt or lyrics to generate a song.'
-            : 'An unexpected error occurred. Check the error message for details.',
+    data: {
+      errorDetails: JSON.stringify({
+        message: errorMessage,
+        stack: errorStack,
+        hint: errorMessage.includes('IPC config not found')
+          ? 'The desktop app may not be running. Ensure Aglit AI is running before using this tool.'
+          : errorMessage.includes('windowId missing')
+            ? 'Browser navigation failed. The browser may not have opened correctly.'
+            : errorMessage.includes('prompt or lyrics')
+              ? 'You must provide either a prompt or lyrics to generate a song.'
+              : 'An unexpected error occurred. Check the error message for details.',
+      }),
     },
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));

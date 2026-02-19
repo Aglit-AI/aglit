@@ -45,6 +45,13 @@ export const LUCAS_FUZZY_PATTERNS = [
   'look as',
   'lucas,',
   'can you kiss',
+  'lulu',
+  'lu lu',
+  'hey lulu',
+  'luke is',
+  'helikus',
+  'tetelukis',
+  'te te lukis',
   'dukka',
   'duka',
   'nuka',
@@ -136,25 +143,9 @@ export interface TranscribeWakeWordOptions {
 // ─── VoiceWakeWordService ─────────────────────────────────────────────────────
 
 class VoiceWakeWordService {
-  /**
-   * Build default wake words from agent name.
-   * Uses the first word of the name as fallback when no wakeWords configured.
-   */
-  buildDefaultWakeWords(agentName?: string, language?: string): string[] {
-    if (!agentName) {
-      return [];
-    }
-    // Use first word of agent name (e.g., "Aglit" from "Lucas")
-    const firstName = agentName.split(/\s+/)[0];
-    return this.expandWakeWordsForLocale([firstName], agentName, language);
-  }
-
-  expandWakeWordsForLocale(wakeWords: string[], agentName?: string, language?: string): string[] {
+  expandWakeWordsForLocale(wakeWords: string[], language?: string): string[] {
     const normalized = wakeWords.map(word => word.trim()).filter(Boolean);
-    const baseName = agentName?.trim() || '';
-    const isLucas =
-      normalized.some(word => word.toLowerCase().includes('lucas')) ||
-      baseName.toLowerCase().includes('lucas');
+    const isLucas = normalized.some(word => word.toLowerCase().includes('lucas'));
     const dedupeCaseInsensitive = (values: string[]): string[] => {
       const unique = new Map<string, string>();
       for (const value of values) {
@@ -326,17 +317,13 @@ class VoiceWakeWordService {
   /**
    * Normalize a wake word match in text to the agent's canonical name for display.
    */
-  normalizeWakeWordTranscription(
-    text: string,
-    wakeWords: string[],
-    agentName?: string
-  ): WakeWordNormalizationResult {
+  normalizeWakeWordTranscription(text: string, wakeWords: string[]): WakeWordNormalizationResult {
     const result = this.checkForWakeWord(wakeWords, text);
     if (!result.detected || result.matchIndex === undefined || !result.matchedWord) {
       return { text, replaced: false };
     }
 
-    const canonicalWord = this.getCanonicalWakeWord(wakeWords, agentName);
+    const canonicalWord = this.getCanonicalWakeWord(wakeWords);
     if (!canonicalWord) {
       return { text, replaced: false };
     }
@@ -365,14 +352,14 @@ class VoiceWakeWordService {
    * - "Hey Lucas what time is it" → "what time is it"
    * - "Lucas" → ""
    */
-  stripWakeWordPrefix(text: string, wakeWords: string[], agentName?: string): string {
+  stripWakeWordPrefix(text: string, wakeWords: string[]): string {
     const trimmed = text.trim();
     if (!trimmed) {
       return '';
     }
 
     // Get the canonical wake word to match against
-    const canonicalWord = this.getCanonicalWakeWord(wakeWords, agentName);
+    const canonicalWord = this.getCanonicalWakeWord(wakeWords);
     if (!canonicalWord) {
       return trimmed;
     }
@@ -514,15 +501,8 @@ class VoiceWakeWordService {
     return 'small';
   }
 
-  private getCanonicalWakeWord(wakeWords: string[], agentName?: string): string {
-    const fromAgent = agentName?.trim();
-    if (fromAgent) {
-      const first = fromAgent.split(/\s+/)[0];
-      if (first) {
-        return first;
-      }
-    }
-    return wakeWords[0] ?? '';
+  private getCanonicalWakeWord(wakeWords: string[]): string {
+    return wakeWords.find(word => typeof word === 'string' && word.trim().length > 0)?.trim() ?? '';
   }
 
   private normalizeWakeWordsForMatch(wakeWords: string[]): string[] {

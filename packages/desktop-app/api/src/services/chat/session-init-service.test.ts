@@ -19,6 +19,12 @@ jest.mock('./prewarm-session-service', () => ({
   getKnownAwaitingSessions: jest.fn(() => []),
   clearKnownAwaiting: jest.fn(),
 }));
+const prewarmSessionService =
+  require('./prewarm-session-service') as typeof import('./prewarm-session-service');
+const ensurePrewarmPoolForAgentMock =
+  prewarmSessionService.ensurePrewarmPoolForAgent as jest.MockedFunction<
+    typeof import('./prewarm-session-service').ensurePrewarmPoolForAgent
+  >;
 
 const { initializeAgentSession } =
   require('./session-init-service') as typeof import('./session-init-service');
@@ -85,6 +91,7 @@ describe('initializeAgentSession', () => {
   beforeEach(async () => {
     root = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-session-init-'));
     getActiveProviderInvocations.mockReturnValue([]);
+    ensurePrewarmPoolForAgentMock.mockClear();
   });
 
   afterEach(async () => {
@@ -141,6 +148,54 @@ describe('initializeAgentSession', () => {
     expect(result.body.provider).toBe('claude');
     expect(result.body.model).toBe('claude-3-sonnet');
     expect(result.body.agentVersion).toBe(12);
+    expect(ensurePrewarmPoolForAgentMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId,
+        urgent: true,
+      })
+    );
+  });
+
+  it('uses a ready prewarmed session even when no active invocation exists', async () => {
+    const agentId = 'agent-prewarm-ready-no-active';
+    const prewarmSessionId = 'prewarm-session-ready-no-active';
+    const now = new Date('2000-01-01T00:00:00.000Z').toISOString();
+
+    await writeSessionConfig(root, agentId, prewarmSessionId, {
+      hiddenUntilUserMessage: true,
+      awaitingUserMessage: true,
+      createdAt: now,
+      updatedAt: now,
+      providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-sonnet' },
+      providerSource: 'agent',
+      agentVersion: 4,
+    });
+
+    const deps = {
+      agentManagementService: {
+        getAgent: jest.fn().mockResolvedValue({
+          id: agentId,
+          version: 4,
+          providerSettings: { chatProvider: 'claude', chatModel: 'claude-3-sonnet' },
+        }),
+      },
+      storageManager: createStorageManager(root),
+      warmSessionManager: { reserveWarmSession: jest.fn().mockResolvedValue(null) },
+      systemSettingsService: { getSettings: jest.fn().mockResolvedValue(null) },
+      pendingUserMessageService: {
+        hasWaiter: jest.fn().mockReturnValue(false),
+        ensureWaiter: jest.fn(),
+      },
+      agentLearningService: createAgentLearningService(),
+    };
+
+    getActiveProviderInvocations.mockReturnValue([]);
+
+    const result = await initializeAgentSession({ agentId, provider: 'claude' }, deps);
+
+    expect(result.status).toBe(200);
+    expect(result.body.sessionId).toBe(prewarmSessionId);
+    expect(result.body.prewarmed).toBe(true);
   });
 
   it('ignores prewarmed sessions created for an older agent version', async () => {
@@ -250,7 +305,7 @@ describe('initializeAgentSession', () => {
 
     await writeSessionConfig(root, agentId, prewarmSessionId, {
       hiddenUntilUserMessage: true,
-      awaitingUserMessage: true,
+      awaitingUserMessage: false,
       createdAt: now,
       updatedAt: now,
       providerSettings: { chatProvider: 'codex', chatModel: 'gpt-4o-mini' },

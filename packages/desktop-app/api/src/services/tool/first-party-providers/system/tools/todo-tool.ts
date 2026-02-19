@@ -68,18 +68,23 @@ export class TodoTool extends BaseTool {
       });
     }
 
+    // Backward-compatible alias: some providers still emit action="complete".
+    const rawAction = (args as { action?: string }).action;
+    const normalizedAction: TodoAction =
+      rawAction === 'complete' ? 'mark_done' : (rawAction as TodoAction);
+
     // Exhaustive switch ensures all actions are handled
-    switch (args.action) {
+    switch (normalizedAction) {
       case 'add':
-        return this.addTodos(agentId, sessionId, args.items);
+        return this.addTodos(agentId, sessionId, (args as TodoAddInput).items);
       case 'mark_done':
-        return this.markDone(agentId, sessionId, args);
-      case 'view':
-        return this.viewTodos(agentId, sessionId, args.statusFilter, args.includeProofs);
+        return this.markDone(agentId, sessionId, args as TodoMarkDoneInput);
+      case 'view': {
+        const viewArgs = args as TodoViewInput;
+        return this.viewTodos(agentId, sessionId, viewArgs.statusFilter, viewArgs.includeProofs);
+      }
       default: {
-        // TypeScript will error here if any action is not handled
-        const _exhaustiveCheck: never = args;
-        return assertNever(_exhaustiveCheck);
+        return assertNever(normalizedAction as never);
       }
     }
   }

@@ -2385,11 +2385,13 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           sessionId: sessionId ?? sender?.sessionId,
           agentId: agentId ?? sender?.agentId,
           message,
+          summonedViaWakeWord: sender?.wakeWordDetected === true,
         };
         console.log('🎤 [SessionOverlay:Main] Forwarding to main window:', {
           sessionId: forwardedData.sessionId,
           agentId: forwardedData.agentId,
           messagePreview: forwardedData.message?.slice(0, 50),
+          summonedViaWakeWord: forwardedData.summonedViaWakeWord,
         });
         mainWindow.webContents.send('session-overlay:user-message', forwardedData);
       } else {

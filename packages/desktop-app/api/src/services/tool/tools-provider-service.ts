@@ -124,6 +124,17 @@ const isMeshyImageTo3dTool = (customTool: any): boolean => {
   return id.includes('meshy') || name.includes('meshy') || website.includes('meshy.ai');
 };
 
+const getActionEnumsFromCustomTool = (customTool: any): string[] | undefined => {
+  const enumValues = customTool?.tool?.inputSchema?.properties?.action?.enum;
+  if (!Array.isArray(enumValues)) {
+    return undefined;
+  }
+  const normalized = enumValues
+    .map((entry: unknown) => (typeof entry === 'string' ? entry.trim() : ''))
+    .filter(Boolean);
+  return normalized.length > 0 ? Array.from(new Set(normalized)) : undefined;
+};
+
 const getReadOnlyActionsFromCustomTool = (customTool: any): string[] | undefined => {
   const setting = customTool?.tool?.isReadOnly;
   if (Array.isArray(setting)) {
@@ -263,7 +274,15 @@ export class ToolsProviderService {
   async getRecommendedCustomTools(
     query: string | undefined,
     limit: number = this.RECOMMENDED_CUSTOM_TOOLS_LIMIT
-  ): Promise<Array<{ id: string; name: string; description: string; readOnlyActions?: string[] }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      name: string;
+      description: string;
+      actions?: string[];
+      readOnlyActions?: string[];
+    }>
+  > {
     if (!query || typeof query !== 'string') {
       return [];
     }
@@ -369,11 +388,13 @@ export class ToolsProviderService {
     const topTools = scoredTools.slice(0, limit);
 
     return topTools.map(({ tool: customTool }) => {
+      const actions = getActionEnumsFromCustomTool(customTool);
       const readOnlyActions = getReadOnlyActionsFromCustomTool(customTool);
       return {
         id: customTool.id || customTool.tool?.id || 'unknown',
         name: customTool.tool?.name || customTool.id || 'Unknown Tool',
         description: customTool.tool?.description || 'No description available',
+        ...(actions ? { actions } : {}),
         ...(readOnlyActions ? { readOnlyActions } : {}),
       };
     });

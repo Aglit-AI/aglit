@@ -916,9 +916,14 @@ const run = async () => {
     navInput.action === 'open' ||
     navInput.action === 'open_settings' ||
     navInput.action === 'google_login_assist';
-  const nav = shouldNavigate
+  const nav: NavigationResult = shouldNavigate
     ? await navigateTo(targetUrl, navInput, 'Open Gemini', navInput.action === 'open')
-    : { windowId: navInput.windowId, url: targetUrl };
+    : (() => {
+        if (!navInput.windowId) {
+          throw new Error('windowId is required when skipping navigation.');
+        }
+        return { windowId: navInput.windowId, url: targetUrl };
+      })();
 
   if (navInput.waitMs) {
     await sleep(navInput.waitMs);

@@ -254,4 +254,43 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
 
     expect(requiresApproval).toBe(true);
   });
+
+  it('requires approval for Google Analytics ask when custom tool is not marked read-only', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const service = harness.agentManagementService as any;
+    const p1CustomTool = {
+      id: 'p1_custom',
+      name: 'p1_custom',
+      isReadOnly: ['describe', 'get_schema'],
+    } as ProviderTool;
+
+    const mockToolsProvider = {
+      findTool: jest.fn().mockImplementation(async (toolName: string) => ({
+        id: toolName,
+        name: toolName,
+        providerType: 'local',
+        providerId: 'local',
+        inputSchema: { type: 'object', properties: {} },
+      })),
+    };
+
+    const analyticsArgs: Record<string, unknown> = {
+      action: 'invoke',
+      x_aglit_tool_name: 'custom_web_google_analytics',
+      payload: { action: 'ask', query: 'How many users yesterday?' },
+    };
+
+    await service.validateCustomToolInvocationBeforeApproval(analyticsArgs, mockToolsProvider);
+
+    const requiresApproval = service.toolRequiresApproval(
+      { id: 'root-agent', toolIdToAgentSpecificToolContext: {} },
+      p1CustomTool,
+      'p1_custom',
+      'all',
+      analyticsArgs
+    );
+
+    expect(requiresApproval).toBe(true);
+    expect(analyticsArgs.__customToolInvokeReadOnly).toBeUndefined();
+  });
 });

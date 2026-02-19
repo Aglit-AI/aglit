@@ -369,7 +369,10 @@ const runGoogleLoginAssist = async (
   }
 
   const pageInfo = await getPageInfo(windowId, 'Grok login assist page info');
-  const loginState = await checkGrokLoginState(windowId).catch(() => ({ loggedOut: false }));
+  const loginState = await checkGrokLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
 
   return {
     clickedLogin: String(clickedLogin.clicked),

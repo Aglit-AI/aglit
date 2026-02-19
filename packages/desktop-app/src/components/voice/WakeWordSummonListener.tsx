@@ -19,28 +19,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { isHiddenAgentId } from '@aglit-ai/types';
 
+import { getAgentWakeWords } from './wakeWordUtils';
 import { resolveWakeWordWindowContext } from './wakeWordWindowContext';
 
 const SUMMON_COOLDOWN_MS = 8000;
-
-const LUCAS_FUZZY_PATTERNS = new Set([
-  'lucas',
-  'lukas',
-  'luke',
-  'luca',
-  'hey lucas',
-  'hey lukas',
-  'hey luke',
-  'look us',
-  'look as',
-  'lucas,',
-  'can you kiss',
-  'dukka',
-  'duka',
-  'nuka',
-  'ducas',
-  'lookas',
-]);
 
 type WakeWordAgent = {
   id: string;
@@ -48,22 +30,7 @@ type WakeWordAgent = {
   wakeWords: string[];
 };
 
-const ROOT_AGENT_ID = 'root-agent';
-
 const normalizeWakeWord = (value: string): string => value.trim().toLowerCase();
-const AUTO_WAKE_WORD_BLOCKLIST = new Set([
-  'voice',
-  'intent',
-  'approval',
-  'interrupt',
-  'classifier',
-  'handler',
-  'manager',
-  'assistant',
-  'agent',
-  'system',
-  'chat',
-]);
 
 const isInternalVoiceIntentAgent = (agent: Agent): boolean => {
   const id = agent.id.toLowerCase();
@@ -98,27 +65,6 @@ const stripWakeWordPrefix = (fullText: string, wakeWord?: string): string => {
     'i'
   );
   return trimmed.replace(prefixPattern, '').trim();
-};
-
-const getAgentWakeWords = (agent: Agent): string[] => {
-  const configured = Array.isArray(agent.wakeWords) ? agent.wakeWords : [];
-  const trimmed = configured.map(word => word.trim()).filter(Boolean);
-  if (trimmed.length > 0) {
-    return trimmed;
-  }
-  const name = agent.name?.trim();
-  if (!name) {
-    return [];
-  }
-  const firstWord = name.split(/\s+/)[0]?.trim();
-  if (!firstWord) {
-    return [];
-  }
-  const normalizedFirstWord = normalizeWakeWord(firstWord);
-  if (AUTO_WAKE_WORD_BLOCKLIST.has(normalizedFirstWord)) {
-    return [];
-  }
-  return [firstWord];
 };
 
 export function WakeWordSummonListener() {
@@ -193,8 +139,7 @@ export function WakeWordSummonListener() {
 
   // Build wake word data from agents
   const wakeWordData = useMemo(() => {
-    const wakeWordToAgents = new Map<string, WakeWordAgent[]>();
-    const lucasAgents: WakeWordAgent[] = [];
+    const wakeWordToAgent = new Map<string, WakeWordAgent>();
 
     for (const agent of agents) {
       // Never expose hidden/internal agents to wake-word summon routing.
@@ -218,24 +163,16 @@ export function WakeWordSummonListener() {
         wakeWords,
       };
 
-      if (wakeWords.some(word => word.includes('lucas'))) {
-        lucasAgents.push(entry);
-      }
-
       for (const word of wakeWords) {
-        const existing = wakeWordToAgents.get(word);
-        if (existing) {
-          existing.push(entry);
-        } else {
-          wakeWordToAgents.set(word, [entry]);
+        if (!wakeWordToAgent.has(word)) {
+          wakeWordToAgent.set(word, entry);
         }
       }
     }
 
     return {
-      wakeWords: Array.from(wakeWordToAgents.keys()),
-      wakeWordToAgents,
-      lucasAgents,
+      wakeWords: Array.from(wakeWordToAgent.keys()),
+      wakeWordToAgent,
     };
   }, [agents]);
 
@@ -263,38 +200,7 @@ export function WakeWordSummonListener() {
       }
       const wakeWordDataSnapshot = wakeWordDataRef.current;
       const normalized = normalizeWakeWord(wakeWord);
-      const chooseBestMatch = (matches: WakeWordAgent[]): WakeWordAgent => {
-        if (matches.length <= 1) {
-          return matches[0]!;
-        }
-
-        // "Hey Lucas"/Lucas should always prioritize the canonical root agent when ambiguous.
-        const isLucasLike = normalized.includes('lucas') || LUCAS_FUZZY_PATTERNS.has(normalized);
-        if (isLucasLike) {
-          const rootMatch = matches.find(match => match.id === ROOT_AGENT_ID);
-          if (rootMatch) {
-            return rootMatch;
-          }
-
-          const lucasNamedMatch = matches.find(match =>
-            normalizeWakeWord(match.name ?? '').includes('lucas')
-          );
-          if (lucasNamedMatch) {
-            return lucasNamedMatch;
-          }
-        }
-
-        return matches[0]!;
-      };
-
-      const directMatches = wakeWordDataSnapshot.wakeWordToAgents.get(normalized);
-      if (directMatches && directMatches.length > 0) {
-        return chooseBestMatch(directMatches);
-      }
-      if (wakeWordDataSnapshot.lucasAgents.length > 0 && LUCAS_FUZZY_PATTERNS.has(normalized)) {
-        return chooseBestMatch(wakeWordDataSnapshot.lucasAgents);
-      }
-      return null;
+      return wakeWordDataSnapshot.wakeWordToAgent.get(normalized) ?? null;
     },
     []
   );

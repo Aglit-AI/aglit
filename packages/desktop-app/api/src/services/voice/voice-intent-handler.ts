@@ -322,11 +322,7 @@ export class VoiceIntentHandler {
         const configured = Array.isArray(agent.wakeWords)
           ? agent.wakeWords.filter(word => typeof word === 'string' && word.trim().length > 0)
           : [];
-        if (configured.length > 0) {
-          words = configured;
-        } else if (typeof agent.name === 'string' && agent.name.trim()) {
-          words = [agent.name.trim()];
-        }
+        words = configured;
       }
     } catch {
       // Ignore agent lookup failures; fall back to empty.

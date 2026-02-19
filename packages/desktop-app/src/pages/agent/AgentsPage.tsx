@@ -3265,25 +3265,53 @@ export function AgentsPage() {
     [agents, fetchPreferredProvider]
   );
 
-  const enableWindowedVoice = useCallback((agentId: string, sessionId: string) => {
-    const electronAPI = (
-      window as {
-        electronAPI?: {
-          avatarMode?: {
-            enable: (
-              agent: string,
-              session: string | null,
-              mode: 'text' | 'voice',
-              options?: { skipMinimize?: boolean }
-            ) => Promise<{ success: boolean }>;
-          };
-        };
+  const enableWindowedOverlay = useCallback(
+    (
+      agentId: string,
+      mode: 'text' | 'voice',
+      options?: {
+        sessionId?: string | null;
+        summonMessage?: string;
+        examplePhraseTagFilter?: string | string[];
       }
-    ).electronAPI;
-    if (electronAPI?.avatarMode?.enable) {
-      void electronAPI.avatarMode.enable(agentId, sessionId, 'voice', { skipMinimize: true });
-    }
-  }, []);
+    ): boolean => {
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agent: string,
+                session: string | null,
+                launchMode: 'text' | 'voice',
+                options?: {
+                  skipMinimize?: boolean;
+                  summonMessage?: string;
+                  examplePhraseTagFilter?: string | string[];
+                }
+              ) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+      if (!electronAPI?.avatarMode?.enable) {
+        return false;
+      }
+      void electronAPI.avatarMode.enable(agentId, options?.sessionId ?? null, mode, {
+        skipMinimize: true,
+        summonMessage: options?.summonMessage,
+        examplePhraseTagFilter: options?.examplePhraseTagFilter,
+      });
+      return true;
+    },
+    []
+  );
+
+  const enableWindowedVoice = useCallback(
+    (agentId: string, sessionId: string) => {
+      enableWindowedOverlay(agentId, 'voice', { sessionId });
+    },
+    [enableWindowedOverlay]
+  );
 
   const handleLaunchScenario = useCallback(
     (agentId: string, scenario: AgentScenario, context?: string | null) => {
@@ -3503,12 +3531,26 @@ export function AgentsPage() {
         variant: 'primary',
         size: 'md',
         icon: <MessageSquare size={16} />,
-        onClick: () => handleLaunchAgent(current.id),
+        onClick: () => {
+          const opened = enableWindowedOverlay(current.id, 'text');
+          if (!opened) {
+            void handleLaunchAgent(current.id);
+          }
+        },
         tooltip: 'Start a chat session with this agent',
         dropdownActions: launchPhrases.map(phrase => ({
           id: `launch-chat-${phrase.phrase}`,
           label: phrase.phrase,
-          onClick: () => handleLaunchAgent(current.id, phrase),
+          onClick: () => {
+            const opened = enableWindowedOverlay(current.id, 'text', {
+              summonMessage: phrase.phrase,
+              examplePhraseTagFilter:
+                phrase.tags && phrase.tags.length > 0 ? phrase.tags : undefined,
+            });
+            if (!opened) {
+              void handleLaunchAgent(current.id, phrase);
+            }
+          },
           variant: 'outline',
           size: 'sm',
         })),
@@ -3543,6 +3585,7 @@ export function AgentsPage() {
     return baseActions;
   }, [
     current,
+    enableWindowedOverlay,
     handleLaunchAgent,
     handleEnhanceAgent,
     resolvedExamplePhrases,

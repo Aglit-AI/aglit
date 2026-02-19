@@ -601,6 +601,8 @@ export class SystemToolsProvider {
             return this.viewSpeech(args, context);
           case 'list_speech_clips':
             return this.handleListSpeechClips(args, context);
+          case 'view_tool_result':
+            return this.handleViewToolResult(args, context);
           case 'play_audio':
             return this.handlePlayAudio(args, context);
           case 'play_video':
@@ -3245,6 +3247,234 @@ export class SystemToolsProvider {
       isError: false,
       _meta: {
         result: resultPayload,
+      },
+    };
+  }
+
+  private extractToolResultPreview(response: unknown): {
+    previewText: string;
+    assistantMessage: string | null;
+    parsedPayload: Record<string, unknown> | null;
+  } {
+    const maxPreviewLength = 4000;
+    const textChunks: string[] = [];
+
+    if (
+      response &&
+      typeof response === 'object' &&
+      Array.isArray((response as { content?: unknown[] }).content)
+    ) {
+      for (const item of (response as { content: unknown[] }).content) {
+        if (
+          item &&
+          typeof item === 'object' &&
+          (item as { type?: unknown }).type === 'text' &&
+          typeof (item as { text?: unknown }).text === 'string'
+        ) {
+          textChunks.push((item as { text: string }).text);
+        }
+      }
+    } else if (typeof response === 'string') {
+      textChunks.push(response);
+    } else if (response !== null && response !== undefined) {
+      try {
+        textChunks.push(JSON.stringify(response, null, 2));
+      } catch {
+        textChunks.push(String(response));
+      }
+    }
+
+    const combinedText = textChunks.join('\n').trim();
+    let parsedPayload: Record<string, unknown> | null = null;
+    let assistantMessage: string | null = null;
+
+    for (const chunk of textChunks) {
+      const trimmed = chunk.trim();
+      if (!trimmed) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          parsedPayload = parsed as Record<string, unknown>;
+          const nestedData = parsedPayload.data;
+          if (
+            nestedData &&
+            typeof nestedData === 'object' &&
+            typeof (nestedData as Record<string, unknown>).responseText === 'string'
+          ) {
+            assistantMessage = String((nestedData as Record<string, unknown>).responseText).trim();
+            break;
+          }
+          if (typeof parsedPayload.responseText === 'string') {
+            assistantMessage = String(parsedPayload.responseText).trim();
+            break;
+          }
+          if (typeof parsedPayload.message === 'string') {
+            assistantMessage = String(parsedPayload.message).trim();
+            break;
+          }
+        }
+      } catch {
+        // Non-JSON text chunk, continue scanning.
+      }
+    }
+
+    const previewTextSource = assistantMessage || combinedText || 'No response text found.';
+    const previewText = previewTextSource.slice(0, maxPreviewLength);
+    return { previewText, assistantMessage, parsedPayload };
+  }
+
+  private async handleViewToolResult(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const toolExecutionIdRaw = args.toolExecutionId ?? args.tool_execution_id;
+    const toolExecutionId = typeof toolExecutionIdRaw === 'string' ? toolExecutionIdRaw.trim() : '';
+    if (!toolExecutionId) {
+      return {
+        content: [{ type: 'text', text: 'toolExecutionId is required.' }],
+        isError: true,
+      };
+    }
+
+    const sessionIdRaw = args.sessionId ?? args.session_id ?? context?.sessionId;
+    const sessionId = typeof sessionIdRaw === 'string' ? sessionIdRaw.trim() : '';
+    if (!sessionId) {
+      return {
+        content: [{ type: 'text', text: 'sessionId is required.' }],
+        isError: true,
+      };
+    }
+
+    const agentIdRaw = args.agentId ?? args.agent_id ?? context?.agentId ?? 'root-agent';
+    const agentId =
+      typeof agentIdRaw === 'string' && agentIdRaw.trim() ? agentIdRaw.trim() : 'root-agent';
+    const sessionPath = path.join(
+      PathManager.getUserDataPath(),
+      'agents',
+      agentId,
+      'sessions',
+      sessionId
+    );
+    const toolUseDir = path.join(sessionPath, 'tool-use');
+
+    let toolUseEntries: string[];
+    try {
+      toolUseEntries = await fs.promises.readdir(toolUseDir);
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') {
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `No tool-use records found for session ${sessionId}.`,
+            },
+          ],
+          isError: true,
+        };
+      }
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Failed to read tool-use records: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const suffix = `_${toolExecutionId}.json`;
+    const matchingPaths = await Promise.all(
+      toolUseEntries
+        .filter(name => name.endsWith(suffix))
+        .map(async name => {
+          const filePath = path.join(toolUseDir, name);
+          const stats = await fs.promises.stat(filePath);
+          return { filePath, mtimeMs: stats.mtimeMs };
+        })
+    );
+
+    if (matchingPaths.length === 0) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `No tool result found for toolExecutionId ${toolExecutionId} in session ${sessionId}.`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const latestMatch = matchingPaths.sort((a, b) => b.mtimeMs - a.mtimeMs)[0];
+    const toolUseFilePath = latestMatch.filePath;
+    let parsed: Record<string, unknown>;
+    try {
+      const raw = await fs.promises.readFile(toolUseFilePath, 'utf-8');
+      parsed = JSON.parse(raw) as Record<string, unknown>;
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Failed to read tool result file ${toolUseFilePath}: ${error instanceof Error ? error.message : String(error)}`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const request =
+      parsed.request && typeof parsed.request === 'object'
+        ? (parsed.request as Record<string, unknown>)
+        : {};
+    const response =
+      parsed.response && typeof parsed.response === 'object'
+        ? (parsed.response as Record<string, unknown>)
+        : {};
+    const metadata =
+      parsed.metadata && typeof parsed.metadata === 'object'
+        ? (parsed.metadata as Record<string, unknown>)
+        : {};
+
+    const { previewText, assistantMessage, parsedPayload } =
+      this.extractToolResultPreview(response);
+    const isExecuting = metadata.isExecuting === true;
+    const isError = parsed.isError === true || response.isError === true;
+    const toolName =
+      typeof request.toolName === 'string'
+        ? request.toolName
+        : typeof metadata.resolvedToolId === 'string'
+          ? metadata.resolvedToolId
+          : 'unknown';
+
+    const resultPayload: Record<string, unknown> = {
+      action: 'view_tool_result',
+      success: true,
+      agentId,
+      sessionId,
+      toolExecutionId,
+      toolName,
+      isExecuting,
+      isError,
+      toolUseFilePath,
+      responsePreview: previewText,
+      ...(assistantMessage ? { assistantMessage } : {}),
+      ...(parsedPayload ? { responsePayload: parsedPayload } : {}),
+    };
+
+    return {
+      content: [{ type: 'text', text: JSON.stringify(resultPayload) }],
+      isError: false,
+      _meta: {
+        result: {
+          ...resultPayload,
+          request,
+          response,
+          metadata,
+        },
       },
     };
   }

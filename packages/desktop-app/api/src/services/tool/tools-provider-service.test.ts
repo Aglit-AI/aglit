@@ -488,6 +488,42 @@ describe('ToolsProviderService Integration', () => {
       );
     });
 
+    it('includes declared action enums for recommended custom tools', async () => {
+      mockLocal.getCustomTools.mockResolvedValue([
+        {
+          id: 'custom_web_google_analytics',
+          tool: {
+            id: 'custom_web_google_analytics',
+            name: 'Google Analytics',
+            description: 'Ask Analytics Advisor questions in GA4.',
+            categories: ['Web', 'Analytics'],
+            sampleUtterances: [{ utterance: 'ask analytics advisor about active users' }],
+            inputSchema: {
+              type: 'object',
+              properties: {
+                action: {
+                  type: 'string',
+                  enum: ['ask'],
+                },
+                query: {
+                  type: 'string',
+                },
+              },
+            },
+          },
+        },
+      ]);
+
+      const recommendations = await service.getRecommendedCustomTools('analytics advisor', 5);
+      expect(recommendations.length).toBeGreaterThan(0);
+      expect(recommendations[0]).toEqual(
+        expect.objectContaining({
+          id: 'custom_web_google_analytics',
+          actions: ['ask'],
+        })
+      );
+    });
+
     it('ranks google analytics for user-count-yesterday queries', async () => {
       mockLocal.getCustomTools.mockResolvedValue([
         {

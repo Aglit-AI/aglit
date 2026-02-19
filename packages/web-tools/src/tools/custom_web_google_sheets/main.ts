@@ -424,7 +424,7 @@ const focusGeminiInput = async (
   })();`;
 
   const result = (await runSheetScript(windowId, script, 'Focus in-sheet Gemini input')) as
-    | { focused?: boolean; kind?: string; placeholder?: string }
+    | { focused?: boolean; kind?: string; placeholder?: string; selector?: string }
     | undefined;
 
   return {

@@ -78,7 +78,7 @@ describe('agent system prompt tool approval guidance', () => {
       {
         id: ROOT_AGENT_ID,
         name: 'Root Agent',
-        systemPrompt: '${knowledge:getP1ReadOnlyTools}',
+        systemPrompt: '${knowledge:getP1ReadOnlyTools}\n${knowledge:recommendedCustomTools}',
         toolIds: [],
       } as any,
       {
@@ -87,6 +87,7 @@ describe('agent system prompt tool approval guidance', () => {
             id: 'custom_web_google',
             name: 'Google',
             description: 'Google web automation',
+            actions: ['search_news', 'latest_news'],
             readOnlyActions: ['search_news', 'latest_news'],
           },
         ],
@@ -95,5 +96,8 @@ describe('agent system prompt tool approval guidance', () => {
 
     expect(prompt).toContain('Recommended custom read-only actions (via p1_custom invoke):');
     expect(prompt).toContain('custom_web_google: search_news, latest_news');
+    expect(prompt).toContain(
+      'custom_web_google (actions: search_news, latest_news) (read-only actions: search_news, latest_news): Google web automation'
+    );
   });
 });

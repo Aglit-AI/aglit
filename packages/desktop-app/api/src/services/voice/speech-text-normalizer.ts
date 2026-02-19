@@ -11,7 +11,7 @@
  * Examples:
  * - "foo.bar" -> "foo dot bar"
  * - "foo/bar" -> "foo slash bar"
- * - "foo_bar" -> "foo underscore bar"
+ * - "foo_bar" -> "foo bar"
  * - "allen@aglit.ai" -> "foo at bar dot com"
  * - "AI" -> "A I"
  * - "meshy.ai" -> "meshy dot A I"
@@ -32,7 +32,7 @@ export function expandTechnicalSeparatorsForSpeech(text: string): string {
   });
 
   result = result.replace(/([A-Za-z0-9])\/([A-Za-z0-9])/g, '$1 slash $2');
-  result = result.replace(/([A-Za-z0-9])_([A-Za-z0-9])/g, '$1 underscore $2');
+  result = result.replace(/([A-Za-z0-9])_+([A-Za-z0-9])/g, '$1 $2');
   result = result.replace(/([A-Za-z0-9])@([A-Za-z0-9])/g, '$1 at $2');
   // Force the .ai top-level domain to be spelled as letters for clearer TTS.
   result = result.replace(/\bdot ai\b/gi, 'dot A I');

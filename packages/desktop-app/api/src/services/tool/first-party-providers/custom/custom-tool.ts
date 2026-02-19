@@ -110,8 +110,9 @@ export class CustomTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    console.log('[CustomTool] execute called with args:', JSON.stringify(args));
-    const action = args.action as Action;
+    const normalizedArgs = this.normalizeShorthandInvokeArgs(args);
+    console.log('[CustomTool] execute called with args:', JSON.stringify(normalizedArgs));
+    const action = normalizedArgs.action as Action;
 
     if (!action) {
       console.log('[CustomTool] No action provided');
@@ -121,14 +122,47 @@ export class CustomTool {
 
     switch (action) {
       case 'describe':
-        return this.handleDescribe(args);
+        return this.handleDescribe(normalizedArgs);
       case 'invoke':
-        return this.handleInvoke(args, context);
+        return this.handleInvoke(normalizedArgs, context);
       case 'get_schema':
-        return this.handleGetSchema(args);
+        return this.handleGetSchema(normalizedArgs);
       default:
         return this.errorResult(`Unknown action: ${action}`);
     }
+  }
+
+  /**
+   * Accept shorthand custom-tool invocations where callers pass:
+   * { action: "<custom-action>", x_aglit_tool_name, payload }
+   * instead of wrapping inside { action: "invoke", payload: { action: "<custom-action>", ... } }.
+   */
+  private normalizeShorthandInvokeArgs(args: Record<string, any>): Record<string, any> {
+    const action =
+      typeof args.action === 'string' ? (args.action as string).trim().toLowerCase() : '';
+    const toolName =
+      typeof args.x_aglit_tool_name === 'string' ? args.x_aglit_tool_name.trim() : '';
+    if (!action || !toolName) {
+      return args;
+    }
+
+    if (action === 'describe' || action === 'invoke' || action === 'get_schema') {
+      return args;
+    }
+
+    const payload =
+      args.payload && typeof args.payload === 'object' && !Array.isArray(args.payload)
+        ? { ...(args.payload as Record<string, unknown>) }
+        : {};
+    if (typeof payload.action !== 'string' || payload.action.trim().length === 0) {
+      payload.action = action;
+    }
+
+    return {
+      ...args,
+      action: 'invoke',
+      payload,
+    };
   }
 
   /**

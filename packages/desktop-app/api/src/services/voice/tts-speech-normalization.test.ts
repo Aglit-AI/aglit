@@ -21,7 +21,7 @@ describe('tts speech normalization', () => {
 
   it('normalizes common technical separators', () => {
     expect(expandTechnicalSeparatorsForSpeech('Use api.v1/allen@aglit.ai for login')).toBe(
-      'Use api dot v1 slash users underscore admin at company dot com for login'
+      'Use api dot v1 slash users admin at company dot com for login'
     );
   });
 

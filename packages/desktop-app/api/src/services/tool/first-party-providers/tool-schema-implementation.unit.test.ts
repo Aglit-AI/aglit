@@ -205,6 +205,7 @@ describe('First-party tool schema coverage', () => {
       'p1_desktop_accessibility',
       'p1_desktop_app',
       'p1_desktop_input',
+      'p1_desktop_key',
       'p1_desktop_list_open_applications',
       'p1_desktop_menu_structure',
       'p1_desktop_screenshot',
@@ -224,7 +225,6 @@ describe('First-party tool schema coverage', () => {
       'p1_system_task_webhook',
       'p1_system_update_chat_config',
       'p1_system_update_system',
-      'p1_system_wait_for_message',
 
       // Legacy debug tools - replaced by p1_system actions
       'p1_system_execute_app_js',

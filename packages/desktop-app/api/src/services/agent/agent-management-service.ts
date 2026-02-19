@@ -413,7 +413,7 @@ const GLOBAL_TOOL_TIMEOUT_SECONDS =
 
 // Keep a finite response soft-timeout enabled so long-running tools can return
 // a deferred status instead of stalling the turn indefinitely.
-const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 20;
+const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 30;
 const parseResponseSoftTimeoutSeconds = (raw?: string | null): number | undefined => {
   if (!raw || !raw.trim()) {
     return undefined;
@@ -429,6 +429,26 @@ const parsedSoftToolResponseTimeout = parseResponseSoftTimeoutSeconds(
 );
 const GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS =
   parsedSoftToolResponseTimeout ?? DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS;
+
+// Recovery timeout for deferred tool executions (those that already exceeded soft-timeout and
+// continued in background). Kept scoped to quick-turn custom invokes to avoid impacting
+// intentionally long-running tools.
+const DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS = 45;
+const parseDeferredRecoveryTimeoutSeconds = (raw?: string | null): number | undefined => {
+  if (!raw || !raw.trim()) {
+    return undefined;
+  }
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return undefined;
+  }
+  return Math.round(parsed);
+};
+const parsedDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
+  process.env.AGLIT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS ?? null
+);
+const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
+  parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -697,7 +717,70 @@ export class AgentManagementService {
       return null;
     }
 
+    if (toolId === 'p1_custom') {
+      const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
+      const targetToolId =
+        typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
+      if (action === 'invoke' && targetToolId === 'custom_web_google_analytics') {
+        // GA Advisor often needs >20s for page readiness + streamed response.
+        // Keep this synchronous longer to avoid deferred wait loops.
+        return 60_000;
+      }
+    }
+
     return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;
+  }
+
+  private resolveDeferredToolRecoveryTimeoutMillis(
+    toolId: string,
+    toolArgs: Record<string, any> | null | undefined,
+    toolTimeoutMs: number | null,
+    responseSoftTimeoutMs: number
+  ): number | null {
+    // If a hard timeout is already configured, recovery should align with the remaining hard-timeout budget.
+    if (toolTimeoutMs !== null) {
+      const remaining = toolTimeoutMs - responseSoftTimeoutMs;
+      return remaining > 0 ? remaining : 1000;
+    }
+
+    // For infinite-timeout tools, only auto-recover quick-turn p1_custom invokes.
+    if (toolId !== 'p1_custom') {
+      return null;
+    }
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
+    if (action !== 'invoke') {
+      return null;
+    }
+
+    const targetToolId =
+      typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name : '';
+    const payload =
+      toolArgs?.payload && typeof toolArgs.payload === 'object'
+        ? (toolArgs.payload as Record<string, unknown>)
+        : null;
+
+    const parsePositiveNumber = (value: unknown): number | null => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+        return null;
+      }
+      return value;
+    };
+
+    const explicitLongTimeoutMs =
+      parsePositiveNumber(toolArgs?.timeoutMs) ??
+      parsePositiveNumber(payload?.timeoutMs) ??
+      parsePositiveNumber(payload?.generationTimeoutMs) ??
+      parsePositiveNumber(payload?.maxWaitMs);
+    if (explicitLongTimeoutMs !== null && explicitLongTimeoutMs >= 120_000) {
+      return null;
+    }
+
+    // Keep generation/edit tools with known long queue times out of auto-recovery.
+    if (/meshy/i.test(targetToolId)) {
+      return null;
+    }
+
+    return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
   }
 
   private buildToolUseSessionAssetPath(
@@ -3868,6 +3951,8 @@ export class AgentManagementService {
 
       const responseSoftTimeoutMs = this.resolveToolResponseSoftTimeoutMillis(toolName, args);
       let responseSoftTimeoutHandle: NodeJS.Timeout | null = null;
+      let deferredRecoveryHandle: NodeJS.Timeout | null = null;
+      let deferredRecoverySeconds: number | null = null;
       if (responseSoftTimeoutMs !== null) {
         const responseSoftTimeoutPromise = new Promise<'soft_timeout'>(resolve => {
           responseSoftTimeoutHandle = setTimeout(
@@ -3898,18 +3983,59 @@ export class AgentManagementService {
             `⏳ [AgentManagementService] Tool response soft-timeout: ${toolName} (${softTimeoutSeconds}s), execution continues in background`
           );
 
+          const deferredRecoveryMs = this.resolveDeferredToolRecoveryTimeoutMillis(
+            toolName,
+            args,
+            toolTimeoutMs,
+            responseSoftTimeoutMs
+          );
+          if (deferredRecoveryMs !== null && cancellationController && requestSessionId) {
+            const recoverySessionId = requestSessionId;
+            deferredRecoverySeconds = Math.max(1, Math.round(deferredRecoveryMs / 1000));
+            deferredRecoveryHandle = setTimeout(() => {
+              if (!this.activeToolExecutions.get(recoverySessionId)?.has(toolExecutionId)) {
+                return;
+              }
+              const reason = `Deferred tool execution exceeded recovery timeout (${deferredRecoverySeconds}s)`;
+              console.warn(
+                `⛑️ [AgentManagementService] Auto-cancelling deferred tool execution: ${toolName} (${toolExecutionId}) after ${deferredRecoverySeconds}s`
+              );
+              try {
+                cancellationController.abort(new ToolExecutionCancelledError(reason));
+              } catch (abortError) {
+                console.warn(
+                  '⚠️ [AgentManagementService] Failed to auto-cancel deferred tool execution:',
+                  abortError
+                );
+              }
+            }, deferredRecoveryMs);
+          }
+
+          const clearDeferredRecoveryHandle = () => {
+            if (deferredRecoveryHandle) {
+              clearTimeout(deferredRecoveryHandle);
+              deferredRecoveryHandle = null;
+            }
+          };
+
           void executeToolPromise
             .then(async deferredResult => {
               await runDeferredSuccessHandling(deferredResult);
             })
             .catch(async deferredError => {
               await runDeferredErrorHandling(deferredError);
-            });
+            })
+            .finally(clearDeferredRecoveryHandle);
 
           const timeoutMessageLines = [
             `Tool ${toolDisplayName} did not finish within ${softTimeoutSeconds}s and is still running in the background.`,
             `Tool execution ID: ${toolExecutionId}.`,
           ];
+          if (deferredRecoveryHandle && deferredRecoverySeconds !== null) {
+            timeoutMessageLines.push(
+              `Automatic recovery: if the tool remains stuck, it will be cancelled after ${deferredRecoverySeconds}s.`
+            );
+          }
           if (pendingToolUseFilePath) {
             timeoutMessageLines.push(`Result file: ${pendingToolUseFilePath}`);
           }

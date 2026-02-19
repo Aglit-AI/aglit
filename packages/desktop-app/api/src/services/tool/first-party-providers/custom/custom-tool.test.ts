@@ -105,4 +105,51 @@ describe('CustomTool describe ranking', () => {
     expect(ids[0]).toBe('custom_web_chatgpt');
     expect(ids[1]).toBe('custom_web_meshy_ai');
   });
+
+  it('normalizes shorthand invoke action for custom tools', async () => {
+    const mockLocalToolsProviderService = {
+      getCustomTools: jest.fn().mockResolvedValue([]),
+      getCustomTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_google_analytics',
+        tool: { name: 'Google Analytics' },
+      }),
+      executeTool: jest.fn().mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              action: 'ask',
+              query: 'new users',
+            }),
+          },
+        ],
+        isError: false,
+      }),
+    };
+    const tool = new CustomTool(mockLocalToolsProviderService as any, mockMetricsService as any);
+
+    const result = await tool.execute(
+      {
+        action: 'ask',
+        x_aglit_tool_name: 'custom_web_google_analytics',
+        payload: { prompt: 'new users in the past 24 hours' },
+      },
+      { agentId: 'root-agent', sessionId: 'session-1' } as any
+    );
+    const payload = parseFirstResult(result);
+
+    expect(mockLocalToolsProviderService.executeTool).toHaveBeenCalledWith(
+      'custom',
+      'custom_web_google_analytics',
+      expect.objectContaining({
+        action: 'ask',
+        prompt: 'new users in the past 24 hours',
+      }),
+      expect.anything()
+    );
+    expect(payload.action).toBe('invoke');
+    expect(payload.success).toBe(true);
+    expect(payload.toolId).toBe('custom_web_google_analytics');
+  });
 });

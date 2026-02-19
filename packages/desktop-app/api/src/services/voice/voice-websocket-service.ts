@@ -1500,12 +1500,9 @@ class VoiceWebSocketService {
           session.config.sessionId === newSessionId && session.config.summonedViaWakeWord === true;
         const summonedViaWakeWord = msg.summonedViaWakeWord === true || previousSummon;
 
-        const baseWakeWords = msg.wakeWords?.length
-          ? msg.wakeWords
-          : this.buildDefaultWakeWords(msg.agentName, msg.language);
+        const baseWakeWords = msg.wakeWords?.length ? msg.wakeWords : [];
         const expandedWakeWords = voiceWakeWordService.expandWakeWordsForLocale(
           baseWakeWords,
-          msg.agentName,
           msg.language
         );
 
@@ -1526,7 +1523,7 @@ class VoiceWebSocketService {
           diarize: msg.diarize === true, // Default to false for faster response
           enableIntentClassification: msg.enableIntentClassification === true,
           serverLoop: msg.serverLoop === true,
-          // Use wakeWords from config, or build defaults from agent name
+          // Use only explicitly configured wake words from config
           wakeWords: expandedWakeWords,
           ttsVoice,
           ttsSpeed,
@@ -1627,10 +1624,9 @@ class VoiceWebSocketService {
           const newWakeWords = session.config.wakeWords?.length
             ? voiceWakeWordService.expandWakeWordsForLocale(
                 session.config.wakeWords,
-                session.config.agentName,
                 session.config.language
               )
-            : this.buildDefaultWakeWords(session.config.agentName, session.config.language);
+            : [];
           const wakeWordsChanged = !this.areWakeWordsEqual(session.wakeWords, newWakeWords);
           const wakeWordContextChanged =
             previousSessionId !== session.config.sessionId ||
@@ -1834,8 +1830,8 @@ class VoiceWebSocketService {
             return;
           }
 
-          // Handle tool_start/tool_started - queue tool reason and handle avatar speak
-          if (type === 'tool_start' || type === 'tool_started') {
+          // Handle tool lifecycle events - queue tool reason and handle voice output
+          if (type === 'tool_start' || type === 'tool_started' || type === 'tool_complete') {
             const data = event.data as Partial<ToolStartEventPayload> | undefined;
             const toolName = data?.toolName || '';
             const executionId = data?.id;
@@ -2180,7 +2176,10 @@ class VoiceWebSocketService {
             const message = (event as { message?: { content?: string; isReasoning?: boolean } })
               .message;
             if (message?.content) {
-              // Send reasoning text for thought bubble display (don't trigger llm_end for reasoning)
+              // Send reasoning text for thought bubble display.
+              // Do NOT emit llm_end from generic message_added events in voice mode:
+              // the final assistant response should be driven by explicit respond_to_user.
+              // Otherwise intermediate tool/planning text can be misclassified as final output.
               if (message.isReasoning) {
                 const speakReasoning = session.config.speakReasoningEnabled === true;
                 this.sendJson(session.ws, {
@@ -2196,11 +2195,11 @@ class VoiceWebSocketService {
                 return;
               }
               this.sendJson(session.ws, {
-                type: 'llm_end',
+                type: 'reasoning_text',
                 text: message.content,
+                spoken: false,
                 timestamp: Date.now(),
               });
-              this.startConversationGracePeriod(session);
             }
             return;
           }
@@ -4322,8 +4321,37 @@ class VoiceWebSocketService {
     const existing = getActiveProviderInvocations(true).find(
       entry => entry.sessionId === chatSessionId && entry.status === 'active'
     );
-    if (existing && existing.prewarm !== true) {
+    if (existing) {
       try {
+        const pendingService = container.resolve(PendingUserMessageService);
+        const deliveredToWaiter = pendingService.tryDeliverToWaiter(chatSessionId, invocationQuery);
+        if (deliveredToWaiter) {
+          await this.clearPrewarmAwaitingState(
+            chatSessionId,
+            agentId,
+            'start_server_side_invocation_waiter_delivery'
+          );
+          setSessionHiddenUntilUserMessage(chatSessionId, false);
+          voiceLog(
+            `⏱️ [VoiceWS] Delivered follow-up message directly to waiter for active session ${chatSessionId}`
+          );
+          return true;
+        }
+
+        if (existing.prewarm === true) {
+          // Prewarmed sessions run wait_for_message; if the waiter is not registered yet,
+          // queue for immediate consumption instead of starting a second invocation.
+          pendingService.queue(chatSessionId, invocationQuery);
+          await this.clearPrewarmAwaitingState(
+            chatSessionId,
+            agentId,
+            'start_server_side_invocation_prewarm_queue'
+          );
+          setSessionHiddenUntilUserMessage(chatSessionId, false);
+          voiceLog(`⏱️ [VoiceWS] Queued follow-up message for prewarm session ${chatSessionId}`);
+          return true;
+        }
+
         const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
         const sessionPath = storageManager.getFullFilePath(
           ['agents', agentId, 'sessions', chatSessionId],
@@ -4334,13 +4362,13 @@ class VoiceWebSocketService {
           const rawConfig = fs.readFileSync(configPath, 'utf-8');
           const parsedConfig = JSON.parse(rawConfig) as { awaitingUserMessage?: boolean };
           if (parsedConfig.awaitingUserMessage === true) {
-            const pendingService = container.resolve(PendingUserMessageService);
             pendingService.queue(chatSessionId, invocationQuery);
             await updateSessionPrewarmState(sessionPath, {
               hiddenUntilUserMessage: false,
               awaitingUserMessage: false,
               context: null,
             });
+            setSessionHiddenUntilUserMessage(chatSessionId, false);
             voiceLog(`⏱️ [VoiceWS] Queued follow-up message for awaiting session ${chatSessionId}`);
             return true;
           }
@@ -4355,9 +4383,6 @@ class VoiceWebSocketService {
         timestamp: Date.now(),
       });
       return false;
-    }
-    if (existing?.prewarm === true) {
-      voiceLog(`⏱️ [VoiceWS] Prewarm invocation active for ${chatSessionId}; attaching stream`);
     }
 
     await this.clearPrewarmAwaitingState(chatSessionId, agentId, 'start_server_side_invocation');
@@ -4662,7 +4687,7 @@ class VoiceWebSocketService {
           const isRespondToUserMessage =
             toolName === 'p1_system' &&
             args?.action === 'respond_to_user' &&
-            (type === 'tool_start' || type === 'tool_started');
+            (type === 'tool_start' || type === 'tool_started' || type === 'tool_complete');
           if (isRespondToUserMessage && chatSessionId) {
             const finalMessage = args?.finalMessage;
             if (typeof finalMessage === 'string' && finalMessage.trim().length > 0) {
@@ -5056,10 +5081,6 @@ class VoiceWebSocketService {
    * Build default wake words from agent name.
    * Delegates to voiceWakeWordService.
    */
-  private buildDefaultWakeWords(agentName?: string, language?: string): string[] {
-    return voiceWakeWordService.buildDefaultWakeWords(agentName, language);
-  }
-
   private areWakeWordsEqual(previous: string[] | undefined, next: string[] | undefined): boolean {
     const normalize = (value: string[] | undefined): string[] => {
       if (!Array.isArray(value) || value.length === 0) {
@@ -5285,8 +5306,7 @@ class VoiceWebSocketService {
 
       const normalizedForEcho = voiceWakeWordService.normalizeWakeWordTranscription(
         rawText,
-        session.wakeWords,
-        session.config.agentName
+        session.wakeWords
       );
       const text = normalizedForEcho.text;
       voiceConsoleLog(`🛑 [BargeIn] Transcribed after barge-in: "${text}"`);
@@ -5548,11 +5568,7 @@ class VoiceWebSocketService {
     if (!text) {
       return text;
     }
-    return voiceWakeWordService.normalizeWakeWordTranscription(
-      text,
-      session.wakeWords,
-      session.config.agentName
-    ).text;
+    return voiceWakeWordService.normalizeWakeWordTranscription(text, session.wakeWords).text;
   }
 
   private async resolveWakeWordDetection(
@@ -5577,8 +5593,7 @@ class VoiceWebSocketService {
     const correctedText = wakeWordResult.correctedText ?? rawText;
     const normalizedWakeWord = voiceWakeWordService.normalizeWakeWordTranscription(
       correctedText,
-      session.wakeWords,
-      session.config.agentName
+      session.wakeWords
     );
     const text = normalizedWakeWord.text;
 
@@ -5649,8 +5664,7 @@ class VoiceWebSocketService {
 
     const normalized = voiceWakeWordService.normalizeWakeWordTranscription(
       transcription.text,
-      session.wakeWords,
-      session.config.agentName
+      session.wakeWords
     );
     const wakeWordMatch = voiceWakeWordService.checkForWakeWord(session.wakeWords, normalized.text);
     if (!wakeWordMatch.detected || !wakeWordMatch.matchedWord) {
@@ -5950,7 +5964,7 @@ class VoiceWebSocketService {
 
     // Check if there is content after the wake word
     const strippedContent = voiceWakeWordService
-      .stripWakeWordPrefix(fullText, session.wakeWords, session.config.agentName)
+      .stripWakeWordPrefix(fullText, session.wakeWords)
       .trim();
 
     if (!strippedContent) {
@@ -6063,6 +6077,28 @@ class VoiceWebSocketService {
       suggestedAgentId?: string;
     }
   ): { sessionId: string; agentId?: string } | null {
+    const isWakeWordSummonListener = this.isWakeWordSummonListenerSession(session);
+
+    // Wake-word summon listener must claim an awaiting prewarmed session.
+    // Do not trust client-suggested session IDs for this path.
+    if (isWakeWordSummonListener) {
+      const summonPrewarmRoute = this.resolveAwaitingPrewarmRoute(session, {
+        preferredAgentId: opts?.suggestedAgentId,
+      });
+      if (summonPrewarmRoute) {
+        return summonPrewarmRoute;
+      }
+      voiceLog(
+        `[WakeWord] No awaiting prewarm route available for summon-listener (agent=${
+          opts?.suggestedAgentId ||
+          session.config.activeAgentId ||
+          session.config.agentId ||
+          'unknown'
+        })`
+      );
+      return null;
+    }
+
     const sanitizeSessionId = (value?: string | null): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
       if (!trimmed) {
@@ -6109,7 +6145,8 @@ class VoiceWebSocketService {
   }
 
   private resolveAwaitingPrewarmRoute(
-    session: VoiceSession
+    session: VoiceSession,
+    opts?: { preferredAgentId?: string }
   ): { sessionId: string; agentId?: string } | null {
     const sanitizeAgentId = (value?: string | null): string | null => {
       const trimmed = typeof value === 'string' ? value.trim() : '';
@@ -6124,7 +6161,9 @@ class VoiceWebSocketService {
     };
 
     const preferredAgentId =
-      sanitizeAgentId(session.config.activeAgentId) || sanitizeAgentId(session.config.agentId);
+      sanitizeAgentId(opts?.preferredAgentId) ||
+      sanitizeAgentId(session.config.activeAgentId) ||
+      sanitizeAgentId(session.config.agentId);
 
     try {
       const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
@@ -6413,6 +6452,7 @@ class VoiceWebSocketService {
           agentManagementService,
           storageManager,
           agentId,
+          urgent: true,
         }).catch(error => {
           voiceLog(`⚠️ [WakeWord] Failed to replenish prewarm pool for ${agentId}:`, error);
         });
@@ -6501,11 +6541,7 @@ class VoiceWebSocketService {
 
     // Strip wake word FIRST before normalization for consistent debounce comparison.
     // This ensures both calls (with or without wake word) produce the same text.
-    const strippedText = voiceWakeWordService.stripWakeWordPrefix(
-      cleanText,
-      session.wakeWords,
-      session.config.agentName
-    );
+    const strippedText = voiceWakeWordService.stripWakeWordPrefix(cleanText, session.wakeWords);
 
     // Use stripped text for normalization - this is what we compare for debounce
     const normalizedText = this.normalizeWakeWordText(session, strippedText || cleanText);
@@ -6949,11 +6985,8 @@ class VoiceWebSocketService {
       options?.wakeWordExplicitlyDetected === true ||
       wakeWordCheck?.detected === true;
     const textWithoutWakeWord = wakeWordDetected
-      ? voiceWakeWordService.stripWakeWordPrefix(
-          normalizedText,
-          session.wakeWords,
-          session.config.agentName
-        ) || normalizedText
+      ? voiceWakeWordService.stripWakeWordPrefix(normalizedText, session.wakeWords) ||
+        normalizedText
       : normalizedText;
     if (wakeWordRequired && !wakeWordDetected) {
       voiceLog(

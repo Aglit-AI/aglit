@@ -82,7 +82,7 @@ const navigateTo = async (
   url: string,
   input: NormalizedInput,
   reason: string,
-  allowTimeout: boolean
+  allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
   let navResponse: unknown;
   try {

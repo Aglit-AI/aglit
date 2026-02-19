@@ -40,7 +40,7 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
-type NormalizedInput = GoogleToolInput & {
+type NormalizedInput = Omit<GoogleToolInput, 'action'> & {
   action: GoogleAction;
   waitMs: number;
   returnView: boolean;

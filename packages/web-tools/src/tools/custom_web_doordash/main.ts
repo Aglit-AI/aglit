@@ -23,6 +23,8 @@ type ViewSummary = {
 const BASE_URL = 'https://www.doordash.com';
 const DEFAULT_WAIT_MS = 1500;
 const PAGE_WAIT_MS = 1400;
+const NAVIGATION_TIMEOUT_MS = 8000;
+const NAVIGATION_TOOL_TIMEOUT_MS = 10000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -75,7 +77,7 @@ const navigateTo = async (
   url: string,
   input: NormalizedInput,
   reason: string,
-  allowTimeout: boolean
+  allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
   let navResponse: unknown;
   try {

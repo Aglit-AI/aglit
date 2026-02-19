@@ -4977,6 +4977,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return orderedStreams;
   }, [orderedStreams]);
 
+  const hasActiveLiveStreams = useMemo(
+    () => visibleStreams.some(stream => stream.status !== 'ended' && stream.status !== 'error'),
+    [visibleStreams]
+  );
+
   const dockStreamsAvailable = visibleStreams.length > 0;
 
   useEffect(() => {
@@ -4995,9 +5000,22 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
+  const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
+  const activeSessionEntry = useSessionStreamingStore(state =>
+    effectiveSessionId ? state.activeSessions[effectiveSessionId] : undefined
+  );
+  const sessionIsActive = useMemo(
+    () => (effectiveSessionId ? isSessionActive(effectiveSessionId) : false),
+    [effectiveSessionId, isSessionActive]
+  );
+  const hasPendingApprovalHint =
+    effectivePendingApproval?.status === 'pending' ||
+    activeSessionEntry?.hasPendingApproval === true;
   const stopAvailable = Boolean(
     loading ||
-    effectivePendingApproval?.status === 'pending' ||
+    hasPendingApprovalHint ||
+    hasActiveLiveStreams ||
+    sessionIsActive ||
     (isChatActive && !awaitingUserMessage)
   );
   const showQueuePendingButton = Boolean(
@@ -5030,6 +5048,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval?.status,
     visiblePendingApproval?.status,
     isChatActive,
+    hasActiveLiveStreams,
     isVoiceMode,
     loading,
     message,
@@ -5117,11 +5136,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     .filter(Boolean)
     .join(' ')
     .trim();
-  const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
-  const sessionIsActive = useMemo(
-    () => (effectiveSessionId ? isSessionActive(effectiveSessionId) : false),
-    [effectiveSessionId, isSessionActive]
-  );
   const normalizeModelValue = useCallback((value?: string | null) => {
     if (typeof value !== 'string') {
       return undefined;

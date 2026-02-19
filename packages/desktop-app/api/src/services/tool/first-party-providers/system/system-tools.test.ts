@@ -5,6 +5,7 @@ import * as os from 'os';
 
 import * as biometricApproval from './tools/biometric-approval';
 import type { SystemToolsProvider as SystemToolsProviderType } from './system-tools';
+import { PathManager } from '../../../../utils/path-manager';
 
 if (!(globalThis as any).ReadableStream) {
   const streamWeb = require('node:stream/web') as { ReadableStream: typeof ReadableStream };
@@ -378,6 +379,68 @@ describe('SystemToolsProvider voice helpers', () => {
       expect(payload.clips[0].tags).toContain('basic_pitch_ready');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('views deferred tool results directly from tool-use records', async () => {
+    const provider = createProviderWithStubs();
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `tool-result-view-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-tool-result';
+    const toolExecutionId = 'exec-123';
+    const toolUseDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    const toolUseFilePath = path.join(toolUseDir, `2026-02-18T00-00-00Z_${toolExecutionId}.json`);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        toolUseFilePath,
+        JSON.stringify(
+          {
+            request: {
+              toolName: 'custom_web_google_analytics',
+              arguments: { action: 'ask', query: 'test query' },
+            },
+            response: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    success: true,
+                    data: { responseText: 'Analytics answer from assistant' },
+                  }),
+                },
+              ],
+              isError: false,
+            },
+            isError: false,
+            metadata: { isExecuting: false },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'view_tool_result', toolExecutionId },
+        { id: 'exec-view', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.action).toBe('view_tool_result');
+      expect(payload.success).toBe(true);
+      expect(payload.toolExecutionId).toBe(toolExecutionId);
+      expect(payload.toolName).toBe('custom_web_google_analytics');
+      expect(payload.assistantMessage).toBe('Analytics answer from assistant');
+      expect(payload.responsePreview).toContain('Analytics answer from assistant');
+      expect(payload.toolUseFilePath).toBe(toolUseFilePath);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
 });

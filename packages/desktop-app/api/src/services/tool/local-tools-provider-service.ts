@@ -2007,7 +2007,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           tsxBinary.startsWith('npx ') || tsxBinary === 'npx'
             ? resolvedScriptAbsolute
             : normalizedRelativePath;
-        shellCommand = `${tsxBinary} ${escapeArg(tsxTarget)}`;
+        const clearTsConfigEnvPrefix =
+          process.platform === 'win32'
+            ? 'set "TS_NODE_PROJECT=" && set "TSX_TSCONFIG_PATH=" && '
+            : 'TS_NODE_PROJECT= TSX_TSCONFIG_PATH= ';
+        shellCommand = `${clearTsConfigEnvPrefix}${tsxBinary} ${escapeArg(tsxTarget)}`;
         break;
       }
       default: {
@@ -2072,6 +2076,20 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       AGLIT_SDK_ALLOW_SOCKET_FALLBACK: '1',
       ...envOverrides,
     };
+    const normalizeTsconfigEnvPath = (rawValue: string | undefined): string => {
+      const trimmed = rawValue?.trim();
+      if (!trimmed) return '';
+      const resolved = path.isAbsolute(trimmed) ? trimmed : path.resolve(process.cwd(), trimmed);
+      return fs.existsSync(resolved) ? resolved : '';
+    };
+    // HMR API can leak relative tsconfig env vars (e.g. api/tsconfig.json) into custom tools.
+    // TypeScript tools run from their own directories, so force these to absolute-or-empty values.
+    if (inferredLanguage === 'typescript' || inferredLanguage === 'ts') {
+      environmentVariables.TS_NODE_PROJECT = normalizeTsconfigEnvPath(process.env.TS_NODE_PROJECT);
+      environmentVariables.TSX_TSCONFIG_PATH = normalizeTsconfigEnvPath(
+        process.env.TSX_TSCONFIG_PATH
+      );
+    }
     // Pass session context to custom tool subprocess so it can associate browser windows
     // with the correct chat session for live streaming
     if (execution.context?.sessionId) {

@@ -673,7 +673,7 @@ const fetchCaptionTracksFromApi = async (apiKey: string, videoId: string) => {
     throw new Error(`API failed: ${response.status}`);
   }
 
-  const playerResponse = await response.json();
+  const playerResponse: any = await response.json();
   return playerResponse?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? null;
 };
 
@@ -1000,11 +1000,13 @@ const run = async () => {
 
       data = {
         title: videoTitle,
-        transcription: transcription.length > 0 ? transcription : undefined,
-        transcriptionTotal: transcriptionTotal || undefined,
-        transcriptionTruncated: transcriptionTotal > MAX_TRANSCRIPTION_ENTRIES ? true : undefined,
-        transcriptionPath,
-        _debug: debugInfo,
+        ...(transcription.length > 0 ? { transcription: safeStringify(transcription) } : {}),
+        ...(transcriptionTotal ? { transcriptionTotal: String(transcriptionTotal) } : {}),
+        ...(transcriptionTotal > MAX_TRANSCRIPTION_ENTRIES
+          ? { transcriptionTruncated: 'true' }
+          : {}),
+        ...(transcriptionPath ? { transcriptionPath } : {}),
+        _debug: safeStringify(debugInfo),
       };
     } catch (error) {
       throw new Error(

@@ -38,8 +38,49 @@ import { SessionManager } from '../../../../core/session-manager';
 const WAIT_FOR_MESSAGE_TIMEOUT_MS = 24 * 24 * 60 * 60 * 1000; // 24 days
 const KEEPALIVE_INTERVAL_MS = 15000;
 
-type RecommendedTool = { id: string; name: string; description: string };
+type RecommendedTool = {
+  id: string;
+  name: string;
+  description: string;
+  actions?: string[];
+  readOnlyActions?: string[];
+};
 type FrontmostAppInfo = { label: string; title?: string | null };
+
+const formatRecommendedCustomToolsSnippet = (tools: RecommendedTool[]): string => {
+  if (!Array.isArray(tools) || tools.length === 0) {
+    return '';
+  }
+
+  const lines = [
+    '[RECOMMENDED_CUSTOM_TOOLS]',
+    'Prioritize these custom tools before generic browser steps:',
+  ];
+  for (const tool of tools.slice(0, 5)) {
+    const id = typeof tool.id === 'string' ? tool.id.trim() : '';
+    if (!id) {
+      continue;
+    }
+    const name =
+      typeof tool.name === 'string' && tool.name.trim().length > 0 ? tool.name.trim() : id;
+    const actions =
+      Array.isArray(tool.actions) && tool.actions.length > 0
+        ? tool.actions.filter(action => typeof action === 'string' && action.trim().length > 0)
+        : [];
+    const readOnlyActions =
+      Array.isArray(tool.readOnlyActions) && tool.readOnlyActions.length > 0
+        ? tool.readOnlyActions.filter(
+            action => typeof action === 'string' && action.trim().length > 0
+          )
+        : [];
+    const actionText = actions.length > 0 ? actions.join(', ') : 'unknown';
+    const readOnlySuffix =
+      readOnlyActions.length > 0 ? `; read-only: ${readOnlyActions.join(', ')}` : '';
+    lines.push(`- ${id} (${name}) -> actions: ${actionText}${readOnlySuffix}`);
+  }
+
+  return lines.length > 2 ? lines.join('\n') : '';
+};
 
 export class WaitForMessageTool extends BaseTool {
   get id(): string {
@@ -254,8 +295,16 @@ export class WaitForMessageTool extends BaseTool {
       const macroContext = buildWaitForMessageMacroContext();
       const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
 
-      const responseMessage = ['User message received.', '', '[USER MESSAGE]', nextUserMessage]
-        .filter(line => line !== '')
+      const recommendedToolsText = formatRecommendedCustomToolsSnippet(recommendedCustomTools);
+      const responseMessage = [
+        'User message received.',
+        '',
+        '[USER MESSAGE]',
+        nextUserMessage,
+        recommendedToolsText ? '' : null,
+        recommendedToolsText || null,
+      ]
+        .filter((line): line is string => typeof line === 'string' && line.length > 0)
         .join('\n');
 
       const result = this.createSuccessResult(
@@ -373,8 +422,16 @@ export class WaitForMessageTool extends BaseTool {
       timestamp: new Date().toISOString(),
     });
 
-    const responseMessage = ['User message received.', '', '[USER MESSAGE]', nextUserMessage]
-      .filter(line => line !== '')
+    const recommendedToolsText = formatRecommendedCustomToolsSnippet(recommendedCustomTools);
+    const responseMessage = [
+      'User message received.',
+      '',
+      '[USER MESSAGE]',
+      nextUserMessage,
+      recommendedToolsText ? '' : null,
+      recommendedToolsText || null,
+    ]
+      .filter((line): line is string => typeof line === 'string' && line.length > 0)
       .join('\n');
 
     const result = this.createSuccessResult(
@@ -502,6 +559,15 @@ export class WaitForMessageTool extends BaseTool {
     const macroContext = buildWaitForMessageMacroContext();
     const examplePhrases = agentId ? await this.getExamplePhrases(agentId) : [];
 
+    const recommendedToolsText = formatRecommendedCustomToolsSnippet(recommendedCustomTools);
+    const responseMessage = [
+      chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.',
+      recommendedToolsText ? '' : null,
+      recommendedToolsText || null,
+    ]
+      .filter((line): line is string => typeof line === 'string' && line.length > 0)
+      .join('\n');
+
     const result = this.createSuccessResult(
       {
         action: 'wait_for_message',
@@ -518,7 +584,7 @@ export class WaitForMessageTool extends BaseTool {
         examplePhrases,
       },
       'system',
-      chosenLabel ? `User selected: ${chosenLabel}` : 'User input received.'
+      responseMessage
     );
     if (result._meta && chosenLabel) {
       result._meta.x_aglit_user_msg = chosenLabel;

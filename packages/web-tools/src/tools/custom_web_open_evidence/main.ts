@@ -22,6 +22,8 @@ type ViewSummary = {
 
 const BASE_URL = 'https://www.openevidence.com';
 const DEFAULT_WAIT_MS = 2000;
+const NAVIGATION_TIMEOUT_MS = 8000;
+const NAVIGATION_TOOL_TIMEOUT_MS = 10000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -74,7 +76,7 @@ const navigateTo = async (
   url: string,
   input: NormalizedInput,
   reason: string,
-  allowTimeout: boolean
+  allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
   let navResponse: unknown;
   try {

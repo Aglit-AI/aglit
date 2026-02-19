@@ -140,11 +140,16 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
       return { result, sessionId, skipAutomaticCapture: true };
     }
 
+    const typingMethod =
+      typeof typeResult?.typingMethod === 'string' && typeResult.typingMethod.trim().length > 0
+        ? typeResult.typingMethod.trim()
+        : 'unknown';
+
     const result: CallToolResult = {
       content: [
         {
           type: 'text',
-          text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'}`,
+          text: `⌨️ Typed ${text.length} character${text.length === 1 ? '' : 's'} (${typingMethod})`,
         },
       ],
       isError: false,
@@ -154,6 +159,7 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
         windowId: resolvedWindowId,
         tabId: resolvedTabId,
         text,
+        typingMethod,
       },
     };
 

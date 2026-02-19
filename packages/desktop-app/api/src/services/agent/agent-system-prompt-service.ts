@@ -467,6 +467,7 @@ export interface RecommendedCustomTool {
   id: string;
   name: string;
   description: string;
+  actions?: string[];
   readOnlyActions?: string[];
 }
 
@@ -521,11 +522,15 @@ function formatRecommendedCustomToolsForSystemPrompt(
 
   const toolList = tools
     .map(t => {
+      const actionSuffix =
+        Array.isArray(t.actions) && t.actions.length > 0
+          ? ` (actions: ${t.actions.join(', ')})`
+          : '';
       const readOnlySuffix =
         Array.isArray(t.readOnlyActions) && t.readOnlyActions.length > 0
           ? ` (read-only actions: ${t.readOnlyActions.join(', ')})`
           : '';
-      return `${t.id}${readOnlySuffix}: ${t.description}`;
+      return `${t.id}${actionSuffix}${readOnlySuffix}: ${t.description}`;
     })
     .join('; ');
   return `Custom Tools: ${toolList}. Use p1_custom invoke.`;

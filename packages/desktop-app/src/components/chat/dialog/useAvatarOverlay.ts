@@ -139,11 +139,11 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
   // Track whether overlay has been enabled (prevents duplicate enables)
   const avatarOverlayEnabledRef = useRef(false);
 
-  // Start as true if we have Electron overlay - hide main window dialog immediately
-  // Both voice and text modes use overlay windows now
-  // But not when skipAutoOverlay is true (e.g., expand from overlay to main app)
+  // Start hidden only for voice mode overlay launches.
+  // Text mode should keep rendering the in-app dialog.
+  // Also honor skipAutoOverlay (e.g., expand from overlay to main app).
   const [avatarOverlayActive, setAvatarOverlayActive] = useState(
-    hasElectronOverlay && !skipAutoOverlay
+    hasElectronOverlay && !skipAutoOverlay && mode === 'voice'
   );
 
   // NOTE: Closing existing overlays when switching modes is now handled by
@@ -280,11 +280,12 @@ export function useAvatarOverlay(options: UseAvatarOverlayOptions): UseAvatarOve
           console.warn('[useAvatarOverlay] Failed to disable overlay on close:', err);
         });
       }
-    } else if (hasElectronOverlay && !skipAutoOverlay) {
-      // When reopening in Electron with overlay, hide main window dialog immediately
-      // Both voice and text modes use overlay windows now
-      // But not when skipAutoOverlay is true (e.g., expand from overlay)
+    } else if (hasElectronOverlay && !skipAutoOverlay && mode === 'voice') {
+      // When reopening in Electron voice mode, hide main window dialog immediately.
+      // Text mode should continue to use the in-app dialog.
       setAvatarOverlayActive(true);
+    } else if (mode !== 'voice') {
+      setAvatarOverlayActive(false);
     }
   }, [isOpen, hasElectronOverlay, skipAutoOverlay, sessionId, mode]);
 

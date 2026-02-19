@@ -443,7 +443,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
       };
     },
     onUserMessage: (
-      callback: (data: { sessionId?: string | null; agentId?: string; message: string }) => void
+      callback: (data: {
+        sessionId?: string | null;
+        agentId?: string;
+        message: string;
+        summonedViaWakeWord?: boolean;
+      }) => void
     ) => {
       console.log('🎤 [Preload:main] Setting up onUserMessage listener');
       ipcRenderer.on('session-overlay:user-message', (_event, data) => {

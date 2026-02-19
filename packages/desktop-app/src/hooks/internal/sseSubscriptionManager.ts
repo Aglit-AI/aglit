@@ -885,9 +885,7 @@ class SSESubscriptionManager {
             !isUserInitiated &&
             (approvalStatus === 'pending' ||
               (requiresApproval && approvalStatus !== 'approved' && approvalStatus !== 'rejected'));
-          const isWaitForMessage =
-            toolName === 'p1_system_wait_for_message' ||
-            (toolName === 'p1_system' && toolAction === 'wait_for_message');
+          const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
           const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
           if (isPendingApproval) {
             return false;
