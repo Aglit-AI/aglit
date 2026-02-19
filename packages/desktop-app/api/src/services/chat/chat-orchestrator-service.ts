@@ -2512,9 +2512,16 @@ export async function invokeSession(options: InvokeSessionOptions): Promise<bool
       return true;
     }
 
+    const stopOnSystemToolActions = ['wait_for_message', 'request_clarification'];
+    if (isSubInvocation) {
+      // Sub-invocations often complete via p1_system respond_to_user without emitting
+      // session_stop, so treat respond_to_user as a terminal action to avoid hangs.
+      stopOnSystemToolActions.push('respond_to_user');
+    }
+
     const drainResult = await drainSseStream(reader, {
       stopOnEventTypes: ['session_stop', 'session_finalized'],
-      stopOnSystemToolActions: ['wait_for_message', 'request_clarification'],
+      stopOnSystemToolActions,
     });
     if (drainResult.stopped) {
       try {

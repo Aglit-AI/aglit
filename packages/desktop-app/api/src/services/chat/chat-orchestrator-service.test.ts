@@ -68,3 +68,56 @@ describe('chat-orchestrator resumePausedSession', () => {
     expect(result.resumed).toBe(false);
   });
 });
+
+describe('chat-orchestrator invokeSession', () => {
+  beforeAll(async () => {
+    orchestrator = await import('./chat-orchestrator-service');
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('stops sub-invocations on p1_system respond_to_user without waiting for session_stop', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            `data: ${JSON.stringify({
+              type: 'tool_start',
+              data: {
+                toolName: 'p1_system',
+                arguments: {
+                  action: 'respond_to_user',
+                },
+              },
+            })}\n\n`
+          )
+        );
+      },
+    });
+
+    const fetchMock = jest.spyOn(globalThis, 'fetch' as any).mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: stream,
+    } as unknown as Response);
+
+    await expect(
+      Promise.race([
+        orchestrator.invokeSession({
+          agentId: 'root-agent',
+          sessionId: 'test-session',
+          query: 'hello',
+          provider: 'gemini',
+          isSubInvocation: true,
+        }),
+        new Promise<boolean>((_, reject) =>
+          setTimeout(() => reject(new Error('invokeSession did not resolve')), 1500)
+        ),
+      ])
+    ).resolves.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
