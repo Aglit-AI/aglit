@@ -1351,7 +1351,13 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               isPreview ? 'p-0' : 'p-2'
             }`}
           >
-            <SecureVideo src={latestVideoSrc} controls className="max-h-full max-w-full rounded">
+            <SecureVideo
+              src={latestVideoSrc}
+              controls
+              playsInline
+              preload="metadata"
+              className="max-h-full max-w-full rounded"
+            >
               {(event.subtitleTracks ?? [])
                 .filter(track => track && typeof track.path === 'string' && track.path.trim())
                 .map((track, idx) => {

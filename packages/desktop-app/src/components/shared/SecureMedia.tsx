@@ -2,8 +2,9 @@
  * Secure media components for loading images and videos with request signing.
  *
  * In remote session mode with 2FA enabled, all requests must be signed.
- * For images and videos, we use fetch() with signed headers and convert to blob URLs.
- * This uses the same signing code path as API requests (which works on mobile).
+ * For images, we use fetch() with signed headers and convert to data URLs.
+ * For videos, we prefer URL-signing so the browser can stream with range requests.
+ * This keeps large movie playback reliable on mobile WebView.
  *
  * These components handle the async signing transparently.
  */
@@ -31,7 +32,7 @@ import {
   decryptPayload,
   isEncryptedEnvelope,
 } from '../../utils/requestEncryption';
-import { getSigningHeaders } from '../../utils/requestSigning';
+import { getSigningHeaders, signUrl } from '../../utils/requestSigning';
 
 // Cache secure asset data URLs by asset ID so repeated renders do not re-download/decode
 const SECURE_ASSET_CACHE_LIMIT = 100;
@@ -108,6 +109,26 @@ function getCachedAssetDataUrl(cacheKey?: string): string | undefined {
     secureAssetDataUrlCache.set(cacheKey, cached);
   }
   return cached;
+}
+
+function hasUrlSignature(url: string): boolean {
+  if (!url) {
+    return false;
+  }
+  try {
+    const base =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : URL_FALLBACK_BASE;
+    const parsed = new URL(url, base);
+    return (
+      parsed.searchParams.has('_sig') &&
+      parsed.searchParams.has('_nonce') &&
+      parsed.searchParams.has('_ts')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function setCachedAssetDataUrl(cacheKey: string | undefined, dataUrl: string) {
@@ -908,22 +929,44 @@ export const SecureVideo = memo(function SecureVideo({
     setIsLoading(true);
     currentUrlRef.current = src;
 
-    fetchWithSignedHeaders(src)
-      .then(dataUrl => {
-        if (mountedRef.current && currentUrlRef.current === src) {
-          setDataSrc(dataUrl);
-          setIsLoading(false);
-          onSignedUrlReady?.(dataUrl);
+    const resolveVideoSource = async () => {
+      // Prefer direct URL signing for videos so the media element can use byte-range requests.
+      // This avoids loading large movies into memory as data URLs on mobile.
+      try {
+        const signedUrl = await signUrl(src);
+        if (hasUrlSignature(signedUrl)) {
+          if (mountedRef.current && currentUrlRef.current === src) {
+            setDataSrc(signedUrl);
+            setIsLoading(false);
+            onSignedUrlReady?.(signedUrl);
+          }
+          return;
         }
-        // Data URLs don't need cleanup like blob URLs
-      })
-      .catch(error => {
-        console.warn('[SecureVideo] Failed to fetch with signed headers:', error);
-        if (mountedRef.current && currentUrlRef.current === src) {
-          setDataSrc(src);
-          setIsLoading(false);
-        }
-      });
+      } catch (error) {
+        console.warn(
+          '[SecureVideo] Failed to sign video URL; falling back to secure fetch:',
+          error
+        );
+      }
+
+      fetchWithSignedHeaders(src)
+        .then(dataUrl => {
+          if (mountedRef.current && currentUrlRef.current === src) {
+            setDataSrc(dataUrl);
+            setIsLoading(false);
+            onSignedUrlReady?.(dataUrl);
+          }
+        })
+        .catch(error => {
+          console.warn('[SecureVideo] Failed to fetch with signed headers:', error);
+          if (mountedRef.current && currentUrlRef.current === src) {
+            setDataSrc(src);
+            setIsLoading(false);
+          }
+        });
+    };
+
+    void resolveVideoSource();
   }, [src, onSignedUrlReady]);
 
   if (isLoading) {

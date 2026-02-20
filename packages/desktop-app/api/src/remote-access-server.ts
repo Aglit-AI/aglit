@@ -1138,6 +1138,109 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   };
 
+  const getFirstHeaderValue = (value: unknown): string | null => {
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) {
+        if (typeof entry === 'string' && entry.trim().length > 0) {
+          return entry.trim();
+        }
+      }
+    }
+    return null;
+  };
+
+  const hasSignedAssetUrlQuery = (query: Record<string, unknown>): boolean => {
+    const sig = query._sig;
+    const nonce = query._nonce;
+    const timestamp = query._ts;
+    return (
+      typeof sig === 'string' &&
+      sig.trim().length > 0 &&
+      typeof nonce === 'string' &&
+      nonce.trim().length > 0 &&
+      typeof timestamp === 'string' &&
+      timestamp.trim().length > 0
+    );
+  };
+
+  const buildSessionAssetProxyHeaders = (req: any): Record<string, string> => {
+    const headers: Record<string, string> = {};
+    const setIfPresent = (sourceName: string, targetName?: string) => {
+      const value = getFirstHeaderValue(req.headers?.[sourceName]);
+      if (value) {
+        headers[targetName ?? sourceName] = value;
+      }
+    };
+
+    // Preserve range semantics for streamed movie playback.
+    setIfPresent('range', 'Range');
+    setIfPresent('if-range', 'If-Range');
+    setIfPresent('if-none-match', 'If-None-Match');
+    setIfPresent('if-modified-since', 'If-Modified-Since');
+    setIfPresent('accept', 'Accept');
+    setIfPresent('accept-language', 'Accept-Language');
+    setIfPresent('accept-encoding', 'Accept-Encoding');
+
+    return headers;
+  };
+
+  const streamRawUpstreamResponse = async (
+    req: any,
+    res: any,
+    upstreamResponse: globalThis.Response
+  ): Promise<void> => {
+    res.status(upstreamResponse.status);
+    upstreamResponse.headers.forEach((value, key) => {
+      res.setHeader(key, value);
+    });
+
+    if (
+      upstreamResponse.status === 204 ||
+      upstreamResponse.status === 304 ||
+      req.method === 'HEAD'
+    ) {
+      res.end();
+      return;
+    }
+
+    if (!upstreamResponse.body) {
+      const fallbackBuffer = Buffer.from(await upstreamResponse.arrayBuffer());
+      res.end(fallbackBuffer);
+      return;
+    }
+
+    const reader = upstreamResponse.body.getReader();
+    const cancelReader = () => {
+      void reader.cancel().catch(() => undefined);
+    };
+    req.on('close', cancelReader);
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (!value || value.byteLength === 0) {
+          continue;
+        }
+        if (res.writableEnded || res.destroyed) {
+          break;
+        }
+        res.write(Buffer.from(value));
+      }
+    } finally {
+      req.off('close', cancelReader);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  };
+
   // Proxy API requests needed by remote chat UI back to the main desktop API
   app.use('/api', async (req: any, res: any) => {
     if (req.method === 'OPTIONS') {
@@ -1265,11 +1368,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const targetUrl = `${getMainServerUrl()}/session-assets${normalizedPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const hasUrlSignature = hasSignedAssetUrlQuery(query);
       const response = await fetch(targetUrl, {
-        method: 'GET',
+        method: req.method,
+        headers: buildSessionAssetProxyHeaders(req),
       });
 
-      if (!response.ok) {
+      if (!response.ok && response.status !== 304) {
         const errorBody = await response.text();
         return res.status(response.status).json({
           error: 'asset_proxy_error',
@@ -1277,18 +1383,16 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
+      const remoteReq = req as RemoteAccessRequest;
+      const shouldReturnRawAsset = hasUrlSignature;
+
+      if (shouldReturnRawAsset) {
+        await streamRawUpstreamResponse(req, res, response);
+        return;
+      }
+
       const arrayBuffer = await response.arrayBuffer();
       const buffer = Buffer.from(arrayBuffer);
-      const remoteReq = req as RemoteAccessRequest;
-      const query = (req.query ?? {}) as Record<string, unknown>;
-      const hasUrlSignature =
-        typeof query._sig === 'string' &&
-        query._sig.trim().length > 0 &&
-        typeof query._nonce === 'string' &&
-        query._nonce.trim().length > 0 &&
-        typeof query._ts === 'string' &&
-        query._ts.trim().length > 0;
-      const shouldReturnRawAsset = hasUrlSignature;
 
       if (remoteReq.encryptionKey && !shouldReturnRawAsset) {
         const remoteSessionService = container.resolve(RemoteSessionService);
@@ -1493,28 +1597,29 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const targetUrl = `${getMainServerUrl()}/session-assets${normalizedPath}${
         queryParams.size > 0 ? `?${queryParams.toString()}` : ''
       }`;
+      const query = (req.query ?? {}) as Record<string, unknown>;
+      const hasUrlSignature = hasSignedAssetUrlQuery(query);
       const response = await fetch(targetUrl, {
-        method: 'GET',
+        method: req.method,
+        headers: buildSessionAssetProxyHeaders(req),
       });
 
-      if (!response.ok) {
+      if (!response.ok && response.status !== 304) {
         const errorBody = await response.text();
         return res.status(response.status).send(errorBody);
       }
 
-      const arrayBuffer = await response.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
       const remoteReq = req as RemoteAccessRequest;
       const encryptionKey = remoteReq.encryptionKey ?? null;
-      const query = (req.query ?? {}) as Record<string, unknown>;
-      const hasUrlSignature =
-        typeof query._sig === 'string' &&
-        query._sig.trim().length > 0 &&
-        typeof query._nonce === 'string' &&
-        query._nonce.trim().length > 0 &&
-        typeof query._ts === 'string' &&
-        query._ts.trim().length > 0;
       const shouldReturnRawAsset = hasUrlSignature;
+
+      if (shouldReturnRawAsset) {
+        await streamRawUpstreamResponse(req, res, response);
+        return;
+      }
+
+      const arrayBuffer = await response.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
 
       if (encryptionKey && !shouldReturnRawAsset) {
         const remoteSessionService = container.resolve(RemoteSessionService);

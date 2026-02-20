@@ -1937,6 +1937,7 @@ export function RemoteChatPage() {
             setRemoteSessionId(null);
           }
 
+          setError(null);
           setRequiresTwoFactor(true);
           setIsAuthenticated(false);
           setShowLoginDialog(false);
@@ -3174,6 +3175,7 @@ export function RemoteChatPage() {
     }
 
     const loadAgent = async () => {
+      let attemptedAgentId: string | null = null;
       try {
         setIsInitializing(true);
 
@@ -3187,6 +3189,7 @@ export function RemoteChatPage() {
         const fallbackId =
           typeof queryId === 'string' && queryId.trim().length > 0 ? queryId.trim() : null;
         const effectiveId = (injectedId || derivedPathId || fallbackId || '').trim();
+        attemptedAgentId = effectiveId;
 
         if (!effectiveId) {
           console.warn(
@@ -3206,6 +3209,7 @@ export function RemoteChatPage() {
           Array.isArray(agent?.wakeWords);
         if (hasCurrentAgentWithVoiceConfig) {
           fetchedAgentIdsRef.current.add(effectiveId);
+          setError(null);
           setIsInitializing(false);
           return;
         }
@@ -3231,16 +3235,14 @@ export function RemoteChatPage() {
 
         if (resolvedAgent) {
           setAgent(normalizeAgentForRemoteChat(resolvedAgent));
+          setError(null);
         } else {
           fetchedAgentIdsRef.current.delete(effectiveId);
         }
         setIsInitializing(false);
       } catch (error) {
-        const fallbackId =
-          (typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null) ??
-          null;
-        if (fallbackId) {
-          fetchedAgentIdsRef.current.delete(fallbackId);
+        if (attemptedAgentId) {
+          fetchedAgentIdsRef.current.delete(attemptedAgentId);
         }
         console.error('Failed to load agent:', error);
         setError('Failed to load chat interface. Please check the URL and try again.');

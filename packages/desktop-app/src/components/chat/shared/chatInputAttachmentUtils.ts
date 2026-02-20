@@ -8,7 +8,8 @@ import {
   SKETCH_WINDOW_NAME,
 } from '../sketch/sketchConstants';
 
-const MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024; // 5 MB
+// Keep client-side validation aligned with the API attachment limit.
+const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const formatFileSize = (bytes: number): string => {
   if (!Number.isFinite(bytes) || bytes <= 0) {
@@ -29,7 +30,7 @@ const formatFileSize = (bytes: number): string => {
 const buildAttachmentFromFile = (file: File) => {
   if (file.size > MAX_ATTACHMENT_BYTES) {
     return {
-      error: `Attachments must be smaller than ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+      error: `File is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
     } as const;
   }
   const previewUrl = URL.createObjectURL(file);

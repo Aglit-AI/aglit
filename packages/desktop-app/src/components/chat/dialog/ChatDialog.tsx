@@ -5077,13 +5077,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const hasPendingApprovalHint =
     effectivePendingApproval?.status === 'pending' ||
     activeSessionEntry?.hasPendingApproval === true;
-  const stopAvailable = Boolean(
-    loading ||
-    hasPendingApprovalHint ||
-    hasActiveLiveStreams ||
-    sessionIsActive ||
-    (isChatActive && !awaitingUserMessage)
-  );
+  const canShowStopForSessionState = !awaitingUserMessage;
+  const stopAvailable = canShowStopForSessionState
+    ? Boolean(
+        loading || hasPendingApprovalHint || hasActiveLiveStreams || sessionIsActive || isChatActive
+      )
+    : false;
   const showQueuePendingButton = Boolean(
     visiblePendingApproval?.status !== 'pending' &&
     (isVoiceMode ? message.trim().length > 0 : isChatActive && !awaitingUserMessage)

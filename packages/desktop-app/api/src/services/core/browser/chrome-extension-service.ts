@@ -951,6 +951,20 @@ export class ChromeExtensionService {
     return healthyPorts;
   }
 
+  private persistNativeHostPort(portFile: string, port: number): void {
+    try {
+      fs.writeFileSync(portFile, String(port));
+    } catch (error) {
+      console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+    }
+  }
+
+  private chooseDeterministicPort(
+    matches: Array<{ port: number; probe: NativeHostProbeResult }>
+  ): number {
+    return [...matches].sort((a, b) => a.port - b.port)[0].port;
+  }
+
   private async resolveNativeHostPort(): Promise<number | null> {
     const portFile = this.getNativeHostPortFilePath();
     if (!fs.existsSync(portFile)) {
@@ -1035,13 +1049,21 @@ export class ChromeExtensionService {
         return this.normalizePathForComparison(probe.userDataPath) === expectedUserDataPath;
       });
 
-      if (exactPreferredMatches.length === 1) {
-        try {
-          fs.writeFileSync(portFile, String(exactPreferredMatches[0].port));
-        } catch (error) {
-          console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+      if (exactPreferredMatches.length > 0) {
+        const selectedPort = this.chooseDeterministicPort(exactPreferredMatches);
+        if (exactPreferredMatches.length > 1) {
+          console.warn(
+            '⚠️ [ChromeExtensionService] Multiple exact preferred native hosts found; choosing deterministic port',
+            {
+              expectedUserDataPath,
+              preferredRange,
+              ports: exactPreferredMatches.map(match => match.port),
+              selectedPort,
+            }
+          );
         }
-        return exactPreferredMatches[0].port;
+        this.persistNativeHostPort(portFile, selectedPort);
+        return selectedPort;
       }
 
       if (preferredMatches.length === 1) {
@@ -1073,12 +1095,38 @@ export class ChromeExtensionService {
             }
           );
         }
-        try {
-          fs.writeFileSync(portFile, String(onlyMatch.port));
-        } catch (error) {
-          console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
-        }
+        this.persistNativeHostPort(portFile, onlyMatch.port);
         return onlyMatch.port;
+      }
+
+      const trustedPreferredMatches = preferredMatches.filter(({ probe }) => {
+        return (
+          typeof probe.userDataPath === 'string' &&
+          this.isTrustedAglitUserDataPath(probe.userDataPath)
+        );
+      });
+
+      if (trustedPreferredMatches.length > 0) {
+        const trustedPaths = new Set(
+          trustedPreferredMatches.map(({ probe }) =>
+            this.normalizePathForComparison(probe.userDataPath as string)
+          )
+        );
+        if (trustedPaths.size === 1) {
+          const selectedPort = this.chooseDeterministicPort(trustedPreferredMatches);
+          console.warn(
+            '⚠️ [ChromeExtensionService] Multiple preferred native hosts share the same trusted userData path; choosing deterministic port',
+            {
+              expectedUserDataPath,
+              preferredRange,
+              trustedUserDataPath: Array.from(trustedPaths)[0],
+              ports: trustedPreferredMatches.map(match => match.port),
+              selectedPort,
+            }
+          );
+          this.persistNativeHostPort(portFile, selectedPort);
+          return selectedPort;
+        }
       }
 
       console.warn(
@@ -1087,6 +1135,7 @@ export class ChromeExtensionService {
           expectedUserDataPath,
           preferredRange,
           ports: preferredMatches.map(match => match.port),
+          trustedPorts: trustedPreferredMatches.map(match => match.port),
         }
       );
       return null;
@@ -1100,13 +1149,21 @@ export class ChromeExtensionService {
       return this.normalizePathForComparison(probe.userDataPath) === expectedUserDataPath;
     });
 
-    if (exactLegacyMatches.length === 1) {
-      try {
-        fs.writeFileSync(portFile, String(exactLegacyMatches[0].port));
-      } catch (error) {
-        console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
+    if (exactLegacyMatches.length > 0) {
+      const selectedPort = this.chooseDeterministicPort(exactLegacyMatches);
+      if (exactLegacyMatches.length > 1) {
+        console.warn(
+          '⚠️ [ChromeExtensionService] Multiple exact fallback native hosts found; choosing deterministic port',
+          {
+            expectedUserDataPath,
+            preferredRange,
+            ports: exactLegacyMatches.map(match => match.port),
+            selectedPort,
+          }
+        );
       }
-      return exactLegacyMatches[0].port;
+      this.persistNativeHostPort(portFile, selectedPort);
+      return selectedPort;
     }
 
     if (legacyMatches.length === 1) {
@@ -1142,12 +1199,38 @@ export class ChromeExtensionService {
         '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
         onlyMatch.port
       );
-      try {
-        fs.writeFileSync(portFile, String(onlyMatch.port));
-      } catch (error) {
-        console.warn('⚠️ [ChromeExtensionService] Failed to persist native host port:', error);
-      }
+      this.persistNativeHostPort(portFile, onlyMatch.port);
       return onlyMatch.port;
+    }
+
+    const trustedLegacyMatches = legacyMatches.filter(({ probe }) => {
+      return (
+        typeof probe.userDataPath === 'string' &&
+        this.isTrustedAglitUserDataPath(probe.userDataPath)
+      );
+    });
+
+    if (trustedLegacyMatches.length > 0) {
+      const trustedPaths = new Set(
+        trustedLegacyMatches.map(({ probe }) =>
+          this.normalizePathForComparison(probe.userDataPath as string)
+        )
+      );
+      if (trustedPaths.size === 1) {
+        const selectedPort = this.chooseDeterministicPort(trustedLegacyMatches);
+        console.warn(
+          '⚠️ [ChromeExtensionService] Multiple fallback native hosts share the same trusted userData path; choosing deterministic port',
+          {
+            expectedUserDataPath,
+            preferredRange,
+            trustedUserDataPath: Array.from(trustedPaths)[0],
+            ports: trustedLegacyMatches.map(match => match.port),
+            selectedPort,
+          }
+        );
+        this.persistNativeHostPort(portFile, selectedPort);
+        return selectedPort;
+      }
     }
 
     if (legacyMatches.length > 1) {
@@ -1157,6 +1240,7 @@ export class ChromeExtensionService {
           expectedUserDataPath,
           preferredRange,
           ports: legacyMatches.map(match => match.port),
+          trustedPorts: trustedLegacyMatches.map(match => match.port),
         }
       );
     }

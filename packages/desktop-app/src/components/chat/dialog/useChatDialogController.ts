@@ -3190,6 +3190,9 @@ export function useChatDialogController({
   ]);
 
   const hasExecutingToolExecution = useMemo(() => {
+    if (awaitingUserMessage) {
+      return false;
+    }
     const executions = currentSession?.toolExecutions ?? [];
     if (executions.length === 0) {
       return false;
@@ -3205,6 +3208,7 @@ export function useChatDialogController({
       return executionStatus === 'executing' || metadata?.isExecuting === true;
     });
   }, [
+    awaitingUserMessage,
     currentSession?.messages,
     currentSession?.sessionContext?.awaitingUserMessage,
     currentSession?.toolExecutions,
@@ -6876,6 +6880,11 @@ export function useChatDialogController({
             prewarmExamplePhrases: [],
           });
           updateAwaitingUserMessageState(trackedSessionId);
+          markSessionActive(trackedSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: false,
+            hasPendingApproval: false,
+          });
           setLoading(false);
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;

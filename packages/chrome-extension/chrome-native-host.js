@@ -90,6 +90,7 @@ const logDir = path.join(userDataPath, 'logs');
 const logFile = path.join(logDir, 'chrome-native-host.log');
 const sharedScriptsPath = path.join(userDataPath, 'tools', 'user-scripts.json');
 let portFilePath = null;
+let boundPort = null;
 
 const MAX_LOG_FILE_BYTES = 50 * 1024 * 1024; // 50MB
 const MAX_LOG_ENTRY_CHARS = 4096;
@@ -160,12 +161,17 @@ function log(message) {
 }
 
 function cleanupPortFile() {
-  if (portFilePath && fs.existsSync(portFilePath)) {
-    try {
-      fs.unlinkSync(portFilePath);
-    } catch (error) {
-      log(`Failed to remove port file: ${error.message}`);
+  if (!portFilePath || boundPort === null || !fs.existsSync(portFilePath)) {
+    return;
+  }
+  try {
+    const currentPort = fs.readFileSync(portFilePath, 'utf8').trim();
+    if (currentPort !== String(boundPort)) {
+      return;
     }
+    fs.unlinkSync(portFilePath);
+  } catch (error) {
+    log(`Failed to remove port file: ${error.message}`);
   }
 }
 
@@ -471,6 +477,7 @@ function startHttpServer() {
 
   const tryListen = () => {
     server.listen(port, '127.0.0.1', () => {
+      boundPort = port;
       log(`HTTP server listening on http://127.0.0.1:${port}`);
       // Write port to file so desktop app can find it
       portFilePath = path.join(logDir, 'chrome-native-host.port');
