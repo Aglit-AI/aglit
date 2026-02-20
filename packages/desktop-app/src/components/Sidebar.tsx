@@ -362,7 +362,7 @@ export const Sidebar = memo(function Sidebar({
     };
   }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
 
-  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[180px]';
+  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[300px]';
 
   const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp'];
 

@@ -6,6 +6,7 @@ import {
   ConversationSearchResult,
   P1ChatConversationSummary,
   SessionContext,
+  ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
   AlertTriangle,
@@ -25,7 +26,9 @@ import { executeTool } from '../hooks/useToolsAPI';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { SecureImage } from './shared/SecureMedia';
 
 /*
 // ActivePausedAction type for tool approvals
@@ -264,7 +267,153 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
 };
 
 const RECENT_CONVERSATIONS_PAGE_SIZE = 10;
+const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 40;
 // const APPROVAL_PAGE_SIZE = 8;
+
+type PreviewFrameMetadata = {
+  framePath?: string;
+  isRespondToUser: boolean;
+  respondToUserProofExecutionId?: string;
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
+const extractPreviewFramePathFromMeta = (
+  metadata?: Record<string, unknown> | null
+): string | undefined => {
+  if (!metadata) {
+    return undefined;
+  }
+  const afterFrame = asRecord(metadata.afterFrame);
+  const latestFrame = asRecord(metadata.latestFrame);
+  const frame = asRecord(metadata.frame);
+  const visualFrame = asRecord(metadata.visualFrame);
+  return pickNonEmptyString(
+    afterFrame?.path,
+    latestFrame?.path,
+    frame?.path,
+    visualFrame?.path,
+    metadata.latestFramePath,
+    metadata.framePath,
+    metadata.screenshotPath,
+    metadata.thumbnailPath,
+    metadata.sessionAssetUri
+  );
+};
+
+const parseToolExecutionPreviewMetadata = (
+  execution: ToolExecutionRecord
+): PreviewFrameMetadata => {
+  const executionArgs = asRecord(execution.arguments);
+  const fullToolData = asRecord(execution.fullToolData);
+  const request = asRecord(fullToolData?.request);
+  const requestArguments = asRecord(request?.arguments);
+
+  const toolName = pickNonEmptyString(execution.toolName, request?.toolName);
+  const action = pickNonEmptyString(executionArgs?.action, requestArguments?.action);
+  const hasFinalMessage =
+    typeof executionArgs?.finalMessage === 'string' ||
+    typeof requestArguments?.finalMessage === 'string';
+  const isRespondToUser =
+    toolName === 'p1_system' && (action === 'respond_to_user' || hasFinalMessage);
+
+  const result = asRecord(execution.result);
+  const resultMeta = asRecord(result?._meta);
+  const fullResponse = asRecord(fullToolData?.response);
+  const fullResponseMeta = asRecord(fullResponse?._meta);
+  const metadata = asRecord(execution.metadata);
+  const framePath =
+    extractPreviewFramePathFromMeta(resultMeta) ??
+    extractPreviewFramePathFromMeta(fullResponseMeta) ??
+    extractPreviewFramePathFromMeta(metadata);
+
+  const respondToUserProofExecutionId = isRespondToUser
+    ? pickNonEmptyString(
+        executionArgs?.toolExecutionId,
+        executionArgs?.tool_execution_id,
+        requestArguments?.toolExecutionId,
+        requestArguments?.tool_execution_id
+      )
+    : undefined;
+
+  return {
+    framePath,
+    isRespondToUser,
+    respondToUserProofExecutionId,
+  };
+};
+
+const resolvePreviewFramePathFromToolExecutions = (
+  toolExecutions?: ToolExecutionRecord[]
+): string | undefined => {
+  if (!toolExecutions || toolExecutions.length === 0) {
+    return undefined;
+  }
+
+  let latestFramePath: string | undefined;
+  let latestRespondFramePath: string | undefined;
+  let respondToUserProofExecutionId: string | undefined;
+  const framePathByExecutionId = new Map<string, string>();
+
+  for (
+    let i = toolExecutions.length - 1, scanned = 0;
+    i >= 0 && scanned < TOOL_EXECUTION_PREVIEW_SCAN_LIMIT;
+    i -= 1, scanned += 1
+  ) {
+    const execution = toolExecutions[i];
+    if (!execution || execution.hiddenFromConversation === true) {
+      continue;
+    }
+
+    const metadata = parseToolExecutionPreviewMetadata(execution);
+    if (metadata.framePath) {
+      if (!latestFramePath) {
+        latestFramePath = metadata.framePath;
+      }
+      framePathByExecutionId.set(execution.id, metadata.framePath);
+    }
+
+    if (!metadata.isRespondToUser) {
+      continue;
+    }
+    if (!latestRespondFramePath && metadata.framePath) {
+      latestRespondFramePath = metadata.framePath;
+    }
+    if (!respondToUserProofExecutionId && metadata.respondToUserProofExecutionId) {
+      respondToUserProofExecutionId = metadata.respondToUserProofExecutionId;
+    }
+    if (latestRespondFramePath && respondToUserProofExecutionId) {
+      break;
+    }
+  }
+
+  if (respondToUserProofExecutionId) {
+    const proofFramePath = framePathByExecutionId.get(respondToUserProofExecutionId);
+    if (proofFramePath) {
+      return proofFramePath;
+    }
+  }
+
+  return latestRespondFramePath ?? latestFramePath;
+};
 
 /*
 const normalizePausedAction = (
@@ -636,6 +785,31 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     visibleStreamingSessionEntries,
     summaries,
   ]);
+
+  const previewFrameSrcBySessionId = React.useMemo(() => {
+    const result = new Map<string, string>();
+
+    for (const entry of displaySummaries) {
+      const summaryContext =
+        entry.summary.sessionContext && typeof entry.summary.sessionContext === 'object'
+          ? (entry.summary.sessionContext as Record<string, unknown>)
+          : undefined;
+      const summaryPreviewFramePath = pickNonEmptyString(summaryContext?.recentPreviewFramePath);
+      const activeConversation = conversations[entry.summary.id];
+      const activePreviewFramePath = resolvePreviewFramePathFromToolExecutions(
+        activeConversation?.toolExecutions
+      );
+      const previewFramePath = summaryPreviewFramePath ?? activePreviewFramePath;
+      if (!previewFramePath) {
+        continue;
+      }
+
+      const resolvedSrc = resolveSessionAssetSrc([previewFramePath]) ?? previewFramePath;
+      result.set(entry.summary.id, resolvedSrc);
+    }
+
+    return result;
+  }, [conversations, displaySummaries]);
 
   const handleLoadMoreHistory = React.useCallback(async () => {
     if (!includeRecentHistory) {
@@ -1128,6 +1302,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   summary.title,
                   isActive ? 'Active session' : 'Session'
                 );
+                const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
 
                 return (
                   <button
@@ -1136,70 +1311,91 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                     className={`group relative w-full rounded-lg p-2 text-left transition-all hover:bg-slate-900/40 ${disabled ? 'opacity-60 cursor-not-allowed hover:bg-transparent' : ''}`}
                     disabled={disabled}
                   >
-                    <div className="flex flex-col gap-1">
-                      <div className="flex items-start gap-2">
-                        {summary.hasPendingApproval && !summary.sessionContext?.autoApproveTools ? (
-                          <AlertTriangle
-                            size={14}
-                            className="mt-[2px] flex-shrink-0 text-amber-300"
-                          />
-                        ) : customTag === 'agent-test' ? (
-                          <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
-                        ) : customTag === 'tool-test' ? (
-                          <FlaskConical size={14} className="mt-[2px] flex-shrink-0 text-sky-300" />
-                        ) : customTag === 'delegation-child' ||
-                          customTag === 'delegation-parent' ? (
-                          <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
-                        ) : isActive ? (
-                          <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
-                            <span
-                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                              style={{ animationDelay: '0ms', animationDuration: '900ms' }}
+                    <div className="flex items-start gap-2">
+                      <div className="min-w-0 flex-1 flex flex-col gap-1">
+                        <div className="flex items-start gap-2">
+                          {summary.hasPendingApproval &&
+                          !summary.sessionContext?.autoApproveTools ? (
+                            <AlertTriangle
+                              size={14}
+                              className="mt-[2px] flex-shrink-0 text-amber-300"
                             />
-                            <span
-                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                              style={{ animationDelay: '220ms', animationDuration: '900ms' }}
+                          ) : customTag === 'agent-test' ? (
+                            <Bot size={14} className="mt-[2px] flex-shrink-0 text-emerald-300" />
+                          ) : customTag === 'tool-test' ? (
+                            <FlaskConical
+                              size={14}
+                              className="mt-[2px] flex-shrink-0 text-sky-300"
                             />
-                            <span
-                              className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
-                              style={{ animationDelay: '440ms', animationDuration: '900ms' }}
-                            />
+                          ) : customTag === 'delegation-child' ||
+                            customTag === 'delegation-parent' ? (
+                            <GitBranch size={14} className="mt-[2px] flex-shrink-0 text-blue-300" />
+                          ) : isActive ? (
+                            <div className="flex-shrink-0 flex items-center gap-[2px] mt-[2px]">
+                              <span
+                                className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                                style={{ animationDelay: '0ms', animationDuration: '900ms' }}
+                              />
+                              <span
+                                className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                                style={{ animationDelay: '220ms', animationDuration: '900ms' }}
+                              />
+                              <span
+                                className="w-1 h-1 rounded-full bg-emerald-400 animate-bounce"
+                                style={{ animationDelay: '440ms', animationDuration: '900ms' }}
+                              />
+                            </div>
+                          ) : (
+                            defaultIcon
+                          )}
+                          <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                            {displayTitle}
                           </div>
-                        ) : (
-                          defaultIcon
-                        )}
-                        <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                          {displayTitle}
+                          {metadata?.badge ? (
+                            <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
+                              {metadata.badge}
+                            </span>
+                          ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
+                            <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
+                          ) : null}
                         </div>
-                        {metadata?.badge ? (
-                          <span className="flex-shrink-0 text-[10px] uppercase tracking-wide text-blue-300 bg-blue-500/10 border border-blue-400/30 rounded-full px-2 py-[2px]">
-                            {metadata.badge}
+                        <div className="flex items-center gap-2 text-[10px] text-slate-400">
+                          <span className="flex-shrink-0">{summary.agentName}</span>
+                          <span className="flex-shrink-0">•</span>
+                          <span className="flex-shrink-0">
+                            {formatRelativeTime(getLastMessageActivityMs(summary, activeEntry))}
                           </span>
-                        ) : customTag === 'agent-test' || customTag === 'tool-test' ? (
-                          <Sparkles size={12} className="text-blue-300 flex-shrink-0" />
-                        ) : null}
-                      </div>
-                      <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                        <span className="flex-shrink-0">{summary.agentName}</span>
-                        <span className="flex-shrink-0">•</span>
-                        <span className="flex-shrink-0">
-                          {formatRelativeTime(getLastMessageActivityMs(summary, activeEntry))}
-                        </span>
-                        {metadata?.statusLabel && (
-                          <>
-                            <span className="flex-shrink-0">•</span>
-                            <span className="flex-shrink-0">{metadata.statusLabel}</span>
-                          </>
+                          {metadata?.statusLabel && (
+                            <>
+                              <span className="flex-shrink-0">•</span>
+                              <span className="flex-shrink-0">{metadata.statusLabel}</span>
+                            </>
+                          )}
+                        </div>
+                        {summary.preview && (
+                          <div className="text-[10px] text-slate-400/80 line-clamp-2">
+                            {stripPastedTags(summary.preview)}
+                          </div>
+                        )}
+                        {summary.hasErrors && (
+                          <div className="text-[10px] text-red-400">{t('chat.hasErrors')}</div>
                         )}
                       </div>
-                      {summary.preview && (
-                        <div className="text-[10px] text-slate-400/80 line-clamp-2">
-                          {stripPastedTags(summary.preview)}
-                        </div>
-                      )}
-                      {summary.hasErrors && (
-                        <div className="text-[10px] text-red-400">{t('chat.hasErrors')}</div>
-                      )}
+                      <div className="h-[56px] w-[88px] flex-shrink-0 overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/50">
+                        {previewFrameSrc ? (
+                          <SecureImage
+                            src={previewFrameSrc}
+                            alt={`${displayTitle} preview`}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center text-slate-500">
+                            {renderChannelIcon(channelType, 'text-slate-500')}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   </button>
                 );

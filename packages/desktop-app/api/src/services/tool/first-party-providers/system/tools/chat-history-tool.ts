@@ -5,6 +5,7 @@ import {
   SessionPausedAction,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
@@ -142,6 +143,143 @@ const normalizeSummary = (
     status,
     ...(conversation.sessionContext ? { sessionContext: conversation.sessionContext } : {}),
   };
+};
+
+const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
+
+type ToolUsePreviewMetadata = {
+  framePath?: string;
+  isRespondToUser: boolean;
+  respondToUserProofExecutionId?: string;
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
+const parseToolUsePreviewMetadata = (
+  parsedToolUse: Record<string, unknown>
+): ToolUsePreviewMetadata => {
+  const request = asRecord(parsedToolUse.request);
+  const requestArguments = asRecord(request?.arguments);
+  const requestToolName = pickNonEmptyString(request?.toolName);
+  const action = pickNonEmptyString(requestArguments?.action);
+  const hasFinalMessage = typeof requestArguments?.finalMessage === 'string';
+  const isRespondToUser =
+    requestToolName === 'p1_system' && (action === 'respond_to_user' || hasFinalMessage);
+
+  const response = asRecord(parsedToolUse.response);
+  const responseMeta = asRecord(response?._meta);
+  const afterFrame = asRecord(responseMeta?.afterFrame);
+  const latestFrame = asRecord(responseMeta?.latestFrame);
+  const framePath = pickNonEmptyString(
+    afterFrame?.path,
+    latestFrame?.path,
+    responseMeta?.latestFramePath,
+    responseMeta?.framePath
+  );
+
+  const respondToUserProofExecutionId = isRespondToUser
+    ? pickNonEmptyString(requestArguments?.toolExecutionId, requestArguments?.tool_execution_id)
+    : undefined;
+
+  return {
+    framePath,
+    isRespondToUser,
+    respondToUserProofExecutionId,
+  };
+};
+
+const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<string | undefined> => {
+  const toolUsePath = path.join(sessionPath, 'tool-use');
+  let entries: string[];
+  try {
+    entries = await fsPromises.readdir(toolUsePath);
+  } catch {
+    return undefined;
+  }
+
+  const jsonEntries = entries
+    .filter(entry => entry.endsWith('.json'))
+    .sort()
+    .reverse();
+  if (jsonEntries.length === 0) {
+    return undefined;
+  }
+
+  const parseCache = new Map<string, ToolUsePreviewMetadata | null>();
+  const parseToolUseFile = async (fileName: string): Promise<ToolUsePreviewMetadata | null> => {
+    if (parseCache.has(fileName)) {
+      return parseCache.get(fileName) ?? null;
+    }
+
+    const filePath = path.join(toolUsePath, fileName);
+    try {
+      const raw = await fsPromises.readFile(filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const metadata = parseToolUsePreviewMetadata(parsed);
+      parseCache.set(fileName, metadata);
+      return metadata;
+    } catch {
+      parseCache.set(fileName, null);
+      return null;
+    }
+  };
+
+  let latestFramePath: string | undefined;
+  let latestRespondFramePath: string | undefined;
+  let respondToUserProofExecutionId: string | undefined;
+  for (const fileName of jsonEntries.slice(0, TOOL_USE_PREVIEW_SCAN_LIMIT)) {
+    const metadata = await parseToolUseFile(fileName);
+    if (!metadata) {
+      continue;
+    }
+    if (!latestFramePath && metadata.framePath) {
+      latestFramePath = metadata.framePath;
+    }
+    if (!metadata.isRespondToUser) {
+      continue;
+    }
+    if (!latestRespondFramePath && metadata.framePath) {
+      latestRespondFramePath = metadata.framePath;
+    }
+    if (!respondToUserProofExecutionId && metadata.respondToUserProofExecutionId) {
+      respondToUserProofExecutionId = metadata.respondToUserProofExecutionId;
+    }
+    if (latestRespondFramePath && respondToUserProofExecutionId) {
+      break;
+    }
+  }
+
+  if (respondToUserProofExecutionId) {
+    const proofFileName = jsonEntries.find(name =>
+      name.endsWith(`_${respondToUserProofExecutionId}.json`)
+    );
+    if (proofFileName) {
+      const proofMetadata = await parseToolUseFile(proofFileName);
+      if (proofMetadata?.framePath) {
+        return proofMetadata.framePath;
+      }
+    }
+  }
+
+  return latestRespondFramePath ?? latestFramePath;
 };
 
 const normalizeConversation = (conversation: SessionConversation) => {
@@ -360,6 +498,7 @@ export class ChatHistoryTool extends BaseTool {
 
     // Fetch sessions until we have enough non-empty ones
     const allSummaries: any[] = [];
+    const sessionPathBySummaryId = new Map<string, string>();
     const seenIds = new Set<string>();
     let fetchedTotal = 0;
     let lastScanTime = new Date();
@@ -409,6 +548,10 @@ export class ChatHistoryTool extends BaseTool {
           conversation as SessionConversation,
           activeSessionMap.get(id)
         );
+        const sessionPath = (conversation as SessionConversation).sessionPath;
+        if (typeof sessionPath === 'string' && sessionPath.length > 0) {
+          sessionPathBySummaryId.set(id, sessionPath);
+        }
 
         // Only include sessions that have messages or tool executions
         if (shouldIncludeSession(summary, allowEmptySummaries)) {
@@ -454,6 +597,28 @@ export class ChatHistoryTool extends BaseTool {
     );
 
     const filteredSummaries = sortedSummaries.slice(0, requestedLimit);
+    await Promise.all(
+      filteredSummaries.map(async (summary: Record<string, unknown>) => {
+        const sessionPath = sessionPathBySummaryId.get(String(summary.id ?? ''));
+        if (!sessionPath) {
+          return;
+        }
+
+        const previewFramePath = await resolveSummaryPreviewFramePath(sessionPath);
+        if (!previewFramePath) {
+          return;
+        }
+
+        const existingContext =
+          summary.sessionContext && typeof summary.sessionContext === 'object'
+            ? (summary.sessionContext as Record<string, unknown>)
+            : {};
+        summary.sessionContext = {
+          ...existingContext,
+          recentPreviewFramePath: previewFramePath,
+        };
+      })
+    );
     const hasMore = filteredSummaries.length >= requestedLimit && seenIds.size < fetchedTotal;
     const estimatedTotal = fetchedTotal;
 
