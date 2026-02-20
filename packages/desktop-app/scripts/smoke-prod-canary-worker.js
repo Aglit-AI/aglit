@@ -957,6 +957,248 @@ function resolveWindowIdFromTerminalInitResponse(response) {
   return '';
 }
 
+function resolveLaunchCommandFromTerminalInitResponse(response) {
+  const successData = unwrapSuccessData(response);
+  const body = unwrapResponseBody(response);
+  const candidates = [successData, body];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== 'object') {
+      continue;
+    }
+    if (typeof candidate.command === 'string' && candidate.command.trim().length > 0) {
+      return candidate.command.trim();
+    }
+  }
+  return '';
+}
+
+function normalizeOAuthProviderId(value) {
+  const normalized = String(value || '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) {
+    return '';
+  }
+  if (normalized === 'google') {
+    return 'gemini';
+  }
+  if (normalized === 'openai') {
+    return 'codex';
+  }
+  if (normalized === 'anthropic') {
+    return 'claude';
+  }
+  return normalized;
+}
+
+const SUPPORTED_PROVIDER_SHELL_CANARY_IDS = new Set(['gemini', 'codex', 'claude', 'qwen']);
+
+function parseProviderIdList(raw, fallbackRaw = '') {
+  const source = String(raw || '').trim() || String(fallbackRaw || '').trim();
+  if (!source) {
+    return [];
+  }
+  const providers = [];
+  for (const token of source.split(',')) {
+    const normalized = normalizeOAuthProviderId(token);
+    if (!normalized || !SUPPORTED_PROVIDER_SHELL_CANARY_IDS.has(normalized)) {
+      continue;
+    }
+    if (!providers.includes(normalized)) {
+      providers.push(normalized);
+    }
+  }
+  return providers;
+}
+
+async function launchProviderLoginTerminal({
+  local,
+  setupHost,
+  setupPort,
+  providerId,
+  requestedMode,
+  headlessNoShell,
+}) {
+  const body = { mode: requestedMode, ...(headlessNoShell ? { headlessNoShell: true } : {}) };
+  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
+    return await requestJsonOverHttp({
+      host: setupHost,
+      port: setupPort,
+      method: 'POST',
+      pathname: `/system/setup/providers/${encodeURIComponent(providerId)}/login-terminal`,
+      body,
+    });
+  }
+  return await local.POST('/system/setup/providers/{providerId}/login-terminal', {
+    params: { path: { providerId } },
+    body,
+  });
+}
+
+function extractProviderIdsFromSetupResponse(response) {
+  const successData = unwrapSuccessData(response);
+  const body = unwrapResponseBody(response);
+  const candidates = [successData, body];
+  const providers = [];
+  for (const candidate of candidates) {
+    const entries =
+      candidate && candidate.data && Array.isArray(candidate.data.providers)
+        ? candidate.data.providers
+        : Array.isArray(candidate && candidate.providers)
+          ? candidate.providers
+          : null;
+    if (!entries) {
+      continue;
+    }
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') {
+        continue;
+      }
+      const entryId =
+        typeof entry.id === 'string'
+          ? entry.id
+          : typeof entry.providerId === 'string'
+            ? entry.providerId
+            : '';
+      const normalized = normalizeOAuthProviderId(entryId);
+      if (!normalized || !SUPPORTED_PROVIDER_SHELL_CANARY_IDS.has(normalized)) {
+        continue;
+      }
+      if (!providers.includes(normalized)) {
+        providers.push(normalized);
+      }
+    }
+  }
+  return providers;
+}
+
+async function fetchSetupAvailableProviderIds({ local, setupHost, setupPort }) {
+  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
+    const response = await requestJsonOverHttp({
+      host: setupHost,
+      port: setupPort,
+      method: 'GET',
+      pathname: '/system/setup/providers/available',
+    });
+    return extractProviderIdsFromSetupResponse(response);
+  }
+  const response = await local.GET('/system/setup/providers/available');
+  return extractProviderIdsFromSetupResponse(response);
+}
+
+async function resolveProviderShellCanaryProviders({ local, setupHost, setupPort }) {
+  const envProviders = parseProviderIdList(process.env.AGLIT_SMOKE_PROVIDER_SHELL_CANARY_PROVIDERS);
+  if (envProviders.length > 0) {
+    return envProviders;
+  }
+
+  try {
+    const discovered = await fetchSetupAvailableProviderIds({ local, setupHost, setupPort });
+    if (discovered.length > 0) {
+      return discovered;
+    }
+  } catch (error) {
+    ok(
+      `provider shell launch canary could not list setup providers; using fallback list (${
+        error && error.message ? error.message : String(error)
+      })`
+    );
+  }
+
+  return parseProviderIdList('', 'gemini,codex,claude');
+}
+
+async function cleanupSetupTerminalWindow({ local, windowId }) {
+  if (!windowId) {
+    return;
+  }
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+  const cleanupInputs = ['\u0003', '\u0003', `exit${lineBreak}`];
+  for (const payload of cleanupInputs) {
+    try {
+      await writeSetupTerminalInput({ local, windowId, data: payload });
+    } catch {
+      // Ignore cleanup write failures.
+    }
+    await sleep(120);
+  }
+}
+
+async function runProviderShellLaunchCanary({ local, setupHost, setupPort }) {
+  if ((process.env.AGLIT_SMOKE_SKIP_PROVIDER_SHELL_CANARY || '').trim() === '1') {
+    ok('skipping provider shell launch canary (AGLIT_SMOKE_SKIP_PROVIDER_SHELL_CANARY=1)');
+    return;
+  }
+
+  const providers = await resolveProviderShellCanaryProviders({ local, setupHost, setupPort });
+  if (providers.length === 0) {
+    return;
+  }
+
+  const timeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_PROVIDER_SHELL_CANARY_TIMEOUT_MS',
+    process.platform === 'win32' ? 15_000 : 8_000
+  );
+  const shellErrorPattern =
+    /unexpected token|fullyqualifiederrorid\s*:\s*unexpectedtoken|is not recognized as an internal or external command|command not found|the term .+ is not recognized/i;
+
+  for (const providerId of providers) {
+    let windowId = '';
+    let launchCommand = '';
+    try {
+      const loginResponse = await launchProviderLoginTerminal({
+        local,
+        setupHost,
+        setupPort,
+        providerId,
+        requestedMode: 'login',
+        headlessNoShell: false,
+      });
+      windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);
+      launchCommand = resolveLaunchCommandFromTerminalInitResponse(loginResponse);
+    } catch (error) {
+      fail(
+        `provider shell launch canary failed to launch ${providerId}: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
+
+    if (!windowId) {
+      fail(`provider shell launch canary missing windowId for provider=${providerId}`);
+    }
+
+    if (process.platform === 'win32' && launchCommand) {
+      const looksBareQuotedExec = /^\s*"[A-Za-z]:\\[^"]+"\s+"[A-Za-z]:\\[^"]+"/.test(launchCommand);
+      const hasPowerShellCallOperator = /^\s*&\s+"/.test(launchCommand);
+      if (looksBareQuotedExec && !hasPowerShellCallOperator) {
+        await cleanupSetupTerminalWindow({ local, windowId });
+        fail(
+          `provider shell launch canary detected non-PowerShell-safe launch command for ${providerId}: ${launchCommand}`
+        );
+      }
+    }
+
+    const scan = await waitForSetupTerminalPattern({
+      local,
+      windowId,
+      pattern: shellErrorPattern,
+      timeoutMs,
+    });
+
+    await cleanupSetupTerminalWindow({ local, windowId });
+
+    if (scan.matched) {
+      const preview = normalizeTerminalText(scan.content || '').slice(-1200);
+      fail(
+        `provider shell launch canary detected shell parse/execution error for ${providerId}. terminalTail="${preview}"`
+      );
+    }
+
+    ok(`provider shell launch canary passed (${providerId})`);
+  }
+}
+
 async function requestJsonOverHttp({ host, port, method, pathname, body, timeoutMs = 30_000 }) {
   if (!host || !Number.isInteger(port) || port <= 0) {
     throw new Error('invalid HTTP endpoint');
@@ -1278,22 +1520,17 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     await cleanupProviderLoginTerminal();
     ok(message);
   };
+  const oauthHeadlessNoShell =
+    (process.env.AGLIT_SMOKE_OAUTH_HEADLESS_NO_SHELL || '').trim() === '1';
   try {
-    let loginResponse = null;
-    if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
-      loginResponse = await requestJsonOverHttp({
-        host: setupHost,
-        port: setupPort,
-        method: 'POST',
-        pathname: `/system/setup/providers/${encodeURIComponent(providerId)}/login-terminal`,
-        body: { mode: requestedMode, headlessNoShell: true },
-      });
-    } else {
-      loginResponse = await local.POST('/system/setup/providers/{providerId}/login-terminal', {
-        params: { path: { providerId } },
-        body: { mode: requestedMode, headlessNoShell: true },
-      });
-    }
+    const loginResponse = await launchProviderLoginTerminal({
+      local,
+      setupHost,
+      setupPort,
+      providerId,
+      requestedMode,
+      headlessNoShell: oauthHeadlessNoShell,
+    });
     windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);
   } catch (error) {
     fail(
@@ -2379,6 +2616,13 @@ async function main() {
   } else {
     ok('AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1 set; skipping PTY/approval/voice/custom canaries');
   }
+
+  // Canary for provider shell launch wiring: catch shell-specific command invocation issues.
+  await runProviderShellLaunchCanary({
+    local,
+    setupHost: discoveredEndpoint.host,
+    setupPort: discoveredEndpoint.port,
+  });
 
   // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
   await runProviderOAuthLaunchCanary({

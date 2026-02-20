@@ -18,6 +18,7 @@ import stripJsonComments from 'strip-json-comments';
 import { container } from 'tsyringe';
 import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
+import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
 
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
@@ -1055,19 +1056,28 @@ export function createSystemRouter(
   const setupClaudeCliHandler = createTypedHandler<'/system/setup-claude-cli', 'post'>(
     async (_req, res) => {
       try {
-        console.log(`🖥️ [System] Opening terminal for Claude CLI setup`);
+        console.log('[System] Opening terminal for Claude CLI setup');
 
         let fullCommand: string;
+        let manualCommand: string;
         try {
           const claudeCliPath = PathManager.getClaudeCliPath();
           const nodeExecutable = PathManager.getNodeExecutablePath();
-          console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
-          console.log(`🔍 [System] Claude CLI path: ${claudeCliPath}`);
+          console.log(`[System] Node executable path: ${nodeExecutable}`);
+          console.log(`[System] Claude CLI path: ${claudeCliPath}`);
           fullCommand = `"${nodeExecutable}" "${claudeCliPath}"`;
-          console.log(`✅ [System] Full command: ${fullCommand}`);
+          manualCommand = formatShellInvocation(
+            [nodeExecutable, claudeCliPath],
+            process.platform === 'win32' ? 'powershell' : 'posix'
+          );
+          console.log(`[System] Full command: ${fullCommand}`);
         } catch (error) {
-          console.warn(`⚠️ [System] Failed to get bundled Claude CLI path, using global:`, error);
+          console.warn(
+            '[WARN] [System] Failed to get bundled Claude CLI path, using global:',
+            error
+          );
           fullCommand = 'claude';
+          manualCommand = fullCommand;
         }
 
         await openNativeTerminalWindow(os.homedir(), fullCommand);
@@ -1075,10 +1085,10 @@ export function createSystemRouter(
         res.json({
           success: true,
           message: 'Terminal opened for Claude CLI setup',
-          command: fullCommand,
+          command: manualCommand,
         });
       } catch (error) {
-        console.error('❌ [System] Failed to open Claude CLI terminal:', error);
+        console.error('[ERROR] [System] Failed to open Claude CLI terminal:', error);
         res.status(500).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to open terminal',
@@ -1096,22 +1106,31 @@ export function createSystemRouter(
   const setupCodexCliHandler = createTypedHandler<'/system/setup-codex-cli', 'post'>(
     async (_req, res) => {
       try {
-        console.log(`🖥️ [System] Opening terminal for Codex CLI setup`);
+        console.log('[System] Opening terminal for Codex CLI setup');
 
         const { openNativeTerminalWindow: dynamicOpenNativeTerminalWindow } =
           await import('../utils/open-native-terminal');
 
         let fullCommand: string;
+        let manualCommand: string;
         try {
           const codexCliPath = PathManager.getCodexCliPath();
           const nodeExecutable = PathManager.getNodeExecutablePath();
-          console.log(`🔍 [System] Node executable path: ${nodeExecutable}`);
-          console.log(`🔍 [System] Codex CLI path: ${codexCliPath}`);
+          console.log(`[System] Node executable path: ${nodeExecutable}`);
+          console.log(`[System] Codex CLI path: ${codexCliPath}`);
           fullCommand = `"${nodeExecutable}" "${codexCliPath}"`;
-          console.log(`✅ [System] Full command: ${fullCommand}`);
+          manualCommand = formatShellInvocation(
+            [nodeExecutable, codexCliPath],
+            process.platform === 'win32' ? 'powershell' : 'posix'
+          );
+          console.log(`[System] Full command: ${fullCommand}`);
         } catch (error) {
-          console.warn(`⚠️ [System] Failed to get bundled Codex CLI path, using global:`, error);
+          console.warn(
+            '[WARN] [System] Failed to get bundled Codex CLI path, using global:',
+            error
+          );
           fullCommand = 'codex';
+          manualCommand = fullCommand;
         }
 
         await dynamicOpenNativeTerminalWindow(os.homedir(), fullCommand);
@@ -1119,10 +1138,10 @@ export function createSystemRouter(
         res.json({
           success: true,
           message: 'Terminal opened for Codex CLI setup',
-          command: fullCommand,
+          command: manualCommand,
         });
       } catch (error) {
-        console.error('❌ [System] Failed to open Codex CLI terminal:', error);
+        console.error('[ERROR] [System] Failed to open Codex CLI terminal:', error);
         res.status(500).json({
           success: false,
           error: error instanceof Error ? error.message : 'Failed to open terminal',

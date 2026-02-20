@@ -14,6 +14,10 @@ import { PathManager } from '../utils/path-manager';
 import { buildPathEnv, withWindowsHideSpawn } from '../utils/subprocess';
 import { RouteRegistry } from '../utils/route-registry';
 import {
+  buildProviderLoginLaunchCommand,
+  detectShellFlavor,
+} from '../services/core/terminal/terminal-shell-command';
+import {
   buildDependencyBootstrapScript,
   DEFAULT_BIN_CANDIDATES,
   SYSTEM_DEPENDENCY_DEFINITIONS,
@@ -46,7 +50,7 @@ const stopCodexIpv6Proxy = (reason?: string) => {
   try {
     server.close(() => {
       if (reason) {
-        console.log(`ðŸ”Œ [Setup] Closed Codex IPv6 OAuth proxy (${reason})`);
+        console.log(`[Setup] Closed Codex IPv6 OAuth proxy (${reason})`);
       }
     });
   } catch (error) {
@@ -111,7 +115,7 @@ const ensureCodexIpv6Proxy = () => {
   server.listen(CODEX_OAUTH_PORT, CODEX_IPV6_HOST, () => {
     server.unref();
     console.log(
-      `ðŸ”Œ [Setup] Codex IPv6 OAuth proxy listening on [${CODEX_IPV6_HOST}]:${CODEX_OAUTH_PORT}`
+      `[Setup] Codex IPv6 OAuth proxy listening on [${CODEX_IPV6_HOST}]:${CODEX_OAUTH_PORT}`
     );
   });
 
@@ -556,7 +560,7 @@ function ensureBootstrapScript(): string {
   try {
     fs.writeFileSync(scriptPath, scriptContent, { mode: 0o755 });
   } catch (error) {
-    console.error('âŒ [Setup] Failed to write dependency bootstrap script:', error);
+    console.error('[ERROR] [Setup] Failed to write dependency bootstrap script:', error);
     throw error;
   }
 
@@ -762,7 +766,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       });
       child.on('close', async code => {
         if (code !== 0) {
-          console.error(`âŒ ${dependency.name} installation failed:`, errorOutput);
+          console.error(`[ERROR] ${dependency.name} installation failed:`, errorOutput);
         }
       });
 
@@ -814,7 +818,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         },
       });
     } catch (error) {
-      console.error('âŒ [Setup] Failed to launch dependency bootstrap:', error);
+      console.error('[ERROR] [Setup] Failed to launch dependency bootstrap:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to run dependency bootstrap',
@@ -941,7 +945,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           } catch (error) {
             depState.status = 'failed';
             depState.error = error instanceof Error ? error.message : 'Installation failed';
-            console.error(`âŒ [Setup] Background install of ${dep.name} failed:`, error);
+            console.error(`[ERROR] [Setup] Background install of ${dep.name} failed:`, error);
           }
         }
 
@@ -958,7 +962,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         );
       })();
     } catch (error) {
-      console.error('âŒ [Setup] Failed to start background installation:', error);
+      console.error('[ERROR] [Setup] Failed to start background installation:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to start background installation',
@@ -1029,7 +1033,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         },
       });
     } catch (error) {
-      console.error('âŒ [Setup] Failed to create setup terminal session:', error);
+      console.error('[ERROR] [Setup] Failed to create setup terminal session:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to create setup terminal session',
@@ -1111,7 +1115,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       );
       res.json({ success: true, data: record });
     } catch (error) {
-      console.error('âŒ [Setup] Failed to load terminal history:', error);
+      console.error('[ERROR] [Setup] Failed to load terminal history:', error);
       res.status(500).json({ success: false, error: 'Failed to load terminal history' });
     }
   };
@@ -1137,7 +1141,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       await activeTerminalService.writeToTerminal(windowId, data);
       res.json({ success: true });
     } catch (error) {
-      console.error(`âŒ [Setup] Failed to send input to terminal ${windowId}:`, error);
+      console.error(`[ERROR] [Setup] Failed to send input to terminal ${windowId}:`, error);
       res.status(500).json({ error: 'Failed to send input' });
     }
   };
@@ -1166,7 +1170,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       }
       res.json({ success: true });
     } catch (error) {
-      console.error(`âŒ [Setup] Failed to resize terminal ${windowId}:`, error);
+      console.error(`[ERROR] [Setup] Failed to resize terminal ${windowId}:`, error);
       res.status(500).json({ error: 'Failed to resize terminal' });
     }
   };
@@ -1198,11 +1202,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const nodeBinaryDir = path.dirname(nodeExecutable);
-      const wrapWithNode = (cliPath: string): string => {
-        const quotedNode = `"${nodeExecutable}"`;
-        const quotedCli = `"${cliPath}"`;
-        return `${quotedNode} ${quotedCli}`;
-      };
+      const wrapWithNode = (cliPath: string): string[] => [nodeExecutable, cliPath];
       const resolveCodexBinary = (
         cliPath: string
       ): { binaryPath: string; pathDir?: string } | null => {
@@ -1256,7 +1256,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         return null;
       };
 
-      let command: string;
+      let commandTokens: string[];
       let extraPathDir: string | null = null;
       let directShellBinary: string | null = null;
       let directShellArgs: string[] = [];
@@ -1274,36 +1274,36 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           });
           return;
         }
-        command = wrapWithNode(resolvedTestPath);
+        commandTokens = wrapWithNode(resolvedTestPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [resolvedTestPath];
       } else if (providerId === 'anthropic' || providerId === 'claude') {
         const cliPath = PathManager.getClaudeCliPath();
-        command = wrapWithNode(cliPath);
+        commandTokens = wrapWithNode(cliPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [cliPath];
       } else if (providerId === 'openai' || providerId === 'codex') {
         const cliPath = PathManager.getCodexCliPath();
         const codexBinary = resolveCodexBinary(cliPath);
         if (codexBinary) {
-          command = `"${codexBinary.binaryPath}"`;
+          commandTokens = [codexBinary.binaryPath];
           extraPathDir = codexBinary.pathDir ?? null;
           directShellBinary = codexBinary.binaryPath;
           directShellArgs = [];
         } else {
-          command = wrapWithNode(cliPath);
+          commandTokens = wrapWithNode(cliPath);
           directShellBinary = nodeExecutable;
           directShellArgs = [cliPath];
         }
       } else if (providerId === 'google' || providerId === 'gemini') {
         ensureGeminiAuthAndUpdateSettings();
         const cliPath = PathManager.getGeminiCliPath();
-        command = wrapWithNode(cliPath);
+        commandTokens = wrapWithNode(cliPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [cliPath];
       } else if (providerId === 'qwen') {
         const cliPath = PathManager.getQwenCliPath();
-        command = wrapWithNode(cliPath);
+        commandTokens = wrapWithNode(cliPath);
         directShellBinary = nodeExecutable;
         directShellArgs = [cliPath];
       } else {
@@ -1314,18 +1314,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         return;
       }
 
-      let launchCommand = command;
-      if ((providerId === 'openai' || providerId === 'codex') && requestedMode) {
-        const joiner = process.platform === 'win32' ? ' & ' : '; ';
-        if (requestedMode === 'relogin') {
-          launchCommand = `${command} logout${joiner}${command} login`;
-        } else {
-          launchCommand = `${command} login`;
-        }
-      } else if (
-        (providerId === 'google' || providerId === 'gemini') &&
-        requestedMode === 'relogin'
-      ) {
+      if ((providerId === 'google' || providerId === 'gemini') && requestedMode === 'relogin') {
         clearGeminiReloginArtifacts();
       }
 
@@ -1405,6 +1394,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         environment: environmentVars,
         shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
         shellArgs: shouldStartCliDirectly ? directShellArgs : undefined,
+      });
+      const shellFlavor = detectShellFlavor(
+        shouldStartCliDirectly
+          ? directShellBinary || undefined
+          : activeTerminalService.getSession(windowId)?.shell
+      );
+      const launchCommand = buildProviderLoginLaunchCommand({
+        commandTokens,
+        shellFlavor,
+        providerId,
+        requestedMode,
       });
       attachSetupAuthDebugLogger({
         terminalService: activeTerminalService,
@@ -1507,7 +1507,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
             };
 
             const readyPattern =
-              /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|â—‡\s+Ready/i;
+              /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|\u25c7\s+Ready/i;
             let readinessBuffer = '';
             try {
               readinessUnsubscribe = activeTerminalService.addRawStreamSubscriber(
@@ -1562,7 +1562,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         },
       });
     } catch (error) {
-      console.error('âŒ [Setup] Failed to start provider login terminal:', error);
+      console.error('[ERROR] [Setup] Failed to start provider login terminal:', error);
       res.status(500).json({
         success: false,
         error: error instanceof Error ? error.message : 'Failed to start provider login',
