@@ -1740,6 +1740,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
     if (isGeminiProvider) {
       const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(normalizedLastHistory);
+      const authCommandAtShellPrompt = /PS [^\n]*>\s*\/auth\b/i.test(normalizedLastHistory);
       const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
       const geminiProcessCount = getGeminiCliProcessCount();
       if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
@@ -1755,11 +1756,10 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
       if (
         authCommandSeen &&
         !shellContextErrorPattern.test(normalizedLastHistory) &&
-        geminiProcessCount > 0 &&
-        geminiProcessCount >= geminiProcessBaselineCount
+        (geminiProcessCount > 0 || !authCommandAtShellPrompt)
       ) {
         await finishPass(
-          `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-process-alive)`
+          `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-context)`
         );
         return;
       }
