@@ -3312,7 +3312,9 @@ class VoiceWebSocketService {
           const shouldFallback =
             result.error.includes('timeout') ||
             result.error.includes('Server process exited') ||
-            result.error.includes('Failed to send request');
+            result.error.includes('Failed to send request') ||
+            result.error.includes('exited before ready') ||
+            result.error.includes('startup timeout');
           if (shouldFallback) {
             const tempDir = os.tmpdir();
             const timestamp = Date.now();

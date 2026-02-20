@@ -1017,6 +1017,20 @@ If recipient resolution fails, keep as draft and report the blocking reason inst
         tags: ['gmail', 'compose', 'draft'],
       },
       {
+        id: 'action_attach_file',
+        name: 'attach_file',
+        description: 'Attach file(s) to a Gmail draft',
+        content: `Attach one or more local files to the currently open Gmail draft.
+
+Attachment behavior:
+- Prefer exact absolute file paths when available.
+- Use Gmail's file input/upload control directly.
+- Confirm each attachment appears in the draft UI before proceeding.
+
+If a file path is missing or upload fails, keep the draft unsent and report the exact failing file.`,
+        tags: ['gmail', 'attach', 'attachment', 'file', 'draft'],
+      },
+      {
         id: 'action_send_email',
         name: 'send_email',
         description: 'Compose and send email',

@@ -20,9 +20,19 @@ type ViewSummary = {
   windowId?: string;
 };
 
+type PageHint = {
+  url?: string;
+  title?: string;
+  textHint?: string;
+  htmlHint?: string;
+  linkHints?: Array<{ text?: string; href?: string }>;
+};
+
 const BASE_URL = 'https://www.google.com';
 const NEWS_TOP_STORIES_URL = 'https://news.google.com/topstories';
 const DEFAULT_WAIT_MS = 1200;
+const MAX_TEXT_HINT_CHARS = 1800;
+const MAX_HTML_HINT_CHARS = 2200;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -129,6 +139,53 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
+const runBrowserScript = async (
+  windowId: string,
+  code: string,
+  reason: string,
+  timeoutMs: number = 15_000
+): Promise<any> => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'execute_javascript', windowId, code, timeout: timeoutMs },
+    reason,
+    timeoutMs: Math.max(20_000, timeoutMs + 5000),
+  });
+  const result = unwrapToolResult(response);
+  return (
+    (result as any)?.returnValue ??
+    (result as any)?.structuredResponse?.result ??
+    (result as any)?.result ??
+    result
+  );
+};
+
+const capturePageHint = async (windowId: string): Promise<PageHint> =>
+  (await runBrowserScript(
+    windowId,
+    `(() => {
+      const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+      const text = normalize(document.body?.innerText || '');
+      const html = String(document.documentElement?.outerHTML || '');
+      const linkHints = Array.from(document.querySelectorAll('a[href]'))
+        .slice(0, 12)
+        .map(node => ({
+          text: normalize(node.textContent || '').slice(0, 120),
+          href: typeof node.href === 'string' ? node.href : ''
+        }))
+        .filter(item => Boolean(item.text) || Boolean(item.href));
+      return {
+        url: String(location.href || ''),
+        title: String(document.title || ''),
+        textHint: text.slice(0, ${MAX_TEXT_HINT_CHARS}),
+        htmlHint: html.slice(0, ${MAX_HTML_HINT_CHARS}),
+        linkHints
+      };
+    })()`,
+    'Capture Google page hint text/html',
+    18_000
+  )) || {};
+
 const buildSearchUrl = (query: string): string => {
   const url = new URL(`${BASE_URL}/search`);
   url.searchParams.set('q', query);
@@ -152,9 +209,17 @@ const buildNewsSearchUrl = (query: string): string => {
 const buildMapsSearchUrl = (query: string): string =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 
+let lastAction: GoogleAction = 'open';
+
 const run = async () => {
+  const startedAt = Date.now();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+  lastAction = input.action;
+  const logs: string[] = [];
+  const data: Record<string, unknown> = {};
+  logs.push(`Action: ${input.action}`);
+  if (input.query) logs.push(`Query: ${input.query}`);
 
   let targetUrl = BASE_URL;
   if (
@@ -191,14 +256,32 @@ const run = async () => {
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open Google');
+  logs.push(`Navigated to ${nav.url || targetUrl}`);
 
   if (input.waitMs) {
     await sleep(input.waitMs);
+    logs.push(`Waited ${input.waitMs}ms for page settle.`);
+  }
+
+  try {
+    const hint = await capturePageHint(nav.windowId);
+    data.pageHint = hint;
+    logs.push(
+      `Captured page hints (text=${String(hint?.textHint || '').length} chars, html=${
+        String(hint?.htmlHint || '').length
+      } chars).`
+    );
+  } catch (error) {
+    logs.push(
+      `Page hint capture failed: ${error instanceof Error ? error.message : String(error)}`
+    );
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Google view') : undefined;
+  data.elapsedMs = Date.now() - startedAt;
+  logs.push(`Completed action in ${Number(data.elapsedMs || 0)}ms.`);
 
-  const output: GoogleToolOutput = {
+  const output: GoogleToolOutput & { data?: Record<string, unknown>; debugHint?: string } = {
     success: true,
     action: input.action,
     query: input.query,
@@ -209,15 +292,21 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
-    ...(input.action === 'google_login_assist'
-      ? ({
-          data: {
+    data: {
+      ...data,
+      logs,
+      windowId: nav.windowId,
+      actionUrl: nav.url || targetUrl,
+      ...(input.action === 'google_login_assist'
+        ? {
             loginAssist: 'google_account_chooser_opened',
             continueUrl: input.continueUrl || BASE_URL,
-            needsUserAction: 'true',
-          },
-        } as any)
-      : {}),
+            needsUserAction: true,
+          }
+        : {}),
+    },
+    debugHint:
+      'Treat pageHint.htmlHint as a navigation/context hint only; avoid brittle full-HTML parsing for final answers.',
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
@@ -228,7 +317,7 @@ run().catch(error => {
   console.error('[custom_web_google] Failed:', error);
   const output: GoogleToolOutput = {
     success: false,
-    action: 'open',
+    action: lastAction,
     error: error instanceof Error ? error.message : String(error),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));

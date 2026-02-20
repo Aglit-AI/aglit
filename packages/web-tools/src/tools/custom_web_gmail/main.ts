@@ -1,12 +1,26 @@
 #!/usr/bin/env -S npx ts-node
+import * as fs from 'fs';
+import * as path from 'path';
+
 import type { GmailToolInput, GmailToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type GmailAction = GmailToolInput['action'];
+type LegacyGmailAction = GmailToolInput['action'];
+type GmailAction =
+  | LegacyGmailAction
+  | 'compose_email'
+  | 'send_email'
+  | 'attach_file'
+  | 'list_messages'
+  | 'search_messages'
+  | 'read_thread'
+  | 'draft_reply'
+  | 'google_login_assist';
 
 type NavigationResult = {
   windowId: string;
+  tabId?: string;
   appId?: string;
   url?: string;
   title?: string;
@@ -20,17 +34,62 @@ type ViewSummary = {
   windowId?: string;
 };
 
+type NormalizedInput = {
+  action: GmailAction;
+  query?: string;
+  to?: string;
+  recipients: string[];
+  subject?: string;
+  body?: string;
+  filePaths: string[];
+  continueUrl?: string;
+  accountIndex: number;
+  windowId?: string;
+  browserType?: GmailToolInput['browserType'];
+  displayNumber?: number;
+  waitMs: number;
+  returnView: boolean;
+};
+
+type AttachmentResult = {
+  filePath: string;
+  fileName: string;
+  selector: string;
+  success: boolean;
+  attempts?: Array<{
+    selector: string;
+    success: boolean;
+    error?: string;
+    verify?: any;
+  }>;
+  attachmentInputState?: any;
+  verify?: any;
+  error?: string;
+};
+
 const DEFAULT_WAIT_MS = 1200;
+const MAX_WAIT_MS = 10_000;
+const MAX_ATTACH_VERIFY_ATTEMPTS = 16;
+
+const GMAIL_FILE_INPUT_SELECTORS = [
+  'div[role="dialog"] input[type="file"]',
+  'input[type="file"][name="Filedata"]',
+  'input[type="file"]',
+];
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
-  return trimmed ? trimmed : undefined;
+  return trimmed.length > 0 ? trimmed : undefined;
 };
 
 const parseNumber = (value: unknown): number | undefined => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Number(value.trim());
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
 };
 
 const parseBoolean = (value: unknown): boolean | undefined => {
@@ -38,11 +97,66 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
-type NormalizedInput = GmailToolInput & {
-  action: GmailAction;
-  accountIndex: number;
-  waitMs: number;
-  returnView: boolean;
+const parseStringArray = (value: unknown): string[] => {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(item => item.length > 0);
+};
+
+const splitRecipients = (value: string): string[] =>
+  value
+    .split(/[;,]/)
+    .map(item => item.trim())
+    .filter(item => item.length > 0);
+
+const dedupeCaseInsensitive = (values: string[]): string[] => {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of values) {
+    const key = value.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  return out;
+};
+
+const normalizeScriptResult = (value: any): any => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return value;
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return value;
+    }
+  }
+  return value;
+};
+
+const extractToolTextPayload = (payload: any): string => {
+  if (!payload) return '';
+  if (typeof payload === 'string') return payload;
+  const content = Array.isArray(payload?.content) ? payload.content : [];
+  const texts = content
+    .map((entry: any) => (entry?.type === 'text' ? String(entry.text || '') : ''))
+    .filter(Boolean);
+  if (texts.length > 0) return texts.join('\n');
+  return '';
+};
+
+const normalizeFilePath = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) return trimmed;
+  if (trimmed === '~') return process.env.HOME || trimmed;
+  if (trimmed.startsWith('~/')) {
+    return path.join(process.env.HOME || '', trimmed.slice(2));
+  }
+  if (path.isAbsolute(trimmed)) return trimmed;
+  const cwdCandidate = path.resolve(process.cwd(), trimmed);
+  if (fs.existsSync(cwdCandidate)) return cwdCandidate;
+  return trimmed;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -54,37 +168,87 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'open_drafts',
     'open_starred',
     'compose',
+    'compose_email',
+    'send_email',
+    'attach_file',
+    'list_messages',
     'search',
+    'search_messages',
+    'read_thread',
+    'draft_reply',
     'switch_account',
+    'google_login_assist',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
 
+  const recipients = dedupeCaseInsensitive([
+    ...parseStringArray((raw as any).recipients),
+    ...splitRecipients(parseString((raw as any).to) || ''),
+    ...splitRecipients(parseString((raw as any).recipient) || ''),
+    ...splitRecipients(parseString((raw as any).email) || ''),
+  ]);
+
+  const filePaths = dedupeCaseInsensitive(
+    [
+      ...parseStringArray((raw as any).filePaths),
+      parseString((raw as any).filePath),
+      parseString((raw as any).attachmentPath),
+    ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+  );
+
   const waitMs = parseNumber(raw.waitMs);
-  const accountIndex = parseNumber(raw.accountIndex);
+  const accountIndex = parseNumber((raw as any).accountIndex);
 
   return {
     action,
-    query: parseString(raw.query),
-    accountIndex: accountIndex !== undefined ? accountIndex : 0,
-    windowId: parseString(raw.windowId),
-    browserType: parseString(raw.browserType) as GmailToolInput['browserType'],
-    displayNumber: parseNumber(raw.displayNumber),
-    waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
-    returnView: parseBoolean(raw.returnView) ?? false,
+    query: parseString((raw as any).query),
+    to: parseString((raw as any).to) || parseString((raw as any).recipient),
+    recipients,
+    subject: parseString((raw as any).subject),
+    body: parseString((raw as any).body),
+    filePaths,
+    continueUrl: parseString((raw as any).continueUrl),
+    accountIndex: Number.isFinite(accountIndex) ? (accountIndex as number) : 0,
+    windowId: parseString((raw as any).windowId),
+    browserType: parseString((raw as any).browserType) as GmailToolInput['browserType'] | undefined,
+    displayNumber: parseNumber((raw as any).displayNumber),
+    waitMs: waitMs !== undefined && waitMs >= 0 ? Math.min(waitMs, MAX_WAIT_MS) : DEFAULT_WAIT_MS,
+    returnView: parseBoolean((raw as any).returnView) ?? false,
   };
 };
 
 const buildBaseUrl = (accountIndex: number): string =>
   `https://mail.google.com/mail/u/${accountIndex}`;
 
+const runBrowserScript = async (
+  windowId: string,
+  code: string,
+  reason: string,
+  timeoutMs: number = 20_000
+): Promise<any> => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'execute_javascript', windowId, code, timeout: timeoutMs },
+    reason,
+    timeoutMs: Math.max(30_000, timeoutMs + 5000),
+  });
+  const result = unwrapToolResult(response);
+  return normalizeScriptResult(
+    (result as any)?.returnValue ??
+      (result as any)?.structuredResponse?.result ??
+      (result as any)?.result ??
+      result
+  );
+};
+
 const navigateTo = async (
   url: string,
   input: NormalizedInput,
   reason: string
 ): Promise<NavigationResult> => {
-  const navResponse = await runTool({
+  const response = await runTool({
     toolName: 'p1_browser',
     args: {
       action: 'navigate',
@@ -96,7 +260,7 @@ const navigateTo = async (
     reason,
   });
 
-  const navResult = unwrapToolResult(navResponse) || {};
+  const navResult = unwrapToolResult(response) || {};
   const windowId = navResult.windowId || input.windowId;
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
@@ -104,6 +268,7 @@ const navigateTo = async (
 
   return {
     windowId,
+    tabId: navResult.tabId || windowId,
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,
@@ -129,9 +294,506 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   };
 };
 
+const ensureComposeOpen = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(async () => {
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const findVisible = (selectors, root) => {
+        const scope = root || document;
+        for (const selector of selectors) {
+          try {
+            const element = scope.querySelector(selector);
+            if (element && visible(element)) return { element, selector };
+          } catch {}
+        }
+        return null;
+      };
+      const selectors = {
+        to: ['input[aria-label^="To recipients"]', 'input[name="to"]', 'input[peoplekit-id]', 'div[aria-label^="To"] input'],
+        subject: ['input[name="subjectbox"]', 'input[aria-label="Subject"]', 'input[placeholder*="Subject" i]'],
+        body: ['div[aria-label="Message Body"]', 'div[role="textbox"][aria-label*="Message Body" i]', 'div[contenteditable="true"][aria-label*="Message Body" i]', 'div[contenteditable="true"][role="textbox"]'],
+        send: ['div[role="button"][aria-label^="Send"]', 'button[aria-label^="Send"]', 'div[data-tooltip*="Send" i]'],
+        file: ['input[type="file"]']
+      };
+      const resolveComposeRoot = () => {
+        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]')).filter(visible).reverse();
+        for (const dialog of dialogs) {
+          if (findVisible(selectors.to, dialog) || findVisible(selectors.subject, dialog) || findVisible(selectors.body, dialog)) {
+            return dialog;
+          }
+        }
+        return null;
+      };
+      let openedCompose = false;
+      let root = resolveComposeRoot();
+      if (!root) {
+        const composeButton = findVisible(
+          ['[gh="cm"]', 'div[role="button"][gh="cm"]', 'div[role="button"][aria-label*="Compose" i]', 'button[aria-label*="Compose" i]'],
+          document
+        );
+        if (composeButton && composeButton.element instanceof HTMLElement) {
+          composeButton.element.click();
+          openedCompose = true;
+        }
+      }
+      if (!root) {
+        for (let i = 0; i < 16; i += 1) {
+          await delay(250);
+          root = resolveComposeRoot();
+          if (root) break;
+        }
+      }
+      const to = findVisible(selectors.to, root || undefined);
+      const subject = findVisible(selectors.subject, root || undefined);
+      const body = findVisible(selectors.body, root || undefined);
+      const send = findVisible(selectors.send, root || undefined);
+      const file =
+        findVisible(selectors.file, root || undefined) || findVisible(selectors.file, document);
+      return {
+        ok: Boolean(root || to || subject || body),
+        openedCompose,
+        selectors: {
+          to: to?.selector || null,
+          subject: subject?.selector || null,
+          body: body?.selector || null,
+          send: send?.selector || null,
+          file: file?.selector || 'input[type="file"]'
+        },
+        url: String(location.href || ''),
+        title: String(document.title || '')
+      };
+    })()`,
+    'Ensure Gmail compose panel is open',
+    20_000
+  );
+
+const ensureAttachmentInputReady = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(async () => {
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const findVisible = (selectors, root) => {
+        const scope = root || document;
+        for (const selector of selectors) {
+          let elements = [];
+          try {
+            elements = Array.from(scope.querySelectorAll(selector));
+          } catch {
+            elements = [];
+          }
+          for (const element of elements) {
+            if (visible(element)) return { element, selector };
+          }
+        }
+        return null;
+      };
+      const resolveComposeRoot = () => {
+        const dialogs = Array.from(document.querySelectorAll('div[role="dialog"]'))
+          .filter(visible)
+          .reverse();
+        for (const dialog of dialogs) {
+          const hasBody = dialog.querySelector('div[aria-label="Message Body"], div[contenteditable="true"]');
+          const hasTo = dialog.querySelector('input[aria-label^="To"], input[name="to"], input[peoplekit-id]');
+          if (hasBody || hasTo) return dialog;
+        }
+        return null;
+      };
+
+      let composeRoot = resolveComposeRoot();
+      const countFileInputs = root => {
+        const scope = root || document;
+        try {
+          return scope.querySelectorAll('input[type="file"]').length;
+        } catch {
+          return 0;
+        }
+      };
+
+      let composeInputCount = countFileInputs(composeRoot || undefined);
+      const preDocumentInputCount = countFileInputs(document);
+      let clickedAttachButton = false;
+      let attachButtonSelector = null;
+
+      if (composeInputCount === 0) {
+        const attach = findVisible(
+          [
+            'div[role="button"][aria-label*="Attach files" i]',
+            'button[aria-label*="Attach files" i]',
+            '[command="Files"]',
+            '[data-tooltip*="Attach files" i]'
+          ],
+          composeRoot || undefined
+        );
+        if (attach && attach.element instanceof HTMLElement) {
+          attach.element.click();
+          clickedAttachButton = true;
+          attachButtonSelector = attach.selector;
+        }
+      }
+
+      for (let i = 0; i < 10; i += 1) {
+        composeRoot = resolveComposeRoot();
+        composeInputCount = countFileInputs(composeRoot || undefined);
+        if (composeInputCount > 0) break;
+        await delay(250);
+      }
+
+      const postDocumentInputCount = countFileInputs(document);
+      return {
+        ok: composeInputCount > 0 || postDocumentInputCount > 0,
+        clickedAttachButton,
+        attachButtonSelector,
+        composeInputCount,
+        preDocumentInputCount,
+        postDocumentInputCount,
+        selectors: [
+          ...(composeInputCount > 0 ? ['div[role="dialog"] input[type="file"]'] : []),
+          'input[type="file"][name="Filedata"]',
+          'input[type="file"]'
+        ]
+      };
+    })()`,
+    'Ensure Gmail attachment input is ready',
+    16_000
+  );
+
+const fillDraftFields = async (
+  windowId: string,
+  fields: { recipients: string[]; subject?: string; body?: string }
+) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const findVisible = selectors => {
+        for (const selector of selectors) {
+          try {
+            const element = document.querySelector(selector);
+            if (element && visible(element)) return element;
+          } catch {}
+        }
+        return null;
+      };
+      const recipients = ${JSON.stringify(fields.recipients)};
+      const subjectText = ${JSON.stringify(fields.subject || '')};
+      const bodyText = ${JSON.stringify(fields.body || '')};
+      const toInput = findVisible(['input[aria-label^="To recipients"]', 'input[name="to"]', 'input[peoplekit-id]', 'div[aria-label^="To"] input']);
+      const subjectInput = findVisible(['input[name="subjectbox"]', 'input[aria-label="Subject"]', 'input[placeholder*="Subject" i]']);
+      const bodyInput = findVisible(['div[aria-label="Message Body"]', 'div[role="textbox"][aria-label*="Message Body" i]', 'div[contenteditable="true"][aria-label*="Message Body" i]', 'div[contenteditable="true"][role="textbox"]']);
+
+      const setInputValue = (el, value) => {
+        if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+        const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, value);
+        else el.value = value;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+
+      if (recipients.length > 0 && (toInput instanceof HTMLInputElement || toInput instanceof HTMLTextAreaElement)) {
+        for (const recipientRaw of recipients) {
+          const recipient = String(recipientRaw || '').trim();
+          if (!recipient) continue;
+          toInput.focus();
+          setInputValue(toInput, recipient);
+          toInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+          toInput.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+        }
+      }
+
+      if (subjectText && subjectInput instanceof HTMLInputElement) {
+        subjectInput.focus();
+        setInputValue(subjectInput, subjectText);
+      }
+
+      if (bodyText && bodyInput instanceof HTMLElement) {
+        bodyInput.focus();
+        if (bodyInput instanceof HTMLInputElement || bodyInput instanceof HTMLTextAreaElement) {
+          setInputValue(bodyInput, bodyText);
+        } else {
+          bodyInput.textContent = '';
+          if (document.execCommand) {
+            document.execCommand('insertText', false, bodyText);
+          }
+          if (!String(bodyInput.textContent || '').trim()) {
+            bodyInput.textContent = bodyText;
+          }
+          bodyInput.dispatchEvent(new Event('input', { bubbles: true }));
+          bodyInput.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      }
+
+      const unresolvedToValue =
+        toInput instanceof HTMLInputElement || toInput instanceof HTMLTextAreaElement
+          ? String(toInput.value || '').trim()
+          : '';
+      const chipCount = document.querySelectorAll('[email], [data-hovercard-id], span[email]').length;
+
+      return {
+        ok: true,
+        hasToInput: Boolean(toInput),
+        hasSubjectInput: Boolean(subjectInput),
+        hasBodyInput: Boolean(bodyInput),
+        recipientCountRequested: recipients.length,
+        unresolvedToValue,
+        recipientChipCount: chipCount
+      };
+    })()`,
+    'Fill Gmail draft fields',
+    20_000
+  );
+
+const verifyAttachment = async (windowId: string, fileName: string): Promise<any> => {
+  const lowerName = fileName.toLowerCase();
+  let latest: any = null;
+  for (let i = 0; i < MAX_ATTACH_VERIFY_ATTEMPTS; i += 1) {
+    latest = await runBrowserScript(
+      windowId,
+      `(() => {
+        const text = String(document.body?.innerText || '').toLowerCase();
+        const fileName = ${JSON.stringify(lowerName)};
+        const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+        const selectedCount = fileInputs.reduce((count, el) => {
+          try {
+            const files = el.files;
+            return count + (files ? files.length : 0);
+          } catch {
+            return count;
+          }
+        }, 0);
+        const attachmentNodes = document.querySelectorAll(
+          '[aria-label*="attachment" i], [aria-label*="remove attachment" i], [download_url], .aQH, .aZo'
+        ).length;
+        return {
+          attached: text.includes(fileName) || selectedCount > 0 || attachmentNodes > 0,
+          selectedCount,
+          attachmentNodes
+        };
+      })()`,
+      'Verify Gmail attachment appears in the draft',
+      12_000
+    );
+    if (latest?.attached) return latest;
+    await sleep(500);
+  }
+  return latest || { attached: false, selectedCount: 0, attachmentNodes: 0 };
+};
+
+const attachFileToDraft = async (
+  windowId: string,
+  filePathInput: string,
+  selector?: string | null
+): Promise<AttachmentResult> => {
+  const filePath = normalizeFilePath(filePathInput);
+  const fileName = path.basename(filePath);
+  const chosenSelector = selector && selector.trim().length > 0 ? selector : 'input[type="file"]';
+
+  if (!fs.existsSync(filePath)) {
+    return {
+      filePath,
+      fileName,
+      selector: chosenSelector,
+      success: false,
+      error: `Attachment file not found: ${filePath}`,
+    };
+  }
+
+  const attachmentInputState = await ensureAttachmentInputReady(windowId);
+  const selectors = dedupeCaseInsensitive(
+    [
+      chosenSelector,
+      ...(Array.isArray(attachmentInputState?.selectors) ? attachmentInputState.selectors : []),
+      ...GMAIL_FILE_INPUT_SELECTORS,
+    ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+  );
+
+  const attempts: Array<{
+    selector: string;
+    success: boolean;
+    error?: string;
+    verify?: any;
+  }> = [];
+  for (const candidate of selectors) {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'select_file', windowId, selector: candidate, filePath },
+      reason: `Attach file in Gmail draft (${fileName})`,
+      timeoutMs: 60_000,
+    });
+
+    const rawResult = (response as any)?.data?.result ?? (response as any)?.result ?? null;
+    const parsedResult = unwrapToolResult(response) || {};
+    const textPayload = extractToolTextPayload(rawResult) || extractToolTextPayload(parsedResult);
+    const errorText =
+      parseString((parsedResult as any)?.error) ||
+      parseString((rawResult as any)?.error) ||
+      textPayload ||
+      undefined;
+    const errored =
+      rawResult?.isError === true ||
+      rawResult?.is_error === true ||
+      parsedResult?.isError === true ||
+      parsedResult?.is_error === true ||
+      Boolean(errorText && /^\s*❌/u.test(errorText));
+
+    if (errored) {
+      attempts.push({
+        selector: candidate,
+        success: false,
+        error: errorText || 'select_file failed',
+      });
+      continue;
+    }
+
+    const verify = await verifyAttachment(windowId, fileName);
+    if (verify?.attached) {
+      attempts.push({ selector: candidate, success: true, verify });
+      return {
+        filePath,
+        fileName,
+        selector: candidate,
+        success: true,
+        verify,
+        attempts,
+        attachmentInputState,
+      };
+    }
+
+    attempts.push({
+      selector: candidate,
+      success: false,
+      verify,
+      error: `Attachment not detected after upload: ${fileName}`,
+    });
+  }
+
+  const firstFailure = attempts.find(item => !item.success);
+  return {
+    filePath,
+    fileName,
+    selector: chosenSelector,
+    success: false,
+    attempts,
+    attachmentInputState,
+    error: firstFailure?.error || `Attachment not detected after upload: ${fileName}`,
+  };
+};
+
+const clickSendInDraft = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const selectors = [
+        'div[role="button"][aria-label^="Send"]',
+        'button[aria-label^="Send"]',
+        'div[data-tooltip*="Send" i]',
+        'div[role="button"][data-tooltip*="Send" i]'
+      ];
+      for (const selector of selectors) {
+        try {
+          const button = document.querySelector(selector);
+          if (button instanceof HTMLElement && visible(button)) {
+            button.click();
+            return { clicked: true, selector };
+          }
+        } catch {}
+      }
+      return { clicked: false, error: 'Send button not found' };
+    })()`,
+    'Click Gmail send button',
+    12_000
+  );
+
+const checkSendStatus = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const text = String(document.body?.innerText || '').toLowerCase();
+      return {
+        messageSentToast: text.includes('message sent'),
+        recipientMissing: text.includes('please specify at least one recipient'),
+        invalidRecipient: text.includes('invalid') && text.includes('recipient')
+      };
+    })()`,
+    'Check Gmail send status',
+    12_000
+  );
+
+const readVisibleMessageRows = async (windowId: string, limit: number = 8) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const rows = Array.from(document.querySelectorAll('tr.zA, tr[role="row"]'))
+        .filter(visible)
+        .slice(0, ${Math.max(1, Math.min(limit, 20))});
+      const messages = rows.map(row => {
+        const sender =
+          row.querySelector('span[email], span.yX')?.textContent ||
+          row.querySelector('div.yW span')?.textContent ||
+          '';
+        const subject =
+          row.querySelector('span.bog, span.y6')?.textContent ||
+          row.querySelector('span[data-thread-id]')?.textContent ||
+          '';
+        const timestamp =
+          row.querySelector('td.xW span, span.xW')?.textContent ||
+          row.querySelector('td.xY span')?.textContent ||
+          '';
+        return {
+          sender: String(sender || '').trim(),
+          subject: String(subject || '').trim(),
+          timestamp: String(timestamp || '').trim(),
+          snippet: String(row.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 320)
+        };
+      });
+      return { ok: true, count: messages.length, messages };
+    })()`,
+    'Read visible Gmail message rows',
+    14_000
+  );
+
+let lastAction: GmailAction = 'open';
+
 const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+  lastAction = input.action;
+  const startedAt = Date.now();
+  const logs: string[] = [];
+  const data: Record<string, unknown> = {};
+  logs.push(`Action: ${input.action}`);
+  logs.push(`Account index: ${input.accountIndex}`);
 
   const baseUrl = buildBaseUrl(input.accountIndex);
   let targetUrl = `${baseUrl}/#inbox`;
@@ -142,27 +804,158 @@ const run = async () => {
     targetUrl = `${baseUrl}/#drafts`;
   } else if (input.action === 'open_starred') {
     targetUrl = `${baseUrl}/#starred`;
-  } else if (input.action === 'compose') {
+  } else if (
+    input.action === 'compose' ||
+    input.action === 'compose_email' ||
+    input.action === 'send_email' ||
+    input.action === 'attach_file' ||
+    input.action === 'draft_reply'
+  ) {
     targetUrl = `${baseUrl}/#compose`;
-  } else if (input.action === 'search') {
+  } else if (
+    input.action === 'search' ||
+    input.action === 'search_messages' ||
+    input.action === 'read_thread'
+  ) {
     if (!input.query) {
       throw new Error('query is required for search action.');
     }
     targetUrl = `${baseUrl}/#search/${encodeURIComponent(input.query)}`;
   } else if (input.action === 'switch_account') {
-    const continueUrl = `${baseUrl}/#inbox`;
-    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`;
+    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(
+      `${baseUrl}/#inbox`
+    )}`;
+  } else if (input.action === 'google_login_assist') {
+    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(
+      input.continueUrl || `${baseUrl}/#inbox`
+    )}`;
   }
 
   const nav = await navigateTo(targetUrl, input, 'Open Gmail');
+  logs.push(`Navigated to ${nav.url || targetUrl}`);
 
-  if (input.waitMs) {
+  if (input.waitMs > 0) {
     await sleep(input.waitMs);
   }
 
-  const view = input.returnView ? await captureView(nav.appId, 'Capture Gmail view') : undefined;
+  if (
+    input.action === 'compose' ||
+    input.action === 'compose_email' ||
+    input.action === 'send_email' ||
+    input.action === 'attach_file' ||
+    input.action === 'draft_reply'
+  ) {
+    const composeState = await ensureComposeOpen(nav.windowId);
+    data.composeState = composeState;
+    logs.push(composeState?.ok ? 'Compose panel available.' : 'Compose panel not found.');
+    if (!composeState?.ok) {
+      throw new Error('Unable to locate Gmail compose panel.');
+    }
 
-  const output: GmailToolOutput = {
+    const recipients =
+      input.recipients.length > 0 ? input.recipients : input.to ? splitRecipients(input.to) : [];
+    const shouldFill =
+      recipients.length > 0 || Boolean(input.subject) || Boolean(input.body) || Boolean(input.to);
+    if (shouldFill) {
+      const fillResult = await fillDraftFields(nav.windowId, {
+        recipients,
+        subject: input.subject,
+        body: input.body,
+      });
+      data.fillResult = fillResult;
+      logs.push(
+        `Filled draft fields (recipients=${recipients.length}, subject=${Boolean(
+          input.subject
+        )}, body=${Boolean(input.body)}).`
+      );
+    } else {
+      logs.push('No draft fields requested for fill.');
+    }
+
+    if (input.filePaths.length > 0 || input.action === 'attach_file') {
+      if (input.filePaths.length === 0) {
+        throw new Error('filePath or filePaths is required for attach_file action.');
+      }
+      const selector =
+        typeof composeState?.selectors?.file === 'string'
+          ? composeState.selectors.file
+          : 'input[type="file"]';
+      const attachments: AttachmentResult[] = [];
+      for (const filePath of input.filePaths) {
+        const attached = await attachFileToDraft(nav.windowId, filePath, selector);
+        attachments.push(attached);
+        if (attached.attachmentInputState) {
+          logs.push(
+            `Attachment input ready (composeInputs=${Number(attached.attachmentInputState?.composeInputCount || 0)}, documentInputs=${Number(attached.attachmentInputState?.postDocumentInputCount || 0)}, clickedAttachButton=${Boolean(attached.attachmentInputState?.clickedAttachButton)}).`
+          );
+        }
+        if (Array.isArray(attached.attempts)) {
+          for (const attempt of attached.attempts) {
+            logs.push(
+              attempt.success
+                ? `Attachment selector succeeded: ${attempt.selector}`
+                : `Attachment selector failed: ${attempt.selector} (${attempt.error || 'unknown'})`
+            );
+          }
+        }
+        logs.push(
+          attached.success
+            ? `Attached ${attached.fileName}.`
+            : `Attachment failed for ${attached.fileName}: ${attached.error || 'unknown'}`
+        );
+      }
+      data.attachments = attachments;
+      const firstFailure = attachments.find(item => !item.success);
+      if (firstFailure) {
+        throw new Error(firstFailure.error || `Attachment failed: ${firstFailure.fileName}`);
+      }
+    }
+
+    if (input.action === 'send_email') {
+      const sendClick = await clickSendInDraft(nav.windowId);
+      data.sendClick = sendClick;
+      if (!sendClick?.clicked) {
+        throw new Error(sendClick?.error || 'Send button not found');
+      }
+      logs.push(`Clicked send button (${sendClick.selector || 'unknown selector'}).`);
+
+      await sleep(1600);
+      const sendStatus = await checkSendStatus(nav.windowId);
+      data.sendStatus = sendStatus;
+      logs.push(sendStatus?.messageSentToast ? 'Message sent toast found.' : 'No send toast yet.');
+      if (sendStatus?.recipientMissing) {
+        throw new Error('Gmail reported missing recipient.');
+      }
+      if (sendStatus?.invalidRecipient) {
+        throw new Error('Gmail reported an invalid recipient.');
+      }
+    }
+  }
+
+  if (
+    input.action === 'list_messages' ||
+    input.action === 'search_messages' ||
+    input.action === 'read_thread'
+  ) {
+    const list = await readVisibleMessageRows(nav.windowId, 10);
+    data.messages = list?.messages || [];
+    logs.push(`Captured ${Number(list?.count || 0)} visible message rows.`);
+  }
+
+  if (input.action === 'google_login_assist') {
+    data.loginAssist = {
+      status: 'google_account_chooser_opened',
+      continueUrl: input.continueUrl || `${baseUrl}/#inbox`,
+      needsUserAction: true,
+    };
+    logs.push('Opened Google account chooser for Gmail login assist.');
+  }
+
+  const view = input.returnView ? await captureView(nav.appId, 'Capture Gmail view') : undefined;
+  data.elapsedMs = Date.now() - startedAt;
+  logs.push(`Completed action in ${Number(data.elapsedMs || 0)}ms.`);
+
+  const output: GmailToolOutput & { data?: Record<string, unknown>; debugHint?: string } = {
     success: true,
     action: input.action,
     query: input.query,
@@ -174,6 +967,14 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
+    data: {
+      ...data,
+      logs,
+      windowId: nav.windowId,
+      tabId: nav.tabId || nav.windowId,
+    },
+    debugHint:
+      'Reuse this windowId for retries; prefer exact recipient email and absolute filePath for attachments.',
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
@@ -182,10 +983,13 @@ const run = async () => {
 
 run().catch(error => {
   console.error('[custom_web_gmail] Failed:', error);
-  const output: GmailToolOutput = {
+  const output: GmailToolOutput & { data?: Record<string, unknown> } = {
     success: false,
-    action: 'open',
+    action: lastAction,
     error: error instanceof Error ? error.message : String(error),
+    data: {
+      logs: [error instanceof Error ? error.message : String(error)],
+    },
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exitCode = 1;

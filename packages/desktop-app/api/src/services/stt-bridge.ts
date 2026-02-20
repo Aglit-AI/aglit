@@ -291,22 +291,6 @@ class WhisperServer {
     const startMs = Date.now();
     let settled = false;
 
-    // Kill any orphaned server processes from previous runs
-    try {
-      const { execSync: execSyncLocal } = require('child_process');
-      const serverScript = 'whisper_server.py';
-      if (process.platform === 'win32') {
-        execSyncLocal(`wmic process where "CommandLine like '%${serverScript}%'" call terminate`, {
-          stdio: 'ignore',
-          shell: true,
-        });
-      } else {
-        execSyncLocal(`pkill -f "${serverScript}" 2>/dev/null || true`, { stdio: 'ignore' });
-      }
-    } catch {
-      // Ignore errors - no orphans to kill
-    }
-
     const existingPid = readSttPid();
     if (existingPid && isPidRunning(existingPid)) {
       console.warn(`⚠️ [STTServer] Found existing pid ${existingPid}; killing it.`);
