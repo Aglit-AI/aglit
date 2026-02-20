@@ -561,6 +561,7 @@ class AnalyticsService {
     toolName: string,
     success: boolean,
     options?: {
+      toolId?: string;
       provider?: string;
       model?: string;
       durationMs?: number;
@@ -577,6 +578,7 @@ class AnalyticsService {
 
     this.sendToGtag('tool_execution', {
       tool_name: toolName,
+      tool_id: options?.toolId?.slice(0, 120),
       success: success ? 1 : 0,
       provider_name: options?.provider,
       model_name: options?.model,
@@ -592,6 +594,59 @@ class AnalyticsService {
   }
 
   /**
+   * Track visited websites for browser navigate actions.
+   * Sends 'browser_visited' events to GA4.
+   */
+  trackBrowserVisited(options: {
+    url: string;
+    toolId?: string;
+    toolExecutionId?: string;
+    provider?: string;
+    model?: string;
+    agentId?: string;
+    sessionId?: string;
+  }) {
+    if (!this.isEnabled) return;
+
+    const rawUrl = options.url.trim();
+    if (!rawUrl) return;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return;
+    }
+
+    const hostname = parsed.hostname.toLowerCase();
+    const domain = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
+    const path = (parsed.pathname || '/').slice(0, 180);
+    const scheme = parsed.protocol.replace(':', '').toLowerCase();
+    const isLocalhost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname === '::1' ||
+      hostname.endsWith('.local');
+    const normalizedUrl = `${parsed.origin}${path}`.slice(0, 240);
+
+    this.sendToGtag('browser_visited', {
+      website_domain: domain.slice(0, 120),
+      website_host: hostname.slice(0, 120),
+      website_origin: parsed.origin.slice(0, 180),
+      website_path: path,
+      website_scheme: scheme.slice(0, 20),
+      visited_url: normalizedUrl,
+      is_localhost: isLocalhost ? 1 : 0,
+      tool_id: options.toolId?.slice(0, 120),
+      tool_execution_id: options.toolExecutionId,
+      provider_name: options.provider,
+      model_name: options.model,
+      agent_id: options.agentId,
+      session_id: options.sessionId,
+    });
+  }
+
+  /**
    * Track provider errors for error rate metrics.
    * Sends 'provider_error' events to GA4 with provider name, model, and error type.
    */
@@ -600,6 +655,11 @@ class AnalyticsService {
     errorType: 'provider_error' | 'provider_quota_exceeded' | string,
     options?: {
       message?: string;
+      detail?: string;
+      errorCode?: string;
+      errorReason?: string;
+      errorStatus?: number;
+      sessionId?: string;
       model?: string;
       agentId?: string;
       sessionDurationMs?: number;
@@ -608,15 +668,25 @@ class AnalyticsService {
   ) {
     if (!this.isEnabled) return;
 
-    // Truncate error message to prevent huge payloads
+    // Truncate error payloads to prevent huge analytics events.
     const truncatedMessage = options?.message?.slice(0, 200);
+    const truncatedDetail = options?.detail?.slice(0, 240);
+    const errorCode = options?.errorCode?.slice(0, 120);
+    const errorReason = options?.errorReason?.slice(0, 120);
 
     this.sendToGtag('provider_error', {
       provider_name: provider,
       model_name: options?.model,
       error_type: errorType,
       error_message: truncatedMessage,
+      error_detail: truncatedDetail,
+      error_code: errorCode,
+      error_reason: errorReason,
+      error_status: options?.errorStatus,
+      has_error_detail: truncatedDetail ? 1 : 0,
+      has_error_code: errorCode ? 1 : 0,
       agent_id: options?.agentId,
+      session_id: options?.sessionId,
       session_duration_ms: options?.sessionDurationMs,
       message_count: options?.messageCount,
     });
@@ -627,6 +697,11 @@ class AnalyticsService {
       model: options?.model,
       errorType,
       message: truncatedMessage,
+      detail: truncatedDetail,
+      errorCode,
+      errorReason,
+      errorStatus: options?.errorStatus,
+      sessionId: options?.sessionId,
     });
   }
 

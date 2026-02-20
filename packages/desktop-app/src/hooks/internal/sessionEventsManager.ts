@@ -976,13 +976,36 @@ class SessionEventsManager {
           asString(eventData?.id) ||
           (event as Record<string, unknown>).id?.toString() ||
           asString(metadata?.toolExecutionId);
+        const toolId =
+          asString((event as Record<string, unknown>).toolId) ||
+          asString((event as Record<string, unknown>).resolvedToolId) ||
+          asString(eventData?.toolId) ||
+          asString(eventData?.resolvedToolId) ||
+          asString(metadata?.toolId) ||
+          asString(metadata?.resolvedToolId);
         const errorMessage =
           asString(eventData?.error) ||
           asString(eventData?.errorText) ||
           asString((event as Record<string, unknown>).error) ||
           asString((event as Record<string, unknown>).message);
+        const rawToolArgs =
+          eventData?.arguments ?? (event as Record<string, unknown>).arguments ?? null;
+        let toolArgs: Record<string, unknown> | undefined;
+        if (rawToolArgs && typeof rawToolArgs === 'object') {
+          toolArgs = rawToolArgs as Record<string, unknown>;
+        } else if (typeof rawToolArgs === 'string') {
+          try {
+            const parsedArgs = JSON.parse(rawToolArgs) as unknown;
+            if (parsedArgs && typeof parsedArgs === 'object') {
+              toolArgs = parsedArgs as Record<string, unknown>;
+            }
+          } catch {
+            // Ignore malformed tool args payload.
+          }
+        }
 
         analyticsService.trackToolExecution(toolName, !isError, {
+          toolId,
           provider,
           model,
           durationMs,
@@ -994,6 +1017,26 @@ class SessionEventsManager {
           isError,
           errorMessage,
         });
+
+        const toolAction = asString(toolArgs?.action)?.toLowerCase();
+        const navigateUrl =
+          asString(toolArgs?.url) || asString(toolArgs?.targetUrl) || asString(toolArgs?.target);
+        const normalizedToolName = toolName.trim().toLowerCase();
+        if (
+          (normalizedToolName === 'p1_browser' || toolId?.toLowerCase() === 'p1_browser') &&
+          toolAction === 'navigate' &&
+          navigateUrl
+        ) {
+          analyticsService.trackBrowserVisited({
+            url: navigateUrl,
+            toolId,
+            toolExecutionId,
+            provider,
+            model,
+            agentId,
+            sessionId: sessionIdFromEvent,
+          });
+        }
       }
     }
 
@@ -1018,7 +1061,62 @@ class SessionEventsManager {
         asString(eventData?.agentId) ||
         asString(metadata?.agentId) ||
         store.agentId;
-      const message = getEventErrorMessage(event);
+      const sessionIdFromEvent =
+        asString((event as Record<string, unknown>).sessionId) ||
+        asString(eventData?.sessionId) ||
+        asString(metadata?.sessionId) ||
+        sessionId;
+      const detailsValue =
+        (event as Record<string, unknown>).details ?? eventData?.details ?? metadata?.details;
+      const details =
+        detailsValue && typeof detailsValue === 'object'
+          ? (detailsValue as Record<string, unknown>)
+          : undefined;
+      const message =
+        getEventErrorMessage(event) ||
+        asString(eventData?.message) ||
+        asString(eventData?.error) ||
+        asString(metadata?.message) ||
+        asString(metadata?.error) ||
+        asString(details?.message) ||
+        asString(details?.error);
+      const detail =
+        asString((event as Record<string, unknown>).detail) ||
+        asString((event as Record<string, unknown>).details) ||
+        asString(eventData?.detail) ||
+        asString(eventData?.details) ||
+        asString(metadata?.detail) ||
+        asString(metadata?.details) ||
+        asString(details?.detail) ||
+        asString(details?.error) ||
+        asString(details?.message);
+      const errorCode =
+        asString((event as Record<string, unknown>).code) ||
+        asString((event as Record<string, unknown>).errorCode) ||
+        asString(eventData?.code) ||
+        asString(eventData?.errorCode) ||
+        asString(metadata?.code) ||
+        asString(metadata?.errorCode) ||
+        asString(details?.code) ||
+        asString(details?.errorCode);
+      const errorReason =
+        asString((event as Record<string, unknown>).reason) ||
+        asString(eventData?.reason) ||
+        asString(metadata?.reason) ||
+        asString(details?.reason);
+      const errorStatus =
+        asNumber((event as Record<string, unknown>).status) ||
+        asNumber((event as Record<string, unknown>).statusCode) ||
+        asNumber((event as Record<string, unknown>).httpStatus) ||
+        asNumber(eventData?.status) ||
+        asNumber(eventData?.statusCode) ||
+        asNumber(eventData?.httpStatus) ||
+        asNumber(metadata?.status) ||
+        asNumber(metadata?.statusCode) ||
+        asNumber(metadata?.httpStatus) ||
+        asNumber(details?.status) ||
+        asNumber(details?.statusCode) ||
+        asNumber(details?.httpStatus);
 
       // Calculate session duration and message count from stored events
       const sessionStartTime =
@@ -1033,6 +1131,11 @@ class SessionEventsManager {
       if (provider) {
         analyticsService.trackProviderError(provider, normalizedType, {
           message: message ?? undefined,
+          detail: detail ?? undefined,
+          errorCode: errorCode ?? undefined,
+          errorReason: errorReason ?? undefined,
+          errorStatus,
+          sessionId: sessionIdFromEvent,
           model,
           agentId,
           sessionDurationMs,

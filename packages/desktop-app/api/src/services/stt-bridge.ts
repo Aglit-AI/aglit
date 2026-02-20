@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { PathManager } from '../utils/path-manager';
 import { fixVenvConfig } from '../utils/python-env';
-import { withWindowsHideSpawn } from '../utils/subprocess';
+import { buildPathEnv, withWindowsHideSpawn } from '../utils/subprocess';
 import { randomUUID } from 'crypto';
 import * as readline from 'readline';
 
@@ -205,6 +205,63 @@ function getBundledPythonHome(): string | undefined {
   return PathManager.getBundledPythonHomePath();
 }
 
+interface FfmpegRuntimeResolution {
+  binaryPath: string | null;
+  candidates: string[];
+  resolutionError?: string;
+}
+
+let cachedFfmpegRuntimeResolution: FfmpegRuntimeResolution | null = null;
+
+function getFfmpegRuntimeResolution(): FfmpegRuntimeResolution {
+  if (cachedFfmpegRuntimeResolution) {
+    return cachedFfmpegRuntimeResolution;
+  }
+
+  const candidates = PathManager.getFfmpegBinaryCandidates();
+  try {
+    const binaryPath = PathManager.getFfmpegBinaryPath();
+    cachedFfmpegRuntimeResolution = { binaryPath, candidates };
+  } catch (error: any) {
+    cachedFfmpegRuntimeResolution = {
+      binaryPath: null,
+      candidates,
+      resolutionError: error?.message ? String(error.message) : String(error),
+    };
+  }
+
+  return cachedFfmpegRuntimeResolution;
+}
+
+function isFfmpegMissingError(message: string): boolean {
+  return (
+    /No such file or directory:\s*['"]ffmpeg(?:\.exe)?['"]/i.test(message) ||
+    /ffmpeg(?:\.exe)?:\s*not found/i.test(message) ||
+    /'ffmpeg' is not recognized/i.test(message) ||
+    /\bcannot find ffmpeg\b/i.test(message)
+  );
+}
+
+function decorateFfmpegError(message: string): string {
+  if (!message || !isFfmpegMissingError(message)) {
+    return message;
+  }
+
+  const resolution = getFfmpegRuntimeResolution();
+  if (resolution.binaryPath) {
+    return `${message} (Resolved ffmpeg at ${resolution.binaryPath} and injected it into the Python subprocess PATH. Restart the app if this persists.)`;
+  }
+
+  const candidateSummary =
+    resolution.candidates.length > 0
+      ? ` Candidates checked: ${resolution.candidates.join(', ')}.`
+      : '';
+  const resolverSummary = resolution.resolutionError
+    ? ` Resolver error: ${resolution.resolutionError}.`
+    : '';
+  return `${message} (STT could not resolve ffmpeg for Python subprocesses.${resolverSummary}${candidateSummary})`;
+}
+
 /**
  * Get environment variables for Python processes, including PYTHONHOME if needed.
  */
@@ -214,6 +271,30 @@ function getPythonEnv(): NodeJS.ProcessEnv {
   if (pythonHome) {
     env.PYTHONHOME = pythonHome;
   }
+
+  const ffmpegResolution = getFfmpegRuntimeResolution();
+  if (ffmpegResolution.binaryPath) {
+    const ffmpegBinary = ffmpegResolution.binaryPath;
+    const ffmpegDir = path.isAbsolute(ffmpegBinary) ? path.dirname(ffmpegBinary) : '';
+    if (ffmpegDir) {
+      const mergedPath = buildPathEnv(
+        [ffmpegDir],
+        env.PATH ?? env.Path ?? process.env.PATH ?? process.env.Path
+      );
+      env.PATH = mergedPath;
+      if (process.platform === 'win32') {
+        env.Path = mergedPath;
+      }
+    }
+
+    if (!env.FFMPEG_BINARY) {
+      env.FFMPEG_BINARY = ffmpegBinary;
+    }
+    if (!env.IMAGEIO_FFMPEG_EXE) {
+      env.IMAGEIO_FFMPEG_EXE = ffmpegBinary;
+    }
+  }
+
   return env;
 }
 
@@ -1301,7 +1382,7 @@ async function runPythonScriptStreaming<T>(
       clearTimeout(timeout);
       if (code !== 0 && code !== null) {
         const message = stderr.trim() || `Python exited with code ${code}`;
-        resolve({ error: message });
+        resolve({ error: decorateFfmpegError(message) });
         return;
       }
       resolve({ data: null });
@@ -1309,7 +1390,7 @@ async function runPythonScriptStreaming<T>(
 
     python.on('error', error => {
       console.error('❌ [WhisperBridge] Failed to start Python process:', error);
-      resolve({ error: String(error) });
+      resolve({ error: decorateFfmpegError(String(error)) });
     });
   });
 }
@@ -1396,7 +1477,7 @@ async function runPythonScript<T>(
           try {
             const parsed = JSON.parse(trimmedStdout) as { error?: string };
             if (parsed?.error) {
-              resolve({ error: parsed.error });
+              resolve({ error: decorateFfmpegError(parsed.error) });
               return;
             }
           } catch {
@@ -1404,7 +1485,7 @@ async function runPythonScript<T>(
           }
         }
         const message = stderr.trim() || `Python exited with code ${code}`;
-        resolve({ error: message });
+        resolve({ error: decorateFfmpegError(message) });
         return;
       }
 
@@ -1420,7 +1501,7 @@ async function runPythonScript<T>(
         if ((parsed as any)?.error) {
           const errorMessage = String((parsed as any).error);
           console.warn('⚠️ [WhisperBridge] Python error:', errorMessage);
-          resolve({ error: errorMessage });
+          resolve({ error: decorateFfmpegError(errorMessage) });
           return;
         }
         resolve({ data: parsed });
@@ -1432,7 +1513,7 @@ async function runPythonScript<T>(
 
     python.on('error', error => {
       console.error('❌ [WhisperBridge] Failed to start Python process:', error);
-      resolve({ error: String(error) });
+      resolve({ error: decorateFfmpegError(String(error)) });
     });
   });
 }
@@ -1623,7 +1704,7 @@ export async function transcribeAudio(
             audioPath
           )}, size=${info?.sizeBytes ?? 'unknown'} bytes, model=${options.model ?? 'default'})`
         );
-        return { error: response.error };
+        return { error: decorateFfmpegError(response.error) };
       }
 
       const rawResult: WhisperTranscriptionResult = {
@@ -1661,7 +1742,7 @@ export async function transcribeAudio(
           );
           if (response.error) {
             console.warn(`⚠️ [STTBridge] Whisper error after retry: ${response.error}`);
-            return { error: response.error };
+            return { error: decorateFfmpegError(response.error) };
           }
           const rawResult: WhisperTranscriptionResult = {
             text: response.text || '',
@@ -1739,7 +1820,7 @@ export async function transcribeAudioBuffer(
       console.warn(
         `⚠️ [STTBridge] Whisper buffer error: ${response.error} (buffer=${audioBuffer.length} bytes, ~${durationMs}ms, model=${options.model ?? 'default'})`
       );
-      return { error: response.error };
+      return { error: decorateFfmpegError(response.error) };
     }
 
     const rawResult: WhisperTranscriptionResult = {
@@ -1777,7 +1858,7 @@ export async function transcribeAudioBuffer(
         );
         if (response.error) {
           console.warn(`⚠️ [STTBridge] Whisper buffer error after retry: ${response.error}`);
-          return { error: response.error };
+          return { error: decorateFfmpegError(response.error) };
         }
         const rawResult: WhisperTranscriptionResult = {
           text: response.text || '',
@@ -1793,7 +1874,7 @@ export async function transcribeAudioBuffer(
         console.error(`❌ [STTBridge] Buffer retry failed: ${retryError.message}`);
       }
     }
-    return { error: error.message };
+    return { error: decorateFfmpegError(error.message) };
   }
 }
 
@@ -1839,7 +1920,7 @@ export async function transcribeAudioStreaming(
 
       if (response.error) {
         console.error(`❌ [STTBridge] Streaming error: ${response.error}`);
-        return { error: response.error };
+        return { error: decorateFfmpegError(response.error) };
       }
 
       return { data: null };
