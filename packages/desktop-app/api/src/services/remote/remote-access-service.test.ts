@@ -83,7 +83,9 @@ class HeartbeatTestUtils {
     const storageManager = this.createTestStorageManager();
     const remoteAccessService = new RemoteAccessService(storageManager as any);
     (remoteAccessService as any).agentTunnelProvisioningAllowed = true;
-    (remoteAccessService as any).registerAgentRouting = jest.fn<() => Promise<boolean>>().mockResolvedValue(true);
+    (remoteAccessService as any).registerAgentRouting = jest
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValue(true);
 
     // Mock tunnel creation to avoid actual cloudflared processes
     const mockTunnelUrls = new Map<string, string>();
@@ -216,6 +218,60 @@ describe('checkTunnelReachability', () => {
     );
 
     expect(result).toBe(true);
+  });
+});
+
+describe('extractTunnelUrlFromOutput', () => {
+  let storageManager: any;
+  let remoteAccessService: RemoteAccessService;
+
+  beforeEach(() => {
+    storageManager = HeartbeatTestUtils.createTestStorageManager();
+    remoteAccessService = new RemoteAccessService(storageManager);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    if (remoteAccessService) {
+      await remoteAccessService.shutdown();
+    }
+    storageManager.cleanup();
+  });
+
+  test('ignores api.trycloudflare.com and selects the actual quick tunnel hostname', () => {
+    const provider = {
+      id: 'trycloudflare',
+      urlPatterns: [
+        /https?:\/\/([a-z0-9-]+\.trycloudflare\.com)/i,
+        /([a-z0-9-]+\.trycloudflare\.com)/i,
+      ],
+      normalizeUrl: (rawUrl: string) => rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    } as any;
+
+    const output = [
+      'INF Requesting new quick Tunnel on https://api.trycloudflare.com',
+      'INF +--------------------------------------------+',
+      'INF |  https://pepper-river-123.trycloudflare.com |',
+      'INF +--------------------------------------------+',
+    ].join('\n');
+
+    const result = (remoteAccessService as any).extractTunnelUrlFromOutput(output, provider);
+    expect(result).toBe('pepper-river-123.trycloudflare.com');
+  });
+
+  test('returns null when only reserved trycloudflare host is present', () => {
+    const provider = {
+      id: 'trycloudflare',
+      urlPatterns: [
+        /https?:\/\/([a-z0-9-]+\.trycloudflare\.com)/i,
+        /([a-z0-9-]+\.trycloudflare\.com)/i,
+      ],
+      normalizeUrl: (rawUrl: string) => rawUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''),
+    } as any;
+
+    const output = 'INF Requesting new quick Tunnel on https://api.trycloudflare.com';
+    const result = (remoteAccessService as any).extractTunnelUrlFromOutput(output, provider);
+    expect(result).toBeNull();
   });
 });
 

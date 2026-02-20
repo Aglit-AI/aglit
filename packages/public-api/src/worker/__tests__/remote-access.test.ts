@@ -116,6 +116,22 @@ describe('Remote access tunnel registration', () => {
     expect(record.enabled).toBe(true);
   });
 
+  it('rejects reserved trycloudflare api host when registering remote access', async () => {
+    const response = await app.request(
+      '/me/remote-access',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({ tunnelUrl: 'https://api.trycloudflare.com', enabled: true }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+    const stored = await tunnelRegistry.get(currentUserId);
+    expect(stored).toBeNull();
+  });
+
   it('removes tunnel data when remote access is disabled', async () => {
     await tunnelRegistry.put(
       currentUserId,
@@ -214,6 +230,27 @@ describe('Multi-device remote access', () => {
     expect(record.devices[0].deviceName).toBe('MacBook-Pro');
     expect(record.devices[0].tunnelUrl).toBe('https://abc123.trycloudflare.com');
     expect(record.devices[0].enabled).toBe(true);
+  });
+
+  it('rejects reserved trycloudflare api host when registering a device', async () => {
+    const response = await app.request(
+      '/me/devices',
+      {
+        method: 'POST',
+        headers: baseHeaders,
+        body: JSON.stringify({
+          deviceId: 'device-abc123',
+          deviceName: 'MacBook-Pro',
+          tunnelUrl: 'https://api.trycloudflare.com',
+          enabled: true,
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+    const stored = await tunnelRegistry.get(currentUserId);
+    expect(stored).toBeNull();
   });
 
   it('updates an existing device when re-registering with same deviceId', async () => {

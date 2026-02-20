@@ -209,6 +209,7 @@ const PUBLIC_CHAT_SESSION_MAX_PER_AGENT = 100;
 const USER_REMOTE_ACCESS_AGENT_ID = '__user_remote_access__';
 const AGENT_HEARTBEAT_INTERVAL_MS = 60 * 1000; // 1 minute
 const AGENT_HEARTBEAT_JITTER_MS = 15 * 1000; // 15 seconds jitter
+const RESERVED_TRYCLOUDFLARE_HOSTS = new Set(['api.trycloudflare.com']);
 
 const shallowObjectEqual = (
   a: Record<string, unknown> | null | undefined,
@@ -1067,14 +1068,56 @@ export class RemoteAccessService extends EventEmitter {
   }
 
   private extractTunnelUrlFromOutput(output: string, provider: TunnelProvider): string | null {
+    const candidates: string[] = [];
+
     for (const pattern of provider.urlPatterns) {
-      const regex = new RegExp(pattern.source, pattern.flags);
-      const match = regex.exec(output);
-      if (match) {
-        return typeof match[1] === 'string' ? match[1] : match[0];
+      const globalFlags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+      const regex = new RegExp(pattern.source, globalFlags);
+      let match: RegExpExecArray | null;
+
+      while ((match = regex.exec(output)) !== null) {
+        const rawCandidate = typeof match[1] === 'string' ? match[1] : match[0];
+        if (typeof rawCandidate === 'string' && rawCandidate.trim().length > 0) {
+          candidates.push(rawCandidate.trim());
+        }
       }
     }
+
+    for (const candidate of candidates) {
+      if (this.isValidTunnelUrlCandidate(candidate, provider)) {
+        return candidate;
+      }
+    }
+
     return null;
+  }
+
+  private isValidTunnelUrlCandidate(candidate: string, provider: TunnelProvider): boolean {
+    if (provider.id !== 'trycloudflare') {
+      return true;
+    }
+
+    try {
+      const normalizedCandidate = provider.normalizeUrl(candidate);
+      const parsed = new URL(
+        normalizedCandidate.startsWith('http')
+          ? normalizedCandidate
+          : `https://${normalizedCandidate}`
+      );
+      const hostname = parsed.hostname.toLowerCase();
+
+      if (!hostname.endsWith('.trycloudflare.com')) {
+        return false;
+      }
+
+      if (RESERVED_TRYCLOUDFLARE_HOSTS.has(hostname)) {
+        verboseLog(`⚠️ [Tunnel] Ignoring reserved trycloudflare hostname from output: ${hostname}`);
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private get domainRoot(): string {

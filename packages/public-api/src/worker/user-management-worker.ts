@@ -100,6 +100,7 @@ interface Env {
   FCM_CLIENT_EMAIL?: string;
   FCM_PRIVATE_KEY?: string;
   FCM_TOKEN_URI?: string;
+  ALLOWED_TUNNEL_HOST_SUFFIXES?: string;
 }
 
 // Create Hono app with type safety
@@ -769,14 +770,80 @@ const extractScenarioArtifacts = (
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-const ensureTunnelUrl = (tunnelUrl: string): string => {
-  if (!tunnelUrl) return tunnelUrl;
-  const withProtocol = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
-  return withProtocol.endsWith('/') ? withProtocol.slice(0, -1) : withProtocol;
+const DEFAULT_ALLOWED_TUNNEL_SUFFIXES = ['.trycloudflare.com', '.cfargotunnel.com'];
+const RESERVED_TUNNEL_HOSTNAMES = new Set(['api.trycloudflare.com']);
+
+const parseAllowedTunnelSuffixes = (env: Env): string[] => {
+  const raw = env.ALLOWED_TUNNEL_HOST_SUFFIXES;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return DEFAULT_ALLOWED_TUNNEL_SUFFIXES;
+  }
+  return raw
+    .split(',')
+    .map(value => value.trim().toLowerCase())
+    .filter(Boolean);
 };
 
-const buildTunnelPath = (tunnelUrl: string, path: string): string => {
-  const normalizedBase = ensureTunnelUrl(tunnelUrl);
+const isAllowedTunnelHost = (hostname: string, env: Env): boolean => {
+  const normalized = hostname.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+
+  if (RESERVED_TUNNEL_HOSTNAMES.has(normalized)) {
+    return false;
+  }
+
+  if (env.ENVIRONMENT !== 'production') {
+    return true;
+  }
+
+  const allowSuffixes = parseAllowedTunnelSuffixes(env);
+  return allowSuffixes.some(
+    suffix => normalized === suffix.slice(1) || normalized.endsWith(suffix)
+  );
+};
+
+const normalizeTunnelOrigin = (
+  tunnelUrl: string | null | undefined,
+  env: Env
+): { origin: string | null; reason?: string } => {
+  if (!tunnelUrl || typeof tunnelUrl !== 'string') {
+    return { origin: null, reason: 'missing' };
+  }
+
+  try {
+    const candidate = tunnelUrl.startsWith('http') ? tunnelUrl : `https://${tunnelUrl}`;
+    const url = new URL(candidate);
+
+    if (url.username || url.password) {
+      return { origin: null, reason: 'credentials_in_url' };
+    }
+    if (url.pathname !== '/' || url.search || url.hash) {
+      return { origin: null, reason: 'non_origin_url' };
+    }
+
+    if (env.ENVIRONMENT === 'production' && url.protocol !== 'https:') {
+      return { origin: null, reason: 'https_required' };
+    }
+
+    if (!isAllowedTunnelHost(url.hostname, env)) {
+      return { origin: null, reason: 'host_not_allowed' };
+    }
+
+    return { origin: url.origin };
+  } catch {
+    return { origin: null, reason: 'parse_error' };
+  }
+};
+
+const ensureTunnelUrl = (tunnelUrl: string, env: Env): string => {
+  const normalized = normalizeTunnelOrigin(tunnelUrl, env);
+  return normalized.origin ?? tunnelUrl;
+};
+
+const buildTunnelPath = (tunnelUrl: string, path: string, env: Env): string => {
+  const normalizedBase = ensureTunnelUrl(tunnelUrl, env);
   const normalizedPath = path.startsWith('/') ? path : `/${path}`;
   return `${normalizedBase}${normalizedPath}`;
 };
@@ -1258,7 +1325,16 @@ const proxyDesktopWithRetries = async (
       };
     }
 
-    const { url, init } = requestFactory(effectiveTunnelUrl);
+    const normalizedTunnel = normalizeTunnelOrigin(effectiveTunnelUrl, c.env);
+    if (!normalizedTunnel.origin) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        details: `Invalid tunnel URL (${normalizedTunnel.reason ?? 'unknown'})`,
+      };
+    }
+
+    const { url, init } = requestFactory(normalizedTunnel.origin);
     console.log(
       `🔁 [Proxy] Attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
     );
@@ -1400,7 +1476,16 @@ const proxyDesktopWithRetriesRaw = async (
       };
     }
 
-    const { url, init } = requestFactory(effectiveTunnelUrl);
+    const normalizedTunnel = normalizeTunnelOrigin(effectiveTunnelUrl, c.env);
+    if (!normalizedTunnel.origin) {
+      return {
+        ok: false,
+        reason: 'invalid',
+        details: `Invalid tunnel URL (${normalizedTunnel.reason ?? 'unknown'})`,
+      };
+    }
+
+    const { url, init } = requestFactory(normalizedTunnel.origin);
     console.log(
       `🔁 [Proxy] Raw attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
     );
@@ -3659,6 +3744,17 @@ const registerRemoteAccess = async (c: any) => {
     );
   }
 
+  const normalizedTunnel = normalizeTunnelOrigin(tunnelUrl, c.env);
+  if (!normalizedTunnel.origin) {
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: `Invalid tunnelUrl: ${normalizedTunnel.reason ?? 'invalid'}`,
+      },
+      400
+    );
+  }
+
   // Stable legacy ID for the single-device record format.
   // Keep this value stable for migrations and test expectations.
   const legacyDeviceId = 'legacy';
@@ -3675,7 +3771,7 @@ const registerRemoteAccess = async (c: any) => {
     : { userId: authenticatedUser.id, devices: [] };
 
   // Preserve legacy single-device fields for backwards compatibility.
-  record.tunnelUrl = tunnelUrl;
+  record.tunnelUrl = normalizedTunnel.origin;
   record.enabled = enabled ?? true;
   record.registeredAt = record.registeredAt || now;
 
@@ -3687,7 +3783,7 @@ const registerRemoteAccess = async (c: any) => {
   const newDevice: DeviceRegistration = {
     deviceId: legacyDeviceId,
     deviceName,
-    tunnelUrl,
+    tunnelUrl: normalizedTunnel.origin,
     enabled: enabled ?? true,
     registeredAt: existingIndex >= 0 ? record.devices[existingIndex].registeredAt : now,
     lastUpdated: now,
@@ -3891,6 +3987,17 @@ app.post('/me/devices', requireAuth, async c => {
       );
     }
 
+    const normalizedTunnel = normalizeTunnelOrigin(tunnelUrl, c.env);
+    if (!normalizedTunnel.origin) {
+      return c.json(
+        {
+          error: 'Bad Request',
+          message: `Invalid tunnelUrl: ${normalizedTunnel.reason ?? 'invalid'}`,
+        },
+        400
+      );
+    }
+
     // Load existing record
     const existingStr = await c.env.USER_TUNNELS.get(authenticatedUser.id, {
       type: 'text',
@@ -3933,7 +4040,7 @@ app.post('/me/devices', requireAuth, async c => {
     const newDevice: DeviceRegistration = {
       deviceId,
       deviceName,
-      tunnelUrl,
+      tunnelUrl: normalizedTunnel.origin,
       enabled: enabled ?? true,
       registeredAt: existingIndex >= 0 ? record.devices[existingIndex].registeredAt : now,
       lastUpdated: now,
@@ -4316,7 +4423,7 @@ app.get('/me/agents', requireAuth, async c => {
         devices: [device],
       },
       tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents'),
+        url: buildTunnelPath(tunnelUrl, '/remote-access/user/api/agents', c.env),
         init: {
           method: 'GET',
           headers: baseHeaders,
@@ -4506,7 +4613,7 @@ app.get('/me/chats', requireAuth, async c => {
       tunnelRecord,
       enabledDevices,
       tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath),
+        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
         init: {
           method: 'GET',
           headers: baseHeaders,
@@ -4684,7 +4791,7 @@ app.get('/me/chats/search', requireAuth, async c => {
       tunnelRecord,
       enabledDevices,
       tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath),
+        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
         init: {
           method: 'GET',
           headers: baseHeaders,
@@ -4869,7 +4976,7 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
       tunnelRecord,
       enabledDevices,
       tunnelUrl => ({
-        url: buildTunnelPath(tunnelUrl, relativePath),
+        url: buildTunnelPath(tunnelUrl, relativePath, c.env),
         init: {
           method: 'GET',
           headers: baseHeaders,
@@ -4999,7 +5106,7 @@ app.get('/me/provider-settings', requireAuth, async c => {
     };
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings'),
+      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings', c.env),
       init: {
         method: 'GET',
         headers: baseHeaders,
@@ -5108,7 +5215,7 @@ app.put('/me/provider-settings', requireAuth, async c => {
     };
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings'),
+      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-settings', c.env),
       init: {
         method: 'PUT',
         headers: baseHeaders,
@@ -5216,7 +5323,7 @@ app.get('/me/provider-models', requireAuth, async c => {
     };
 
     const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
-      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-models'),
+      url: buildTunnelPath(tunnelUrl, '/api/users/me/provider-models', c.env),
       init: {
         method: 'GET',
         headers: baseHeaders,
