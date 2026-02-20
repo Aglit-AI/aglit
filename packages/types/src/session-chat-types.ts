@@ -643,6 +643,8 @@ export interface ConversationLogEntry {
 export interface SystemFinalizeArguments {
   action: 'respond_to_user';
   finalMessage: string;
+  toolExecutionId?: string;
+  tool_execution_id?: string;
   summary: string;
   feedback: string;
   overallScore: number;

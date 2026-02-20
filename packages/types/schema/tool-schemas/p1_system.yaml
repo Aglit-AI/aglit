@@ -147,6 +147,12 @@ p1_system:
           finalMessage:
             type: string
             description: "Final message that is displayed to the user. Make sure the users request is fully addressed here and include all details the user requested."
+          toolExecutionId:
+            type: string
+            description: "Optional proof execution ID to attach a deterministic completion frame to notifications. Should reference a completed tool execution (typically the final verification step)."
+          tool_execution_id:
+            type: string
+            description: "Snake_case alias for toolExecutionId."
           summary:
             type: string
             description: "Brief summary."
