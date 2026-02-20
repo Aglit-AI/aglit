@@ -54,6 +54,24 @@ function isPidAlive(pid: number): boolean {
   }
 }
 
+function normalizeProcessCommand(value: string): string {
+  return (value || '').replace(/\\/g, '/').toLowerCase();
+}
+
+function getKokoroScopeMatchers(): string[] {
+  const matchers = [
+    normalizeProcessCommand(getVenvDir()),
+    normalizeProcessCommand(getVenvPython()),
+    normalizeProcessCommand(PathManager.getUserDataPath()),
+  ].filter(Boolean);
+  return Array.from(new Set(matchers));
+}
+
+function commandMatchesKokoroScope(commandLine: string, matchers: string[]): boolean {
+  const normalized = normalizeProcessCommand(commandLine);
+  return matchers.some(matcher => matcher.length > 0 && normalized.includes(matcher));
+}
+
 async function terminatePid(pid: number, reason: string): Promise<void> {
   if (!isPidAlive(pid)) {
     return;
@@ -114,30 +132,43 @@ async function cleanupStaleKokoroServer(): Promise<void> {
   }
 }
 
-async function listKokoroServerPids(): Promise<number[]> {
+async function listKokoroServerProcesses(): Promise<Array<{ pid: number; commandLine: string }>> {
   return new Promise(resolve => {
     if (process.platform === 'win32') {
-      // On Windows, use WMIC to find Python processes running kokoro_server.py
+      // On Windows, use PowerShell CIM for pid + command line details.
+      const psScript = [
+        '$items = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |',
+        "  Where-Object { $_.CommandLine -and $_.CommandLine -like '*kokoro_server.py*' } |",
+        '  ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; commandLine = $_.CommandLine } };',
+        '$items | ConvertTo-Json -Compress',
+      ].join(' ');
       execFile(
-        'wmic',
-        ['process', 'where', "CommandLine like '%kokoro_server.py%'", 'get', 'ProcessId'],
+        'powershell',
+        ['-NoProfile', '-Command', psScript],
         { shell: true },
         (err, stdout) => {
           if (err || !stdout) {
             resolve([]);
             return;
           }
-          const pids: number[] = [];
-          const lines = stdout.split(/\r?\n/);
-          for (const line of lines) {
-            const trimmed = line.trim();
-            if (!trimmed || trimmed === 'ProcessId') continue;
-            const pid = Number.parseInt(trimmed, 10);
-            if (Number.isFinite(pid) && pid > 0) {
-              pids.push(pid);
+          try {
+            const payload = stdout.trim();
+            if (!payload) {
+              resolve([]);
+              return;
             }
+            const parsed = JSON.parse(payload);
+            const values = Array.isArray(parsed) ? parsed : [parsed];
+            const entries = values
+              .map(value => ({
+                pid: Number.parseInt(value?.pid, 10),
+                commandLine: String(value?.commandLine || ''),
+              }))
+              .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0);
+            resolve(entries);
+          } catch {
+            resolve([]);
           }
-          resolve(pids);
         }
       );
     } else {
@@ -147,7 +178,7 @@ async function listKokoroServerPids(): Promise<number[]> {
           resolve([]);
           return;
         }
-        const pids: number[] = [];
+        const entries: Array<{ pid: number; commandLine: string }> = [];
         const lines = stdout.split('\n');
         for (const line of lines) {
           const trimmed = line.trim();
@@ -156,10 +187,13 @@ async function listKokoroServerPids(): Promise<number[]> {
           const parts = trimmed.split(/\s+/, 2);
           const pid = Number.parseInt(parts[0] || '', 10);
           if (Number.isFinite(pid)) {
-            pids.push(pid);
+            entries.push({
+              pid,
+              commandLine: trimmed.slice(parts[0]?.length || 0).trim(),
+            });
           }
         }
-        resolve(pids);
+        resolve(entries);
       });
     }
   });
@@ -180,8 +214,12 @@ async function cleanupOtherKokoroServers(): Promise<void> {
     // Ignore pid file errors; we'll still scan processes
   }
 
-  const pids = await listKokoroServerPids();
-  const stalePids = currentPid ? pids.filter(pid => pid !== currentPid) : pids;
+  const scopeMatchers = getKokoroScopeMatchers();
+  const processes = await listKokoroServerProcesses();
+  const stalePids = processes
+    .filter(processEntry => processEntry.pid !== currentPid)
+    .filter(processEntry => commandMatchesKokoroScope(processEntry.commandLine, scopeMatchers))
+    .map(processEntry => processEntry.pid);
   if (stalePids.length === 0) {
     return;
   }

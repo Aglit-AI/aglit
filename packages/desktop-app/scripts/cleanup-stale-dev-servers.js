@@ -8,6 +8,7 @@ const { execSync } = require('child_process');
 const ROOT_ENV_PATH = path.resolve(__dirname, '..', '..', '..', '.env.development');
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const IS_WINDOWS = process.platform === 'win32';
+const RESERVED_PRODUCTION_PORTS = new Set([49117, 49118, 49119]);
 
 const readEnvFile = filePath => {
   try {
@@ -48,18 +49,18 @@ const resolvePort = (...candidates) => {
   return null;
 };
 
-const remoteChatPort = resolvePort(process.env.REMOTE_CHAT_PORT, fileEnv.REMOTE_CHAT_PORT, '49119');
+const remoteChatPort = resolvePort(process.env.REMOTE_CHAT_PORT, fileEnv.REMOTE_CHAT_PORT, '49229');
 const serverPort = resolvePort(
   process.env.SERVER_PORT,
   process.env.PORT,
   fileEnv.SERVER_PORT,
   fileEnv.PORT,
-  '49117'
+  '49217'
 );
 const remoteAccessPort = resolvePort(
   process.env.REMOTE_ACCESS_SERVER_PORT,
   fileEnv.REMOTE_ACCESS_SERVER_PORT,
-  '49118'
+  '49218'
 );
 const desktopPort = resolvePort(
   process.env.VITE_DESKTOP_APP_PORT,
@@ -230,12 +231,26 @@ const terminateProcess = async (pid, reason) => {
   }
 };
 
-const ports = [remoteChatPort, serverPort, remoteAccessPort, desktopPort, webPort].filter(Boolean);
+const allowProdPortCleanup = process.env.AGLIT_DEV_ALLOW_PROD_PORT_CLEANUP === '1';
+const requestedPorts = [remoteChatPort, serverPort, remoteAccessPort, desktopPort, webPort].filter(
+  Boolean
+);
+const skippedReservedPorts = requestedPorts.filter(
+  port => RESERVED_PRODUCTION_PORTS.has(port) && !allowProdPortCleanup
+);
+const ports = requestedPorts.filter(
+  port => allowProdPortCleanup || !RESERVED_PRODUCTION_PORTS.has(port)
+);
 const seenPids = new Set();
 const forceKillAll = process.env.AGLIT_DEV_FORCE_KILL_PORTS === '1';
 const parentPid = process.ppid;
 
 const main = async () => {
+  if (skippedReservedPorts.length > 0) {
+    console.log(
+      `[dev-guard] Skipping reserved production ports: ${skippedReservedPorts.join(', ')}`
+    );
+  }
   for (const port of ports) {
     const listeners = listListeners(port);
     for (const listener of listeners) {

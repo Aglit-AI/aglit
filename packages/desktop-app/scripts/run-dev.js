@@ -29,7 +29,7 @@ const env = { ...process.env };
 env.AGLIT_DESKTOP_DIST_DIR = env.AGLIT_DESKTOP_DIST_DIR || 'packages/desktop-app/dist-dev';
 env.AGLIT_DISABLE_DIST_CACHE = env.AGLIT_DISABLE_DIST_CACHE || '1';
 
-const serverPort = env.SERVER_PORT || env.PORT || '49118';
+const serverPort = env.SERVER_PORT || env.PORT || '49217';
 
 const commands = [
   'pnpm run dev:update-server',

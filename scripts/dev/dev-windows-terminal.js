@@ -29,6 +29,19 @@ setDefaultEnv('WATCHPACK_POLLING', 'true');
 const run = (command, args, options = {}) =>
   spawnSync(command, args, { stdio: 'inherit', shell: false, windowsHide: true, ...options });
 
+const resolvePort = (...candidates) => {
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null || candidate === '') {
+      continue;
+    }
+    const parsed = Number.parseInt(String(candidate), 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return null;
+};
+
 const commandExists = command => {
   const result = spawnSync('where', [command], { stdio: 'pipe', shell: true, windowsHide: true });
   return result.status === 0 && result.stdout && result.stdout.toString().trim().length > 0;
@@ -56,11 +69,34 @@ const ensureWindowsTerminal = () => {
   return commandExists('wt');
 };
 
-const devPorts = [
-  5174, 6173, 49117, 8787, 8788,
-  8081, 8082, 8083,
-  7182, 7183, 7184, 7185, 7186,
-];
+const RESERVED_PRODUCTION_PORTS = new Set([49117, 49118, 49119]);
+const devPorts = Array.from(
+  new Set(
+    [
+      resolvePort(process.env.VITE_DESKTOP_APP_PORT, 5174),
+      resolvePort(process.env.VITE_WEB_APP_PORT, 5173),
+      6173, // legacy web dev port
+      resolvePort(process.env.SERVER_PORT, process.env.PORT, 49217),
+      resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, 49218),
+      resolvePort(process.env.REMOTE_CHAT_PORT, 49229),
+      8787,
+      8788,
+      8081,
+      8082,
+      8083,
+      7182,
+      7183,
+      7184,
+      7185,
+      7186,
+    ].filter(
+      port =>
+        Number.isFinite(port) &&
+        port > 0 &&
+        !RESERVED_PRODUCTION_PORTS.has(Number(port))
+    )
+  )
+);
 
 const listPortListeners = port => {
   try {

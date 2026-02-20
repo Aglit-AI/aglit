@@ -91,6 +91,26 @@ function loadEnvFiles() {
 // Load env files before anything else
 loadEnvFiles();
 
+const resolvePort = (...candidates) => {
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null || candidate === '') {
+      continue;
+    }
+    const parsed = Number.parseInt(candidate, 10);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return null;
+};
+
+const DEV_SERVER_PORT = resolvePort(process.env.SERVER_PORT, process.env.PORT, '49217');
+const DEV_REMOTE_ACCESS_PORT = resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT, '49218');
+const DEV_REMOTE_CHAT_PORT = resolvePort(process.env.REMOTE_CHAT_PORT, '49229');
+const DEV_DESKTOP_UI_PORT = resolvePort(process.env.VITE_DESKTOP_APP_PORT, '5174');
+const DEV_WEB_UI_PORT = resolvePort(process.env.VITE_WEB_APP_PORT, '5173');
+const PRODUCTION_RESERVED_PORTS = new Set([49117, 49118, 49119]);
+
 // Windows defaults for more reliable file watching + automation
 if (process.platform === 'win32') {
   if (!process.env.AGLIT_POWERSHELL_TIMEOUT_MS) {
@@ -119,8 +139,25 @@ const API_DIR = path.join(DESKTOP_APP_DIR, 'api');
 const API_DIST_INDEX = path.join(API_DIR, 'dist', 'index.js');
 const API_TSBUILDINFO = path.join(API_DIR, 'tsconfig.tsbuildinfo');
 
-// Ports used by dev servers that should be cleaned up before starting
-const DEV_PORTS = [5174, 6173, 49117, 8787, 8788];
+// Ports used by dev servers that should be cleaned up before starting.
+// Defaults are dev-safe and avoid touching production's 49117-series ports.
+const DEV_PORTS = Array.from(
+  new Set(
+    [
+      DEV_DESKTOP_UI_PORT,
+      DEV_WEB_UI_PORT,
+      6173, // legacy web dev port
+      DEV_SERVER_PORT,
+      DEV_REMOTE_ACCESS_PORT,
+      DEV_REMOTE_CHAT_PORT,
+      8787,
+      8788,
+    ].filter(
+      port =>
+        Number.isFinite(port) && port > 0 && !PRODUCTION_RESERVED_PORTS.has(Number(port))
+    )
+  )
+);
 
 // Ensure node_modules/.bin is in PATH so child processes (tsc, vite, etc.)
 // are available when running outside of pnpm's script context (e.g. Windows).
@@ -246,8 +283,7 @@ function watchChromeExtensionChanges() {
     return null;
   }
 
-  const serverPort = process.env.SERVER_PORT || '49117';
-  const ensureUrl = `http://localhost:${serverPort}/system/chrome-extension-ensure`;
+  const ensureUrl = `http://localhost:${DEV_SERVER_PORT || 49217}/system/chrome-extension-ensure`;
   let debounceTimer = null;
   let inFlight = false;
 
@@ -408,6 +444,79 @@ function cleanupDevPorts() {
   log('🧹 Cleaning up dev ports...', colors.yellow);
   const isWin = process.platform === 'win32';
   let killedAny = false;
+  const normalizedRoot = ROOT_DIR.replace(/\\/g, '/').toLowerCase();
+  const normalizeCommand = value => (value || '').replace(/\\/g, '/').toLowerCase();
+
+  const isKnownDevProcess = commandLine => {
+    const normalized = normalizeCommand(commandLine);
+    if (!normalized) {
+      return false;
+    }
+    if (normalized.includes(normalizedRoot)) {
+      return true;
+    }
+    if (normalized.includes('scripts/dev/dev-watch.js')) {
+      return true;
+    }
+    if (normalized.includes('run-dev-electron.js')) {
+      return true;
+    }
+    if (normalized.includes('dist-electron') && normalized.includes('electron')) {
+      return true;
+    }
+    if (
+      normalized.includes('pnpm') &&
+      (normalized.includes('@aglit-ai') || normalized.includes('aglit-ai'))
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const getCommandLineForPid = pid => {
+    if (!Number.isFinite(pid) || pid <= 0) {
+      return '';
+    }
+    if (isWin) {
+      try {
+        const psScript = [
+          `$pid = ${pid};`,
+          '$proc = Get-CimInstance Win32_Process -Filter "ProcessId=$pid" -ErrorAction SilentlyContinue;',
+          'if ($proc) { $proc.CommandLine }',
+        ].join(' ');
+        const escapedScript = psScript.replace(/"/g, '\\"');
+        return execSync(`powershell -NoProfile -Command "${escapedScript}"`, {
+          encoding: 'utf-8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+          shell: true,
+        }).trim();
+      } catch {
+        return '';
+      }
+    }
+    try {
+      return execSync(`ps -p ${pid} -o command=`, {
+        encoding: 'utf-8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+    } catch {
+      return '';
+    }
+  };
+
+  const shouldKillPid = (pid, port) => {
+    const commandLine = getCommandLineForPid(pid);
+    if (isKnownDevProcess(commandLine)) {
+      return true;
+    }
+    log(
+      `  ⚠️ Skipping PID ${pid} on port ${port} (not recognized as a dev process)`,
+      colors.yellow,
+      'warn'
+    );
+    return false;
+  };
+
   const listWindowsPortPids = port => {
     try {
       const psScript = [
@@ -442,26 +551,33 @@ function cleanupDevPorts() {
       if (isWin) {
         // On Windows, use Get-NetTCPConnection to avoid locale-specific netstat output.
         const pids = listWindowsPortPids(port);
+        let killedOnPort = 0;
         for (const pid of pids) {
+          if (!shouldKillPid(pid, port)) {
+            continue;
+          }
           try {
             execSync(`taskkill /F /T /PID ${pid}`, { stdio: 'ignore' });
+            killedOnPort += 1;
           } catch {
             // Process may have already exited
           }
         }
-        if (pids.length > 0) {
-          log(`  ??? Killed processes on port ${port}`, colors.green);
+        if (killedOnPort > 0) {
+          log(`  ✓ Killed dev processes on port ${port}`, colors.green);
           killedAny = true;
         }
       } else {
         const pids = execSync(`lsof -ti:${port}`, { encoding: 'utf-8', stdio: 'pipe' })
           .trim()
           .split('\n')
-          .filter(Boolean);
+          .filter(Boolean)
+          .map(pid => Number.parseInt(pid, 10))
+          .filter(pid => Number.isFinite(pid) && shouldKillPid(pid, port));
 
         if (pids.length > 0) {
           execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
-          log(`  ✓ Killed processes on port ${port}`, colors.green);
+          log(`  ✓ Killed dev processes on port ${port}`, colors.green);
           killedAny = true;
         }
       }
@@ -552,7 +668,7 @@ async function main() {
 
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:electron'], ROOT_DIR, 'DESKTOP-ELECTRON'));
 
-    // Wait for backend API (port 49117) before starting UI server
+    // Wait for backend API before starting UI server
     await new Promise(resolve => setTimeout(resolve, 3000));
 
     watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:web'], ROOT_DIR, 'DESKTOP-UI'));

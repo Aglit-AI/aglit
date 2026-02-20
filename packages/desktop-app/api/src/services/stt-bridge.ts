@@ -88,43 +88,99 @@ function isPidRunning(pid: number): boolean {
   }
 }
 
+function normalizeProcessCommand(value: string): string {
+  return (value || '').replace(/\\/g, '/').toLowerCase();
+}
+
+function getWhisperProcessScopeMatchers(): string[] {
+  const matchers = [
+    normalizeProcessCommand(getVenvDir()),
+    normalizeProcessCommand(getVenvPython()),
+    normalizeProcessCommand(PathManager.getUserDataPath()),
+  ].filter(Boolean);
+  return Array.from(new Set(matchers));
+}
+
+function commandMatchesWhisperScope(commandLine: string, matchers: string[]): boolean {
+  const normalized = normalizeProcessCommand(commandLine);
+  return matchers.some(matcher => matcher.length > 0 && normalized.includes(matcher));
+}
+
 function killOtherServerProcesses(serverScript: string, keepPid?: number): void {
   try {
     const { spawnSync: spawnSyncLocal } = require('child_process');
-    let pids: number[] = [];
+    const scopeMatchers = getWhisperProcessScopeMatchers();
+    const entries: Array<{ pid: number; commandLine: string }> = [];
 
     if (process.platform === 'win32') {
-      // On Windows, use WMIC to find Python processes running the server script
-      const result = spawnSyncLocal(
-        'wmic',
-        ['process', 'where', `CommandLine like '%${serverScript}%'`, 'get', 'ProcessId'],
-        { encoding: 'utf8', shell: true }
-      );
+      const escapedScript = serverScript.replace(/'/g, "''");
+      const psScript = [
+        `$target = '${escapedScript}';`,
+        '$items = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |',
+        '  Where-Object { $_.CommandLine -and $_.CommandLine -like "*$target*" } |',
+        '  ForEach-Object { [pscustomobject]@{ pid = $_.ProcessId; commandLine = $_.CommandLine } };',
+        '$items | ConvertTo-Json -Compress',
+      ].join(' ');
+      const result = spawnSyncLocal('powershell', ['-NoProfile', '-Command', psScript], {
+        encoding: 'utf8',
+        shell: true,
+      });
       if (result.status === 0 && result.stdout) {
-        pids = result.stdout
-          .split(/\s+/)
-          .map((value: string) => Number(value))
-          .filter((value: number) => Number.isFinite(value) && value > 0 && value !== keepPid);
+        const payload = result.stdout.trim();
+        if (payload) {
+          const parsed = JSON.parse(payload);
+          const values = Array.isArray(parsed) ? parsed : [parsed];
+          for (const value of values) {
+            const pid = Number.parseInt(value?.pid, 10);
+            if (!Number.isFinite(pid) || pid <= 0 || pid === keepPid) {
+              continue;
+            }
+            entries.push({
+              pid,
+              commandLine: String(value?.commandLine || ''),
+            });
+          }
+        }
       }
     } else {
-      const result = spawnSyncLocal('pgrep', ['-f', serverScript], { encoding: 'utf8' });
-      if (result.status !== 0 || !result.stdout) return;
-      pids = result.stdout
-        .split(/\s+/)
-        .map((value: string) => Number(value))
-        .filter((value: number) => Number.isFinite(value) && value > 0 && value !== keepPid);
+      const result = spawnSyncLocal('ps', ['-ax', '-o', 'pid=', '-o', 'command='], {
+        encoding: 'utf8',
+      });
+      if (result.status !== 0 || !result.stdout) {
+        return;
+      }
+      const lines = result.stdout.split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.includes(serverScript)) {
+          continue;
+        }
+        const parts = trimmed.split(/\s+/, 2);
+        const pid = Number.parseInt(parts[0] || '', 10);
+        if (!Number.isFinite(pid) || pid <= 0 || pid === keepPid) {
+          continue;
+        }
+        entries.push({
+          pid,
+          commandLine: trimmed.slice(parts[0]?.length || 0).trim(),
+        });
+      }
     }
 
-    if (pids.length === 0) return;
-    for (const pid of pids) {
+    const pidsToKill = entries
+      .filter(entry => commandMatchesWhisperScope(entry.commandLine, scopeMatchers))
+      .map(entry => entry.pid);
+
+    if (pidsToKill.length === 0) return;
+    for (const pid of pidsToKill) {
       try {
         process.kill(pid, 'SIGKILL');
       } catch {
         // Ignore if it already exited.
       }
     }
-    if (pids.length > 0) {
-      console.warn(`⚠️ [STTServer] Killed stale server PIDs: ${pids.join(', ')}`);
+    if (pidsToKill.length > 0) {
+      console.warn(`⚠️ [STTServer] Killed stale server PIDs: ${pidsToKill.join(', ')}`);
     }
   } catch (err) {
     console.warn('⚠️ [STTServer] Failed to check for stale server processes:', err);
