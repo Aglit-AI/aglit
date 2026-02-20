@@ -773,6 +773,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return true;
   }
 
+  private isBundledPlaywrightMissingError(errorMessage: string | undefined): boolean {
+    if (!errorMessage) {
+      return false;
+    }
+    return errorMessage.toLowerCase().includes('unable to locate bundled playwright installation');
+  }
+
   async navigateToUrl(
     sessionId: string,
     windowId: string | undefined,
@@ -786,7 +793,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       this.untrackExtensionSession(sessionId);
       return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
     }
-    if (await this.shouldUseExtensionAutomation(options)) {
+    const extensionAllowed = await this.shouldUseExtensionAutomation(options);
+
+    if (extensionAllowed) {
       try {
         const extensionResult = await this.navigateWithChromeExtension(
           sessionId,
@@ -814,7 +823,50 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     this.untrackDesktopSession(sessionId);
     this.untrackExtensionSession(sessionId);
-    return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
+    const playwrightResult = await super.navigateToUrl(
+      sessionId,
+      windowId,
+      url,
+      options,
+      agentId,
+      retryAttempt
+    );
+
+    if (
+      !playwrightResult.success &&
+      this.isBundledPlaywrightMissingError(playwrightResult.error) &&
+      extensionAllowed
+    ) {
+      console.warn(
+        '[BrowserAutomationService] Playwright runtime unavailable; retrying navigation via Chrome extension.'
+      );
+      try {
+        const extensionFallback = await this.navigateWithChromeExtension(
+          sessionId,
+          url,
+          options,
+          agentId
+        );
+        if (extensionFallback.success) {
+          return extensionFallback;
+        }
+
+        const extensionError =
+          extensionFallback.error || 'Chrome extension navigation failed during fallback';
+        return {
+          ...playwrightResult,
+          error: `${playwrightResult.error}\nExtension fallback failed: ${extensionError}`,
+        };
+      } catch (error) {
+        const extensionError = error instanceof Error ? error.message : String(error);
+        return {
+          ...playwrightResult,
+          error: `${playwrightResult.error}\nExtension fallback threw: ${extensionError}`,
+        };
+      }
+    }
+
+    return playwrightResult;
   }
 
   private resolveRuntime(sessionId: string): BrowserRuntimeVariant {

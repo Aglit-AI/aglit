@@ -669,6 +669,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     queuedPendingCount,
     queueing,
     refreshQueuedMessages,
+    wasManuallyStoppedSession,
     hasOlderHistory,
     loadingOlderHistory,
     loadOlderHistory,
@@ -5078,11 +5079,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval?.status === 'pending' ||
     activeSessionEntry?.hasPendingApproval === true;
   const canShowStopForSessionState = !awaitingUserMessage;
-  const stopAvailable = canShowStopForSessionState
-    ? Boolean(
-        loading || hasPendingApprovalHint || hasActiveLiveStreams || sessionIsActive || isChatActive
-      )
-    : false;
+  const stopAvailable =
+    canShowStopForSessionState && !wasManuallyStoppedSession
+      ? Boolean(loading || hasPendingApprovalHint || sessionIsActive || isChatActive)
+      : false;
   const showQueuePendingButton = Boolean(
     visiblePendingApproval?.status !== 'pending' &&
     (isVoiceMode ? message.trim().length > 0 : isChatActive && !awaitingUserMessage)
@@ -5117,6 +5117,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     isVoiceMode,
     loading,
     message,
+    wasManuallyStoppedSession,
     sessionId,
     sessionIdForStreams,
     showQueuePendingButton,
