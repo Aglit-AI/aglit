@@ -1145,6 +1145,8 @@ async function runProviderShellLaunchCanary({ local, setupHost, setupPort }) {
   for (const providerId of providers) {
     let windowId = '';
     let launchCommand = '';
+    const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
+    const geminiProcessBaselineCount = isGeminiProvider ? getGeminiCliProcessCount() : 0;
     try {
       const loginResponse = await launchProviderLoginTerminal({
         local,
@@ -1187,6 +1189,18 @@ async function runProviderShellLaunchCanary({ local, setupHost, setupPort }) {
     });
 
     await cleanupSetupTerminalWindow({ local, windowId });
+    if (isGeminiProvider) {
+      const settleDeadline = Date.now() + 2500;
+      while (Date.now() < settleDeadline) {
+        if (getGeminiCliProcessCount() <= geminiProcessBaselineCount) {
+          break;
+        }
+        await sleep(200);
+      }
+      if (getGeminiCliProcessCount() > geminiProcessBaselineCount) {
+        await terminateGeminiCliProcesses('provider shell launch canary cleanup');
+      }
+    }
 
     if (scan.matched) {
       const preview = normalizeTerminalText(scan.content || '').slice(-1200);
