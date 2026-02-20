@@ -40,6 +40,7 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 const MAX_FINALIZE_FOLLOW_UPS = 6;
+const RECENT_PREVIEW_TEXT_LIMIT = 200;
 
 const splitConcatenatedJson = (line: string): string[] => {
   if (!line) {
@@ -121,6 +122,13 @@ type ConversationHydrationOptions = {
   messageOffset?: number;
   toolExecutionLimit?: number;
   toolExecutionOffset?: number;
+};
+
+type LightweightPreviewCandidate = {
+  text: string;
+  timestamp: number;
+  kind: string;
+  isReasoning: boolean;
 };
 
 const toNonNegativeInt = (value: unknown, fallback = 0): number => {
@@ -751,6 +759,18 @@ export class ChatHistoryService {
         ...(voiceMode !== undefined ? { voiceMode } : {}),
         ...(sceneState ? { sceneState } : {}),
         ...(logScan.firstUserMessage ? { firstUserMessage: logScan.firstUserMessage } : {}),
+        ...(logScan.firstUserMessage
+          ? { recentPreviewFirstMessage: logScan.firstUserMessage }
+          : {}),
+        ...(logScan.recentPreviewLatestMessage
+          ? { recentPreviewLatestMessage: logScan.recentPreviewLatestMessage }
+          : {}),
+        ...(logScan.recentPreviewLatestKind
+          ? { recentPreviewLatestKind: logScan.recentPreviewLatestKind }
+          : {}),
+        ...(typeof logScan.recentPreviewLatestIsReasoning === 'boolean'
+          ? { recentPreviewLatestIsReasoning: logScan.recentPreviewLatestIsReasoning }
+          : {}),
         ...(logScan.lastMessageActivityMs !== null
           ? { lastMessageActivity: logScan.lastMessageActivityMs }
           : {}),
@@ -1864,6 +1884,24 @@ ${toolsList}
     return null;
   }
 
+  private normalizePreviewSnippet(
+    content: unknown,
+    maxLength = RECENT_PREVIEW_TEXT_LIMIT
+  ): string | null {
+    const raw = this.extractTextContent(content);
+    if (!raw) {
+      return null;
+    }
+    const sanitized = stripPastedTags(raw).replace(/\s+/g, ' ').trim();
+    if (!sanitized) {
+      return null;
+    }
+    if (sanitized.length <= maxLength) {
+      return sanitized;
+    }
+    return `${sanitized.slice(0, Math.max(1, maxLength - 3)).trimEnd()}...`;
+  }
+
   private getLastVisibleUserAssistantMessageTimestamp(messages: SessionMessage[]): number | null {
     let latest: number | null = null;
     for (const message of messages) {
@@ -1889,6 +1927,9 @@ ${toolsList}
     hasUserMessage: boolean;
     hasHiddenPrewarmGreeting: boolean;
     lastMessageActivityMs: number | null;
+    recentPreviewLatestMessage: string | null;
+    recentPreviewLatestKind: string | null;
+    recentPreviewLatestIsReasoning: boolean | null;
   }> {
     const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     if (!fs.existsSync(conversationLogPath)) {
@@ -1897,6 +1938,9 @@ ${toolsList}
         hasUserMessage: false,
         hasHiddenPrewarmGreeting: false,
         lastMessageActivityMs: null,
+        recentPreviewLatestMessage: null,
+        recentPreviewLatestKind: null,
+        recentPreviewLatestIsReasoning: null,
       };
     }
     try {
@@ -1906,6 +1950,22 @@ ${toolsList}
       let hasUserMessage = false;
       let hasHiddenPrewarmGreeting = false;
       let lastMessageActivityMs: number | null = null;
+      let latestAssistantResponse: LightweightPreviewCandidate | null = null;
+      let latestAssistantThought: LightweightPreviewCandidate | null = null;
+
+      const pickLatestPreviewCandidate = (
+        existing: LightweightPreviewCandidate | null,
+        candidate: LightweightPreviewCandidate | null
+      ): LightweightPreviewCandidate | null => {
+        if (!candidate) {
+          return existing;
+        }
+        if (!existing) {
+          return candidate;
+        }
+        return candidate.timestamp >= existing.timestamp ? candidate : existing;
+      };
+
       for (const rawLine of normalizedLines) {
         const candidateSegments = splitConcatenatedJson(rawLine.trim());
         for (const segment of candidateSegments) {
@@ -1915,11 +1975,9 @@ ${toolsList}
           }
           try {
             const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
-            if (
-              (entry.role === 'user' || entry.role === 'assistant') &&
-              !this.isConversationEntryHidden(entry)
-            ) {
-              const timestampMs = Date.parse(entry.timestamp);
+            const entryHidden = this.isConversationEntryHidden(entry);
+            const timestampMs = Date.parse(entry.timestamp);
+            if ((entry.role === 'user' || entry.role === 'assistant') && !entryHidden) {
               if (
                 Number.isFinite(timestampMs) &&
                 (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
@@ -1928,26 +1986,104 @@ ${toolsList}
               }
             }
             if (entry.role === 'user') {
-              if (this.isConversationEntryHidden(entry)) {
+              if (entryHidden) {
                 continue;
               }
               hasUserMessage = true;
               if (!firstUserMessage) {
-                const text = this.extractTextContent(entry.content);
+                const text = this.normalizePreviewSnippet(entry.content);
                 if (text) {
                   firstUserMessage = text;
                 }
               }
               continue;
             }
-            if (entry.role === 'tool' && entry.tool_name === 'p1_system') {
+            if (entry.role === 'assistant') {
+              if (entryHidden) {
+                continue;
+              }
+              const text = this.normalizePreviewSnippet(entry.content);
+              if (!text) {
+                continue;
+              }
+              const metadata =
+                entry.metadata && typeof entry.metadata === 'object'
+                  ? (entry.metadata as Record<string, unknown>)
+                  : undefined;
+              const messageType =
+                typeof metadata?.messageType === 'string' ? metadata.messageType.trim() : '';
+              const normalizedMessageType = messageType.toLowerCase();
+              const isThought = normalizedMessageType === 'thought';
+              const candidate: LightweightPreviewCandidate = {
+                text,
+                timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+                kind: isThought ? 'assistant_thought' : 'assistant_response',
+                isReasoning: isThought,
+              };
+              if (isThought) {
+                latestAssistantThought = pickLatestPreviewCandidate(
+                  latestAssistantThought,
+                  candidate
+                );
+              } else {
+                latestAssistantResponse = pickLatestPreviewCandidate(
+                  latestAssistantResponse,
+                  candidate
+                );
+              }
+              continue;
+            }
+            if (entry.role === 'tool') {
               const args = (entry as any).arguments as Record<string, unknown> | undefined;
+              const metadata =
+                entry.metadata && typeof entry.metadata === 'object'
+                  ? (entry.metadata as Record<string, unknown>)
+                  : undefined;
               const action = typeof args?.action === 'string' ? args.action : '';
-              const hidden =
-                (entry as any).hiddenFromConversation === true ||
-                (entry as any).metadata?.hiddenFromConversation === true;
-              if (action === 'respond_to_user' && hidden) {
+              if (entry.tool_name === 'p1_system' && action === 'respond_to_user' && entryHidden) {
                 hasHiddenPrewarmGreeting = true;
+              }
+              if (entryHidden) {
+                continue;
+              }
+
+              const respondToUserText =
+                entry.tool_name === 'p1_system' && action === 'respond_to_user'
+                  ? this.normalizePreviewSnippet(
+                      typeof args?.finalMessage === 'string'
+                        ? args.finalMessage
+                        : typeof args?.summary === 'string'
+                          ? args.summary
+                          : null
+                    )
+                  : null;
+              if (respondToUserText) {
+                latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, {
+                  text: respondToUserText,
+                  timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+                  kind: 'respond_to_user',
+                  isReasoning: false,
+                });
+              }
+
+              const toolReason = this.normalizePreviewSnippet(
+                typeof args?.x_aglit_ai_tool_reason === 'string'
+                  ? args.x_aglit_ai_tool_reason
+                  : typeof args?.toolReason === 'string'
+                    ? args.toolReason
+                    : typeof metadata?.x_aglit_ai_tool_reason === 'string'
+                      ? metadata.x_aglit_ai_tool_reason
+                      : typeof metadata?.toolReason === 'string'
+                        ? metadata.toolReason
+                        : null
+              );
+              if (toolReason) {
+                latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, {
+                  text: toolReason,
+                  timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+                  kind: 'reason',
+                  isReasoning: true,
+                });
               }
             }
           } catch {
@@ -1955,7 +2091,18 @@ ${toolsList}
           }
         }
       }
-      return { firstUserMessage, hasUserMessage, hasHiddenPrewarmGreeting, lastMessageActivityMs };
+      const latestPreviewCandidate = latestAssistantResponse ?? latestAssistantThought;
+      return {
+        firstUserMessage,
+        hasUserMessage,
+        hasHiddenPrewarmGreeting,
+        lastMessageActivityMs,
+        recentPreviewLatestMessage: latestPreviewCandidate?.text ?? null,
+        recentPreviewLatestKind: latestPreviewCandidate?.kind ?? null,
+        recentPreviewLatestIsReasoning: latestPreviewCandidate
+          ? latestPreviewCandidate.isReasoning
+          : null,
+      };
     } catch (error) {
       console.warn('⚠️  [SessionHistoryService] Failed to scan conversation log:', error);
     }
@@ -1964,6 +2111,9 @@ ${toolsList}
       hasUserMessage: false,
       hasHiddenPrewarmGreeting: false,
       lastMessageActivityMs: null,
+      recentPreviewLatestMessage: null,
+      recentPreviewLatestKind: null,
+      recentPreviewLatestIsReasoning: null,
     };
   }
 

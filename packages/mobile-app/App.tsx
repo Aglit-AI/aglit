@@ -9777,15 +9777,9 @@ true;
                   previewParts.latestMessage ||
                   previewParts.fallbackText
                 );
-                const userPreviewText =
-                  previewParts.firstMessage ||
-                  previewParts.fallbackText ||
-                  previewParts.latestMessage;
-                const assistantPreviewText =
-                  previewParts.latestMessage ||
-                  previewParts.fallbackText ||
-                  previewParts.firstMessage;
-                const assistantLabel =
+                const userPreviewText = previewParts.firstMessage || previewParts.fallbackText;
+                const assistantPreviewText = previewParts.latestMessage;
+                const agentMetaLabel =
                   stripPastedTags(
                     firstNonEmptyString(
                       conversation.agentName,
@@ -9823,7 +9817,7 @@ true;
                       <View style={styles.menuItemMetaRow}>
                         <Text style={styles.menuItemMeta}>
                           {formatRelativeTime(conversation.lastActivity)} •{' '}
-                          {toolExecutionCountLabel}
+                          {toolExecutionCountLabel} • {agentMetaLabel}
                         </Text>
                         {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
                         {isActive && !isPaused && <Text style={styles.runningLabel}>Running</Text>}
@@ -9860,7 +9854,7 @@ true;
                                 ]}
                                 numberOfLines={1}
                               >
-                                {`${assistantLabel}: ${stripPastedTags(assistantPreviewText)}`}
+                                {stripPastedTags(assistantPreviewText)}
                               </Text>
                             </View>
                           ) : null}

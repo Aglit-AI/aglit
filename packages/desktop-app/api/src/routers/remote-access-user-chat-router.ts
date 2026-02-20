@@ -335,17 +335,7 @@ const buildRecentConversationPreview = (
   }
 
   const latestCandidate =
-    latestAssistantResponse ??
-    latestAssistantThought ??
-    latestAssistantFallback ??
-    (firstMessage
-      ? {
-          text: firstMessage,
-          timestamp: Number.NEGATIVE_INFINITY,
-          kind: 'user',
-          isReasoning: false,
-        }
-      : null);
+    latestAssistantResponse ?? latestAssistantThought ?? latestAssistantFallback;
 
   const preview = combinePreviewText(firstMessage, latestCandidate?.text);
   return {

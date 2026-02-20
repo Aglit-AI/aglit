@@ -1408,15 +1408,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   previewParts.latestMessage ||
                   previewParts.fallbackText
                 );
-                const userPreviewText =
-                  previewParts.firstMessage ??
-                  previewParts.fallbackText ??
-                  previewParts.latestMessage;
-                const assistantPreviewText =
-                  previewParts.latestMessage ??
-                  previewParts.fallbackText ??
-                  previewParts.firstMessage;
-                const assistantLabel = sanitizeTitle(summary.agentName, 'Assistant');
+                const userPreviewText = previewParts.firstMessage ?? previewParts.fallbackText;
+                const assistantPreviewText = previewParts.latestMessage;
+                const agentMetaLabel = sanitizeTitle(summary.agentName, 'Assistant');
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
 
@@ -1481,6 +1475,8 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           </span>
                           <span className="flex-shrink-0">•</span>
                           <span className="flex-shrink-0">{toolExecutionCountLabel}</span>
+                          <span className="flex-shrink-0">•</span>
+                          <span className="flex-shrink-0">{agentMetaLabel}</span>
                         </div>
                         {hasPreviewText ? (
                           <div className="mt-0.5 space-y-0.5">
@@ -1501,7 +1497,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               >
                                 <Bot size={11} className="mt-[1px] flex-shrink-0 text-sky-300/90" />
                                 <span className="line-clamp-1">
-                                  {`${assistantLabel}: ${stripPastedTags(assistantPreviewText)}`}
+                                  {stripPastedTags(assistantPreviewText)}
                                 </span>
                               </div>
                             ) : null}
