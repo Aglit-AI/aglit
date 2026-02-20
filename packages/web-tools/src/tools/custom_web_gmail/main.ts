@@ -63,6 +63,7 @@ type AttachmentResult = {
     verify?: any;
   }>;
   attachmentInputState?: any;
+  beforeAttachmentState?: any;
   verify?: any;
   error?: string;
 };
@@ -562,8 +563,35 @@ const fillDraftFields = async (
     20_000
   );
 
-const verifyAttachment = async (windowId: string, fileName: string): Promise<any> => {
+const readAttachmentState = async (windowId: string): Promise<any> =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const fileNames = Array.from(
+        document.querySelectorAll(
+          '[download_url], [aria-label*="attachment" i], [aria-label*="remove attachment" i], .aV3, .aZo'
+        )
+      )
+        .map(node => String(node.textContent || '').replace(/\\s+/g, ' ').trim())
+        .filter(Boolean)
+        .slice(0, 20);
+      const attachmentNodes = document.querySelectorAll(
+        '[aria-label*="attachment" i], [aria-label*="remove attachment" i], [download_url], .aQH, .aZo, .aV3'
+      ).length;
+      return { attachmentNodes, fileNames };
+    })()`,
+    'Read Gmail attachment UI state',
+    10_000
+  );
+
+const verifyAttachment = async (
+  windowId: string,
+  fileName: string,
+  baseline?: { attachmentNodes?: number }
+): Promise<any> => {
   const lowerName = fileName.toLowerCase();
+  const baselineNodes =
+    baseline && typeof baseline.attachmentNodes === 'number' ? baseline.attachmentNodes : 0;
   let latest: any = null;
   for (let i = 0; i < MAX_ATTACH_VERIFY_ATTEMPTS; i += 1) {
     latest = await runBrowserScript(
@@ -571,22 +599,56 @@ const verifyAttachment = async (windowId: string, fileName: string): Promise<any
       `(() => {
         const text = String(document.body?.innerText || '').toLowerCase();
         const fileName = ${JSON.stringify(lowerName)};
+        const baselineNodes = ${JSON.stringify(baselineNodes)};
         const fileInputs = Array.from(document.querySelectorAll('input[type="file"]'));
+        const selectedFiles = [];
         const selectedCount = fileInputs.reduce((count, el) => {
           try {
             const files = el.files;
+            if (files && files.length > 0) {
+              for (const file of Array.from(files)) {
+                selectedFiles.push(String(file?.name || ''));
+              }
+            }
             return count + (files ? files.length : 0);
           } catch {
             return count;
           }
         }, 0);
-        const attachmentNodes = document.querySelectorAll(
-          '[aria-label*="attachment" i], [aria-label*="remove attachment" i], [download_url], .aQH, .aZo'
-        ).length;
+        const attachmentElements = Array.from(
+          document.querySelectorAll(
+            '[aria-label*="attachment" i], [aria-label*="remove attachment" i], [download_url], .aQH, .aZo, .aV3'
+          )
+        );
+        const attachmentNodes = attachmentElements.length;
+        const attachmentFileNames = attachmentElements
+          .map(node => String(node.textContent || '').replace(/\\s+/g, ' ').trim())
+          .filter(Boolean)
+          .slice(0, 20);
+        const matchedBySelectedInput = selectedFiles.some(
+          name => String(name || '').toLowerCase() === fileName
+        );
+        const matchedByAttachmentName = attachmentFileNames.some(name =>
+          String(name || '').toLowerCase().includes(fileName)
+        );
+        const matchedByText = text.includes(fileName);
+        const matchedByCountIncrease = attachmentNodes > baselineNodes;
         return {
-          attached: text.includes(fileName) || selectedCount > 0 || attachmentNodes > 0,
+          attached:
+            matchedBySelectedInput ||
+            matchedByAttachmentName ||
+            matchedByText ||
+            (selectedCount > 0 && attachmentNodes > 0) ||
+            matchedByCountIncrease,
           selectedCount,
-          attachmentNodes
+          selectedFiles,
+          attachmentNodes,
+          attachmentFileNames,
+          matchedBySelectedInput,
+          matchedByAttachmentName,
+          matchedByText,
+          matchedByCountIncrease,
+          baselineNodes
         };
       })()`,
       'Verify Gmail attachment appears in the draft',
@@ -595,7 +657,7 @@ const verifyAttachment = async (windowId: string, fileName: string): Promise<any
     if (latest?.attached) return latest;
     await sleep(500);
   }
-  return latest || { attached: false, selectedCount: 0, attachmentNodes: 0 };
+  return latest || { attached: false, selectedCount: 0, attachmentNodes: baselineNodes };
 };
 
 const attachFileToDraft = async (
@@ -618,6 +680,7 @@ const attachFileToDraft = async (
   }
 
   const attachmentInputState = await ensureAttachmentInputReady(windowId);
+  const beforeAttachmentState = await readAttachmentState(windowId);
   const selectors = dedupeCaseInsensitive(
     [
       chosenSelector,
@@ -664,7 +727,7 @@ const attachFileToDraft = async (
       continue;
     }
 
-    const verify = await verifyAttachment(windowId, fileName);
+    const verify = await verifyAttachment(windowId, fileName, beforeAttachmentState);
     if (verify?.attached) {
       attempts.push({ selector: candidate, success: true, verify });
       return {
@@ -675,6 +738,7 @@ const attachFileToDraft = async (
         verify,
         attempts,
         attachmentInputState,
+        beforeAttachmentState,
       };
     }
 
@@ -694,6 +758,7 @@ const attachFileToDraft = async (
     success: false,
     attempts,
     attachmentInputState,
+    beforeAttachmentState,
     error: firstFailure?.error || `Attachment not detected after upload: ${fileName}`,
   };
 };
@@ -889,11 +954,16 @@ const run = async () => {
             `Attachment input ready (composeInputs=${Number(attached.attachmentInputState?.composeInputCount || 0)}, documentInputs=${Number(attached.attachmentInputState?.postDocumentInputCount || 0)}, clickedAttachButton=${Boolean(attached.attachmentInputState?.clickedAttachButton)}).`
           );
         }
+        if (attached.beforeAttachmentState) {
+          logs.push(
+            `Attachment baseline (nodes=${Number(attached.beforeAttachmentState?.attachmentNodes || 0)}, names=${Array.isArray(attached.beforeAttachmentState?.fileNames) ? attached.beforeAttachmentState.fileNames.length : 0}).`
+          );
+        }
         if (Array.isArray(attached.attempts)) {
           for (const attempt of attached.attempts) {
             logs.push(
               attempt.success
-                ? `Attachment selector succeeded: ${attempt.selector}`
+                ? `Attachment selector succeeded: ${attempt.selector} (matchedByName=${Boolean(attempt.verify?.matchedByAttachmentName)}, matchedByInput=${Boolean(attempt.verify?.matchedBySelectedInput)}, matchedByText=${Boolean(attempt.verify?.matchedByText)}, matchedByCount=${Boolean(attempt.verify?.matchedByCountIncrease)}).`
                 : `Attachment selector failed: ${attempt.selector} (${attempt.error || 'unknown'})`
             );
           }

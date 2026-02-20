@@ -166,7 +166,13 @@ const capturePageHint = async (windowId: string): Promise<PageHint> =>
     `(() => {
       const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
       const text = normalize(document.body?.innerText || '');
-      const html = String(document.documentElement?.outerHTML || '');
+      const hintRoot =
+        document.querySelector('main') ||
+        document.querySelector('#search') ||
+        document.querySelector('#center_col') ||
+        document.body ||
+        document.documentElement;
+      const html = String((hintRoot && hintRoot.outerHTML) || '');
       const linkHints = Array.from(document.querySelectorAll('a[href]'))
         .slice(0, 12)
         .map(node => ({
