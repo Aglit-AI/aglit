@@ -108,7 +108,7 @@ export const de = {
         about: 'Über',
         profile: 'Profil',
         notifications: 'Benachrichtigungen',
-        chat: 'Chat',
+        chat: 'Chats',
         history: 'Verlauf',
         favorites: 'Favoriten',
         recent: 'Kürzlich',

@@ -276,6 +276,13 @@ type PreviewFrameMetadata = {
   respondToUserProofExecutionId?: string;
 };
 
+type RecentConversationPreviewParts = {
+  firstMessage?: string;
+  latestMessage?: string;
+  latestIsReasoning: boolean;
+  fallbackText?: string;
+};
+
 const asRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -413,6 +420,45 @@ const resolvePreviewFramePathFromToolExecutions = (
   }
 
   return latestRespondFramePath ?? latestFramePath;
+};
+
+const resolveRecentConversationPreviewParts = (
+  summary: P1ChatConversationSummary
+): RecentConversationPreviewParts => {
+  const sessionContextRecord =
+    summary.sessionContext && typeof summary.sessionContext === 'object'
+      ? asRecord(summary.sessionContext)
+      : null;
+
+  let firstMessage = pickNonEmptyString(sessionContextRecord?.recentPreviewFirstMessage);
+  let latestMessage = pickNonEmptyString(
+    sessionContextRecord?.recentPreviewLatestMessage,
+    typeof sessionContextRecord?.lastDialogContent === 'string'
+      ? sessionContextRecord.lastDialogContent
+      : undefined
+  );
+  const fallbackText = pickNonEmptyString(summary.preview);
+
+  if ((!firstMessage || !latestMessage) && fallbackText && fallbackText.includes('->')) {
+    const separatorIndex = fallbackText.indexOf('->');
+    if (separatorIndex > 0 && separatorIndex < fallbackText.length - 2) {
+      const parsedFirst = fallbackText.slice(0, separatorIndex).trim();
+      const parsedLatest = fallbackText.slice(separatorIndex + 2).trim();
+      if (!firstMessage && parsedFirst.length > 0) {
+        firstMessage = parsedFirst;
+      }
+      if (!latestMessage && parsedLatest.length > 0) {
+        latestMessage = parsedLatest;
+      }
+    }
+  }
+
+  return {
+    firstMessage,
+    latestMessage,
+    latestIsReasoning: sessionContextRecord?.recentPreviewLatestIsReasoning === true,
+    fallbackText,
+  };
 };
 
 /*
@@ -1303,6 +1349,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   isActive ? 'Active session' : 'Session'
                 );
                 const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
+                const previewParts = resolveRecentConversationPreviewParts(summary);
+                const hasPreviewText = Boolean(
+                  previewParts.firstMessage ||
+                  previewParts.latestMessage ||
+                  previewParts.fallbackText
+                );
 
                 return (
                   <button
@@ -1348,7 +1400,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           ) : (
                             defaultIcon
                           )}
-                          <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
+                          <div className="min-w-0 flex-1 max-w-[84%] truncate text-xs font-medium text-slate-200">
                             {displayTitle}
                           </div>
                           {metadata?.badge ? (
@@ -1372,29 +1424,47 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                             </>
                           )}
                         </div>
-                        {summary.preview && (
-                          <div className="text-[10px] text-slate-400/80 line-clamp-2">
-                            {stripPastedTags(summary.preview)}
-                          </div>
-                        )}
-                        {summary.hasErrors && (
-                          <div className="text-[10px] text-red-400">{t('chat.hasErrors')}</div>
-                        )}
+                        {hasPreviewText ? (
+                          previewParts.firstMessage &&
+                          previewParts.latestMessage &&
+                          previewParts.latestMessage !== previewParts.firstMessage ? (
+                            <div className="mt-0.5 space-y-0.5">
+                              <div className="text-[10px] text-slate-500 line-clamp-1">
+                                {stripPastedTags(previewParts.firstMessage)}
+                              </div>
+                              <div
+                                className={`text-[10px] text-slate-300/90 line-clamp-1 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                              >
+                                {`-> ${stripPastedTags(previewParts.latestMessage)}`}
+                              </div>
+                            </div>
+                          ) : (
+                            <div
+                              className={`text-[10px] text-slate-400/80 line-clamp-2 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                            >
+                              {stripPastedTags(
+                                previewParts.latestMessage ?? previewParts.fallbackText ?? ''
+                              )}
+                            </div>
+                          )
+                        ) : null}
                       </div>
-                      <div className="h-[56px] w-[88px] flex-shrink-0 overflow-hidden rounded-md border border-slate-700/70 bg-slate-900/50">
-                        {previewFrameSrc ? (
-                          <SecureImage
-                            src={previewFrameSrc}
-                            alt={`${displayTitle} preview`}
-                            className="h-full w-full object-cover"
-                            loading="lazy"
-                            decoding="async"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center text-slate-500">
-                            {renderChannelIcon(channelType, 'text-slate-500')}
-                          </div>
-                        )}
+                      <div className="w-[64px] self-start flex-shrink-0 flex justify-center">
+                        <div className="h-[48px] w-[60px] overflow-hidden rounded-md border border-slate-700/70 bg-[linear-gradient(45deg,rgba(15,23,42,0.95)_25%,rgba(30,41,59,0.9)_25%,rgba(30,41,59,0.9)_50%,rgba(15,23,42,0.95)_50%,rgba(15,23,42,0.95)_75%,rgba(30,41,59,0.9)_75%,rgba(30,41,59,0.9))] bg-[length:10px_10px]">
+                          {previewFrameSrc ? (
+                            <SecureImage
+                              src={previewFrameSrc}
+                              alt={`${displayTitle} preview`}
+                              className="h-full w-full object-cover object-center"
+                              loading="lazy"
+                              decoding="async"
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center text-slate-500">
+                              {renderChannelIcon(channelType, 'text-slate-500')}
+                            </div>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </button>

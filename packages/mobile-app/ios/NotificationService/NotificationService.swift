@@ -136,71 +136,74 @@ class NotificationService: UNNotificationServiceExtension {
         // Check for encrypted payload structure
         guard let encryptedPayload = extractEncryptedPayload(from: userInfo),
               let senderPublicKeyBase64 = encryptedPayload["senderPublicKey"] as? String,
-              let envelope = encryptedPayload["envelope"] as? [String: Any],
-              let _ = envelope["_aglitEncrypted"] as? Bool,
-              let algorithm = envelope["algorithm"] as? String,
-              algorithm == "AES-256-GCM",
-              let nonceBase64 = envelope["nonce"] as? String,
-              let ciphertextBase64 = envelope["ciphertext"] as? String else {
+              let envelope = encryptedPayload["envelope"] as? [String: Any] else {
             os_log("No valid encrypted payload structure found", log: logger, type: .debug)
             return nil
         }
 
         os_log("Found encrypted payload, attempting decryption", log: logger, type: .info)
 
-        // Get the device's private key from shared keychain
-        guard let privateKeyBase64 = getPrivateKeyFromKeychain() else {
-            os_log("Failed to retrieve private key from keychain", log: logger, type: .error)
-            return nil
-        }
-
-        // Decode base64 values
-        guard let privateKeyData = Data(base64Encoded: privateKeyBase64),
-              let senderPublicKeyData = Data(base64Encoded: senderPublicKeyBase64),
-              let nonceData = Data(base64Encoded: nonceBase64),
-              let ciphertextData = Data(base64Encoded: ciphertextBase64) else {
-            os_log("Failed to decode base64 data", log: logger, type: .error)
+        guard let decryptedData = decryptEnvelopeData(senderPublicKeyBase64: senderPublicKeyBase64, envelope: envelope) else {
             return nil
         }
 
         do {
-            // Import keys
-            // Private key is in PKCS8 DER format, need to extract the raw key
-            let privateKey = try importPrivateKey(from: privateKeyData)
-
-            // Public key is in SPKI DER format
-            let senderPublicKey = try importPublicKey(from: senderPublicKeyData)
-
-            // Perform ECDH key agreement
-            let sharedSecret = try privateKey.sharedSecretFromKeyAgreement(with: senderPublicKey)
-
-            // Derive AES key using SHA-256 (matching the JS implementation)
-            // The JS implementation takes just the x-coordinate (first 32 bytes after 04 prefix)
-            // But CryptoKit's sharedSecret already handles this correctly
-            let aesKeyData = sharedSecret.withUnsafeBytes { ptr -> Data in
-                // SHA-256 hash of the shared secret
-                let hash = SHA256.hash(data: Data(ptr))
-                return Data(hash)
-            }
-
-            let aesKey = SymmetricKey(data: aesKeyData)
-
-            // Decrypt using AES-256-GCM
-            // The ciphertext includes the auth tag at the end (16 bytes)
-            let nonce = try AES.GCM.Nonce(data: nonceData)
-            let sealedBox = try AES.GCM.SealedBox(nonce: nonce, ciphertext: ciphertextData.dropLast(16), tag: ciphertextData.suffix(16))
-            let decryptedData = try AES.GCM.open(sealedBox, using: aesKey)
-
-            // Parse JSON
             if let json = try JSONSerialization.jsonObject(with: decryptedData) as? [String: Any] {
                 os_log("Decryption successful", log: logger, type: .info)
                 return json
             }
         } catch {
-            os_log("Decryption failed: %{public}@", log: logger, type: .error, error.localizedDescription)
+            os_log("Failed to parse decrypted payload JSON: %{public}@", log: logger, type: .error, error.localizedDescription)
         }
 
         return nil
+    }
+
+    private func decryptEnvelopeData(senderPublicKeyBase64: String, envelope: [String: Any]) -> Data? {
+        guard let _ = envelope["_aglitEncrypted"] as? Bool,
+              let algorithm = envelope["algorithm"] as? String,
+              algorithm == "AES-256-GCM",
+              let nonceBase64 = envelope["nonce"] as? String,
+              let ciphertextBase64 = envelope["ciphertext"] as? String else {
+            os_log("Invalid encrypted envelope structure", log: logger, type: .error)
+            return nil
+        }
+
+        guard let privateKeyBase64 = getPrivateKeyFromKeychain() else {
+            os_log("Failed to retrieve private key from keychain", log: logger, type: .error)
+            return nil
+        }
+
+        guard let privateKeyData = Data(base64Encoded: privateKeyBase64),
+              let senderPublicKeyData = Data(base64Encoded: senderPublicKeyBase64),
+              let nonceData = Data(base64Encoded: nonceBase64),
+              let ciphertextData = Data(base64Encoded: ciphertextBase64) else {
+            os_log("Failed to decode base64 envelope data", log: logger, type: .error)
+            return nil
+        }
+
+        do {
+            let privateKey = try importPrivateKey(from: privateKeyData)
+            let senderPublicKey = try importPublicKey(from: senderPublicKeyData)
+            let sharedSecret = try privateKey.sharedSecretFromKeyAgreement(with: senderPublicKey)
+
+            let aesKeyData = sharedSecret.withUnsafeBytes { ptr -> Data in
+                let hash = SHA256.hash(data: Data(ptr))
+                return Data(hash)
+            }
+            let aesKey = SymmetricKey(data: aesKeyData)
+
+            let nonce = try AES.GCM.Nonce(data: nonceData)
+            let sealedBox = try AES.GCM.SealedBox(
+                nonce: nonce,
+                ciphertext: ciphertextData.dropLast(16),
+                tag: ciphertextData.suffix(16)
+            )
+            return try AES.GCM.open(sealedBox, using: aesKey)
+        } catch {
+            os_log("Envelope decryption failed: %{public}@", log: logger, type: .error, error.localizedDescription)
+            return nil
+        }
     }
 
     /// Import a P-256 private key from PKCS8 DER format
@@ -275,6 +278,56 @@ class NotificationService: UNNotificationServiceExtension {
 
     // MARK: - Image Download
 
+    private func createAttachment(from data: Data, fileExtension: String) -> UNNotificationAttachment? {
+        let ext = fileExtension.lowercased()
+        let normalizedExt = ext.isEmpty ? "jpg" : ext
+        let tempDir = FileManager.default.temporaryDirectory
+        let uniqueId = UUID().uuidString
+        let destinationUrl = tempDir.appendingPathComponent("\(uniqueId).\(normalizedExt)")
+
+        do {
+            try? FileManager.default.removeItem(at: destinationUrl)
+            try data.write(to: destinationUrl, options: .atomic)
+            return try UNNotificationAttachment(
+                identifier: uniqueId,
+                url: destinationUrl,
+                options: [
+                    UNNotificationAttachmentOptionsTypeHintKey: self.uniformTypeIdentifier(for: normalizedExt)
+                ]
+            )
+        } catch {
+            NSLog("[NotificationService] Failed to create attachment from data: %@", error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func createAttachmentFromEncryptedBlob(data: Data, sourceUrl: URL) -> UNNotificationAttachment? {
+        guard let blobObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let _ = blobObject["_aglitEncryptedBlob"] as? Bool,
+              let senderPublicKey = blobObject["senderPublicKey"] as? String,
+              let envelope = blobObject["envelope"] as? [String: Any] else {
+            NSLog("[NotificationService] Invalid encrypted blob payload format")
+            return nil
+        }
+
+        guard let decryptedImageData = decryptEnvelopeData(senderPublicKeyBase64: senderPublicKey, envelope: envelope) else {
+            NSLog("[NotificationService] Failed to decrypt encrypted image blob")
+            return nil
+        }
+
+        let mimeType = (blobObject["mimeType"] as? String) ?? "application/octet-stream"
+        var fileExtension = fileExtension(for: mimeType)
+        if fileExtension.isEmpty {
+            fileExtension = sourceUrl.pathExtension.lowercased()
+        }
+        if fileExtension.isEmpty {
+            fileExtension = "jpg"
+        }
+
+        NSLog("[NotificationService] Decrypted encrypted image blob (mime=%@, bytes=%lu)", mimeType, decryptedImageData.count)
+        return createAttachment(from: decryptedImageData, fileExtension: fileExtension)
+    }
+
     /// Downloads an image from a URL and creates a notification attachment
     private func downloadImage(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) {
         NSLog("[NotificationService] Starting download from: %@", url.absoluteString)
@@ -285,18 +338,24 @@ class NotificationService: UNNotificationServiceExtension {
         config.timeoutIntervalForResource = 25
         let session = URLSession(configuration: config)
 
-        let task = session.downloadTask(with: url) { localUrl, response, error in
+        let task = session.dataTask(with: url) { data, response, error in
             if let error = error {
                 NSLog("[NotificationService] Download failed: %@", error.localizedDescription)
                 completion(nil)
                 return
             }
 
-            guard let localUrl = localUrl else {
-                NSLog("[NotificationService] Download succeeded but no local URL")
+            guard let data = data else {
+                NSLog("[NotificationService] Download succeeded but no data")
                 completion(nil)
                 return
             }
+
+            let responseMimeType = (response as? HTTPURLResponse)?.mimeType?.lowercased()
+            let encryptedBlobHeader = (response as? HTTPURLResponse)?
+                .value(forHTTPHeaderField: "X-Aglit-Encrypted-Blob")
+                ?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
 
             if let httpResponse = response as? HTTPURLResponse {
                 NSLog("[NotificationService] HTTP status: %d, content-type: %@", httpResponse.statusCode, httpResponse.mimeType ?? "unknown")
@@ -309,11 +368,21 @@ class NotificationService: UNNotificationServiceExtension {
                 }
             }
 
+            let isEncryptedBlob =
+                encryptedBlobHeader == "1" ||
+                encryptedBlobHeader == "true" ||
+                responseMimeType == "application/json"
+
+            if isEncryptedBlob {
+                completion(self.createAttachmentFromEncryptedBlob(data: data, sourceUrl: url))
+                return
+            }
+
             // Determine file extension from URL or response
             var fileExtension = url.pathExtension.lowercased()
             NSLog("[NotificationService] URL path extension: %@", fileExtension)
             if fileExtension.isEmpty || !["jpg", "jpeg", "png", "gif", "webp"].contains(fileExtension) {
-                if let mimeType = (response as? HTTPURLResponse)?.mimeType {
+                if let mimeType = responseMimeType {
                     fileExtension = self.fileExtension(for: mimeType)
                     NSLog("[NotificationService] Using extension from mime type: %@", fileExtension)
                 }
@@ -322,32 +391,7 @@ class NotificationService: UNNotificationServiceExtension {
                 fileExtension = "jpg" // Default to jpg
             }
 
-            // Move the file to a temporary location with the correct extension
-            let tempDir = FileManager.default.temporaryDirectory
-            let uniqueId = UUID().uuidString
-            let destinationUrl = tempDir.appendingPathComponent("\(uniqueId).\(fileExtension)")
-            NSLog("[NotificationService] Destination URL: %@", destinationUrl.path)
-
-            do {
-                // Remove existing file if it exists
-                try? FileManager.default.removeItem(at: destinationUrl)
-                try FileManager.default.copyItem(at: localUrl, to: destinationUrl)
-                NSLog("[NotificationService] File copied successfully")
-
-                // Create the notification attachment
-                let attachment = try UNNotificationAttachment(
-                    identifier: uniqueId,
-                    url: destinationUrl,
-                    options: [
-                        UNNotificationAttachmentOptionsTypeHintKey: self.uniformTypeIdentifier(for: fileExtension)
-                    ]
-                )
-                NSLog("[NotificationService] Attachment created successfully at: %@", destinationUrl.path)
-                completion(attachment)
-            } catch {
-                NSLog("[NotificationService] Failed to create attachment: %@", error.localizedDescription)
-                completion(nil)
-            }
+            completion(self.createAttachment(from: data, fileExtension: fileExtension))
         }
         task.resume()
         NSLog("[NotificationService] Download task started")

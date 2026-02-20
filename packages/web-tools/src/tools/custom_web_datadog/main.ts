@@ -7,6 +7,7 @@ type DatadogAction = DatadogToolInput['action'];
 
 type NavigationResult = {
   windowId: string;
+  tabId?: number;
   appId?: string;
   url?: string;
   title?: string;
@@ -22,6 +23,8 @@ type ViewSummary = {
 
 const BASE_URL = 'https://app.datadoghq.com';
 const DEFAULT_WAIT_MS = 1500;
+const MAX_WAIT_MS = 10_000;
+const MAX_SCRIPT_TIMEOUT_MS = 30_000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -30,8 +33,14 @@ const parseString = (value: unknown): string | undefined => {
 };
 
 const parseNumber = (value: unknown): number | undefined => {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return value;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
 };
 
 const parseBoolean = (value: unknown): boolean | undefined => {
@@ -43,6 +52,23 @@ type NormalizedInput = DatadogToolInput & {
   action: DatadogAction;
   waitMs: number;
   returnView: boolean;
+};
+
+const normalizeTabId = (value: unknown): number | undefined => {
+  const parsed = parseNumber(value);
+  if (parsed === undefined) return undefined;
+  return Math.trunc(parsed);
+};
+
+const normalizeScriptResult = (value: any): any => {
+  if (typeof value !== 'string') return value;
+  const trimmed = value.trim();
+  if (!trimmed) return value;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return value;
+  }
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -70,7 +96,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as DatadogToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
-    waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
+    waitMs: waitMs !== undefined && waitMs >= 0 ? Math.min(waitMs, MAX_WAIT_MS) : DEFAULT_WAIT_MS,
     returnView: parseBoolean(raw.returnView) ?? false,
   };
 };
@@ -100,12 +126,38 @@ const navigateTo = async (
 
   return {
     windowId,
+    tabId: normalizeTabId(navResult.tabId ?? navResult.windowId),
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,
     capturePath: navResult.capturePath,
     screenshotPath: navResult.screenshotPath,
   };
+};
+
+const runBrowserScript = async (
+  windowId: string,
+  tabId: number | undefined,
+  code: string,
+  reason: string,
+  timeoutMs: number = 15_000
+) => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      windowId,
+      ...(tabId !== undefined ? { tabId } : {}),
+      code,
+      timeout: Math.min(timeoutMs, MAX_SCRIPT_TIMEOUT_MS),
+    },
+    reason,
+    timeoutMs: Math.max(30_000, timeoutMs + 5_000),
+  });
+  const result = unwrapToolResult(response) || {};
+  return normalizeScriptResult(
+    result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result
+  );
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -154,9 +206,17 @@ const buildLogsSearchUrl = (query: string): string => {
   return url.toString();
 };
 
+let lastAction: DatadogAction = 'open';
+
 const run = async () => {
+  const startedAt = Date.now();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
+  lastAction = input.action;
+  const logs: string[] = [];
+  const data: Record<string, unknown> = {};
+  logs.push(`Action: ${input.action}`);
+  if (input.query) logs.push(`query: ${input.query}`);
 
   let targetUrl = ACTION_URLS[input.action] || BASE_URL;
   if (input.action === 'search_logs') {
@@ -168,35 +228,84 @@ const run = async () => {
 
   const reason = ACTION_REASONS[input.action] || 'Open Datadog';
   const nav = await navigateTo(targetUrl, input, reason);
+  logs.push(
+    `Navigated to ${nav.url || targetUrl} (windowId=${nav.windowId}, tabId=${String(nav.tabId)})`
+  );
+  data.actionUrl = nav.url || targetUrl;
+  data.windowId = nav.windowId;
+  data.tabId = nav.tabId !== undefined ? String(nav.tabId) : undefined;
 
   if (input.waitMs) {
     await sleep(input.waitMs);
+    logs.push(`Waited ${input.waitMs}ms for page settle.`);
+  }
+
+  const pageState = await runBrowserScript(
+    nav.windowId,
+    nav.tabId,
+    `(() => {
+      const href = String(location.href || '');
+      const title = String(document.title || '');
+      const bodyText = String(document.body?.innerText || '').toLowerCase();
+      return {
+        href,
+        title,
+        isLoginPage: href.includes('/account/login') || title.toLowerCase().includes('log in'),
+        isDatadogApp: href.includes('app.datadoghq.com') && !href.includes('/account/login'),
+        hasLoginPrompt:
+          bodyText.includes('log in') ||
+          bodyText.includes('sign in') ||
+          bodyText.includes('enter your email')
+      };
+    })()`,
+    'Capture Datadog page state'
+  );
+  data.pageState = pageState;
+  if (pageState?.isLoginPage || pageState?.hasLoginPrompt) {
+    logs.push('Datadog is showing login. User may need to authenticate before actions can run.');
+  } else {
+    logs.push(`Datadog page state captured: ${String(pageState?.href || nav.url || '')}`);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Datadog view') : undefined;
+  data.logs = logs;
+  data.elapsedMs = Date.now() - startedAt;
+  logs.push(`Completed action in ${String(data.elapsedMs)}ms.`);
 
-  const output: DatadogToolOutput = {
+  const output: DatadogToolOutput & {
+    tabId?: string;
+    data?: Record<string, unknown>;
+    debugHint?: string;
+  } = {
     success: true,
     action: input.action,
     query: input.query,
     url: nav.url,
     title: nav.title,
     windowId: nav.windowId,
+    tabId: nav.tabId !== undefined ? String(nav.tabId) : undefined,
     appId: nav.appId,
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     view,
+    data,
+    debugHint:
+      'Prefer explicit Datadog actions (dashboards/alerts/monitors/logs) and treat page HTML/text as a hint.',
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+  process.exit(0);
 };
 
 run().catch(error => {
   console.error('[custom_web_datadog] Failed:', error);
-  const output: DatadogToolOutput = {
+  const output: DatadogToolOutput & { data?: Record<string, unknown> } = {
     success: false,
-    action: 'open',
+    action: lastAction,
     error: error instanceof Error ? error.message : String(error),
+    data: {
+      logs: [error instanceof Error ? error.message : String(error)],
+    },
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exitCode = 1;

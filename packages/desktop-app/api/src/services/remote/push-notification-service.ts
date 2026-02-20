@@ -14,14 +14,49 @@ import { inject, singleton } from 'tsyringe';
 import { APP_SCHEME } from '../../config/app-scheme';
 import { getRemoteInfraConfig } from '../../config/remote-config';
 import { FileStorageManager } from '../core/file-storage-manager';
+import { PathManager } from '../../utils/path-manager';
 
 const STORAGE_NAMESPACE = 'push-devices';
 const ENCRYPTED_PAYLOAD_ALGORITHM = 'AES-256-GCM' as const;
 const AES_GCM_NONCE_LENGTH = 12;
+const ENCRYPTED_NOTIFICATION_ASSET_TTL_MS = 15 * 60 * 1000;
+const ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES = 8 * 1024 * 1024;
 
 // Bundle ID for the mobile app (must match app.json)
 // Loaded from env (set in root .env.shared), falls back to production value
 const MOBILE_BUNDLE_ID = process.env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
+
+interface EncryptedEnvelope {
+  _aglitEncrypted: true;
+  algorithm: 'AES-256-GCM';
+  nonce: string;
+  ciphertext: string;
+}
+
+interface EncryptedBlobPayload {
+  _aglitEncryptedBlob: true;
+  senderPublicKey: string;
+  envelope: EncryptedEnvelope;
+  mimeType: string;
+  fileName: string;
+  expiresAt: string;
+}
+
+interface StoredEncryptedNotificationAsset {
+  assetId: string;
+  token: string;
+  deviceId: string;
+  createdAtMs: number;
+  expiresAtMs: number;
+  payload: EncryptedBlobPayload;
+}
+
+interface ResolvedLocalImageSource {
+  localPath: string;
+  baseOrigin: string;
+  fileName: string;
+  mimeType: string;
+}
 
 /**
  * Check if we're running in development mode
@@ -55,8 +90,18 @@ const encryptNotificationPayload = (
   payload: Record<string, unknown>
 ): {
   senderPublicKey: string;
-  envelope: { _aglitEncrypted: true; algorithm: 'AES-256-GCM'; nonce: string; ciphertext: string };
+  envelope: EncryptedEnvelope;
 } => {
+  return encryptPayloadWithDevicePublicKey(
+    devicePublicKeyBase64,
+    Buffer.from(JSON.stringify(payload ?? {}), 'utf8')
+  );
+};
+
+const encryptPayloadWithDevicePublicKey = (
+  devicePublicKeyBase64: string,
+  plaintext: Buffer
+): { senderPublicKey: string; envelope: EncryptedEnvelope } => {
   const devicePublicKey = crypto.createPublicKey({
     key: Buffer.from(devicePublicKeyBase64, 'base64'),
     format: 'der',
@@ -82,7 +127,6 @@ const encryptNotificationPayload = (
 
   const aesKey = crypto.createHash('sha256').update(sharedSecret).digest();
   const nonce = crypto.randomBytes(AES_GCM_NONCE_LENGTH);
-  const plaintext = Buffer.from(JSON.stringify(payload ?? {}), 'utf8');
   const cipher = crypto.createCipheriv(
     ENCRYPTED_PAYLOAD_ALGORITHM,
     aesKey,
@@ -209,8 +253,166 @@ function sendSimulatorPush(
  */
 @singleton()
 export class PushNotificationService {
+  private readonly encryptedNotificationAssets = new Map<
+    string,
+    StoredEncryptedNotificationAsset
+  >();
+
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     console.log('🔔 [PushNotificationService] Initialized');
+  }
+
+  private cleanupExpiredEncryptedNotificationAssets(now = Date.now()): void {
+    for (const [assetId, entry] of this.encryptedNotificationAssets.entries()) {
+      if (entry.expiresAtMs <= now) {
+        this.encryptedNotificationAssets.delete(assetId);
+      }
+    }
+  }
+
+  private isTimingSafeTokenMatch(expected: string, provided: string): boolean {
+    const expectedBuffer = Buffer.from(expected, 'utf8');
+    const providedBuffer = Buffer.from(provided, 'utf8');
+    if (expectedBuffer.length !== providedBuffer.length) {
+      return false;
+    }
+    return crypto.timingSafeEqual(expectedBuffer, providedBuffer);
+  }
+
+  private resolveMimeType(filePath: string): string {
+    const ext = path.extname(filePath).toLowerCase();
+    switch (ext) {
+      case '.png':
+        return 'image/png';
+      case '.jpg':
+      case '.jpeg':
+        return 'image/jpeg';
+      case '.gif':
+        return 'image/gif';
+      case '.webp':
+        return 'image/webp';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
+  private resolveLocalImageSource(imageUrl: string): ResolvedLocalImageSource | null {
+    try {
+      const parsed = new URL(imageUrl);
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      const sessionAssetsIndex = segments.indexOf('session-assets');
+      if (sessionAssetsIndex === -1 || segments.length < sessionAssetsIndex + 4) {
+        return null;
+      }
+
+      const agentId = decodeURIComponent(segments[sessionAssetsIndex + 1]);
+      const sessionId = decodeURIComponent(segments[sessionAssetsIndex + 2]);
+      const restSegments = segments
+        .slice(sessionAssetsIndex + 3)
+        .map(segment => decodeURIComponent(segment));
+      if (restSegments.length === 0) {
+        return null;
+      }
+
+      const localPath = path.join(
+        PathManager.getUserDataPath(),
+        'agents',
+        agentId,
+        'sessions',
+        sessionId,
+        ...restSegments
+      );
+      if (!fs.existsSync(localPath)) {
+        console.warn(
+          `🔔 [PushNotificationService] Local notification image file missing: ${localPath}`
+        );
+        return null;
+      }
+
+      return {
+        localPath,
+        baseOrigin: parsed.origin,
+        fileName: path.basename(localPath) || 'proof-image',
+        mimeType: this.resolveMimeType(localPath),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private createEncryptedNotificationImageUrl(
+    device: RegisteredPushDevice,
+    localSource: ResolvedLocalImageSource
+  ): string | null {
+    if (!device.encryptionPublicKey) {
+      return null;
+    }
+
+    let plaintext: Buffer;
+    try {
+      plaintext = fs.readFileSync(localSource.localPath);
+    } catch (error) {
+      console.warn(
+        `🔔 [PushNotificationService] Failed to read notification image ${localSource.localPath}:`,
+        error
+      );
+      return null;
+    }
+
+    if (
+      plaintext.byteLength === 0 ||
+      plaintext.byteLength > ENCRYPTED_NOTIFICATION_ASSET_MAX_BYTES
+    ) {
+      console.warn(
+        `🔔 [PushNotificationService] Notification image size is invalid (${plaintext.byteLength} bytes): ${localSource.localPath}`
+      );
+      return null;
+    }
+
+    const encrypted = encryptPayloadWithDevicePublicKey(device.encryptionPublicKey, plaintext);
+    const createdAtMs = Date.now();
+    const expiresAtMs = createdAtMs + ENCRYPTED_NOTIFICATION_ASSET_TTL_MS;
+    const assetId = crypto.randomUUID();
+    const token = crypto.randomBytes(24).toString('base64url');
+    const payload: EncryptedBlobPayload = {
+      _aglitEncryptedBlob: true,
+      senderPublicKey: encrypted.senderPublicKey,
+      envelope: encrypted.envelope,
+      mimeType: localSource.mimeType,
+      fileName: localSource.fileName,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+    };
+
+    this.encryptedNotificationAssets.set(assetId, {
+      assetId,
+      token,
+      deviceId: device.deviceId,
+      createdAtMs,
+      expiresAtMs,
+      payload,
+    });
+    this.cleanupExpiredEncryptedNotificationAssets(createdAtMs);
+
+    return `${localSource.baseOrigin}/notification-assets/${encodeURIComponent(assetId)}?token=${encodeURIComponent(token)}`;
+  }
+
+  public getEncryptedNotificationAsset(
+    assetId: string,
+    token: string
+  ): EncryptedBlobPayload | null {
+    this.cleanupExpiredEncryptedNotificationAssets();
+    const entry = this.encryptedNotificationAssets.get(assetId);
+    if (!entry) {
+      return null;
+    }
+    if (entry.expiresAtMs <= Date.now()) {
+      this.encryptedNotificationAssets.delete(assetId);
+      return null;
+    }
+    if (!this.isTimingSafeTokenMatch(entry.token, token)) {
+      return null;
+    }
+    return entry.payload;
   }
 
   /**
@@ -480,6 +682,10 @@ export class PushNotificationService {
         };
         const devices = devicesData.devices ?? [];
         const baseData = payload.data ?? {};
+        const resolvedLocalImageSource =
+          typeof payload.imageUrl === 'string' && payload.imageUrl.trim().length > 0
+            ? this.resolveLocalImageSource(payload.imageUrl)
+            : null;
 
         perDevicePayloads = devices
           .filter(device => device.status === 'active')
@@ -492,15 +698,41 @@ export class PushNotificationService {
             }
 
             try {
+              let deviceSensitivePayload = sensitivePayload;
+              if (resolvedLocalImageSource) {
+                const encryptedImageUrl = this.createEncryptedNotificationImageUrl(
+                  device,
+                  resolvedLocalImageSource
+                );
+                if (encryptedImageUrl) {
+                  deviceSensitivePayload = {
+                    ...sensitivePayload,
+                    imageUrl: encryptedImageUrl,
+                  };
+                } else {
+                  console.warn(
+                    `🔔 [PushNotificationService] Could not create encrypted image URL for device ${device.deviceId}`
+                  );
+                }
+              }
+
               const encryptedPayload = encryptNotificationPayload(
                 device.encryptionPublicKey,
-                sensitivePayload
+                deviceSensitivePayload
               );
+
+              const sanitizedPayload: PushNotificationPayload = {
+                ...payload,
+              };
+              if (sanitizedPayload.imageUrl) {
+                delete (sanitizedPayload as { imageUrl?: string }).imageUrl;
+              }
+
               return [
                 {
                   deviceId: device.deviceId,
                   payload: {
-                    ...payload,
+                    ...sanitizedPayload,
                     data: {
                       ...baseData,
                       encryptedPayload,

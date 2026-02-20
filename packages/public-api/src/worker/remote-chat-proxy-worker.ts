@@ -2760,6 +2760,20 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  // Extract agentId for session-assets paths when client omits ?agentId=...
+  // Example:
+  // /remote-access/user/session-assets/{agentId}/{sessionId}/...
+  // /remote-access/user/api/session-assets/{agentId}/{sessionId}/...
+  const remoteAccessSessionAssetsMatch = url.pathname.match(
+    /^\/remote-access\/(?:user|public)\/(?:api\/)?session-assets\/([^/]+)(?:\/|$)/
+  );
+  if (remoteAccessSessionAssetsMatch) {
+    const agentIdFromPath = decodeURIComponent(remoteAccessSessionAssetsMatch[1] ?? '').trim();
+    if (agentIdFromPath && !url.searchParams.has('agentId')) {
+      url.searchParams.set('agentId', agentIdFromPath);
+    }
+  }
+
   const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
   const agentOptionalPaths = new Set([
     '/remote-access/user/api/agents',

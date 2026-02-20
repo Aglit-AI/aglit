@@ -245,6 +245,14 @@ export interface SessionContext {
   prewarmExamplePhrases?: string[];
   /** Last visible user/assistant message timestamp in epoch ms. */
   lastMessageActivity?: number;
+  /** First user message snippet used for recent-conversation preview text. */
+  recentPreviewFirstMessage?: string;
+  /** Latest assistant/reason/final message snippet used for recent-conversation preview text. */
+  recentPreviewLatestMessage?: string;
+  /** Kind of latest preview snippet (thought/reason/message/respond_to_user). */
+  recentPreviewLatestKind?: string;
+  /** Whether the latest preview snippet should be rendered as reasoning (italic). */
+  recentPreviewLatestIsReasoning?: boolean;
 }
 
 /**
@@ -537,6 +545,11 @@ export interface SanitizedSessionContext {
   hasPendingApproval?: boolean;
   hasError?: boolean;
   channel?: 'local' | 'public-chat' | 'user-chat' | 'remote-mcp' | 'task';
+  recentPreviewFramePath?: string;
+  recentPreviewFirstMessage?: string;
+  recentPreviewLatestMessage?: string;
+  recentPreviewLatestKind?: string;
+  recentPreviewLatestIsReasoning?: boolean;
 }
 
 /**

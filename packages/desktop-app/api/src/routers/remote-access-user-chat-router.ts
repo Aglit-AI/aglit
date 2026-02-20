@@ -10,10 +10,13 @@ import type {
 } from '@aglit-ai/types';
 import { Request, RequestHandler, Response, Router } from 'express';
 import * as fs from 'fs';
+import * as fsPromises from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
 import { container } from 'tsyringe';
 import { PathManager } from '../utils/path-manager';
+import { stripPastedTags } from '../utils/text-utils';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
 import {
   RemoteAccessRequest,
   userChatSecurity,
@@ -67,6 +70,507 @@ const getMainServerPort = (): string => {
 
 const getMainServerUrl = (): string => {
   return `http://localhost:${getMainServerPort()}`;
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
+const RECENT_PREVIEW_TEXT_LIMIT = 160;
+const RECENT_PREVIEW_COMBINED_LIMIT = 280;
+const TOOL_USE_FILE_PREVIEW_SCAN_LIMIT = 40;
+const RECENT_CHAT_PREVIEW_DEBUG_SAMPLE_LIMIT = 24;
+const RECENT_CHAT_PREVIEW_DEBUG =
+  process.env.AGLIT_DEBUG_RECENT_PREVIEWS === '1' || process.env.NODE_ENV !== 'production';
+
+const normalizePreviewSnippet = (
+  value: unknown,
+  maxLength = RECENT_PREVIEW_TEXT_LIMIT
+): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = stripPastedTags(value).replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return undefined;
+  }
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(1, maxLength - 3)).trimEnd()}...`;
+};
+
+const combinePreviewText = (firstMessage?: string, latestMessage?: string): string | undefined => {
+  if (firstMessage && latestMessage && firstMessage !== latestMessage) {
+    const combined = `${firstMessage} -> ${latestMessage}`;
+    return combined.length > RECENT_PREVIEW_COMBINED_LIMIT
+      ? `${combined.slice(0, Math.max(1, RECENT_PREVIEW_COMBINED_LIMIT - 3)).trimEnd()}...`
+      : combined;
+  }
+  return firstMessage ?? latestMessage;
+};
+
+const toTimestampMs = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (value instanceof Date) {
+    const parsed = value.getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+};
+
+const normalizeSanitizedChannel = (
+  value: unknown
+): SanitizedSessionContext['channel'] | undefined => {
+  const channel = pickNonEmptyString(value);
+  switch (channel) {
+    case 'local':
+    case 'public-chat':
+    case 'user-chat':
+    case 'remote-mcp':
+    case 'task':
+      return channel;
+    default:
+      return undefined;
+  }
+};
+
+const isReasoningPreviewKind = (kind: unknown): boolean => {
+  if (typeof kind !== 'string') {
+    return false;
+  }
+  const normalized = kind.trim().toLowerCase();
+  return (
+    normalized === 'thought' ||
+    normalized === 'assistant_thought' ||
+    normalized === 'reason' ||
+    normalized === 'reasoning' ||
+    normalized === 'tool'
+  );
+};
+
+type RecentPreviewCandidate = {
+  text: string;
+  timestamp: number;
+  kind: string;
+  isReasoning: boolean;
+};
+
+const pickLatestPreviewCandidate = (
+  existing: RecentPreviewCandidate | null,
+  candidate: RecentPreviewCandidate | null
+): RecentPreviewCandidate | null => {
+  if (!candidate) {
+    return existing;
+  }
+  if (!existing) {
+    return candidate;
+  }
+  return candidate.timestamp >= existing.timestamp ? candidate : existing;
+};
+
+type RecentConversationPreview = {
+  preview?: string;
+  firstMessage?: string;
+  latestMessage?: string;
+  latestKind?: string;
+  latestIsReasoning?: boolean;
+};
+
+const buildRecentConversationPreview = (
+  messages: unknown,
+  toolExecutions: unknown,
+  sessionContext: Record<string, unknown> | null
+): RecentConversationPreview => {
+  const firstUserMessageFromMessages = Array.isArray(messages)
+    ? messages.find((message: unknown) => {
+        const record = asRecord(message);
+        if (!record || record.hidden === true) {
+          return false;
+        }
+        return record.role === 'user' && normalizePreviewSnippet(record.content);
+      })
+    : null;
+
+  const firstMessage =
+    normalizePreviewSnippet(
+      asRecord(firstUserMessageFromMessages)?.content,
+      RECENT_PREVIEW_TEXT_LIMIT
+    ) ?? normalizePreviewSnippet(sessionContext?.firstUserMessage, RECENT_PREVIEW_TEXT_LIMIT);
+
+  let latestAssistantResponse: RecentPreviewCandidate | null = null;
+  let latestAssistantThought: RecentPreviewCandidate | null = null;
+  let latestAssistantFallback: RecentPreviewCandidate | null = null;
+
+  if (Array.isArray(messages)) {
+    for (const rawMessage of messages) {
+      const message = asRecord(rawMessage);
+      if (!message || message.hidden === true || message.role !== 'assistant') {
+        continue;
+      }
+      const text = normalizePreviewSnippet(message.content);
+      if (!text) {
+        continue;
+      }
+      const metadata = asRecord(message.metadata);
+      const messageType = pickNonEmptyString(message.messageType, metadata?.messageType);
+      const timestamp = toTimestampMs(message.timestamp) ?? Number.NEGATIVE_INFINITY;
+      const normalizedMessageType = messageType?.trim().toLowerCase();
+      const isResponse = normalizedMessageType === 'message';
+      const isThought = normalizedMessageType === 'thought';
+      const candidate: RecentPreviewCandidate = {
+        text,
+        timestamp,
+        kind: isResponse ? 'assistant_response' : isThought ? 'assistant_thought' : 'assistant',
+        isReasoning: isThought,
+      };
+      if (isResponse) {
+        latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, candidate);
+      } else if (isThought) {
+        latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, candidate);
+      } else {
+        // Legacy sessions may not persist messageType; treat latest assistant text as a response fallback.
+        latestAssistantFallback = pickLatestPreviewCandidate(latestAssistantFallback, candidate);
+      }
+    }
+  }
+
+  if (Array.isArray(toolExecutions)) {
+    for (const rawExecution of toolExecutions) {
+      const execution = asRecord(rawExecution);
+      if (!execution || execution.hiddenFromConversation === true) {
+        continue;
+      }
+      const executionArgs = asRecord(execution.arguments);
+      const fullToolData = asRecord(execution.fullToolData);
+      const request = asRecord(fullToolData?.request);
+      const requestArgs = asRecord(request?.arguments);
+      const fullResponse = asRecord(fullToolData?.response);
+      const result = asRecord(execution.result);
+      const toolName = pickNonEmptyString(execution.toolName, request?.toolName);
+      const action = pickNonEmptyString(executionArgs?.action, requestArgs?.action);
+      const timestamp = toTimestampMs(execution.timestamp) ?? Number.NEGATIVE_INFINITY;
+
+      const finalMessage = normalizePreviewSnippet(
+        pickNonEmptyString(executionArgs?.finalMessage, requestArgs?.finalMessage)
+      );
+      const summaryMessage = normalizePreviewSnippet(
+        pickNonEmptyString(executionArgs?.summary, requestArgs?.summary)
+      );
+      const responseContentMessage = normalizePreviewSnippet(
+        pickNonEmptyString(fullResponse?.content, result?.content, execution.result)
+      );
+      const toolReason = normalizePreviewSnippet(
+        pickNonEmptyString(
+          executionArgs?.x_aglit_ai_tool_reason,
+          requestArgs?.x_aglit_ai_tool_reason
+        )
+      );
+
+      if (
+        toolName === 'p1_system' &&
+        (action === 'respond_to_user' || finalMessage || summaryMessage || responseContentMessage)
+      ) {
+        const text = finalMessage ?? summaryMessage ?? responseContentMessage;
+        if (text) {
+          latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, {
+            text,
+            timestamp,
+            kind: 'respond_to_user',
+            isReasoning: false,
+          });
+        }
+      }
+
+      if (toolReason) {
+        latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, {
+          text: toolReason,
+          timestamp,
+          kind: 'reason',
+          isReasoning: true,
+        });
+      }
+    }
+  }
+
+  const sessionLatestMessage = normalizePreviewSnippet(sessionContext?.lastDialogContent);
+  const sessionLatestKind = pickNonEmptyString(sessionContext?.lastDialogKind);
+  if (sessionLatestMessage) {
+    const sessionCandidate: RecentPreviewCandidate = {
+      text: sessionLatestMessage,
+      timestamp: toTimestampMs(sessionContext?.lastDialogUpdatedAt) ?? Number.NEGATIVE_INFINITY,
+      kind: sessionLatestKind ?? 'assistant',
+      isReasoning: isReasoningPreviewKind(sessionLatestKind),
+    };
+    if (sessionCandidate.isReasoning) {
+      latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, sessionCandidate);
+    } else {
+      latestAssistantResponse = pickLatestPreviewCandidate(
+        latestAssistantResponse,
+        sessionCandidate
+      );
+    }
+  }
+
+  const latestCandidate =
+    latestAssistantResponse ??
+    latestAssistantThought ??
+    latestAssistantFallback ??
+    (firstMessage
+      ? {
+          text: firstMessage,
+          timestamp: Number.NEGATIVE_INFINITY,
+          kind: 'user',
+          isReasoning: false,
+        }
+      : null);
+
+  const preview = combinePreviewText(firstMessage, latestCandidate?.text);
+  return {
+    ...(preview ? { preview } : {}),
+    ...(firstMessage ? { firstMessage } : {}),
+    ...(latestCandidate?.text ? { latestMessage: latestCandidate.text } : {}),
+    ...(latestCandidate?.kind ? { latestKind: latestCandidate.kind } : {}),
+    ...(latestCandidate ? { latestIsReasoning: latestCandidate.isReasoning } : {}),
+  };
+};
+
+const truncatePreviewDebugText = (value: unknown, maxLength = 96): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const collapsed = value.replace(/\s+/g, ' ').trim();
+  if (!collapsed) {
+    return undefined;
+  }
+  if (collapsed.length <= maxLength) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, Math.max(1, maxLength - 3)).trimEnd()}...`;
+};
+
+type ToolUsePreviewMetadata = {
+  framePath?: string;
+  isRespondToUser: boolean;
+  respondToUserProofExecutionId?: string;
+};
+
+const decodeUriComponentSafe = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const normalizePreviewFramePathForRemote = (
+  rawFramePath: string | undefined,
+  fallbackAgentId?: string,
+  fallbackSessionId?: string
+): string | undefined => {
+  if (!rawFramePath || typeof rawFramePath !== 'string') {
+    return undefined;
+  }
+
+  const trimmed = rawFramePath.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  let agentId: string | undefined;
+  let sessionId: string | undefined;
+  let restOfPath: string | undefined;
+
+  if (isAnySessionAssetUri(trimmed)) {
+    const withoutScheme = stripAnySessionAssetScheme(trimmed);
+    if (withoutScheme) {
+      const match = withoutScheme.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+      if (match) {
+        agentId = decodeUriComponentSafe(match[1]);
+        sessionId = decodeUriComponentSafe(match[2]);
+        restOfPath = match[3];
+      }
+    }
+  }
+
+  if (!restOfPath) {
+    const sessionAssetMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (sessionAssetMatch) {
+      agentId = decodeUriComponentSafe(sessionAssetMatch[1]);
+      sessionId = decodeUriComponentSafe(sessionAssetMatch[2]);
+      restOfPath = sessionAssetMatch[3];
+    }
+  }
+
+  if (!restOfPath) {
+    const normalizedAbsolute = trimmed.replace(/\\/g, '/');
+    const absoluteMatch = normalizedAbsolute.match(/\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+    if (absoluteMatch) {
+      agentId = decodeUriComponentSafe(absoluteMatch[1]);
+      sessionId = decodeUriComponentSafe(absoluteMatch[2]);
+      restOfPath = absoluteMatch[3];
+    }
+  }
+
+  if (!restOfPath && fallbackAgentId && fallbackSessionId && !trimmed.startsWith('/')) {
+    const fallbackRest = trimmed.replace(/^\.?\/*/, '').replace(/\\/g, '/');
+    if (fallbackRest.length > 0) {
+      agentId = fallbackAgentId;
+      sessionId = fallbackSessionId;
+      restOfPath = fallbackRest;
+    }
+  }
+
+  if (!agentId || !sessionId || !restOfPath) {
+    return undefined;
+  }
+
+  const encodedAgent = encodeURIComponent(agentId);
+  const encodedSession = encodeURIComponent(sessionId);
+  const encodedRest = restOfPath
+    .split('/')
+    .filter(segment => segment.length > 0)
+    .map(segment => encodeURIComponent(decodeUriComponentSafe(segment)))
+    .join('/');
+
+  if (!encodedRest) {
+    return undefined;
+  }
+
+  return `/session-assets/${encodedAgent}/${encodedSession}/${encodedRest}`;
+};
+
+const parseToolUsePreviewMetadata = (
+  parsedToolUse: Record<string, unknown>
+): ToolUsePreviewMetadata => {
+  const request = asRecord(parsedToolUse.request);
+  const requestArguments = asRecord(request?.arguments);
+  const requestToolName = pickNonEmptyString(request?.toolName);
+  const action = pickNonEmptyString(requestArguments?.action);
+  const hasFinalMessage = typeof requestArguments?.finalMessage === 'string';
+  const isRespondToUser =
+    requestToolName === 'p1_system' && (action === 'respond_to_user' || hasFinalMessage);
+
+  const response = asRecord(parsedToolUse.response);
+  const responseMeta = asRecord(response?._meta);
+  const afterFrame = asRecord(responseMeta?.afterFrame);
+  const latestFrame = asRecord(responseMeta?.latestFrame);
+  const framePath = pickNonEmptyString(
+    afterFrame?.path,
+    latestFrame?.path,
+    responseMeta?.latestFramePath,
+    responseMeta?.framePath
+  );
+
+  const respondToUserProofExecutionId = isRespondToUser
+    ? pickNonEmptyString(requestArguments?.toolExecutionId, requestArguments?.tool_execution_id)
+    : undefined;
+
+  return {
+    framePath,
+    isRespondToUser,
+    respondToUserProofExecutionId,
+  };
+};
+
+const resolvePreviewFramePathFromToolUse = async (
+  sessionPath: string
+): Promise<string | undefined> => {
+  const toolUsePath = path.join(sessionPath, 'tool-use');
+  let entries: string[];
+  try {
+    entries = await fsPromises.readdir(toolUsePath);
+  } catch {
+    return undefined;
+  }
+
+  const jsonEntries = entries
+    .filter(entry => entry.endsWith('.json'))
+    .sort()
+    .reverse();
+  if (jsonEntries.length === 0) {
+    return undefined;
+  }
+
+  const parseCache = new Map<string, ToolUsePreviewMetadata | null>();
+  const parseToolUseFile = async (fileName: string): Promise<ToolUsePreviewMetadata | null> => {
+    if (parseCache.has(fileName)) {
+      return parseCache.get(fileName) ?? null;
+    }
+
+    const filePath = path.join(toolUsePath, fileName);
+    try {
+      const raw = await fsPromises.readFile(filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const metadata = parseToolUsePreviewMetadata(parsed);
+      parseCache.set(fileName, metadata);
+      return metadata;
+    } catch {
+      parseCache.set(fileName, null);
+      return null;
+    }
+  };
+
+  let latestFramePath: string | undefined;
+  let latestRespondFramePath: string | undefined;
+  let respondToUserProofExecutionId: string | undefined;
+  for (const fileName of jsonEntries.slice(0, TOOL_USE_FILE_PREVIEW_SCAN_LIMIT)) {
+    const metadata = await parseToolUseFile(fileName);
+    if (!metadata) {
+      continue;
+    }
+    if (!latestFramePath && metadata.framePath) {
+      latestFramePath = metadata.framePath;
+    }
+    if (!metadata.isRespondToUser) {
+      continue;
+    }
+    if (!latestRespondFramePath && metadata.framePath) {
+      latestRespondFramePath = metadata.framePath;
+    }
+    if (!respondToUserProofExecutionId && metadata.respondToUserProofExecutionId) {
+      respondToUserProofExecutionId = metadata.respondToUserProofExecutionId;
+    }
+    if (latestRespondFramePath && respondToUserProofExecutionId) {
+      break;
+    }
+  }
+
+  if (respondToUserProofExecutionId) {
+    const proofFileName = jsonEntries.find(name =>
+      name.endsWith(`_${respondToUserProofExecutionId}.json`)
+    );
+    if (proofFileName) {
+      const proofMetadata = await parseToolUseFile(proofFileName);
+      if (proofMetadata?.framePath) {
+        return proofMetadata.framePath;
+      }
+    }
+  }
+
+  return latestRespondFramePath ?? latestFramePath;
 };
 
 const replayPendingRemoteCameraEvents = ({
@@ -2176,6 +2680,15 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
         const sessionHistoryService = container.resolve(ChatHistoryService);
         const result = await sessionHistoryService.getRecentConversations(query);
+        const previewDebugStats = {
+          totalConversations: result.conversations.length,
+          withLatestMessage: 0,
+          withFirstMessage: 0,
+          withPreviewText: 0,
+          withPreviewFramePath: 0,
+          withAssistantMessages: 0,
+        };
+        const previewDebugSamples: Array<Record<string, unknown>> = [];
 
         // Get active sessions (SSOT for hasPendingApproval)
         const activeSessions = getActiveProviderInvocations();
@@ -2186,22 +2699,75 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           }
         }
 
-        const summaries: RemoteConversationSummary[] = result.conversations
-          .map(conv => {
+        const summariesUnfiltered = await Promise.all(
+          result.conversations.map(async conv => {
             const fullConv = conv as any;
-            const sessionContext = fullConv?.sessionContext;
+            const sessionContext =
+              fullConv?.sessionContext && typeof fullConv.sessionContext === 'object'
+                ? (fullConv.sessionContext as Record<string, unknown>)
+                : null;
             // hasPendingApproval from active sessions (SSOT), not from disk
             const hasPendingApproval = activeSessionMap.get(conv.id) ?? false;
+            const sessionPath =
+              typeof fullConv?.sessionPath === 'string' && fullConv.sessionPath.trim().length > 0
+                ? fullConv.sessionPath
+                : null;
+            const rawRecentPreviewFramePath = sessionPath
+              ? await resolvePreviewFramePathFromToolUse(sessionPath)
+              : undefined;
+            const recentPreviewFramePath = normalizePreviewFramePathForRemote(
+              rawRecentPreviewFramePath,
+              conv.agentId,
+              conv.id
+            );
+            const previewData = buildRecentConversationPreview(
+              fullConv.messages,
+              fullConv.toolExecutions,
+              sessionContext
+            );
+            const visibleAssistantMessageCount = Array.isArray(fullConv.messages)
+              ? fullConv.messages.filter(
+                  (message: unknown) =>
+                    asRecord(message)?.role === 'assistant' && asRecord(message)?.hidden !== true
+                ).length
+              : 0;
+            if (visibleAssistantMessageCount > 0) {
+              previewDebugStats.withAssistantMessages += 1;
+            }
+            const sanitizedChannel = normalizeSanitizedChannel(sessionContext?.channel);
 
             // Strip sensitive data from sessionContext for list view
-            const sanitizedSessionContext: SanitizedSessionContext | undefined = sessionContext
-              ? {
-                  providerSettings: sessionContext.providerSettings,
-                  hasPendingApproval, // Use active sessions value
-                  hasError: sessionContext.hasError,
-                  channel: sessionContext.channel,
-                }
-              : undefined;
+            const sanitizedSessionContext: SanitizedSessionContext | undefined =
+              sessionContext ||
+              recentPreviewFramePath ||
+              previewData.firstMessage ||
+              previewData.latestMessage
+                ? {
+                    ...(sessionContext?.providerSettings
+                      ? { providerSettings: sessionContext.providerSettings as any }
+                      : {}),
+                    hasPendingApproval, // Use active sessions value
+                    ...(typeof sessionContext?.hasError === 'boolean'
+                      ? { hasError: sessionContext.hasError }
+                      : {}),
+                    ...(sanitizedChannel ? { channel: sanitizedChannel } : {}),
+                    ...(recentPreviewFramePath
+                      ? { recentPreviewFramePath: recentPreviewFramePath }
+                      : {}),
+                    ...(previewData.firstMessage
+                      ? { recentPreviewFirstMessage: previewData.firstMessage }
+                      : {}),
+                    ...(previewData.latestMessage
+                      ? { recentPreviewLatestMessage: previewData.latestMessage }
+                      : {}),
+                    ...(previewData.latestKind
+                      ? { recentPreviewLatestKind: previewData.latestKind }
+                      : {}),
+                    ...(typeof previewData.latestIsReasoning === 'boolean'
+                      ? { recentPreviewLatestIsReasoning: previewData.latestIsReasoning }
+                      : {}),
+                  }
+                : undefined;
 
             // Extract counts from actual arrays
             const messageCount = Array.isArray(fullConv.messages) ? fullConv.messages.length : 0;
@@ -2249,10 +2815,87 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               return undefined;
             })();
 
-            // Extract preview from first user message
-            const preview = fullConv.messages
-              ?.find((m: any) => m.role === 'user')
-              ?.content?.substring(0, 200);
+            const firstVisibleUserMessageContent = previewData.firstMessage;
+
+            // Extract preview from first visible user message
+            const preview = previewData.preview;
+            if (previewData.firstMessage) {
+              previewDebugStats.withFirstMessage += 1;
+            }
+            if (previewData.latestMessage) {
+              previewDebugStats.withLatestMessage += 1;
+            }
+            if (preview) {
+              previewDebugStats.withPreviewText += 1;
+            }
+            if (recentPreviewFramePath) {
+              previewDebugStats.withPreviewFramePath += 1;
+            }
+            if (
+              RECENT_CHAT_PREVIEW_DEBUG &&
+              previewDebugSamples.length < RECENT_CHAT_PREVIEW_DEBUG_SAMPLE_LIMIT &&
+              (!previewData.latestMessage || !recentPreviewFramePath)
+            ) {
+              previewDebugSamples.push({
+                sessionId: conv.id,
+                agentId: conv.agentId,
+                title: truncatePreviewDebugText(conv.title, 72),
+                visibleAssistantMessageCount,
+                visibleUserMessageCount: Array.isArray(fullConv.messages)
+                  ? fullConv.messages.filter(
+                      (message: unknown) =>
+                        asRecord(message)?.role === 'user' && asRecord(message)?.hidden !== true
+                    ).length
+                  : 0,
+                toolExecutionCount: Array.isArray(fullConv.toolExecutions)
+                  ? fullConv.toolExecutions.length
+                  : 0,
+                firstMessage: truncatePreviewDebugText(previewData.firstMessage),
+                latestMessage: truncatePreviewDebugText(previewData.latestMessage),
+                latestKind: previewData.latestKind,
+                latestIsReasoning: previewData.latestIsReasoning === true,
+                previewText: truncatePreviewDebugText(preview),
+                framePath: recentPreviewFramePath,
+                sessionContextLastDialogKind: pickNonEmptyString(sessionContext?.lastDialogKind),
+                sessionContextLastDialogContent: truncatePreviewDebugText(
+                  sessionContext?.lastDialogContent
+                ),
+                sessionContextFirstUserMessage: truncatePreviewDebugText(
+                  sessionContext?.firstUserMessage
+                ),
+              });
+            }
+
+            const resolvedTitle = (() => {
+              const explicitTitle =
+                typeof conv.title === 'string'
+                  ? conv.title.trim()
+                  : String(conv.title ?? '').trim();
+              if (explicitTitle.length > 0) {
+                return explicitTitle;
+              }
+
+              const firstUserMessage =
+                typeof firstVisibleUserMessageContent === 'string'
+                  ? firstVisibleUserMessageContent.trim()
+                  : '';
+              if (firstUserMessage.length > 0) {
+                return firstUserMessage.substring(0, 120);
+              }
+
+              const sessionContextFirstUser =
+                typeof sessionContext?.firstUserMessage === 'string'
+                  ? sessionContext.firstUserMessage.trim()
+                  : '';
+              if (sessionContextFirstUser.length > 0) {
+                return sessionContextFirstUser.substring(0, 120);
+              }
+
+              const sessionSuffix = typeof conv.id === 'string' ? conv.id.split('-').pop() : null;
+              return sessionSuffix && sessionSuffix.length > 0
+                ? `Session ${sessionSuffix}`
+                : 'Session';
+            })();
 
             // Check if any tool execution has an error
             const hasErrors = (fullConv.toolExecutions ?? []).some(
@@ -2272,7 +2915,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               id: conv.id,
               agentId: conv.agentId,
               agentName: conv.agentName,
-              title: conv.title,
+              title: resolvedTitle,
               lastActivity: conv.lastActivity,
               ...(lastMessageActivity && !Number.isNaN(lastMessageActivity.getTime())
                 ? { lastMessageActivity }
@@ -2287,12 +2930,23 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               ...(preview ? { preview } : {}),
             };
           })
-          // Keep this simple: hide sessions until at least one real user message exists.
-          .filter(
-            summary =>
-              (summary.messageCount > 0 || summary.toolExecutionCount > 0) &&
-              summary.hasRealUserMessage === true
-          );
+        );
+
+        const summaries: RemoteConversationSummary[] = summariesUnfiltered.filter(
+          summary =>
+            (summary.messageCount > 0 || summary.toolExecutionCount > 0) &&
+            summary.hasRealUserMessage === true
+        );
+        if (RECENT_CHAT_PREVIEW_DEBUG) {
+          console.log('🔎 [UserChatPreviewDebug] /chats diagnostics', {
+            agentId,
+            requestedLimit: limit,
+            returnedSummaries: summaries.length,
+            ...previewDebugStats,
+            sampleCount: previewDebugSamples.length,
+            samples: previewDebugSamples,
+          });
+        }
 
         res.json({
           success: true,

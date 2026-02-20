@@ -105,7 +105,7 @@ function decodeBase64(base64String: string): string {
 
   // Output bytes = (input chars / 4) * 3 - padding
   const outputLen = Math.floor(inputLen / 4) * 3 - paddingCount;
-  const result: number[] = [];
+  const result = new Uint8Array(outputLen);
 
   let j = 0;
   for (let i = 0; i < inputLen; i += 4) {
@@ -121,7 +121,13 @@ function decodeBase64(base64String: string): string {
     if (j < outputLen) result[j++] = triplet & 0xff;
   }
 
-  return String.fromCharCode(...result);
+  // Avoid spreading large arrays, which overflows the JS call stack on RN/Hermes.
+  let output = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < result.length; i += chunkSize) {
+    output += String.fromCharCode(...result.subarray(i, i + chunkSize));
+  }
+  return output;
 }
 
 export function arrayBufferToBase64(buffer: ArrayBuffer | Uint8Array): string {

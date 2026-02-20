@@ -108,7 +108,7 @@ export const it = {
         about: 'Info',
         profile: 'Profilo',
         notifications: 'Notifiche',
-        chat: 'Chat',
+        chat: 'Chats',
         history: 'Cronologia',
         favorites: 'Preferiti',
         recent: 'Recenti',

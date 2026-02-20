@@ -123,6 +123,10 @@ const dedupeCaseInsensitive = (values: string[]): string[] => {
   return out;
 };
 
+const EMAIL_ADDRESS_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i;
+
+const looksLikeEmailAddress = (value: string): boolean => EMAIL_ADDRESS_PATTERN.test(value.trim());
+
 const normalizeScriptResult = (value: any): any => {
   if (typeof value === 'string') {
     const trimmed = value.trim();
@@ -919,6 +923,18 @@ const run = async () => {
 
     const recipients =
       input.recipients.length > 0 ? input.recipients : input.to ? splitRecipients(input.to) : [];
+    const nonEmailRecipients = recipients.filter(recipient => !looksLikeEmailAddress(recipient));
+    if (nonEmailRecipients.length > 0) {
+      data.recipientHints = {
+        nonEmailRecipients,
+        hint: 'Prefer full email addresses in recipients/to for reliable Gmail chip resolution.',
+      };
+      logs.push(
+        `Recipient hint: values look like names instead of emails (${nonEmailRecipients
+          .slice(0, 3)
+          .join(', ')}). Prefer full email addresses.`
+      );
+    }
     const shouldFill =
       recipients.length > 0 || Boolean(input.subject) || Boolean(input.body) || Boolean(input.to);
     if (shouldFill) {

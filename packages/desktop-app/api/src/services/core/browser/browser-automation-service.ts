@@ -488,10 +488,23 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           if (opened.success && typeof opened.tabId === 'number') {
             resolvedTabId = opened.tabId;
             if (typeof activeTabId === 'number' && activeTabId !== opened.tabId) {
-              await this.chromeExtensionService.activateTab(
-                activeTabId,
-                this.withExtensionAvailability()
-              );
+              let activeAfterOpenTabId: number | undefined;
+              try {
+                const afterTabs = await this.chromeExtensionService.listTabs(
+                  this.withExtensionAvailability()
+                );
+                activeAfterOpenTabId = afterTabs.find(
+                  tab => tab.active && typeof tab.id === 'number'
+                )?.id;
+              } catch {
+                // Best-effort only.
+              }
+              if (activeAfterOpenTabId === opened.tabId) {
+                await this.chromeExtensionService.activateTab(
+                  activeTabId,
+                  this.withExtensionAvailability()
+                );
+              }
             }
           }
         }
@@ -1102,33 +1115,55 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
       tabId = opened.tabId;
       payload = { url, title: '' };
+      let tabsAfterOpen:
+        | Array<{
+            id: number;
+            index: number;
+            url?: string;
+            title?: string;
+            active: boolean;
+            windowId?: number;
+          }>
+        | undefined;
+      if (typeof tabId === 'number') {
+        try {
+          tabsAfterOpen = await this.chromeExtensionService.listTabs(
+            this.withExtensionAvailability()
+          );
+        } catch {
+          // Best-effort metadata capture only.
+        }
+      }
       if (
         openInBackground &&
         typeof previouslyActiveTabId === 'number' &&
         typeof tabId === 'number' &&
         previouslyActiveTabId !== tabId
       ) {
+        const activeAfterOpenTabId = tabsAfterOpen?.find(tab => tab.active)?.id;
         try {
-          await this.chromeExtensionService.activateTab(
-            previouslyActiveTabId,
-            this.withExtensionAvailability()
-          );
+          if (activeAfterOpenTabId === tabId) {
+            await this.chromeExtensionService.activateTab(
+              previouslyActiveTabId,
+              this.withExtensionAvailability()
+            );
+          }
         } catch {
           // Best-effort only.
         }
       }
       if (typeof tabId === 'number') {
-        try {
-          const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
-          const openedTab = tabs.find(tab => tab.id === tabId);
-          if (openedTab) {
-            payload = {
-              url: openedTab.url || url,
-              title: openedTab.title || '',
-            };
-          }
-        } catch {
-          // Best-effort metadata enrichment only.
+        const tabs =
+          tabsAfterOpen ??
+          (await this.chromeExtensionService
+            .listTabs(this.withExtensionAvailability())
+            .catch(() => []));
+        const openedTab = tabs.find(tab => tab.id === tabId);
+        if (openedTab) {
+          payload = {
+            url: openedTab.url || url,
+            title: openedTab.title || '',
+          };
         }
       }
     } else {
@@ -1273,18 +1308,28 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         }
         const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
         const created = tabs.find(tab => tab.id === openResult.tabId);
-        if (!shouldActivate && typeof previouslyActiveTabId === 'number') {
+        const activeAfterOpenTabId = tabs.find(tab => tab.active)?.id;
+        let restoredTabId: number | undefined;
+        if (
+          !shouldActivate &&
+          typeof previouslyActiveTabId === 'number' &&
+          activeAfterOpenTabId === openResult.tabId &&
+          previouslyActiveTabId !== openResult.tabId
+        ) {
           await this.chromeExtensionService.activateTab(
             previouslyActiveTabId,
             this.withExtensionAvailability()
           );
+          restoredTabId = previouslyActiveTabId;
         }
 
-        if (shouldActivate || typeof previouslyActiveTabId !== 'number') {
-          this.updateExtensionSessionTab(sessionId, openResult.tabId);
-        } else {
-          this.updateExtensionSessionTab(sessionId, previouslyActiveTabId);
-        }
+        const sessionTabId = shouldActivate
+          ? openResult.tabId
+          : (restoredTabId ??
+            (typeof activeAfterOpenTabId === 'number'
+              ? activeAfterOpenTabId
+              : (previouslyActiveTabId ?? openResult.tabId)));
+        this.updateExtensionSessionTab(sessionId, sessionTabId);
 
         return {
           success: true,

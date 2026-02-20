@@ -798,7 +798,7 @@ const ensureAudioInputVisible = async (
   };
 };
 
-const forceForegroundForFileUploadRetry = async (windowId: string): Promise<void> => {
+const retrySunoNavigationForFileUpload = async (windowId: string): Promise<void> => {
   const info = await getPageInfo(windowId, 'Resolve Suno URL before upload retry');
   const url = info.url && info.url.startsWith(BASE_URL) ? info.url : `${BASE_URL}/create`;
   await runTool({
@@ -808,11 +808,11 @@ const forceForegroundForFileUploadRetry = async (windowId: string): Promise<void
       windowId,
       url,
       timeout_ms: NAVIGATION_TIMEOUT_MS,
-      openInBackground: false,
-      background: false,
-      active: true,
+      openInBackground: true,
+      background: true,
+      active: false,
     },
-    reason: 'Temporarily activate Suno tab for file upload retry',
+    reason: 'Retry Suno navigation for file upload without forcing focus',
     timeoutMs: 90000,
   });
   await sleep(500);
@@ -986,13 +986,13 @@ const selectAudioInputFile = async (
     };
   };
 
-  let foregroundRecoveryUsed = false;
+  let navigationRetryUsed = false;
   for (const selector of selectors) {
     try {
       let attempt = await attemptSelectOnSelector(selector);
-      if (!attempt.selected && /not allowed/i.test(attempt.errorText) && !foregroundRecoveryUsed) {
-        foregroundRecoveryUsed = true;
-        await forceForegroundForFileUploadRetry(windowId);
+      if (!attempt.selected && /not allowed/i.test(attempt.errorText) && !navigationRetryUsed) {
+        navigationRetryUsed = true;
+        await retrySunoNavigationForFileUpload(windowId);
         attempt = await attemptSelectOnSelector(selector);
       }
       if (attempt.selected) {
@@ -1008,10 +1008,10 @@ const selectAudioInputFile = async (
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      if (/not allowed/i.test(message) && !foregroundRecoveryUsed) {
+      if (/not allowed/i.test(message) && !navigationRetryUsed) {
         try {
-          foregroundRecoveryUsed = true;
-          await forceForegroundForFileUploadRetry(windowId);
+          navigationRetryUsed = true;
+          await retrySunoNavigationForFileUpload(windowId);
           const retry = await attemptSelectOnSelector(selector);
           if (retry.selected) {
             return { selected: true, selector };

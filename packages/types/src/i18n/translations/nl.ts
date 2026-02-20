@@ -100,7 +100,7 @@ export const nl = {
         about: 'Over',
         profile: 'Profiel',
         notifications: 'Meldingen',
-        chat: 'Chat',
+        chat: 'Chats',
         history: 'Geschiedenis',
         favorites: 'Favorieten',
         recent: 'Recent',

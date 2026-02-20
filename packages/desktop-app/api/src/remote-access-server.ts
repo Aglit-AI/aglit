@@ -52,6 +52,7 @@ import {
   RemoteAccessService,
 } from './services/remote/remote-access-service.js';
 import { RemoteSessionService } from './services/remote/remote-session-service.js';
+import { PushNotificationService } from './services/remote/push-notification-service.js';
 import { SystemSettingsService } from './services/system-settings-service.js';
 import { resolveDesktopDistDir } from './utils/dist-path-resolver.js';
 import {
@@ -1249,6 +1250,54 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
 
     await proxyRequestToMainServer(req, res);
+  });
+
+  // Encrypted notification image blobs fetched by mobile notification extensions.
+  // These blobs are already E2E encrypted per device and are unlocked client-side only.
+  app.get('/notification-assets/:assetId', async (req: any, res: any) => {
+    try {
+      const assetIdRaw = typeof req.params?.assetId === 'string' ? req.params.assetId : '';
+      const tokenRaw = req.query?.token;
+      const token =
+        typeof tokenRaw === 'string'
+          ? tokenRaw
+          : Array.isArray(tokenRaw)
+            ? tokenRaw.find(value => typeof value === 'string')
+            : null;
+
+      const assetId = assetIdRaw.trim();
+      const tokenValue = (token ?? '').trim();
+      if (!assetId || !tokenValue) {
+        return res.status(400).json({
+          error: 'bad_request',
+          message: 'assetId and token are required',
+        });
+      }
+
+      const pushNotificationService = container.resolve(PushNotificationService);
+      const encryptedAsset = pushNotificationService.getEncryptedNotificationAsset(
+        assetId,
+        tokenValue
+      );
+      if (!encryptedAsset) {
+        return res.status(404).json({
+          error: 'not_found',
+          message: 'Encrypted notification asset not found',
+        });
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('X-Aglit-Encrypted-Blob', '1');
+      return res.status(200).json(encryptedAsset);
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to serve encrypted notification asset:', error);
+      return res.status(500).json({
+        error: 'server_error',
+        message:
+          error instanceof Error ? error.message : 'Failed to serve encrypted notification asset',
+      });
+    }
   });
 
   // Proxy root-level /session-assets requests (requires API key)

@@ -158,7 +158,7 @@ export const en = {
         about: 'About',
         profile: 'Profile',
         notifications: 'Notifications',
-        chat: 'Chat',
+        chat: 'Chats',
         history: 'History',
         favorites: 'Favorites',
         recent: 'Recent',

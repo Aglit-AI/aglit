@@ -1008,7 +1008,17 @@ type ConversationSummary = components['schemas']['RemoteConversationSummary'] & 
   lastActivity: string;
   toolExecutionCount?: number;
   hasErrors?: boolean;
+  recentPreviewFramePath?: string;
+  previewFramePath?: string;
   status?: 'active' | 'paused' | 'completed';
+  sessionContext?: {
+    recentPreviewFramePath?: string;
+    recentPreviewFirstMessage?: string;
+    recentPreviewLatestMessage?: string;
+    recentPreviewLatestKind?: string;
+    recentPreviewLatestIsReasoning?: boolean;
+    [key: string]: unknown;
+  };
 };
 
 type BuildShortcut = {
@@ -1395,6 +1405,170 @@ const toAbsoluteUrl = (value?: string | null): string | null => {
   }
 };
 
+const SESSION_ASSET_URI_PREFIX_REGEX = /^aglit-ai(?:-dev)?:\/\/session\//i;
+const REMOTE_USER_API_SESSION_ASSET_PREFIX_REGEX = /^\/remote-access\/user\/api\/session-assets\//i;
+const REMOTE_USER_SESSION_ASSET_PREFIX_REGEX = /^\/remote-access\/user\/session-assets\//i;
+const ROOT_SESSION_ASSET_PREFIX_REGEX = /^\/session-assets\//i;
+const SESSION_ASSET_AGENT_PATH_REGEX = /\/session-assets\/([^/]+)\/([^/]+)\/.+/i;
+
+const firstNonEmptyString = (...candidates: unknown[]): string | null => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return null;
+};
+
+const truncatePreviewDebugText = (value: unknown, maxLength = 96): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const collapsed = value.replace(/\s+/g, ' ').trim();
+  if (!collapsed) {
+    return undefined;
+  }
+  if (collapsed.length <= maxLength) {
+    return collapsed;
+  }
+  return `${collapsed.slice(0, Math.max(1, maxLength - 3)).trimEnd()}...`;
+};
+
+const normalizeSessionAssetPathForMobile = (value: string): string => {
+  if (REMOTE_USER_API_SESSION_ASSET_PREFIX_REGEX.test(value)) {
+    return value;
+  }
+  if (REMOTE_USER_SESSION_ASSET_PREFIX_REGEX.test(value)) {
+    return value.replace(
+      REMOTE_USER_SESSION_ASSET_PREFIX_REGEX,
+      '/remote-access/user/api/session-assets/'
+    );
+  }
+  if (ROOT_SESSION_ASSET_PREFIX_REGEX.test(value)) {
+    return `/remote-access/user/api${value}`;
+  }
+  return value;
+};
+
+const decodeUriComponentSafe = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const resolveSessionAssetAgentIdFromUrl = (value: string): string | null => {
+  try {
+    const parsed = new URL(value, CHAT_HOST_URL);
+    const match = parsed.pathname.match(SESSION_ASSET_AGENT_PATH_REGEX);
+    if (!match || !match[1]) {
+      return null;
+    }
+    const decoded = decodeUriComponentSafe(match[1]).trim();
+    return decoded.length > 0 ? decoded : null;
+  } catch {
+    return null;
+  }
+};
+
+const toMobileSessionPreviewUrl = (value?: string | null): string | null => {
+  if (!value || typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let normalized = trimmed;
+  if (SESSION_ASSET_URI_PREFIX_REGEX.test(normalized)) {
+    normalized = `/session-assets/${normalized.replace(SESSION_ASSET_URI_PREFIX_REGEX, '')}`;
+  }
+  normalized = normalizeSessionAssetPathForMobile(normalized);
+
+  try {
+    const url = new URL(normalized, CHAT_HOST_URL);
+    url.pathname = normalizeSessionAssetPathForMobile(url.pathname);
+    return url.toString();
+  } catch {
+    return toAbsoluteUrl(normalized);
+  }
+};
+
+const resolveConversationPreviewFramePath = (
+  conversation?: ConversationSummary | null
+): string | null => {
+  if (!conversation) {
+    return null;
+  }
+  const record = conversation as Record<string, unknown>;
+  return firstNonEmptyString(
+    conversation.sessionContext?.recentPreviewFramePath,
+    conversation.recentPreviewFramePath,
+    conversation.previewFramePath,
+    record.latestPreviewFramePath,
+    record.latestFramePath
+  );
+};
+
+type RecentConversationPreviewParts = {
+  firstMessage: string | null;
+  latestMessage: string | null;
+  latestIsReasoning: boolean;
+  fallbackText: string | null;
+};
+
+const resolveConversationPreviewParts = (
+  conversation?: ConversationSummary | null
+): RecentConversationPreviewParts => {
+  if (!conversation) {
+    return {
+      firstMessage: null,
+      latestMessage: null,
+      latestIsReasoning: false,
+      fallbackText: null,
+    };
+  }
+
+  const sessionContextRecord =
+    conversation.sessionContext && typeof conversation.sessionContext === 'object'
+      ? (conversation.sessionContext as Record<string, unknown>)
+      : undefined;
+  let firstMessage = firstNonEmptyString(conversation.sessionContext?.recentPreviewFirstMessage);
+  let latestMessage = firstNonEmptyString(
+    conversation.sessionContext?.recentPreviewLatestMessage,
+    typeof sessionContextRecord?.lastDialogContent === 'string'
+      ? sessionContextRecord.lastDialogContent
+      : null
+  );
+  const fallbackText = firstNonEmptyString(conversation.preview);
+  if ((!firstMessage || !latestMessage) && fallbackText && fallbackText.includes('->')) {
+    const separatorIndex = fallbackText.indexOf('->');
+    if (separatorIndex > 0 && separatorIndex < fallbackText.length - 2) {
+      const parsedFirst = fallbackText.slice(0, separatorIndex).trim();
+      const parsedLatest = fallbackText.slice(separatorIndex + 2).trim();
+      if (!firstMessage && parsedFirst.length > 0) {
+        firstMessage = parsedFirst;
+      }
+      if (!latestMessage && parsedLatest.length > 0) {
+        latestMessage = parsedLatest;
+      }
+    }
+  }
+
+  return {
+    firstMessage,
+    latestMessage,
+    latestIsReasoning: conversation.sessionContext?.recentPreviewLatestIsReasoning === true,
+    fallbackText,
+  };
+};
+
 type SlideOverSide = 'left' | 'right' | 'bottom';
 
 type SlideOverProps = {
@@ -1579,6 +1753,20 @@ export default function App(): React.JSX.Element {
   const [isLoadingMoreChats, setIsLoadingMoreChats] = useState(false);
   const chatFetchInFlightRef = useRef(false);
   const [chatPage, setChatPage] = useState(0);
+  const [chatPreviewImageBySessionId, setChatPreviewImageBySessionId] = useState<
+    Record<string, string>
+  >({});
+  const chatPreviewImageCacheRef = useRef<Record<string, string>>({});
+  const previewDebug = useCallback((message: string, details?: Record<string, unknown>) => {
+    if (!__DEV__) {
+      return;
+    }
+    if (details) {
+      console.log(`[preview] ${message}`, details);
+      return;
+    }
+    console.log(`[preview] ${message}`);
+  }, []);
 
   // Anywhere Access setup dialog state (native 2FA)
   const showAnywhereAccessDialog = useAnywhereAccessStore(state => state.showAnywhereAccessDialog);
@@ -4000,6 +4188,215 @@ export default function App(): React.JSX.Element {
       throw error;
     }
   }, []);
+
+  const ensurePreviewAesKey = useCallback((): Uint8Array | null => {
+    if (derivedAesKeyRef.current) {
+      return derivedAesKeyRef.current;
+    }
+    const encryptionKeys = encryptionKeysRef.current;
+    if (!encryptionKeys?.privateKeyBase64 || !encryptionKeys?.serverPublicKeyBase64) {
+      return null;
+    }
+    try {
+      const aesKey = deriveAESKey(
+        encryptionKeys.privateKeyBase64,
+        encryptionKeys.serverPublicKeyBase64
+      );
+      derivedAesKeyRef.current = aesKey;
+      return aesKey;
+    } catch (error) {
+      console.warn('[preview] Failed to derive AES key for preview image:', error);
+      return null;
+    }
+  }, []);
+
+  const buildPreviewAssetHeaders = useCallback((): Record<string, string> => {
+    const token = accessTokenRef.current;
+    if (!token) {
+      return {};
+    }
+
+    const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+    const headers: Record<string, string> = {
+      Authorization: bearerToken,
+      'X-Aglit-Authorization': bearerToken,
+    };
+
+    const remoteSessionToken = remoteSessionTokenRef.current;
+    if (remoteSessionToken && remoteSessionToken.length > 0) {
+      headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+    }
+
+    const signingKeys = signingKeysRef.current;
+    if (signingKeys?.privateKeyBase64) {
+      try {
+        const nonce = generateNonce();
+        const signature = signRequestWithKey(
+          signingKeys.privateKeyBase64,
+          {},
+          nonce,
+          signingKeys.algorithm ?? 'Ed25519'
+        );
+        headers['x-aglit-request-nonce'] = nonce;
+        headers['x-aglit-request-signature'] = signature;
+      } catch (error) {
+        console.warn('[preview] Failed to sign preview image request:', error);
+      }
+    }
+
+    return headers;
+  }, []);
+
+  const fetchChatPreviewDataUrl = useCallback(
+    async (previewUrl: string): Promise<string | null> => {
+      if (!previewUrl) {
+        return null;
+      }
+
+      const previewUrlWithDevice = appendRemoteAccessDeviceId(previewUrl);
+      const previewUrlWithRouting = (() => {
+        try {
+          const parsed = new URL(previewUrlWithDevice);
+          if (!parsed.searchParams.has('agentId')) {
+            const agentId = resolveSessionAssetAgentIdFromUrl(previewUrlWithDevice);
+            if (agentId) {
+              parsed.searchParams.set('agentId', agentId);
+            }
+          }
+          if (!parsed.searchParams.has('previewSource')) {
+            parsed.searchParams.set('previewSource', 'mobile_recent_chats');
+          }
+          return parsed.toString();
+        } catch {
+          return previewUrlWithDevice;
+        }
+      })();
+      const requestHeaders = buildPreviewAssetHeaders();
+
+      previewDebug('requesting preview asset', {
+        url: previewUrlWithRouting,
+        hasAuthHeader: Boolean(requestHeaders.Authorization),
+        hasRemoteSession: Boolean(requestHeaders['X-Aglit-Remote-Session']),
+      });
+
+      let response: Response;
+      try {
+        response = await fetch(previewUrlWithRouting, {
+          method: 'GET',
+          headers: requestHeaders,
+        });
+      } catch (error) {
+        console.warn('[preview] Failed to fetch preview image:', error, previewUrlWithRouting);
+        return null;
+      }
+
+      if (!response.ok) {
+        console.warn('[preview] Preview image request failed', {
+          status: response.status,
+          url: previewUrlWithRouting,
+        });
+        return null;
+      }
+
+      const responseClone = response.clone();
+      const responseEncrypted = response.headers.get('x-aglit-encrypted') === '1';
+      const contentTypeHeader = response.headers.get('content-type') ?? '';
+      const normalizedContentType = contentTypeHeader.split(';')[0]?.trim() || 'image/png';
+      previewDebug('preview asset response', {
+        url: previewUrlWithRouting,
+        status: response.status,
+        encrypted: responseEncrypted,
+        contentType: contentTypeHeader || null,
+      });
+
+      if (responseEncrypted || contentTypeHeader.includes('application/json')) {
+        const payload = await response.json().catch(() => null);
+        const decryptedPayload = isEncryptedEnvelope(payload)
+          ? (() => {
+              const aesKey = ensurePreviewAesKey();
+              if (!aesKey) {
+                console.warn('[preview] Missing AES key for encrypted preview payload', {
+                  url: previewUrlWithRouting,
+                });
+                return null;
+              }
+              try {
+                return decryptPayload(aesKey, payload);
+              } catch (error) {
+                console.warn('[preview] Failed to decrypt preview image payload:', error);
+                return null;
+              }
+            })()
+          : payload;
+
+        const binaryPayload =
+          decryptedPayload && typeof decryptedPayload === 'object'
+            ? (decryptedPayload as Record<string, unknown>)
+            : null;
+        if (
+          !binaryPayload ||
+          binaryPayload._binary !== true ||
+          typeof binaryPayload.data !== 'string'
+        ) {
+          try {
+            const arrayBuffer = await responseClone.arrayBuffer();
+            if (arrayBuffer.byteLength > 0) {
+              return `data:${normalizedContentType};base64,${arrayBufferToBase64(arrayBuffer)}`;
+            }
+          } catch (fallbackError) {
+            console.warn('[preview] Binary fallback failed for preview payload:', fallbackError, {
+              url: previewUrlWithRouting,
+              responseEncrypted,
+              contentTypeHeader,
+            });
+          }
+          console.warn('[preview] Preview payload missing binary frame data', {
+            url: previewUrlWithRouting,
+            responseEncrypted,
+            contentTypeHeader,
+            hasPayload: !!payload,
+            decryptedType: decryptedPayload === null ? 'null' : typeof decryptedPayload,
+          });
+          return null;
+        }
+
+        const payloadContentType =
+          typeof binaryPayload.contentType === 'string' &&
+          binaryPayload.contentType.trim().length > 0
+            ? binaryPayload.contentType.trim()
+            : normalizedContentType;
+        const dataUrl = `data:${payloadContentType};base64,${binaryPayload.data}`;
+        previewDebug('decoded preview payload', {
+          url: previewUrlWithRouting,
+          payloadContentType,
+          dataLength: binaryPayload.data.length,
+          dataUrlLength: dataUrl.length,
+          fromEncryptedEnvelope: isEncryptedEnvelope(payload),
+        });
+        return dataUrl;
+      }
+
+      try {
+        const arrayBuffer = await response.arrayBuffer();
+        if (arrayBuffer.byteLength === 0) {
+          return null;
+        }
+        const base64 = arrayBufferToBase64(arrayBuffer);
+        const dataUrl = `data:${normalizedContentType};base64,${base64}`;
+        previewDebug('decoded raw preview bytes', {
+          url: previewUrlWithRouting,
+          contentType: normalizedContentType,
+          byteLength: arrayBuffer.byteLength,
+          dataUrlLength: dataUrl.length,
+        });
+        return dataUrl;
+      } catch (error) {
+        console.warn('[preview] Failed to read preview image bytes:', error);
+        return null;
+      }
+    },
+    [appendRemoteAccessDeviceId, buildPreviewAssetHeaders, ensurePreviewAesKey, previewDebug]
+  );
 
   /**
    * Build a complete signed and optionally encrypted request.
@@ -6815,9 +7212,33 @@ true;
           : Array.isArray(data?.summaries)
             ? data.summaries
             : [];
+        previewDebug('recent chats raw payload', {
+          requestedLimit: effectiveLimit,
+          rawCount: listRaw.length,
+          totalCount: typeof data?.totalCount === 'number' ? data.totalCount : null,
+          usedConversationsArray: Array.isArray(data?.conversations),
+          usedSummariesArray: Array.isArray(data?.summaries),
+          withPreviewText: listRaw.filter(conv => typeof (conv as any)?.preview === 'string')
+            .length,
+          withRecentPreviewFramePath: listRaw.filter(
+            conv =>
+              typeof (conv as any)?.sessionContext?.recentPreviewFramePath === 'string' ||
+              typeof (conv as any)?.recentPreviewFramePath === 'string'
+          ).length,
+          withLatestPreviewMessage: listRaw.filter(
+            conv => typeof (conv as any)?.sessionContext?.recentPreviewLatestMessage === 'string'
+          ).length,
+        });
 
         const normalized: ConversationSummary[] = listRaw.map(conv => {
           const rawStatus = (conv as { status?: string }).status;
+          const previewFramePath = firstNonEmptyString(
+            (conv as any)?.sessionContext?.recentPreviewFramePath,
+            (conv as any)?.recentPreviewFramePath,
+            (conv as any)?.previewFramePath,
+            (conv as any)?.latestPreviewFramePath,
+            (conv as any)?.latestFramePath
+          );
           const status =
             rawStatus === 'active' || rawStatus === 'paused' || rawStatus === 'completed'
               ? rawStatus
@@ -6837,7 +7258,35 @@ true;
             preview: (conv as any).preview ?? null,
             hasErrors: (conv as any).hasErrors ?? false,
             status,
+            sessionContext: (conv as any).sessionContext ?? undefined,
+            ...(previewFramePath ? { recentPreviewFramePath: previewFramePath } : {}),
           };
+        });
+        const normalizedPreviewSamples = normalized.slice(0, 12).map(conversation => {
+          const previewParts = resolveConversationPreviewParts(conversation);
+          const previewFramePath = resolveConversationPreviewFramePath(conversation);
+          return {
+            sessionId: conversation.id,
+            title: truncatePreviewDebugText(conversation.title, 72),
+            firstMessage: truncatePreviewDebugText(previewParts.firstMessage),
+            latestMessage: truncatePreviewDebugText(previewParts.latestMessage),
+            latestIsReasoning: previewParts.latestIsReasoning,
+            fallbackPreview: truncatePreviewDebugText(previewParts.fallbackText),
+            framePath: previewFramePath,
+          };
+        });
+        previewDebug('recent chats normalized preview diagnostics', {
+          normalizedCount: normalized.length,
+          withLatestMessage: normalized.filter(conversation =>
+            Boolean(resolveConversationPreviewParts(conversation).latestMessage)
+          ).length,
+          withFirstMessage: normalized.filter(conversation =>
+            Boolean(resolveConversationPreviewParts(conversation).firstMessage)
+          ).length,
+          withFramePath: normalized.filter(conversation =>
+            Boolean(resolveConversationPreviewFramePath(conversation))
+          ).length,
+          samples: normalizedPreviewSamples,
         });
 
         normalized.sort((a, b) => {
@@ -6933,6 +7382,7 @@ true;
       refreshAccessTokenSafely,
       resetRemoteAccessCredentials,
       applyRemoteSessionForDevice,
+      previewDebug,
     ]
   );
 
@@ -8841,7 +9291,6 @@ true;
     const start = chatPage * CHAT_PAGE_SIZE;
     return chats.slice(start, start + CHAT_PAGE_SIZE);
   }, [chats, chatPage]);
-  const displayedChatTotal = totalChatCount > 0 ? totalChatCount : chats.length;
   const chatRangeStart = paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + 1;
   const chatRangeEnd =
     paginatedChats.length === 0 ? 0 : chatPage * CHAT_PAGE_SIZE + paginatedChats.length;
@@ -8854,6 +9303,96 @@ true;
   }, [chatFetchLimit, chats.length, totalChatCount]);
   const reachedLastLoadedChatPage = chatPage >= totalChatPages - 1 || paginatedChats.length === 0;
   const isOnLastChatPage = reachedLastLoadedChatPage && !hasMoreChatsAvailable;
+
+  useEffect(() => {
+    chatPreviewImageCacheRef.current = {};
+    setChatPreviewImageBySessionId({});
+  }, [accessTokenVersion, remoteSessionCookieResetKey, activeRemoteDeviceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const visibleChats = chats.slice(0, Math.max(chatFetchLimit, CHAT_FETCH_LIMIT));
+    if (visibleChats.length === 0) {
+      setChatPreviewImageBySessionId({});
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    void (async () => {
+      previewDebug('recent chats preview-image batch start', {
+        visibleChats: visibleChats.length,
+        chatFetchLimit,
+      });
+      const updates = await Promise.all(
+        visibleChats.map(async conversation => {
+          const recentPreviewFramePath = resolveConversationPreviewFramePath(conversation);
+          const previewImageUrl = toMobileSessionPreviewUrl(recentPreviewFramePath);
+          if (!previewImageUrl) {
+            return {
+              sessionId: conversation.id,
+              dataUrl: null as string | null,
+              framePath: recentPreviewFramePath,
+              previewImageUrl: null as string | null,
+            };
+          }
+
+          const cached = chatPreviewImageCacheRef.current[previewImageUrl];
+          if (cached) {
+            return {
+              sessionId: conversation.id,
+              dataUrl: cached,
+              framePath: recentPreviewFramePath,
+              previewImageUrl,
+              source: 'cache' as const,
+            };
+          }
+
+          const fetched = await fetchChatPreviewDataUrl(previewImageUrl);
+          if (fetched) {
+            chatPreviewImageCacheRef.current[previewImageUrl] = fetched;
+          }
+          return {
+            sessionId: conversation.id,
+            dataUrl: fetched,
+            framePath: recentPreviewFramePath,
+            previewImageUrl,
+            source: 'network' as const,
+          };
+        })
+      );
+
+      if (cancelled) {
+        return;
+      }
+
+      const nextBySessionId: Record<string, string> = {};
+      for (const update of updates) {
+        if (update.dataUrl) {
+          nextBySessionId[update.sessionId] = update.dataUrl;
+        }
+      }
+      const missingPreviewUpdates = updates
+        .filter(update => !update.dataUrl)
+        .slice(0, 12)
+        .map(update => ({
+          sessionId: update.sessionId,
+          framePath: update.framePath,
+          previewImageUrl: update.previewImageUrl,
+        }));
+      previewDebug('recent chats preview-image batch done', {
+        visibleChats: visibleChats.length,
+        resolvedImages: Object.keys(nextBySessionId).length,
+        missingImages: updates.length - Object.keys(nextBySessionId).length,
+        missingSamples: missingPreviewUpdates,
+      });
+      setChatPreviewImageBySessionId(nextBySessionId);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [chats, chatFetchLimit, fetchChatPreviewDataUrl, previewDebug]);
 
   const ensureRemoteSessionForDevice = useCallback(
     (deviceId: string | null) => {
@@ -9149,6 +9688,7 @@ true;
           {!showSearchResults && !chatsLoading && !chatsError && chats.length > 0 ? (
             <FlatList
               data={chats}
+              extraData={chatPreviewImageBySessionId}
               keyExtractor={item => `${item.agentId}:${item.id}`}
               contentContainerStyle={styles.drawerContent}
               showsVerticalScrollIndicator={false}
@@ -9156,15 +9696,6 @@ true;
               onEndReachedThreshold={0.3}
               ListHeaderComponent={
                 <View style={styles.drawerSection}>
-                  <View style={styles.drawerSectionHeaderRow}>
-                    <View style={styles.drawerSectionHeader}>
-                      {displayedChatTotal > 0 ? (
-                        <Text style={styles.drawerSectionSubtitle}>
-                          {displayedChatTotal} conversations
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
                   <View style={styles.searchContainer}>
                     <View style={styles.searchInputWrapper}>
                       <Search size={16} color="#64748b" style={styles.searchIcon} />
@@ -9206,43 +9737,112 @@ true;
                 const isPaused = conversation.status === 'paused' || sseSession?.hasPendingApproval;
                 const isActive =
                   conversation.status === 'active' || sseSession?.status === 'active';
+                const previewImageDataUrl = chatPreviewImageBySessionId[conversation.id];
+                const previewParts = resolveConversationPreviewParts(conversation);
+                const hasPreviewText = Boolean(
+                  previewParts.firstMessage ||
+                  previewParts.latestMessage ||
+                  previewParts.fallbackText
+                );
                 return (
                   <TouchableOpacity
                     style={styles.menuItem}
                     onPress={() => openConversationChat(conversation)}
                   >
-                    <View style={styles.menuItemIcon}>
-                      {isPaused ? (
-                        <AlertTriangle size={18} color="#fbbf24" strokeWidth={2.2} />
-                      ) : isActive ? (
-                        <View style={styles.activeIndicator}>
-                          <View style={[styles.activeDot, styles.activeDot1]} />
-                          <View style={[styles.activeDot, styles.activeDot2]} />
-                          <View style={[styles.activeDot, styles.activeDot3]} />
-                        </View>
-                      ) : (
-                        <MessageSquare size={18} color="#38bdf8" strokeWidth={2.2} />
-                      )}
-                    </View>
                     <View style={styles.menuItemContent}>
-                      <Text style={styles.menuItemTitle}>
-                        {conversation.title || conversation.agentName || 'Untitled chat'}
-                      </Text>
-                      {conversation.preview ? (
-                        <Text style={styles.menuItemSubtitle} numberOfLines={2}>
-                          {stripPastedTags(conversation.preview)}
+                      <View style={styles.menuItemTitleRow}>
+                        <View style={styles.menuItemTitleIcon}>
+                          {isPaused ? (
+                            <AlertTriangle size={14} color="#fbbf24" strokeWidth={2.2} />
+                          ) : isActive ? (
+                            <View style={styles.activeIndicator}>
+                              <View style={[styles.activeDot, styles.activeDot1]} />
+                              <View style={[styles.activeDot, styles.activeDot2]} />
+                              <View style={[styles.activeDot, styles.activeDot3]} />
+                            </View>
+                          ) : (
+                            <MessageSquare size={14} color="#38bdf8" strokeWidth={2.2} />
+                          )}
+                        </View>
+                        <Text style={styles.menuItemTitle} numberOfLines={1}>
+                          {conversation.title || conversation.agentName || 'Untitled chat'}
                         </Text>
-                      ) : null}
+                      </View>
                       <View style={styles.menuItemMetaRow}>
                         <Text style={styles.menuItemMeta}>
                           {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
                         </Text>
                         {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
                         {isActive && !isPaused && <Text style={styles.runningLabel}>Running</Text>}
-                        {conversation.hasErrors && <Text style={styles.errorLabel}>Errors</Text>}
                       </View>
+                      {hasPreviewText ? (
+                        previewParts.firstMessage &&
+                        previewParts.latestMessage &&
+                        previewParts.latestMessage !== previewParts.firstMessage ? (
+                          <View style={styles.menuItemPreviewTextGroup}>
+                            <Text style={styles.menuItemSubtitle} numberOfLines={1}>
+                              {stripPastedTags(previewParts.firstMessage)}
+                            </Text>
+                            <Text
+                              style={[
+                                styles.menuItemSubtitle,
+                                previewParts.latestIsReasoning
+                                  ? styles.menuItemSubtitleItalic
+                                  : undefined,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {`-> ${stripPastedTags(previewParts.latestMessage)}`}
+                            </Text>
+                          </View>
+                        ) : (
+                          <Text
+                            style={[
+                              styles.menuItemSubtitle,
+                              previewParts.latestIsReasoning
+                                ? styles.menuItemSubtitleItalic
+                                : undefined,
+                            ]}
+                            numberOfLines={2}
+                          >
+                            {stripPastedTags(
+                              previewParts.latestMessage ?? previewParts.fallbackText ?? ''
+                            )}
+                          </Text>
+                        )
+                      ) : null}
                     </View>
-                    <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
+                    <View style={styles.menuItemPreview}>
+                      {previewImageDataUrl ? (
+                        <Image
+                          source={{ uri: previewImageDataUrl }}
+                          style={styles.menuItemPreviewImage}
+                          resizeMode="cover"
+                          onLoadStart={() => {
+                            previewDebug('image load start', {
+                              sessionId: conversation.id,
+                              dataUrlLength: previewImageDataUrl.length,
+                            });
+                          }}
+                          onLoad={() => {
+                            previewDebug('image load success', {
+                              sessionId: conversation.id,
+                            });
+                          }}
+                          onError={event => {
+                            console.warn('[preview] image load error', {
+                              sessionId: conversation.id,
+                              error: event.nativeEvent.error,
+                              dataUrlLength: previewImageDataUrl.length,
+                            });
+                          }}
+                        />
+                      ) : (
+                        <View style={styles.menuItemPreviewFallback}>
+                          <MessageSquare size={14} color="#64748b" strokeWidth={2} />
+                        </View>
+                      )}
+                    </View>
                   </TouchableOpacity>
                 );
               }}
@@ -9253,16 +9853,6 @@ true;
               showsVerticalScrollIndicator={false}
             >
               <View style={styles.drawerSection}>
-                <View style={styles.drawerSectionHeaderRow}>
-                  <View style={styles.drawerSectionHeader}>
-                    {displayedChatTotal > 0 && !showSearchResults ? (
-                      <Text style={styles.drawerSectionSubtitle}>
-                        {displayedChatTotal} conversations
-                      </Text>
-                    ) : null}
-                  </View>
-                </View>
-
                 <View style={styles.searchContainer}>
                   <View style={styles.searchInputWrapper}>
                     <Search size={16} color="#64748b" style={styles.searchIcon} />
@@ -9338,7 +9928,6 @@ true;
                                 </Text>
                               </View>
                             </View>
-                            <ChevronRight size={18} color="#475569" strokeWidth={2.2} />
                           </TouchableOpacity>
                         );
                       })}
@@ -11706,14 +12295,28 @@ const styles = StyleSheet.create({
   },
   menuItem: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    alignItems: 'flex-start',
+    gap: 12,
     paddingVertical: 12,
     paddingHorizontal: 14,
     borderRadius: 12,
     backgroundColor: 'rgba(15,23,42,0.75)',
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.12)',
+  },
+  menuItemTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    paddingRight: 2,
+  },
+  menuItemTitleIcon: {
+    width: 16,
+    height: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+    flexShrink: 0,
   },
   menuItemIcon: {
     width: 28,
@@ -11725,16 +12328,48 @@ const styles = StyleSheet.create({
   },
   menuItemContent: {
     flex: 1,
+    paddingRight: 4,
+  },
+  menuItemPreview: {
+    width: 72,
+    height: 52,
+    borderRadius: 8,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.55)',
+    backgroundColor: 'rgba(15,23,42,0.8)',
+    marginLeft: 8,
+    alignSelf: 'flex-start',
+    marginTop: 1,
+  },
+  menuItemPreviewImage: {
+    width: '100%',
+    height: '100%',
+  },
+  menuItemPreviewFallback: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(15,23,42,0.8)',
   },
   menuItemTitle: {
     color: '#f8fafc',
     fontWeight: '600',
     fontSize: 14,
+    flexShrink: 1,
+    maxWidth: '84%',
   },
   menuItemSubtitle: {
-    marginTop: 0,
+    marginTop: 1,
     color: '#94a3b8',
     fontSize: 12,
+  },
+  menuItemPreviewTextGroup: {
+    marginTop: 1,
+    gap: 1,
+  },
+  menuItemSubtitleItalic: {
+    fontStyle: 'italic',
   },
   menuItemMeta: {
     marginTop: 1,
@@ -11756,11 +12391,6 @@ const styles = StyleSheet.create({
   runningLabel: {
     fontSize: 10,
     color: '#34d399',
-    fontWeight: '600',
-  },
-  errorLabel: {
-    fontSize: 10,
-    color: '#f87171',
     fontWeight: '600',
   },
   activeIndicator: {
@@ -11943,7 +12573,7 @@ const styles = StyleSheet.create({
   },
   // Search styles
   searchContainer: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingBottom: 12,
   },
   searchInputWrapper: {
@@ -11953,7 +12583,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.12)',
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     height: 44,
   },
   searchIcon: {
