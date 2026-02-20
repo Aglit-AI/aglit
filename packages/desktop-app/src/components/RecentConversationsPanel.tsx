@@ -6,6 +6,7 @@ import {
   ConversationSearchResult,
   P1ChatConversationSummary,
   SessionContext,
+  SessionConversation,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import {
@@ -18,6 +19,7 @@ import {
   Plug,
   Search,
   Sparkles,
+  User,
   X,
 } from 'lucide-react';
 
@@ -679,6 +681,56 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     if (hours < 24) return `${hours}h ago`;
     if (days < 7) return `${days}d ago`;
     return date.toLocaleDateString();
+  };
+
+  const isVisibleToolExecution = (tool: ToolExecutionRecord | null | undefined): boolean => {
+    if (!tool || typeof tool !== 'object') {
+      return false;
+    }
+    if (tool.hiddenFromConversation === true) {
+      return false;
+    }
+    const metadata =
+      tool.metadata && typeof tool.metadata === 'object'
+        ? (tool.metadata as Record<string, unknown>)
+        : null;
+    return !(
+      metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
+    );
+  };
+
+  const resolveToolExecutionCount = (
+    summary: P1ChatConversationSummary,
+    conversation?: SessionConversation
+  ): number => {
+    const liveVisibleCount = Array.isArray(conversation?.toolExecutions)
+      ? conversation.toolExecutions.filter((tool: ToolExecutionRecord) =>
+          isVisibleToolExecution(tool)
+        ).length
+      : 0;
+    if (liveVisibleCount > 0) {
+      return liveVisibleCount;
+    }
+
+    const rawSummaryCount = (summary as { toolExecutionCount?: unknown }).toolExecutionCount;
+    if (typeof rawSummaryCount === 'number' && Number.isFinite(rawSummaryCount)) {
+      return Math.max(0, Math.floor(rawSummaryCount));
+    }
+
+    const contextRecord =
+      summary.sessionContext && typeof summary.sessionContext === 'object'
+        ? (summary.sessionContext as Record<string, unknown>)
+        : null;
+    const rawContextCount = contextRecord?.totalToolCalls;
+    if (typeof rawContextCount === 'number' && Number.isFinite(rawContextCount)) {
+      return Math.max(0, Math.floor(rawContextCount));
+    }
+
+    return 0;
+  };
+
+  const formatToolExecutionCount = (count: number): string => {
+    return `${count} tool${count === 1 ? '' : 's'}`;
   };
 
   const displaySummaries = React.useMemo(() => {
@@ -1349,12 +1401,24 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   isActive ? 'Active session' : 'Session'
                 );
                 const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
+                const sessionConversation = conversations[summary.id];
                 const previewParts = resolveRecentConversationPreviewParts(summary);
                 const hasPreviewText = Boolean(
                   previewParts.firstMessage ||
                   previewParts.latestMessage ||
                   previewParts.fallbackText
                 );
+                const userPreviewText =
+                  previewParts.firstMessage ??
+                  previewParts.fallbackText ??
+                  previewParts.latestMessage;
+                const assistantPreviewText =
+                  previewParts.latestMessage ??
+                  previewParts.fallbackText ??
+                  previewParts.firstMessage;
+                const assistantLabel = sanitizeTitle(summary.agentName, 'Assistant');
+                const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
+                const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
 
                 return (
                   <button
@@ -1412,45 +1476,47 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           ) : null}
                         </div>
                         <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                          <span className="flex-shrink-0">{summary.agentName}</span>
-                          <span className="flex-shrink-0">•</span>
                           <span className="flex-shrink-0">
                             {formatRelativeTime(getLastMessageActivityMs(summary, activeEntry))}
                           </span>
-                          {metadata?.statusLabel && (
-                            <>
-                              <span className="flex-shrink-0">•</span>
-                              <span className="flex-shrink-0">{metadata.statusLabel}</span>
-                            </>
-                          )}
+                          <span className="flex-shrink-0">•</span>
+                          <span className="flex-shrink-0">{toolExecutionCountLabel}</span>
                         </div>
                         {hasPreviewText ? (
-                          previewParts.firstMessage &&
-                          previewParts.latestMessage &&
-                          previewParts.latestMessage !== previewParts.firstMessage ? (
-                            <div className="mt-0.5 space-y-0.5">
-                              <div className="text-[10px] text-slate-500 line-clamp-1">
-                                {stripPastedTags(previewParts.firstMessage)}
+                          <div className="mt-0.5 space-y-0.5">
+                            {userPreviewText ? (
+                              <div className="flex items-start gap-1 text-[10px] text-slate-500">
+                                <User
+                                  size={11}
+                                  className="mt-[1px] flex-shrink-0 text-slate-500/90"
+                                />
+                                <span className="line-clamp-1">
+                                  {stripPastedTags(userPreviewText)}
+                                </span>
                               </div>
+                            ) : null}
+                            {assistantPreviewText ? (
                               <div
-                                className={`text-[10px] text-slate-300/90 line-clamp-1 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                                className={`flex items-start gap-1 text-[10px] text-slate-300/90 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
                               >
-                                {`-> ${stripPastedTags(previewParts.latestMessage)}`}
+                                <Bot size={11} className="mt-[1px] flex-shrink-0 text-sky-300/90" />
+                                <span className="line-clamp-1">
+                                  {`${assistantLabel}: ${stripPastedTags(assistantPreviewText)}`}
+                                </span>
                               </div>
-                            </div>
-                          ) : (
-                            <div
-                              className={`text-[10px] text-slate-400/80 line-clamp-2 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
-                            >
-                              {stripPastedTags(
-                                previewParts.latestMessage ?? previewParts.fallbackText ?? ''
-                              )}
-                            </div>
-                          )
+                            ) : null}
+                            {!userPreviewText && !assistantPreviewText ? (
+                              <div
+                                className={`text-[10px] text-slate-400/80 line-clamp-1 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
+                              >
+                                {stripPastedTags(previewParts.fallbackText ?? '')}
+                              </div>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
-                      <div className="w-[64px] self-start flex-shrink-0 flex justify-center">
-                        <div className="h-[48px] w-[60px] overflow-hidden rounded-md border border-slate-700/70 bg-[linear-gradient(45deg,rgba(15,23,42,0.95)_25%,rgba(30,41,59,0.9)_25%,rgba(30,41,59,0.9)_50%,rgba(15,23,42,0.95)_50%,rgba(15,23,42,0.95)_75%,rgba(30,41,59,0.9)_75%,rgba(30,41,59,0.9))] bg-[length:10px_10px]">
+                      <div className="w-[80px] self-start flex-shrink-0 flex justify-center">
+                        <div className="h-[64px] w-[76px] overflow-hidden rounded-md border border-slate-700/70 bg-[linear-gradient(45deg,rgba(15,23,42,0.95)_25%,rgba(30,41,59,0.9)_25%,rgba(30,41,59,0.9)_50%,rgba(15,23,42,0.95)_50%,rgba(15,23,42,0.95)_75%,rgba(30,41,59,0.9)_75%,rgba(30,41,59,0.9))] bg-[length:10px_10px]">
                           {previewFrameSrc ? (
                             <SecureImage
                               src={previewFrameSrc}

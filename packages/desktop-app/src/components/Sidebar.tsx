@@ -48,7 +48,6 @@ import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { RecentConversationsPanel } from './RecentConversationsPanel';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
-import { SidebarCollapsibleSection } from './sidebar/SidebarCollapsibleSection';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
 interface SidebarProps {
@@ -362,18 +361,7 @@ export const Sidebar = memo(function Sidebar({
     };
   }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
 
-  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[230px]';
-
-  const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp'];
-
-  const isToolsSectionActive = toolsGroupViews.includes(currentView);
-  const [toolsExpanded, setToolsExpanded] = React.useState<boolean>(() => isToolsSectionActive);
-
-  React.useEffect(() => {
-    if (toolsGroupViews.includes(currentView)) {
-      setToolsExpanded(true);
-    }
-  }, [currentView]);
+  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[320px]';
 
   const toolsCategoryItems: Array<{
     view: View;
@@ -400,18 +388,8 @@ export const Sidebar = memo(function Sidebar({
       title: 'Third-party MCP integrations',
     },
   ];
-
-  const devicesGroupViews: View[] = ['devices', 'devices-smart-home', 'devices-printers'];
-  const isDevicesSectionActive = devicesGroupViews.includes(currentView);
-  const [devicesExpanded, setDevicesExpanded] = React.useState<boolean>(
-    () => isDevicesSectionActive
-  );
-
-  React.useEffect(() => {
-    if (devicesGroupViews.includes(currentView)) {
-      setDevicesExpanded(true);
-    }
-  }, [currentView]);
+  const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp'];
+  const isToolsSectionActive = toolsGroupViews.includes(currentView);
 
   const devicesCategoryItems: Array<{
     view: View;
@@ -438,18 +416,11 @@ export const Sidebar = memo(function Sidebar({
       title: 'Printers and print queue',
     },
   ];
+  const devicesGroupViews: View[] = ['devices', 'devices-smart-home', 'devices-printers'];
+  const isDevicesSectionActive = devicesGroupViews.includes(currentView);
 
   const securityGroupViews: View[] = ['security-sessions', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
-  const [securityExpanded, setSecurityExpanded] = React.useState<boolean>(
-    () => isSecuritySectionActive
-  );
-
-  React.useEffect(() => {
-    if (securityGroupViews.includes(currentView)) {
-      setSecurityExpanded(true);
-    }
-  }, [currentView]);
 
   const securityCategoryItems: Array<{
     view: View;
@@ -482,6 +453,78 @@ export const Sidebar = memo(function Sidebar({
       title: 'Managed terminal containers',
     },
   ];
+  const publishedAgentsBadge = hasPublishedAgents ? (
+    <span className="pointer-events-none absolute -right-1 -top-1 flex h-2.5 w-2.5 items-center justify-center">
+      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-60" />
+      <span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" />
+    </span>
+  ) : null;
+
+  const arcNavRows: Array<
+    Array<{
+      key: string;
+      view: View;
+      label: string;
+      Icon: SidebarIcon;
+      active: boolean;
+      title: string;
+      badge?: React.ReactNode;
+    }>
+  > = [
+    [
+      {
+        key: 'home',
+        view: 'home',
+        label: t('common.nav.home'),
+        Icon: Home,
+        active: isActiveView('home'),
+        title: t('common.nav.home'),
+      },
+      {
+        key: 'agents',
+        view: 'agents',
+        label: t('common.nav.agents'),
+        Icon: Bot,
+        active: isActiveView('agents'),
+        title: t('common.nav.agents'),
+        badge: publishedAgentsBadge,
+      },
+      {
+        key: 'tasks',
+        view: 'tasks',
+        label: t('common.nav.tasks'),
+        Icon: CalendarClock,
+        active: isActiveView('tasks'),
+        title: t('common.nav.tasks'),
+      },
+    ],
+    [
+      {
+        key: 'tools',
+        view: 'tools-builtin',
+        label: t('common.nav.tools'),
+        Icon: Wrench,
+        active: isToolsSectionActive,
+        title: t('common.nav.tools'),
+      },
+      {
+        key: 'skills',
+        view: 'skills',
+        label: t('common.nav.skills'),
+        Icon: BookOpen,
+        active: isActiveView('skills'),
+        title: t('common.nav.skills'),
+      },
+      {
+        key: 'devices',
+        view: 'devices',
+        label: t('common.nav.devices'),
+        Icon: Monitor,
+        active: isDevicesSectionActive,
+        title: t('common.nav.devices'),
+      },
+    ],
+  ];
 
   return (
     <>
@@ -505,123 +548,194 @@ export const Sidebar = memo(function Sidebar({
           )}
           */}
 
-          <nav className="space-y-1 px-1 pt-8">
-            <SidebarNavButton
-              collapsed={collapsed}
-              icon={Home}
-              label={t('common.nav.home')}
-              title={collapsed ? t('common.nav.home') : undefined}
-              active={isActiveView('home')}
-              onClick={() => onNavigate?.('home')}
-              className="hover:-translate-y-[1px]"
-            />
-            <SidebarNavButton
-              collapsed={collapsed}
-              icon={Bot}
-              label={t('common.nav.agents')}
-              title={collapsed ? t('common.nav.agents') : undefined}
-              active={isActiveView('agents')}
-              onClick={() => onNavigate?.('agents')}
-              className="hover:-translate-y-[1px]"
-              badge={
-                hasPublishedAgents ? (
-                  <span className="absolute -top-1 -right-1 flex h-2 w-2 items-center justify-center">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-60" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-green-400" />
-                  </span>
-                ) : undefined
-              }
-            />
-            <SidebarCollapsibleSection
-              collapsed={collapsed}
-              label={t('common.nav.tools')}
-              icon={Wrench}
-              expanded={toolsExpanded}
-              onToggle={() => {
-                if (collapsed) {
-                  onNavigate?.('tools-builtin');
-                  return;
-                }
-                setToolsExpanded(prev => {
-                  if (!prev && !isToolsSectionActive) {
-                    onNavigate?.('tools-builtin');
-                  }
-                  return !prev;
-                });
-              }}
-              items={toolsCategoryItems.map(item => ({
-                key: item.view,
-                label: item.label,
-                icon: item.Icon,
-                title: item.title,
-                active: isActiveView(item.view),
-                onClick: () => onNavigate?.(item.view),
-              }))}
-            />
-            <SidebarNavButton
-              collapsed={collapsed}
-              icon={BookOpen}
-              label={t('common.nav.skills')}
-              title={collapsed ? t('common.nav.skills') : undefined}
-              active={isActiveView('skills')}
-              onClick={() => onNavigate?.('skills')}
-              className="hover:-translate-y-[1px]"
-            />
-            <SidebarNavButton
-              collapsed={collapsed}
-              icon={CalendarClock}
-              label={t('common.nav.tasks')}
-              title={collapsed ? t('common.nav.tasks') : undefined}
-              active={isActiveView('tasks')}
-              onClick={() => onNavigate?.('tasks')}
-              className="hover:-translate-y-[1px]"
-            />
-            <SidebarCollapsibleSection
-              collapsed={collapsed}
-              label={t('common.nav.devices')}
-              icon={Monitor}
-              expanded={devicesExpanded}
-              onToggle={() => {
-                if (collapsed) {
-                  onNavigate?.('devices');
-                  return;
-                }
-                setDevicesExpanded(prev => {
-                  if (!prev && !isDevicesSectionActive) {
-                    onNavigate?.('devices');
-                  }
-                  return !prev;
-                });
-              }}
-              items={devicesCategoryItems.map(item => ({
-                key: item.view,
-                label: item.label,
-                icon: item.Icon,
-                title: item.title,
-                active: isActiveView(item.view),
-                onClick: () => onNavigate?.(item.view),
-              }))}
-            />
-            <SidebarCollapsibleSection
-              collapsed={collapsed}
-              label={t('common.nav.security')}
-              icon={Shield}
-              expanded={securityExpanded}
-              onToggle={() => {
-                if (collapsed) {
-                  return;
-                }
-                setSecurityExpanded(prev => !prev);
-              }}
-              items={securityCategoryItems.map(item => ({
-                key: item.view,
-                label: item.label,
-                icon: item.Icon,
-                title: item.title,
-                active: isActiveView(item.view),
-                onClick: () => onNavigate?.(item.view),
-              }))}
-            />
+          <nav className="space-y-2 px-2 pt-8">
+            {collapsed ? (
+              <div className="space-y-1">
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={Home}
+                  label={t('common.nav.home')}
+                  title={t('common.nav.home')}
+                  active={isActiveView('home')}
+                  onClick={() => onNavigate?.('home')}
+                  className="hover:-translate-y-[1px]"
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={Bot}
+                  label={t('common.nav.agents')}
+                  title={t('common.nav.agents')}
+                  active={isActiveView('agents')}
+                  onClick={() => onNavigate?.('agents')}
+                  className="hover:-translate-y-[1px]"
+                  badge={publishedAgentsBadge ?? undefined}
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={CalendarClock}
+                  label={t('common.nav.tasks')}
+                  title={t('common.nav.tasks')}
+                  active={isActiveView('tasks')}
+                  onClick={() => onNavigate?.('tasks')}
+                  className="hover:-translate-y-[1px]"
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={Wrench}
+                  label={t('common.nav.tools')}
+                  title={t('common.nav.tools')}
+                  active={isToolsSectionActive}
+                  onClick={() => onNavigate?.('tools-builtin')}
+                  className="hover:-translate-y-[1px]"
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={BookOpen}
+                  label={t('common.nav.skills')}
+                  title={t('common.nav.skills')}
+                  active={isActiveView('skills')}
+                  onClick={() => onNavigate?.('skills')}
+                  className="hover:-translate-y-[1px]"
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={Monitor}
+                  label={t('common.nav.devices')}
+                  title={t('common.nav.devices')}
+                  active={isDevicesSectionActive}
+                  onClick={() => onNavigate?.('devices')}
+                  className="hover:-translate-y-[1px]"
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
+                  icon={Shield}
+                  label={t('common.nav.security')}
+                  title={t('common.nav.security')}
+                  active={isSecuritySectionActive}
+                  onClick={() => onNavigate?.('security-sessions')}
+                  className="hover:-translate-y-[1px]"
+                />
+              </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  {arcNavRows.map((row, rowIndex) => (
+                    <div key={`arc-row-${rowIndex}`} className="grid grid-cols-3 gap-2">
+                      {row.map(item => (
+                        <button
+                          key={item.key}
+                          onClick={() => onNavigate?.(item.view)}
+                          title={item.title}
+                          className={`group relative h-[66px] rounded-2xl border p-2.5 text-left transition-all duration-200 ${
+                            item.active
+                              ? 'border-sky-400/45 bg-slate-800/95 text-white shadow-[0_8px_18px_rgba(14,116,144,0.24)]'
+                              : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
+                          }`}
+                        >
+                          <div className="flex h-full flex-col items-center justify-center gap-1.5">
+                            <span className="relative inline-flex">
+                              <item.Icon
+                                size={16}
+                                className="transition-transform group-hover:scale-105"
+                              />
+                              {item.badge}
+                            </span>
+                            <span className="truncate text-[11px] font-semibold leading-none">
+                              {item.label}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+
+                {isToolsSectionActive && (
+                  <div className="rounded-2xl border border-slate-800/80 bg-slate-900/45 p-1.5">
+                    <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                      Tool Types
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {toolsCategoryItems.map(item => (
+                        <button
+                          key={item.view}
+                          onClick={() => onNavigate?.(item.view)}
+                          title={item.title}
+                          className={`flex items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                            isActiveView(item.view)
+                              ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+                              : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
+                          }`}
+                        >
+                          <item.Icon size={12} />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {isDevicesSectionActive && (
+                  <div className="rounded-2xl border border-slate-800/80 bg-slate-900/45 p-1.5">
+                    <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                      Device Groups
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {devicesCategoryItems.map(item => (
+                        <button
+                          key={item.view}
+                          onClick={() => onNavigate?.(item.view)}
+                          title={item.title}
+                          className={`flex items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                            isActiveView(item.view)
+                              ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+                              : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
+                          }`}
+                        >
+                          <item.Icon size={12} />
+                          <span className="truncate">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-0.5">
+                  <button
+                    onClick={() => onNavigate?.('security-sessions')}
+                    className={`group flex w-full items-center justify-center gap-2 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                      isSecuritySectionActive
+                        ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+                        : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
+                    }`}
+                    title={t('common.nav.security')}
+                  >
+                    <Shield size={14} className="transition-transform group-hover:scale-105" />
+                    <span>{t('common.nav.security')}</span>
+                  </button>
+                </div>
+
+                {isSecuritySectionActive && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {securityCategoryItems.map(item => (
+                      <button
+                        key={item.view}
+                        onClick={() => onNavigate?.(item.view)}
+                        title={item.title}
+                        className={`flex items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition-colors ${
+                          isActiveView(item.view)
+                            ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+                            : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
+                        }`}
+                      >
+                        <item.Icon size={12} />
+                        <span className="truncate">{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
           </nav>
 
           {/* Recent Conversations Panel */}

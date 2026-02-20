@@ -7,7 +7,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { deriveToolIcon } from '@aglit-ai/types';
-import { Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
+import { Bot, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -287,7 +287,7 @@ export const MessageItem = memo(function MessageItem({
   };
 
   const iconNode = isAssistantMessage ? (
-    <MessageCircle size={16} className="text-sky-300" />
+    <Bot size={16} className="text-sky-300" />
   ) : isUserMessage ? (
     <User size={16} className="text-sky-200" />
   ) : (

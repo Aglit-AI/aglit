@@ -81,6 +81,7 @@ import {
   Search,
   Settings,
   Sparkles as SparklesIcon,
+  User,
   UserCircle2,
   WifiOff,
   Wrench,
@@ -1567,6 +1568,38 @@ const resolveConversationPreviewParts = (
     latestIsReasoning: conversation.sessionContext?.recentPreviewLatestIsReasoning === true,
     fallbackText,
   };
+};
+
+const parseNonNegativeCount = (value: unknown): number | null => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return null;
+  }
+  return Math.max(0, Math.floor(value));
+};
+
+const resolveConversationToolExecutionCount = (
+  conversation?: ConversationSummary | null
+): number => {
+  if (!conversation) {
+    return 0;
+  }
+  const fromSummary = parseNonNegativeCount(conversation.toolExecutionCount);
+  if (fromSummary !== null) {
+    return fromSummary;
+  }
+  const contextRecord =
+    conversation.sessionContext && typeof conversation.sessionContext === 'object'
+      ? (conversation.sessionContext as Record<string, unknown>)
+      : undefined;
+  const fromContext = parseNonNegativeCount(contextRecord?.totalToolCalls);
+  if (fromContext !== null) {
+    return fromContext;
+  }
+  return 0;
+};
+
+const formatToolExecutionCount = (count: number): string => {
+  return `${count} tool${count === 1 ? '' : 's'}`;
 };
 
 type SlideOverSide = 'left' | 'right' | 'bottom';
@@ -9744,6 +9777,25 @@ true;
                   previewParts.latestMessage ||
                   previewParts.fallbackText
                 );
+                const userPreviewText =
+                  previewParts.firstMessage ||
+                  previewParts.fallbackText ||
+                  previewParts.latestMessage;
+                const assistantPreviewText =
+                  previewParts.latestMessage ||
+                  previewParts.fallbackText ||
+                  previewParts.firstMessage;
+                const assistantLabel =
+                  stripPastedTags(
+                    firstNonEmptyString(
+                      conversation.agentName,
+                      conversation.agentId,
+                      'Assistant'
+                    ) ?? 'Assistant'
+                  ) || 'Assistant';
+                const toolExecutionCountLabel = formatToolExecutionCount(
+                  resolveConversationToolExecutionCount(conversation)
+                );
                 return (
                   <TouchableOpacity
                     style={styles.menuItem}
@@ -9770,19 +9822,49 @@ true;
                       </View>
                       <View style={styles.menuItemMetaRow}>
                         <Text style={styles.menuItemMeta}>
-                          {conversation.agentName} • {formatRelativeTime(conversation.lastActivity)}
+                          {formatRelativeTime(conversation.lastActivity)} •{' '}
+                          {toolExecutionCountLabel}
                         </Text>
                         {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
                         {isActive && !isPaused && <Text style={styles.runningLabel}>Running</Text>}
                       </View>
                       {hasPreviewText ? (
-                        previewParts.firstMessage &&
-                        previewParts.latestMessage &&
-                        previewParts.latestMessage !== previewParts.firstMessage ? (
-                          <View style={styles.menuItemPreviewTextGroup}>
-                            <Text style={styles.menuItemSubtitle} numberOfLines={1}>
-                              {stripPastedTags(previewParts.firstMessage)}
-                            </Text>
+                        <View style={styles.menuItemPreviewTextGroup}>
+                          {userPreviewText ? (
+                            <View style={styles.menuItemPreviewLine}>
+                              <User
+                                size={11}
+                                color="#94a3b8"
+                                strokeWidth={2.1}
+                                style={styles.menuItemPreviewLineIcon}
+                              />
+                              <Text style={styles.menuItemPreviewUserText} numberOfLines={1}>
+                                {stripPastedTags(userPreviewText)}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {assistantPreviewText ? (
+                            <View style={styles.menuItemPreviewLine}>
+                              <Bot
+                                size={11}
+                                color="#7dd3fc"
+                                strokeWidth={2.1}
+                                style={styles.menuItemPreviewLineIcon}
+                              />
+                              <Text
+                                style={[
+                                  styles.menuItemPreviewAssistantText,
+                                  previewParts.latestIsReasoning
+                                    ? styles.menuItemSubtitleItalic
+                                    : undefined,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {`${assistantLabel}: ${stripPastedTags(assistantPreviewText)}`}
+                              </Text>
+                            </View>
+                          ) : null}
+                          {!userPreviewText && !assistantPreviewText ? (
                             <Text
                               style={[
                                 styles.menuItemSubtitle,
@@ -9790,26 +9872,12 @@ true;
                                   ? styles.menuItemSubtitleItalic
                                   : undefined,
                               ]}
-                              numberOfLines={1}
+                              numberOfLines={2}
                             >
-                              {`-> ${stripPastedTags(previewParts.latestMessage)}`}
+                              {stripPastedTags(previewParts.fallbackText ?? '')}
                             </Text>
-                          </View>
-                        ) : (
-                          <Text
-                            style={[
-                              styles.menuItemSubtitle,
-                              previewParts.latestIsReasoning
-                                ? styles.menuItemSubtitleItalic
-                                : undefined,
-                            ]}
-                            numberOfLines={2}
-                          >
-                            {stripPastedTags(
-                              previewParts.latestMessage ?? previewParts.fallbackText ?? ''
-                            )}
-                          </Text>
-                        )
+                          ) : null}
+                        </View>
                       ) : null}
                     </View>
                     <View style={styles.menuItemPreview}>
@@ -12367,6 +12435,25 @@ const styles = StyleSheet.create({
   menuItemPreviewTextGroup: {
     marginTop: 1,
     gap: 1,
+  },
+  menuItemPreviewLine: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 4,
+  },
+  menuItemPreviewLineIcon: {
+    marginTop: 2,
+    flexShrink: 0,
+  },
+  menuItemPreviewUserText: {
+    color: '#64748b',
+    fontSize: 11,
+    flex: 1,
+  },
+  menuItemPreviewAssistantText: {
+    color: '#cbd5e1',
+    fontSize: 11,
+    flex: 1,
   },
   menuItemSubtitleItalic: {
     fontStyle: 'italic',
