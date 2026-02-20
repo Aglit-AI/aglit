@@ -1561,6 +1561,8 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   const hostHints = getProviderOAuthHostHints(providerId);
   const browserLaunchHintPattern =
     /Attempting to open authentication page in your browser|Otherwise navigate to:/i;
+  const geminiAuthPromptPattern =
+    /How would you like to authenticate for this project\?|Login with Google|Enter Gemini API Key/i;
   const readyPattern =
     /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|\u25c7\s+Ready|How would you like to authenticate|Get started/i;
   const readyPhaseTimeoutMs = Math.min(120_000, Math.max(30_000, Math.floor(timeoutMs * 0.8)));
@@ -1598,12 +1600,15 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
       ? readyPhaseUrls.find(url => urlMatchesHostHints(url, hostHints))
       : readyPhaseUrls.find(url => !!url);
   const readyPhaseHasAuthCommand = /(?:^|\n)\s*\/auth\b/i.test(readyPhaseHistory);
+  const readyPhaseHasGeminiAuthPrompt =
+    isGeminiProvider && geminiAuthPromptPattern.test(readyPhaseHistory);
 
   if (!readyScan.matched) {
     if (
       readyPhaseHistory.includes(expectedStubMarker) ||
       browserLaunchHintPattern.test(readyPhaseHistory) ||
-      readyPhaseMatchedUrl
+      readyPhaseMatchedUrl ||
+      readyPhaseHasGeminiAuthPrompt
     ) {
       await finishPass(
         `provider OAuth canary passed during startup (${providerId}, mode=${requestedMode}${
@@ -1614,7 +1619,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     }
   }
 
-  const authSequenceAlreadyTriggered = readyPhaseHasAuthCommand;
+  const authSequenceAlreadyTriggered = readyPhaseHasAuthCommand || readyPhaseHasGeminiAuthPrompt;
   if (!authSequenceAlreadyTriggered) {
     await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
   }
@@ -1647,6 +1652,9 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     }
     if (browserLaunchHintPattern.test(plainHistory)) {
       return { reason: 'oauth-browser-attempt' };
+    }
+    if (isGeminiProvider && geminiAuthPromptPattern.test(plainHistory)) {
+      return { reason: 'gemini-auth-prompt' };
     }
     return null;
   };
