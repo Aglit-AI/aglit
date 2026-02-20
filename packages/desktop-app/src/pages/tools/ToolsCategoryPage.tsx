@@ -3,12 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type {
-  AgentExamplePhrase,
-  RootAgentContextId,
-  SessionConversation,
-  Provider as SessionProvider,
-} from '@aglit-ai/types';
+import type { AgentExamplePhrase, RootAgentContextId } from '@aglit-ai/types';
 import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import {
@@ -31,7 +26,6 @@ import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
 import { ListCard } from '../../components/ListCard';
-import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import {
   ActionConfig,
   BaseListItem,
@@ -51,7 +45,6 @@ import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
-import { fetchProviderSettings } from '../../utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { ToolProvidersModal } from './ToolProvidersModal';
@@ -1079,15 +1072,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const [documentationSection, setDocumentationSection] = useState<ToolDocumentationSection | null>(
     null
   );
-  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-  const [_enhanceSessionProvider, setEnhanceSessionProvider] = useState<SessionProvider>('claude');
-  const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
-  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
-    null
-  );
-  const preferredProviderRef = useRef<SessionProvider>('claude');
-  const preferredModelRef = useRef<string | undefined>(undefined);
   const defaultBuilderContextId = useMemo<RootAgentContextId>(() => {
     if (category === 'builtin') {
       return ROOT_AGENT_CONTEXT_IDS.toolBuilderBrowser;
@@ -1107,10 +1091,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     setBuilderContextId(defaultBuilderContextId);
   }, [defaultBuilderContextId]);
   const [selectedServerId, setSelectedServerId] = useState<string | null>(null);
-  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
-  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
-    useState<SessionConversation | null>(null);
-  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
@@ -1215,18 +1195,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     [isBuiltinCategory, isCustomCategory, isMcpCategory]
   );
 
-  // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
-  const handleEnhanceSessionClose = useCallback(() => {
-    setShowEnhanceChatDialog(false);
-    setEnhanceSessionInitialSession(null);
-    setEnhanceSessionAutoLaunch(false);
-    setEnhanceSessionContext(null);
-    setEnhanceExampleTagFilter(null);
-  }, []);
-
-  const handleEnhanceAutoLaunchComplete = useCallback(() => {
-    setEnhanceSessionAutoLaunch(false);
-  }, []);
   const [implementationReloadToken, setImplementationReloadToken] = useState(0);
   const [isImplementationLoading, setIsImplementationLoading] = useState(false);
   const [implementationLoadError, setImplementationLoadError] = useState<string | null>(null);
@@ -1246,38 +1214,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     lastImplementationSignatureRef.current = '';
     lastReloadTokenRef.current = -1;
   }, [selectedToolId]);
-
-  const fetchPreferredProvider = useCallback(async (): Promise<{
-    provider: SessionProvider;
-    model?: string;
-  }> => {
-    try {
-      const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
-      const safeModel = model ?? undefined;
-
-      if (preferredProviderRef.current !== provider) {
-        preferredProviderRef.current = provider;
-        setEnhanceSessionProvider(provider);
-      }
-
-      if (preferredModelRef.current !== safeModel) {
-        preferredModelRef.current = safeModel;
-        setEnhanceSessionModel(safeModel);
-      }
-
-      return { provider, model: safeModel };
-    } catch (error) {
-      console.error('❌ [ToolsCategoryPage] Failed to resolve preferred provider:', error);
-      return {
-        provider: preferredProviderRef.current,
-        model: preferredModelRef.current,
-      };
-    }
-  }, []);
-
-  useEffect(() => {
-    void fetchPreferredProvider();
-  }, [fetchPreferredProvider]);
 
   // Details form state (similar to AgentsPage)
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -1331,24 +1267,72 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
   }, [selectedTool, detailsFormData, formState, currentMeta, getBuilderCategoryForTool]);
 
+  const openToolBuilderOverlay = useCallback(
+    (
+      contextPayload: ReturnType<typeof resolveRootAgentContext>,
+      options?: {
+        sessionId?: string | null;
+        summonMessage?: string;
+        skipIntroPhrase?: boolean;
+      }
+    ): boolean => {
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agent: string,
+                session: string | null,
+                mode: 'text' | 'voice',
+                data?: {
+                  examplePhraseTagFilter?: string | string[];
+                  sessionContext?: string | null;
+                  skipMinimize?: boolean;
+                  summonMessage?: string;
+                  skipIntroPhrase?: boolean;
+                }
+              ) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+      if (!electronAPI?.avatarMode?.enable) {
+        return false;
+      }
+      void electronAPI.avatarMode.enable(ROOT_AGENT_ID, options?.sessionId ?? null, 'text', {
+        examplePhraseTagFilter: contextPayload.examplePhraseTagFilter ?? undefined,
+        sessionContext: contextPayload.sessionContext ?? null,
+        skipMinimize: true,
+        summonMessage: options?.summonMessage,
+        skipIntroPhrase: options?.skipIntroPhrase,
+      });
+      return true;
+    },
+    []
+  );
+
   useEffect(() => {
     if (!pendingNavigation) {
       return;
     }
 
     const contextPayload = resolveRootAgentContext(builderContextId, toolSessionContext);
-    setEnhanceSessionContext(contextPayload.sessionContext);
-    setEnhanceExampleTagFilter(contextPayload.examplePhraseTagFilter ?? null);
-
-    setEnhanceSessionProvider(pendingNavigation.provider);
-    preferredProviderRef.current = pendingNavigation.provider;
-    setEnhanceSessionModel(preferredModelRef.current);
-    setEnhanceSessionInitialSession(pendingNavigation.session);
-    setEnhanceSessionInitialMessage(contextPayload.defaultInitialMessage ?? '');
-    setEnhanceSessionAutoLaunch(false);
-    setShowEnhanceChatDialog(true);
+    const opened = openToolBuilderOverlay(contextPayload, {
+      sessionId: pendingNavigation.session?.id ?? null,
+    });
+    if (!opened) {
+      toast.error(t('toolManagement.builderSessionFailed'));
+    }
     consumeNavigation();
-  }, [builderContextId, consumeNavigation, pendingNavigation, toolSessionContext]);
+  }, [
+    builderContextId,
+    consumeNavigation,
+    openToolBuilderOverlay,
+    pendingNavigation,
+    t,
+    toast,
+    toolSessionContext,
+  ]);
 
   useEffect(() => {
     const target = storeToolIdToOpen;
@@ -2530,43 +2514,25 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   }, [formState?.terminalProfileId, requestProfileNavigation, setGlobalView]);
 
   const launchBuilderSession = useCallback(
-    async (contextId: RootAgentContextId, initialMessage: string, autoLaunch: boolean) => {
+    (contextId: RootAgentContextId, initialMessage: string, autoLaunch: boolean) => {
       const trimmedMessage = typeof initialMessage === 'string' ? initialMessage.trim() : '';
       const shouldAutoLaunch = autoLaunch && trimmedMessage.length > 0;
       const contextPayload = resolveRootAgentContext(contextId, toolSessionContext);
-
-      setEnhanceSessionContext(contextPayload.sessionContext);
-      setEnhanceExampleTagFilter(contextPayload.examplePhraseTagFilter ?? null);
       setBuilderContextId(contextId);
-
-      try {
-        const { provider, model } = await fetchPreferredProvider();
-        setEnhanceSessionInitialMessage(
-          trimmedMessage || contextPayload.defaultInitialMessage || ''
-        );
-        setEnhanceSessionProvider(provider);
-        setEnhanceSessionModel(model);
-        setEnhanceSessionInitialSession(null);
-        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-        setShowEnhanceChatDialog(true);
-      } catch (error) {
-        console.error('Failed to start builder session:', error);
-        setEnhanceSessionInitialMessage(
-          trimmedMessage || contextPayload.defaultInitialMessage || ''
-        );
-        setEnhanceSessionProvider(preferredProviderRef.current);
-        setEnhanceSessionModel(preferredModelRef.current);
-        setEnhanceSessionInitialSession(null);
-        setEnhanceSessionAutoLaunch(shouldAutoLaunch);
-        setShowEnhanceChatDialog(true);
+      const starterMessage = trimmedMessage || contextPayload.defaultInitialMessage || '';
+      const opened = openToolBuilderOverlay(contextPayload, {
+        summonMessage: shouldAutoLaunch ? starterMessage : undefined,
+        skipIntroPhrase: shouldAutoLaunch,
+      });
+      if (!opened) {
         toast.error(t('toolManagement.builderSessionFailed'));
       }
     },
-    [fetchPreferredProvider, preferredModelRef, preferredProviderRef, toast, toolSessionContext, t]
+    [openToolBuilderOverlay, toast, toolSessionContext, t]
   );
 
   const handleEnhanceTool = useCallback(
-    async (examplePhrase?: AgentExamplePhrase | string) => {
+    (examplePhrase?: AgentExamplePhrase | string) => {
       if (!selectedTool) {
         toast.error(t('toolManagement.selectToolToEnhance'));
         return;
@@ -2587,22 +2553,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         const builderCategory = getBuilderCategoryForTool(selectedTool);
         const contextId = TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY[builderCategory];
 
-        void launchBuilderSession(contextId, starterMessage, autoLaunch);
+        launchBuilderSession(contextId, starterMessage, autoLaunch);
       } catch (error) {
         console.error('Failed to prepare tool enhancement session:', error);
         toast.error(t('toolManagement.builderSessionFailed'));
       }
     },
-    [
-      currentMeta,
-      detailsFormData,
-      formState,
-      getBuilderCategoryForTool,
-      getToolSessionId,
-      launchBuilderSession,
-      selectedTool,
-      toast,
-    ]
+    [getBuilderCategoryForTool, launchBuilderSession, selectedTool, toast, t]
   );
 
   const actions: ActionConfig[] = selectedTool
@@ -3003,20 +2960,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           isOpen={isDocumentationOpen}
           onClose={() => setIsDocumentationOpen(false)}
           sectionId={documentationSection ?? undefined}
-        />
-      )}
-
-      {showEnhanceChatDialog && (
-        <ChatDialog
-          isOpen={showEnhanceChatDialog}
-          onClose={handleEnhanceSessionClose}
-          agentId={ROOT_AGENT_ID}
-          initialMessage={enhanceSessionInitialMessage}
-          initialSession={enhanceSessionInitialSession}
-          autoLaunch={enhanceSessionAutoLaunch}
-          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
-          sessionContext={enhanceSessionContext ?? toolSessionContext}
-          examplePhraseTagFilter={enhanceExampleTagFilter || 'update'}
         />
       )}
     </div>

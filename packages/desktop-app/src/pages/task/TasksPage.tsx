@@ -1,3 +1,4 @@
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -50,6 +51,7 @@ import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { createBuildAction } from '../../utils/buildAction';
+import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ToolBuilderService } from '../tools/tool-builder-service';
 
 interface TaskListItem extends BaseListItem {
@@ -1401,7 +1403,6 @@ export function TasksPage() {
 
   const [isSavingAll, setIsSavingAll] = useState(false);
   const [isTestDialogOpen, setIsTestDialogOpen] = useState(false);
-  const [_isEnhanceDialogOpen, setIsEnhanceDialogOpen] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [isCloneDialogOpen, setIsCloneDialogOpen] = useState(false);
 
@@ -1416,6 +1417,84 @@ export function TasksPage() {
     () => tasks.find(task => task.id === selectedTaskId) || null,
     [tasks, selectedTaskId]
   );
+
+  const taskBuilderSessionContext = useMemo(() => {
+    if (!currentTask) {
+      return null;
+    }
+    try {
+      const contextPayload = {
+        description:
+          'Current task configuration snapshot for the builder session. Treat this as the canonical source when proposing updates.',
+        taskId: currentTask.id,
+        details: detailsForm,
+        timeTrigger: triggerForm,
+        webhookTriggers: normalizeWebhookTriggers(webhookTriggers),
+        workflow: workflowForm,
+      };
+      return [
+        'Session context: this is the current task configuration the user is editing. Use it as the reference when proposing changes.',
+        JSON.stringify(contextPayload, null, 2),
+      ].join('\n\n');
+    } catch {
+      return null;
+    }
+  }, [currentTask, detailsForm, triggerForm, webhookTriggers, workflowForm]);
+
+  const openTaskBuilderOverlay = useCallback(
+    (
+      contextPayload: ReturnType<typeof resolveRootAgentContext>,
+      options?: {
+        sessionId?: string | null;
+        summonMessage?: string;
+        skipIntroPhrase?: boolean;
+      }
+    ): boolean => {
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agent: string,
+                session: string | null,
+                mode: 'text' | 'voice',
+                data?: {
+                  examplePhraseTagFilter?: string | string[];
+                  sessionContext?: string | null;
+                  skipMinimize?: boolean;
+                  summonMessage?: string;
+                  skipIntroPhrase?: boolean;
+                }
+              ) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+      if (!electronAPI?.avatarMode?.enable) {
+        return false;
+      }
+      void electronAPI.avatarMode.enable(ROOT_AGENT_ID, options?.sessionId ?? null, 'text', {
+        examplePhraseTagFilter: contextPayload.examplePhraseTagFilter ?? undefined,
+        sessionContext: contextPayload.sessionContext ?? null,
+        skipMinimize: true,
+        summonMessage: options?.summonMessage,
+        skipIntroPhrase: options?.skipIntroPhrase,
+      });
+      return true;
+    },
+    []
+  );
+
+  const handleBuildTask = useCallback(() => {
+    const contextPayload = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+      taskBuilderSessionContext
+    );
+    const opened = openTaskBuilderOverlay(contextPayload);
+    if (!opened) {
+      toast.error('Failed to open task builder session.');
+    }
+  }, [openTaskBuilderOverlay, taskBuilderSessionContext, toast]);
 
   useEffect(() => {
     if (!currentTask) {
@@ -1988,7 +2067,7 @@ export function TasksPage() {
           disabled: !canExecuteWorkflow,
         },
         createBuildAction({
-          onClick: () => setIsEnhanceDialogOpen(true),
+          onClick: () => handleBuildTask(),
         }),
       ]
     : [];

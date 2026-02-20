@@ -32,6 +32,7 @@ interface WindowedChatAPI {
       mode?: ChatUIMode;
       agentName?: string;
       examplePhraseTagFilter?: string | string[];
+      sessionContext?: string | null;
       skipIntroPhrase?: boolean;
       summonMessage?: string;
       wakeWordDetected?: boolean;
@@ -46,6 +47,7 @@ interface WindowedChatAPI {
     mode?: ChatUIMode;
     agentName?: string;
     examplePhraseTagFilter?: string | string[];
+    sessionContext?: string | null;
     skipIntroPhrase?: boolean;
     summonMessage?: string;
     wakeWordDetected?: boolean;
@@ -70,6 +72,7 @@ export function WindowedChatApp() {
   const [examplePhraseTagFilter, setExamplePhraseTagFilter] = useState<
     string | string[] | undefined
   >();
+  const [sessionContext, setSessionContext] = useState<string | null>(null);
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
   const [summonedViaWakeWord, setSummonedViaWakeWord] = useState(false);
@@ -194,6 +197,7 @@ export function WindowedChatApp() {
 
       // Always reset these states - don't retain from previous window use
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
+      setSessionContext(state.sessionContext ?? null);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
       setSummonMessage(state.summonMessage);
       setSummonedViaWakeWord(state.wakeWordDetected ?? false);
@@ -350,6 +354,7 @@ export function WindowedChatApp() {
         allowSessionActions={true}
         hideHeader={true}
         examplePhraseTagFilter={examplePhraseTagFilter}
+        sessionContext={sessionContext}
         skipIntroPhrase={skipIntroPhrase}
         summonMessage={summonMessage}
         summonedViaWakeWord={summonedViaWakeWord}

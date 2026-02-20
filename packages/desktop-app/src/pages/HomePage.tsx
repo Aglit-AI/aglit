@@ -234,74 +234,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     []
   );
 
-  const openBuildAgentDialog = useCallback(async () => {
-    try {
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentBuilderDefaultPhrase);
-      setSessionInitialMessage('');
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(false);
-      setSessionMode('text');
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open agent builder:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentBuilderDefaultPhrase);
-    }
-  }, [
-    AGLIT_ASSISTANT_ID,
-    agentBuilderDefaultPhrase,
-    applyRootAgentContext,
-    fetchPreferredProvider,
-  ]);
-
-  const openBuildTaskDialog = useCallback(async () => {
-    try {
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
-      setSessionInitialMessage('');
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(false);
-      setSessionMode('text');
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open task builder:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
-    }
-  }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, taskBuilderDefaultPhrase]);
-
-  const openBuildToolDialog = useCallback(async () => {
-    try {
-      const { provider, model } = await fetchPreferredProvider();
-      setSessionProvider(provider);
-      setSessionModel(model);
-      setSessionAgentId(AGLIT_ASSISTANT_ID);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.toolBuilder, toolBuilderDefaultPhrase);
-      setSessionInitialMessage('');
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(false);
-      setSessionMode('text');
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-    } catch (error) {
-      console.error('❌ [HomePage] Failed to open tool builder:', error);
-      setSessionProvider(preferredProviderRef.current);
-      setSessionModel(preferredModelRef.current);
-      applyRootAgentContext(ROOT_AGENT_CONTEXT_IDS.toolBuilder, toolBuilderDefaultPhrase);
-    }
-  }, [AGLIT_ASSISTANT_ID, applyRootAgentContext, fetchPreferredProvider, toolBuilderDefaultPhrase]);
-
   const enableWindowedOverlay = useCallback(
     (
       agentId: string,
@@ -311,6 +243,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         agentName?: string;
         introductionPhrases?: string[];
         examplePhraseTagFilter?: string | string[] | null;
+        sessionContext?: string | null;
         skipMinimize?: boolean;
         agentConfig?: AgentConfig;
       }
@@ -328,6 +261,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   introductionPhrases?: string[];
                   examplePhrases?: string[];
                   examplePhraseTagFilter?: string | string[];
+                  sessionContext?: string | null;
                   skipMinimize?: boolean;
                   agentConfig?: AgentConfig;
                 }
@@ -336,18 +270,66 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           };
         }
       ).electronAPI;
-      if (electronAPI?.avatarMode?.enable) {
-        void electronAPI.avatarMode.enable(agentId, sessionId, mode, {
-          agentName: options?.agentName,
-          introductionPhrases: options?.introductionPhrases,
-          examplePhraseTagFilter: options?.examplePhraseTagFilter ?? undefined,
-          skipMinimize: options?.skipMinimize,
-          agentConfig: options?.agentConfig,
-        });
+      if (!electronAPI?.avatarMode?.enable) {
+        return false;
       }
+      void electronAPI.avatarMode.enable(agentId, sessionId, mode, {
+        agentName: options?.agentName,
+        introductionPhrases: options?.introductionPhrases,
+        examplePhraseTagFilter: options?.examplePhraseTagFilter ?? undefined,
+        sessionContext: options?.sessionContext ?? null,
+        skipMinimize: options?.skipMinimize,
+        agentConfig: options?.agentConfig,
+      });
+      return true;
     },
     []
   );
+
+  const openBuildAgentDialog = useCallback(() => {
+    const contextPayload = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.agentBuilder,
+      agentBuilderDefaultPhrase
+    );
+    const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
+      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
+      sessionContext: contextPayload.sessionContext,
+      skipMinimize: true,
+    });
+    if (!opened) {
+      console.warn('[HomePage] Failed to open agent builder overlay.');
+    }
+  }, [AGLIT_ASSISTANT_ID, agentBuilderDefaultPhrase, enableWindowedOverlay]);
+
+  const openBuildTaskDialog = useCallback(() => {
+    const contextPayload = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.taskBuilder,
+      taskBuilderDefaultPhrase
+    );
+    const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
+      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
+      sessionContext: contextPayload.sessionContext,
+      skipMinimize: true,
+    });
+    if (!opened) {
+      console.warn('[HomePage] Failed to open task builder overlay.');
+    }
+  }, [AGLIT_ASSISTANT_ID, enableWindowedOverlay, taskBuilderDefaultPhrase]);
+
+  const openBuildToolDialog = useCallback(() => {
+    const contextPayload = resolveRootAgentContext(
+      ROOT_AGENT_CONTEXT_IDS.toolBuilder,
+      toolBuilderDefaultPhrase
+    );
+    const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
+      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
+      sessionContext: contextPayload.sessionContext,
+      skipMinimize: true,
+    });
+    if (!opened) {
+      console.warn('[HomePage] Failed to open tool builder overlay.');
+    }
+  }, [AGLIT_ASSISTANT_ID, enableWindowedOverlay, toolBuilderDefaultPhrase]);
 
   // Check remote configuration status for all agents using individual status endpoints
   // Use deferred execution to not block initial render

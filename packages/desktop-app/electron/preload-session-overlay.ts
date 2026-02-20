@@ -69,6 +69,7 @@ interface SessionOverlayState {
   introductionPhrases?: string[]; // Initial intro phrases to show
   examplePhrases?: string[]; // Example phrases for quick actions
   examplePhraseTagFilter?: string | string[]; // Filter for example phrases
+  sessionContext?: string | null; // Optional session context to apply on new chats
   skipIntroPhrase?: boolean; // Skip playing intro phrase on load
   summonMessage?: string; // Wake word message to dispatch immediately
   wakeWordDetected?: boolean; // Wake word trigger flag for UI affordances
@@ -87,6 +88,7 @@ interface OverlayStateResponse {
   mode?: ChatUIMode;
   agentName?: string;
   examplePhraseTagFilter?: string | string[];
+  sessionContext?: string | null;
   skipIntroPhrase?: boolean;
   summonMessage?: string;
   wakeWordDetected?: boolean;

@@ -12,7 +12,6 @@ import {
   DEFAULT_AVATAR_ACTIONS,
   DEFAULT_AVATAR_EMOTIONS,
   Provider,
-  SessionConversation,
   filterExamplePhrasesByTags,
   normalizeExamplePhrase,
   normalizeExamplePhraseList,
@@ -1021,15 +1020,10 @@ export function AgentsPage() {
       return null;
     }
   }, [current]);
-  const applyAgentBuilderSessionContext = useCallback(() => {
-    const session = resolveRootAgentContext(
-      ROOT_AGENT_CONTEXT_IDS.agentBuilder,
-      agentSessionContext
-    );
-    setEnhanceSessionContext(session.sessionContext);
-    setEnhanceExampleTagFilter(session.examplePhraseTagFilter ?? null);
-    return session.defaultInitialMessage ?? '';
-  }, [agentSessionContext]);
+  const resolveAgentBuilderContext = useCallback(
+    () => resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentSessionContext),
+    [agentSessionContext]
+  );
   const isSystemAgent =
     current && Array.isArray(current.categories) ? current.categories.includes('System') : false;
   const currentAgentStatus = useAgentStatusStore(state =>
@@ -1955,20 +1949,9 @@ export function AgentsPage() {
   const canPublishLocalAgent = Boolean(current && !isSystemAgent);
   const hasLocalAgentPublish = current?.id ? Boolean(localPublishStates[current.id]) : false;
 
-  // Enhance session state
-  const [showEnhanceChatDialog, setShowEnhanceChatDialog] = useState(false);
-  const [_enhanceProvider, setEnhanceProvider] = useState<Provider>('claude');
-  const [_enhanceSessionModel, setEnhanceSessionModel] = useState<string | undefined>(undefined);
-  const [enhanceSessionContext, setEnhanceSessionContext] = useState<string | null>(null);
-  const [enhanceExampleTagFilter, setEnhanceExampleTagFilter] = useState<string | string[] | null>(
-    null
-  );
-  const [enhanceSessionInitialMessage, setEnhanceSessionInitialMessage] = useState('');
-  const [enhanceSessionAutoLaunch, setEnhanceSessionAutoLaunch] = useState(false);
+  // Preferred provider cache for chat/session launches
   const preferredProviderRef = useRef<Provider>('claude');
   const preferredModelRef = useRef<string | undefined>(undefined);
-  const [enhanceSessionInitialSession, setEnhanceSessionInitialSession] =
-    useState<SessionConversation | null>(null);
 
   const [showLaunchChatDialog, setShowLaunchChatDialog] = useState(false);
   const [launchSessionAgentId, setLaunchSessionAgentId] = useState<string | null>(null);
@@ -1997,20 +1980,6 @@ export function AgentsPage() {
   const [systemDefaultProvider, setSystemDefaultProvider] = useState<Provider>('claude');
   const [systemDefaultVisionProvider, setSystemDefaultVisionProvider] =
     useState<Provider>('gemini');
-
-  // Memoized callbacks for ChatDialog to prevent unnecessary re-renders
-  const handleEnhanceSessionClose = useCallback(() => {
-    setEnhanceSessionAutoLaunch(false);
-    setShowEnhanceChatDialog(false);
-    setEnhanceSessionInitialSession(null);
-    setEnhanceSessionInitialMessage('');
-    setEnhanceSessionContext(null);
-    setEnhanceExampleTagFilter(null);
-  }, []);
-
-  const handleEnhanceAutoLaunchComplete = useCallback(() => {
-    setEnhanceSessionAutoLaunch(false);
-  }, []);
 
   const handleLaunchSessionClose = useCallback(() => {
     setShowLaunchChatDialog(false);
@@ -2043,12 +2012,10 @@ export function AgentsPage() {
 
       if (preferredProviderRef.current !== provider) {
         preferredProviderRef.current = provider;
-        setEnhanceProvider(provider);
       }
 
       if (preferredModelRef.current !== safeModel) {
         preferredModelRef.current = safeModel;
-        setEnhanceSessionModel(safeModel);
       }
 
       setSystemDefaultProvider(provider);
@@ -2065,6 +2032,42 @@ export function AgentsPage() {
     }
   }, []);
 
+  const openAgentBuilderOverlay = useCallback(
+    (
+      contextPayload: ReturnType<typeof resolveRootAgentContext>,
+      sessionId: string | null = null
+    ): boolean => {
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agent: string,
+                session: string | null,
+                mode: 'text' | 'voice',
+                options?: {
+                  examplePhraseTagFilter?: string | string[];
+                  sessionContext?: string | null;
+                  skipMinimize?: boolean;
+                }
+              ) => Promise<{ success: boolean }>;
+            };
+          };
+        }
+      ).electronAPI;
+      if (!electronAPI?.avatarMode?.enable) {
+        return false;
+      }
+      void electronAPI.avatarMode.enable(ROOT_AGENT_ID, sessionId, 'text', {
+        examplePhraseTagFilter: contextPayload.examplePhraseTagFilter ?? undefined,
+        sessionContext: contextPayload.sessionContext ?? null,
+        skipMinimize: true,
+      });
+      return true;
+    },
+    []
+  );
+
   // Fetch system default provider on mount so it reflects actual user setting
   useEffect(() => {
     fetchPreferredProvider();
@@ -2075,19 +2078,24 @@ export function AgentsPage() {
       return;
     }
 
-    const defaultMessage = applyAgentBuilderSessionContext();
-    setEnhanceProvider(pendingNavigation.provider);
-    preferredProviderRef.current = pendingNavigation.provider;
-    setEnhanceSessionModel(preferredModelRef.current);
-    setEnhanceSessionInitialSession(pendingNavigation.session);
-    setEnhanceSessionInitialMessage(defaultMessage);
-    setEnhanceSessionAutoLaunch(false);
-    setShowEnhanceChatDialog(true);
+    const builderContext = resolveAgentBuilderContext();
+    const opened = openAgentBuilderOverlay(builderContext, pendingNavigation.session?.id ?? null);
+    if (!opened) {
+      toast.error(t('agents.enhance.sessionFailed'));
+    }
     if (pendingNavigation.agentId) {
       setCurrentAgent(pendingNavigation.agentId);
     }
     consumeNavigation();
-  }, [applyAgentBuilderSessionContext, consumeNavigation, pendingNavigation, setCurrentAgent]);
+  }, [
+    consumeNavigation,
+    openAgentBuilderOverlay,
+    pendingNavigation,
+    resolveAgentBuilderContext,
+    setCurrentAgent,
+    t,
+    toast,
+  ]);
 
   const handleDetailsFormChange = useCallback<AgentDetailsChangeHandler>((field, value) => {
     setDetailsFormData(prev => {
@@ -3404,7 +3412,7 @@ export function AgentsPage() {
   }, [scenarioSessionId]);
 
   const handleEnhanceAgent = useCallback(
-    async (_userPrompt?: string) => {
+    (_userPrompt?: string) => {
       if (!current) {
         toast.error(t('agents.enhance.selectFirst'));
         return;
@@ -3415,25 +3423,13 @@ export function AgentsPage() {
         return;
       }
 
-      try {
-        setEnhanceSessionAutoLaunch(false);
-        const defaultMessage = applyAgentBuilderSessionContext();
-        const { provider, model } = await fetchPreferredProvider();
-
-        setEnhanceSessionInitialSession(null);
-        setEnhanceSessionInitialMessage(defaultMessage);
-        setEnhanceProvider(provider);
-        setEnhanceSessionModel(model);
-        setShowEnhanceChatDialog(true);
-      } catch (error) {
-        console.error('Failed to prepare agent enhancement session:', error);
-        setEnhanceProvider(preferredProviderRef.current);
-        setEnhanceSessionModel(preferredModelRef.current);
-        applyAgentBuilderSessionContext();
+      const builderContext = resolveAgentBuilderContext();
+      const opened = openAgentBuilderOverlay(builderContext, null);
+      if (!opened) {
         toast.error(t('agents.enhance.sessionFailed'));
       }
     },
-    [applyAgentBuilderSessionContext, current, fetchPreferredProvider, isSystemAgent, toast, t]
+    [current, isSystemAgent, openAgentBuilderOverlay, resolveAgentBuilderContext, toast, t]
   );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
@@ -4028,20 +4024,6 @@ export function AgentsPage() {
           examplePhraseTagFilter={launchSessionTagFilter}
           windowed={launchSessionWindowed}
           onSessionIdChange={handleLaunchSessionIdChange}
-        />
-      )}
-
-      {showEnhanceChatDialog && (
-        <ChatDialog
-          isOpen={showEnhanceChatDialog}
-          onClose={handleEnhanceSessionClose}
-          agentId={ROOT_AGENT_ID}
-          initialMessage={enhanceSessionInitialMessage}
-          autoLaunch={enhanceSessionAutoLaunch}
-          onAutoLaunchComplete={handleEnhanceAutoLaunchComplete}
-          initialSession={enhanceSessionInitialSession}
-          sessionContext={enhanceSessionContext || agentSessionContext}
-          examplePhraseTagFilter={enhanceExampleTagFilter || undefined}
         />
       )}
 
