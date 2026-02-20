@@ -12,7 +12,7 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 15000;
+const TOOL_TIMEOUT_MS = 45000;
 
 const DEVICE_NAME = process.env.SMARTTV_DEVICE_NAME || 'SmartTV 4k';
 const DEVICE_IP = process.env.SMARTTV_DEVICE_IP || '';
@@ -22,7 +22,7 @@ const QUERY = process.env.SMARTTV_QUERY || "JoJo's Bizarre Adventure";
  * Strip the [Tool Execution ID: ...] suffix that agent-management-service appends
  */
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 /**

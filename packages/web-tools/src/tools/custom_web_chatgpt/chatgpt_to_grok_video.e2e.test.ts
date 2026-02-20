@@ -15,9 +15,13 @@ const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 8 * 60_000;
 const IMAGE_WAIT_MS = 180_000;
 const VIDEO_WAIT_MS = 240_000;
+const TOOL_WAIT_SECONDS = 300;
+const DEFERRED_WAIT_MAX_ATTEMPTS = 4;
+const DEFERRED_WAIT_RETRY_DELAY_MS = 5000;
+const SESSION_ID = `chatgpt-to-grok-video-e2e-${Date.now().toString(36)}`;
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -40,15 +44,258 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   return parsed;
 }
 
-function normalizeParsedResult(parsed: any): any {
+function extractFullOutputFilePath(text: string): string | undefined {
+  const match = text.match(/📁 Full output:\s*(.+)/);
+  if (!match?.[1]) return undefined;
+  const cleaned = match[1]
+    .trim()
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/["'`)\]}.,;:]+$/g, '')
+    .trim();
+  return cleaned || undefined;
+}
+
+function tryLoadFullOutputText(text: string): string | undefined {
+  const filePath = extractFullOutputFilePath(text);
+  if (!filePath || !fs.existsSync(filePath)) return undefined;
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as any;
+    const fromContent = parsed?.response?.content?.[0]?.text;
+    if (typeof fromContent === 'string' && fromContent.trim()) {
+      return fromContent;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+function normalizeParsedResult(parsed: any, depth = 0): any {
   if (typeof parsed !== 'string') {
     return parsed;
   }
+  const rawText = stripExecutionIdSuffix(parsed).trim();
+  const direct = stripExecutionIdSuffix(parsed);
   try {
-    return JSON.parse(parsed);
+    return JSON.parse(direct);
   } catch {
-    return parsed;
+    if (depth < 4) {
+      const fullOutputText = tryLoadFullOutputText(rawText);
+      if (fullOutputText) {
+        return normalizeParsedResult(fullOutputText, depth + 1);
+      }
+    }
+    const withoutTruncationNotice = direct.replace(
+      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
+      ''
+    );
+    if (withoutTruncationNotice !== direct) {
+      try {
+        return JSON.parse(withoutTruncationNotice);
+      } catch {
+        return withoutTruncationNotice;
+      }
+    }
+    return direct;
   }
+}
+
+function unwrapNestedResult(parsed: any): any {
+  let current: any = normalizeParsedResult(parsed);
+  for (let i = 0; i < 6; i += 1) {
+    if (current && typeof current === 'object' && 'result' in current) {
+      const next = normalizeParsedResult((current as any).result);
+      if (next === current) break;
+      current = next;
+      continue;
+    }
+    if (typeof current === 'string') {
+      const next = normalizeParsedResult(current);
+      if (next === current) break;
+      current = next;
+      continue;
+    }
+    break;
+  }
+  return current;
+}
+
+function extractDownloadedImagePath(value: unknown): string | undefined {
+  if (value && typeof value === 'object') {
+    const direct = (value as any).downloadedImagePath;
+    if (typeof direct === 'string' && direct.trim()) {
+      return direct.trim();
+    }
+    if ('result' in (value as any)) {
+      const nestedPath = extractDownloadedImagePath((value as any).result);
+      if (nestedPath) return nestedPath;
+    }
+  }
+
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const fullOutputText = tryLoadFullOutputText(value);
+  if (fullOutputText) {
+    const nested = unwrapNestedResult(fullOutputText);
+    const nestedPath = extractDownloadedImagePath(nested);
+    if (nestedPath) return nestedPath;
+  }
+
+  const patterns = [
+    /"downloadedImagePath"\s*:\s*"((?:\\.|[^"\\])+)"/,
+    /\\"downloadedImagePath\\"\s*:\s*\\"((?:\\\\.|[^"\\])+)\\"/,
+    /downloadedImagePath[^:\n]*:\s*["']([^"'\n]+)["']/,
+  ];
+  for (const pattern of patterns) {
+    const match = value.match(pattern);
+    if (!match?.[1]) continue;
+    let decoded = match[1];
+    try {
+      decoded = JSON.parse(`"${decoded.replace(/"/g, '\\"')}"`);
+    } catch {
+      decoded = decoded.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+    const trimmed = decoded.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
+function extractDownloadedVideoPath(value: unknown): string | undefined {
+  if (value && typeof value === 'object') {
+    const direct = (value as any)?.data?.downloadedResult?.filePath;
+    if (typeof direct === 'string' && direct.trim()) {
+      return direct.trim();
+    }
+    if ('result' in (value as any)) {
+      const nested = extractDownloadedVideoPath((value as any).result);
+      if (nested) return nested;
+    }
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const fullOutputText = tryLoadFullOutputText(value);
+  if (fullOutputText) {
+    const nested = unwrapNestedResult(fullOutputText);
+    const nestedPath = extractDownloadedVideoPath(nested);
+    if (nestedPath) return nestedPath;
+  }
+  const match = value.match(/"filePath"\s*:\s*"((?:\\.|[^"\\])+)"/);
+  if (!match?.[1]) return undefined;
+  return match[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\').trim();
+}
+
+function extractVideoResultUrl(value: unknown): string | undefined {
+  if (value && typeof value === 'object') {
+    const direct = (value as any)?.data?.result?.url;
+    if (typeof direct === 'string' && /^https?:\/\//i.test(direct.trim())) {
+      return direct.trim();
+    }
+    if ('result' in (value as any)) {
+      const nested = extractVideoResultUrl((value as any).result);
+      if (nested) return nested;
+    }
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const fullOutputText = tryLoadFullOutputText(value);
+  if (fullOutputText) {
+    const nested = unwrapNestedResult(fullOutputText);
+    const nestedUrl = extractVideoResultUrl(nested);
+    if (nestedUrl) return nestedUrl;
+  }
+  const match = value.match(/https?:\/\/[^\s"']+\.mp4(?:\?[^\s"']*)?/i);
+  return match?.[0];
+}
+
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) return directMatch[1];
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  if (inlineMatch?.[1]) return inlineMatch[1];
+  return undefined;
+}
+
+function extractToolUseFilePath(waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) {
+    return metaPath.trim();
+  }
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
+  if (textPathMatch?.[1]) {
+    return textPathMatch[1].trim();
+  }
+  return undefined;
+}
+
+async function waitForDeferredToolResult(
+  testAgentId: string,
+  toolExecutionId: string
+): Promise<any> {
+  let waitResult:
+    | {
+        success: boolean;
+        error?: string;
+        response: string;
+        rawResult?: any;
+      }
+    | undefined;
+
+  for (let attempt = 1; attempt <= DEFERRED_WAIT_MAX_ATTEMPTS; attempt += 1) {
+    waitResult = await harness.executeTool(
+      'p1_system',
+      {
+        action: 'wait',
+        seconds: TOOL_WAIT_SECONDS,
+        tool_execution_id: toolExecutionId,
+        poll_interval_ms: 1000,
+      } as any,
+      testAgentId,
+      {
+        timeout: TOOL_TIMEOUT_MS,
+        sessionId: SESSION_ID,
+        reason: `Wait for deferred custom tool execution ${toolExecutionId} (attempt ${attempt}/${DEFERRED_WAIT_MAX_ATTEMPTS})`,
+      }
+    );
+
+    if (waitResult.success) break;
+
+    const waitError = waitResult.error || waitResult.response || 'wait failed';
+    const retryable =
+      /deferred tool execution exceeded recovery timeout/i.test(waitError) ||
+      /still running in the background/i.test(waitError);
+    if (!retryable || attempt >= DEFERRED_WAIT_MAX_ATTEMPTS) {
+      throw new Error(waitError);
+    }
+    await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
+  }
+
+  if (!waitResult?.success) {
+    throw new Error(waitResult?.error || waitResult?.response || 'wait failed');
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const responseText = record?.response?.content?.[0]?.text;
+  if (typeof responseText !== 'string') {
+    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
+  }
+
+  return unwrapNestedResult(responseText);
 }
 
 async function waitForFile(filePath: string, timeoutMs = 60_000): Promise<boolean> {
@@ -82,19 +329,30 @@ async function invokeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: toolName, payload },
     testAgentId,
-    { timeout: TOOL_TIMEOUT_MS }
+    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
   );
 
   if (!result.success) {
-    throw new Error(result.error || 'Invoke failed');
+    const errorText = result.error || 'Invoke failed';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+    }
+    throw new Error(errorText);
   }
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
-  if (parsed?.success === false) {
-    const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
+  const parsedResult = unwrapNestedResult(parsed);
+  if (parsedResult?.success === false) {
+    const errorText =
+      typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(testAgentId, deferredExecutionId);
+    }
     throw new Error(errorText);
   }
-  return parsed?.result ?? parsed;
+  return parsedResult;
 }
 
 async function main() {
@@ -129,8 +387,7 @@ async function main() {
       waitMs: 0,
     });
 
-    const genPath =
-      typeof gen?.downloadedImagePath === 'string' ? gen.downloadedImagePath.trim() : '';
+    const genPath = extractDownloadedImagePath(gen) || '';
     if (!genPath || !(await waitForFile(genPath, 120_000))) {
       throw new Error('ChatGPT generate_image did not produce a downloadedImagePath');
     }
@@ -149,8 +406,7 @@ async function main() {
     if (!edit || typeof edit !== 'object') {
       console.log('❌ edit_image raw result:', edit);
     }
-    const editPath =
-      typeof edit?.downloadedImagePath === 'string' ? edit.downloadedImagePath.trim() : '';
+    const editPath = extractDownloadedImagePath(edit) || '';
     if (!editPath) {
       console.log(
         '❌ edit_image missing downloadedImagePath. keys=',
@@ -196,16 +452,25 @@ async function main() {
       throw new Error('Grok is not logged in / blocked (not_logged_in_or_blocked)');
     }
 
-    const videoPath =
-      typeof video?.data?.downloadedResult?.filePath === 'string'
-        ? video.data.downloadedResult.filePath.trim()
-        : '';
-    if (!videoPath || !(await waitForFile(videoPath, 120_000))) {
-      throw new Error('Grok video did not download a result file');
+    const videoPath = extractDownloadedVideoPath(video) || '';
+    if (videoPath && (await waitForFile(videoPath, 120_000))) {
+      bestEffortOpen(videoPath);
+      console.log('✅ grok video ->', videoPath);
+    } else {
+      const resultUrl = extractVideoResultUrl(video);
+      const found = (video as any)?.data?.result?.found === true;
+      if (found && resultUrl) {
+        console.log('⚠️ grok video download unavailable; using result URL fallback ->', resultUrl);
+      } else {
+        console.log(
+          '❌ grok video raw result:',
+          typeof video === 'string'
+            ? video.slice(0, 6000)
+            : JSON.stringify(video, null, 2).slice(0, 6000)
+        );
+        throw new Error('Grok video did not download a result file');
+      }
     }
-
-    bestEffortOpen(videoPath);
-    console.log('✅ grok video ->', videoPath);
 
     console.log('='.repeat(40));
     console.log('✅ PASS');

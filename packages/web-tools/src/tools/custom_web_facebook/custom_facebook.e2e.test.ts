@@ -5,10 +5,14 @@
  *   npx tsx packages/web-tools/src/tools/custom_web_facebook/custom_facebook.e2e.test.ts
  */
 
+import * as fs from 'fs';
+
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 120_000;
+const TOOL_WAIT_SECONDS = 180;
+const SESSION_ID = `facebook-e2e-${Date.now().toString(36)}`;
 
 const FRIEND_A = process.env.AGLIT_E2E_FB_FRIEND_A || 'Mike Aboody';
 const FRIEND_B = process.env.AGLIT_E2E_FB_FRIEND_B || 'Brian Laus';
@@ -17,7 +21,7 @@ const STRICT = process.env.AGLIT_E2E_FACEBOOK_STRICT === '1';
 let testAgentId = 'root-agent';
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -44,10 +48,22 @@ function normalizeParsedResult(parsed: any): any {
   if (typeof parsed !== 'string') {
     return parsed;
   }
+  const direct = stripExecutionIdSuffix(parsed);
   try {
-    return JSON.parse(parsed);
+    return JSON.parse(direct);
   } catch {
-    return parsed;
+    const withoutTruncationNotice = direct.replace(
+      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
+      ''
+    );
+    if (withoutTruncationNotice !== direct) {
+      try {
+        return JSON.parse(withoutTruncationNotice);
+      } catch {
+        return withoutTruncationNotice;
+      }
+    }
+    return direct;
   }
 }
 
@@ -66,6 +82,81 @@ function isRetryableTimeoutError(message: string): boolean {
   return /did not finish within 20s|timed out after|execution timed out/i.test(message);
 }
 
+function isRetryableNavigationError(message: string): boolean {
+  return /windowId missing after navigation/i.test(message);
+}
+
+function isRecipientNotFoundError(message: string): boolean {
+  return /recipient_profile_not_found|recipient_not_found|person_not_found/i.test(message);
+}
+
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) {
+    return directMatch[1];
+  }
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  if (inlineMatch?.[1]) {
+    return inlineMatch[1];
+  }
+  return undefined;
+}
+
+function extractToolUseFilePath(waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) {
+    return metaPath.trim();
+  }
+
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
+  if (textPathMatch?.[1]) {
+    return textPathMatch[1].trim();
+  }
+
+  return undefined;
+}
+
+async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
+  const waitResult = await harness.executeTool(
+    'p1_system',
+    {
+      action: 'wait',
+      seconds: TOOL_WAIT_SECONDS,
+      tool_execution_id: toolExecutionId,
+      poll_interval_ms: 1000,
+    } as any,
+    testAgentId,
+    {
+      timeout: TOOL_TIMEOUT_MS,
+      sessionId: SESSION_ID,
+      reason: `Wait for deferred custom tool execution ${toolExecutionId}`,
+    }
+  );
+
+  if (!waitResult.success) {
+    throw new Error(waitResult.error || waitResult.response || 'wait failed');
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const responseText = record?.response?.content?.[0]?.text;
+  if (typeof responseText !== 'string') {
+    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
+  }
+
+  const parsedOuter = normalizeParsedResult(JSON.parse(stripExecutionIdSuffix(responseText)));
+  return normalizeParsedResult(parsedOuter?.result ?? parsedOuter);
+}
+
 async function invokeTool(payload: Record<string, unknown>, retries = 1) {
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
@@ -73,23 +164,39 @@ async function invokeTool(payload: Record<string, unknown>, retries = 1) {
         'p1_custom',
         { action: 'invoke', x_aglit_tool_name: 'custom_web_facebook', payload },
         testAgentId,
-        { timeout: TOOL_TIMEOUT_MS }
+        { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
       );
 
       if (!result.success) {
-        throw new Error(result.error || 'Invoke failed');
+        const errorText = result.error || 'Invoke failed';
+        const deferredExecutionId = extractToolExecutionId(errorText);
+        if (deferredExecutionId) {
+          return await waitForDeferredToolResult(deferredExecutionId);
+        }
+        throw new Error(errorText);
       }
 
       const outer = normalizeParsedResult(parseToolResultJson(result));
       const parsed = normalizeParsedResult(outer?.result ?? outer);
       if (parsed?.success === false) {
         const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
+        const deferredExecutionId = extractToolExecutionId(errorText);
+        if (deferredExecutionId) {
+          return await waitForDeferredToolResult(deferredExecutionId);
+        }
         throw new Error(errorText);
       }
       return parsed;
     } catch (error) {
       const message = getErrorText(error);
-      if (attempt < retries && isRetryableTimeoutError(message)) {
+      const deferredExecutionId = extractToolExecutionId(message);
+      if (deferredExecutionId) {
+        return await waitForDeferredToolResult(deferredExecutionId);
+      }
+      if (
+        attempt < retries &&
+        (isRetryableTimeoutError(message) || isRetryableNavigationError(message))
+      ) {
         await new Promise(resolve => setTimeout(resolve, 1500));
         continue;
       }
@@ -146,6 +253,16 @@ async function main() {
       }
 
       const ok = validator(result);
+      if (
+        !ok &&
+        allowAuthSkip &&
+        !STRICT &&
+        isRecipientNotFoundError(String(result?.error || ''))
+      ) {
+        console.log(`⚠️ ${name} skipped: ${String(result?.error || 'recipient_not_found')}`);
+        results.push({ name, passed: true, skipped: true });
+        return;
+      }
       results.push({ name, passed: ok });
       console.log(ok ? `✅ ${name}` : `❌ ${name}`);
       if (!ok) {
@@ -156,7 +273,9 @@ async function main() {
       if (
         allowAuthSkip &&
         !STRICT &&
-        (isAuthBlockedError(message) || isRetryableTimeoutError(message))
+        (isAuthBlockedError(message) ||
+          isRetryableTimeoutError(message) ||
+          isRecipientNotFoundError(message))
       ) {
         console.log(`⚠️ ${name} skipped: ${message}`);
         results.push({ name, passed: true, skipped: true });

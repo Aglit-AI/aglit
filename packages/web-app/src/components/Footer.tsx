@@ -19,6 +19,18 @@ export function Footer({ fixed = false }: FooterProps) {
           </p>
           <div className="ml-auto flex items-center gap-3 text-xs sm:text-sm">
             <a
+              href="https://aglit.ai/security"
+              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+            >
+              Security
+            </a>
+            <a
+              href="https://aglit.ai/blog"
+              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+            >
+              Blog
+            </a>
+            <a
               href="https://aglit.ai/privacy"
               className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
             >

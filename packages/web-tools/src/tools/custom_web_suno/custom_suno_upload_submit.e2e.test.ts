@@ -21,7 +21,7 @@ const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 140_000;
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -135,6 +135,15 @@ async function main() {
       console.log(
         '✅ upload+submit reached; no fresh song link within short maxWaitMs (expected for this probe)'
       );
+      await harness.cleanup();
+      process.exit(0);
+    }
+
+    if (
+      errorText.includes('not_logged_in_or_blocked') ||
+      errorText.toLowerCase().includes('suno login required')
+    ) {
+      console.log('⚠️ skipped: Suno login is required in the current browser profile');
       await harness.cleanup();
       process.exit(0);
     }

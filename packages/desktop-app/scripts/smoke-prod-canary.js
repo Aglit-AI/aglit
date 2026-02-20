@@ -330,6 +330,8 @@ async function main() {
   const env = {
     ...process.env,
     NODE_ENV: 'production',
+    // Canary should never emit GA traffic.
+    AGLIT_DISABLE_GOOGLE_ANALYTICS: '1',
     // Prevent single-instance enforcement from killing this smoke run if a user has the app open.
     AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
     // Never kill other running instances during smoke startup (including the user's production app).

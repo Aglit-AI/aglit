@@ -1,6 +1,71 @@
-import { Route, BrowserRouter as Router, Routes } from 'react-router-dom';
+import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
+import { SeoHead } from './components/SeoHead';
 import { AgentPage } from './pages/AgentPage';
+
+const STORE_TITLE = 'Aglit AI Agent Store | Download Secure AI Agents';
+const STORE_DESCRIPTION =
+  'Browse and download secure AI agents from the Aglit AI Agent Store for productivity, operations, and developer workflows.';
+const STORE_KEYWORDS =
+  'AI agent store, secure AI agents, download AI agents, automation agents, computer agent marketplace';
+const STORE_CANONICAL_URL = 'https://store.aglit.ai/';
+const STORE_OG_IMAGE = 'https://aglit.ai/logo.png';
+
+const STORE_STRUCTURED_DATA = {
+  '@context': 'https://schema.org',
+  '@graph': [
+    {
+      '@type': 'WebSite',
+      name: 'Aglit AI Agent Store',
+      url: STORE_CANONICAL_URL,
+      description: STORE_DESCRIPTION,
+    },
+    {
+      '@type': 'CollectionPage',
+      name: 'Aglit AI Agent Store',
+      url: STORE_CANONICAL_URL,
+      description: STORE_DESCRIPTION,
+      isPartOf: {
+        '@type': 'WebSite',
+        name: 'Aglit AI',
+        url: 'https://aglit.ai',
+      },
+    },
+  ],
+};
+
+function StoreSeoListener() {
+  const location = useLocation();
+  const path = location.pathname || '/';
+  const canonicalUrl = path === '/' ? STORE_CANONICAL_URL : `https://store.aglit.ai${path}`;
+
+  if (path.startsWith('/agents/')) {
+    return (
+      <SeoHead
+        title="Agent Details | Aglit AI Agent Store"
+        description="Review agent capabilities, security notes, and install instructions from the Aglit AI Agent Store."
+        canonicalUrl={canonicalUrl}
+        keywords={STORE_KEYWORDS}
+        robots="index, follow"
+        ogImage={STORE_OG_IMAGE}
+        ogImageAlt="Aglit AI Agent Store"
+      />
+    );
+  }
+
+  return (
+    <SeoHead
+      title={STORE_TITLE}
+      description={STORE_DESCRIPTION}
+      canonicalUrl={STORE_CANONICAL_URL}
+      keywords={STORE_KEYWORDS}
+      robots="index, follow, max-image-preview:large"
+      ogImage={STORE_OG_IMAGE}
+      ogImageAlt="Aglit AI Agent Store"
+      structuredData={STORE_STRUCTURED_DATA}
+    />
+  );
+}
 
 /**
  * Store App - Agent Store (store.aglit.ai)
@@ -11,6 +76,7 @@ import { AgentPage } from './pages/AgentPage';
 function StoreApp() {
   return (
     <Router>
+      <StoreSeoListener />
       <div className="h-screen flex flex-col app-background">
         <Routes>
           {/* Agent display page: /agents/:agentId */}

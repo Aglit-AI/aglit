@@ -516,9 +516,25 @@ export class TestHarness {
     const agentId = config.id || `test-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
     // Build tool context overrides for auto-approval
-    const toolIdToAgentSpecificToolContext: Record<string, { requires_approval: boolean }> = {};
+    const toolIdToAgentSpecificToolContext: Record<
+      string,
+      { requires_approval: boolean; timeoutSeconds?: number }
+    > = {};
+    const customToolTimeoutSecondsRaw = Number(
+      process.env.AGLIT_TEST_CUSTOM_TOOL_TIMEOUT_SECONDS || '600'
+    );
+    const customToolTimeoutSeconds =
+      Number.isFinite(customToolTimeoutSecondsRaw) && customToolTimeoutSecondsRaw > 0
+        ? Math.floor(customToolTimeoutSecondsRaw)
+        : null;
     for (const toolId of config.toolIds) {
-      toolIdToAgentSpecificToolContext[toolId] = { requires_approval: false };
+      const context: { requires_approval: boolean; timeoutSeconds?: number } = {
+        requires_approval: false,
+      };
+      if (toolId === 'p1_custom' && customToolTimeoutSeconds !== null) {
+        context.timeoutSeconds = customToolTimeoutSeconds;
+      }
+      toolIdToAgentSpecificToolContext[toolId] = context;
     }
 
     const agentConfig = {
@@ -538,19 +554,44 @@ export class TestHarness {
       securityConfig: config.securityConfig,
     };
 
-    // Use p1_agent tool to create the agent
-    const result = await this.executeTool(
-      'p1_agent',
-      {
-        action: 'create',
-        ...agentConfig,
-      },
-      'root-agent',
-      { timeout: 30000 }
-    );
+    const createTimeoutMs = Number(process.env.AGLIT_TEST_AGENT_CREATE_TIMEOUT_MS || '90000');
+    const maxCreateAttempts = Number(process.env.AGLIT_TEST_AGENT_CREATE_MAX_ATTEMPTS || '3');
+    const retryDelayMs = Number(process.env.AGLIT_TEST_AGENT_CREATE_RETRY_DELAY_MS || '2000');
 
-    if (!result.success) {
-      throw new Error(`Failed to create agent ${agentId}: ${result.error || result.response}`);
+    let result:
+      | {
+          success: boolean;
+          response: string;
+          error?: string;
+          rawResult?: any;
+        }
+      | undefined;
+
+    for (let attempt = 1; attempt <= maxCreateAttempts; attempt += 1) {
+      result = await this.executeTool(
+        'p1_agent',
+        {
+          action: 'create',
+          ...agentConfig,
+        },
+        'root-agent',
+        { timeout: createTimeoutMs }
+      );
+
+      if (result.success) {
+        break;
+      }
+
+      if (attempt < maxCreateAttempts) {
+        console.warn(
+          `   createTestAgent attempt ${attempt}/${maxCreateAttempts} failed: ${result.error || result.response}. Retrying...`
+        );
+        await new Promise(resolve => setTimeout(resolve, retryDelayMs));
+      }
+    }
+
+    if (!result?.success) {
+      throw new Error(`Failed to create agent ${agentId}: ${result?.error || result?.response}`);
     }
 
     // Extract the actual agent ID from the response (the tool generates its own ID)
@@ -1307,7 +1348,113 @@ export class TestHarness {
     agentId: string,
     options?: ExecuteToolOptions
   ): Promise<ToolExecutionResult> {
-    return this.executeToolUntyped(toolName, args, agentId, options);
+    const initialResult = await this.executeToolUntyped(toolName, args, agentId, options);
+
+    const autoWaitDeferred = readBooleanEnv('AGLIT_E2E_AUTO_WAIT_DEFERRED', true);
+    if (!autoWaitDeferred || initialResult.success) {
+      return initialResult;
+    }
+
+    const executionId = this.extractDeferredExecutionId(
+      `${initialResult.error ?? ''}\n${initialResult.response ?? ''}`
+    );
+    if (!executionId) {
+      return initialResult;
+    }
+
+    const waitSecondsRaw = Number(process.env.AGLIT_E2E_DEFERRED_WAIT_SECONDS);
+    const waitSeconds =
+      Number.isFinite(waitSecondsRaw) && waitSecondsRaw > 0
+        ? Math.min(Math.floor(waitSecondsRaw), 900)
+        : 300;
+    const waitTimeoutMs = Math.max(options?.timeout ?? 0, waitSeconds * 1000 + 120000, 360000);
+    const waitSessionId =
+      options?.sessionId === null
+        ? undefined
+        : (options?.sessionId ?? initialResult.sessionId ?? 'hidden');
+
+    const waitResult = await this.executeTool(
+      'p1_system',
+      {
+        action: 'wait',
+        seconds: waitSeconds,
+        tool_execution_id: executionId,
+        poll_interval_ms: 1000,
+      } as unknown as ToolInput<'p1_system'>,
+      agentId,
+      {
+        timeout: waitTimeoutMs,
+        sessionId: waitSessionId,
+        reason: `Wait for deferred custom tool execution ${executionId}`,
+      }
+    );
+
+    if (!waitResult.success) {
+      return waitResult;
+    }
+
+    const deferredFromFile = this.readDeferredToolResultFromWait(waitResult, waitSessionId);
+    return deferredFromFile ?? waitResult;
+  }
+
+  private extractDeferredExecutionId(text: string): string | undefined {
+    const direct = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+    if (direct?.[1]) return direct[1];
+    const inline = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+    if (inline?.[1]) return inline[1];
+    return undefined;
+  }
+
+  private extractToolUseFilePathFromWait(waitResult: ToolExecutionResult): string | undefined {
+    const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+    if (typeof metaPath === 'string' && metaPath.trim()) {
+      return metaPath.trim();
+    }
+    const textPathMatch = (waitResult.response || '').match(/toolUseFile:\s*(.+)/i);
+    if (textPathMatch?.[1]) {
+      return textPathMatch[1].trim();
+    }
+    return undefined;
+  }
+
+  private textFromToolResultShape(toolResult: any): string {
+    if (!toolResult) return '';
+    const content = toolResult?.content;
+    if (Array.isArray(content)) {
+      return content
+        .filter((chunk: any) => chunk?.type === 'text' && typeof chunk?.text === 'string')
+        .map((chunk: any) => chunk.text)
+        .join('\n');
+    }
+    if (typeof toolResult?.text === 'string') return toolResult.text;
+    if (typeof content === 'string') return content;
+    return '';
+  }
+
+  private readDeferredToolResultFromWait(
+    waitResult: ToolExecutionResult,
+    sessionId?: string
+  ): ToolExecutionResult | null {
+    try {
+      const toolUseFilePath = this.extractToolUseFilePathFromWait(waitResult);
+      if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+        return null;
+      }
+      const raw = fs.readFileSync(toolUseFilePath, 'utf-8');
+      const record = JSON.parse(raw) as any;
+      const toolResponse = record?.response ?? record;
+      const text = this.textFromToolResultShape(toolResponse);
+      const isError = toolResponse?.isError === true || record?.isError === true;
+      return {
+        success: !isError,
+        response: text,
+        error: isError ? text : undefined,
+        rawResult: toolResponse,
+        sessionId,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**

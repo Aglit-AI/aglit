@@ -21,6 +21,7 @@ declare global {
     __AGLIT_ANALYTICS_MEASUREMENT_ID__?: string;
     __AGLIT_ANALYTICS_MEASUREMENT_IDS__?: Partial<Record<AnalyticsPlatform, string>>;
     __AGLIT_ANALYTICS_FORWARD_ONLY__?: boolean;
+    __AGLIT_DISABLE_GOOGLE_ANALYTICS__?: boolean | string;
     aglit_location?: {
       href: string;
       origin: string;
@@ -45,6 +46,7 @@ type AnalyticsPayload = Record<string, any>;
 class AnalyticsService {
   private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
+  private isGoogleAnalyticsEnabled = true;
   private gtagJsInitialized = false;
   private configuredMeasurementIds = new Set<string>();
   private readonly isDev = Boolean(import.meta.env?.DEV);
@@ -56,9 +58,12 @@ class AnalyticsService {
 
   private init() {
     this.isEnabled = this.shouldEnable();
+    this.isGoogleAnalyticsEnabled = this.shouldEnableGoogleAnalytics();
     this.setupCustomLocation();
-    this.resetInvalidGaSessionState();
-    if (this.isEnabled) {
+    if (this.isGoogleAnalyticsEnabled) {
+      this.resetInvalidGaSessionState();
+    }
+    if (this.isEnabled && this.isGoogleAnalyticsEnabled) {
       this.ensureGtag();
     }
   }
@@ -68,6 +73,35 @@ class AnalyticsService {
       return false;
     }
     // Always enable analytics in desktop UI across dev and prod.
+    return true;
+  }
+
+  private shouldEnableGoogleAnalytics() {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    // Disable GA in local desktop dev.
+    if (this.isDev) {
+      return false;
+    }
+
+    const disableFlag = window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__;
+    if (disableFlag === true) {
+      return false;
+    }
+    if (typeof disableFlag === 'string') {
+      const normalized = disableFlag.trim().toLowerCase();
+      if (
+        normalized === '1' ||
+        normalized === 'true' ||
+        normalized === 'yes' ||
+        normalized === 'on'
+      ) {
+        return false;
+      }
+    }
+
     return true;
   }
 
@@ -147,7 +181,7 @@ class AnalyticsService {
   }
 
   private ensureGtag() {
-    if (!this.isEnabled) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
       return;
     }
 
@@ -292,7 +326,7 @@ class AnalyticsService {
   }
 
   private sendToGtag(eventName: string, params?: Record<string, any>) {
-    if (!this.isEnabled) {
+    if (!this.isEnabled || !this.isGoogleAnalyticsEnabled) {
       return;
     }
     this.ensureGtag();

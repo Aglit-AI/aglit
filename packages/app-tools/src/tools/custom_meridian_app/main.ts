@@ -20,7 +20,14 @@ import path from 'node:path';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
-type MeridianAppAction = 'view' | 'open' | 'send_message' | 'click' | 'type' | 'export_csv' | 'get_chat_history';
+type MeridianAppAction =
+  | 'view'
+  | 'open'
+  | 'send_message'
+  | 'click'
+  | 'type'
+  | 'export_csv'
+  | 'get_chat_history';
 
 type MeridianAppInput = {
   action: MeridianAppAction;
@@ -107,7 +114,15 @@ const parseBoolean = (value: unknown): boolean | undefined => {
 
 const normalizeInput = (raw: Record<string, unknown>): MeridianAppInput => {
   const action = (parseString(raw.action) || 'view') as MeridianAppAction;
-  const allowed: MeridianAppAction[] = ['view', 'open', 'send_message', 'click', 'type', 'export_csv', 'get_chat_history'];
+  const allowed: MeridianAppAction[] = [
+    'view',
+    'open',
+    'send_message',
+    'click',
+    'type',
+    'export_csv',
+    'get_chat_history',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
@@ -214,8 +229,15 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
 
     // Look for chat input (usually a text field/area)
     if (
-      (type.includes('textfield') || type.includes('textarea') || type.includes('input') || type.includes('text')) &&
-      (label.includes('message') || label.includes('chat') || label.includes('type') || label.includes('ask') || label.includes('prompt'))
+      (type.includes('textfield') ||
+        type.includes('textarea') ||
+        type.includes('input') ||
+        type.includes('text')) &&
+      (label.includes('message') ||
+        label.includes('chat') ||
+        label.includes('type') ||
+        label.includes('ask') ||
+        label.includes('prompt'))
     ) {
       chatInput = el;
     }
@@ -225,7 +247,10 @@ const viewApp = async (input: MeridianAppInput): Promise<ViewResult> => {
       (type.includes('button') || label.includes('send') || label.includes('submit')) &&
       el.bounds
     ) {
-      if (!sendButton && (label.includes('send') || label.includes('submit') || label.includes('>'))) {
+      if (
+        !sendButton &&
+        (label.includes('send') || label.includes('submit') || label.includes('>'))
+      ) {
         sendButton = el;
       }
     }
@@ -266,9 +291,8 @@ const extractChatHistory = async (input: MeridianAppInput): Promise<ChatMessage[
   });
 
   const ocrResult = unwrapToolResult(ocrResponse) || {};
-  const firstWindow = Array.isArray(ocrResult.windows) && ocrResult.windows.length > 0
-    ? ocrResult.windows[0]
-    : null;
+  const firstWindow =
+    Array.isArray(ocrResult.windows) && ocrResult.windows.length > 0 ? ocrResult.windows[0] : null;
 
   const ocrText = firstWindow?.vision?.ocr?.text || firstWindow?.ocr?.text || '';
 
@@ -478,9 +502,10 @@ const exportCsv = async (
   });
 
   const viewResult = unwrapToolResult(viewResponse) || {};
-  const firstWindow = Array.isArray(viewResult.windows) && viewResult.windows.length > 0
-    ? viewResult.windows[0]
-    : null;
+  const firstWindow =
+    Array.isArray(viewResult.windows) && viewResult.windows.length > 0
+      ? viewResult.windows[0]
+      : null;
 
   // Look for CSV option or file save dialog
   const elements = firstWindow?.vision?.elements || [];
@@ -592,9 +617,7 @@ const clickElement = async (
   } else if (input.elementLabel) {
     const searchLabel = input.elementLabel.toLowerCase();
     targetElement = view.elements.find(
-      el =>
-        el.label.toLowerCase() === searchLabel ||
-        el.label.toLowerCase().includes(searchLabel)
+      el => el.label.toLowerCase() === searchLabel || el.label.toLowerCase().includes(searchLabel)
     );
   }
 
@@ -761,6 +784,7 @@ async function main(): Promise<void> {
   }
 
   outputJson(output);
+  process.exit(output.success ? 0 : 1);
 }
 
 main().catch(error => {

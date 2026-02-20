@@ -13,6 +13,10 @@ import path from 'node:path';
 const harness = new TestHarness();
 const TOOL_TIMEOUT_MS = 360000;
 const IMAGE_WAIT_MS = 180000;
+const TOOL_WAIT_SECONDS = 300;
+const DEFERRED_WAIT_MAX_ATTEMPTS = 4;
+const DEFERRED_WAIT_RETRY_DELAY_MS = 5000;
+const SESSION_ID = `custom-chatgpt-e2e-${Date.now().toString(36)}`;
 
 function normalizeFilePath(value: string): string {
   return String(value || '')
@@ -21,7 +25,7 @@ function normalizeFilePath(value: string): string {
 }
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -44,10 +48,41 @@ function parseToolResultJson(result: { rawResult?: any; response: string }): any
   return parsed;
 }
 
-function normalizeParsedResult(parsed: any): any {
+function extractFullOutputFilePath(text: string): string | undefined {
+  const match = text.match(/📁 Full output:\s*(.+)/);
+  if (!match?.[1]) return undefined;
+  const cleaned = match[1]
+    .trim()
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/["'`)\]}.,;:]+$/g, '')
+    .trim();
+  return cleaned || undefined;
+}
+
+function tryLoadFullOutputText(text: string): string | undefined {
+  const filePath = extractFullOutputFilePath(text);
+  if (!filePath || !fs.existsSync(filePath)) return undefined;
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw) as any;
+    const fromContent = parsed?.response?.content?.[0]?.text;
+    if (typeof fromContent === 'string' && fromContent.trim()) {
+      return fromContent;
+    }
+    if (typeof parsed?.response === 'string' && parsed.response.trim()) {
+      return parsed.response;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+function normalizeParsedResult(parsed: any, depth = 0): any {
   if (typeof parsed !== 'string') {
     return parsed;
   }
+  const rawText = stripExecutionIdSuffix(parsed).trim();
   const clean = (text: string) => {
     let out = stripExecutionIdSuffix(text);
     const markers = ['\n\n📁 Full output:', '\n\n[Output truncated', '... [Output truncated'];
@@ -61,6 +96,12 @@ function normalizeParsedResult(parsed: any): any {
   try {
     return JSON.parse(cleaned);
   } catch {
+    if (depth < 4) {
+      const fullOutputText = tryLoadFullOutputText(rawText);
+      if (fullOutputText) {
+        return normalizeParsedResult(fullOutputText, depth + 1);
+      }
+    }
     const firstObj = cleaned.indexOf('{');
     const lastObj = cleaned.lastIndexOf('}');
     if (firstObj !== -1 && lastObj !== -1 && lastObj > firstObj) {
@@ -83,22 +124,185 @@ function normalizeParsedResult(parsed: any): any {
   }
 }
 
+function unwrapNestedResult(value: any): any {
+  let current = normalizeParsedResult(value);
+  for (let i = 0; i < 6; i += 1) {
+    if (current && typeof current === 'object' && 'result' in current) {
+      const next = normalizeParsedResult((current as any).result);
+      if (next === current) break;
+      current = next;
+      continue;
+    }
+    if (typeof current === 'string') {
+      const next = normalizeParsedResult(current);
+      if (next === current) break;
+      current = next;
+      continue;
+    }
+    break;
+  }
+  return current;
+}
+
+function extractDownloadedImagePath(value: unknown): string | undefined {
+  if (value && typeof value === 'object') {
+    const direct = (value as any).downloadedImagePath;
+    if (typeof direct === 'string' && direct.trim()) {
+      return normalizeFilePath(direct);
+    }
+    if ('result' in (value as any)) {
+      const nestedPath = extractDownloadedImagePath((value as any).result);
+      if (nestedPath) return nestedPath;
+    }
+  }
+
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const fullOutputText = tryLoadFullOutputText(value);
+  if (fullOutputText) {
+    const nested = unwrapNestedResult(fullOutputText);
+    const nestedPath = extractDownloadedImagePath(nested);
+    if (nestedPath) return nestedPath;
+  }
+
+  const patterns = [
+    /"downloadedImagePath"\s*:\s*"((?:\\.|[^"\\])+)"/,
+    /\\"downloadedImagePath\\"\s*:\s*\\"((?:\\\\.|[^"\\])+)\\"/,
+    /downloadedImagePath[^:\n]*:\s*["']([^"'\n]+)["']/,
+  ];
+  for (const pattern of patterns) {
+    const match = value.match(pattern);
+    if (!match?.[1]) continue;
+    let decoded = match[1];
+    try {
+      decoded = JSON.parse(`"${decoded.replace(/"/g, '\\"')}"`);
+    } catch {
+      decoded = decoded.replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+    const normalized = normalizeFilePath(decoded);
+    if (normalized) return normalized;
+  }
+  return undefined;
+}
+
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) {
+    return directMatch[1];
+  }
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  if (inlineMatch?.[1]) {
+    return inlineMatch[1];
+  }
+  return undefined;
+}
+
+function extractToolUseFilePath(waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) {
+    return metaPath.trim();
+  }
+
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
+  if (textPathMatch?.[1]) {
+    return textPathMatch[1].trim();
+  }
+
+  return undefined;
+}
+
+async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
+  let waitResult:
+    | {
+        success: boolean;
+        error?: string;
+        response: string;
+        rawResult?: any;
+      }
+    | undefined;
+
+  for (let attempt = 1; attempt <= DEFERRED_WAIT_MAX_ATTEMPTS; attempt += 1) {
+    waitResult = await harness.executeTool(
+      'p1_system',
+      {
+        action: 'wait',
+        seconds: TOOL_WAIT_SECONDS,
+        tool_execution_id: toolExecutionId,
+        poll_interval_ms: 1000,
+      } as any,
+      testAgentId,
+      {
+        timeout: TOOL_TIMEOUT_MS,
+        sessionId: SESSION_ID,
+        reason: `Wait for deferred custom tool execution ${toolExecutionId} (attempt ${attempt}/${DEFERRED_WAIT_MAX_ATTEMPTS})`,
+      }
+    );
+
+    if (waitResult.success) {
+      break;
+    }
+
+    const waitError = waitResult.error || waitResult.response || 'wait failed';
+    const retryable =
+      /deferred tool execution exceeded recovery timeout/i.test(waitError) ||
+      /still running in the background/i.test(waitError);
+    if (!retryable || attempt >= DEFERRED_WAIT_MAX_ATTEMPTS) {
+      throw new Error(waitError);
+    }
+    console.log(
+      `⚠️ deferred wait retry ${attempt}/${DEFERRED_WAIT_MAX_ATTEMPTS} for ${toolExecutionId}: ${waitError}`
+    );
+    await new Promise(resolve => setTimeout(resolve, DEFERRED_WAIT_RETRY_DELAY_MS));
+  }
+
+  if (!waitResult?.success) {
+    throw new Error(waitResult?.error || waitResult?.response || 'wait failed');
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const responseText = record?.response?.content?.[0]?.text;
+  if (typeof responseText !== 'string') {
+    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
+  }
+  return unwrapNestedResult(responseText);
+}
+
 async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_web_chatgpt', payload },
     testAgentId,
-    { timeout: TOOL_TIMEOUT_MS }
+    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
   );
 
   if (!result.success) {
-    throw new Error(result.error || 'Invoke failed');
+    const errorText = result.error || 'Invoke failed';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(deferredExecutionId);
+    }
+    throw new Error(errorText);
   }
 
-  const outer = normalizeParsedResult(parseToolResultJson(result));
-  const parsed = normalizeParsedResult(outer?.result ?? outer);
+  const parsed = unwrapNestedResult(parseToolResultJson(result));
   if (parsed?.success === false) {
     const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(deferredExecutionId);
+    }
     throw new Error(errorText);
   }
   return parsed;
@@ -147,10 +351,17 @@ async function main() {
   const results: { name: string; passed: boolean }[] = [];
 
   try {
-    const result = await invokeTool({ action: 'open', waitMs: 0 });
-    const ok =
+    let result = await invokeTool({ action: 'open', waitMs: 0 });
+    let ok =
       typeof result?.url === 'string' &&
       (result?.success === undefined || result?.success === true);
+    if (!ok) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      result = await invokeTool({ action: 'open', waitMs: 0 });
+      ok =
+        typeof result?.url === 'string' &&
+        (result?.success === undefined || result?.success === true);
+    }
     results.push({ name: 'open', passed: ok });
     console.log(ok ? '✅ open' : '❌ open');
     if (!ok) {
@@ -170,10 +381,7 @@ async function main() {
       resultWaitMs: IMAGE_WAIT_MS,
       waitMs: 0,
     });
-    const filePath =
-      typeof result?.downloadedImagePath === 'string'
-        ? normalizeFilePath(result.downloadedImagePath)
-        : '';
+    const filePath = extractDownloadedImagePath(result) || '';
     const ok = !!filePath && (await waitForFile(filePath, 60000));
     results.push({ name: 'generate_image_download', passed: ok });
     console.log(ok ? '✅ generate_image_download' : '❌ generate_image_download');
@@ -211,10 +419,7 @@ async function main() {
       resultWaitMs: IMAGE_WAIT_MS,
       waitMs: 0,
     });
-    const filePath =
-      typeof result?.downloadedImagePath === 'string'
-        ? normalizeFilePath(result.downloadedImagePath)
-        : '';
+    const filePath = extractDownloadedImagePath(result) || '';
     // Image-edit downloads can be slower (larger artifacts + auth-bound fetches). Give it more time.
     const ok = !!filePath && (await waitForFile(filePath, 180000));
     results.push({ name: 'edit_image_download', passed: ok });

@@ -23,6 +23,9 @@ import path from 'node:path';
 const harness = new TestHarness();
 // Meshy flows are SPA-heavy and can be slow (navigation, login redirects, generation queues).
 const TOOL_TIMEOUT_MS = 10 * 60 * 1000;
+const TOOL_WAIT_SECONDS = 300;
+const TOOL_WAIT_TIMEOUT_MS = 360_000;
+const SESSION_ID = `meshy-e2e-${Date.now().toString(36)}`;
 const RUN_FULL = process.env.MESHY_E2E_FULL === '1';
 const OPEN_AVATAR = process.env.MESHY_E2E_OPEN_AVATAR === '1';
 const IMAGE_PATH_ENV = process.env.MESHY_E2E_IMAGE_PATH;
@@ -112,7 +115,7 @@ async function waitForFileExists(filePath: string, timeoutMs = 5000): Promise<bo
 }
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -178,25 +181,163 @@ function normalizeParsedResult(parsed: any): any {
   }
 }
 
+function resolveFullOutputCandidates(fullOutputPath: string): string[] {
+  const candidates = [fullOutputPath];
+  if (fullOutputPath.endsWith('/response.json')) {
+    const folder = path.dirname(fullOutputPath);
+    const root = path.dirname(folder);
+    const base = path.basename(folder);
+    candidates.push(path.join(root, `${base}.json`));
+    const loweredCaps = base.replace(/[A-Z]/g, m => `-${m.toLowerCase()}`);
+    candidates.push(path.join(root, `${loweredCaps}.json`));
+    candidates.push(path.join(root, `${base.toLowerCase()}.json`));
+  }
+  return candidates;
+}
+
+function hydrateFromFullOutputPointer(text: string): any | undefined {
+  const match = text.match(/📁 Full output:\s*(.+)\s*$/m);
+  if (!match?.[1]) return undefined;
+  const filePath = match[1].trim();
+  if (!filePath) return undefined;
+
+  for (const candidate of resolveFullOutputCandidates(filePath)) {
+    if (!fs.existsSync(candidate)) continue;
+    try {
+      const rawFile = fs.readFileSync(candidate, 'utf-8');
+      const record = JSON.parse(rawFile) as any;
+      const responseText =
+        typeof record?.response?.content?.[0]?.text === 'string'
+          ? record.response.content[0].text
+          : '';
+      if (!responseText) continue;
+      let parsedOuter: any;
+      try {
+        parsedOuter = normalizeParsedResult(JSON.parse(stripExecutionIdSuffix(responseText)));
+      } catch {
+        parsedOuter = normalizeParsedResult(responseText);
+      }
+      return normalizeParsedResult(parsedOuter?.result ?? parsedOuter);
+    } catch {
+      // try next candidate
+    }
+  }
+  return undefined;
+}
+
+function hydratePossiblyTruncatedResult(value: any): any {
+  let current = value;
+  for (let i = 0; i < 4; i += 1) {
+    if (typeof current !== 'string') return current;
+    const parsed = normalizeParsedResult(current);
+    if (typeof parsed !== 'string') return parsed;
+    const hydrated = hydrateFromFullOutputPointer(parsed);
+    if (hydrated === undefined || hydrated === parsed) return parsed;
+    current = hydrated;
+  }
+  return current;
+}
+
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) {
+    return directMatch[1];
+  }
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  if (inlineMatch?.[1]) {
+    return inlineMatch[1];
+  }
+  return undefined;
+}
+
+function extractToolUseFilePath(waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) {
+    return metaPath.trim();
+  }
+
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
+  if (textPathMatch?.[1]) {
+    return textPathMatch[1].trim();
+  }
+
+  return undefined;
+}
+
+async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
+  const waitResult = await harness.executeTool(
+    'p1_system',
+    {
+      action: 'wait',
+      seconds: TOOL_WAIT_SECONDS,
+      tool_execution_id: toolExecutionId,
+      poll_interval_ms: 1000,
+    } as any,
+    testAgentId,
+    {
+      timeout: TOOL_WAIT_TIMEOUT_MS,
+      sessionId: SESSION_ID,
+      reason: `Wait for deferred custom tool execution ${toolExecutionId}`,
+    }
+  );
+
+  if (!waitResult.success) {
+    throw new Error(waitResult.error || waitResult.response || 'wait failed');
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const responseText = record?.response?.content?.[0]?.text;
+  if (typeof responseText !== 'string') {
+    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
+  }
+
+  const parsedOuter = normalizeParsedResult(JSON.parse(stripExecutionIdSuffix(responseText)));
+  const parsedInner = hydratePossiblyTruncatedResult(parsedOuter?.result ?? parsedOuter);
+  if (parsedInner?.success === false) {
+    const errorText = typeof parsedInner?.error === 'string' ? parsedInner.error : 'Unknown error';
+    throw new Error(errorText);
+  }
+  return parsedInner;
+}
+
 async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_web_meshy_ai', payload },
     testAgentId,
-    { timeout: TOOL_TIMEOUT_MS }
+    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
   );
 
   if (!result.success) {
-    throw new Error(result.error || 'Invoke failed');
+    const errorText = result.error || 'Invoke failed';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(deferredExecutionId);
+    }
+    throw new Error(errorText);
   }
 
   const outer = normalizeParsedResult(parseToolResultJson(result));
   // p1_custom may wrap custom-tool output as { success, toolId, result }, and `result` may itself be
   // a JSON string. Normalize both layers.
-  const inner = normalizeParsedResult(outer?.result ?? outer);
+  const inner = hydratePossiblyTruncatedResult(outer?.result ?? outer);
 
   if (inner?.success === false) {
     const errorText = typeof inner?.error === 'string' ? inner.error : 'Unknown error';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(deferredExecutionId);
+    }
     throw new Error(errorText);
   }
   return inner;
@@ -243,17 +384,21 @@ async function main() {
     }
 
     if (windowId) {
-      const loginOut = await invokeTool({
+      const loginRaw = await invokeTool({
         action: 'login',
         windowId,
         waitMs: 0,
         // Do not block the test by default; user may need to complete Google auth.
         mode: 'start',
       });
-      const loginOk = loginOut?.success === true && loginOut?.action === 'login';
-      results.push({ name: 'login', passed: loginOk });
-      console.log(loginOk ? '✅ login (attempted)' : '❌ login');
-      if (!loginOk) console.log('Result:', loginOut);
+      const loginOut = hydratePossiblyTruncatedResult(loginRaw);
+      const loginAttempted = loginOut?.success === true && loginOut?.action === 'login';
+      const loginComplete = loginOut?.data?.loginOk === true;
+      results.push({ name: 'login', passed: loginAttempted });
+      console.log(
+        loginComplete ? '✅ login' : loginAttempted ? '✅ login (requires user action)' : '❌ login'
+      );
+      if (!loginAttempted) console.log('Result:', loginOut);
     }
   } catch (error) {
     console.error('❌ open threw:', error);
@@ -274,6 +419,7 @@ async function main() {
         '⚠️  Skipping: Meshy requires login. Complete login in the opened browser window, then rerun this script.'
       );
       await harness.cleanup();
+      settingsRestore.restore();
       process.exit(0);
     }
     const ok =
@@ -333,8 +479,18 @@ async function main() {
       }
     }
   } catch (error) {
-    console.error('❌ list_assets threw:', error);
-    results.push({ name: 'list_assets', passed: false });
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.toLowerCase().includes('meshy login required')) {
+      console.log(
+        '⚠️  Skipping: Meshy requires login. Complete login in the opened browser window, then rerun this script.'
+      );
+      await harness.cleanup();
+      settingsRestore.restore();
+      process.exit(0);
+    } else {
+      console.error('❌ list_assets threw:', error);
+      results.push({ name: 'list_assets', passed: false });
+    }
   }
 
   // Create from text (consumes credits)

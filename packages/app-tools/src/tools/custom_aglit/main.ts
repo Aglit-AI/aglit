@@ -15,14 +15,7 @@
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 
-type AglitAction =
-  | 'view'
-  | 'launch_agent'
-  | 'execute_js'
-  | 'view_logs'
-  | 'click'
-  | 'type'
-  | 'open';
+type AglitAction = 'view' | 'launch_agent' | 'execute_js' | 'view_logs' | 'click' | 'type' | 'open';
 
 type AglitInput = {
   action: AglitAction;
@@ -266,9 +259,7 @@ const launchAgent = async (
     // Find agent by name
     const searchName = input.agentName.toLowerCase();
     const matchingAgent = view.agents.find(
-      a =>
-        a.name.toLowerCase() === searchName ||
-        a.name.toLowerCase().includes(searchName)
+      a => a.name.toLowerCase() === searchName || a.name.toLowerCase().includes(searchName)
     );
 
     if (!matchingAgent) {
@@ -413,9 +404,7 @@ const clickElement = async (
   } else if (input.elementLabel) {
     const searchLabel = input.elementLabel.toLowerCase();
     targetElement = view.elements.find(
-      el =>
-        el.label.toLowerCase() === searchLabel ||
-        el.label.toLowerCase().includes(searchLabel)
+      el => el.label.toLowerCase() === searchLabel || el.label.toLowerCase().includes(searchLabel)
     );
   }
 
@@ -580,6 +569,7 @@ async function main(): Promise<void> {
   }
 
   console.log(JSON.stringify(output, null, 2));
+  process.exit(output.success ? 0 : 1);
 }
 
 main().catch(error => {

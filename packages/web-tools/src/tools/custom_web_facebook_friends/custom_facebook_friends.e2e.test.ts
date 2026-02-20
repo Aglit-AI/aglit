@@ -21,7 +21,7 @@ const STRICT = process.env.AGLIT_E2E_FACEBOOK_STRICT === '1';
 let testAgentId = 'root-agent';
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -48,10 +48,22 @@ function normalizeParsedResult(parsed: any): any {
   if (typeof parsed !== 'string') {
     return parsed;
   }
+  const direct = stripExecutionIdSuffix(parsed);
   try {
-    return JSON.parse(parsed);
+    return JSON.parse(direct);
   } catch {
-    return parsed;
+    const withoutTruncationNotice = direct.replace(
+      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
+      ''
+    );
+    if (withoutTruncationNotice !== direct) {
+      try {
+        return JSON.parse(withoutTruncationNotice);
+      } catch {
+        return withoutTruncationNotice;
+      }
+    }
+    return direct;
   }
 }
 

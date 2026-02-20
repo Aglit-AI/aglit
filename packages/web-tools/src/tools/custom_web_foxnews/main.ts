@@ -43,7 +43,8 @@ const parseBoolean = (value: unknown): boolean | undefined => {
 
 const isTimeoutError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
-  return message.toLowerCase().includes('timed out');
+  const normalized = message.toLowerCase();
+  return normalized.includes('timed out') || normalized.includes('timeout');
 };
 
 type NormalizedInput = FoxnewsToolInput & {
@@ -168,7 +169,7 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
-  const nav = await navigateTo(BASE_URL, input, 'Open Fox News');
+  const nav = await navigateTo(BASE_URL, input, 'Open Fox News', input.action === 'open');
 
   if (input.waitMs) {
     await sleep(input.waitMs);
@@ -206,5 +207,5 @@ run().catch(error => {
     error: error instanceof Error ? error.message : String(error),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-  process.exitCode = 1;
+  process.exit(1);
 });

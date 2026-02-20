@@ -321,7 +321,7 @@ const main = async () => {
       action: 'unknown',
       error: error instanceof Error ? error.message : String(error),
     });
-    process.exitCode = 1;
+    process.exit(1);
     return;
   }
 
@@ -337,6 +337,7 @@ const main = async () => {
     }
 
     outputJson(result);
+    process.exit(0);
   } catch (error) {
     outputJson({
       success: false,
@@ -345,7 +346,7 @@ const main = async () => {
       chain: input.chain,
       error: error instanceof Error ? error.message : String(error),
     });
-    process.exitCode = 1;
+    process.exit(1);
   }
 };
 

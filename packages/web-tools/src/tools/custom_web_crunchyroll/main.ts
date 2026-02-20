@@ -382,6 +382,7 @@ const run = async () => {
       steps: tvResult.steps,
     };
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+    process.exit(0);
     return;
   }
 
@@ -439,6 +440,7 @@ const run = async () => {
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+  process.exit(0);
 };
 
 run().catch(error => {
@@ -449,5 +451,5 @@ run().catch(error => {
     error: error instanceof Error ? error.message : String(error),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-  process.exitCode = 1;
+  process.exit(1);
 });

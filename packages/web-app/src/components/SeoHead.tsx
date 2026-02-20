@@ -1,0 +1,143 @@
+import { useEffect } from 'react';
+
+type JsonLdValue = Record<string, unknown> | Array<Record<string, unknown>>;
+
+type SeoHeadProps = {
+  title: string;
+  description?: string;
+  canonicalUrl?: string;
+  keywords?: string;
+  robots?: string;
+  ogType?: string;
+  ogImage?: string;
+  ogImageAlt?: string;
+  twitterCard?: string;
+  twitterSite?: string;
+  structuredData?: JsonLdValue;
+};
+
+const STRUCTURED_DATA_SCRIPT_ID = 'aglit-seo-structured-data';
+
+const upsertMetaByName = (name: string, content?: string) => {
+  if (!content || typeof document === 'undefined') {
+    return;
+  }
+
+  let tag = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute('name', name);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
+};
+
+const upsertMetaByProperty = (property: string, content?: string) => {
+  if (!content || typeof document === 'undefined') {
+    return;
+  }
+
+  let tag = document.head.querySelector<HTMLMetaElement>(`meta[property="${property}"]`);
+  if (!tag) {
+    tag = document.createElement('meta');
+    tag.setAttribute('property', property);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute('content', content);
+};
+
+const upsertCanonicalLink = (href?: string) => {
+  if (!href || typeof document === 'undefined') {
+    return;
+  }
+
+  let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!link) {
+    link = document.createElement('link');
+    link.setAttribute('rel', 'canonical');
+    document.head.appendChild(link);
+  }
+  link.setAttribute('href', href);
+};
+
+const upsertStructuredData = (structuredData?: JsonLdValue) => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  const existing = document.getElementById(STRUCTURED_DATA_SCRIPT_ID);
+  if (!structuredData) {
+    existing?.remove();
+    return;
+  }
+
+  const script =
+    existing instanceof HTMLScriptElement
+      ? existing
+      : (() => {
+          const created = document.createElement('script');
+          created.id = STRUCTURED_DATA_SCRIPT_ID;
+          created.type = 'application/ld+json';
+          document.head.appendChild(created);
+          return created;
+        })();
+
+  script.text = JSON.stringify(structuredData);
+};
+
+export function SeoHead({
+  title,
+  description,
+  canonicalUrl,
+  keywords,
+  robots,
+  ogType = 'website',
+  ogImage,
+  ogImageAlt,
+  twitterCard = 'summary_large_image',
+  twitterSite = '@aglitai',
+  structuredData,
+}: SeoHeadProps): null {
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    document.title = title;
+
+    upsertMetaByName('description', description);
+    upsertMetaByName('keywords', keywords);
+    upsertMetaByName('robots', robots);
+    upsertMetaByName('twitter:card', twitterCard);
+    upsertMetaByName('twitter:title', title);
+    upsertMetaByName('twitter:description', description);
+    upsertMetaByName('twitter:image', ogImage);
+    upsertMetaByName('twitter:url', canonicalUrl);
+    upsertMetaByName('twitter:site', twitterSite);
+    upsertMetaByName('twitter:creator', twitterSite);
+
+    upsertMetaByProperty('og:type', ogType);
+    upsertMetaByProperty('og:title', title);
+    upsertMetaByProperty('og:description', description);
+    upsertMetaByProperty('og:url', canonicalUrl);
+    upsertMetaByProperty('og:image', ogImage);
+    upsertMetaByProperty('og:image:alt', ogImageAlt);
+
+    upsertCanonicalLink(canonicalUrl);
+    upsertStructuredData(structuredData);
+  }, [
+    canonicalUrl,
+    description,
+    keywords,
+    ogImage,
+    ogImageAlt,
+    ogType,
+    robots,
+    structuredData,
+    title,
+    twitterCard,
+    twitterSite,
+  ]);
+
+  return null;
+}

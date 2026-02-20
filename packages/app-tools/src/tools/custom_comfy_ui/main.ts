@@ -80,6 +80,7 @@ const run = async () => {
       output.result = { opened: true, url: uiUrl, port };
       output.message = `Opened ComfyUI UI: ${uiUrl}`;
       console.log(JSON.stringify(output, null, 2));
+      process.exit(0);
       return;
     }
 
@@ -90,6 +91,7 @@ const run = async () => {
       output.error = `HTTP ${response.status} from ${statsUrl}`;
       output.result = { healthy: false, url: uiUrl, port };
       console.log(JSON.stringify(output, null, 2));
+      process.exit(1);
       return;
     }
 
@@ -101,6 +103,7 @@ const run = async () => {
   }
 
   console.log(JSON.stringify(output, null, 2));
+  process.exit(output.success ? 0 : 1);
 };
 
 run().catch(error => {

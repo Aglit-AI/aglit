@@ -55,10 +55,15 @@ const runtimeDebugFlags = {
   ),
 };
 
+const disableGoogleAnalytics = parseDebugFlag(
+  resolveRuntimeEnvValue('AGLIT_DISABLE_GOOGLE_ANALYTICS', '0')
+);
+
 // Ensure the renderer always has the correct API base regardless of build-time values
 (window as any).__API_BASE_URL__ = apiBaseUrl;
 (window as any).__AGLIT_DEBUG_FLAGS__ = runtimeDebugFlags;
 (window as any).AGLIT_VOICE_DEBUG = runtimeDebugFlags.voiceDebug;
+(window as any).__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = disableGoogleAnalytics;
 
 // Debug: Always log incoming user-message IPC events
 ipcRenderer.on('session-overlay:user-message', (_event, data) => {

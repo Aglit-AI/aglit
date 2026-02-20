@@ -114,7 +114,7 @@ describe('Browser Update Script Tool (p1_browser update_script) E2E', () => {
     if (!agentId) {
       return null;
     }
-    const result = await harness.executeTool('p1_browser', args, agentId, {
+    const result = await harness.executeTool('p1_browser', args as any, agentId, {
       sessionId,
       timeout: TOOL_TIMEOUT_MS,
     });

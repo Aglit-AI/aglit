@@ -54,10 +54,15 @@ const runtimeDebugFlags = {
   ),
 };
 
+const disableGoogleAnalytics = parseDebugFlag(
+  resolveRuntimeEnvValue('AGLIT_DISABLE_GOOGLE_ANALYTICS', '0')
+);
+
 // Ensure overlay renderers use the runtime API port (prod uses 49217 on Windows).
 (window as any).__API_BASE_URL__ = apiBaseUrl;
 (window as any).__AGLIT_DEBUG_FLAGS__ = runtimeDebugFlags;
 (window as any).AGLIT_VOICE_DEBUG = runtimeDebugFlags.voiceDebug;
+(window as any).__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = disableGoogleAnalytics;
 
 // Types for avatar overlay API
 type ChatUIMode = 'text' | 'voice';

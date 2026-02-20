@@ -2,8 +2,11 @@
 import type { GrokToolInput, GrokToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 
-type GrokAction = GrokToolInput['action'] | 'google_login_assist';
+type GrokAction = GrokToolInput['action'] | 'google_login_assist' | 'sign_in_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -53,6 +56,10 @@ type NormalizedInput = GrokToolInput & {
   startImageUrl?: string;
   startImageFilePath?: string;
   continueUrl?: string;
+  signInMethod: 'google' | 'password' | 'auto';
+  usernameOrEmail?: string;
+  password?: string;
+  submitSignIn: boolean;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -65,6 +72,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'new_chat',
     'open_settings',
     'google_login_assist',
+    'sign_in_assist',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -83,6 +91,14 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       ? Math.min(downloadResultTimeoutMsRaw, 300000)
       : Math.min(generationTimeoutMs, 180000);
   const autoPlayResult = parseBoolean((raw as any).autoPlayResult) ?? true;
+  const signInMethodRaw = parseString((raw as any).signInMethod);
+  const signInMethod =
+    signInMethodRaw === 'google' || signInMethodRaw === 'password' ? signInMethodRaw : 'auto';
+  const usernameOrEmail =
+    parseString((raw as any).usernameOrEmail) ||
+    parseString((raw as any).email) ||
+    parseString((raw as any).username);
+  const submitSignIn = parseBoolean((raw as any).submitSignIn) ?? true;
   const imagineTypeRaw = parseString(raw.imagineType);
   const imagineType =
     imagineTypeRaw === 'video' ? 'video' : imagineTypeRaw === 'image' ? 'image' : undefined;
@@ -98,6 +114,10 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     startImageUrl: parseString((raw as any).startImageUrl),
     startImageFilePath: parseString((raw as any).startImageFilePath),
     continueUrl: parseString((raw as any).continueUrl),
+    signInMethod,
+    usernameOrEmail,
+    password: parseString((raw as any).password),
+    submitSignIn,
     query: parseString(raw.query),
     windowId: parseString(raw.windowId),
     browserProfileId: parseString(raw.browserProfileId),
@@ -388,6 +408,215 @@ const runGoogleLoginAssist = async (
   };
 };
 
+const fillPasswordLoginForm = async (params: {
+  windowId: string;
+  usernameOrEmail?: string;
+  password?: string;
+  submit: boolean;
+}): Promise<Record<string, string>> => {
+  const script = `(() => {
+  const usernameOrEmail = ${JSON.stringify(params.usernameOrEmail || '')};
+  const passwordValue = ${JSON.stringify(params.password || '')};
+  const submit = ${params.submit ? 'true' : 'false'};
+  const lower = (s) => (s || '').toLowerCase();
+  const setInputValue = (el, value) => {
+    if (!el || typeof value !== 'string') return false;
+    const proto = Object.getPrototypeOf(el);
+    const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (descriptor && typeof descriptor.set === 'function') {
+      descriptor.set.call(el, value);
+    } else {
+      el.value = value;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return true;
+  };
+  const allInputs = Array.from(document.querySelectorAll('input'));
+  const emailInput =
+    allInputs.find((el) => {
+      const attrs = [el.type, el.name, el.id, el.placeholder, el.getAttribute('autocomplete')]
+        .map((v) => lower(v || ''))
+        .join(' ');
+      return attrs.includes('email') || attrs.includes('user') || attrs.includes('login');
+    }) ||
+    document.querySelector('input[type="email"], input[autocomplete="username"]');
+  const passwordInput =
+    allInputs.find((el) => {
+      const attrs = [el.type, el.name, el.id, el.placeholder, el.getAttribute('autocomplete')]
+        .map((v) => lower(v || ''))
+        .join(' ');
+      return attrs.includes('password') || attrs.includes('pass');
+    }) || document.querySelector('input[type="password"]');
+
+  const emailFilled = !!usernameOrEmail && setInputValue(emailInput, usernameOrEmail);
+  const passwordFilled = !!passwordValue && setInputValue(passwordInput, passwordValue);
+  let submitted = false;
+  let submitLabel = '';
+
+  if (submit) {
+    const form = (passwordInput && passwordInput.form) || (emailInput && emailInput.form) || null;
+    let submitEl =
+      (form &&
+        form.querySelector(
+          'button[type="submit"], input[type="submit"], button, [role="button"], [role="link"]'
+        )) ||
+      document.querySelector(
+        'button[type="submit"], input[type="submit"], button, [role="button"], [role="link"]'
+      );
+    if (submitEl) {
+      const txt = String(submitEl.textContent || submitEl.getAttribute?.('aria-label') || '').trim();
+      submitLabel = txt;
+      const combined = lower(
+        (txt || '') +
+          ' ' +
+          (submitEl.getAttribute?.('aria-label') || '') +
+          ' ' +
+          (submitEl.getAttribute?.('title') || '')
+      );
+      if (
+        combined.includes('sign in') ||
+        combined.includes('log in') ||
+        combined.includes('login') ||
+        combined.includes('continue')
+      ) {
+        try {
+          submitEl.click();
+          submitted = true;
+        } catch {
+          submitted = false;
+        }
+      }
+    }
+    if (!submitted && form && typeof form.requestSubmit === 'function') {
+      try {
+        form.requestSubmit();
+        submitted = true;
+      } catch {
+        submitted = false;
+      }
+    }
+  }
+
+  return {
+    emailFieldFound: String(Boolean(emailInput)),
+    passwordFieldFound: String(Boolean(passwordInput)),
+    emailFilled: String(emailFilled),
+    passwordFilled: String(passwordFilled),
+    submitted: String(submitted),
+    submitLabel: submitLabel || '',
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    params.windowId,
+    script,
+    'Grok sign-in assist: fill username/password form'
+  );
+  const output = result && typeof result === 'object' ? (result as Record<string, unknown>) : {};
+  return {
+    emailFieldFound: String(output.emailFieldFound || 'false'),
+    passwordFieldFound: String(output.passwordFieldFound || 'false'),
+    emailFilled: String(output.emailFilled || 'false'),
+    passwordFilled: String(output.passwordFilled || 'false'),
+    submitted: String(output.submitted || 'false'),
+    submitLabel: parseString(output.submitLabel) || '',
+  };
+};
+
+const runSignInAssist = async (
+  input: NormalizedInput,
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  const tabsBefore = await listBrowserTabs(windowId);
+  const clickedLogin = await clickLoginButton(windowId);
+  await sleep(700);
+
+  let clickedGoogle = { clicked: false, label: null as string | null };
+  let passwordAssist: Record<string, string> | undefined;
+
+  if (input.signInMethod === 'google' || input.signInMethod === 'auto') {
+    clickedGoogle = await clickContinueWithGoogle(windowId);
+    await sleep(900);
+  }
+
+  if (input.signInMethod === 'password' || input.signInMethod === 'auto') {
+    passwordAssist = await fillPasswordLoginForm({
+      windowId,
+      usernameOrEmail: input.usernameOrEmail,
+      password: input.password,
+      submit: input.submitSignIn,
+    }).catch(() => ({
+      emailFieldFound: 'false',
+      passwordFieldFound: 'false',
+      emailFilled: 'false',
+      passwordFilled: 'false',
+      submitted: 'false',
+      submitLabel: '',
+    }));
+  }
+
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
+  const newTabUrls = tabsAfter
+    .map(tab => tab.url)
+    .filter((url): url is string => Boolean(url))
+    .filter(url => !beforeSet.has(url));
+  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+
+  if (
+    (input.signInMethod === 'google' || input.signInMethod === 'auto') &&
+    !clickedGoogle.clicked &&
+    !oauthUrl
+  ) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+      },
+      reason: 'Grok sign-in assist: open Google Account Chooser',
+      timeoutMs: 60000,
+    }).catch(() => null);
+    await sleep(700);
+  }
+
+  const pageInfo = await getPageInfo(windowId, 'Grok sign-in assist page info');
+  const loginState = await checkGrokLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+
+  const needsUserAction =
+    Boolean(oauthUrl) ||
+    loginState.loggedOut ||
+    (passwordAssist?.submitted === 'false' && input.signInMethod === 'password');
+
+  return {
+    signInMethod: input.signInMethod,
+    clickedLogin: String(clickedLogin.clicked),
+    clickedLoginLabel: clickedLogin.label || '',
+    clickedGoogle: String(clickedGoogle.clicked),
+    clickedGoogleLabel: clickedGoogle.label || '',
+    oauthUrl,
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    loggedOut: String(loginState.loggedOut),
+    loginReason: loginState.reason || '',
+    usernameProvided: String(Boolean(input.usernameOrEmail)),
+    passwordProvided: String(Boolean(input.password)),
+    emailFieldFound: passwordAssist?.emailFieldFound || '',
+    passwordFieldFound: passwordAssist?.passwordFieldFound || '',
+    emailFilled: passwordAssist?.emailFilled || '',
+    passwordFilled: passwordAssist?.passwordFilled || '',
+    submitted: passwordAssist?.submitted || '',
+    submitLabel: passwordAssist?.submitLabel || '',
+    needsUserAction: String(needsUserAction),
+  };
+};
+
 const captureBrowserView = async (
   windowId: string,
   reason: string
@@ -563,6 +792,45 @@ const guessDownloadFileName = (params: { url: string; imagineType: 'image' | 'vi
   return params.imagineType === 'video'
     ? `grok-generated-video.${ext}`
     : `grok-generated-image.${ext}`;
+};
+
+const downloadFileViaDirectFetch = async (params: {
+  url: string;
+  fileName: string;
+  timeoutMs: number;
+}): Promise<string> => {
+  const fetchFn = (globalThis as any).fetch as
+    | ((input: string, init?: Record<string, unknown>) => Promise<any>)
+    | undefined;
+  if (typeof fetchFn !== 'function') {
+    throw new Error('fetch is unavailable');
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(1000, params.timeoutMs));
+  try {
+    const response = await fetchFn(params.url, {
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!response || response.ok !== true) {
+      const status = response && typeof response.status === 'number' ? response.status : 'unknown';
+      throw new Error(`status=${status}`);
+    }
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length < 1024) {
+      throw new Error('downloaded payload too small');
+    }
+    const safeName = params.fileName.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const outputPath = path.join(
+      os.tmpdir(),
+      `grok-direct-${Date.now()}-${Math.random().toString(36).slice(2, 8)}-${safeName}`
+    );
+    await fs.writeFile(outputPath, buffer);
+    return outputPath;
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const downloadImageViaDataUrl = async (params: {
@@ -1148,7 +1416,7 @@ const run = async () => {
       ? `${BASE_URL}/settings`
       : input.action === 'imagine'
         ? `${BASE_URL}/imagine`
-        : input.action === 'google_login_assist'
+        : input.action === 'google_login_assist' || input.action === 'sign_in_assist'
           ? BASE_URL
           : BASE_URL;
   const nav = await navigateTo(targetUrl, input, 'Open Grok');
@@ -1219,8 +1487,8 @@ const run = async () => {
     let downloadedResultError: string | null = null;
     let playback: { requested: boolean; success: boolean; error?: string } | null = null;
     if (input.downloadResult && resultUrl.trim().length > 0) {
+      const fileName = guessDownloadFileName({ url: resultUrl, imagineType });
       try {
-        const fileName = guessDownloadFileName({ url: resultUrl, imagineType });
         const filePath = await downloadFileToSession({
           windowId: nav.windowId,
           url: resultUrl,
@@ -1229,9 +1497,21 @@ const run = async () => {
         });
         downloadedResult = { filePath, fileName };
       } catch (error) {
-        // Best-effort only; still return the URL and screenshots so the user can inspect.
-        downloadedResultError = error instanceof Error ? error.message : String(error);
-        downloadedResult = null;
+        const primaryError = error instanceof Error ? error.message : String(error);
+        try {
+          const filePath = await downloadFileViaDirectFetch({
+            url: resultUrl,
+            fileName,
+            timeoutMs: input.downloadResultTimeoutMs,
+          });
+          downloadedResult = { filePath, fileName };
+          downloadedResultError = null;
+        } catch (fallbackError) {
+          const fallbackMessage =
+            fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+          downloadedResultError = `${primaryError}; direct_fetch_fallback_failed: ${fallbackMessage}`;
+          downloadedResult = null;
+        }
       }
     }
 
@@ -1279,6 +1559,8 @@ const run = async () => {
     data = await searchConversations(nav.windowId, input.query, input.openFirst);
   } else if (input.action === 'google_login_assist') {
     data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+  } else if (input.action === 'sign_in_assist') {
+    data = await runSignInAssist(input, nav.windowId, input.continueUrl || BASE_URL);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Grok view') : undefined;

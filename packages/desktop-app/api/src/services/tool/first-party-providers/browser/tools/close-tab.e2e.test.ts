@@ -36,7 +36,7 @@ describe('Browser Close Tab Tool (p1_browser close_tab) E2E', () => {
     if (!agentId) {
       return null;
     }
-    const result = await harness.executeTool('p1_browser', args, agentId, {
+    const result = await harness.executeTool('p1_browser', args as any, agentId, {
       sessionId,
       timeout: TOOL_TIMEOUT_MS,
     });

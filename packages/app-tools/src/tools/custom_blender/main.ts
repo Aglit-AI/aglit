@@ -685,6 +685,7 @@ const run = async () => {
   }
 
   console.log(JSON.stringify(output, null, 2));
+  process.exit(output.success ? 0 : 1);
 };
 
 run().catch(error => {

@@ -127,7 +127,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
   const result = unwrapToolResult(response);
-  return result?.result ?? result;
+  return result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -243,6 +243,7 @@ const run = async () => {
   };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
+  process.exit(0);
 };
 
 run().catch(error => {
@@ -253,5 +254,5 @@ run().catch(error => {
     error: error instanceof Error ? error.message : String(error),
   };
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
-  process.exitCode = 1;
+  process.exit(1);
 });

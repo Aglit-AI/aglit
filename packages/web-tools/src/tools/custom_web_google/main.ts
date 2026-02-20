@@ -31,8 +31,11 @@ type PageHint = {
 const BASE_URL = 'https://www.google.com';
 const NEWS_TOP_STORIES_URL = 'https://news.google.com/topstories';
 const DEFAULT_WAIT_MS = 1200;
-const MAX_TEXT_HINT_CHARS = 1800;
-const MAX_HTML_HINT_CHARS = 2200;
+const MAX_TEXT_HINT_CHARS = 900;
+const MAX_HTML_HINT_CHARS = 1200;
+const MAX_LINK_HINTS = 6;
+const MAX_LINK_TEXT_CHARS = 80;
+const MAX_LINK_HREF_CHARS = 220;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -174,10 +177,10 @@ const capturePageHint = async (windowId: string): Promise<PageHint> =>
         document.documentElement;
       const html = String((hintRoot && hintRoot.outerHTML) || '');
       const linkHints = Array.from(document.querySelectorAll('a[href]'))
-        .slice(0, 12)
+        .slice(0, ${MAX_LINK_HINTS})
         .map(node => ({
-          text: normalize(node.textContent || '').slice(0, 120),
-          href: typeof node.href === 'string' ? node.href : ''
+          text: normalize(node.textContent || '').slice(0, ${MAX_LINK_TEXT_CHARS}),
+          href: typeof node.href === 'string' ? node.href.slice(0, ${MAX_LINK_HREF_CHARS}) : ''
         }))
         .filter(item => Boolean(item.text) || Boolean(item.href));
       return {

@@ -372,6 +372,7 @@ const main = async () => {
       },
     };
     outputJson(output);
+    process.exit(0);
     return;
   }
 
@@ -389,6 +390,7 @@ const main = async () => {
         error: 'Time budget exceeded before login.',
       };
       outputJson(output);
+      process.exit(0);
       return;
     }
 
@@ -421,6 +423,7 @@ const main = async () => {
       error: loggedIn ? undefined : trace.notes,
     };
     outputJson(output);
+    process.exit(0);
     return;
   }
 
@@ -437,6 +440,7 @@ const main = async () => {
         error: 'Time budget exceeded before download.',
       };
       outputJson(output);
+      process.exit(0);
       return;
     }
 
@@ -469,6 +473,7 @@ const main = async () => {
       error: downloadStarted ? undefined : trace.notes,
     };
     outputJson(output);
+    process.exit(0);
     return;
   }
 
@@ -482,5 +487,5 @@ main().catch(error => {
     error: error instanceof Error ? error.message : String(error),
   };
   outputJson(output);
-  process.exitCode = 1;
+  process.exit(1);
 });

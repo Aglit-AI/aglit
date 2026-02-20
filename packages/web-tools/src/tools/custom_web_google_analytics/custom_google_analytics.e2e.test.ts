@@ -39,6 +39,7 @@ async function main() {
   console.log('responseText:', data?.responseText?.slice(0, 200));
 
   await harness.cleanup();
+  process.exit(0);
 }
 
 main().catch(e => {

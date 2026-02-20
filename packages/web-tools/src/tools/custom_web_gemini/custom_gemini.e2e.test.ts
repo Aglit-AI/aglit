@@ -18,7 +18,7 @@ const SESSION_ID = `custom-gemini-cdp-e2e-${Date.now().toString(36)}-${Math.rand
   .slice(2, 8)}`;
 
 function stripExecutionIdSuffix(text: string): string {
-  return text.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+  return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
@@ -45,11 +45,28 @@ function normalizeParsedResult(parsed: any): any {
   if (typeof parsed !== 'string') {
     return parsed;
   }
+  const direct = stripExecutionIdSuffix(parsed);
   try {
-    return JSON.parse(parsed);
+    return JSON.parse(direct);
   } catch {
-    return parsed;
+    const withoutTruncationNotice = direct.replace(
+      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
+      ''
+    );
+    if (withoutTruncationNotice !== direct) {
+      try {
+        return JSON.parse(withoutTruncationNotice);
+      } catch {
+        return withoutTruncationNotice;
+      }
+    }
+    return direct;
   }
+}
+
+function unwrapNestedResult(parsed: any): any {
+  const value = parsed && typeof parsed === 'object' ? ((parsed as any).result ?? parsed) : parsed;
+  return normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
 }
 
 function extractDeferredResultFilePath(text: string): string | undefined {
@@ -303,11 +320,13 @@ async function invokeTool(payload: Record<string, unknown>) {
   }
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
-  if (parsed?.success === false) {
-    const errorText = typeof parsed?.error === 'string' ? parsed.error : 'Unknown error';
+  const parsedResult = unwrapNestedResult(parsed);
+  if (parsedResult?.success === false) {
+    const errorText =
+      typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
     throw new Error(errorText);
   }
-  return parsed?.result ?? parsed;
+  return parsedResult;
 }
 
 async function main() {

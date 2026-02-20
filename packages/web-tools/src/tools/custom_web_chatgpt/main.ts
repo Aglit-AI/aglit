@@ -1209,8 +1209,9 @@ const downloadFileToSession = async (params: {
       file_name: params.fileName,
     },
     reason: 'Download ChatGPT image',
-    // Download start should return quickly; don't block this tool run for a long time here.
-    timeoutMs: Math.min(30_000, Math.max(5_000, params.timeoutMs)),
+    // Some providers/extensions can acknowledge downloads slowly under load.
+    // Use a larger bounded timeout to avoid false timeouts at 30s.
+    timeoutMs: Math.min(60_000, Math.max(10_000, params.timeoutMs)),
     hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
   });
   const startMeta = unwrapToolResult(start) || {};
@@ -1229,7 +1230,7 @@ const downloadFileToSession = async (params: {
         toolName: 'p1_browser',
         args: { action: 'check_download_progress', streamId },
         reason: 'Wait for ChatGPT image download',
-        timeoutMs: 15_000,
+        timeoutMs: 30_000,
         hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
       });
       meta = unwrapToolResult(progress) || {};
@@ -1956,7 +1957,7 @@ const run = async () => {
               windowId: nav.windowId,
               url: urlToDownload,
               fileName: fileNameHint,
-              timeoutMs: Math.min(downloadBudgetMs, 45_000),
+              timeoutMs: downloadBudgetMs,
             });
             const extension = path.extname(downloadedPath).toLowerCase();
             if (extension === '.json') {

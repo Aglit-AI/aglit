@@ -760,31 +760,101 @@ const ensureAudioInputVisible = async (
   windowId: string
 ): Promise<{ hasFileInput: boolean; selector?: string | null; clicked?: string | null }> => {
   const script = `(() => {
-  const find = () => document.querySelector('input[type="file"]');
-  const before = find();
-
-  const matches = (el) => {
-    const txt = ((el.textContent || '') + ' ' + (el.getAttribute?.('aria-label') || '') + ' ' + (el.getAttribute?.('title') || '')).toLowerCase();
-    return txt.includes('audio') || txt.includes('upload') || txt.includes('input') || txt.includes('add');
+  const collectRoots = () => {
+    const roots = [document];
+    const seen = new Set();
+    for (let i = 0; i < roots.length; i += 1) {
+      const root = roots[i];
+      let elements = [];
+      try {
+        elements = Array.from(root.querySelectorAll ? root.querySelectorAll('*') : []);
+      } catch {
+        elements = [];
+      }
+      for (const el of elements) {
+        const sr = el && typeof el === 'object' ? el.shadowRoot : null;
+        if (sr && !seen.has(sr)) {
+          seen.add(sr);
+          roots.push(sr);
+        }
+      }
+    }
+    return roots;
   };
 
-  const candidates = Array.from(document.querySelectorAll('button, [role="button"], label'));
+  const findFileInput = () => {
+    const roots = collectRoots();
+    let first = null;
+    for (const root of roots) {
+      let inputs = [];
+      try {
+        inputs = Array.from(root.querySelectorAll ? root.querySelectorAll('input[type="file"]') : []);
+      } catch {
+        inputs = [];
+      }
+      for (const input of inputs) {
+        if (!first) first = input;
+        const accept = String(input.getAttribute?.('accept') || '').toLowerCase();
+        if (accept.includes('audio') || accept.includes('video')) {
+          return input;
+        }
+      }
+    }
+    return first;
+  };
+
+  const before = findFileInput();
+
+  const matches = (el) => {
+    const txt = (
+      (el.textContent || '') +
+      ' ' +
+      (el.getAttribute?.('aria-label') || '') +
+      ' ' +
+      (el.getAttribute?.('title') || '') +
+      ' ' +
+      (el.getAttribute?.('data-testid') || '')
+    ).toLowerCase();
+    return (
+      txt.includes('audio') ||
+      txt.includes('upload') ||
+      txt.includes('input') ||
+      txt.includes('add') ||
+      txt.includes('file') ||
+      txt.includes('local')
+    );
+  };
+
+  const candidates = [];
+  for (const root of collectRoots()) {
+    try {
+      for (const el of Array.from(root.querySelectorAll ? root.querySelectorAll('button, [role="button"], label, [data-testid], [aria-label]') : [])) {
+        candidates.push(el);
+      }
+    } catch {}
+  }
   let clicked = null;
   for (const el of candidates) {
     if (!matches(el)) continue;
     try { el.click(); clicked = (el.getAttribute?.('aria-label') || el.getAttribute?.('title') || (el.textContent || '')).trim().slice(0, 80) || 'clicked'; break; } catch {}
   }
 
-  const after = find();
+  const after = findFileInput();
+  let selector = null;
   if (after && after instanceof HTMLInputElement) {
-    after.setAttribute('data-aglit-suno-upload', '1');
+    const root = after.getRootNode ? after.getRootNode() : document;
+    if (root === document) {
+      after.setAttribute('data-aglit-suno-upload', '1');
+      selector = 'input[data-aglit-suno-upload="1"]';
+    }
   }
 
   return {
     hadFileInput: !!before,
     clicked,
     hasFileInput: !!after,
-    selector: after ? 'input[data-aglit-suno-upload=\"1\"]' : null
+    selector,
+    inShadowRoot: !!(after && after.getRootNode && after.getRootNode() !== document)
   };
 })()`;
 
@@ -830,7 +900,7 @@ const guessUploadMimeType = (filePath: string): string => {
 
 const injectFileToInputViaJavaScript = async (
   windowId: string,
-  selector: string,
+  selector: string | undefined,
   audioPath: string
 ): Promise<{ selected: boolean; error?: string }> => {
   try {
@@ -849,7 +919,51 @@ const injectFileToInputViaJavaScript = async (
     const script = `(() => {
   try {
     const selector = ${JSON.stringify(selector)};
-    const input = document.querySelector(selector);
+    const collectRoots = () => {
+      const roots = [document];
+      const seen = new Set();
+      for (let i = 0; i < roots.length; i += 1) {
+        const root = roots[i];
+        let elements = [];
+        try {
+          elements = Array.from(root.querySelectorAll ? root.querySelectorAll('*') : []);
+        } catch {
+          elements = [];
+        }
+        for (const el of elements) {
+          const sr = el && typeof el === 'object' ? el.shadowRoot : null;
+          if (sr && !seen.has(sr)) {
+            seen.add(sr);
+            roots.push(sr);
+          }
+        }
+      }
+      return roots;
+    };
+    const findFallbackInput = () => {
+      const roots = collectRoots();
+      let first = null;
+      for (const root of roots) {
+        let inputs = [];
+        try {
+          inputs = Array.from(root.querySelectorAll ? root.querySelectorAll('input[type="file"]') : []);
+        } catch {
+          inputs = [];
+        }
+        for (const input of inputs) {
+          if (!first) first = input;
+          const accept = String(input.getAttribute?.('accept') || '').toLowerCase();
+          if (accept.includes('audio') || accept.includes('video')) {
+            return input;
+          }
+        }
+      }
+      return first;
+    };
+    let input = selector ? document.querySelector(selector) : null;
+    if (!(input instanceof HTMLInputElement) || input.type !== 'file') {
+      input = findFallbackInput();
+    }
     if (!input) {
       return { success: false, error: 'input_not_found' };
     }
@@ -871,7 +985,8 @@ const injectFileToInputViaJavaScript = async (
     return {
       success: true,
       fileCount: input.files ? input.files.length : 0,
-      fileName: input.files && input.files[0] ? input.files[0].name : null
+      fileName: input.files && input.files[0] ? input.files[0].name : null,
+      viaSelector: selector || null
     };
   } catch (error) {
     return { success: false, error: String((error && error.message) || error || 'unknown') };
@@ -906,6 +1021,8 @@ const selectAudioInputFile = async (
     ...(ensured.selector ? [ensured.selector] : []),
     'input[type="file"][accept*="audio" i]',
     'input[type="file"][accept*="video" i]',
+    'input[type="file"][name*="audio" i]',
+    'input[type="file"][data-testid*="upload" i]',
     'input[type="file"]',
   ].filter(Boolean);
 
@@ -1032,6 +1149,17 @@ const selectAudioInputFile = async (
       }
       lastError = message;
     }
+  }
+
+  // Last resort: try JS injection without a selector (deep-search including shadow roots).
+  const deepJsFallback = await injectFileToInputViaJavaScript(windowId, undefined, audioPath);
+  if (deepJsFallback.selected) {
+    return { selected: true, selector: '<deep-js-fallback>' };
+  }
+  if (deepJsFallback.error) {
+    lastError = lastError
+      ? `${lastError}; deep_js_fallback=${deepJsFallback.error}`
+      : `deep_js_fallback=${deepJsFallback.error}`;
   }
 
   return { selected: false, lastError };
@@ -1390,6 +1518,16 @@ const run = async () => {
 
   if (input.waitMs) {
     await sleep(input.waitMs);
+  }
+
+  if (input.action === 'generate_song' || input.action === 'generate_from_audio') {
+    const loginState = await checkSunoLoginState(nav.windowId).catch(() => ({
+      loggedOut: false,
+      reason: undefined,
+    }));
+    if (loginState.loggedOut) {
+      throw new Error(`not_logged_in_or_blocked:${loginState.reason || 'suno_login_required'}`);
+    }
   }
 
   let data: SunoToolOutput['data'] | undefined;
