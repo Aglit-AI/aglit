@@ -1541,7 +1541,8 @@ export default function App(): React.JSX.Element {
   const pendingChatTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingDeepLinkRef = useRef<DeepLinkTarget>(null);
   const finalizeWithAuthorizationCodeRef = useRef<
-    ((authorizationCode: string) => Promise<void>) | null
+    | ((authorizationCode: string, options?: { includeWebRedirectUri?: boolean }) => Promise<void>)
+    | null
   >(null);
   const pendingGoogleBrowserOAuthStateRef = useRef<PendingGoogleBrowserOAuthState | null>(null);
   const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
@@ -2479,7 +2480,7 @@ export default function App(): React.JSX.Element {
         pendingGoogleBrowserOAuthStateRef.current = null;
         setAuthError(null);
         setIsSigningIn(true);
-        void finalize(googleOAuthPayload.authorizationCode)
+        void finalize(googleOAuthPayload.authorizationCode, { includeWebRedirectUri: true })
           .catch(error => {
             console.error('[auth] Failed to finalize native OAuth callback', error);
             setAuthError(error instanceof Error ? error.message : 'Unable to complete sign-in.');
@@ -5846,7 +5847,12 @@ true;
   }, [clearRefreshTimer, refreshAccessToken]);
 
   const finalizeWithAuthorizationCode = useCallback(
-    async (authorizationCode: string) => {
+    async (
+      authorizationCode: string,
+      options?: {
+        includeWebRedirectUri?: boolean;
+      }
+    ) => {
       console.log('[auth] finalizeWithAuthorizationCode starting...');
       console.log('[auth] API_BASE_URL:', API_BASE_URL);
 
@@ -5854,8 +5860,10 @@ true;
         provider: 'google',
         authorizationCode,
       };
-      // Native Google Sign-In returns an auth code that should be exchanged without a web redirect URI.
-      if (Platform.OS === 'web') {
+      const shouldIncludeRedirectUri = Platform.OS === 'web' || options?.includeWebRedirectUri;
+      // Browser-based OAuth (web + Android fallback) must include the same redirect URI used
+      // during authorization. Native Google Sign-In should omit this field.
+      if (shouldIncludeRedirectUri) {
         oauthRequest.redirectUri = GOOGLE_OAUTH_REDIRECT_URI;
       }
 
