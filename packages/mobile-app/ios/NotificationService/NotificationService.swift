@@ -353,8 +353,8 @@ class NotificationService: UNNotificationServiceExtension {
 
             let responseMimeType = (response as? HTTPURLResponse)?.mimeType?.lowercased()
             let encryptedBlobHeader = (response as? HTTPURLResponse)?
-                .value(forHTTPHeaderField: "X-Aglit-Encrypted-Blob")
-                ?.trimmingCharacters(in: .whitespacesAndNewlines)
+                .value(forHTTPHeaderField: "X-Aglit-Encrypted-Blob")?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
                 .lowercased()
 
             if let httpResponse = response as? HTTPURLResponse {
