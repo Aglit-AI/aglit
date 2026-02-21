@@ -13,6 +13,9 @@
  *   REEL_VIDEO_WAIT_MS=360000
  *   REEL_MAX_DURATION_S=12
  *   REEL_TARGET_QUALITY_SCORE=8
+ *   REEL_FRAME_SAMPLE_COUNT=5
+ *   REEL_MIN_UNIQUE_FRAMES=3
+ *   REEL_MIN_SCENE_CHANGES=1
  *   REEL_START_IMAGE_PATH=/abs/path/to/image.png
  *   REEL_KEYFRAME_PROMPT="..."
  *   REEL_EDIT_PROMPT="..."
@@ -36,6 +39,9 @@ const DEFERRED_WAIT_RETRY_DELAY_MS = 5000;
 const REEL_MAX_DURATION_S = readNumberEnv('REEL_MAX_DURATION_S', 12);
 const REEL_TARGET_QUALITY_SCORE = readNumberEnv('REEL_TARGET_QUALITY_SCORE', 8);
 const MIN_EXPECTED_VIDEO_BYTES = readNumberEnv('REEL_MIN_VIDEO_BYTES', 700_000);
+const FRAME_SAMPLE_COUNT = Math.max(3, Math.floor(readNumberEnv('REEL_FRAME_SAMPLE_COUNT', 5)));
+const MIN_UNIQUE_FRAMES = Math.max(2, Math.floor(readNumberEnv('REEL_MIN_UNIQUE_FRAMES', 3)));
+const MIN_SCENE_CHANGES = Math.max(1, Math.floor(readNumberEnv('REEL_MIN_SCENE_CHANGES', 1)));
 
 const SESSION_ID = `aglit-reel-e2e-${Date.now().toString(36)}`;
 const KEEP_AGENT = process.env.AGLIT_E2E_KEEP_AGENT === '1';
@@ -455,6 +461,21 @@ type VideoProbe = {
   fileBytes: number;
 };
 
+type FrameSample = {
+  filePath: string;
+  timeSec: number;
+  sha256: string;
+};
+
+type FrameDiagnostics = {
+  sampleFrames: FrameSample[];
+  uniqueFrameHashes: number;
+  sceneChanges: number;
+  minUniqueFrameHashes: number;
+  minSceneChanges: number;
+  meetsMinimum: boolean;
+};
+
 function parseHmsDurationToSeconds(raw: string): number {
   const trimmed = raw.trim();
   const hms = trimmed.split(':');
@@ -617,7 +638,111 @@ function extractFirstFrame(videoPath: string, nameHint: string): string {
   return outPath;
 }
 
-function scoreQuality(params: { editedImageHashChanged: boolean; probe: VideoProbe }): {
+function buildSampleTimes(durationSec: number, sampleCount: number): number[] {
+  const count = Math.max(1, sampleCount);
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    return Array.from({ length: count }, (_, index) => index * 0.5);
+  }
+
+  const maxTime = Math.max(0, durationSec - 0.05);
+  if (count === 1) return [0];
+  return Array.from({ length: count }, (_, index) => (index / (count - 1)) * maxTime);
+}
+
+function extractSampleFrames(
+  videoPath: string,
+  nameHint: string,
+  durationSec: number
+): FrameSample[] {
+  const ffmpegBin = assertBinaryAvailable('ffmpeg');
+  assertBinaryRunnable(ffmpegBin);
+
+  const outDir =
+    process.env.REEL_FRAME_DIR?.trim() || path.join(process.cwd(), '.tmp', 'reel-output', 'frames');
+  fs.mkdirSync(outDir, { recursive: true });
+  const safeName = nameHint.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const sampleTimes = buildSampleTimes(durationSec, FRAME_SAMPLE_COUNT);
+  const samples: FrameSample[] = [];
+
+  for (let index = 0; index < sampleTimes.length; index += 1) {
+    const timeSec = sampleTimes[index];
+    const outPath = path.join(outDir, `${safeName}-sample-${String(index).padStart(2, '0')}.png`);
+    execFileSync(
+      ffmpegBin,
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        timeSec.toFixed(3),
+        '-i',
+        videoPath,
+        '-vframes',
+        '1',
+        outPath,
+      ],
+      { stdio: 'pipe' }
+    );
+    samples.push({
+      filePath: outPath,
+      timeSec,
+      sha256: sha256File(outPath),
+    });
+  }
+
+  return samples;
+}
+
+function detectSceneChanges(videoPath: string): number {
+  const ffmpegBin = assertBinaryAvailable('ffmpeg');
+  assertBinaryRunnable(ffmpegBin);
+  const probe = spawnSync(
+    ffmpegBin,
+    [
+      '-hide_banner',
+      '-i',
+      videoPath,
+      '-filter:v',
+      "select='gt(scene,0.20)',showinfo",
+      '-f',
+      'null',
+      '-',
+    ],
+    { encoding: 'utf8' }
+  );
+  const combined = `${probe.stdout || ''}\n${probe.stderr || ''}`;
+  const matches = combined.match(/showinfo/g) || [];
+  return matches.length;
+}
+
+function analyzeFrameDynamics(
+  videoPath: string,
+  nameHint: string,
+  durationSec: number
+): FrameDiagnostics {
+  const sampleFrames = extractSampleFrames(videoPath, nameHint, durationSec);
+  const uniqueFrameHashes = new Set(sampleFrames.map(frame => frame.sha256)).size;
+  const sceneChanges = detectSceneChanges(videoPath);
+  const meetsMinimum =
+    uniqueFrameHashes >= Math.min(MIN_UNIQUE_FRAMES, sampleFrames.length) &&
+    sceneChanges >= MIN_SCENE_CHANGES;
+
+  return {
+    sampleFrames,
+    uniqueFrameHashes,
+    sceneChanges,
+    minUniqueFrameHashes: MIN_UNIQUE_FRAMES,
+    minSceneChanges: MIN_SCENE_CHANGES,
+    meetsMinimum,
+  };
+}
+
+function scoreQuality(params: {
+  editedImageHashChanged: boolean;
+  probe: VideoProbe;
+  frameDiagnostics: FrameDiagnostics;
+}): {
   score: number;
   checks: Record<string, { points: number; detail: string }>;
 } {
@@ -679,21 +804,39 @@ function scoreQuality(params: { editedImageHashChanged: boolean; probe: VideoPro
     checks.bitrate = { points: 0, detail: `${Math.round(bitRate / 1000)} kbps (too compressed).` };
   }
 
-  if (fileBytes >= 1_200_000) {
-    checks.file_size = {
+  const minUniqueFrames = Math.min(
+    params.frameDiagnostics.minUniqueFrameHashes,
+    params.frameDiagnostics.sampleFrames.length
+  );
+  if (params.frameDiagnostics.meetsMinimum) {
+    checks.frame_dynamics = {
       points: 2,
-      detail: `${Math.round(fileBytes / 1024)} KiB (good detail retention).`,
+      detail: `uniqueFrames=${params.frameDiagnostics.uniqueFrameHashes}/${params.frameDiagnostics.sampleFrames.length}, sceneChanges=${params.frameDiagnostics.sceneChanges} (minimum met).`,
     };
     score += 2;
-  } else if (fileBytes >= MIN_EXPECTED_VIDEO_BYTES) {
-    checks.file_size = {
+  } else if (
+    params.frameDiagnostics.uniqueFrameHashes >= Math.max(2, minUniqueFrames - 1) &&
+    params.frameDiagnostics.sceneChanges >= Math.max(0, params.frameDiagnostics.minSceneChanges - 1)
+  ) {
+    checks.frame_dynamics = {
       points: 1,
-      detail: `${Math.round(fileBytes / 1024)} KiB (minimum acceptable).`,
+      detail: `uniqueFrames=${params.frameDiagnostics.uniqueFrameHashes}/${params.frameDiagnostics.sampleFrames.length}, sceneChanges=${params.frameDiagnostics.sceneChanges} (borderline).`,
     };
     score += 1;
   } else {
-    checks.file_size = { points: 0, detail: `${Math.round(fileBytes / 1024)} KiB (too small).` };
+    checks.frame_dynamics = {
+      points: 0,
+      detail: `uniqueFrames=${params.frameDiagnostics.uniqueFrameHashes}/${params.frameDiagnostics.sampleFrames.length}, sceneChanges=${params.frameDiagnostics.sceneChanges} (too static).`,
+    };
   }
+
+  checks.file_size = {
+    points: 0,
+    detail:
+      fileBytes >= MIN_EXPECTED_VIDEO_BYTES
+        ? `${Math.round(fileBytes / 1024)} KiB (meets minimum bytes).`
+        : `${Math.round(fileBytes / 1024)} KiB (below minimum bytes).`,
+  };
 
   return { score, checks };
 }
@@ -936,9 +1079,15 @@ async function main() {
     const finalFirstFramePath = extractFirstFrame(finalVideoPath, `${SESSION_ID}-final`);
 
     const probe = probeVideo(finalVideoPath);
+    const frameDiagnostics = analyzeFrameDynamics(
+      finalVideoPath,
+      `${SESSION_ID}-final`,
+      probe.durationSec
+    );
     const quality = scoreQuality({
       editedImageHashChanged,
       probe,
+      frameDiagnostics,
     });
 
     bestEffortOpen(finalVideoPath);
@@ -957,8 +1106,17 @@ async function main() {
         finalVideoPath,
         rawFirstFramePath,
         finalFirstFramePath,
+        sampledFrames: frameDiagnostics.sampleFrames.map(frame => frame.filePath),
       },
       probe,
+      frameDiagnostics: {
+        uniqueFrameHashes: frameDiagnostics.uniqueFrameHashes,
+        sceneChanges: frameDiagnostics.sceneChanges,
+        minUniqueFrameHashes: frameDiagnostics.minUniqueFrameHashes,
+        minSceneChanges: frameDiagnostics.minSceneChanges,
+        meetsMinimum: frameDiagnostics.meetsMinimum,
+        sampleFrames: frameDiagnostics.sampleFrames,
+      },
       prompts: {
         keyframePrompt: process.env.REEL_KEYFRAME_PROMPT || DEFAULT_KEYFRAME_PROMPT,
         editPrompt: process.env.REEL_EDIT_PROMPT || DEFAULT_EDIT_PROMPT,
@@ -968,6 +1126,12 @@ async function main() {
     };
 
     console.log(JSON.stringify(summary, null, 2));
+
+    if (!frameDiagnostics.meetsMinimum) {
+      throw new Error(
+        `Frame dynamics gate failed: uniqueFrames=${frameDiagnostics.uniqueFrameHashes}/${frameDiagnostics.sampleFrames.length}, sceneChanges=${frameDiagnostics.sceneChanges}, required unique>=${frameDiagnostics.minUniqueFrameHashes}, sceneChanges>=${frameDiagnostics.minSceneChanges}`
+      );
+    }
 
     if (quality.score < REEL_TARGET_QUALITY_SCORE) {
       throw new Error(

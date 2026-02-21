@@ -19,6 +19,11 @@
  * - AGLIT_RUNTIME_ASSET_BASE_URL: file://.../runtime-assets (recommended to avoid network)
  * - AGLIT_SMOKE_OAUTH_PROVIDERS: defaults to gemini,claude,codex
  * - AGLIT_SMOKE_RESET_PROVIDER_AUTH / AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH: defaults to 1
+ * - AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH: defaults to 1
+ * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE: defaults to 1
+ * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: defaults to 1
+ * - AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: defaults to 1
+ * - AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: defaults to 1
  */
 
 const fs = require('fs');
@@ -445,6 +450,24 @@ async function main() {
         AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN: (
           process.env.AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN ||
           (process.platform === 'darwin' ? '1' : '0')
+        ).trim(),
+        AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH: (
+          process.env.AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH || '1'
+        ).trim(),
+        AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE: (
+          process.env.AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE || '1'
+        ).trim(),
+        AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: (
+          process.env.AGLIT_SMOKE_OAUTH_AUTO_COMPLETE || '1'
+        ).trim(),
+        AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS: (
+          process.env.AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS || ''
+        ).trim(),
+        AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: (
+          process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E || '1'
+        ).trim(),
+        AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
+          process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
         ).trim(),
       },
       stdio: 'inherit',

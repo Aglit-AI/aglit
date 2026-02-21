@@ -8,6 +8,7 @@
  * 2) scripts/smoke-prod-canary.js (launch packaged app + SDK IPC + TTS/STT + JS custom tool)
  *    - Includes strict provider OAuth/login checks for Gemini + Claude + Codex
  *    - Resets provider auth folders (smoke userData + host home) before each provider check
+ *    - Requires a fresh retry launch per provider OAuth flow to catch setup retry regressions
  *
  * Intended to be invoked by deploy scripts right after packaging.
  */
@@ -76,6 +77,22 @@ function main() {
     ).trim(),
     AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN: (
       process.env.AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN || (process.platform === 'darwin' ? '1' : '0')
+    ).trim(),
+    AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH: (
+      process.env.AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH || '1'
+    ).trim(),
+    AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE: (
+      process.env.AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE || '1'
+    ).trim(),
+    AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: (process.env.AGLIT_SMOKE_OAUTH_AUTO_COMPLETE || '1').trim(),
+    AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS: (
+      process.env.AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS || ''
+    ).trim(),
+    AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: (
+      process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E || '1'
+    ).trim(),
+    AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
+      process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
     ).trim(),
   };
 

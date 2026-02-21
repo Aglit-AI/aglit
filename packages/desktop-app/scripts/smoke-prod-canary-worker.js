@@ -19,9 +19,16 @@
  * - AGLIT_SMOKE_RESET_PROVIDER_AUTH (default: 1)
  * - AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH (default: 1)
  * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 1 on macOS, 0 elsewhere)
+ * - AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH (default: 1)
+ * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE (default: 1)
+ * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE (default: 1)
+ * - AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
- * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS (default: 1)
- * - AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (default: 180000)
+ * - AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E (default: 1)
+ * - AGLIT_SMOKE_PROVIDER_CHAT_ATTEMPTS / AGLIT_SMOKE_<PROVIDER>_CHAT_ATTEMPTS
+ * - AGLIT_SMOKE_PROVIDER_CHAT_TIMEOUT_MS / AGLIT_SMOKE_<PROVIDER>_CHAT_TIMEOUT_MS
+ * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS / AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (legacy fallback)
+ * - AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY (default: 1)
  * - AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1
  * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
  * - AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1
@@ -933,6 +940,49 @@ function getProviderOAuthHostHints(providerId) {
   }
 }
 
+function collectProviderOauthPromptEvidence(providerId, historyText, matchedUrl) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  const text = normalizeTerminalText(historyText).toLowerCase();
+  const hasMatchedUrl = typeof matchedUrl === 'string' && matchedUrl.trim().length > 0;
+
+  if (normalizedProvider === 'claude') {
+    const sawGooglePrompt =
+      /select\s*login\s*method/i.test(text) ||
+      /claude\s*account\s*with\s*subscription/i.test(text) ||
+      /continue\s*with\s*google/i.test(text) ||
+      /sign\s*in\s*with\s*google/i.test(text);
+    const sawAuthorizePrompt =
+      hasMatchedUrl || /authorize|oauth|open\s*your\s*browser|claude\.ai|anthropic/i.test(text);
+    return { sawGooglePrompt, sawAuthorizePrompt };
+  }
+
+  if (normalizedProvider === 'gemini') {
+    const sawGooglePrompt =
+      /login\s*with\s*google/i.test(text) ||
+      /how\s*would\s*you\s*like\s*to\s*authenticate/i.test(text) ||
+      /opening\s*authentication\s*page\s*in\s*your\s*browser/i.test(text) ||
+      /continue\s*with\s*google/i.test(text);
+    const sawAuthorizePrompt =
+      hasMatchedUrl || /authorize|oauth|accounts\.google\.com|codeassist\.google\.com/i.test(text);
+    return { sawGooglePrompt, sawAuthorizePrompt };
+  }
+
+  if (normalizedProvider === 'codex') {
+    const sawGooglePrompt = false;
+    const sawAuthorizePrompt =
+      hasMatchedUrl ||
+      /authorize|oauth|auth\.openai\.com|open\s*(this\s*)?url|open\s*your\s*browser|chatgpt/i.test(
+        text
+      );
+    return { sawGooglePrompt, sawAuthorizePrompt };
+  }
+
+  return {
+    sawGooglePrompt: false,
+    sawAuthorizePrompt: hasMatchedUrl || /authorize|oauth|open\s*your\s*browser/i.test(text),
+  };
+}
+
 function urlMatchesHostHints(url, hostHints) {
   if (!url || !Array.isArray(hostHints) || hostHints.length === 0) {
     return false;
@@ -1511,6 +1561,14 @@ function getProviderAuthResetPaths(providerId, smokeUserData) {
       path.join(smokeUserData, 'codex-home'),
       path.join(smokeUserData, '.codex'),
       path.join(smokeUserData, '.config', 'codex'),
+      path.join(smokeUserData, '.codex-home'),
+    ];
+  }
+  if (normalizedProvider === 'qwen') {
+    return [
+      path.join(smokeUserData, 'qwen-home'),
+      path.join(smokeUserData, '.qwen'),
+      path.join(smokeUserData, '.config', 'qwen'),
     ];
   }
   return [];
@@ -1529,7 +1587,18 @@ function getHostProviderAuthResetPaths(providerId) {
     return [path.join(homeDir, '.claude'), path.join(homeDir, '.claude.json')];
   }
   if (normalizedProvider === 'codex') {
-    return [path.join(homeDir, '.codex'), path.join(homeDir, '.config', 'codex')];
+    const paths = [
+      path.join(homeDir, '.codex'),
+      path.join(homeDir, '.config', 'codex'),
+      path.join(homeDir, '.codex-home'),
+    ];
+    if (process.platform === 'darwin') {
+      paths.push(path.join(homeDir, 'Library', 'Application Support', 'codex'));
+    }
+    return paths;
+  }
+  if (normalizedProvider === 'qwen') {
+    return [path.join(homeDir, '.qwen'), path.join(homeDir, '.config', 'qwen')];
   }
   return [];
 }
@@ -1684,6 +1753,536 @@ async function waitForProviderLoginCompletion({
   return { loggedIn: false, snapshot: lastSnapshot };
 }
 
+function extractToolMeta(callToolResult) {
+  if (!callToolResult || typeof callToolResult !== 'object') {
+    return {};
+  }
+  const meta =
+    callToolResult._meta && typeof callToolResult._meta === 'object' ? callToolResult._meta : null;
+  return meta || {};
+}
+
+function summarizeToolFailure(callToolResult) {
+  if (!callToolResult || typeof callToolResult !== 'object') {
+    return 'No tool result returned';
+  }
+  const text = extractJsonText(callToolResult).trim();
+  if (text) {
+    return text.slice(0, 800);
+  }
+  return callToolResult.isError ? 'Tool returned isError=true' : 'Tool failed without text output';
+}
+
+function extractReturnValueFromBrowserResult(callToolResult) {
+  const meta = extractToolMeta(callToolResult);
+  if (Object.prototype.hasOwnProperty.call(meta, 'returnValue')) {
+    return meta.returnValue;
+  }
+  const structuredResponse =
+    meta.structuredResponse && typeof meta.structuredResponse === 'object'
+      ? meta.structuredResponse
+      : null;
+  if (structuredResponse && Object.prototype.hasOwnProperty.call(structuredResponse, 'result')) {
+    return structuredResponse.result;
+  }
+  return null;
+}
+
+async function executeBrowserAction({
+  agentId,
+  sessionId,
+  action,
+  args = {},
+  timeoutMs = 120_000,
+  reason,
+}) {
+  const response = await executeTool({
+    agentId,
+    timeoutMs,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-browser-${action}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+      params: {
+        name: 'p1_browser',
+        arguments: {
+          action,
+          ...args,
+          x_aglit_ai_tool_reason:
+            reason || `Smoke: OAuth canary browser action (${action}) for provider auth`,
+        },
+      },
+      context: { agentId, sessionId },
+    },
+  });
+  const result = extractCallToolResult(response);
+  if (!result || result.isError) {
+    throw new Error(`p1_browser ${action} failed: ${summarizeToolFailure(result)}`);
+  }
+  return result;
+}
+
+function resolveWindowIdFromBrowserResult(callToolResult) {
+  const meta = extractToolMeta(callToolResult);
+  if (typeof meta.windowId === 'string' && meta.windowId.trim()) {
+    return meta.windowId.trim();
+  }
+  const structuredResponse =
+    meta.structuredResponse && typeof meta.structuredResponse === 'object'
+      ? meta.structuredResponse
+      : null;
+  if (
+    structuredResponse &&
+    typeof structuredResponse.windowId === 'string' &&
+    structuredResponse.windowId.trim()
+  ) {
+    return structuredResponse.windowId.trim();
+  }
+  return '';
+}
+
+function parseListedBrowsers(callToolResult) {
+  const meta = extractToolMeta(callToolResult);
+  const entries = Array.isArray(meta.browsers) ? meta.browsers : [];
+  return entries
+    .map(entry => ({
+      windowId:
+        entry && typeof entry.windowId === 'string' && entry.windowId.trim()
+          ? entry.windowId.trim()
+          : '',
+      url: entry && typeof entry.url === 'string' ? entry.url.trim() : '',
+      title: entry && typeof entry.title === 'string' ? entry.title.trim() : '',
+      runtime: entry && typeof entry.runtime === 'string' ? entry.runtime.trim() : '',
+    }))
+    .filter(entry => Boolean(entry.windowId));
+}
+
+function parseListedTabs(callToolResult) {
+  const meta = extractToolMeta(callToolResult);
+  const entries = Array.isArray(meta.tabs) ? meta.tabs : [];
+  return entries
+    .map(entry => ({
+      index:
+        entry && Number.isInteger(entry.index) && entry.index >= 0
+          ? entry.index
+          : Number.isFinite(Number(entry?.index))
+            ? Number(entry.index)
+            : null,
+      tabId:
+        entry && typeof entry.tabId === 'string' && entry.tabId.trim().length > 0
+          ? entry.tabId.trim()
+          : entry && typeof entry.tabId === 'number' && Number.isFinite(entry.tabId)
+            ? entry.tabId
+            : null,
+      isActive: Boolean(entry && entry.isActive === true),
+      url: entry && typeof entry.url === 'string' ? entry.url.trim() : '',
+      title: entry && typeof entry.title === 'string' ? entry.title.trim() : '',
+    }))
+    .filter(entry => entry.index !== null || entry.tabId !== null);
+}
+
+function buildProviderOauthAutomationHostHints(providerId, hostHints, matchedUrl) {
+  const hints = new Set();
+  if (Array.isArray(hostHints)) {
+    for (const hint of hostHints) {
+      if (typeof hint === 'string' && hint.trim()) {
+        hints.add(hint.trim().toLowerCase());
+      }
+    }
+  }
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  if (
+    normalizedProvider === 'gemini' ||
+    normalizedProvider === 'claude' ||
+    normalizedProvider === 'codex'
+  ) {
+    hints.add('accounts.google.com');
+  }
+  if (normalizedProvider === 'codex') {
+    hints.add('auth.openai.com');
+    hints.add('chatgpt.com');
+  }
+  if (normalizedProvider === 'claude') {
+    hints.add('claude.ai');
+  }
+  if (typeof matchedUrl === 'string' && matchedUrl.trim()) {
+    try {
+      const host = new URL(matchedUrl).host.toLowerCase();
+      if (host) {
+        hints.add(host);
+      }
+    } catch {
+      // Ignore malformed URL hints.
+    }
+  }
+  return Array.from(hints);
+}
+
+function buildOAuthClickScript({ patterns, allowAccountFallback }) {
+  return `(() => {
+    const patterns = ${JSON.stringify(patterns.map(pattern => String(pattern || '').toLowerCase()))};
+    const allowAccountFallback = ${allowAccountFallback ? 'true' : 'false'};
+    const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+    const lower = value => normalize(value).toLowerCase();
+    const visible = el => {
+      if (!(el instanceof HTMLElement)) return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const style = getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      if (el.hasAttribute('disabled')) return false;
+      const ariaDisabled = String(el.getAttribute('aria-disabled') || '').toLowerCase();
+      if (ariaDisabled === 'true') return false;
+      return true;
+    };
+    const collectLabel = el => normalize(
+      el.getAttribute('aria-label') ||
+      el.getAttribute('title') ||
+      el.getAttribute('value') ||
+      el.textContent ||
+      ''
+    );
+    const pageText = lower((document.body && document.body.innerText) || '');
+    const hasEmailInput = Array.from(
+      document.querySelectorAll('input[type="email"], input#identifierId, input[name*="email" i], input[autocomplete="username"], input[type="text"]')
+    ).some(visible);
+    const hasPasswordInput = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+    const chooseAccountPage = /choose an account|select an account|pick an account/.test(pageText);
+    const selectors = ['button', 'a', '[role="button"]', 'div[role="button"]', 'input[type="submit"]', 'input[type="button"]'];
+    const ranked = [];
+    const seen = new Set();
+    for (const selector of selectors) {
+      let nodes = [];
+      try {
+        nodes = Array.from(document.querySelectorAll(selector));
+      } catch {
+        nodes = [];
+      }
+      for (const node of nodes) {
+        if (!(node instanceof HTMLElement) || !visible(node)) continue;
+        if (seen.has(node)) continue;
+        seen.add(node);
+        const label = collectLabel(node);
+        const labelLower = lower(label);
+        if (!labelLower) continue;
+        let score = 0;
+        for (const pattern of patterns) {
+          if (!pattern) continue;
+          if (labelLower.includes(pattern)) {
+            score = Math.max(score, pattern.length);
+          }
+        }
+        if (score > 0) {
+          ranked.push({
+            node,
+            selector,
+            label,
+            score,
+            area: node.getBoundingClientRect().width * node.getBoundingClientRect().height,
+          });
+        }
+      }
+    }
+    if (ranked.length === 0 && allowAccountFallback && chooseAccountPage) {
+      const accountSelectors = ['[data-identifier]', '[data-email]', 'div[role="link"]', 'li[role="link"]', 'button', 'a', '[role="button"]'];
+      const accountCandidates = [];
+      for (const selector of accountSelectors) {
+        let nodes = [];
+        try {
+          nodes = Array.from(document.querySelectorAll(selector));
+        } catch {
+          nodes = [];
+        }
+        for (const node of nodes) {
+          if (!(node instanceof HTMLElement) || !visible(node)) continue;
+          const label = collectLabel(node);
+          const identifier = normalize(node.getAttribute('data-identifier') || node.getAttribute('data-email') || '');
+          const labelLower = lower(label);
+          if (!(labelLower.includes('@') || identifier.includes('@') || labelLower.includes('continue as'))) {
+            continue;
+          }
+          accountCandidates.push({
+            node,
+            selector,
+            label: label || identifier,
+            score: labelLower.includes('continue as') ? 200 : labelLower.includes('@') ? 150 : 120,
+            area: node.getBoundingClientRect().width * node.getBoundingClientRect().height,
+          });
+        }
+      }
+      ranked.push(...accountCandidates);
+    }
+    ranked.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.area - a.area;
+    });
+    const topLabels = ranked.slice(0, 5).map(entry => entry.label).filter(Boolean);
+    if (ranked.length > 0) {
+      const target = ranked[0];
+      try {
+        target.node.click();
+      } catch {}
+      return {
+        clicked: true,
+        label: target.label,
+        selector: target.selector,
+        url: String(location.href || ''),
+        title: String(document.title || ''),
+        hasEmailInput,
+        hasPasswordInput,
+        chooseAccountPage,
+        topLabels,
+      };
+    }
+    return {
+      clicked: false,
+      label: '',
+      selector: '',
+      url: String(location.href || ''),
+      title: String(document.title || ''),
+      hasEmailInput,
+      hasPasswordInput,
+      chooseAccountPage,
+      topLabels,
+    };
+  })()`;
+}
+
+function getProviderOAuthClickPlan(providerId) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  const plan = [];
+  if (
+    normalizedProvider === 'gemini' ||
+    normalizedProvider === 'claude' ||
+    normalizedProvider === 'codex'
+  ) {
+    plan.push({
+      name: 'continue_with_google',
+      patterns: [
+        'continue with google',
+        'sign in with google',
+        'log in with google',
+        'login with google',
+        'use google',
+      ],
+      allowAccountFallback: false,
+    });
+  }
+  plan.push({
+    name: 'choose_account',
+    patterns: ['continue as', 'choose an account', 'select an account', 'pick an account'],
+    allowAccountFallback: true,
+  });
+  plan.push({
+    name: 'authorize',
+    patterns: [
+      'authorize',
+      'allow',
+      'approve',
+      'accept',
+      'grant access',
+      'continue',
+      'yes, continue',
+      'continue to app',
+    ],
+    allowAccountFallback: false,
+  });
+  return plan;
+}
+
+async function maybeSwitchToOauthTab({ agentId, sessionId, windowId, hostHints }) {
+  try {
+    const listTabsResult = await executeBrowserAction({
+      agentId,
+      sessionId,
+      action: 'list_tabs',
+      args: { windowId },
+      timeoutMs: 45_000,
+      reason: 'Smoke: list tabs for OAuth tab focus',
+    });
+    const tabs = parseListedTabs(listTabsResult);
+    if (!tabs.length) {
+      return;
+    }
+    const activeMatch = tabs.find(tab => tab.isActive && urlMatchesHostHints(tab.url, hostHints));
+    if (activeMatch) {
+      return;
+    }
+    const target = tabs.find(tab => urlMatchesHostHints(tab.url, hostHints));
+    if (!target) {
+      return;
+    }
+    if (target.tabId !== null) {
+      await executeBrowserAction({
+        agentId,
+        sessionId,
+        action: 'switch_tab',
+        args: { windowId, tabId: target.tabId },
+        timeoutMs: 45_000,
+        reason: 'Smoke: switch to OAuth tab by tabId',
+      });
+      return;
+    }
+    if (target.index !== null && Number.isFinite(target.index)) {
+      await executeBrowserAction({
+        agentId,
+        sessionId,
+        action: 'switch_tab',
+        args: { windowId, tabIndex: target.index },
+        timeoutMs: 45_000,
+        reason: 'Smoke: switch to OAuth tab by tab index',
+      });
+    }
+  } catch {
+    // Best-effort tab focus; continue even when tab introspection fails.
+  }
+}
+
+async function attemptProviderOAuthBrowserAutoComplete({
+  local,
+  setupHost,
+  setupPort,
+  providerId,
+  matchedUrl,
+  hostHints,
+}) {
+  const automationEnabled =
+    getEnvInteger('AGLIT_SMOKE_OAUTH_AUTO_COMPLETE', 1, { min: 0, max: 1 }) === 1;
+  if (!automationEnabled) {
+    return { completed: false, skipped: true, reason: 'oauth-auto-complete-disabled' };
+  }
+
+  const timeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS',
+    process.platform === 'win32' ? 300_000 : 210_000
+  );
+  const agentId = 'root-agent';
+  const sessionId = `smoke-oauth-browser-${providerId}-${Date.now()}`;
+  const oauthHostHints = buildProviderOauthAutomationHostHints(providerId, hostHints, matchedUrl);
+  const clickPlan = getProviderOAuthClickPlan(providerId);
+  const deadline = Date.now() + timeoutMs;
+
+  let windowId = '';
+  let clicks = 0;
+  let lastPageInfo = null;
+  let actionIndex = 0;
+
+  try {
+    const listResult = await executeBrowserAction({
+      agentId,
+      sessionId,
+      action: 'list',
+      args: {},
+      timeoutMs: 60_000,
+      reason: 'Smoke: discover browser sessions for OAuth auto-complete',
+    });
+    const browsers = parseListedBrowsers(listResult);
+    const matchedBrowser = browsers.find(entry => urlMatchesHostHints(entry.url, oauthHostHints));
+    if (matchedBrowser && matchedBrowser.windowId) {
+      windowId = matchedBrowser.windowId;
+    }
+  } catch {
+    // Ignore initial list failures and fall back to direct navigation.
+  }
+
+  if (!windowId && typeof matchedUrl === 'string' && matchedUrl.trim()) {
+    const navigateResult = await executeBrowserAction({
+      agentId,
+      sessionId,
+      action: 'navigate',
+      args: {
+        url: matchedUrl.trim(),
+        openInBackground: false,
+      },
+      timeoutMs: 120_000,
+      reason: `Smoke: open ${providerId} OAuth URL for browser-driven auth completion`,
+    });
+    windowId = resolveWindowIdFromBrowserResult(navigateResult);
+    if (!windowId) {
+      throw new Error(`p1_browser navigate did not return a windowId for ${providerId}`);
+    }
+  }
+
+  if (!windowId) {
+    throw new Error(`could not resolve browser window for ${providerId} OAuth automation`);
+  }
+
+  while (Date.now() < deadline) {
+    const statusSnapshot = await fetchCliAuthStatusSnapshot({ local, setupHost, setupPort }).catch(
+      () => null
+    );
+    if (statusSnapshot && isProviderLoggedInFromCliSnapshot(providerId, statusSnapshot)) {
+      return {
+        completed: true,
+        skipped: false,
+        clicks,
+        windowId,
+        page: lastPageInfo,
+      };
+    }
+
+    await maybeSwitchToOauthTab({ agentId, sessionId, windowId, hostHints: oauthHostHints });
+
+    const step = clickPlan[actionIndex] || clickPlan[clickPlan.length - 1];
+    const clickScript = buildOAuthClickScript({
+      patterns: Array.isArray(step?.patterns) ? step.patterns : [],
+      allowAccountFallback: step?.allowAccountFallback === true,
+    });
+    const jsResult = await executeBrowserAction({
+      agentId,
+      sessionId,
+      action: 'execute_javascript',
+      args: {
+        windowId,
+        code: clickScript,
+        timeout: 45_000,
+      },
+      timeoutMs: 80_000,
+      reason: `Smoke: OAuth auto-complete click step (${step?.name || 'unknown'})`,
+    });
+
+    const returnValue = extractReturnValueFromBrowserResult(jsResult);
+    const pageInfo = returnValue && typeof returnValue === 'object' ? returnValue : {};
+    lastPageInfo = pageInfo;
+
+    if (pageInfo && pageInfo.clicked === true) {
+      clicks += 1;
+      if (actionIndex < clickPlan.length - 1) {
+        actionIndex += 1;
+      }
+      await sleep(1800);
+      continue;
+    }
+
+    const hasEmailInput = pageInfo && pageInfo.hasEmailInput === true;
+    const hasPasswordInput = pageInfo && pageInfo.hasPasswordInput === true;
+    const chooseAccountPage = pageInfo && pageInfo.chooseAccountPage === true;
+    if ((hasPasswordInput || (hasEmailInput && !chooseAccountPage)) && clicks === 0) {
+      return {
+        completed: false,
+        skipped: false,
+        clicks,
+        windowId,
+        page: pageInfo,
+        reason: 'oauth-page-requires-manual-credentials',
+      };
+    }
+
+    if (actionIndex < clickPlan.length - 1) {
+      actionIndex += 1;
+    }
+    await sleep(1400);
+  }
+
+  return {
+    completed: false,
+    skipped: false,
+    clicks,
+    windowId,
+    page: lastPageInfo,
+    reason: `oauth-auto-complete-timeout-${timeoutMs}ms`,
+  };
+}
+
 async function runProviderOAuthLaunchCanary({
   local,
   setupHost,
@@ -1709,6 +2308,8 @@ async function runProviderOAuthLaunchCanary({
     getEnvInteger('AGLIT_SMOKE_RESET_PROVIDER_AUTH', 1, { min: 0, max: 1 }) === 1;
   const requireProviderLogin =
     getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN', 1, { min: 0, max: 1 }) === 1;
+  const requireRetryLaunch =
+    getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH', 1, { min: 0, max: 1 }) === 1;
   const smokeUserData = (
     smokeUserDataOverride ||
     process.env.AGLIT_SMOKE_USER_DATA_PATH ||
@@ -1757,20 +2358,29 @@ async function runProviderOAuthLaunchCanary({
   }
 
   let windowId = '';
+  const openedWindowIds = new Set();
   const cleanupProviderLoginTerminal = async () => {
-    if (!windowId) {
+    if (openedWindowIds.size === 0 && !windowId) {
       return;
     }
     const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
     const cleanupInputs = ['\u0003', '\u0003', `exit${lineBreak}`];
-    for (const payload of cleanupInputs) {
-      try {
-        await writeSetupTerminalInput({ local, windowId, data: payload });
-      } catch {
-        // Ignore cleanup write failures.
+    const windowsToCleanup =
+      openedWindowIds.size > 0 ? Array.from(openedWindowIds) : windowId ? [windowId] : [];
+    for (const targetWindowId of windowsToCleanup) {
+      if (!targetWindowId) {
+        continue;
       }
-      await sleep(120);
+      for (const payload of cleanupInputs) {
+        try {
+          await writeSetupTerminalInput({ local, windowId: targetWindowId, data: payload });
+        } catch {
+          // Ignore cleanup write failures.
+        }
+        await sleep(120);
+      }
     }
+    openedWindowIds.clear();
     if (isGeminiProvider) {
       const settleDeadline = Date.now() + 2500;
       while (Date.now() < settleDeadline) {
@@ -1801,6 +2411,9 @@ async function runProviderOAuthLaunchCanary({
       headlessNoShell: oauthHeadlessNoShell,
     });
     windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);
+    if (windowId) {
+      openedWindowIds.add(windowId);
+    }
   } catch (error) {
     fail(
       `provider OAuth canary failed to launch ${providerId} login terminal: ${
@@ -1810,6 +2423,43 @@ async function runProviderOAuthLaunchCanary({
   }
   if (!windowId) {
     fail(`provider OAuth canary could not resolve terminal windowId for provider=${providerId}`);
+  }
+  if (requireRetryLaunch) {
+    let retryWindowId = '';
+    try {
+      const retryResponse = await launchProviderLoginTerminal({
+        local,
+        setupHost,
+        setupPort,
+        providerId,
+        requestedMode,
+        headlessNoShell: oauthHeadlessNoShell,
+      });
+      retryWindowId = resolveWindowIdFromTerminalInitResponse(retryResponse);
+      if (retryWindowId) {
+        openedWindowIds.add(retryWindowId);
+      }
+    } catch (error) {
+      fail(
+        `provider OAuth canary failed to relaunch ${providerId} login terminal for retry: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
+    if (!retryWindowId) {
+      fail(
+        `provider OAuth canary could not resolve retry terminal windowId for provider=${providerId}`
+      );
+    }
+    if (retryWindowId === windowId) {
+      fail(
+        `provider OAuth canary retry launch reused the same terminal window for ${providerId} (windowId=${windowId})`
+      );
+    }
+    ok(
+      `provider OAuth canary retry launch opened a fresh terminal for ${providerId} (initial=${windowId}, retry=${retryWindowId})`
+    );
+    windowId = retryWindowId;
   }
 
   const expectedStubMarker = `AGLIT_TEST_OAUTH_OPENED ${providerId}`;
@@ -2041,9 +2691,84 @@ async function runProviderOAuthLaunchCanary({
     );
   }
 
-  if (requireProviderLogin) {
+  const requirePromptEvidence =
+    getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE', 1, {
+      min: 0,
+      max: 1,
+    }) === 1;
+  if (requirePromptEvidence) {
+    const promptEvidence = collectProviderOauthPromptEvidence(providerId, lastHistory, matchedUrl);
+    if ((providerId === 'gemini' || providerId === 'claude') && !promptEvidence.sawGooglePrompt) {
+      const preview = normalizeTerminalText(lastHistory).slice(-5000);
+      fail(
+        `provider OAuth canary did not observe Google login prompt for ${providerId}. terminalTail="${preview}"`
+      );
+    }
+    if (!promptEvidence.sawAuthorizePrompt) {
+      const preview = normalizeTerminalText(lastHistory).slice(-5000);
+      fail(
+        `provider OAuth canary did not observe OAuth authorize/browser prompt for ${providerId}. terminalTail="${preview}"`
+      );
+    }
     ok(
-      `provider OAuth canary waiting for completed ${providerId} login (timeout=${loginCompletionTimeoutMs}ms)`
+      `provider OAuth canary observed prompt evidence for ${providerId} (googlePrompt=${promptEvidence.sawGooglePrompt ? 'yes' : 'n/a'}, authorizePrompt=yes)`
+    );
+  }
+
+  if (requireProviderLogin) {
+    let autoCompleteSummary = '';
+    try {
+      const autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
+        local,
+        setupHost,
+        setupPort,
+        providerId,
+        matchedUrl,
+        hostHints,
+      });
+      if (autoCompleteResult.skipped) {
+        ok(
+          `provider OAuth canary skipped browser auto-complete for ${providerId} (${autoCompleteResult.reason})`
+        );
+      } else if (!autoCompleteResult.completed) {
+        const page =
+          autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
+            ? autoCompleteResult.page
+            : {};
+        const pageUrl =
+          typeof page.url === 'string' && page.url.trim() ? page.url.trim() : 'unknown';
+        const pageTitle =
+          typeof page.title === 'string' && page.title.trim() ? page.title.trim() : 'unknown';
+        const labels = Array.isArray(page.topLabels)
+          ? page.topLabels.filter(label => typeof label === 'string' && label.trim()).slice(0, 5)
+          : [];
+        fail(
+          `provider OAuth canary could not auto-complete ${providerId} OAuth (${autoCompleteResult.reason || 'unknown_reason'}, windowId=${
+            autoCompleteResult.windowId || 'unknown'
+          }, clicks=${Number(autoCompleteResult.clicks || 0)}, pageUrl=${pageUrl}, pageTitle="${pageTitle}"${
+            labels.length > 0 ? `, topLabels=${labels.join(' | ')}` : ''
+          })`
+        );
+      } else {
+        autoCompleteSummary = `windowId=${autoCompleteResult.windowId || 'unknown'}, clicks=${Number(
+          autoCompleteResult.clicks || 0
+        )}`;
+        ok(
+          `provider OAuth canary browser auto-complete passed for ${providerId} (${autoCompleteSummary})`
+        );
+      }
+    } catch (error) {
+      fail(
+        `provider OAuth canary failed during browser auto-complete for ${providerId}: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
+
+    ok(
+      `provider OAuth canary waiting for completed ${providerId} login (timeout=${loginCompletionTimeoutMs}ms${
+        autoCompleteSummary ? `, ${autoCompleteSummary}` : ''
+      })`
     );
     const loginResult = await waitForProviderLoginCompletion({
       local,
@@ -2639,32 +3364,65 @@ async function runToolApprovalLifecycleCanary({ local, agentId, smokeUserData })
   }
 }
 
-async function runGeminiHelloCanary({ agentId }) {
-  const attempts = getEnvInteger('AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS', 1, { min: 1, max: 10 });
-  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS', 180_000);
+function getProviderHelloCanaryEnvInt(providerId, keySuffix, fallbackValue, options) {
+  const providerEnvName = `AGLIT_SMOKE_${String(providerId || '')
+    .trim()
+    .toUpperCase()}_CHAT_${keySuffix}`;
+  if (Object.prototype.hasOwnProperty.call(process.env, providerEnvName)) {
+    return getEnvInteger(providerEnvName, fallbackValue, options);
+  }
+  return getEnvInteger(`AGLIT_SMOKE_PROVIDER_CHAT_${keySuffix}`, fallbackValue, options);
+}
 
-  ok(`starting Gemini hello canary (${attempts} attempt${attempts === 1 ? '' : 's'})`);
+function getProviderHelloCanaryEnvTimeout(providerId, keySuffix, fallbackMs) {
+  const providerEnvName = `AGLIT_SMOKE_${String(providerId || '')
+    .trim()
+    .toUpperCase()}_CHAT_${keySuffix}`;
+  if (Object.prototype.hasOwnProperty.call(process.env, providerEnvName)) {
+    return getEnvTimeoutMs(providerEnvName, fallbackMs);
+  }
+  return getEnvTimeoutMs(`AGLIT_SMOKE_PROVIDER_CHAT_${keySuffix}`, fallbackMs);
+}
 
-  let lastFailureMessage = 'Unknown Gemini hello canary failure';
+async function runProviderHelloCanary({ agentId, providerId }) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  if (!normalizedProvider) {
+    fail(`provider hello canary requires a provider id (received "${providerId || ''}")`);
+  }
+  const legacyAttempts = getEnvInteger('AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS', 1, { min: 1, max: 10 });
+  const legacyTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS', 180_000);
+  const attempts = getProviderHelloCanaryEnvInt(normalizedProvider, 'ATTEMPTS', legacyAttempts, {
+    min: 1,
+    max: 10,
+  });
+  const timeoutMs = getProviderHelloCanaryEnvTimeout(
+    normalizedProvider,
+    'TIMEOUT_MS',
+    legacyTimeoutMs
+  );
+  const providerLabel = normalizedProvider.charAt(0).toUpperCase() + normalizedProvider.slice(1);
+
+  ok(`starting ${providerLabel} hello canary (${attempts} attempt${attempts === 1 ? '' : 's'})`);
+
+  let lastFailureMessage = `Unknown ${providerLabel} hello canary failure`;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    const chatSessionId = `smoke-gemini-hello-${Date.now()}-${attempt}`;
+    const chatSessionId = `smoke-${normalizedProvider}-hello-${Date.now()}-${attempt}`;
     try {
       const response = await executeTool({
         agentId,
         timeoutMs,
         request: {
           jsonrpc: '2.0',
-          id: `smoke-gemini-hello-${Date.now()}-${attempt}`,
+          id: `smoke-${normalizedProvider}-hello-${Date.now()}-${attempt}`,
           params: {
             name: 'p1_chat',
             arguments: {
               action: 'send_message',
               agent_id: agentId,
-              provider: 'gemini',
+              provider: normalizedProvider,
               message: 'hello',
               await_response: true,
-              x_aglit_ai_tool_reason:
-                'Smoke: verify Gemini first chat message returns assistant output',
+              x_aglit_ai_tool_reason: `Smoke: verify ${providerLabel} first chat message returns assistant output`,
             },
           },
           context: { agentId, sessionId: chatSessionId },
@@ -2679,14 +3437,16 @@ async function runGeminiHelloCanary({ agentId }) {
       if (!result || result.isError) {
         const detail = result ? extractJsonText(result) : '';
         throw new Error(
-          `Gemini hello canary failed on attempt ${attempt}/${attempts}${detail ? `: ${detail.slice(0, 500)}` : ''}`
+          `${providerLabel} hello canary failed on attempt ${attempt}/${attempts}${
+            detail ? `: ${detail.slice(0, 500)}` : ''
+          }`
         );
       }
 
       const outputText = extractJsonText(result).trim();
       if (!outputText) {
         throw new Error(
-          `Gemini hello canary returned empty assistant output on attempt ${attempt}/${attempts}. sessionId=${chatSessionId}`
+          `${providerLabel} hello canary returned empty assistant output on attempt ${attempt}/${attempts}. sessionId=${chatSessionId}`
         );
       }
 
@@ -2697,16 +3457,16 @@ async function runGeminiHelloCanary({ agentId }) {
         normalized.includes('no response')
       ) {
         throw new Error(
-          `Gemini hello canary saw timeout-like output on attempt ${attempt}/${attempts}. output="${outputText.slice(0, 500)}"`
+          `${providerLabel} hello canary saw timeout-like output on attempt ${attempt}/${attempts}. output="${outputText.slice(0, 500)}"`
         );
       }
 
       const meta = result && typeof result._meta === 'object' ? result._meta : null;
       const providerInMeta =
         meta && typeof meta.provider === 'string' ? meta.provider.trim().toLowerCase() : '';
-      if (providerInMeta && providerInMeta !== 'gemini') {
+      if (providerInMeta && providerInMeta !== normalizedProvider) {
         throw new Error(
-          `Gemini hello canary used unexpected provider "${providerInMeta}" on attempt ${attempt}/${attempts}`
+          `${providerLabel} hello canary used unexpected provider "${providerInMeta}" on attempt ${attempt}/${attempts}`
         );
       }
 
@@ -2715,7 +3475,7 @@ async function runGeminiHelloCanary({ agentId }) {
           ? meta.sessionId.trim()
           : '';
       ok(
-        `Gemini hello canary attempt ${attempt}/${attempts} passed${
+        `${providerLabel} hello canary attempt ${attempt}/${attempts} passed${
           resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
         }`
       );
@@ -2723,10 +3483,12 @@ async function runGeminiHelloCanary({ agentId }) {
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
       lastFailureMessage = errorMessage;
-      await terminateGeminiCliProcesses(`Gemini hello attempt ${attempt}/${attempts} failure`);
+      await terminateGeminiCliProcesses(
+        `${providerLabel} hello attempt ${attempt}/${attempts} failure`
+      );
       if (attempt < attempts) {
         console.warn(
-          `[smoke-prod-canary-worker] WARN: Gemini hello attempt ${attempt}/${attempts} failed: ${errorMessage}`
+          `[smoke-prod-canary-worker] WARN: ${providerLabel} hello attempt ${attempt}/${attempts} failed: ${errorMessage}`
         );
         await sleep(1500);
         continue;
@@ -2734,6 +3496,99 @@ async function runGeminiHelloCanary({ agentId }) {
     }
   }
   fail(lastFailureMessage);
+}
+
+async function runProviderHelloCanaries({ agentId, providerIds }) {
+  const enabled =
+    getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E', 1, { min: 0, max: 1 }) === 1;
+  if (!enabled) {
+    ok('skipping provider hello canaries (AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E=0)');
+    return;
+  }
+  const uniqueProviders = [];
+  for (const provider of Array.isArray(providerIds) ? providerIds : []) {
+    const normalized = normalizeOAuthProviderId(provider);
+    if (!normalized || uniqueProviders.includes(normalized)) {
+      continue;
+    }
+    uniqueProviders.push(normalized);
+  }
+  if (uniqueProviders.length === 0) {
+    fail('provider hello canary requires at least one provider id');
+  }
+  for (const providerId of uniqueProviders) {
+    await runProviderHelloCanary({ agentId, providerId });
+  }
+}
+
+async function runBrowserYahooCanary({ agentId }) {
+  const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY', 1, {
+    min: 0,
+    max: 1,
+  });
+  if (enabled !== 1) {
+    ok('skipping Yahoo browser canary (AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY=0)');
+    return;
+  }
+
+  const sessionId = `smoke-browser-yahoo-${Date.now()}`;
+  const navigateResult = await executeBrowserAction({
+    agentId,
+    sessionId,
+    action: 'navigate',
+    args: {
+      url: 'https://www.yahoo.com',
+      openInBackground: false,
+    },
+    timeoutMs: 120_000,
+    reason: 'Smoke: verify browser navigation to Yahoo succeeds after OAuth',
+  });
+  const windowId = resolveWindowIdFromBrowserResult(navigateResult);
+  if (!windowId) {
+    fail('Yahoo browser canary did not return a browser windowId');
+  }
+
+  await sleep(1500);
+  let resolvedUrl = '';
+  try {
+    const listTabsResult = await executeBrowserAction({
+      agentId,
+      sessionId,
+      action: 'list_tabs',
+      args: { windowId },
+      timeoutMs: 60_000,
+      reason: 'Smoke: verify Yahoo tab URL after navigation',
+    });
+    const tabs = parseListedTabs(listTabsResult);
+    const active = tabs.find(tab => tab.isActive) || tabs[0];
+    if (active && typeof active.url === 'string') {
+      resolvedUrl = active.url.trim();
+    }
+  } catch {
+    // Fall back to window list lookup.
+  }
+
+  if (!resolvedUrl) {
+    const listResult = await executeBrowserAction({
+      agentId,
+      sessionId,
+      action: 'list',
+      args: {},
+      timeoutMs: 60_000,
+      reason: 'Smoke: verify Yahoo window URL after navigation',
+    });
+    const browsers = parseListedBrowsers(listResult);
+    const match = browsers.find(entry => entry.windowId === windowId);
+    resolvedUrl = match && typeof match.url === 'string' ? match.url.trim() : '';
+  }
+
+  if (!/yahoo\.com/i.test(resolvedUrl)) {
+    fail(
+      `Yahoo browser canary expected a yahoo.com URL but observed "${resolvedUrl || 'unknown'}"`
+    );
+  }
+
+  ok(`Yahoo browser canary passed (windowId=${windowId}, url=${resolvedUrl})`);
 }
 
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
@@ -2956,7 +3811,8 @@ async function main() {
       smokeUserData,
     });
   }
-  await runGeminiHelloCanary({ agentId });
+  await runProviderHelloCanaries({ agentId, providerIds: oauthProviders });
+  await runBrowserYahooCanary({ agentId });
   if (geminiChatCanaryOnly) {
     ok('PASS');
     try {

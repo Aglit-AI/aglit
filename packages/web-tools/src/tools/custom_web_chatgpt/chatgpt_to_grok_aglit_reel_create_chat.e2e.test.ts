@@ -21,6 +21,9 @@
  *   REEL_TARGET_QUALITY_SCORE=8
  *   REEL_MAX_DURATION_S=12
  *   REEL_MIN_VIDEO_BYTES=700000
+ *   REEL_FRAME_SAMPLE_COUNT=5
+ *   REEL_MIN_UNIQUE_FRAMES=3
+ *   REEL_MIN_SCENE_CHANGES=1
  *   REEL_OPEN_RESULT=1
  *   REEL_OPEN_CHAT_SESSION=1
  *   REEL_KEEP_AGENT=1
@@ -28,6 +31,7 @@
  */
 
 import { TestHarness } from '@aglit-ai/testing';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -53,6 +57,21 @@ type VideoProbe = {
   fileBytes: number;
 };
 
+type FrameSample = {
+  filePath: string;
+  timeSec: number;
+  sha256: string;
+};
+
+type FrameDiagnostics = {
+  sampleFrames: FrameSample[];
+  uniqueFrameHashes: number;
+  sceneChanges: number;
+  minUniqueFrameHashes: number;
+  minSceneChanges: number;
+  meetsMinimum: boolean;
+};
+
 const harness = new TestHarness();
 
 const REEL_PROVIDER = normalizeProvider(process.env.REEL_PROVIDER);
@@ -67,6 +86,9 @@ const POLL_MS = readNumberEnv('REEL_POLL_MS', 4_000);
 const TARGET_QUALITY = readNumberEnv('REEL_TARGET_QUALITY_SCORE', 8);
 const MAX_DURATION_S = readNumberEnv('REEL_MAX_DURATION_S', 12);
 const MIN_VIDEO_BYTES = readNumberEnv('REEL_MIN_VIDEO_BYTES', 700_000);
+const FRAME_SAMPLE_COUNT = Math.max(3, Math.floor(readNumberEnv('REEL_FRAME_SAMPLE_COUNT', 5)));
+const MIN_UNIQUE_FRAMES = Math.max(2, Math.floor(readNumberEnv('REEL_MIN_UNIQUE_FRAMES', 3)));
+const MIN_SCENE_CHANGES = Math.max(1, Math.floor(readNumberEnv('REEL_MIN_SCENE_CHANGES', 1)));
 const OUTPUT_ROOT =
   process.env.REEL_OUTPUT_ROOT?.trim() || path.join(process.cwd(), '.tmp', 'reel-output');
 const FRAME_OUTPUT_DIR = process.env.REEL_FRAME_DIR?.trim() || path.join(OUTPUT_ROOT, 'frames');
@@ -462,6 +484,112 @@ function extractFirstFrame(videoPath: string, nameHint: string): string {
   );
 
   return outPath;
+}
+
+function sha256File(filePath: string): string {
+  const buffer = fs.readFileSync(filePath);
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function buildSampleTimes(durationSec: number, sampleCount: number): number[] {
+  const count = Math.max(1, sampleCount);
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    return Array.from({ length: count }, (_, index) => index * 0.5);
+  }
+
+  const maxTime = Math.max(0, durationSec - 0.05);
+  if (count === 1) return [0];
+  return Array.from({ length: count }, (_, index) => (index / (count - 1)) * maxTime);
+}
+
+function extractSampleFrames(
+  videoPath: string,
+  nameHint: string,
+  durationSec: number
+): FrameSample[] {
+  const ffmpegBin = assertBinaryAvailable('ffmpeg');
+  assertBinaryRunnable(ffmpegBin);
+
+  fs.mkdirSync(FRAME_OUTPUT_DIR, { recursive: true });
+  const safeName = nameHint.replace(/[^a-zA-Z0-9_-]/g, '_');
+  const sampleTimes = buildSampleTimes(durationSec, FRAME_SAMPLE_COUNT);
+  const samples: FrameSample[] = [];
+
+  for (let index = 0; index < sampleTimes.length; index += 1) {
+    const timeSec = sampleTimes[index];
+    const outPath = path.join(
+      FRAME_OUTPUT_DIR,
+      `${safeName}-sample-${String(index).padStart(2, '0')}.png`
+    );
+    execFileSync(
+      ffmpegBin,
+      [
+        '-y',
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-ss',
+        timeSec.toFixed(3),
+        '-i',
+        videoPath,
+        '-vframes',
+        '1',
+        outPath,
+      ],
+      { stdio: 'pipe' }
+    );
+    samples.push({
+      filePath: outPath,
+      timeSec,
+      sha256: sha256File(outPath),
+    });
+  }
+
+  return samples;
+}
+
+function detectSceneChanges(videoPath: string): number {
+  const ffmpegBin = assertBinaryAvailable('ffmpeg');
+  assertBinaryRunnable(ffmpegBin);
+  const probe = spawnSync(
+    ffmpegBin,
+    [
+      '-hide_banner',
+      '-i',
+      videoPath,
+      '-filter:v',
+      "select='gt(scene,0.20)',showinfo",
+      '-f',
+      'null',
+      '-',
+    ],
+    { encoding: 'utf8' }
+  );
+  const combined = `${probe.stdout || ''}\n${probe.stderr || ''}`;
+  const matches = combined.match(/showinfo/g) || [];
+  return matches.length;
+}
+
+function analyzeFrameDynamics(
+  videoPath: string,
+  nameHint: string,
+  durationSec: number
+): FrameDiagnostics {
+  const sampleFrames = extractSampleFrames(videoPath, nameHint, durationSec);
+  const uniqueFrameHashes = new Set(sampleFrames.map(frame => frame.sha256)).size;
+  const sceneChanges = detectSceneChanges(videoPath);
+  const meetsMinimum =
+    uniqueFrameHashes >= Math.min(MIN_UNIQUE_FRAMES, sampleFrames.length) &&
+    sceneChanges >= MIN_SCENE_CHANGES;
+
+  return {
+    sampleFrames,
+    uniqueFrameHashes,
+    sceneChanges,
+    minUniqueFrameHashes: MIN_UNIQUE_FRAMES,
+    minSceneChanges: MIN_SCENE_CHANGES,
+    meetsMinimum,
+  };
 }
 
 function buildDefaultPrompt(): string {
@@ -979,7 +1107,11 @@ function findSessionVideoFallback(agentId: string, sessionId: string): string | 
   return best?.filePath || null;
 }
 
-function scoreQuality(params: { probe: VideoProbe; usedRealChain: boolean }): {
+function scoreQuality(params: {
+  probe: VideoProbe;
+  usedRealChain: boolean;
+  frameDiagnostics: FrameDiagnostics;
+}): {
   score: number;
   checks: Record<string, { points: number; detail: string }>;
 } {
@@ -1042,18 +1174,39 @@ function scoreQuality(params: { probe: VideoProbe; usedRealChain: boolean }): {
     checks.bitrate = { points: 0, detail: `${Math.round(bitRate / 1000)} kbps (too compressed).` };
   }
 
-  if (fileBytes >= 1_200_000) {
-    checks.file_size = {
+  const minUniqueFrames = Math.min(
+    params.frameDiagnostics.minUniqueFrameHashes,
+    params.frameDiagnostics.sampleFrames.length
+  );
+  if (params.frameDiagnostics.meetsMinimum) {
+    checks.frame_dynamics = {
       points: 2,
-      detail: `${Math.round(fileBytes / 1024)} KiB (healthy detail).`,
+      detail: `uniqueFrames=${params.frameDiagnostics.uniqueFrameHashes}/${params.frameDiagnostics.sampleFrames.length}, sceneChanges=${params.frameDiagnostics.sceneChanges} (minimum met).`,
     };
     score += 2;
-  } else if (fileBytes >= MIN_VIDEO_BYTES) {
-    checks.file_size = { points: 1, detail: `${Math.round(fileBytes / 1024)} KiB (minimum pass).` };
+  } else if (
+    params.frameDiagnostics.uniqueFrameHashes >= Math.max(2, minUniqueFrames - 1) &&
+    params.frameDiagnostics.sceneChanges >= Math.max(0, params.frameDiagnostics.minSceneChanges - 1)
+  ) {
+    checks.frame_dynamics = {
+      points: 1,
+      detail: `uniqueFrames=${params.frameDiagnostics.uniqueFrameHashes}/${params.frameDiagnostics.sampleFrames.length}, sceneChanges=${params.frameDiagnostics.sceneChanges} (borderline).`,
+    };
     score += 1;
   } else {
-    checks.file_size = { points: 0, detail: `${Math.round(fileBytes / 1024)} KiB (too small).` };
+    checks.frame_dynamics = {
+      points: 0,
+      detail: `uniqueFrames=${params.frameDiagnostics.uniqueFrameHashes}/${params.frameDiagnostics.sampleFrames.length}, sceneChanges=${params.frameDiagnostics.sceneChanges} (too static).`,
+    };
   }
+
+  checks.file_size = {
+    points: 0,
+    detail:
+      fileBytes >= MIN_VIDEO_BYTES
+        ? `${Math.round(fileBytes / 1024)} KiB (meets minimum bytes).`
+        : `${Math.round(fileBytes / 1024)} KiB (below minimum bytes).`,
+  };
 
   return { score, checks };
 }
@@ -1371,6 +1524,11 @@ async function main(): Promise<void> {
     const finalFirstFramePath = extractFirstFrame(finalVideoPath, `${sessionId}-final`);
 
     const probe = probeVideo(finalVideoPath);
+    const frameDiagnostics = analyzeFrameDynamics(
+      finalVideoPath,
+      `${sessionId}-final`,
+      probe.durationSec
+    );
     const usedChatgptGenerate = toolExecutions.some(exec =>
       isCustomToolAction(exec, 'custom_web_chatgpt', 'generate_image')
     );
@@ -1384,6 +1542,7 @@ async function main(): Promise<void> {
     const quality = scoreQuality({
       probe,
       usedRealChain: usedChatgptGenerate && usedChatgptEdit && usedGrokImagine,
+      frameDiagnostics,
     });
 
     bestEffortOpen(finalVideoPath);
@@ -1402,8 +1561,17 @@ async function main(): Promise<void> {
         finalVideoPath,
         rawFirstFramePath,
         finalFirstFramePath,
+        sampledFrames: frameDiagnostics.sampleFrames.map(frame => frame.filePath),
       },
       probe,
+      frameDiagnostics: {
+        uniqueFrameHashes: frameDiagnostics.uniqueFrameHashes,
+        sceneChanges: frameDiagnostics.sceneChanges,
+        minUniqueFrameHashes: frameDiagnostics.minUniqueFrameHashes,
+        minSceneChanges: frameDiagnostics.minSceneChanges,
+        meetsMinimum: frameDiagnostics.meetsMinimum,
+        sampleFrames: frameDiagnostics.sampleFrames,
+      },
       evidence: {
         usedChatgptGenerate,
         usedChatgptEdit,
@@ -1413,6 +1581,12 @@ async function main(): Promise<void> {
     };
 
     console.log(JSON.stringify(summary, null, 2));
+
+    if (!frameDiagnostics.meetsMinimum) {
+      throw new Error(
+        `Frame dynamics gate failed: uniqueFrames=${frameDiagnostics.uniqueFrameHashes}/${frameDiagnostics.sampleFrames.length}, sceneChanges=${frameDiagnostics.sceneChanges}, required unique>=${frameDiagnostics.minUniqueFrameHashes}, sceneChanges>=${frameDiagnostics.minSceneChanges}`
+      );
+    }
 
     if (quality.score < TARGET_QUALITY) {
       throw new Error(

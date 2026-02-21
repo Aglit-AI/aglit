@@ -18,6 +18,10 @@ import {
 import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { type ProviderSelectorOption } from '../../chat/shared/ProviderSelectorChips';
 import { SetupWizardDialog } from './SetupWizardDialog';
+import {
+  canStartProviderQuickStartLaunch,
+  resolveProviderQuickStartLaunchMode,
+} from './providerAuthLaunchPolicy';
 import { AnywhereAccessMobileStep } from './steps/AnywhereAccessMobileStep';
 import { ChromeExtensionStep } from './steps/ChromeExtensionStep';
 import { ChromeJsFallbackStep } from './steps/ChromeJsFallbackStep';
@@ -218,6 +222,7 @@ export function UnifiedSetupWizard({
     enabled: isOpen && currentStepKey === 'provider-selection',
     onAuthenticated: handleProviderAuthenticated,
   });
+  const providerQuickStartLaunching = geminiLaunching || providerAuthStatus === 'launching';
 
   const getChromeExtensionSetupBlocker = useCallback((status?: any): string | null => {
     if (!status?.chromeInstalled) {
@@ -635,23 +640,28 @@ export function UnifiedSetupWizard({
 
   const handleStartGeminiQuickStart = useCallback(
     async (options?: { manual?: boolean }) => {
+      const isManualRetry = options?.manual === true;
       if (
-        geminiLaunching ||
-        providerAuthStatus === 'launching' ||
-        providerAuthStatus === 'waiting'
+        !canStartProviderQuickStartLaunch({
+          isManualRetry,
+          isLaunching: geminiLaunching,
+          authStatus: providerAuthStatus,
+        })
       ) {
         return;
       }
-      const isManualRetry = options?.manual === true;
       if (!isManualRetry) {
         geminiAutoLaunchAttemptedRef.current = true;
+      }
+      if (isManualRetry) {
+        resetProviderAuthFlow();
       }
       setGeminiLaunching(true);
       setGeminiErrorMessage(null);
       try {
         await primeGeminiProviderDefaults();
         const alreadyConnected = await checkSelectedProviderConnected();
-        if (alreadyConnected) {
+        if (!isManualRetry && alreadyConnected) {
           setGeminiReady(true);
           return;
         }
@@ -659,7 +669,11 @@ export function UnifiedSetupWizard({
           await checkGeminiReady();
           return;
         }
-        await launchProviderAuth(selectedProvider, 'login');
+        const launchMode = resolveProviderQuickStartLaunchMode({
+          isManualRetry,
+          isProviderAuthenticated: alreadyConnected,
+        });
+        await launchProviderAuth(selectedProvider, launchMode);
       } catch (error) {
         const baseMessage =
           (error as Error)?.message ||
@@ -681,6 +695,7 @@ export function UnifiedSetupWizard({
       launchProviderAuth,
       primeGeminiProviderDefaults,
       providerAuthStatus,
+      resetProviderAuthFlow,
       selectedProvider,
       selectedProviderLabel,
       selectedProviderRequiresCliAuth,
@@ -966,11 +981,7 @@ export function UnifiedSetupWizard({
               provider={selectedProvider}
               requiresAuth={selectedProviderRequiresCliAuth}
               isReady={geminiReady}
-              isLaunching={
-                geminiLaunching ||
-                providerAuthStatus === 'launching' ||
-                providerAuthStatus === 'waiting'
-              }
+              isLaunching={providerQuickStartLaunching}
               errorMessage={geminiErrorMessage || providerAuthError}
               onRetryStart={() => {
                 void handleStartGeminiQuickStart({ manual: true });

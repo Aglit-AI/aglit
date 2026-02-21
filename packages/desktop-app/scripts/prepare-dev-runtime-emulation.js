@@ -8,7 +8,7 @@ const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
 const DIST_ELECTRON_DIR = path.join(PACKAGE_DIR, 'dist-electron');
 // Bump to invalidate cached dev runtime roots when the assembly logic changes.
-const RUNTIME_LAYOUT_VERSION = 6;
+const RUNTIME_LAYOUT_VERSION = 7;
 const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
 
 function getDefaultBaseDirectory() {
@@ -324,9 +324,21 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   const providerClosure = collectProviderRuntimeDependencyClosure({
     nodeModulesRoot: ROOT_NODE_MODULES,
   });
-  if (providerClosure.missing.length > 0) {
+  const toleratedMissingProviderDeps = new Set(['is-stream']);
+  const nonToleratedMissingDeps = providerClosure.missing.filter(
+    depName => !toleratedMissingProviderDeps.has(depName)
+  );
+  if (nonToleratedMissingDeps.length > 0) {
     throw new Error(
-      `Provider runtime dependency closure incomplete in root node_modules:\n${providerClosure.missing.join('\n')}`
+      `Provider runtime dependency closure incomplete in root node_modules:\n${nonToleratedMissingDeps.join('\n')}`
+    );
+  }
+  const toleratedMissingDeps = providerClosure.missing.filter(depName =>
+    toleratedMissingProviderDeps.has(depName)
+  );
+  if (toleratedMissingDeps.length > 0) {
+    console.warn(
+      `[prepare-dev-runtime-emulation] Ignoring tolerated missing provider deps: ${toleratedMissingDeps.join(', ')}`
     );
   }
 

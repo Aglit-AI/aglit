@@ -628,14 +628,26 @@ export function createSystemRouter(
     const codexHomeDir = PathManager.getCodexHomeDir();
     const codexConfigDir = PathManager.getCodexConfigDir();
     const codexXdgConfigDir = PathManager.getCodexXdgConfigDir();
+    const platformCodexStateDirs: string[] = [];
+    if (process.platform === 'darwin') {
+      platformCodexStateDirs.push(path.join(homeDir, 'Library', 'Application Support', 'codex'));
+    } else if (process.platform === 'win32') {
+      const appData = process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
+      platformCodexStateDirs.push(path.join(appData, 'codex'));
+    } else if (process.platform === 'linux') {
+      platformCodexStateDirs.push(path.join(homeDir, '.local', 'share', 'codex'));
+    }
     const keywords = [
       'refresh_token',
       'access_token',
       'session_token',
+      'id_token',
       'auth_method',
       'auth_mode',
+      'authmode',
       'chatgpt',
       'openai_api_key',
+      'openaiapikey',
     ];
     const pattern = /(auth|token|session|config)\.(json|toml)$/i;
     const candidates = Array.from(
@@ -644,12 +656,18 @@ export function createSystemRouter(
         path.join(codexHomeDir, '.codex', 'auth'),
         path.join(codexHomeDir, '.codex', 'config.toml'),
         path.join(codexHomeDir, '.config', 'codex'),
+        path.join(homeDir, '.codex-home'),
+        path.join(homeDir, '.codex-home', '.codex'),
+        path.join(homeDir, '.codex-home', '.codex', 'auth'),
+        path.join(homeDir, '.codex-home', '.codex', 'config.toml'),
+        path.join(homeDir, '.codex-home', '.config', 'codex'),
         codexConfigDir,
         codexXdgConfigDir,
         path.join(homeDir, '.codex'),
         path.join(homeDir, '.codex', 'auth'),
         path.join(homeDir, '.codex', 'config.toml'),
         path.join(homeDir, '.config', 'codex'),
+        ...platformCodexStateDirs,
       ])
     );
 
@@ -662,6 +680,9 @@ export function createSystemRouter(
         path.join(codexXdgConfigDir, 'auth.json'),
         path.join(homeDir, '.codex', 'auth.json'),
         path.join(homeDir, '.config', 'codex', 'auth.json'),
+        path.join(homeDir, '.codex-home', '.codex', 'auth.json'),
+        path.join(homeDir, '.codex-home', '.config', 'codex', 'auth.json'),
+        ...platformCodexStateDirs.map(dir => path.join(dir, 'auth.json')),
       ])
     );
 
@@ -673,22 +694,46 @@ export function createSystemRouter(
         }
         const parsed = JSON.parse(raw);
         const nestedTokens = parsed?.tokens;
+        const parsedAuth = parsed?.auth;
         const tokenLike =
           parsed?.refresh_token ||
           parsed?.access_token ||
           parsed?.session_token ||
+          parsed?.refreshToken ||
+          parsed?.accessToken ||
+          parsed?.sessionToken ||
+          parsed?.id_token ||
+          parsed?.idToken ||
           nestedTokens?.refresh_token ||
           nestedTokens?.access_token ||
-          nestedTokens?.id_token;
+          nestedTokens?.id_token ||
+          nestedTokens?.refreshToken ||
+          nestedTokens?.accessToken ||
+          nestedTokens?.idToken ||
+          parsedAuth?.refresh_token ||
+          parsedAuth?.access_token ||
+          parsedAuth?.id_token ||
+          parsedAuth?.refreshToken ||
+          parsedAuth?.accessToken ||
+          parsedAuth?.idToken;
         const authMode =
           (typeof parsed?.auth_mode === 'string' && parsed.auth_mode.trim().length > 0) ||
+          (typeof parsed?.authMode === 'string' && parsed.authMode.trim().length > 0) ||
           (typeof parsed?.auth_method === 'string' && parsed.auth_method.trim().length > 0);
         const apiKey =
           (typeof parsed?.OPENAI_API_KEY === 'string' && parsed.OPENAI_API_KEY.trim().length > 0) ||
-          (typeof parsed?.openai_api_key === 'string' && parsed.openai_api_key.trim().length > 0);
+          (typeof parsed?.openai_api_key === 'string' && parsed.openai_api_key.trim().length > 0) ||
+          (typeof parsed?.openaiApiKey === 'string' && parsed.openaiApiKey.trim().length > 0);
         return Boolean(tokenLike || authMode || apiKey);
       } catch {
-        return false;
+        try {
+          const fallbackRaw = fs.readFileSync(candidatePath, 'utf8');
+          return /refresh_token|access_token|session_token|id_token|auth[_-]?mode|auth[_-]?method|openai[_-]?api[_-]?key|chatgpt/i.test(
+            fallbackRaw
+          );
+        } catch {
+          return false;
+        }
       }
     };
 
@@ -720,6 +765,7 @@ export function createSystemRouter(
   const determineClaudeCodeLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
     const homeDir = os.homedir();
     const evidencePaths: string[] = [];
+    const claudeConfigDir = PathManager.getClaudeConfigDir();
 
     if (process.env.ANTHROPIC_API_KEY) {
       evidencePaths.push('Environment variable: ANTHROPIC_API_KEY');
@@ -729,48 +775,61 @@ export function createSystemRouter(
       };
     }
 
-    // Check ~/.claude/.credentials.json (new Claude CLI location)
-    const claudeCredentialsPath = path.join(homeDir, '.claude', '.credentials.json');
-    if (fs.existsSync(claudeCredentialsPath)) {
-      try {
-        const content = fs.readFileSync(claudeCredentialsPath, 'utf8');
-        const config = JSON.parse(content);
+    const hasClaudeOauthPayload = (payload: any): boolean => {
+      if (!payload || typeof payload !== 'object') {
+        return false;
+      }
+      return Boolean(
+        payload.accessToken ||
+        payload.refreshToken ||
+        payload.access_token ||
+        payload.refresh_token ||
+        payload.id_token ||
+        payload.idToken
+      );
+    };
 
-        if (
-          config.claudeAiOauth &&
-          typeof config.claudeAiOauth === 'object' &&
-          (config.claudeAiOauth.accessToken || config.claudeAiOauth.refreshToken)
-        ) {
-          evidencePaths.push(claudeCredentialsPath);
+    const hasClaudeAuthData = (candidatePath: string): boolean => {
+      try {
+        const content = fs.readFileSync(candidatePath, 'utf8');
+        const config = JSON.parse(content);
+        if (hasClaudeOauthPayload(config?.claudeAiOauth)) {
+          return true;
+        }
+        if (hasClaudeOauthPayload(config?.oauth) || hasClaudeOauthPayload(config?.auth)) {
+          return true;
+        }
+        if (hasClaudeOauthPayload(config)) {
+          return true;
         }
       } catch (error) {
-        console.warn(`⚠️ [System] Failed to parse ${claudeCredentialsPath}:`, error);
+        console.warn(`⚠️ [System] Failed to parse ${candidatePath}:`, error);
+      }
+      return false;
+    };
+
+    const claudeCredentialCandidates = [
+      path.join(claudeConfigDir, '.credentials.json'),
+      path.join(homeDir, '.claude', '.credentials.json'),
+    ];
+    for (const candidate of claudeCredentialCandidates) {
+      if (fs.existsSync(candidate) && hasClaudeAuthData(candidate)) {
+        evidencePaths.push(candidate);
       }
     }
 
-    // Also check legacy ~/.claude.json location
-    const claudeJsonPath = path.join(homeDir, '.claude.json');
-    if (evidencePaths.length === 0 && fs.existsSync(claudeJsonPath)) {
-      try {
-        const content = fs.readFileSync(claudeJsonPath, 'utf8');
-        const config = JSON.parse(content);
-
-        if (
-          config.claudeAiOauth &&
-          typeof config.claudeAiOauth === 'object' &&
-          (config.claudeAiOauth.access_token ||
-            config.claudeAiOauth.refresh_token ||
-            config.claudeAiOauth.accessToken ||
-            config.claudeAiOauth.refreshToken)
-        ) {
-          evidencePaths.push(claudeJsonPath);
-        }
-      } catch (error) {
-        console.warn(`⚠️ [System] Failed to parse ${claudeJsonPath}:`, error);
+    const claudeConfigCandidates = [
+      path.join(claudeConfigDir, '.claude.json'),
+      path.join(homeDir, '.claude.json'),
+      path.join(homeDir, '.claude', '.claude.json'),
+    ];
+    for (const candidate of claudeConfigCandidates) {
+      if (fs.existsSync(candidate) && hasClaudeAuthData(candidate)) {
+        evidencePaths.push(candidate);
       }
     }
 
-    if (process.platform === 'darwin') {
+    if (process.platform === 'darwin' && evidencePaths.length === 0) {
       try {
         // Use both service name (-s) and account name (-a) for exact matching
         const username = os.userInfo().username;
@@ -785,9 +844,16 @@ export function createSystemRouter(
       } catch (error) {
         const errorMessage =
           error instanceof Error ? error.message : 'Unknown keychain lookup failure';
-        console.warn(
-          `⚠️ [System] macOS Keychain lookup for Claude credentials failed: ${errorMessage}`
-        );
+        const normalizedMessage = errorMessage.toLowerCase();
+        const notFound =
+          normalizedMessage.includes('could not be found') ||
+          normalizedMessage.includes('item not found') ||
+          normalizedMessage.includes('the specified item could not be found');
+        if (!notFound) {
+          console.warn(
+            `⚠️ [System] macOS Keychain lookup for Claude credentials failed: ${errorMessage}`
+          );
+        }
       }
     }
 
@@ -899,27 +965,72 @@ export function createSystemRouter(
   };
 
   const determineQwenLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
-    const evidencePaths: string[] = [];
+    const authEvidencePaths: string[] = [];
+    const runtimeHints: string[] = [];
+    const qwenHomeDir = PathManager.getQwenHomeDir();
+    const qwenConfigDir = PathManager.getQwenConfigDir();
 
     // Check for environment variable
     if (process.env.QWEN_API_KEY) {
-      evidencePaths.push('Environment variable: QWEN_API_KEY');
+      authEvidencePaths.push('Environment variable: QWEN_API_KEY');
       return {
         loggedIn: true,
-        evidencePaths,
+        evidencePaths: authEvidencePaths,
       };
     }
 
     try {
       const qwenCliPath = PathManager.getQwenCliPath();
-      evidencePaths.push(`CLI executable: ${qwenCliPath}`);
+      runtimeHints.push(`CLI executable: ${qwenCliPath}`);
     } catch {}
 
     // Check for potential Qwen config files
     const homeDir = os.homedir();
+    const hasCredentialLikeData = (value: any, depth = 0): boolean => {
+      if (depth > 4 || value == null) {
+        return false;
+      }
+      if (typeof value === 'string') {
+        return value.trim().length > 0;
+      }
+      if (Array.isArray(value)) {
+        return value.some(entry => hasCredentialLikeData(entry, depth + 1));
+      }
+      if (typeof value !== 'object') {
+        return false;
+      }
+      const entries = Object.entries(value);
+      for (const [key, entryValue] of entries) {
+        const normalizedKey = key.toLowerCase();
+        const tokenLikeKey =
+          normalizedKey.includes('token') ||
+          normalizedKey.includes('api_key') ||
+          normalizedKey.includes('apikey') ||
+          normalizedKey.includes('access_key') ||
+          normalizedKey.includes('refresh');
+        if (!tokenLikeKey) {
+          continue;
+        }
+        if (typeof entryValue === 'string' && entryValue.trim().length > 0) {
+          return true;
+        }
+        if (typeof entryValue === 'object' && hasCredentialLikeData(entryValue, depth + 1)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const qwenConfigPaths = [
+      path.join(qwenConfigDir, 'config.json'),
+      path.join(qwenConfigDir, 'settings.json'),
+      path.join(qwenHomeDir, '.qwen', 'config.json'),
+      path.join(qwenHomeDir, '.qwen', 'settings.json'),
+      path.join(qwenHomeDir, '.config', 'qwen', 'config.json'),
       path.join(homeDir, '.qwen', 'config.json'),
+      path.join(homeDir, '.qwen', 'settings.json'),
       path.join(homeDir, '.config', 'qwen', 'config.json'),
+      path.join(homeDir, '.config', 'qwen', 'settings.json'),
       path.join(homeDir, '.qwenrc'),
     ];
 
@@ -927,16 +1038,25 @@ export function createSystemRouter(
       try {
         if (fs.existsSync(configPath)) {
           const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-          if (config && (config.api_key || config.token || config.auth)) {
-            evidencePaths.push(configPath);
+          if (
+            config &&
+            (hasCredentialLikeData(config.api_key) ||
+              hasCredentialLikeData(config.token) ||
+              hasCredentialLikeData(config.auth) ||
+              hasCredentialLikeData(config.oauth) ||
+              hasCredentialLikeData(config.credentials) ||
+              hasCredentialLikeData(config.security?.auth))
+          ) {
+            authEvidencePaths.push(configPath);
           }
         }
       } catch {}
     }
 
+    const loggedIn = authEvidencePaths.length > 0;
     return {
-      loggedIn: evidencePaths.length > 0,
-      evidencePaths,
+      loggedIn,
+      evidencePaths: loggedIn ? authEvidencePaths : runtimeHints,
     };
   };
 

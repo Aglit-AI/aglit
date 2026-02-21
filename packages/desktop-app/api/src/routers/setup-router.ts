@@ -131,6 +131,56 @@ const escapeTerminalChunkForLog = (value: string): string =>
     .replace(/\n/g, '\\n')
     .replace(/\t/g, '\\t');
 
+const setupAuthDebugInputWindows = new Map<
+  string,
+  { providerId: string; mode: string; expiresAtMs: number }
+>();
+
+const registerSetupAuthDebugInputWindow = ({
+  windowId,
+  providerId,
+  mode,
+}: {
+  windowId: string;
+  providerId: string;
+  mode: string | null;
+}) => {
+  const expiresAtMs = Date.now() + SETUP_AUTH_DEBUG_TTL_MS;
+  setupAuthDebugInputWindows.set(windowId, {
+    providerId,
+    mode: mode ?? 'login',
+    expiresAtMs,
+  });
+  const timer = setTimeout(() => {
+    const current = setupAuthDebugInputWindows.get(windowId);
+    if (current && current.expiresAtMs === expiresAtMs) {
+      setupAuthDebugInputWindows.delete(windowId);
+    }
+  }, SETUP_AUTH_DEBUG_TTL_MS + 2500);
+  timer.unref?.();
+};
+
+const getSetupAuthDebugInputWindow = (windowId: string) => {
+  const context = setupAuthDebugInputWindows.get(windowId);
+  if (!context) {
+    return null;
+  }
+  if (Date.now() > context.expiresAtMs) {
+    setupAuthDebugInputWindows.delete(windowId);
+    return null;
+  }
+  return context;
+};
+
+const summarizeSetupTerminalInput = (value: string): string =>
+  escapeTerminalChunkForLog(
+    value
+      .replace(/\u0003/g, '<ctrl-c>')
+      .replace(/\r\n/g, '<enter>')
+      .replace(/\r/g, '<enter>')
+      .replace(/\n/g, '<enter>')
+  );
+
 const attachSetupAuthDebugLogger = ({
   terminalService,
   windowId,
@@ -1137,7 +1187,17 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       return;
     }
 
+    const authDebugInputContext = getSetupAuthDebugInputWindow(windowId);
     try {
+      if (authDebugInputContext) {
+        console.info('[Setup][AuthDebug] Terminal input write', {
+          providerId: authDebugInputContext.providerId,
+          mode: authDebugInputContext.mode,
+          windowId,
+          byteLength: Buffer.byteLength(data, 'utf8'),
+          input: summarizeSetupTerminalInput(data),
+        });
+      }
       await activeTerminalService.writeToTerminal(windowId, data);
       res.json({ success: true });
     } catch (error) {
@@ -1364,7 +1424,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       // On Windows, do NOT set BROWSER â€” an empty BROWSER env var breaks the
       // `open` package and prevents the OAuth browser from launching.
       if (process.platform === 'darwin') {
-        environmentVars.BROWSER = 'open';
+        const macOpenBinary = '/usr/bin/open';
+        environmentVars.BROWSER = fs.existsSync(macOpenBinary) ? macOpenBinary : 'open';
       }
       if (nodePathEntries.size > 0) {
         environmentVars.NODE_PATH = Array.from(nodePathEntries).join(path.delimiter);
@@ -1410,6 +1471,11 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         terminalService: activeTerminalService,
         windowId,
         streamId,
+        providerId,
+        mode: requestedMode,
+      });
+      registerSetupAuthDebugInputWindow({
+        windowId,
         providerId,
         mode: requestedMode,
       });

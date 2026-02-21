@@ -8,6 +8,11 @@ import { useToastStore } from '@/hooks/useToast';
 import { fetchProviderSetupStatus } from '@/utils/setupChecks';
 import { providerAuthDebugLog } from '@/utils/debugFlags';
 import {
+  isClaudeGoogleLoginPrompt,
+  isClaudeLoginChoicePrompt,
+  normalizeProviderAuthTerminalChunk,
+} from './providerAuthTerminalPrompts';
+import {
   buildProviderAuthSequence,
   isProviderAuthenticated,
   type ProviderAuthMode,
@@ -50,9 +55,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const sawOauthPromptRef = useRef(false);
   const claudeSafetyPromptHandledRef = useRef(false);
   const claudeEnterPromptHandledRef = useRef(false);
+  const claudeThemePromptHandledRef = useRef(false);
   const claudeLoginCommandSentRef = useRef(false);
   const claudeReadyForLoginRef = useRef(false);
   const claudeLoginChoiceConfirmedRef = useRef(false);
+  const claudeGoogleLoginPromptHandledRef = useRef(false);
   const authDialogConfirmedRef = useRef(false);
   const skipAuthSequenceRef = useRef(false);
   const launchToastShownRef = useRef(false);
@@ -85,9 +92,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     sawOauthPromptRef.current = false;
     claudeSafetyPromptHandledRef.current = false;
     claudeEnterPromptHandledRef.current = false;
+    claudeThemePromptHandledRef.current = false;
     claudeLoginCommandSentRef.current = false;
     claudeReadyForLoginRef.current = false;
     claudeLoginChoiceConfirmedRef.current = false;
+    claudeGoogleLoginPromptHandledRef.current = false;
     authDialogConfirmedRef.current = false;
     skipAuthSequenceRef.current = false;
     launchToastShownRef.current = false;
@@ -112,12 +121,14 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (!firstOutputAtRef.current) {
       firstOutputAtRef.current = Date.now();
     }
-    const chunk = terminalState.lastChunk.toLowerCase();
+    const { normalized, chunk, compactChunk } = normalizeProviderAuthTerminalChunk(
+      terminalState.lastChunk
+    );
     console.info(
       `[ProviderAuth] Terminal output ${JSON.stringify({
         provider: authState.provider,
         mode: authState.mode,
-        preview: terminalState.lastChunk.slice(0, 400),
+        preview: normalized.slice(0, 400),
       })}`
     );
     if (
@@ -125,6 +136,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       chunk.includes('https://') ||
       chunk.includes('open your browser') ||
       chunk.includes('open the browser') ||
+      chunk.includes('opening browser to sign in') ||
+      chunk.includes('navigate to this url') ||
       chunk.includes('authorize')
     ) {
       sawOauthPromptRef.current = true;
@@ -132,6 +145,23 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         '[ProviderAuth] OAuth prompt detected from terminal output',
         { provider: authState.provider, mode: authState.mode },
       ]);
+    }
+
+    if (
+      authState.provider === 'gemini' &&
+      (chunk.includes('do you want to continue') ||
+        chunk.includes('opening authentication page in your browser'))
+    ) {
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput(lineBreak);
+        providerAuthDebugLog(() => [
+          '[ProviderAuth] Confirmed Gemini browser launch prompt',
+          { mode: authState.mode },
+        ]);
+      }, 200);
     }
 
     if (authState.provider === 'claude') {
@@ -150,6 +180,40 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       ) {
         claudeReadyForLoginRef.current = true;
       }
+    }
+
+    if (
+      authState.provider === 'claude' &&
+      !claudeThemePromptHandledRef.current &&
+      (chunk.includes('dark mode') ||
+        chunk.includes('light mode') ||
+        chunk.includes('colorblind') ||
+        chunk.includes('syntax highlighting available only in native build') ||
+        compactChunk.includes('choosethetextstylethatlooksbestwithyourterminal') ||
+        compactChunk.includes('syntaxhighlightingavailableonlyinnativebuild') ||
+        compactChunk.includes('welcometoclaudecode'))
+    ) {
+      claudeThemePromptHandledRef.current = true;
+      // Newer Claude CLI can block at first-run appearance prompts before /login is accepted.
+      // Confirm defaults, then trigger /login explicitly.
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput(claudeLineBreak);
+        setTimeout(() => {
+          if (!enabled) {
+            return;
+          }
+          claudeLoginCommandSentRef.current = false;
+          claudeReadyForLoginRef.current = true;
+          terminalState.sendInput(`/login${claudeLineBreak}`);
+          providerAuthDebugLog(() => [
+            '[ProviderAuth] Handled Claude first-run theme prompt and sent /login',
+            { mode: authState.mode },
+          ]);
+        }, 700);
+      }, 250);
     }
 
     if (
@@ -210,9 +274,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (
       authState.provider === 'claude' &&
       !claudeLoginChoiceConfirmedRef.current &&
-      (chunk.includes('select login method') ||
-        chunk.includes('claude account with subscription') ||
-        chunk.includes('sign in with your anthropic account'))
+      isClaudeLoginChoicePrompt(chunk, compactChunk)
     ) {
       claudeLoginChoiceConfirmedRef.current = true;
       setTimeout(() => {
@@ -222,6 +284,21 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         terminalState.sendInput(claudeLineBreak);
         console.warn('[ProviderAuth] Confirmed Claude login choice with Enter');
       }, 400);
+    }
+
+    if (
+      authState.provider === 'claude' &&
+      !claudeGoogleLoginPromptHandledRef.current &&
+      isClaudeGoogleLoginPrompt(chunk, compactChunk)
+    ) {
+      claudeGoogleLoginPromptHandledRef.current = true;
+      setTimeout(() => {
+        if (!enabled) {
+          return;
+        }
+        terminalState.sendInput(claudeLineBreak);
+        console.warn('[ProviderAuth] Confirmed Claude Google login option with Enter');
+      }, 300);
     }
 
     if (
@@ -408,10 +485,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         return;
       }
 
-      const commands =
-        authState.provider === 'claude'
-          ? ['', '']
-          : buildProviderAuthSequence(authState.provider, authState.mode);
+      const commands = buildProviderAuthSequence(authState.provider, authState.mode);
       console.info(
         `[ProviderAuth] Sending auth sequence ${JSON.stringify({
           provider: authState.provider,

@@ -168,6 +168,24 @@ function collectProviderRuntimeDependencyClosure({
       packageNames.add(depName);
       queue.push({ packageDir: resolvedDepDir, requestedName: depName });
     }
+
+    // Optional dependencies are runtime-relevant for some provider CLIs (e.g. Codex platform
+    // packages). Include those that are installed on the current host; ignore missing ones.
+    const optionalDeps =
+      packageJson.optionalDependencies && typeof packageJson.optionalDependencies === 'object'
+        ? Object.keys(packageJson.optionalDependencies)
+        : [];
+    for (const depName of optionalDeps) {
+      const resolvedDepDir = resolveInstalledPackageDir({
+        fromDir: canonicalDir,
+        packageName: depName,
+      });
+      if (!resolvedDepDir) {
+        continue;
+      }
+      packageNames.add(depName);
+      queue.push({ packageDir: resolvedDepDir, requestedName: depName });
+    }
   }
 
   return {
