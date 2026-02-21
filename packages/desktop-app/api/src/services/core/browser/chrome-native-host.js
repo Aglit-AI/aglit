@@ -417,6 +417,7 @@ function startHttpServer() {
           ok: true,
           userDataPath,
           mode: nativeHostPortRange.mode,
+          runtimeNodePath: process.execPath,
         })
       );
       return;
