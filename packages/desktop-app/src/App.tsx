@@ -1775,7 +1775,7 @@ export default function App() {
 
                   {/* Draggable zones for window movement */}
                   <div
-                    className="absolute top-0 left-20 right-0 z-10 h-6"
+                    className="absolute top-0 left-20 right-0 z-30 h-6 pointer-events-auto"
                     style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
                   />
 

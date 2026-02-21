@@ -3,13 +3,15 @@
 /**
  * Node Runtime Installer
  *
- * Copies the bundled Node runtime from the app bundle to ~/.aglit-ai/runtime/node
+ * Copies the bundled Node runtime from the app userData runtime directory
  * This solves translocation issues by ensuring Node is always at a stable path.
  */
 
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
+const { spawnSync } = require('child_process');
 
 /**
  * Get user data path with tilde expansion support.
@@ -56,6 +58,195 @@ class NodeRuntimeInstaller {
 
   error(message) {
     console.error(`${this.logPrefix} ${message}`);
+  }
+
+  getVerificationConfig() {
+    const timeoutFromEnv = Number(process.env.AGLIT_NODE_RUNTIME_VERIFY_TIMEOUT_MS);
+    const retriesFromEnv = Number(process.env.AGLIT_NODE_RUNTIME_VERIFY_RETRIES);
+
+    // First launch of copied/signed binaries can be slow on some systems (Gatekeeper/cache warmup).
+    const timeoutMs = Number.isFinite(timeoutFromEnv) && timeoutFromEnv > 0 ? timeoutFromEnv : 15000;
+    const retries = Number.isFinite(retriesFromEnv) && retriesFromEnv >= 0 ? Math.floor(retriesFromEnv) : 2;
+
+    return {
+      timeoutMs,
+      maxAttempts: retries + 1,
+    };
+  }
+
+  getVerifyErrorCode(result) {
+    return result?.error?.code || '';
+  }
+
+  isVerificationTimeoutResult(result) {
+    if (!result) return false;
+    if (this.getVerifyErrorCode(result) === 'ETIMEDOUT') return true;
+    // spawnSync timeout may surface as SIGTERM with no status.
+    return result.status === null && result.signal === 'SIGTERM';
+  }
+
+  verifyNodeExecutable(nodePath) {
+    const { timeoutMs, maxAttempts } = this.getVerificationConfig();
+    let lastResult = null;
+    let lastErrorMessage = '';
+    let sawTimeout = false;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const result = spawnSync(nodePath, ['--version'], {
+        encoding: 'utf8',
+        timeout: timeoutMs,
+        stdio: 'pipe',
+      });
+
+      lastResult = result;
+      if (this.isVerificationTimeoutResult(result)) {
+        sawTimeout = true;
+      }
+
+      if (result.error) {
+        lastErrorMessage = result.error.message;
+        if (attempt < maxAttempts) {
+          this.warn(
+            `Node verification attempt ${attempt}/${maxAttempts} failed: ${result.error.message}. Retrying...`
+          );
+          continue;
+        }
+        return {
+          isWorking: false,
+          reason: `Node at ${nodePath} failed to launch: ${result.error.message}`,
+          version: '',
+          errorCode: this.getVerifyErrorCode(result),
+          timedOut: sawTimeout,
+        };
+      }
+
+      const isWorking = result.status === 0 && !result.signal;
+      if (isWorking) {
+        return {
+          isWorking: true,
+          reason: '',
+          version: result.stdout.trim(),
+        };
+      }
+
+      if (attempt < maxAttempts) {
+        this.warn(
+          `Node verification attempt ${attempt}/${maxAttempts} returned status=${result.status}, signal=${result.signal}. Retrying...`
+        );
+      }
+    }
+
+    return {
+      isWorking: false,
+      reason:
+        lastErrorMessage ||
+        `Node at ${nodePath} verification failed: status=${lastResult?.status}, signal=${lastResult?.signal}, stderr=${lastResult?.stderr}`,
+      version: '',
+      errorCode: this.getVerifyErrorCode(lastResult),
+      timedOut: sawTimeout || this.isVerificationTimeoutResult(lastResult),
+    };
+  }
+
+  hashFileSha256(filePath) {
+    const hash = crypto.createHash('sha256');
+    const fd = fs.openSync(filePath, 'r');
+    const buffer = Buffer.allocUnsafe(1024 * 1024);
+    try {
+      while (true) {
+        const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
+        if (bytesRead === 0) break;
+        hash.update(buffer.subarray(0, bytesRead));
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+    return hash.digest('hex');
+  }
+
+  areFilesEquivalent(sourcePath, targetPath) {
+    try {
+      const sourceStats = fs.statSync(sourcePath);
+      const targetStats = fs.statSync(targetPath);
+      if (!sourceStats.isFile() || !targetStats.isFile()) {
+        return false;
+      }
+      if (sourceStats.size !== targetStats.size) {
+        return false;
+      }
+      return this.hashFileSha256(sourcePath) === this.hashFileSha256(targetPath);
+    } catch {
+      return false;
+    }
+  }
+
+  copyNodeExecutable(sourcePath) {
+    const targetDir = path.dirname(this.targetPath);
+    const tempPath = path.join(targetDir, `.node-runtime-tmp-${process.pid}-${Date.now()}`);
+
+    try {
+      fs.copyFileSync(sourcePath, tempPath);
+      if (process.platform !== 'win32') {
+        fs.chmodSync(tempPath, 0o755);
+      }
+
+      if (fs.existsSync(this.targetPath)) {
+        fs.rmSync(this.targetPath, { force: true });
+      }
+      fs.renameSync(tempPath, this.targetPath);
+    } catch (error) {
+      try {
+        if (fs.existsSync(tempPath)) {
+          fs.rmSync(tempPath, { force: true });
+        }
+      } catch {
+        // Best effort cleanup.
+      }
+      throw error;
+    }
+  }
+
+  canUseTimeoutFallback() {
+    const strict = String(process.env.AGLIT_NODE_RUNTIME_STRICT_VERIFY || '').trim().toLowerCase();
+    if (strict === '1' || strict === 'true') {
+      return false;
+    }
+
+    const allowOverride = String(process.env.AGLIT_NODE_RUNTIME_ALLOW_TIMEOUT_FALLBACK || '')
+      .trim()
+      .toLowerCase();
+    if (allowOverride === '1' || allowOverride === 'true') {
+      return true;
+    }
+    if (allowOverride === '0' || allowOverride === 'false') {
+      return false;
+    }
+
+    // Default to development-only timeout fallback for safer production behavior.
+    return process.env.NODE_ENV !== 'production';
+  }
+
+  shouldAcceptInstallDespiteVerificationFailure(sourcePath, verification) {
+    if (!verification || !verification.timedOut || !this.canUseTimeoutFallback()) {
+      return false;
+    }
+
+    const sourceVerification = this.verifyNodeExecutable(sourcePath);
+    if (!sourceVerification.isWorking) {
+      this.warn(
+        `Timeout fallback rejected because bundled Node verification failed: ${sourceVerification.reason}`
+      );
+      return false;
+    }
+
+    if (!this.areFilesEquivalent(sourcePath, this.targetPath)) {
+      this.warn('Timeout fallback rejected because copied runtime does not match bundled runtime');
+      return false;
+    }
+
+    this.warn(
+      `Accepting Node runtime install after transient timeout (${verification.reason}); copied binary matches bundled runtime and source verification passed`
+    );
+    return true;
   }
 
   /**
@@ -124,25 +315,13 @@ class NodeRuntimeInstaller {
 
     // Check if it's executable and working
     try {
-      const { spawnSync } = require('child_process');
-      const result = spawnSync(this.targetPath, ['--version'], {
-        encoding: 'utf8',
-        timeout: 1500,
-        stdio: 'pipe',
-      });
-
-      if (result.error) {
-        this.warn(`Node at ${this.targetPath} failed to launch: ${result.error.message}`);
-        return false;
+      const verification = this.verifyNodeExecutable(this.targetPath);
+      if (verification.isWorking) {
+        this.log(`Node at ${this.targetPath} is working: ${verification.version}`);
+        return true;
       }
-
-      const isWorking = result.status === 0 && !result.signal;
-      if (isWorking) {
-        this.log(`Node at ${this.targetPath} is working: ${result.stdout.trim()}`);
-      } else {
-        this.warn(`Node at ${this.targetPath} verification failed: status=${result.status}, signal=${result.signal}, stderr=${result.stderr}`);
-      }
-      return isWorking;
+      this.warn(verification.reason);
+      return false;
     } catch (error) {
       this.warn(`Failed to verify Node: ${error.message}`);
       return false;
@@ -189,19 +368,22 @@ class NodeRuntimeInstaller {
       }
 
       // Copy Node executable
-      fs.copyFileSync(sourcePath, this.targetPath);
-
-      // Set executable permissions
-      fs.chmodSync(this.targetPath, 0o755);
+      this.copyNodeExecutable(sourcePath);
 
       // Verify installation
-      if (this.isNodeInstalled()) {
+      const verification = this.verifyNodeExecutable(this.targetPath);
+      if (verification.isWorking) {
         this.log(`✅ Node runtime installed successfully to ${this.targetPath}`);
         return true;
-      } else {
-        this.error('Node runtime installation verification failed');
-        return false;
       }
+
+      if (this.shouldAcceptInstallDespiteVerificationFailure(sourcePath, verification)) {
+        this.log(`✅ Node runtime installed successfully to ${this.targetPath}`);
+        return true;
+      }
+
+      this.error('Node runtime installation verification failed');
+      return false;
     } catch (error) {
       this.error(`Failed to install Node runtime: ${error.message}`);
       return false;

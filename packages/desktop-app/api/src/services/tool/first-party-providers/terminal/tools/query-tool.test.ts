@@ -13,6 +13,16 @@ if (!(global as any).MessageChannel) {
 
 import { QueryTool, validateReadOnlyCommand } from './query-tool';
 
+async function withPatchedPlatform<T>(platform: NodeJS.Platform, fn: () => Promise<T>): Promise<T> {
+  const originalPlatform = process.platform;
+  Object.defineProperty(process, 'platform', { value: platform });
+  try {
+    return await fn();
+  } finally {
+    Object.defineProperty(process, 'platform', { value: originalPlatform });
+  }
+}
+
 describe('validateReadOnlyCommand', () => {
   it('allows Windows dir listing commands', () => {
     const result = validateReadOnlyCommand('dir /s /b *deploy*');
@@ -29,6 +39,49 @@ describe('validateReadOnlyCommand', () => {
     expect(result.valid).toBe(true);
   });
 
+  it('allows git commands with global no-pager flag', () => {
+    const result = validateReadOnlyCommand('git --no-pager log -n 5');
+    expect(result.valid).toBe(true);
+  });
+
+  it('allows env-prefixed git commands with global flags', () => {
+    const result = validateReadOnlyCommand('env GIT_PAGER=cat git --no-pager log -n 5');
+    expect(result.valid).toBe(true);
+  });
+
+  it('allows git commands with -C path global flag', () => {
+    const result = validateReadOnlyCommand('git -C ~/Projects/aglit-ai status --short');
+    expect(result.valid).toBe(true);
+  });
+
+  it('allows safe cd-prefix chaining for read-only git commands', () => {
+    const result = validateReadOnlyCommand('cd ~/Projects/aglit-ai && git status');
+    expect(result.valid).toBe(true);
+  });
+
+  it('allows read-only && chains without cd prefix', () => {
+    const result = validateReadOnlyCommand('git status --short && git log -n 5 --oneline');
+    expect(result.valid).toBe(true);
+  });
+
+  it('rejects && chains containing non-read-only commands', () => {
+    const result = validateReadOnlyCommand('git status && rm -rf /tmp/demo');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('not a read-only command');
+  });
+
+  it('rejects invalid && chain syntax', () => {
+    const result = validateReadOnlyCommand('git status && && git log -n 1');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('Invalid command chaining syntax');
+  });
+
+  it('rejects unsafe cd-prefix command substitution', () => {
+    const result = validateReadOnlyCommand('cd $(pwd) && git status');
+    expect(result.valid).toBe(false);
+    expect(result.reason).toContain('Unsafe cd prefix');
+  });
+
   it('rejects dangerous command chaining', () => {
     const result = validateReadOnlyCommand('dir && del /q deploy.log');
     expect(result.valid).toBe(false);
@@ -36,14 +89,20 @@ describe('validateReadOnlyCommand', () => {
 });
 
 describe('QueryTool backlog fallback', () => {
-  const makeTerminalService = (options?: { output?: string; backlog?: string }) =>
+  const makeTerminalService = (options?: {
+    output?: string;
+    backlog?: string;
+    history?: Array<Record<string, unknown>>;
+  }) =>
     ({
       getLatestTerminalId: jest.fn().mockReturnValue(undefined),
+      generateTerminalId: jest.fn().mockReturnValue('terminal-generated'),
       getSession: jest.fn().mockImplementation(() => ({
         isActive: true,
         agentId: 'agent-1',
         activeCommandEntryId: null,
       })),
+      getSessionHistory: jest.fn().mockImplementation(() => options?.history ?? []),
       sendInput: jest.fn().mockResolvedValue({
         output: options?.output ?? '',
         duration: 12,
@@ -74,6 +133,374 @@ describe('QueryTool backlog fallback', () => {
     expect(text).toContain('fallback');
     expect(result._meta?.outputFromBacklogFallback).toBe(true);
     expect(result._meta?.result?.output).toContain('fallback');
+    if (process.platform !== 'win32') {
+      expect(terminalService.sendInput).toHaveBeenCalledWith(
+        'terminal-1',
+        expect.stringContaining('env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"\r'),
+        true,
+        'session-1'
+      );
+      expect(result._meta?.commandForExecution).toContain(
+        'env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"'
+      );
+      expect(result._meta?.terminalSelectionMode).toBe('reuse');
+    }
+  });
+
+  it('creates an isolated terminal by default when no windowId/context terminal is provided', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({ output: 'line-1\r\nline-2\r\n', backlog: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'echo "isolated"',
+      },
+      {
+        sessionId: 'session-isolated',
+        agentId: 'agent-1',
+        windowId: 'terminal-context-should-not-reuse',
+      } as any
+    );
+
+    expect(terminalService.generateTerminalId).toHaveBeenCalledTimes(1);
+    expect(terminalService.getLatestTerminalId).not.toHaveBeenCalled();
+    expect(terminalService.sendInput).toHaveBeenCalledWith(
+      'terminal-generated',
+      expect.stringContaining('echo "isolated"\r'),
+      true,
+      'session-isolated'
+    );
+    expect(result._meta?.windowId).toBe('terminal-generated');
+    expect(result._meta?.terminalSelectionMode).toBe('isolated');
+  });
+
+  it('keeps safe cd-prefix and injects pager env after directory switch', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({ output: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'cd ~/Projects/aglit-ai && echo "fallback"',
+        windowId: 'terminal-3',
+      },
+      {
+        sessionId: 'session-3',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    if (process.platform !== 'win32') {
+      expect(terminalService.sendInput).toHaveBeenCalledWith(
+        'terminal-3',
+        expect.stringContaining(
+          'cd ~/Projects/aglit-ai && env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"\r'
+        ),
+        true,
+        'session-3'
+      );
+      expect(result._meta?.commandForExecution).toContain(
+        'cd ~/Projects/aglit-ai && env PAGER=cat GIT_PAGER=cat LESS=FRX echo "fallback"'
+      );
+    }
+  });
+
+  it('injects --no-pager for git commands when missing', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({ output: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'git diff -- query-tool.ts',
+        windowId: 'terminal-git',
+      },
+      {
+        sessionId: 'session-git',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    if (process.platform !== 'win32') {
+      expect(terminalService.sendInput).toHaveBeenCalledWith(
+        'terminal-git',
+        expect.stringContaining(
+          'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager diff -- query-tool.ts\r'
+        ),
+        true,
+        'session-git'
+      );
+      expect(result._meta?.commandForExecution).toContain(
+        'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager diff -- query-tool.ts'
+      );
+    }
+  });
+
+  it('injects --no-pager across chained git commands', async () => {
+    const tool = new QueryTool();
+    const terminalService = makeTerminalService({ output: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'git status --short && git log -n 1 --oneline',
+        windowId: 'terminal-git-chain',
+      },
+      {
+        sessionId: 'session-git-chain',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    if (process.platform !== 'win32') {
+      expect(terminalService.sendInput).toHaveBeenCalledWith(
+        'terminal-git-chain',
+        expect.stringContaining(
+          'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager status --short && git --no-pager log -n 1 --oneline\r'
+        ),
+        true,
+        'session-git-chain'
+      );
+      expect(result._meta?.commandForExecution).toContain(
+        'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager status --short && git --no-pager log -n 1 --oneline'
+      );
+    }
+  });
+
+  it('uses win32-safe command execution for chained git queries', async () => {
+    await withPatchedPlatform('win32', async () => {
+      const tool = new QueryTool();
+      const terminalService = makeTerminalService({ output: '' });
+
+      const result = await tool.execute(
+        terminalService,
+        {
+          command: 'git status --short && git log -n 1 --oneline',
+          windowId: 'terminal-win-git-chain',
+        },
+        {
+          sessionId: 'session-win-git-chain',
+          agentId: 'agent-1',
+        } as any
+      );
+
+      expect(terminalService.sendInput).toHaveBeenCalledWith(
+        'terminal-win-git-chain',
+        expect.stringContaining(
+          'git --no-pager status --short && git --no-pager log -n 1 --oneline\r'
+        ),
+        true,
+        'session-win-git-chain'
+      );
+      expect(result._meta?.commandForExecution).toBe(
+        'git --no-pager status --short && git --no-pager log -n 1 --oneline'
+      );
+      expect(String(result._meta?.commandForExecution)).not.toContain('PAGER=cat');
+    });
+  });
+
+  it('keeps cd-prefix chain on win32 without POSIX env injection', async () => {
+    await withPatchedPlatform('win32', async () => {
+      const tool = new QueryTool();
+      const terminalService = makeTerminalService({ output: '' });
+
+      const result = await tool.execute(
+        terminalService,
+        {
+          command: 'cd ~/Projects/aglit-ai && git status --short && git diff -- query-tool.ts',
+          windowId: 'terminal-win-cd-chain',
+        },
+        {
+          sessionId: 'session-win-cd-chain',
+          agentId: 'agent-1',
+        } as any
+      );
+
+      expect(terminalService.sendInput).toHaveBeenCalledWith(
+        'terminal-win-cd-chain',
+        expect.stringContaining(
+          'cd ~/Projects/aglit-ai && git --no-pager status --short && git --no-pager diff -- query-tool.ts\r'
+        ),
+        true,
+        'session-win-cd-chain'
+      );
+      expect(String(result._meta?.commandForExecution)).toContain(
+        'cd ~/Projects/aglit-ai && git --no-pager status --short && git --no-pager diff -- query-tool.ts'
+      );
+      expect(String(result._meta?.commandForExecution)).not.toContain('PAGER=cat');
+    });
+  });
+
+  it('sanitizes control sequences from captured output', async () => {
+    const tool = new QueryTool();
+    const noisyOutput =
+      'echo "hello"\r\nhello\u0007\r\n\u001b]0;title\u0007\u001b[31mOK\u001b[0m\r\n➜ aglit-ai %\r\n';
+    const terminalService = makeTerminalService({ output: noisyOutput, backlog: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'echo \"hello\"',
+        windowId: 'terminal-clean',
+      },
+      {
+        sessionId: 'session-clean',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('hello');
+    expect(text).toContain('OK');
+    expect(text).not.toContain('\u0007');
+    expect(text).not.toContain('➜ aglit-ai %');
+  });
+
+  it('scopes captured output to the current command when previous command output is present', async () => {
+    const tool = new QueryTool();
+    const command = 'printf "line-1\\nline-2\\n"';
+    const commandForExecution = `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+    const mixedOutput = [
+      'nvm is not compatible with the "npm_config_prefix" environment variable: currently set to "/opt/homebrew"',
+      'On branch master',
+      commandForExecution,
+      'line-1',
+      'line-2',
+      '➜ history %',
+      '',
+    ].join('\r\n');
+    const terminalService = makeTerminalService({ output: mixedOutput, backlog: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command,
+        windowId: 'terminal-scope-current-command',
+      },
+      {
+        sessionId: 'session-scope-current-command',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('line-1');
+    expect(text).toContain('line-2');
+    expect(text).not.toContain('On branch master');
+    expect(text).not.toContain('nvm is not compatible');
+    expect(text).not.toContain('➜ history %');
+  });
+
+  it('removes pager noise lines from query output', async () => {
+    const tool = new QueryTool();
+    const pagerNoiseOutput = [
+      'git diff -- file.ts',
+      '(END)',
+      'HELP -- Press RETURN for more, or q when done',
+      '~',
+      'No next tag  (press RETURN)',
+      'actual useful line',
+      '➜ aglit-ai %',
+      '',
+    ].join('\r\n');
+    const terminalService = makeTerminalService({ output: pagerNoiseOutput, backlog: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'git diff -- file.ts',
+        windowId: 'terminal-pager-noise',
+      },
+      {
+        sessionId: 'session-pager-noise',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('actual useful line');
+    expect(text).not.toContain('(END)');
+    expect(text).not.toContain('HELP -- Press RETURN');
+    expect(text).not.toContain('No next tag');
+    expect(text).not.toContain('➜ aglit-ai %');
+  });
+
+  it('removes command echo and nvm shell-noise lines from query output', async () => {
+    const tool = new QueryTool();
+    const rawOutput = [
+      'env PAGER=cat GIT_PAGER=cat LESS=FRX git --no-pager status',
+      'nvm is not compatible with the \"npm_config_prefix\" environment variable: currently set to \"/opt/homebrew\"',
+      'Run `unset npm_config_prefix` to unset it.',
+      'On branch master',
+      '',
+    ].join('\r\n');
+    const terminalService = makeTerminalService({ output: rawOutput, backlog: '' });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command: 'git status',
+        windowId: 'terminal-shell-noise',
+      },
+      {
+        sessionId: 'session-shell-noise',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('On branch master');
+    expect(text).not.toContain('env PAGER=cat');
+    expect(text).not.toContain('nvm is not compatible');
+    expect(text).not.toContain('unset npm_config_prefix');
+  });
+
+  it('falls back to command-history output before backlog fallback', async () => {
+    const tool = new QueryTool();
+    const command = 'printf "line-1\\nline-2\\n"';
+    const commandForExecution = `env PAGER=cat GIT_PAGER=cat LESS=FRX ${command}`;
+    const historyOutput = [
+      commandForExecution,
+      'line-1',
+      '(END)',
+      'No next tag  (press RETURN)',
+      'line-2',
+      '➜ history %',
+      '',
+    ].join('\r\n');
+    const terminalService = makeTerminalService({
+      output: '',
+      backlog: 'backlog should not be used',
+      history: [
+        {
+          command: `${commandForExecution}\r`,
+          rawOutput: historyOutput,
+          output: historyOutput,
+        },
+      ],
+    });
+
+    const result = await tool.execute(
+      terminalService,
+      {
+        command,
+        windowId: 'terminal-history-fallback',
+      },
+      {
+        sessionId: 'session-history-fallback',
+        agentId: 'agent-1',
+      } as any
+    );
+
+    const text = (result.content?.[0] as { type: 'text'; text: string } | undefined)?.text ?? '';
+    expect(text).toContain('line-1');
+    expect(text).toContain('line-2');
+    expect(text).not.toContain('backlog should not be used');
+    expect(text).not.toContain('No next tag');
+    expect(text).not.toContain('➜ history %');
+    expect(result._meta?.outputFromCommandHistoryFallback).toBe(true);
+    expect(result._meta?.outputFromBacklogFallback).toBe(false);
   });
 
   it('trims oversized backlog fallback output', async () => {

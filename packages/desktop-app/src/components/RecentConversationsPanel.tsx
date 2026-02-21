@@ -30,6 +30,7 @@ import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import { ActiveSessionEntry, useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { stripPastedTags } from './chat/PastedContentInput';
+import { resolveToolReason } from './chat/utils/toolReason';
 import { SecureImage } from './shared/SecureMedia';
 
 /*
@@ -271,6 +272,18 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
 const RECENT_CONVERSATIONS_PAGE_SIZE = 10;
 const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 40;
 // const APPROVAL_PAGE_SIZE = 8;
+const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
+const PREVIEW_NON_IMAGE_HINTS = [
+  '/terminal-assets/',
+  '/terminals/',
+  '.ansi',
+  '.txt',
+  '.log',
+  '.json',
+  '.md',
+  '.html',
+  '.pdf',
+];
 
 type PreviewFrameMetadata = {
   framePath?: string;
@@ -303,6 +316,51 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
     }
   }
   return undefined;
+};
+
+const isRenderablePreviewFramePath = (value?: string | null): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return true;
+  }
+  const normalized = trimmed.split('#')[0]?.split('?')[0]?.toLowerCase() ?? trimmed.toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
+    return false;
+  }
+  if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
+    return true;
+  }
+  return (
+    normalized.includes('/live-stream/') &&
+    (normalized.includes('/frame') || normalized.includes('/frames/'))
+  );
+};
+
+const isVisibleToolExecutionRecord = (
+  tool: ToolExecutionRecord | null | undefined
+): tool is ToolExecutionRecord => {
+  if (!tool || typeof tool !== 'object') {
+    return false;
+  }
+  if (tool.hiddenFromConversation === true) {
+    return false;
+  }
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  return !(
+    metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
+  );
 };
 
 const extractPreviewFramePathFromMeta = (
@@ -349,10 +407,11 @@ const parseToolExecutionPreviewMetadata = (
   const fullResponse = asRecord(fullToolData?.response);
   const fullResponseMeta = asRecord(fullResponse?._meta);
   const metadata = asRecord(execution.metadata);
-  const framePath =
+  const rawFramePath =
     extractPreviewFramePathFromMeta(resultMeta) ??
     extractPreviewFramePathFromMeta(fullResponseMeta) ??
     extractPreviewFramePathFromMeta(metadata);
+  const framePath = isRenderablePreviewFramePath(rawFramePath) ? rawFramePath : undefined;
 
   const respondToUserProofExecutionId = isRespondToUser
     ? pickNonEmptyString(
@@ -388,7 +447,7 @@ const resolvePreviewFramePathFromToolExecutions = (
     i -= 1, scanned += 1
   ) {
     const execution = toolExecutions[i];
-    if (!execution || execution.hiddenFromConversation === true) {
+    if (!isVisibleToolExecutionRecord(execution)) {
       continue;
     }
 
@@ -424,8 +483,34 @@ const resolvePreviewFramePathFromToolExecutions = (
   return latestRespondFramePath ?? latestFramePath;
 };
 
+const resolveLatestVisibleToolReason = (
+  toolExecutions?: ToolExecutionRecord[]
+): string | undefined => {
+  if (!toolExecutions || toolExecutions.length === 0) {
+    return undefined;
+  }
+
+  for (
+    let i = toolExecutions.length - 1, scanned = 0;
+    i >= 0 && scanned < TOOL_EXECUTION_PREVIEW_SCAN_LIMIT;
+    i -= 1, scanned += 1
+  ) {
+    const execution = toolExecutions[i];
+    if (!isVisibleToolExecutionRecord(execution)) {
+      continue;
+    }
+    const reason = resolveToolReason(execution);
+    if (reason) {
+      return reason;
+    }
+  }
+
+  return undefined;
+};
+
 const resolveRecentConversationPreviewParts = (
-  summary: P1ChatConversationSummary
+  summary: P1ChatConversationSummary,
+  conversation?: SessionConversation
 ): RecentConversationPreviewParts => {
   const sessionContextRecord =
     summary.sessionContext && typeof summary.sessionContext === 'object'
@@ -441,6 +526,8 @@ const resolveRecentConversationPreviewParts = (
   );
   const fallbackText = pickNonEmptyString(summary.preview);
 
+  let latestIsReasoning = sessionContextRecord?.recentPreviewLatestIsReasoning === true;
+
   if ((!firstMessage || !latestMessage) && fallbackText && fallbackText.includes('->')) {
     const separatorIndex = fallbackText.indexOf('->');
     if (separatorIndex > 0 && separatorIndex < fallbackText.length - 2) {
@@ -455,10 +542,56 @@ const resolveRecentConversationPreviewParts = (
     }
   }
 
+  if (conversation) {
+    const liveContext = asRecord(conversation.sessionContext);
+    const visibleMessages = Array.isArray(conversation.messages)
+      ? conversation.messages.filter(
+          message =>
+            message &&
+            message.hidden !== true &&
+            typeof message.content === 'string' &&
+            message.content.trim().length > 0
+        )
+      : [];
+
+    const liveFirstUserMessage = visibleMessages.find(message => message.role === 'user');
+    const liveLatestAssistantMessage = [...visibleMessages]
+      .reverse()
+      .find(message => message.role === 'assistant');
+
+    if (liveFirstUserMessage?.content) {
+      firstMessage = liveFirstUserMessage.content.trim();
+    }
+
+    if (liveLatestAssistantMessage?.content) {
+      latestMessage = liveLatestAssistantMessage.content.trim();
+      const messageMetadata =
+        liveLatestAssistantMessage.metadata &&
+        typeof liveLatestAssistantMessage.metadata === 'object'
+          ? (liveLatestAssistantMessage.metadata as Record<string, unknown>)
+          : null;
+      latestIsReasoning =
+        liveLatestAssistantMessage.messageType === 'thought' ||
+        messageMetadata?.isReasoning === true;
+    } else {
+      const liveDialogContent = pickNonEmptyString(liveContext?.lastDialogContent);
+      const liveDialogKind =
+        typeof liveContext?.lastDialogKind === 'string' ? liveContext.lastDialogKind : undefined;
+      const liveToolReason = resolveLatestVisibleToolReason(conversation.toolExecutions);
+      if (liveDialogContent) {
+        latestMessage = liveDialogContent;
+        latestIsReasoning = liveDialogKind === 'reasoning';
+      } else if (liveToolReason) {
+        latestMessage = liveToolReason;
+        latestIsReasoning = false;
+      }
+    }
+  }
+
   return {
     firstMessage,
     latestMessage,
-    latestIsReasoning: sessionContextRecord?.recentPreviewLatestIsReasoning === true,
+    latestIsReasoning,
     fallbackText,
   };
 };
@@ -683,29 +816,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     return date.toLocaleDateString();
   };
 
-  const isVisibleToolExecution = (tool: ToolExecutionRecord | null | undefined): boolean => {
-    if (!tool || typeof tool !== 'object') {
-      return false;
-    }
-    if (tool.hiddenFromConversation === true) {
-      return false;
-    }
-    const metadata =
-      tool.metadata && typeof tool.metadata === 'object'
-        ? (tool.metadata as Record<string, unknown>)
-        : null;
-    return !(
-      metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true
-    );
-  };
-
   const resolveToolExecutionCount = (
     summary: P1ChatConversationSummary,
     conversation?: SessionConversation
   ): number => {
     const liveVisibleCount = Array.isArray(conversation?.toolExecutions)
       ? conversation.toolExecutions.filter((tool: ToolExecutionRecord) =>
-          isVisibleToolExecution(tool)
+          isVisibleToolExecutionRecord(tool)
         ).length
       : 0;
     if (liveVisibleCount > 0) {
@@ -892,7 +1009,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         entry.summary.sessionContext && typeof entry.summary.sessionContext === 'object'
           ? (entry.summary.sessionContext as Record<string, unknown>)
           : undefined;
-      const summaryPreviewFramePath = pickNonEmptyString(summaryContext?.recentPreviewFramePath);
+      const rawSummaryPreviewFramePath = pickNonEmptyString(summaryContext?.recentPreviewFramePath);
+      const summaryPreviewFramePath = isRenderablePreviewFramePath(rawSummaryPreviewFramePath)
+        ? rawSummaryPreviewFramePath
+        : undefined;
       const activeConversation = conversations[entry.summary.id];
       const activePreviewFramePath = resolvePreviewFramePathFromToolExecutions(
         activeConversation?.toolExecutions
@@ -1402,7 +1522,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
                 const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
                 const sessionConversation = conversations[summary.id];
-                const previewParts = resolveRecentConversationPreviewParts(summary);
+                const previewParts = resolveRecentConversationPreviewParts(
+                  summary,
+                  sessionConversation
+                );
                 const hasPreviewText = Boolean(
                   previewParts.firstMessage ||
                   previewParts.latestMessage ||

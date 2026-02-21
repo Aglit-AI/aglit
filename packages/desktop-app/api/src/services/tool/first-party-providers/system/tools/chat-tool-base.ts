@@ -21,6 +21,7 @@ import {
 import { BaseTool } from '../../base-tool';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { formatConversationHistory, loadConversationHistory } from './chat-history-service';
+import { ROOT_AGENT_ID } from '../../../../agent/system/root-agent';
 
 export interface AttachmentArg {
   path: string;
@@ -64,7 +65,10 @@ export abstract class ChatInvocationTool extends BaseTool {
       return explicit;
     }
     const contextAgent = context?.agentId?.trim();
-    return contextAgent && contextAgent.length > 0 ? contextAgent : null;
+    if (contextAgent && contextAgent.length > 0) {
+      return contextAgent;
+    }
+    return ROOT_AGENT_ID;
   }
 
   protected resolveSessionId(argSessionId: unknown, context?: ToolExecutionContext): string | null {

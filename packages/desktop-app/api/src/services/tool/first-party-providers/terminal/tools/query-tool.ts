@@ -7,6 +7,7 @@ import {
   PortMapping,
   TerminalSecurityOptions,
   TerminalService,
+  type CommandHistoryEntry,
   type TerminalSession,
 } from '../../../../core/terminal/terminal-automation-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
@@ -14,6 +15,7 @@ import {
   augmentResultWithTerminalHistory,
   resolveTerminalIdSelection,
 } from '../terminal-history-service';
+import { sanitizeTerminalOutput, sanitizeTerminalPreview } from '../terminal-output-service';
 import {
   annotateTerminalToolResult,
   extractReasonFromArgs,
@@ -152,6 +154,7 @@ const GIT_DANGEROUS_FLAGS: Record<string, RegExp[]> = {
  * Patterns that make any command dangerous
  */
 const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  { pattern: /[\r\n]/, reason: 'Multiline commands are not allowed' },
   { pattern: /\$\(/, reason: 'Command substitution $() not allowed' },
   { pattern: /`[^`]*`/, reason: 'Command substitution with backticks not allowed' },
   // Allow stderr redirection to /dev/null (2>/dev/null, 2>&1>/dev/null)
@@ -159,9 +162,14 @@ const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /(?<![12&])\s*>\s*(?!\/dev\/null|&)/, reason: 'Output redirection (>) not allowed' },
   { pattern: /1\s*>\s*(?!\/dev\/null|&)/, reason: 'Output redirection (1>) not allowed' },
   { pattern: />>/, reason: 'Append redirection (>>) not allowed' },
-  { pattern: /&&/, reason: 'Command chaining (&&) not allowed. Use separate query calls.' },
-  { pattern: /\|\|/, reason: 'Command chaining (||) not allowed. Use separate query calls.' },
-  { pattern: /(?:^|[^|]);/, reason: 'Command chaining (;) not allowed. Use separate query calls.' },
+  {
+    pattern: /\|\|/,
+    reason: 'Command chaining (||) not allowed. Use && only for read-only commands.',
+  },
+  {
+    pattern: /(?:^|[^|]);/,
+    reason: 'Command chaining (;) not allowed. Use && only for read-only commands.',
+  },
   { pattern: /\bsed\s+[^|]*-i/, reason: 'sed with -i (in-place edit) not allowed' },
   { pattern: /\bfind\s+[^|]*-exec/, reason: 'find with -exec not allowed' },
   { pattern: /\bfind\s+[^|]*-delete/, reason: 'find with -delete not allowed' },
@@ -171,15 +179,142 @@ const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\bawk\s+[^|]*>/, reason: 'awk with output redirection not allowed' },
 ];
 
-const ANSI_ESCAPE_REGEX =
-  // eslint-disable-next-line no-control-regex
-  /[\u001B\u009B][[\]()#;?]*(?:[0-9]{1,4}(?:;[0-9]{0,4})*)?[0-9A-ORZcf-nqry=><]/g;
-const stripAnsi = (value: string): string => value.replace(ANSI_ESCAPE_REGEX, '');
 const BACKLOG_FALLBACK_MAX_LINES = 180;
 const BACKLOG_FALLBACK_MAX_CHARS = 8000;
+const MAX_CHAINED_READ_ONLY_COMMANDS = 4;
+const INVALID_CHAINING_REASON =
+  'Invalid command chaining syntax. Use non-empty segments: "<read-only> && <read-only>".';
+const CHAIN_LIMIT_REASON = `Too many chained commands. Maximum allowed is ${MAX_CHAINED_READ_ONLY_COMMANDS}.`;
+const SINGLE_AMPERSAND_REASON =
+  'Single ampersand (&) is not allowed. Use && between read-only commands.';
+const PROMPT_LIKE_LINE_PATTERNS: RegExp[] = [
+  /^[➜❯]\s+.+$/,
+  /^[^/\s]+@[^:\s]+:[^%$#>\s]+(?:\s+[^%$#>]+)?\s*[%$#>]\s*$/,
+  /^[~/.\w\-]+(?:\s+git:\([^)]+\))?(?:\s+[✗✔!?])?\s*[%$#>]\s*$/,
+];
+const PAGER_NOISE_LINE_PATTERNS: RegExp[] = [
+  /^\(END\)$/i,
+  /^HELP -- Press RETURN for more, or q when done$/i,
+  /^No next tag\s+\(press RETURN\)$/i,
+  /^Use (new )?bottom of screen behavior\s+\(press RETURN\)$/i,
+  /^Don't use line numbers\s+\(press RETURN\)$/i,
+  /^Use line numbers\s+\(press RETURN\)$/i,
+  /^~+$/,
+  /^nvm is not compatible with .*npm_config_prefix/i,
+  /^Run `unset npm_config_prefix` to unset it\.$/i,
+];
+
+function normalizeNewlines(value: string): string {
+  return value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function normalizeRecordedCommand(command: string): string {
+  return normalizeNewlines(command).trim();
+}
+
+function extractCommandScopedOutput(rawOutput: string, command: string): string {
+  if (!rawOutput) {
+    return '';
+  }
+
+  const normalizedOutput = normalizeNewlines(rawOutput);
+  const normalizedCommand = normalizeRecordedCommand(command);
+  if (!normalizedCommand) {
+    return normalizedOutput;
+  }
+
+  const commandIndex = normalizedOutput.lastIndexOf(normalizedCommand);
+  if (commandIndex < 0) {
+    return normalizedOutput;
+  }
+
+  let outputStart = commandIndex + normalizedCommand.length;
+  while (outputStart < normalizedOutput.length) {
+    const character = normalizedOutput[outputStart];
+    if (character === '\n') {
+      outputStart += 1;
+      continue;
+    }
+    break;
+  }
+
+  return normalizedOutput.slice(outputStart);
+}
+
+function sanitizeQueryOutput(rawOutput: string, commandContext: string): string {
+  if (!rawOutput) {
+    return '';
+  }
+
+  const scopedOutput = extractCommandScopedOutput(rawOutput, commandContext);
+  const candidateOutput = scopedOutput || rawOutput;
+  return stripTrailingPromptLikeLines(
+    stripPagerNoiseLines(sanitizeTerminalOutput(candidateOutput, commandContext).trimEnd())
+  );
+}
+
+function getLatestMatchingCommandEntry(
+  history: CommandHistoryEntry[],
+  commandForExecution: string
+): CommandHistoryEntry | undefined {
+  const normalizedTarget = normalizeRecordedCommand(commandForExecution);
+  if (!normalizedTarget) {
+    return undefined;
+  }
+
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    const entry = history[index];
+    if (!entry || typeof entry.command !== 'string') {
+      continue;
+    }
+
+    if (normalizeRecordedCommand(entry.command) === normalizedTarget) {
+      return entry;
+    }
+  }
+
+  return undefined;
+}
+
+function stripTrailingPromptLikeLines(output: string): string {
+  if (!output) {
+    return '';
+  }
+
+  const lines = output.replace(/\r\n/g, '\n').split('\n');
+  while (lines.length > 0) {
+    const candidate = lines[lines.length - 1]?.trim();
+    if (!candidate) {
+      lines.pop();
+      continue;
+    }
+    if (PROMPT_LIKE_LINE_PATTERNS.some(pattern => pattern.test(candidate))) {
+      lines.pop();
+      continue;
+    }
+    break;
+  }
+
+  return lines.join('\n').trimEnd();
+}
+
+function stripPagerNoiseLines(output: string): string {
+  if (!output) {
+    return '';
+  }
+
+  const cleanedLines = output
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .filter(line => !PAGER_NOISE_LINE_PATTERNS.some(pattern => pattern.test(line.trim())));
+
+  return cleanedLines.join('\n').trimEnd();
+}
 
 function trimBacklogForFallback(value: string): { output: string; truncated: boolean } {
-  const normalized = stripAnsi(value).replace(/\r\n/g, '\n').trimEnd();
+  const normalized = stripTrailingPromptLikeLines(
+    stripPagerNoiseLines(sanitizeTerminalPreview(value).replace(/\r\n/g, '\n').trimEnd())
+  );
   if (!normalized) {
     return { output: '', truncated: false };
   }
@@ -205,17 +340,208 @@ export interface QueryValidationResult {
   reason?: string;
 }
 
+const ENV_ASSIGNMENT_PREFIX_REGEX = /^[A-Za-z_][A-Za-z0-9_]*=\S+$/;
+const GIT_GLOBAL_FLAGS_WITH_VALUE = new Set([
+  '-c',
+  '-C',
+  '--exec-path',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--config-env',
+  '--super-prefix',
+]);
+const UNSAFE_CD_PREFIX_REASON =
+  'Unsafe cd prefix detected. Use a literal path form such as `cd ~/repo && git status`.';
+
+function tokenizeCommand(command: string): string[] {
+  return command
+    .trim()
+    .split(/\s+/)
+    .map(token => token.trim())
+    .filter(Boolean);
+}
+
+function stripEnvironmentPrefix(command: string): string {
+  const tokens = tokenizeCommand(command);
+  if (tokens.length === 0) {
+    return '';
+  }
+
+  let index = 0;
+  if (tokens[index].toLowerCase() === 'env') {
+    index += 1;
+  }
+
+  while (index < tokens.length && ENV_ASSIGNMENT_PREFIX_REGEX.test(tokens[index])) {
+    index += 1;
+  }
+
+  return tokens.slice(index).join(' ');
+}
+
+function parseSafeCdPrefix(command: string): {
+  readOnlyCommand: string;
+  cdPrefix: string | null;
+  error?: string;
+} {
+  const trimmed = command.trim();
+  if (!trimmed.includes('&&')) {
+    return { readOnlyCommand: trimmed, cdPrefix: null };
+  }
+
+  const match = trimmed.match(/^cd\s+((?:--\s+)?(?:'[^']*'|"[^"]*"|[^\s;&|]+))\s*&&\s+(.+)$/i);
+  if (!match) {
+    return {
+      readOnlyCommand: trimmed,
+      cdPrefix: null,
+    };
+  }
+
+  const cdPathExpression = match[1].trim();
+  if (/[`$()|;]/.test(cdPathExpression)) {
+    return {
+      readOnlyCommand: trimmed,
+      cdPrefix: null,
+      error: UNSAFE_CD_PREFIX_REASON,
+    };
+  }
+
+  const readOnlyCommand = match[2].trim();
+  if (!readOnlyCommand) {
+    return {
+      readOnlyCommand: trimmed,
+      cdPrefix: null,
+      error: 'Command cannot be empty',
+    };
+  }
+
+  return {
+    readOnlyCommand,
+    cdPrefix: `cd ${cdPathExpression}`,
+  };
+}
+
+function splitReadOnlyChain(command: string): { segments: string[]; error?: string } {
+  const segments: string[] = [];
+  let current = '';
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let escaped = false;
+
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index];
+    const next = command[index + 1];
+
+    if (escaped) {
+      current += character;
+      escaped = false;
+      continue;
+    }
+
+    if (character === '\\' && !inSingleQuote) {
+      current += character;
+      escaped = true;
+      continue;
+    }
+
+    if (character === "'" && !inDoubleQuote) {
+      inSingleQuote = !inSingleQuote;
+      current += character;
+      continue;
+    }
+
+    if (character === '"' && !inSingleQuote) {
+      inDoubleQuote = !inDoubleQuote;
+      current += character;
+      continue;
+    }
+
+    if (!inSingleQuote && !inDoubleQuote && character === '&') {
+      if (next === '&') {
+        const segment = current.trim();
+        if (!segment) {
+          return { segments: [], error: INVALID_CHAINING_REASON };
+        }
+        segments.push(segment);
+        current = '';
+        index += 1;
+        continue;
+      }
+      return { segments: [], error: SINGLE_AMPERSAND_REASON };
+    }
+
+    current += character;
+  }
+
+  if (inSingleQuote || inDoubleQuote) {
+    return { segments: [], error: 'Unterminated quote in command.' };
+  }
+
+  const lastSegment = current.trim();
+  if (!lastSegment) {
+    return { segments: [], error: INVALID_CHAINING_REASON };
+  }
+  segments.push(lastSegment);
+
+  if (segments.length > MAX_CHAINED_READ_ONLY_COMMANDS) {
+    return { segments: [], error: CHAIN_LIMIT_REASON };
+  }
+
+  return { segments };
+}
+
+function ensureGitNoPager(command: string): string {
+  const trimmed = command.trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+
+  const startsWithGitLikeCommand = /^((env\s+)?([A-Za-z_][A-Za-z0-9_]*=\S+\s+)*)?git\b/i.test(
+    trimmed
+  );
+  if (!startsWithGitLikeCommand) {
+    return trimmed;
+  }
+
+  if (/\bgit\s+--no-pager\b/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  return trimmed.replace(/\bgit\b/i, 'git --no-pager');
+}
+
+function ensureGitNoPagerAcrossChain(command: string): string {
+  const split = splitReadOnlyChain(command);
+  if (split.error || split.segments.length <= 1) {
+    return ensureGitNoPager(command);
+  }
+
+  return split.segments.map(segment => ensureGitNoPager(segment)).join(' && ');
+}
+
+function buildNonInteractiveReadOnlyCommand(command: string, cdPrefix?: string | null): string {
+  const commandWithGitPagerDisabled = ensureGitNoPagerAcrossChain(command);
+  const baseCommand =
+    process.platform === 'win32'
+      ? commandWithGitPagerDisabled
+      : // Force non-interactive pager behavior to avoid `less` lock-ups in query mode.
+        `env PAGER=cat GIT_PAGER=cat LESS=FRX ${commandWithGitPagerDisabled}`;
+
+  if (cdPrefix) {
+    return `${cdPrefix} && ${baseCommand}`;
+  }
+  return baseCommand;
+}
+
 /**
  * Extract the base command from a command string
  * e.g., "ls -la /path" -> "ls"
  * e.g., "git status" -> "git"
  */
 function extractBaseCommand(cmd: string): string {
-  const trimmed = cmd.trim();
-  // Handle env prefix like "env VAR=value command"
-  const withoutEnv = trimmed.replace(/^env\s+\S+=\S+\s+/, '');
-  // Get first word
-  const match = withoutEnv.match(/^(\S+)/);
+  const command = stripEnvironmentPrefix(cmd);
+  const match = command.match(/^(\S+)/);
   return match ? match[1].toLowerCase() : '';
 }
 
@@ -225,8 +551,29 @@ function extractBaseCommand(cmd: string): string {
  * e.g., "git log --oneline" -> "log"
  */
 function extractGitSubcommand(cmd: string): string | null {
-  const match = cmd.match(/\bgit\s+([a-z][-a-z]*)/i);
-  return match ? match[1].toLowerCase() : null;
+  const tokens = tokenizeCommand(stripEnvironmentPrefix(cmd));
+  if (tokens.length === 0 || tokens[0].toLowerCase() !== 'git') {
+    return null;
+  }
+
+  let index = 1;
+  while (index < tokens.length) {
+    const token = tokens[index];
+    if (token === '--') {
+      index += 1;
+      break;
+    }
+    if (token.startsWith('-')) {
+      if (GIT_GLOBAL_FLAGS_WITH_VALUE.has(token)) {
+        index += 1;
+      }
+      index += 1;
+      continue;
+    }
+    return token.toLowerCase();
+  }
+
+  return index < tokens.length ? tokens[index].toLowerCase() : null;
 }
 
 /**
@@ -242,56 +589,69 @@ export function validateReadOnlyCommand(command: string): QueryValidationResult 
     return { valid: false, reason: 'Command cannot be empty' };
   }
 
+  const parsed = parseSafeCdPrefix(trimmed);
+  if (parsed.error) {
+    return { valid: false, reason: parsed.error };
+  }
+  const commandForValidation = parsed.readOnlyCommand;
+
   // Check for dangerous patterns first
   for (const { pattern, reason } of DANGEROUS_PATTERNS) {
-    if (pattern.test(trimmed)) {
+    if (pattern.test(commandForValidation)) {
       return { valid: false, reason };
     }
   }
 
-  // Split on pipes and validate each command in the pipeline
-  const pipeSegments = trimmed.split(/\s*\|\s*/);
+  const chain = splitReadOnlyChain(commandForValidation);
+  if (chain.error) {
+    return { valid: false, reason: chain.error };
+  }
 
-  for (const segment of pipeSegments) {
-    const segmentTrimmed = segment.trim();
-    if (!segmentTrimmed) continue;
+  for (const chainSegment of chain.segments) {
+    // Split on pipes and validate each command in the pipeline
+    const pipeSegments = chainSegment.split(/\s*\|\s*/);
 
-    const baseCommand = extractBaseCommand(segmentTrimmed);
+    for (const segment of pipeSegments) {
+      const segmentTrimmed = segment.trim();
+      if (!segmentTrimmed) continue;
 
-    if (!baseCommand) {
-      return { valid: false, reason: 'Could not parse command' };
-    }
+      const baseCommand = extractBaseCommand(segmentTrimmed);
 
-    // Special handling for git
-    if (baseCommand === 'git') {
-      const subcommand = extractGitSubcommand(segmentTrimmed);
-      if (!subcommand) {
-        return { valid: false, reason: 'git command requires a subcommand' };
+      if (!baseCommand) {
+        return { valid: false, reason: 'Could not parse command' };
       }
 
-      if (!GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) {
-        return { valid: false, reason: `git ${subcommand} is not a read-only command` };
-      }
+      // Special handling for git
+      if (baseCommand === 'git') {
+        const subcommand = extractGitSubcommand(segmentTrimmed);
+        if (!subcommand) {
+          return { valid: false, reason: 'git command requires a subcommand' };
+        }
 
-      // Check for dangerous flags on this subcommand
-      const dangerousFlags = GIT_DANGEROUS_FLAGS[subcommand];
-      if (dangerousFlags) {
-        for (const flagPattern of dangerousFlags) {
-          if (flagPattern.test(segmentTrimmed)) {
-            return {
-              valid: false,
-              reason: `git ${subcommand} with dangerous flags not allowed`,
-            };
+        if (!GIT_READ_ONLY_SUBCOMMANDS.has(subcommand)) {
+          return { valid: false, reason: `git ${subcommand} is not a read-only command` };
+        }
+
+        // Check for dangerous flags on this subcommand
+        const dangerousFlags = GIT_DANGEROUS_FLAGS[subcommand];
+        if (dangerousFlags) {
+          for (const flagPattern of dangerousFlags) {
+            if (flagPattern.test(segmentTrimmed)) {
+              return {
+                valid: false,
+                reason: `git ${subcommand} with dangerous flags not allowed`,
+              };
+            }
           }
         }
+
+        continue;
       }
 
-      continue;
-    }
-
-    // Check if base command is in the whitelist
-    if (!READ_ONLY_BASE_COMMANDS.has(baseCommand)) {
-      return { valid: false, reason: `'${baseCommand}' is not a read-only command` };
+      // Check if base command is in the whitelist
+      if (!READ_ONLY_BASE_COMMANDS.has(baseCommand)) {
+        return { valid: false, reason: `'${baseCommand}' is not a read-only command` };
+      }
     }
   }
 
@@ -366,7 +726,8 @@ The command was rejected because it is not a safe read-only operation.
 
 **Not allowed:**
 - Output redirection to files (>, 1>, >>)
-- Command chaining (&&, ||, ;)
+- Command chaining with \`||\` or \`;\`
+- \`&&\` chains containing non-read-only commands
 - Command substitution ($(), \`\`)
 - Commands that modify files (rm, mv, cp, mkdir, touch, etc.)
 - git commands that modify state (push, commit, add, checkout, etc.)
@@ -402,13 +763,18 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         }
       }
 
-      resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
-        requestedId: requestedTerminalId,
-        contextTerminalId,
-        conversationSessionId,
-      });
+      // Query mode only reuses terminals when explicitly requested via args.windowId.
+      // Context window IDs are ignored to prevent accidental output bleed between queries.
+      const shouldReuseExistingTerminal = Boolean(requestedTerminalId);
+      if (shouldReuseExistingTerminal) {
+        resolvedTerminalId = resolveTerminalIdSelection(terminalService, {
+          requestedId: requestedTerminalId,
+          contextTerminalId: undefined,
+          conversationSessionId,
+        });
+      }
 
-      // Auto-create terminal if none exists
+      // Query mode defaults to isolated terminals to avoid cross-command output bleed.
       if (!resolvedTerminalId) {
         resolvedTerminalId = terminalService.generateTerminalId();
       }
@@ -433,7 +799,12 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       }
 
       // Execute the command (append newline to submit) with a synchronous timeout
-      const commandWithNewline = `${command}\r`;
+      const parsedCommand = parseSafeCdPrefix(command);
+      const commandForExecution = buildNonInteractiveReadOnlyCommand(
+        parsedCommand.readOnlyCommand,
+        parsedCommand.cdPrefix
+      );
+      const commandWithNewline = `${commandForExecution}\r`;
       const startTime = Date.now();
       const defaultTimeoutMs = 30000;
       const requestedTimeout =
@@ -483,13 +854,41 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
       }
       const duration = Date.now() - startTime;
 
-      const normalizedOutput =
+      const outputFromSendResult =
         sendResult && typeof sendResult.output === 'string'
-          ? stripAnsi(sendResult.output).trimEnd()
+          ? sanitizeQueryOutput(sendResult.output, commandForExecution || command)
           : '';
+      let historyFallbackOutput = '';
+      if (!outputFromSendResult) {
+        try {
+          const sessionHistory = terminalService.getSessionHistory(resolvedTerminalId);
+          const latestEntry = getLatestMatchingCommandEntry(
+            sessionHistory,
+            `${commandForExecution}\r`
+          );
+          if (latestEntry) {
+            const rawHistoryOutput =
+              typeof latestEntry.rawOutput === 'string' && latestEntry.rawOutput.length > 0
+                ? latestEntry.rawOutput
+                : latestEntry.output || '';
+            if (rawHistoryOutput) {
+              historyFallbackOutput = sanitizeQueryOutput(
+                rawHistoryOutput,
+                commandForExecution || command
+              );
+            }
+          }
+        } catch (historyError) {
+          console.warn(
+            `⚠️ [QueryTool] Failed to load command-history fallback for ${resolvedTerminalId}:`,
+            historyError
+          );
+        }
+      }
+
       let backlogFallbackOutput = '';
       let backlogFallbackTrimmed = false;
-      if (!normalizedOutput) {
+      if (!outputFromSendResult && !historyFallbackOutput) {
         try {
           const backlogSnapshot = await terminalService.getTerminalBacklogSnapshot(
             resolvedTerminalId,
@@ -508,8 +907,13 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           );
         }
       }
-      const outputFromBacklogFallback = !normalizedOutput && backlogFallbackOutput.length > 0;
-      const resolvedOutput = normalizedOutput || backlogFallbackOutput;
+      const outputFromCommandHistoryFallback =
+        !outputFromSendResult && historyFallbackOutput.length > 0;
+      const outputFromBacklogFallback =
+        !outputFromSendResult &&
+        !outputFromCommandHistoryFallback &&
+        backlogFallbackOutput.length > 0;
+      const resolvedOutput = outputFromSendResult || historyFallbackOutput || backlogFallbackOutput;
 
       // Re-fetch session to get updated state
       const updatedSession = terminalService.getSession(resolvedTerminalId);
@@ -586,6 +990,7 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           windowId: resolvedTerminalId,
           appId: 'terminal',
           command,
+          commandForExecution,
           executionTime: duration,
           reason,
           toolReason: reason,
@@ -593,6 +998,8 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
           action: 'query',
           timedOut,
           timeoutMs,
+          terminalSelectionMode: shouldReuseExistingTerminal ? 'reuse' : 'isolated',
+          outputFromCommandHistoryFallback,
           outputFromBacklogFallback,
           backlogFallbackTrimmed,
           processStatus,

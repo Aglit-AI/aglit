@@ -127,6 +127,36 @@ describe('ChangeDirectoryTool', () => {
     );
   });
 
+  it('expands tilde paths before issuing POSIX cd commands', async () => {
+    const tool = new ChangeDirectoryTool();
+    const executeMock = jest
+      .spyOn((tool as any).typeTool, 'execute')
+      .mockResolvedValue(makeTypeResult());
+
+    const terminalService = {
+      getLatestTerminalId: jest.fn().mockReturnValue(undefined),
+      getSession: jest.fn().mockReturnValue({
+        shell: '/bin/zsh',
+        workingDirectory: '/tmp',
+      }),
+    } as any;
+
+    await tool.execute(
+      terminalService,
+      { path: '~/Projects/aglit-ai', windowId: 'terminal-tilde' },
+      { sessionId: 'session-tilde' }
+    );
+
+    expect(executeMock).toHaveBeenCalledWith(
+      terminalService,
+      expect.objectContaining({
+        text: `cd -- '${path.join(os.homedir(), 'Projects', 'aglit-ai')}'`,
+        windowId: 'terminal-tilde',
+      }),
+      { sessionId: 'session-tilde' }
+    );
+  });
+
   it('adds a concise p1_code hint when repo instructions are present', async () => {
     const tool = new ChangeDirectoryTool();
     jest.spyOn((tool as any).typeTool, 'execute').mockResolvedValue(makeTypeResult());

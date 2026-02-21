@@ -146,6 +146,18 @@ const normalizeSummary = (
 };
 
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
+const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
+const PREVIEW_NON_IMAGE_HINTS = [
+  '/terminal-assets/',
+  '/terminals/',
+  '.ansi',
+  '.txt',
+  '.log',
+  '.json',
+  '.md',
+  '.html',
+  '.pdf',
+];
 
 type ToolUsePreviewMetadata = {
   framePath?: string;
@@ -173,6 +185,33 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
   return undefined;
 };
 
+const isRenderablePreviewFramePath = (value?: string | null): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (/^data:image\//i.test(trimmed)) {
+    return true;
+  }
+  const normalized = trimmed.split('#')[0]?.split('?')[0]?.toLowerCase() ?? trimmed.toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (PREVIEW_NON_IMAGE_HINTS.some(hint => normalized.includes(hint))) {
+    return false;
+  }
+  if (PREVIEW_IMAGE_EXTENSION_REGEX.test(normalized)) {
+    return true;
+  }
+  return (
+    normalized.includes('/live-stream/') &&
+    (normalized.includes('/frame') || normalized.includes('/frames/'))
+  );
+};
+
 const parseToolUsePreviewMetadata = (
   parsedToolUse: Record<string, unknown>
 ): ToolUsePreviewMetadata => {
@@ -188,12 +227,20 @@ const parseToolUsePreviewMetadata = (
   const responseMeta = asRecord(response?._meta);
   const afterFrame = asRecord(responseMeta?.afterFrame);
   const latestFrame = asRecord(responseMeta?.latestFrame);
-  const framePath = pickNonEmptyString(
+  const frame = asRecord(responseMeta?.frame);
+  const visualFrame = asRecord(responseMeta?.visualFrame);
+  const rawFramePath = pickNonEmptyString(
     afterFrame?.path,
     latestFrame?.path,
+    frame?.path,
+    visualFrame?.path,
     responseMeta?.latestFramePath,
-    responseMeta?.framePath
+    responseMeta?.framePath,
+    responseMeta?.screenshotPath,
+    responseMeta?.thumbnailPath,
+    responseMeta?.sessionAssetUri
   );
+  const framePath = isRenderablePreviewFramePath(rawFramePath) ? rawFramePath : undefined;
 
   const respondToUserProofExecutionId = isRespondToUser
     ? pickNonEmptyString(requestArguments?.toolExecutionId, requestArguments?.tool_execution_id)

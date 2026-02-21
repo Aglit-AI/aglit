@@ -112,6 +112,115 @@ async function main() {
     results.push({ name: 'open', passed: false });
   }
 
+  try {
+    const nav = await harness.executeTool(
+      'p1_browser',
+      { action: 'navigate', url: 'about:blank', browserType: 'chrome' },
+      'root-agent',
+      { timeout: 60000, reason: 'E2E: open local login fixture' }
+    );
+    const windowId = harness.extractWindowId(nav);
+    if (!windowId) {
+      throw new Error(`Failed to open browser fixture tab: ${nav.error || nav.response}`);
+    }
+
+    const fixtureHtml = `<!doctype html>
+<html>
+  <head><meta charset="utf-8"><title>OAuth Email Fixture</title></head>
+  <body>
+    <button id="google-btn" type="button">Continue with Google</button>
+    <form id="login-form">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" autocomplete="username" />
+      <button id="next-btn" type="submit">Next</button>
+    </form>
+    <div id="status"></div>
+    <script>
+      const form = document.getElementById('login-form');
+      const email = document.getElementById('email');
+      const google = document.getElementById('google-btn');
+      const status = document.getElementById('status');
+      google.addEventListener('click', () => {
+        document.body.setAttribute('data-google-clicked', '1');
+        status.textContent = 'google-clicked';
+      });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        document.body.setAttribute('data-submitted', '1');
+        document.body.setAttribute('data-email', email.value);
+        status.textContent = 'submitted:' + email.value;
+        if (!document.getElementById('password')) {
+          const input = document.createElement('input');
+          input.type = 'password';
+          input.id = 'password';
+          input.setAttribute('aria-label', 'Password');
+          document.body.appendChild(input);
+        }
+      });
+    </script>
+  </body>
+</html>`;
+
+    await harness.executeTool(
+      'p1_browser',
+      {
+        action: 'execute_javascript',
+        windowId,
+        timeout: 8000,
+        code: `(() => { document.open(); document.write(${JSON.stringify(fixtureHtml)}); document.close(); return { ok: true }; })()`,
+      },
+      'root-agent',
+      { timeout: 60000, reason: 'E2E: install login fixture' }
+    );
+
+    const loginEmail = 'qa.oauth@example.com';
+    const loginResult = await invokeTool({
+      action: 'login_with_email',
+      emailAddress: loginEmail,
+      windowId,
+      waitMs: 400,
+    });
+    const stage = loginResult?.data?.loginAssist?.stage || loginResult?.data?.loginProgress?.stage;
+    const stageOk = stage === 'password_step' || stage === 'next_step';
+
+    const verify = await harness.executeTool(
+      'p1_browser',
+      {
+        action: 'execute_javascript',
+        windowId,
+        timeout: 6000,
+        code: `(() => ({
+          submitted: document.body.getAttribute('data-submitted') === '1',
+          email: document.body.getAttribute('data-email') || '',
+          hasPassword: Boolean(document.querySelector('input[type="password"]'))
+        }))()`,
+      },
+      'root-agent',
+      { timeout: 60000, reason: 'E2E: verify login fixture submission' }
+    );
+    const verifyMeta = verify.rawResult?._meta;
+    const verifyValue = verifyMeta?.returnValue ?? verifyMeta?.structuredResponse?.result ?? null;
+    const verifyResult = verifyValue && typeof verifyValue === 'object' ? verifyValue : {};
+
+    const ok =
+      Boolean(verifyResult.submitted) &&
+      String(verifyResult.email || '') === loginEmail &&
+      Boolean(verifyResult.hasPassword) &&
+      stageOk;
+    results.push({ name: 'login_with_email', passed: ok });
+    console.log(ok ? '✅ login_with_email' : '❌ login_with_email');
+    if (!ok) {
+      console.log('❌ login_with_email result:', {
+        stage,
+        loginResult,
+        verifyResult,
+      });
+    }
+  } catch (error) {
+    console.error('❌ login_with_email threw:', error);
+    results.push({ name: 'login_with_email', passed: false });
+  }
+
   const passed = results.filter(r => r.passed).length;
   const total = results.length;
 

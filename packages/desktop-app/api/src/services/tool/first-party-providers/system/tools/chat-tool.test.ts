@@ -53,6 +53,9 @@ const mockPendingUserMessageService = {
   consume: jest.fn(),
   peek: jest.fn(),
 };
+const mockSystemSettingsService = {
+  getSettings: jest.fn().mockResolvedValue({}),
+};
 
 // Mock tsyringe container
 jest.mock('tsyringe', () => ({
@@ -60,6 +63,9 @@ jest.mock('tsyringe', () => ({
     resolve: jest.fn((token: any) => {
       if (token?.name === 'PendingUserMessageService' || token === 'PendingUserMessageService') {
         return mockPendingUserMessageService;
+      }
+      if (token?.name === 'SystemSettingsService' || token === 'SystemSettingsService') {
+        return mockSystemSettingsService;
       }
       if (
         token?.name === 'LiveStreamControllerService' ||
@@ -85,6 +91,7 @@ jest.mock('tsyringe', () => ({
 jest.mock('../../../../chat/chat-history-service', () => ({
   updateSessionAgentMode: jest.fn().mockResolvedValue(undefined),
   updateSessionVoiceMode: jest.fn().mockResolvedValue(undefined),
+  readSessionConfig: jest.fn().mockReturnValue(null),
   getSessionConfig: jest.fn().mockResolvedValue({}),
   loadConversationHistory: jest.fn().mockResolvedValue([]),
 }));
@@ -301,6 +308,7 @@ describe('ChatTool', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     globalSessionSubscribers.clear();
+    mockSystemSettingsService.getSettings.mockResolvedValue({});
 
     // Mock AgentManagementService
     mockAgentService = {
@@ -864,6 +872,58 @@ describe('ChatTool', () => {
         type: 'text',
         text: expect.stringContaining('message or audio_path is required'),
       });
+    });
+
+    it('should default to root-agent when agent_id and context are missing', async () => {
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute({
+        action: 'send_message',
+        message: 'Hello from default root agent',
+        await_response: false,
+      } as any);
+
+      expect(result.isError).toBe(false);
+      expect(mockAgentService.getAgent).toHaveBeenCalledWith('root-agent');
+      expect(result._meta?.agentId).toBe('root-agent');
+
+      scheduleSpy.mockRestore();
+    });
+
+    it('should fall back to system default provider when agent has no chat provider', async () => {
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        id: 'root-agent',
+        providerSettings: {},
+      });
+      mockSystemSettingsService.getSettings.mockResolvedValueOnce({
+        providerSettings: {
+          chatProvider: 'codex',
+          chatModel: 'gpt-5',
+        },
+      });
+
+      const scheduleSpy = jest
+        .spyOn(chatTool as any, 'scheduleBackgroundInvocation')
+        .mockImplementation(() => undefined);
+
+      const result: CallToolResult = await chatTool.execute({
+        action: 'send_message',
+        message: 'Use system provider fallback',
+        agent_id: 'root-agent',
+        await_response: false,
+      } as any);
+
+      expect(result.isError).toBe(false);
+      expect(scheduleSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'codex',
+        })
+      );
+
+      scheduleSpy.mockRestore();
     });
 
     it('should delegate history actions to ChatHistoryTool', async () => {

@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 import { CallToolResult } from '@aglit-ai/types';
@@ -84,6 +85,16 @@ async function findContextFile(
 export class ChangeDirectoryTool {
   private readonly typeTool = new TypeTool();
 
+  private expandHomeShortcut(targetPath: string): string {
+    if (targetPath === '~') {
+      return os.homedir();
+    }
+    if (targetPath.startsWith('~/') || targetPath.startsWith('~\\')) {
+      return path.join(os.homedir(), targetPath.slice(2));
+    }
+    return targetPath;
+  }
+
   private normalizeWindowId(value: unknown): string | undefined {
     if (typeof value === 'string') {
       const trimmed = value.trim();
@@ -140,8 +151,8 @@ export class ChangeDirectoryTool {
     args: any,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const targetPath = args.path?.trim();
-    if (!targetPath) {
+    const rawTargetPath = args.path?.trim();
+    if (!rawTargetPath) {
       return {
         content: [{ type: 'text', text: 'Error: path is required.' }],
         isError: true,
@@ -150,12 +161,13 @@ export class ChangeDirectoryTool {
 
     // Reject paths with control characters to prevent command injection
     // This catches newlines, carriage returns, null bytes, etc.
-    if (/[\x00-\x1f\x7f]/.test(targetPath)) {
+    if (/[\x00-\x1f\x7f]/.test(rawTargetPath)) {
       return {
         content: [{ type: 'text', text: 'Error: path contains invalid control characters.' }],
         isError: true,
       };
     }
+    const targetPath = this.expandHomeShortcut(rawTargetPath);
 
     const requestedWindowId = this.normalizeWindowId(args.windowId);
     const contextWindowId = this.normalizeWindowId(context?.windowId);

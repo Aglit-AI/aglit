@@ -244,7 +244,6 @@ export class ChatTool extends ChatInvocationTool {
           );
 
           if (!hasRunningInvocation) {
-            resumedInactiveSession = true;
             const agentConfig = await this.agentService.getAgent(agentId);
             const sessionPath = path.join(
               PathManager.getUserDataPath(),
@@ -257,34 +256,46 @@ export class ChatTool extends ChatInvocationTool {
             const sessionProvider = normalizeProviderInput(
               sessionConfig?.providerSettings?.chatProvider
             );
+            const systemDefaults = await this.getSystemChatDefaults();
             const provider =
               sessionProvider ??
-              (agentConfig?.providerSettings?.chatProvider as Provider | undefined);
+              (normalizeProviderInput(
+                agentConfig?.providerSettings?.chatProvider as string | undefined
+              ) as Provider | null) ??
+              systemDefaults.provider;
             const model =
               (typeof sessionConfig?.providerSettings?.chatModel === 'string'
                 ? sessionConfig.providerSettings.chatModel
                 : null) ??
               agentConfig?.providerSettings?.chatModel ??
+              systemDefaults.model ??
               null;
-            // Fire-and-forget: if a session is idle, treat queue_message as a follow-up trigger.
-            void invokeSession({
-              agentId,
-              sessionId,
-              query: message,
-              provider,
-              model,
-              suppressUserMessageLog: true,
-              recordUserMessage: false,
-              isSubInvocation: true,
-            }).catch(error => {
-              console.warn(
-                `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
-                error
+            if (provider) {
+              resumedInactiveSession = true;
+              // Fire-and-forget: if a session is idle, treat queue_message as a follow-up trigger.
+              void invokeSession({
+                agentId,
+                sessionId,
+                query: message,
+                provider,
+                model,
+                suppressUserMessageLog: true,
+                recordUserMessage: false,
+                isSubInvocation: true,
+              }).catch(error => {
+                console.warn(
+                  `⚠️ [ChatTool] Failed to trigger follow-up for inactive session ${sessionId}:`,
+                  error
+                );
+              });
+              console.log(
+                `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
               );
-            });
-            console.log(
-              `▶️ [ChatTool] Session ${sessionId} inactive; started follow-up invocation (${message.length} chars)`
-            );
+            } else {
+              console.warn(
+                `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
+              );
+            }
           }
         } catch (resumeError) {
           console.warn('⚠️ [ChatTool] Failed to inspect active session state:', resumeError);
@@ -374,18 +385,23 @@ export class ChatTool extends ChatInvocationTool {
       return this.createErrorResult(`Agent '${agentId}' is not registered.`);
     }
 
-    const provider =
-      (args.provider as Provider | undefined) ||
-      (agentConfig.providerSettings?.chatProvider as Provider | undefined);
-    if (!provider) {
-      return this.createErrorResult('No chat provider configured.');
-    }
-
     const explicitSessionId =
       typeof args.session_id === 'string' && args.session_id.trim().length > 0
         ? args.session_id.trim()
         : null;
     const sessionId = explicitSessionId ?? this.resolveSessionId(undefined, context);
+    const sessionPathForProvider =
+      sessionId && sessionId !== 'hidden' ? this.getSessionPath(agentId, sessionId) : null;
+    const provider = await this.resolveChatProvider({
+      requestedProvider: args.provider,
+      agentConfig,
+      sessionPath: sessionPathForProvider,
+    });
+    if (!provider) {
+      return this.createErrorResult(
+        'No chat provider configured. Configure a default provider in system settings, or pass provider explicitly.'
+      );
+    }
 
     // Hidden mode: sessionId='hidden' means no session directory, just invoke and return
     if (sessionId === 'hidden') {
@@ -1140,6 +1156,47 @@ export class ChatTool extends ChatInvocationTool {
     }
   }
 
+  private async getSystemChatDefaults(): Promise<{
+    provider: Provider | null;
+    model: string | null;
+  }> {
+    try {
+      const settingsService = container.resolve(SystemSettingsService);
+      const settings = await settingsService.getSettings();
+      const provider =
+        normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
+      const model =
+        typeof settings.providerSettings?.chatModel === 'string' &&
+        settings.providerSettings.chatModel.trim().length > 0
+          ? settings.providerSettings.chatModel.trim()
+          : null;
+      return { provider, model };
+    } catch {
+      return { provider: null, model: null };
+    }
+  }
+
+  private async resolveChatProvider(options: {
+    requestedProvider?: unknown;
+    agentConfig?: AgentConfig | null;
+    sessionPath?: string | null;
+  }): Promise<Provider | null> {
+    const requestedProvider =
+      typeof options.requestedProvider === 'string' && options.requestedProvider.trim().length > 0
+        ? normalizeProviderInput(options.requestedProvider.trim())
+        : null;
+    const sessionProvider = options.sessionPath
+      ? normalizeProviderInput(
+          readSessionConfig(options.sessionPath)?.providerSettings?.chatProvider
+        )
+      : null;
+    const agentProvider = normalizeProviderInput(
+      options.agentConfig?.providerSettings?.chatProvider as string | undefined
+    );
+    const systemDefaults = await this.getSystemChatDefaults();
+    return requestedProvider ?? sessionProvider ?? agentProvider ?? systemDefaults.provider;
+  }
+
   /**
    * Send multiple messages in parallel (batch operation)
    * Note: send_messages action is not yet in schema, using untyped args
@@ -1171,17 +1228,19 @@ export class ChatTool extends ChatInvocationTool {
           const agentConfig = await this.agentService.getAgent(agentId);
           if (!agentConfig) throw new Error(`Agent '${agentId}' not found`);
 
-          const provider =
-            (spec.provider as Provider | undefined) ||
-            (agentConfig.providerSettings?.chatProvider as Provider | undefined);
-          if (!provider) throw new Error('No provider configured');
-
           const { sessionId, sessionPath } = spec.session_id
             ? {
                 sessionId: spec.session_id,
                 sessionPath: this.ensureSessionDirectory(agentId, spec.session_id),
               }
             : await this.createNewSession(agentId, agentConfig);
+
+          const provider = await this.resolveChatProvider({
+            requestedProvider: spec.provider,
+            agentConfig,
+            sessionPath,
+          });
+          if (!provider) throw new Error('No provider configured');
 
           const attachments = await this.processAttachments(
             spec.attachments as AttachmentArg[],

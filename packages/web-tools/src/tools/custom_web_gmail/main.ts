@@ -16,7 +16,8 @@ type GmailAction =
   | 'search_messages'
   | 'read_thread'
   | 'draft_reply'
-  | 'google_login_assist';
+  | 'google_login_assist'
+  | 'login_with_email';
 
 type NavigationResult = {
   windowId: string;
@@ -39,6 +40,7 @@ type NormalizedInput = {
   query?: string;
   to?: string;
   recipients: string[];
+  loginEmail?: string;
   subject?: string;
   body?: string;
   filePaths: string[];
@@ -82,6 +84,17 @@ const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const parseIdentifier = (value: unknown): string | undefined => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
 };
 
 const parseNumber = (value: unknown): number | undefined => {
@@ -183,6 +196,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'draft_reply',
     'switch_account',
     'google_login_assist',
+    'login_with_email',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -211,12 +225,17 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     query: parseString((raw as any).query),
     to: parseString((raw as any).to) || parseString((raw as any).recipient),
     recipients,
+    loginEmail:
+      parseString((raw as any).loginEmail) ||
+      parseString((raw as any).emailAddress) ||
+      parseString((raw as any).email) ||
+      parseString((raw as any).identifier),
     subject: parseString((raw as any).subject),
     body: parseString((raw as any).body),
     filePaths,
     continueUrl: parseString((raw as any).continueUrl),
     accountIndex: Number.isFinite(accountIndex) ? (accountIndex as number) : 0,
-    windowId: parseString((raw as any).windowId),
+    windowId: parseIdentifier((raw as any).windowId),
     browserType: parseString((raw as any).browserType) as GmailToolInput['browserType'] | undefined,
     displayNumber: parseNumber((raw as any).displayNumber),
     waitMs: waitMs !== undefined && waitMs >= 0 ? Math.min(waitMs, MAX_WAIT_MS) : DEFAULT_WAIT_MS,
@@ -266,14 +285,16 @@ const navigateTo = async (
   });
 
   const navResult = unwrapToolResult(response) || {};
-  const windowId = navResult.windowId || input.windowId;
+  const resolvedNavWindowId =
+    parseIdentifier(navResult.windowId) || parseIdentifier(navResult.tabId);
+  const windowId = resolvedNavWindowId || input.windowId;
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
 
   return {
     windowId,
-    tabId: navResult.tabId || windowId,
+    tabId: parseIdentifier(navResult.tabId) || resolvedNavWindowId || windowId,
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,
@@ -295,9 +316,213 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   return {
     indexPath: vision?.indexPath,
     indexUri: vision?.indexUri,
-    windowId: window?.windowId || viewResult.windowId,
+    windowId: parseIdentifier(window?.windowId) || parseIdentifier(viewResult.windowId),
   };
 };
+
+const maskEmailForLogs = (value?: string): string => {
+  if (!value) return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const [localPart, domain = ''] = trimmed.split('@');
+  if (!domain) return `${trimmed.slice(0, 2)}***`;
+  const localMask =
+    localPart.length <= 2 ? `${localPart.slice(0, 1)}*` : `${localPart.slice(0, 2)}***`;
+  return `${localMask}@${domain}`;
+};
+
+const readWindowContext = async (windowId: string): Promise<{ url?: string; title?: string }> =>
+  (await runBrowserScript(
+    windowId,
+    `(() => ({ url: String(location.href || ''), title: String(document.title || '') }))()`,
+    'Read current browser window context',
+    10_000
+  )) || {};
+
+const submitLoginEmail = async (windowId: string, loginEmail: string) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const email = ${JSON.stringify(loginEmail)};
+      const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return (
+          styles.display !== 'none' &&
+          styles.visibility !== 'hidden' &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          !el.hasAttribute('disabled') &&
+          !el.hasAttribute('aria-disabled')
+        );
+      };
+      const findVisible = selectors => {
+        for (const selector of selectors) {
+          let nodes = [];
+          try {
+            nodes = Array.from(document.querySelectorAll(selector));
+          } catch {
+            nodes = [];
+          }
+          for (const node of nodes) {
+            if (node instanceof HTMLInputElement && visible(node) && !node.readOnly) {
+              return { element: node, selector };
+            }
+          }
+        }
+        return null;
+      };
+      const emailSelectors = [
+        'input[type="email"]',
+        'input#identifierId',
+        'input[name="identifier"]',
+        'input[autocomplete="username"]',
+        'input[name*="email" i]',
+        'input[id*="email" i]',
+        'input[aria-label*="email" i]',
+        'input[aria-label*="phone" i]',
+        'input[type="text"]'
+      ];
+      const field = findVisible(emailSelectors);
+      if (!field || !field.element) {
+        return {
+          ok: false,
+          reason: 'email_field_not_found',
+          url: String(location.href || ''),
+          title: String(document.title || '')
+        };
+      }
+      const input = field.element;
+      const setNativeValue = (el, value) => {
+        const proto = Object.getPrototypeOf(el);
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+        if (setter) setter.call(el, value);
+        else el.value = value;
+      };
+      input.focus();
+      setNativeValue(input, email);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      input.dispatchEvent(new Event('blur', { bubbles: true }));
+
+      const lowerText = value => normalize(value).toLowerCase();
+      const clickCandidate = selectors => {
+        for (const selector of selectors) {
+          let nodes = [];
+          try {
+            nodes = Array.from(document.querySelectorAll(selector));
+          } catch {
+            nodes = [];
+          }
+          for (const node of nodes) {
+            if (!(node instanceof HTMLElement) || !visible(node)) continue;
+            const label = lowerText(
+              node.getAttribute('aria-label') || node.textContent || node.getAttribute('value') || ''
+            );
+            if (
+              label.includes('next') ||
+              label.includes('continue') ||
+              label.includes('sign in') ||
+              label.includes('log in') ||
+              label.includes('submit')
+            ) {
+              node.click();
+              return { clicked: true, selector, label };
+            }
+          }
+        }
+        return { clicked: false };
+      };
+
+      const primaryClick = clickCandidate([
+        '#identifierNext button',
+        '#identifierNext div[role="button"]',
+        'button[type="submit"]',
+        'input[type="submit"]',
+        'button[aria-label*="next" i]',
+        'button[aria-label*="continue" i]',
+        'button',
+        'div[role="button"]'
+      ]);
+
+      let submitMethod = 'button_click';
+      if (!primaryClick.clicked) {
+        const form = input.closest('form');
+        if (form instanceof HTMLFormElement) {
+          if (typeof form.requestSubmit === 'function') {
+            form.requestSubmit();
+          } else {
+            form.submit();
+          }
+          submitMethod = 'form_submit';
+        } else {
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+          input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+          submitMethod = 'enter_key';
+        }
+      }
+
+      return {
+        ok: true,
+        emailFieldSelector: field.selector,
+        submitMethod,
+        clickedSelector: primaryClick.selector || null,
+        clickedLabel: primaryClick.label || null,
+        url: String(location.href || ''),
+        title: String(document.title || '')
+      };
+    })()`,
+    'Fill login email field and submit',
+    20_000
+  );
+
+const inspectLoginProgress = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const passwordVisible = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+      const emailVisible = Array.from(
+        document.querySelectorAll(
+          'input[type="email"], input#identifierId, input[name="identifier"], input[autocomplete="username"], input[name*="email" i], input[id*="email" i]'
+        )
+      ).some(visible);
+      const errorCandidates = Array.from(
+        document.querySelectorAll('[role="alert"], [aria-live="assertive"], [aria-live="polite"], .o6cuMc, .LXRPh')
+      )
+        .filter(visible)
+        .map(node => normalize(node.textContent || ''))
+        .filter(Boolean);
+      const errorText = errorCandidates.find(text =>
+        /enter a valid email|couldn\\'?t find|could not find|try again|invalid|wrong/i.test(text)
+      );
+      const stage = passwordVisible
+        ? 'password_step'
+        : errorText
+          ? 'email_error'
+          : emailVisible
+            ? 'email_step'
+            : 'next_step';
+      return {
+        stage,
+        passwordVisible,
+        emailVisible,
+        errorText: errorText || null,
+        url: String(location.href || ''),
+        title: String(document.title || '')
+      };
+    })()`,
+    'Inspect login step progress',
+    12_000
+  );
 
 const ensureComposeOpen = async (windowId: string) =>
   await runBrowserScript(
@@ -866,6 +1091,7 @@ const run = async () => {
 
   const baseUrl = buildBaseUrl(input.accountIndex);
   let targetUrl = `${baseUrl}/#inbox`;
+  const loginContinueUrl = input.continueUrl || `${baseUrl}/#inbox`;
 
   if (input.action === 'open_sent') {
     targetUrl = `${baseUrl}/#sent`;
@@ -895,13 +1121,36 @@ const run = async () => {
       `${baseUrl}/#inbox`
     )}`;
   } else if (input.action === 'google_login_assist') {
-    targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(
-      input.continueUrl || `${baseUrl}/#inbox`
-    )}`;
+    targetUrl = input.loginEmail
+      ? `https://accounts.google.com/signin/v2/identifier?continue=${encodeURIComponent(loginContinueUrl)}`
+      : `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(loginContinueUrl)}`;
+  } else if (input.action === 'login_with_email') {
+    if (!input.loginEmail) {
+      throw new Error('loginEmail/emailAddress is required for login_with_email action.');
+    }
+    if (!looksLikeEmailAddress(input.loginEmail)) {
+      throw new Error('loginEmail must be a valid email address.');
+    }
+    if (!input.windowId) {
+      targetUrl = `https://accounts.google.com/signin/v2/identifier?continue=${encodeURIComponent(
+        loginContinueUrl
+      )}`;
+    }
   }
 
-  const nav = await navigateTo(targetUrl, input, 'Open Gmail');
-  logs.push(`Navigated to ${nav.url || targetUrl}`);
+  let nav: NavigationResult;
+  if (input.action === 'login_with_email' && input.windowId) {
+    const context = await readWindowContext(input.windowId);
+    nav = {
+      windowId: input.windowId,
+      url: context.url,
+      title: context.title,
+    };
+    logs.push(`Using existing login window ${input.windowId}.`);
+  } else {
+    nav = await navigateTo(targetUrl, input, 'Open Gmail');
+    logs.push(`Navigated to ${nav.url || targetUrl}`);
+  }
 
   if (input.waitMs > 0) {
     await sleep(input.waitMs);
@@ -1028,10 +1277,60 @@ const run = async () => {
     logs.push(`Captured ${Number(list?.count || 0)} visible message rows.`);
   }
 
-  if (input.action === 'google_login_assist') {
+  if (
+    input.action === 'login_with_email' ||
+    (input.action === 'google_login_assist' && input.loginEmail)
+  ) {
+    const loginEmail = input.loginEmail;
+    if (!loginEmail) {
+      throw new Error('loginEmail/emailAddress is required for login email assist.');
+    }
+    if (!looksLikeEmailAddress(loginEmail)) {
+      throw new Error('loginEmail must be a valid email address.');
+    }
+
+    const emailMasked = maskEmailForLogs(loginEmail);
+    logs.push(`Submitting login email ${emailMasked}.`);
+    const loginSubmit = await submitLoginEmail(nav.windowId, loginEmail);
+    data.loginSubmit = {
+      ...loginSubmit,
+      emailMasked,
+      emailValue: undefined,
+    };
+    if (!loginSubmit?.ok) {
+      throw new Error('Unable to find a visible email field in the current login window.');
+    }
+
+    await sleep(Math.max(700, Math.min(input.waitMs || DEFAULT_WAIT_MS, 3500)));
+    const loginProgress = await inspectLoginProgress(nav.windowId);
+    data.loginProgress = loginProgress;
+    data.loginAssist = {
+      status:
+        loginProgress?.stage === 'password_step'
+          ? 'email_submitted_password_step'
+          : 'email_submitted',
+      stage: loginProgress?.stage || 'unknown',
+      emailMasked,
+      continueUrl: loginContinueUrl,
+      needsUserAction: true,
+      ready: loginProgress?.stage === 'password_step' || loginProgress?.stage === 'next_step',
+      reason:
+        loginProgress?.stage === 'email_error'
+          ? loginProgress?.errorText || 'Email step reported an error'
+          : 'Complete password/2FA to finish login',
+    };
+    logs.push(
+      `Login progress stage: ${String(loginProgress?.stage || 'unknown')}${
+        loginProgress?.errorText ? ` (${loginProgress.errorText})` : ''
+      }.`
+    );
+    if (loginProgress?.stage === 'email_error') {
+      throw new Error(loginProgress?.errorText || 'Login email step failed.');
+    }
+  } else if (input.action === 'google_login_assist') {
     data.loginAssist = {
       status: 'google_account_chooser_opened',
-      continueUrl: input.continueUrl || `${baseUrl}/#inbox`,
+      continueUrl: loginContinueUrl,
       needsUserAction: true,
     };
     logs.push('Opened Google account chooser for Gmail login assist.');
