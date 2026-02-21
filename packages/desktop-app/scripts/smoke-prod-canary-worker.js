@@ -21,6 +21,7 @@
  * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 1 on macOS, 0 elsewhere)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH (default: 1)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE (default: 1)
+ * - AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE (default: 1)
  * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE (default: 1)
  * - AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
@@ -2089,6 +2090,69 @@ function getProviderOAuthClickPlan(providerId) {
   return plan;
 }
 
+function providerRequiresGoogleButtonClick(providerId) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  return (
+    normalizedProvider === 'gemini' ||
+    normalizedProvider === 'claude' ||
+    normalizedProvider === 'codex'
+  );
+}
+
+function providerRequiresAuthorizeButtonClick(providerId) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  return (
+    normalizedProvider === 'gemini' ||
+    normalizedProvider === 'claude' ||
+    normalizedProvider === 'codex'
+  );
+}
+
+function inferOauthClickKind({ label, intendedStepName }) {
+  const normalizedLabel = String(label || '')
+    .trim()
+    .toLowerCase();
+  const stepName = String(intendedStepName || '')
+    .trim()
+    .toLowerCase();
+  if (
+    normalizedLabel.includes('continue with google') ||
+    normalizedLabel.includes('sign in with google') ||
+    normalizedLabel.includes('log in with google') ||
+    normalizedLabel.includes('login with google') ||
+    normalizedLabel.includes('use google')
+  ) {
+    return 'continue_with_google';
+  }
+  if (
+    normalizedLabel.includes('continue as') ||
+    normalizedLabel.includes('choose an account') ||
+    normalizedLabel.includes('select an account') ||
+    normalizedLabel.includes('pick an account')
+  ) {
+    return 'choose_account';
+  }
+  if (
+    normalizedLabel.includes('authorize') ||
+    normalizedLabel.includes('allow') ||
+    normalizedLabel.includes('approve') ||
+    normalizedLabel.includes('accept') ||
+    normalizedLabel.includes('grant access') ||
+    normalizedLabel.includes('continue to app') ||
+    normalizedLabel.includes('yes, continue')
+  ) {
+    return 'authorize';
+  }
+  if (
+    stepName === 'continue_with_google' ||
+    stepName === 'choose_account' ||
+    stepName === 'authorize'
+  ) {
+    return stepName;
+  }
+  return 'unknown';
+}
+
 async function maybeSwitchToOauthTab({ agentId, sessionId, windowId, hostHints }) {
   try {
     const listTabsResult = await executeBrowserAction({
@@ -2165,6 +2229,8 @@ async function attemptProviderOAuthBrowserAutoComplete({
   let clicks = 0;
   let lastPageInfo = null;
   let actionIndex = 0;
+  const clickedStepNames = new Set();
+  const clickTrace = [];
 
   try {
     const listResult = await executeBrowserAction({
@@ -2217,6 +2283,8 @@ async function attemptProviderOAuthBrowserAutoComplete({
         clicks,
         windowId,
         page: lastPageInfo,
+        clickedStepNames: Array.from(clickedStepNames),
+        clickTrace,
       };
     }
 
@@ -2246,6 +2314,24 @@ async function attemptProviderOAuthBrowserAutoComplete({
 
     if (pageInfo && pageInfo.clicked === true) {
       clicks += 1;
+      const clickedLabel =
+        typeof pageInfo.label === 'string' && pageInfo.label.trim().length > 0
+          ? pageInfo.label.trim()
+          : '';
+      const inferredStepName = inferOauthClickKind({
+        label: clickedLabel,
+        intendedStepName: step?.name || '',
+      });
+      if (inferredStepName && inferredStepName !== 'unknown') {
+        clickedStepNames.add(inferredStepName);
+      }
+      clickTrace.push({
+        intendedStepName: step?.name || 'unknown',
+        inferredStepName,
+        label: clickedLabel || 'unknown',
+        url: typeof pageInfo.url === 'string' ? pageInfo.url : '',
+        title: typeof pageInfo.title === 'string' ? pageInfo.title : '',
+      });
       if (actionIndex < clickPlan.length - 1) {
         actionIndex += 1;
       }
@@ -2264,6 +2350,8 @@ async function attemptProviderOAuthBrowserAutoComplete({
         windowId,
         page: pageInfo,
         reason: 'oauth-page-requires-manual-credentials',
+        clickedStepNames: Array.from(clickedStepNames),
+        clickTrace,
       };
     }
 
@@ -2280,6 +2368,8 @@ async function attemptProviderOAuthBrowserAutoComplete({
     windowId,
     page: lastPageInfo,
     reason: `oauth-auto-complete-timeout-${timeoutMs}ms`,
+    clickedStepNames: Array.from(clickedStepNames),
+    clickTrace,
   };
 }
 
@@ -2716,6 +2806,11 @@ async function runProviderOAuthLaunchCanary({
   }
 
   if (requireProviderLogin) {
+    const requireClickEvidence =
+      getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE', 1, {
+        min: 0,
+        max: 1,
+      }) === 1;
     let autoCompleteSummary = '';
     try {
       const autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
@@ -2750,9 +2845,55 @@ async function runProviderOAuthLaunchCanary({
           })`
         );
       } else {
+        const clickedStepNames = Array.isArray(autoCompleteResult.clickedStepNames)
+          ? autoCompleteResult.clickedStepNames
+              .filter(step => typeof step === 'string' && step.trim())
+              .map(step => step.trim())
+          : [];
+        const clickedStepSet = new Set(clickedStepNames);
+        const clickTrace = Array.isArray(autoCompleteResult.clickTrace)
+          ? autoCompleteResult.clickTrace
+              .map(entry => {
+                if (!entry || typeof entry !== 'object') {
+                  return null;
+                }
+                const inferredStepName =
+                  typeof entry.inferredStepName === 'string' && entry.inferredStepName.trim()
+                    ? entry.inferredStepName.trim()
+                    : 'unknown';
+                const label =
+                  typeof entry.label === 'string' && entry.label.trim()
+                    ? entry.label.trim()
+                    : 'unknown';
+                return `${inferredStepName}:${label}`;
+              })
+              .filter(Boolean)
+          : [];
+        if (requireClickEvidence) {
+          if (
+            providerRequiresGoogleButtonClick(providerId) &&
+            !clickedStepSet.has('continue_with_google')
+          ) {
+            fail(
+              `provider OAuth canary completed ${providerId} login without clicking a Google sign-in button (required step=continue_with_google, clicks=${Number(
+                autoCompleteResult.clicks || 0
+              )}, clickTrace=${clickTrace.length > 0 ? clickTrace.join(' | ') : 'none'})`
+            );
+          }
+          if (
+            providerRequiresAuthorizeButtonClick(providerId) &&
+            !clickedStepSet.has('authorize')
+          ) {
+            fail(
+              `provider OAuth canary completed ${providerId} login without clicking an authorize/allow button (required step=authorize, clicks=${Number(
+                autoCompleteResult.clicks || 0
+              )}, clickTrace=${clickTrace.length > 0 ? clickTrace.join(' | ') : 'none'})`
+            );
+          }
+        }
         autoCompleteSummary = `windowId=${autoCompleteResult.windowId || 'unknown'}, clicks=${Number(
           autoCompleteResult.clicks || 0
-        )}`;
+        )}, clickedSteps=${clickedStepNames.length > 0 ? clickedStepNames.join(',') : 'none'}`;
         ok(
           `provider OAuth canary browser auto-complete passed for ${providerId} (${autoCompleteSummary})`
         );
