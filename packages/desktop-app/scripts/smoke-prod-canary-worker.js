@@ -3117,36 +3117,50 @@ async function runProviderOAuthLaunchCanary({
   if (!matchedReason) {
     const normalizedLastHistory = normalizeTerminalText(lastHistory);
     const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
-    if (isGeminiProvider && !requireProviderLogin) {
+    if (isGeminiProvider) {
       const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(normalizedLastHistory);
-      const authCommandAtShellPrompt = /PS [^\n]*>\s*\/auth\b/i.test(normalizedLastHistory);
+      const authCommandAtShellPrompt =
+        /PS [^\n]*>\s*\/auth\b|(?:^|\n)\s*➜[^\n]*\s\/auth\b|(?:^|\n)\s*[%$#>]\s*\/auth\b/i.test(
+          normalizedLastHistory
+        );
       const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
       const geminiProcessCount = getGeminiCliProcessCount();
       if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
-        await finishPass(
-          `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-artifact-updated)`
-        );
-        return;
+        if (!requireProviderLogin) {
+          await finishPass(
+            `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-artifact-updated)`
+          );
+          return;
+        }
+        matchedReason = 'auth-artifact-updated';
       }
 
       // Gemini CLI can open the browser auth flow without printing the OAuth URL
-      // in terminal output. If /auth was accepted in CLI context and we observe a
-      // Gemini CLI process alive for this flow, treat it as a valid launch signal.
+      // in terminal output. If /auth was accepted in CLI context and a Gemini CLI
+      // process is alive, treat it as a valid launch signal and continue with
+      // browser/login completion enforcement.
       if (
+        !matchedReason &&
         authCommandSeen &&
         !shellContextErrorPattern.test(normalizedLastHistory) &&
-        (geminiProcessCount > 0 || !authCommandAtShellPrompt)
+        geminiProcessCount > 0 &&
+        !authCommandAtShellPrompt
       ) {
-        await finishPass(
-          `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-context)`
-        );
-        return;
+        if (!requireProviderLogin) {
+          await finishPass(
+            `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-context)`
+          );
+          return;
+        }
+        matchedReason = 'auth-command-accepted-cli-context';
       }
     }
     const preview = normalizeTerminalText(lastHistory).slice(-5000);
-    fail(
-      `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
-    );
+    if (!matchedReason) {
+      fail(
+        `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
+      );
+    }
   }
 
   const requirePromptEvidence =
@@ -3154,7 +3168,11 @@ async function runProviderOAuthLaunchCanary({
       min: 0,
       max: 1,
     }) === 1;
-  if (requirePromptEvidence) {
+  const skipPromptEvidenceForGeminiCliContext =
+    isGeminiProvider &&
+    (matchedReason === 'auth-command-accepted-cli-context' ||
+      matchedReason === 'auth-artifact-updated');
+  if (requirePromptEvidence && !skipPromptEvidenceForGeminiCliContext) {
     const promptEvidence = collectProviderOauthPromptEvidence(providerId, lastHistory, matchedUrl);
     if ((providerId === 'gemini' || providerId === 'claude') && !promptEvidence.sawGooglePrompt) {
       const preview = normalizeTerminalText(lastHistory).slice(-5000);
@@ -3170,6 +3188,10 @@ async function runProviderOAuthLaunchCanary({
     }
     ok(
       `provider OAuth canary observed prompt evidence for ${providerId} (googlePrompt=${promptEvidence.sawGooglePrompt ? 'yes' : 'n/a'}, authorizePrompt=yes)`
+    );
+  } else if (requirePromptEvidence && skipPromptEvidenceForGeminiCliContext) {
+    ok(
+      `provider OAuth canary skipped terminal prompt-evidence checks for ${providerId} (signal=${matchedReason})`
     );
   }
 
