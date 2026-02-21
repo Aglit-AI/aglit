@@ -213,6 +213,76 @@ const DIALOG_PANEL_GAP = 8; // Gap between panels
 const getOverlayAlwaysOnTopLevel = (): 'screen-saver' | 'floating' =>
   process.platform === 'win32' ? 'screen-saver' : 'floating';
 
+const removeWindowStateForWindow = (targetWindow: BrowserWindow): string | null => {
+  for (const [key, ws] of state.windows.entries()) {
+    if (ws.window !== targetWindow) {
+      continue;
+    }
+    state.windows.delete(key);
+    if (state.focusedWindowKey === key) {
+      state.focusedWindowKey = null;
+    }
+    return key;
+  }
+  return null;
+};
+
+const cleanupDestroyedOverlayState = (): void => {
+  for (const [key, ws] of state.windows.entries()) {
+    if (isOverlayWindowUsable(ws.window)) {
+      continue;
+    }
+    state.windows.delete(key);
+    if (state.focusedWindowKey === key) {
+      state.focusedWindowKey = null;
+    }
+  }
+  state.preloadedWindows = state.preloadedWindows.filter(w => !w.isDestroyed());
+};
+
+export function sweepOrphanOverlayWindows(): {
+  closedOrphans: number;
+  removedStateEntries: number;
+} {
+  const before = state.windows.size;
+  cleanupDestroyedOverlayState();
+  const removedStateEntries = Math.max(0, before - state.windows.size);
+
+  const trackedIds = new Set<number>();
+  for (const ws of state.windows.values()) {
+    if (!ws.window.isDestroyed()) {
+      trackedIds.add(ws.window.webContents.id);
+    }
+  }
+  for (const preloadWindow of state.preloadedWindows) {
+    if (!preloadWindow.isDestroyed()) {
+      trackedIds.add(preloadWindow.webContents.id);
+    }
+  }
+
+  let closedOrphans = 0;
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) {
+      continue;
+    }
+    const currentUrl = win.webContents.getURL();
+    if (!isAllowedOverlayRoute(currentUrl, 'session-overlay.html')) {
+      continue;
+    }
+    if (trackedIds.has(win.webContents.id)) {
+      continue;
+    }
+    try {
+      win.close();
+      closedOrphans += 1;
+    } catch {
+      // Ignore close errors for already-tearing-down windows.
+    }
+  }
+
+  return { closedOrphans, removedStateEntries };
+}
+
 const buildUninitializedOverlayState = () => ({
   isActive: false,
   agentId: null,
@@ -422,11 +492,8 @@ function createAvatarWindow(
 
   // Clean up on close
   avatarWindow.on('closed', () => {
-    state.windows.delete(windowKey);
-    if (state.focusedWindowKey === windowKey) {
-      state.focusedWindowKey = null;
-    }
-    console.log(`[SessionOverlay] Window closed: ${windowKey}`);
+    const removedKey = removeWindowStateForWindow(avatarWindow) ?? windowKey;
+    console.log(`[SessionOverlay] Window closed: ${removedKey}`);
   });
 
   return avatarWindow;
@@ -466,6 +533,7 @@ export async function preloadOverlayWindow(): Promise<void> {
           resizable: true,
           hasShadow: false,
           show: false, // Hidden until needed
+          focusable: false, // Preloaded windows must never steal focus while parked.
           webPreferences: {
             preload: getPreloadPath(),
             contextIsolation: true,
@@ -477,6 +545,12 @@ export async function preloadOverlayWindow(): Promise<void> {
 
         preloadWindow.setIgnoreMouseEvents(false);
         installOverlayNavigationGuard(preloadWindow, 'preload', 'session-overlay.html');
+        preloadWindow.on('show', () => {
+          // Defensive guard: parked preload windows should stay hidden until promoted.
+          if (state.preloadedWindows.includes(preloadWindow) && !preloadWindow.isDestroyed()) {
+            preloadWindow.hide();
+          }
+        });
 
         // Load content - loadURL/loadFile already waits for initial load
         const isDev = !app.isPackaged;
@@ -668,6 +742,7 @@ export async function enableSessionOverlay(
       const currentUrl = avatarWindow.webContents.getURL();
       needsLoading = !isAllowedOverlayRoute(currentUrl, 'session-overlay.html');
       avatarWindow.setIgnoreMouseEvents(false);
+      avatarWindow.setFocusable(true);
       installOverlayNavigationGuard(avatarWindow, 'overlay-reused', 'session-overlay.html');
 
       // Immediately start refilling the pool - don't wait for window setup
@@ -706,11 +781,8 @@ export async function enableSessionOverlay(
       });
 
       avatarWindow.on('closed', () => {
-        state.windows.delete(windowKey);
-        if (state.focusedWindowKey === windowKey) {
-          state.focusedWindowKey = null;
-        }
-        console.log(`[SessionOverlay] Window closed: ${windowKey}`);
+        const removedKey = removeWindowStateForWindow(avatarWindow) ?? windowKey;
+        console.log(`[SessionOverlay] Window closed: ${removedKey}`);
       });
 
       avatarWindow.setAlwaysOnTop(true, getOverlayAlwaysOnTopLevel());
@@ -1017,6 +1089,60 @@ export async function disableSessionOverlay(
     console.error('[SessionOverlay] Failed to disable avatar overlay:', error);
     return { success: false };
   }
+}
+
+export async function disableSessionOverlayByAgentId(
+  mainWindow: BrowserWindow,
+  agentId: string,
+  options: { skipRestore?: boolean } = {}
+): Promise<{ success: boolean; closedCount: number }> {
+  if (!agentId.trim()) {
+    return { success: false, closedCount: 0 };
+  }
+
+  const targets = Array.from(state.windows.values())
+    .filter(ws => ws.agentId === agentId)
+    .map(ws => ws.windowKey);
+
+  let closedCount = 0;
+  for (const key of targets) {
+    const result = await disableSessionOverlay(mainWindow, key, options);
+    if (result.success) {
+      closedCount += 1;
+    }
+  }
+
+  return { success: true, closedCount };
+}
+
+export async function pruneInactiveSessionOverlays(
+  mainWindow: BrowserWindow,
+  activeSessionIds: string[]
+): Promise<{ success: boolean; closedCount: number }> {
+  const activeSet = new Set(
+    activeSessionIds.map(id => (typeof id === 'string' ? id.trim() : '')).filter(Boolean)
+  );
+
+  const staleKeys = Array.from(state.windows.values())
+    .filter(ws => {
+      const sid = typeof ws.sessionId === 'string' ? ws.sessionId.trim() : '';
+      return Boolean(sid) && !activeSet.has(sid);
+    })
+    .map(ws => ws.windowKey);
+
+  let closedCount = 0;
+  for (const key of staleKeys) {
+    const result = await disableSessionOverlay(mainWindow, key, { skipRestore: true });
+    if (result.success) {
+      closedCount += 1;
+    }
+  }
+
+  if (closedCount > 0) {
+    sweepOrphanOverlayWindows();
+  }
+
+  return { success: true, closedCount };
 }
 
 /**
@@ -1657,9 +1783,16 @@ export function forwardSessionEventByAgentId(
   eventType: string,
   payload: unknown
 ): void {
-  // Try pending window first
-  const pendingKey = generateWindowKey(agentId, null);
-  let windowState = state.windows.get(pendingKey);
+  cleanupDestroyedOverlayState();
+
+  // Try pending window first (sessionId not assigned yet).
+  let windowState: AvatarWindowState | undefined;
+  for (const ws of state.windows.values()) {
+    if (ws.agentId === agentId && !ws.sessionId) {
+      windowState = ws;
+      break;
+    }
+  }
 
   // If not found, search by agentId
   if (!windowState) {
@@ -1888,6 +2021,13 @@ function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState 
  * Setup IPC handlers for avatar overlay
  */
 export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
+  const sweepResult = sweepOrphanOverlayWindows();
+  if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
+    console.log(
+      `[SessionOverlay] Swept startup overlays: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
+    );
+  }
+
   // Clean up any existing preloaded windows (prevents duplicates on HMR reload)
   if (state.preloadedWindows.length > 0) {
     console.log(
@@ -2123,7 +2263,9 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
   // Disable avatar overlay mode (specific session/key or all)
   ipcMain.handle('avatar-mode:disable', async (_event, sessionIdOrKey?: string) => {
     try {
-      return await disableSessionOverlay(mainWindow, sessionIdOrKey);
+      const result = await disableSessionOverlay(mainWindow, sessionIdOrKey);
+      sweepOrphanOverlayWindows();
+      return result;
     } catch (error) {
       console.error('[SessionOverlay] IPC avatar-mode:disable error:', error);
       return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
@@ -2737,6 +2879,40 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         forwardSessionEventToOverlay(sessionId, eventType, payload);
       } else if (agentId) {
         forwardSessionEventByAgentId(agentId, eventType, payload);
+      }
+
+      const isStopLikeEvent =
+        eventType === 'session_stop' ||
+        eventType === 'session_finalized' ||
+        eventType === 'stopped' ||
+        eventType === 'session_error';
+
+      if (!isStopLikeEvent) {
+        return;
+      }
+
+      if (sessionId) {
+        void disableSessionOverlay(mainWindow, sessionId, { skipRestore: true })
+          .then(() => {
+            sweepOrphanOverlayWindows();
+          })
+          .catch(error => {
+            console.warn(
+              `[SessionOverlay] Failed to auto-close overlay for stopped session ${sessionId}:`,
+              error
+            );
+          });
+      } else if (agentId) {
+        void disableSessionOverlayByAgentId(mainWindow, agentId, { skipRestore: true })
+          .then(() => {
+            sweepOrphanOverlayWindows();
+          })
+          .catch(error => {
+            console.warn(
+              `[SessionOverlay] Failed to auto-close overlays for stopped agent ${agentId}:`,
+              error
+            );
+          });
       }
     }
   );

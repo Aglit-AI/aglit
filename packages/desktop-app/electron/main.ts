@@ -28,6 +28,8 @@ import {
   enableSessionOverlay,
   broadcastOverlayFocusState,
   disableSessionOverlay,
+  sweepOrphanOverlayWindows,
+  pruneInactiveSessionOverlays,
 } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
@@ -5932,11 +5934,43 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       broadcastOverlayFocusState(false);
     });
     powerMonitor.on('resume', () => {
+      try {
+        const activeSessionIds = getActiveProviderInvocations()
+          .map(inv => inv.sessionId)
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+        void pruneInactiveSessionOverlays(mainWindow, activeSessionIds).catch(error => {
+          console.warn('⚠️ [Main] Failed to prune inactive overlays on resume:', error);
+        });
+        const sweepResult = sweepOrphanOverlayWindows();
+        if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
+          console.log(
+            `[Main] Overlay sweep on resume: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
+          );
+        }
+      } catch (error) {
+        console.warn('⚠️ [Main] Overlay sweep on resume failed:', error);
+      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:resume');
       }
     });
     powerMonitor.on('unlock-screen', () => {
+      try {
+        const activeSessionIds = getActiveProviderInvocations()
+          .map(inv => inv.sessionId)
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
+        void pruneInactiveSessionOverlays(mainWindow, activeSessionIds).catch(error => {
+          console.warn('⚠️ [Main] Failed to prune inactive overlays on unlock:', error);
+        });
+        const sweepResult = sweepOrphanOverlayWindows();
+        if (sweepResult.closedOrphans > 0 || sweepResult.removedStateEntries > 0) {
+          console.log(
+            `[Main] Overlay sweep on unlock: closedOrphans=${sweepResult.closedOrphans}, removedStateEntries=${sweepResult.removedStateEntries}`
+          );
+        }
+      } catch (error) {
+        console.warn('⚠️ [Main] Overlay sweep on unlock failed:', error);
+      }
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system:resume');
       }
