@@ -661,7 +661,7 @@ export async function createRemoteAccessMCPHttpRouter(
 
         // Register tool handlers BEFORE connecting
         // Add initialization handler
-        mcpServer.setRequestHandler(InitializeRequestSchema, async request => {
+        mcpServer.setRequestHandler(InitializeRequestSchema as any, async request => {
           console.log(
             `🔄 [MCP Init] Initialize request received for agent ${agentId}:`,
             request.params
@@ -680,7 +680,7 @@ export async function createRemoteAccessMCPHttpRouter(
           };
         });
 
-        mcpServer.setRequestHandler(ListToolsRequestSchema, async () => {
+        mcpServer.setRequestHandler(ListToolsRequestSchema as any, async () => {
           const availableTools = await toolsProviderService.getAllProviderTools();
           console.log(
             `🔧 [MCP Tools] Agent ${agentId} has ${agentTools.length} configured tools: ${agentTools.join(
@@ -803,7 +803,7 @@ export async function createRemoteAccessMCPHttpRouter(
           return { tools };
         });
 
-        mcpServer.setRequestHandler(CallToolRequestSchema, async request => {
+        mcpServer.setRequestHandler(CallToolRequestSchema as any, async request => {
           const name = request.params.name;
           const rawArgs = (request.params.arguments || {}) as Record<string, any>;
           const {
