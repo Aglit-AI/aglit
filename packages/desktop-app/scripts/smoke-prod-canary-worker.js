@@ -10,9 +10,15 @@
  * - AGLIT_SMOKE_SERVER_PORT
  *
  * Optional env:
- * - AGLIT_SMOKE_OAUTH_PROVIDER (default: gemini)
+ * - AGLIT_SMOKE_OAUTH_PROVIDERS (default: gemini,claude,codex)
+ * - AGLIT_SMOKE_OAUTH_PROVIDER (legacy single-provider override)
  * - AGLIT_SMOKE_OAUTH_MODE (default: relogin)
  * - AGLIT_SMOKE_OAUTH_TIMEOUT_MS
+ * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN (default: 1)
+ * - AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS
+ * - AGLIT_SMOKE_RESET_PROVIDER_AUTH (default: 1)
+ * - AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH (default: 1)
+ * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 1 on macOS, 0 elsewhere)
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
  * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS (default: 1)
  * - AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (default: 180000)
@@ -22,6 +28,7 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const readline = require('readline');
 const net = require('net');
@@ -1449,9 +1456,21 @@ async function waitForSetupTerminalStreamMatch({ host, port, windowId, timeoutMs
 }
 
 async function sendProviderOAuthKickoffSequence({ local, windowId, providerId }) {
-  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-  const isGeminiLike = providerId === 'google' || providerId === 'gemini';
-  const commands = isGeminiLike ? ['', '/auth', ''] : ['/auth'];
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  const isGeminiLike = normalizedProvider === 'google' || normalizedProvider === 'gemini';
+  const isClaudeLike = normalizedProvider === 'anthropic' || normalizedProvider === 'claude';
+  const isCodexLike = normalizedProvider === 'openai' || normalizedProvider === 'codex';
+  const isQwenLike = normalizedProvider === 'qwen';
+  const lineBreak = isClaudeLike ? '\r' : process.platform === 'win32' ? '\r\n' : '\r';
+  const commands = isGeminiLike
+    ? ['', '/auth', '']
+    : isQwenLike
+      ? ['', '', '/auth', 'auth', '']
+      : isClaudeLike
+        ? ['', '', '', '/login', '']
+        : isCodexLike
+          ? ['/login', 'login']
+          : ['/auth'];
   const baseDelayMs = process.platform === 'win32' ? 260 : 180;
   const stepDelayMs = process.platform === 'win32' ? 420 : 300;
 
@@ -1466,7 +1485,7 @@ async function sendProviderOAuthKickoffSequence({ local, windowId, providerId })
     }
   }
 
-  if (isGeminiLike && process.platform === 'win32') {
+  if (!isClaudeLike && isGeminiLike && process.platform === 'win32') {
     await sleep(baseDelayMs + commands.length * stepDelayMs + 700);
     try {
       await writeSetupTerminalInput({ local, windowId, data: lineBreak });
@@ -1476,30 +1495,266 @@ async function sendProviderOAuthKickoffSequence({ local, windowId, providerId })
   }
 }
 
-async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
+function getProviderAuthResetPaths(providerId, smokeUserData) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  if (!smokeUserData) {
+    return [];
+  }
+  if (normalizedProvider === 'gemini') {
+    return [path.join(smokeUserData, 'gemini'), path.join(smokeUserData, '.gemini')];
+  }
+  if (normalizedProvider === 'claude') {
+    return [path.join(smokeUserData, 'claude'), path.join(smokeUserData, '.claude')];
+  }
+  if (normalizedProvider === 'codex') {
+    return [
+      path.join(smokeUserData, 'codex-home'),
+      path.join(smokeUserData, '.codex'),
+      path.join(smokeUserData, '.config', 'codex'),
+    ];
+  }
+  return [];
+}
+
+function getHostProviderAuthResetPaths(providerId) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  const homeDir = os.homedir();
+  if (!homeDir) {
+    return [];
+  }
+  if (normalizedProvider === 'gemini') {
+    return [path.join(homeDir, '.gemini')];
+  }
+  if (normalizedProvider === 'claude') {
+    return [path.join(homeDir, '.claude'), path.join(homeDir, '.claude.json')];
+  }
+  if (normalizedProvider === 'codex') {
+    return [path.join(homeDir, '.codex'), path.join(homeDir, '.config', 'codex')];
+  }
+  return [];
+}
+
+function resetClaudeMacKeychainCredential() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  const username = (() => {
+    try {
+      return os.userInfo().username || '';
+    } catch {
+      return '';
+    }
+  })();
+  if (!username) {
+    return;
+  }
+  const result = spawnSync(
+    'security',
+    ['delete-generic-password', '-s', 'Claude Code-credentials', '-a', username],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+  );
+  if (result.status === 0) {
+    ok('provider OAuth canary removed macOS Claude keychain credential');
+    return;
+  }
+  const detail = `${result.stderr || ''}${result.stdout || ''}`.toLowerCase();
+  if (detail.includes('could not be found') || detail.includes('item not found')) {
+    return;
+  }
+  console.warn(
+    `[smoke-prod-canary-worker] WARN: failed to clear Claude keychain credential: ${
+      (result.stderr || result.stdout || '').trim() || `exit=${result.status}`
+    }`
+  );
+}
+
+function resetProviderAuthState({ providerId, smokeUserData }) {
+  const resetHostProviderAuth =
+    getEnvInteger('AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH', 1, { min: 0, max: 1 }) === 1;
+  const resetClaudeKeychain =
+    process.platform === 'darwin' &&
+    getEnvInteger('AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN', 1, { min: 0, max: 1 }) === 1;
+  const removed = [];
+  const candidates = Array.from(
+    new Set([
+      ...getProviderAuthResetPaths(providerId, smokeUserData),
+      ...(resetHostProviderAuth ? getHostProviderAuthResetPaths(providerId) : []),
+    ])
+  );
+  for (const candidate of candidates) {
+    if (!candidate || !fileExists(candidate)) {
+      continue;
+    }
+    try {
+      fs.rmSync(candidate, { recursive: true, force: true });
+      removed.push(candidate);
+    } catch (error) {
+      fail(
+        `provider OAuth canary failed to reset auth path for ${providerId}: ${candidate} (${
+          error && error.message ? error.message : String(error)
+        })`
+      );
+    }
+  }
+  if (
+    normalizeOAuthProviderId(providerId) === 'claude' &&
+    resetHostProviderAuth &&
+    resetClaudeKeychain
+  ) {
+    resetClaudeMacKeychainCredential();
+  }
+  if (removed.length > 0) {
+    ok(
+      `provider OAuth canary reset auth state for ${providerId}: ${removed
+        .map(entry => `${entry}`)
+        .join(', ')}`
+    );
+  }
+}
+
+async function fetchCliAuthStatusSnapshot({ local, setupHost, setupPort }) {
+  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
+    return await requestJsonOverHttp({
+      host: setupHost,
+      port: setupPort,
+      method: 'GET',
+      pathname: '/system/cli-auth-status',
+    });
+  }
+  return await local.GET('/system/cli-auth-status');
+}
+
+function isProviderLoggedInFromCliSnapshot(providerId, snapshot) {
+  const status = unwrapResponseBody(snapshot) || {};
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  if (normalizedProvider === 'gemini') {
+    return Boolean(status.geminiCodeLoggedIn);
+  }
+  if (normalizedProvider === 'claude') {
+    return Boolean(status.claudeCodeLoggedIn);
+  }
+  if (normalizedProvider === 'codex') {
+    return Boolean(status.codexLoggedIn);
+  }
+  if (normalizedProvider === 'qwen') {
+    return Boolean(status.qwenLoggedIn);
+  }
+  return false;
+}
+
+function getProviderEvidencePaths(providerId, snapshot) {
+  const status = unwrapResponseBody(snapshot) || {};
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  if (normalizedProvider === 'gemini') {
+    return Array.isArray(status.geminiCodeEvidencePaths) ? status.geminiCodeEvidencePaths : [];
+  }
+  if (normalizedProvider === 'claude') {
+    return Array.isArray(status.claudeCodeEvidencePaths) ? status.claudeCodeEvidencePaths : [];
+  }
+  if (normalizedProvider === 'codex') {
+    return Array.isArray(status.codexEvidencePaths) ? status.codexEvidencePaths : [];
+  }
+  if (normalizedProvider === 'qwen') {
+    return Array.isArray(status.qwenEvidencePaths) ? status.qwenEvidencePaths : [];
+  }
+  return [];
+}
+
+async function waitForProviderLoginCompletion({
+  local,
+  setupHost,
+  setupPort,
+  providerId,
+  timeoutMs,
+}) {
+  const deadline = Date.now() + timeoutMs;
+  let lastSnapshot = null;
+  while (Date.now() < deadline) {
+    try {
+      const snapshot = await fetchCliAuthStatusSnapshot({ local, setupHost, setupPort });
+      lastSnapshot = snapshot;
+      if (isProviderLoggedInFromCliSnapshot(providerId, snapshot)) {
+        return { loggedIn: true, snapshot };
+      }
+    } catch {
+      // Ignore transient status read failures and continue polling.
+    }
+    await sleep(2000);
+  }
+  return { loggedIn: false, snapshot: lastSnapshot };
+}
+
+async function runProviderOAuthLaunchCanary({
+  local,
+  setupHost,
+  setupPort,
+  providerIdOverride,
+  smokeUserData: smokeUserDataOverride,
+}) {
   if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
     ok('skipping provider OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
     return;
   }
 
-  const providerId = (process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'gemini').trim().toLowerCase();
+  const providerId = normalizeOAuthProviderId(
+    providerIdOverride || process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'gemini'
+  );
   if (!providerId) {
     fail('provider OAuth canary requires a provider id');
   }
-  const mode = (process.env.AGLIT_SMOKE_OAUTH_MODE || 'relogin').trim().toLowerCase();
-  const requestedMode = mode === 'login' ? 'login' : 'relogin';
-  const timeoutMs = getEnvTimeoutMs(
-    'AGLIT_SMOKE_OAUTH_TIMEOUT_MS',
-    process.platform === 'win32' ? 180_000 : 60_000
-  );
+  if (!SUPPORTED_PROVIDER_SHELL_CANARY_IDS.has(providerId)) {
+    fail(`provider OAuth canary received unsupported provider id: ${providerId}`);
+  }
+  const shouldResetProviderAuth =
+    getEnvInteger('AGLIT_SMOKE_RESET_PROVIDER_AUTH', 1, { min: 0, max: 1 }) === 1;
+  const requireProviderLogin =
+    getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN', 1, { min: 0, max: 1 }) === 1;
   const smokeUserData = (
+    smokeUserDataOverride ||
     process.env.AGLIT_SMOKE_USER_DATA_PATH ||
     process.env.AGLIT_USER_DATA_PATH ||
     ''
   ).trim();
+  if (shouldResetProviderAuth) {
+    resetProviderAuthState({ providerId, smokeUserData });
+  }
+  const mode = (process.env.AGLIT_SMOKE_OAUTH_MODE || 'relogin').trim().toLowerCase();
+  const requestedMode =
+    shouldResetProviderAuth || requireProviderLogin
+      ? 'login'
+      : mode === 'login'
+        ? 'login'
+        : 'relogin';
+  const timeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_OAUTH_TIMEOUT_MS',
+    process.platform === 'win32' ? 180_000 : 60_000
+  );
+  const loginCompletionTimeoutMs = getEnvTimeoutMs(
+    'AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS',
+    process.platform === 'win32' ? 420_000 : 300_000
+  );
   const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
   const authArtifactBaselineMs = isGeminiProvider ? getGeminiAuthArtifactMtimeMs(smokeUserData) : 0;
   const geminiProcessBaselineCount = isGeminiProvider ? getGeminiCliProcessCount() : 0;
+  if (requireProviderLogin && shouldResetProviderAuth) {
+    try {
+      const baselineSnapshot = await fetchCliAuthStatusSnapshot({ local, setupHost, setupPort });
+      if (isProviderLoggedInFromCliSnapshot(providerId, baselineSnapshot)) {
+        const evidence = getProviderEvidencePaths(providerId, baselineSnapshot);
+        fail(
+          `provider OAuth canary reset was insufficient for ${providerId}: provider is still logged in before launch${
+            evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
+          }`
+        );
+      }
+    } catch (error) {
+      fail(
+        `provider OAuth canary failed to verify pre-launch auth state for ${providerId}: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
+  }
 
   let windowId = '';
   const cleanupProviderLoginTerminal = async () => {
@@ -1561,6 +1816,8 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   const hostHints = getProviderOAuthHostHints(providerId);
   const browserLaunchHintPattern =
     /Attempting to open authentication page in your browser|Otherwise navigate to:/i;
+  const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
+  const allowManualKickoff = true;
   const geminiAuthPromptPattern =
     /How would you like to authenticate for this project\?|Login with Google|Enter Gemini API Key/i;
   const readyPattern =
@@ -1599,7 +1856,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     hostHints.length > 0
       ? readyPhaseUrls.find(url => urlMatchesHostHints(url, hostHints))
       : readyPhaseUrls.find(url => !!url);
-  const readyPhaseHasAuthCommand = /(?:^|\n)\s*\/auth\b/i.test(readyPhaseHistory);
+  const readyPhaseHasAuthCommand = /(?:^|\n)\s*\/(?:auth|login)\b/i.test(readyPhaseHistory);
   const readyPhaseHasGeminiAuthPrompt =
     isGeminiProvider && geminiAuthPromptPattern.test(readyPhaseHistory);
 
@@ -1620,12 +1877,13 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   }
 
   const authSequenceAlreadyTriggered = readyPhaseHasAuthCommand || readyPhaseHasGeminiAuthPrompt;
-  if (!authSequenceAlreadyTriggered) {
+  if (allowManualKickoff && !authSequenceAlreadyTriggered) {
     await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
   }
 
-  const shellContextErrorPattern =
-    /'\/auth' is not recognized as an internal or external command|\/auth: command not found/i;
+  const shellContextErrorPattern = isClaudeProvider
+    ? /'\/login' is not recognized as an internal or external command|\/login: command not found/i
+    : /'\/auth' is not recognized as an internal or external command|\/auth: command not found/i;
   const oauthMatch = (plainHistory, rawHistory = '') => {
     if (plainHistory.includes(expectedStubMarker)) {
       return { reason: 'stub-marker' };
@@ -1665,7 +1923,7 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
 
   if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
     let resendTimer = null;
-    if (!authSequenceAlreadyTriggered) {
+    if (allowManualKickoff && !authSequenceAlreadyTriggered) {
       resendTimer = setTimeout(
         () => {
           sendProviderOAuthKickoffSequence({ local, windowId, providerId }).catch(() => {});
@@ -1719,7 +1977,11 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
           }
         }
 
-        if (!resentAuthSequence && Date.now() >= deadline - Math.floor(timeoutMs / 2)) {
+        if (
+          allowManualKickoff &&
+          !resentAuthSequence &&
+          Date.now() >= deadline - Math.floor(timeoutMs / 2)
+        ) {
           resentAuthSequence = true;
           await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
         }
@@ -1738,8 +2000,9 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
   if (matchedReason === 'shell-context-error') {
     const preview = normalizeTerminalText(lastHistory).slice(-5000);
     const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
+    const commandName = isClaudeProvider ? '/login' : '/auth';
     fail(
-      `provider OAuth canary sent /auth while terminal was not in provider CLI state (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
+      `provider OAuth canary sent ${commandName} while terminal was not in provider CLI state (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
     );
   }
 
@@ -1775,6 +2038,34 @@ async function runProviderOAuthLaunchCanary({ local, setupHost, setupPort }) {
     const preview = normalizeTerminalText(lastHistory).slice(-5000);
     fail(
       `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
+    );
+  }
+
+  if (requireProviderLogin) {
+    ok(
+      `provider OAuth canary waiting for completed ${providerId} login (timeout=${loginCompletionTimeoutMs}ms)`
+    );
+    const loginResult = await waitForProviderLoginCompletion({
+      local,
+      setupHost,
+      setupPort,
+      providerId,
+      timeoutMs: loginCompletionTimeoutMs,
+    });
+    if (!loginResult.loggedIn) {
+      const evidence = getProviderEvidencePaths(providerId, loginResult.snapshot);
+      await cleanupProviderLoginTerminal();
+      fail(
+        `provider OAuth canary did not observe completed ${providerId} login within ${loginCompletionTimeoutMs}ms${
+          evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
+        }`
+      );
+    }
+    const evidence = getProviderEvidencePaths(providerId, loginResult.snapshot);
+    ok(
+      `provider OAuth canary confirmed completed ${providerId} login${
+        evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
+      }`
     );
   }
 
@@ -2646,12 +2937,25 @@ async function main() {
     setupPort: discoveredEndpoint.port,
   });
 
-  // Canary for provider OAuth login flow: verify setup terminal reaches an OAuth URL.
-  await runProviderOAuthLaunchCanary({
-    local,
-    setupHost: discoveredEndpoint.host,
-    setupPort: discoveredEndpoint.port,
-  });
+  // Canary for provider OAuth login flow: verify setup terminal reaches OAuth and confirms login.
+  const oauthProviders = parseProviderIdList(
+    process.env.AGLIT_SMOKE_OAUTH_PROVIDERS,
+    process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'gemini,claude,codex'
+  );
+  if (oauthProviders.length === 0) {
+    fail(
+      'provider OAuth canary requires at least one provider (set AGLIT_SMOKE_OAUTH_PROVIDERS or AGLIT_SMOKE_OAUTH_PROVIDER)'
+    );
+  }
+  for (const oauthProviderId of oauthProviders) {
+    await runProviderOAuthLaunchCanary({
+      local,
+      setupHost: discoveredEndpoint.host,
+      setupPort: discoveredEndpoint.port,
+      providerIdOverride: oauthProviderId,
+      smokeUserData,
+    });
+  }
   await runGeminiHelloCanary({ agentId });
   if (geminiChatCanaryOnly) {
     ok('PASS');

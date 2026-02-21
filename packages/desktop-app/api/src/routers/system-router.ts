@@ -625,16 +625,82 @@ export function createSystemRouter(
 
   const determineCodexLoginStatus = (): { loggedIn: boolean; evidencePaths: string[] } => {
     const homeDir = os.homedir();
-    const keywords = ['refresh_token', 'access_token', 'session_token', 'auth_method', 'chatgpt'];
-    const pattern = /(auth|token|session|config)\.(json|toml)$/i;
-    const candidates = [
-      path.join(homeDir, '.codex'),
-      path.join(homeDir, '.codex', 'auth'),
-      path.join(homeDir, '.codex', 'config.toml'),
-      path.join(homeDir, '.config', 'codex'),
+    const codexHomeDir = PathManager.getCodexHomeDir();
+    const codexConfigDir = PathManager.getCodexConfigDir();
+    const codexXdgConfigDir = PathManager.getCodexXdgConfigDir();
+    const keywords = [
+      'refresh_token',
+      'access_token',
+      'session_token',
+      'auth_method',
+      'auth_mode',
+      'chatgpt',
+      'openai_api_key',
     ];
+    const pattern = /(auth|token|session|config)\.(json|toml)$/i;
+    const candidates = Array.from(
+      new Set([
+        path.join(codexHomeDir, '.codex'),
+        path.join(codexHomeDir, '.codex', 'auth'),
+        path.join(codexHomeDir, '.codex', 'config.toml'),
+        path.join(codexHomeDir, '.config', 'codex'),
+        codexConfigDir,
+        codexXdgConfigDir,
+        path.join(homeDir, '.codex'),
+        path.join(homeDir, '.codex', 'auth'),
+        path.join(homeDir, '.codex', 'config.toml'),
+        path.join(homeDir, '.config', 'codex'),
+      ])
+    );
 
     const matches = new Set<string>();
+
+    const explicitAuthFiles = Array.from(
+      new Set([
+        path.join(codexConfigDir, 'auth.json'),
+        path.join(codexHomeDir, '.codex', 'auth.json'),
+        path.join(codexXdgConfigDir, 'auth.json'),
+        path.join(homeDir, '.codex', 'auth.json'),
+        path.join(homeDir, '.config', 'codex', 'auth.json'),
+      ])
+    );
+
+    const hasCodexAuthData = (candidatePath: string): boolean => {
+      try {
+        const raw = fs.readFileSync(candidatePath, 'utf8');
+        if (!raw || raw.trim().length === 0) {
+          return false;
+        }
+        const parsed = JSON.parse(raw);
+        const nestedTokens = parsed?.tokens;
+        const tokenLike =
+          parsed?.refresh_token ||
+          parsed?.access_token ||
+          parsed?.session_token ||
+          nestedTokens?.refresh_token ||
+          nestedTokens?.access_token ||
+          nestedTokens?.id_token;
+        const authMode =
+          (typeof parsed?.auth_mode === 'string' && parsed.auth_mode.trim().length > 0) ||
+          (typeof parsed?.auth_method === 'string' && parsed.auth_method.trim().length > 0);
+        const apiKey =
+          (typeof parsed?.OPENAI_API_KEY === 'string' && parsed.OPENAI_API_KEY.trim().length > 0) ||
+          (typeof parsed?.openai_api_key === 'string' && parsed.openai_api_key.trim().length > 0);
+        return Boolean(tokenLike || authMode || apiKey);
+      } catch {
+        return false;
+      }
+    };
+
+    for (const authFile of explicitAuthFiles) {
+      if (!fs.existsSync(authFile)) {
+        continue;
+      }
+      if (hasCodexAuthData(authFile)) {
+        matches.add(authFile);
+      }
+    }
+
     for (const candidate of candidates) {
       if (!fs.existsSync(candidate)) {
         continue;

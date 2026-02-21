@@ -3,7 +3,11 @@ import type { GoogleToolInput, GoogleToolOutput } from './shared/action-tool-typ
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type GoogleAction = GoogleToolInput['action'] | 'google_login_assist' | 'latest_news';
+type GoogleAction =
+  | GoogleToolInput['action']
+  | 'google_login_assist'
+  | 'latest_news'
+  | 'click_continue_with_google';
 
 type NavigationResult = {
   windowId: string;
@@ -43,6 +47,17 @@ const parseString = (value: unknown): string | undefined => {
   return trimmed ? trimmed : undefined;
 };
 
+const parseIdentifier = (value: unknown): string | undefined => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+};
+
 const parseNumber = (value: unknown): number | undefined => {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return value;
@@ -73,6 +88,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'open_calendar',
     'switch_account',
     'google_login_assist',
+    'click_continue_with_google',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -84,7 +100,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     action,
     query: parseString(raw.query),
     continueUrl: parseString((raw as any).continueUrl),
-    windowId: parseString(raw.windowId),
+    windowId: parseIdentifier(raw.windowId),
     browserType: parseString(raw.browserType) as GoogleToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
     waitMs: waitMs && waitMs >= 0 ? Math.min(waitMs, 10000) : DEFAULT_WAIT_MS,
@@ -110,7 +126,8 @@ const navigateTo = async (
   });
 
   const navResult = unwrapToolResult(navResponse) || {};
-  const windowId = navResult.windowId || input.windowId;
+  const windowId =
+    parseIdentifier(navResult.windowId) || parseIdentifier(navResult.tabId) || input.windowId;
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
@@ -138,7 +155,7 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
   return {
     indexPath: vision?.indexPath,
     indexUri: vision?.indexUri,
-    windowId: window?.windowId || viewResult.windowId,
+    windowId: parseIdentifier(window?.windowId) || parseIdentifier(viewResult.windowId),
   };
 };
 
@@ -162,6 +179,135 @@ const runBrowserScript = async (
     result
   );
 };
+
+const readWindowContext = async (windowId: string): Promise<{ url?: string; title?: string }> =>
+  (await runBrowserScript(
+    windowId,
+    `(() => ({ url: String(location.href || ''), title: String(document.title || '') }))()`,
+    'Read browser window context',
+    8_000
+  )) || {};
+
+const clickContinueWithGoogleButton = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+      const lower = value => normalize(value).toLowerCase();
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const style = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return (
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          !el.hasAttribute('disabled') &&
+          !el.hasAttribute('aria-disabled')
+        );
+      };
+      const selectors = [
+        '[data-provider="google"]',
+        '[data-testid*="google" i]',
+        'button[aria-label*="google" i]',
+        'button',
+        'a[aria-label*="google" i]',
+        'a',
+        'div[role="button"]'
+      ];
+      const matches = label => {
+        const text = lower(label);
+        if (!text || !text.includes('google')) return false;
+        return (
+          text.includes('continue') ||
+          text.includes('sign in') ||
+          text.includes('login') ||
+          text.includes('log in') ||
+          text.includes('use')
+        );
+      };
+      for (const selector of selectors) {
+        let nodes = [];
+        try {
+          nodes = Array.from(document.querySelectorAll(selector));
+        } catch {
+          nodes = [];
+        }
+        for (const node of nodes) {
+          if (!(node instanceof HTMLElement) || !visible(node)) continue;
+          const label = normalize(
+            node.getAttribute('aria-label') ||
+              node.textContent ||
+              node.getAttribute('title') ||
+              node.getAttribute('value') ||
+              ''
+          );
+          if (!matches(label)) continue;
+          node.click();
+          return {
+            ok: true,
+            selector,
+            label,
+            tagName: node.tagName.toLowerCase(),
+            url: String(location.href || ''),
+            title: String(document.title || '')
+          };
+        }
+      }
+      return {
+        ok: false,
+        reason: 'continue_with_google_button_not_found',
+        url: String(location.href || ''),
+        title: String(document.title || '')
+      };
+    })()`,
+    'Click Continue with Google button',
+    12_000
+  );
+
+const inspectGoogleLoginStep = async (windowId: string) =>
+  await runBrowserScript(
+    windowId,
+    `(() => {
+      const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+      const visible = el => {
+        if (!(el instanceof HTMLElement)) return false;
+        const styles = getComputedStyle(el);
+        const rect = el.getBoundingClientRect();
+        return styles.display !== 'none' && styles.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      };
+      const passwordVisible = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+      const emailVisible = Array.from(
+        document.querySelectorAll(
+          'input[type="email"], input#identifierId, input[name="identifier"], input[autocomplete="username"], input[name*="email" i], input[id*="email" i]'
+        )
+      ).some(visible);
+      const errorText = Array.from(
+        document.querySelectorAll('[role="alert"], [aria-live="assertive"], [aria-live="polite"], .o6cuMc, .LXRPh')
+      )
+        .filter(visible)
+        .map(node => normalize(node.textContent || ''))
+        .find(text => /invalid|couldn\\'?t find|could not find|try again|error/i.test(text));
+      const stage = passwordVisible
+        ? 'password_step'
+        : errorText
+          ? 'error'
+          : emailVisible
+            ? 'email_step'
+            : 'next_step';
+      return {
+        stage,
+        passwordVisible,
+        emailVisible,
+        errorText: errorText || null,
+        url: String(location.href || ''),
+        title: String(document.title || '')
+      };
+    })()`,
+    'Inspect Google login step',
+    8_000
+  );
 
 const capturePageHint = async (windowId: string): Promise<PageHint> =>
   (await runBrowserScript(
@@ -262,14 +408,77 @@ const run = async () => {
   } else if (input.action === 'google_login_assist') {
     const continueUrl = input.continueUrl || BASE_URL;
     targetUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`;
+  } else if (input.action === 'click_continue_with_google' && !input.windowId) {
+    throw new Error('windowId is required for click_continue_with_google action.');
   }
 
-  const nav = await navigateTo(targetUrl, input, 'Open Google');
-  logs.push(`Navigated to ${nav.url || targetUrl}`);
+  let nav: NavigationResult;
+  if (input.action === 'click_continue_with_google' && input.windowId) {
+    const context = await readWindowContext(input.windowId);
+    nav = {
+      windowId: input.windowId,
+      url: context.url,
+      title: context.title,
+    };
+    logs.push(`Using existing browser window ${input.windowId}.`);
+  } else {
+    nav = await navigateTo(targetUrl, input, 'Open Google');
+    logs.push(`Navigated to ${nav.url || targetUrl}`);
+  }
+
+  let outputUrl = nav.url || targetUrl;
+  let outputTitle = nav.title;
 
   if (input.waitMs) {
     await sleep(input.waitMs);
     logs.push(`Waited ${input.waitMs}ms for page settle.`);
+  }
+
+  if (input.action === 'click_continue_with_google') {
+    const clickResult = await clickContinueWithGoogleButton(nav.windowId);
+    data.googleLoginClick = clickResult;
+    if (!clickResult?.ok) {
+      throw new Error(
+        clickResult?.reason || 'Unable to find a visible "Continue with Google" button.'
+      );
+    }
+    logs.push(
+      `Clicked Google login button (${String(clickResult?.label || clickResult?.selector || 'unknown')}).`
+    );
+    if (typeof clickResult?.url === 'string' && clickResult.url.trim().length > 0) {
+      outputUrl = clickResult.url;
+    }
+    if (typeof clickResult?.title === 'string' && clickResult.title.trim().length > 0) {
+      outputTitle = clickResult.title;
+    }
+
+    await sleep(Math.max(700, Math.min(input.waitMs || DEFAULT_WAIT_MS, 3500)));
+    const loginProgress = await inspectGoogleLoginStep(nav.windowId);
+    data.loginProgress = loginProgress;
+    data.oauthAssist = {
+      status: 'continue_with_google_clicked',
+      stage: loginProgress?.stage || 'unknown',
+      needsUserAction: true,
+      ready: loginProgress?.stage !== 'error',
+      reason:
+        loginProgress?.stage === 'error'
+          ? loginProgress?.errorText || 'Google login page reported an error'
+          : 'Complete account selection/password/2FA in browser',
+    };
+    logs.push(
+      `Login progress stage: ${String(loginProgress?.stage || 'unknown')}${
+        loginProgress?.errorText ? ` (${loginProgress.errorText})` : ''
+      }.`
+    );
+    if (typeof loginProgress?.url === 'string' && loginProgress.url.trim().length > 0) {
+      outputUrl = loginProgress.url;
+    }
+    if (typeof loginProgress?.title === 'string' && loginProgress.title.trim().length > 0) {
+      outputTitle = loginProgress.title;
+    }
+    if (loginProgress?.stage === 'error') {
+      throw new Error(loginProgress?.errorText || 'Google login flow reported an error.');
+    }
   }
 
   try {
@@ -294,8 +503,8 @@ const run = async () => {
     success: true,
     action: input.action,
     query: input.query,
-    url: nav.url,
-    title: nav.title,
+    url: outputUrl,
+    title: outputTitle,
     windowId: nav.windowId,
     appId: nav.appId,
     capturePath: nav.capturePath,
@@ -305,7 +514,7 @@ const run = async () => {
       ...data,
       logs,
       windowId: nav.windowId,
-      actionUrl: nav.url || targetUrl,
+      actionUrl: outputUrl,
       ...(input.action === 'google_login_assist'
         ? {
             loginAssist: 'google_account_chooser_opened',

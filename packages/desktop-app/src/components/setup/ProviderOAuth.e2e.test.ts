@@ -65,6 +65,25 @@ const handleLine = (line) => {
 
 const start = () => {
   process.stdout.write('AGLIT_TEST_CLI_READY ${provider}\\n');
+  const startupArgs = process.argv
+    .slice(2)
+    .map(arg => String(arg || '').trim().toLowerCase())
+    .filter(Boolean);
+  if (startupArgs.includes('/logout') || startupArgs.includes('logout')) {
+    process.stdout.write('AGLIT_TEST_LOGOUT ${provider}\\n');
+    process.exit(0);
+    return;
+  }
+  if (
+    startupArgs.includes('/login') ||
+    startupArgs.includes('login') ||
+    startupArgs.includes('/auth') ||
+    startupArgs.includes('auth')
+  ) {
+    process.stdout.write(
+      'AGLIT_TEST_OAUTH_OPENED ${provider} https://example.com/oauth/${provider}\\n'
+    );
+  }
   process.stdin.on('data', (chunk) => {
     buffer += chunk;
     const parts = buffer.split(/\\r?\\n/);
@@ -142,6 +161,44 @@ const sendTerminalInput = async (windowId: string, data: string) => {
   });
 };
 
+const buildProviderKickoffCommands = (
+  provider: Provider,
+  mode: 'login' | 'relogin'
+): { lineBreak: string; commands: string[] } => {
+  if (provider === 'claude') {
+    return { lineBreak: '\r', commands: ['', '', '', '/login', ''] };
+  }
+  if (provider === 'gemini') {
+    return { lineBreak: process.platform === 'win32' ? '\r\n' : '\r', commands: ['', '/auth', ''] };
+  }
+  if (provider === 'qwen') {
+    return {
+      lineBreak: process.platform === 'win32' ? '\r\n' : '\r',
+      commands: ['', '', '/auth', 'auth', ''],
+    };
+  }
+  if (provider === 'codex') {
+    return { lineBreak: process.platform === 'win32' ? '\r\n' : '\r', commands: ['login'] };
+  }
+  return {
+    lineBreak: process.platform === 'win32' ? '\r\n' : '\r',
+    commands: mode === 'relogin' ? ['/auth logout', '/auth'] : ['/auth'],
+  };
+};
+
+const kickoffProviderOAuth = async (
+  provider: Provider,
+  windowId: string,
+  mode: 'login' | 'relogin'
+) => {
+  const { lineBreak, commands } = buildProviderKickoffCommands(provider, mode);
+  for (const command of commands) {
+    const payload = command ? `${command}${lineBreak}` : lineBreak;
+    await sendTerminalInput(windowId, payload);
+    await delay(220);
+  }
+};
+
 const waitForTerminalOutput = async (
   windowId: string,
   match: RegExp,
@@ -166,7 +223,7 @@ const waitForTerminalOutput = async (
 };
 
 const testProviderOAuth = async (provider: Provider, stubDir: string) => {
-  const startupDelayMs = provider === 'gemini' ? 5500 : 0;
+  const startupDelayMs = provider === 'gemini' ? 5500 : provider === 'claude' ? 7000 : 0;
   const stubCliPath = createStubCli(provider, stubDir, { startupDelayMs });
 
   const oauthPattern = new RegExp(`AGLIT_TEST_OAUTH_OPENED ${provider}`, 'g');
@@ -178,6 +235,7 @@ const testProviderOAuth = async (provider: Provider, stubDir: string) => {
   }
   console.log(`Login terminal window for ${provider}: ${loginSession.windowId}`);
   await waitForTerminalOutput(loginSession.windowId, readyPattern, 1, 12000);
+  await kickoffProviderOAuth(provider, loginSession.windowId, 'login');
   await waitForTerminalOutput(loginSession.windowId, oauthPattern, 1, 14000);
   await sendTerminalInput(loginSession.windowId, '\u0003');
 
@@ -187,6 +245,7 @@ const testProviderOAuth = async (provider: Provider, stubDir: string) => {
   }
   console.log(`Relogin terminal window for ${provider}: ${reloginSession.windowId}`);
   await waitForTerminalOutput(reloginSession.windowId, readyPattern, 1, 12000);
+  await kickoffProviderOAuth(provider, reloginSession.windowId, 'relogin');
   await waitForTerminalOutput(reloginSession.windowId, oauthPattern, 1, 14000);
   await sendTerminalInput(reloginSession.windowId, '\u0003');
 };

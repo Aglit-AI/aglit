@@ -912,6 +912,14 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
           'Open Google AccountChooser with provided continueUrl so user can complete login and return.',
         tags: ['google', 'oauth', 'login'],
       },
+      {
+        id: 'action_click_continue_with_google',
+        name: 'click_continue_with_google',
+        description: 'Click Continue with Google in current browser window',
+        content:
+          'Use the provided windowId and click the visible Continue/Sign in with Google button without navigating away first, then report the post-click login stage.',
+        tags: ['google', 'oauth', 'login', 'button', 'continue'],
+      },
     ],
   },
   {

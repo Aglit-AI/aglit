@@ -5,7 +5,7 @@
  * - SDK IPC is available
  * - Kokoro TTS via p1_avatar action=speak (file output)
  * - Whisper STT via p1_office tool=transcribe (file mode)
- * - Provider OAuth login terminal flow reaches a browser OAuth URL (Gemini by default)
+ * - Provider OAuth login terminal flow reaches browser OAuth + completes login for Gemini, Claude, and Codex
  * - Voice websocket Whisper path (direct /voice/ws audio streaming -> transcription)
  * - Wake-word smart summon path (direct /voice/ws -> wake_word_detected)
  * - JS custom tools execute in production and can call nested tools via @aglit-ai/sdk
@@ -17,6 +17,8 @@
  * - AGLIT_SMOKE_APP_EXEC_PATH: Path to the packaged app executable (optional on mac if resources root is provided)
  * - AGLIT_SMOKE_USER_DATA_PATH: UserData dir to use (optional; will be created if missing)
  * - AGLIT_RUNTIME_ASSET_BASE_URL: file://.../runtime-assets (recommended to avoid network)
+ * - AGLIT_SMOKE_OAUTH_PROVIDERS: defaults to gemini,claude,codex
+ * - AGLIT_SMOKE_RESET_PROVIDER_AUTH / AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH: defaults to 1
  */
 
 const fs = require('fs');
@@ -428,6 +430,22 @@ async function main() {
         AGLIT_SMOKE_SERVER_PORT: String(serverPort),
         AGLIT_SDK_XPC_ONLY: '0',
         AGLIT_SDK_BYPASS_XPC: '1',
+        AGLIT_SMOKE_OAUTH_PROVIDERS: (
+          process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'gemini,claude,codex'
+        ).trim(),
+        AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN: (
+          process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN || '1'
+        ).trim(),
+        AGLIT_SMOKE_RESET_PROVIDER_AUTH: (
+          process.env.AGLIT_SMOKE_RESET_PROVIDER_AUTH || '1'
+        ).trim(),
+        AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH: (
+          process.env.AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH || '1'
+        ).trim(),
+        AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN: (
+          process.env.AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN ||
+          (process.platform === 'darwin' ? '1' : '0')
+        ).trim(),
       },
       stdio: 'inherit',
     });

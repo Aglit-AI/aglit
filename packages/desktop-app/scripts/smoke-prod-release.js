@@ -6,6 +6,8 @@
  * Runs:
  * 1) scripts/smoke-prod-deps.js (Gemini CLI + cloudflared quick tunnel startup + Whisper/Kokoro)
  * 2) scripts/smoke-prod-canary.js (launch packaged app + SDK IPC + TTS/STT + JS custom tool)
+ *    - Includes strict provider OAuth/login checks for Gemini + Claude + Codex
+ *    - Resets provider auth folders (smoke userData + host home) before each provider check
  *
  * Intended to be invoked by deploy scripts right after packaging.
  */
@@ -62,6 +64,19 @@ function main() {
   const env = {
     ...process.env,
     AGLIT_SMOKE_USER_DATA_PATH: smokeUserData,
+    AGLIT_SMOKE_OAUTH_PROVIDERS: (
+      process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'gemini,claude,codex'
+    ).trim(),
+    AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN: (
+      process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN || '1'
+    ).trim(),
+    AGLIT_SMOKE_RESET_PROVIDER_AUTH: (process.env.AGLIT_SMOKE_RESET_PROVIDER_AUTH || '1').trim(),
+    AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH: (
+      process.env.AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH || '1'
+    ).trim(),
+    AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN: (
+      process.env.AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN || (process.platform === 'darwin' ? '1' : '0')
+    ).trim(),
   };
 
   runStep('prod-deps', depsScript, env);

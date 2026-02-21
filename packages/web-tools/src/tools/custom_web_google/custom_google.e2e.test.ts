@@ -84,6 +84,49 @@ async function invokeTool(payload: Record<string, unknown>) {
   return parsedResult;
 }
 
+async function runBrowserScript(windowId: string, code: string) {
+  const result = await harness.executeCustomTool(
+    'p1_browser',
+    { action: 'execute_javascript', windowId, code },
+    'root-agent',
+    { timeout: TOOL_TIMEOUT_MS }
+  );
+
+  if (!result.success) {
+    throw new Error(result.error || 'p1_browser execute_javascript failed');
+  }
+
+  const parsed = normalizeParsedResult(parseToolResultJson(result));
+  const parsedResult = unwrapNestedResult(parsed);
+  return (
+    parsedResult?.returnValue ??
+    parsedResult?.structuredResponse?.result ??
+    parsedResult?.result ??
+    parsedResult
+  );
+}
+
+async function navigateBrowser(url: string) {
+  const result = await harness.executeCustomTool(
+    'p1_browser',
+    { action: 'navigate', url },
+    'root-agent',
+    { timeout: TOOL_TIMEOUT_MS }
+  );
+
+  if (!result.success) {
+    throw new Error(result.error || 'p1_browser navigate failed');
+  }
+
+  const parsed = normalizeParsedResult(parseToolResultJson(result));
+  const parsedResult = unwrapNestedResult(parsed);
+  const windowId = String(parsedResult?.windowId || parsedResult?.tabId || '');
+  if (!windowId) {
+    throw new Error('p1_browser navigate did not return windowId');
+  }
+  return { windowId, parsedResult };
+}
+
 async function main() {
   console.log('🧪 custom_web_google E2E Tests');
   console.log('='.repeat(40));
@@ -110,6 +153,59 @@ async function main() {
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
+  }
+
+  let oauthWindowId = '';
+  try {
+    const fixtureHtml = `
+      <!doctype html>
+      <html>
+        <body>
+          <button id="continue" aria-label="Continue with Google">Continue with Google</button>
+          <script>
+            window.__aglitGoogleOauthClicks = 0;
+            document.getElementById('continue').addEventListener('click', function () {
+              window.__aglitGoogleOauthClicks = Number(window.__aglitGoogleOauthClicks || 0) + 1;
+            });
+          </script>
+        </body>
+      </html>
+    `;
+    const fixtureUrl = `data:text/html;charset=utf-8,${encodeURIComponent(fixtureHtml)}`;
+    const nav = await navigateBrowser(fixtureUrl);
+    oauthWindowId = nav.windowId;
+
+    const clickResult = await invokeTool({
+      action: 'click_continue_with_google',
+      windowId: oauthWindowId,
+      waitMs: 0,
+    });
+    const clickCount = await runBrowserScript(
+      oauthWindowId,
+      `(() => Number(window.__aglitGoogleOauthClicks || 0))();`
+    );
+
+    const serializedClickResult =
+      typeof clickResult === 'string' ? clickResult : JSON.stringify(clickResult || {});
+    const ok =
+      serializedClickResult.includes('click_continue_with_google') && Number(clickCount) >= 1;
+    results.push({ name: 'click_continue_with_google', passed: ok });
+    console.log(ok ? '✅ click_continue_with_google' : '❌ click_continue_with_google');
+    if (!ok) {
+      console.log('❌ click_continue_with_google result:', clickResult);
+      console.log('❌ click count:', clickCount);
+    }
+  } catch (error) {
+    console.error('❌ click_continue_with_google threw:', error);
+    results.push({ name: 'click_continue_with_google', passed: false });
+  } finally {
+    if (oauthWindowId) {
+      try {
+        await navigateBrowser('about:blank');
+      } catch {
+        // Best effort cleanup.
+      }
+    }
   }
 
   const passed = results.filter(r => r.passed).length;
