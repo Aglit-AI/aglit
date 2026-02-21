@@ -2,7 +2,10 @@ import { CallToolResult } from '@aglit-ai/types';
 import * as path from 'path';
 import { promises as fs } from 'fs';
 import { inject, singleton } from 'tsyringe';
-import mime from 'mime';
+
+const mime = require('mime') as {
+  getType: (value: string) => string | null;
+};
 
 import type { BrowserService } from '../../../../core/browser/browser-automation-service';
 import { BaseBrowserTool, BrowserToolRunResult } from '../../browser/base-browser-tool';

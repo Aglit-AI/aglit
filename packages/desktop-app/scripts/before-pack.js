@@ -431,17 +431,37 @@ function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageNa
           `Run pnpm install from repo root before packaging.`
       );
     }
-    warn(`  ⚠️  Optional package ${packageName} not found at ${sourcePath}`);
+    warn(`  Optional package ${packageName} not found at ${sourcePath}`);
     return;
   }
 
   if (fs.existsSync(targetPath)) {
     const stats = fs.lstatSync(targetPath);
     if (!stats.isSymbolicLink()) {
-      log(`  ✅ ${packageName} already exists`);
-      return;
+      const sourceIdentity = readPackageIdentity(sourcePath);
+      const targetIdentity = readPackageIdentity(targetPath);
+      const isUpToDate =
+        sourceIdentity &&
+        targetIdentity &&
+        sourceIdentity.name === targetIdentity.name &&
+        sourceIdentity.version === targetIdentity.version;
+
+      if (isUpToDate) {
+        log(`  ${packageName} already exists`);
+        return;
+      }
+
+      fs.rmSync(targetPath, { recursive: true, force: true });
+      if (sourceIdentity && targetIdentity) {
+        log(
+          `  Refreshing ${packageName} (${targetIdentity.version || 'unknown'} -> ${sourceIdentity.version || 'unknown'})`
+        );
+      } else {
+        log(`  Refreshing ${packageName} (package metadata changed)`);
+      }
+    } else {
+      fs.rmSync(targetPath, { recursive: true, force: true });
     }
-    fs.rmSync(targetPath, { recursive: true, force: true });
   }
 
   fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -453,7 +473,23 @@ function ensureLocalPackageFromRoot({ projectRoot, packageNodeModules, packageNa
     force: true,
     errorOnExist: false,
   });
-  log(`  ✅ Copied ${packageName}`);
+  log(`  Copied ${packageName}`);
+}
+
+function readPackageIdentity(packageDir) {
+  try {
+    const packageJsonPath = path.join(packageDir, 'package.json');
+    if (!fs.existsSync(packageJsonPath)) {
+      return null;
+    }
+    const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    return {
+      name: typeof packageJson.name === 'string' ? packageJson.name : null,
+      version: typeof packageJson.version === 'string' ? packageJson.version : null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function ensureBundledCloudflaredBinary({ cloudflaredTarget }) {
