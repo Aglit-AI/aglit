@@ -58,7 +58,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const claudeSafetyPromptHandledRef = useRef(false);
   const claudeEnterPromptHandledRef = useRef(false);
   const claudeThemePromptHandledRef = useRef(false);
-  const claudeLoginCommandSentRef = useRef(false);
+  const claudeLoginCommandAttemptsRef = useRef(0);
   const claudeLoginCommandAttemptedAtRef = useRef<number | null>(null);
   const claudeReadyForLoginRef = useRef(false);
   const claudeLoginChoiceConfirmedRef = useRef(false);
@@ -98,7 +98,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     claudeSafetyPromptHandledRef.current = false;
     claudeEnterPromptHandledRef.current = false;
     claudeThemePromptHandledRef.current = false;
-    claudeLoginCommandSentRef.current = false;
+    claudeLoginCommandAttemptsRef.current = 0;
     claudeLoginCommandAttemptedAtRef.current = null;
     claudeReadyForLoginRef.current = false;
     claudeLoginChoiceConfirmedRef.current = false;
@@ -132,25 +132,25 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       if (claudeLoginChoiceConfirmedRef.current || claudeGoogleLoginPromptHandledRef.current) {
         return false;
       }
-      if (claudeLoginCommandSentRef.current) {
+      if (claudeLoginCommandAttemptsRef.current >= 5) {
         return false;
       }
 
       const now = Date.now();
       if (
         claudeLoginCommandAttemptedAtRef.current &&
-        now - claudeLoginCommandAttemptedAtRef.current < 3000
+        now - claudeLoginCommandAttemptedAtRef.current < 2200
       ) {
         return false;
       }
 
-      claudeLoginCommandSentRef.current = true;
+      claudeLoginCommandAttemptsRef.current += 1;
       claudeLoginCommandAttemptedAtRef.current = now;
       claudeReadyForLoginRef.current = false;
       terminalState.sendInput(`/login${claudeLineBreak}`);
       providerAuthDebugLog(() => [
         '[ProviderAuth] Sent /login command',
-        { mode: authState.mode, reason },
+        { mode: authState.mode, reason, attempts: claudeLoginCommandAttemptsRef.current },
       ]);
       return true;
     },
@@ -224,6 +224,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
+      !sawOauthPromptRef.current &&
       !claudeThemePromptHandledRef.current &&
       (promptChunk.includes('dark mode') ||
         promptChunk.includes('light mode') ||
@@ -250,6 +251,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
+      !sawOauthPromptRef.current &&
       !claudeSafetyPromptHandledRef.current &&
       (promptChunk.includes('quick safety check') ||
         promptChunk.includes('is this a project you created'))
@@ -272,6 +274,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
+      !sawOauthPromptRef.current &&
       !claudeEnterPromptHandledRef.current &&
       (promptChunk.includes('press enter') ||
         promptChunk.includes('press return') ||
@@ -290,6 +293,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
+      !sawOauthPromptRef.current &&
       !claudeLoginChoiceConfirmedRef.current &&
       isClaudeLoginChoicePrompt(promptChunk, promptCompactChunk)
     ) {
@@ -305,6 +309,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
+      !sawOauthPromptRef.current &&
       !claudeGoogleLoginPromptHandledRef.current &&
       isClaudeGoogleLoginPrompt(promptChunk, promptCompactChunk)
     ) {
@@ -321,8 +326,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
-      !claudeRescueAttemptedRef.current &&
       !sawOauthPromptRef.current &&
+      !claudeRescueAttemptedRef.current &&
       authStartedAtRef.current &&
       Date.now() - authStartedAtRef.current > 9000 &&
       (promptChunk.includes('welcome to claude') ||
@@ -374,7 +379,11 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       }, 250);
     }
 
-    if (authState.provider === 'claude' && claudeReadyForLoginRef.current) {
+    if (
+      authState.provider === 'claude' &&
+      !sawOauthPromptRef.current &&
+      claudeReadyForLoginRef.current
+    ) {
       setTimeout(() => {
         const sent = maybeSendClaudeLoginCommand('ready-prompt');
         if (sent) {
@@ -439,7 +448,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       claudeSafetyPromptHandledRef.current = false;
       claudeEnterPromptHandledRef.current = false;
       claudeThemePromptHandledRef.current = false;
-      claudeLoginCommandSentRef.current = false;
+      claudeLoginCommandAttemptsRef.current = 0;
       claudeLoginCommandAttemptedAtRef.current = null;
       claudeReadyForLoginRef.current = false;
       claudeLoginChoiceConfirmedRef.current = false;
@@ -770,6 +779,42 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     }, 12000);
 
     return () => clearTimeout(rescueTimer);
+  }, [
+    authState.provider,
+    authState.status,
+    authState.terminalSessionId,
+    enabled,
+    maybeSendClaudeLoginCommand,
+    terminalState.sendInput,
+  ]);
+
+  useEffect(() => {
+    if (
+      !enabled ||
+      authState.provider !== 'claude' ||
+      authState.status !== 'waiting' ||
+      !authState.terminalSessionId
+    ) {
+      return;
+    }
+
+    // Claude occasionally ignores the first /login while the first-run prompt
+    // pipeline is still settling. Re-issue /login on a bounded cadence until
+    // OAuth prompt evidence appears.
+    const kickInterval = setInterval(() => {
+      if (
+        !enabled ||
+        sawOauthPromptRef.current ||
+        claudeLoginChoiceConfirmedRef.current ||
+        claudeGoogleLoginPromptHandledRef.current
+      ) {
+        return;
+      }
+      terminalState.sendInput(claudeLineBreak);
+      void maybeSendClaudeLoginCommand('scheduled-kick');
+    }, 3500);
+
+    return () => clearInterval(kickInterval);
   }, [
     authState.provider,
     authState.status,

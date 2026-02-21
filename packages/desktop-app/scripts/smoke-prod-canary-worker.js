@@ -24,6 +24,7 @@
  * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE (default: 1)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE (default: 1)
  * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE (default: 1)
+ * - AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK (default: 0; when 1, allow direct browser navigate from terminal URL)
  * - AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E (default: 1)
@@ -2345,11 +2346,12 @@ function providerRequiresAuthorizeButtonClick(providerId) {
 }
 
 function providerAllowsOauthNavigateFallback(providerId) {
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  void providerId;
   return (
-    normalizedProvider === 'gemini' ||
-    normalizedProvider === 'claude' ||
-    normalizedProvider === 'codex'
+    getEnvInteger('AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK', 0, {
+      min: 0,
+      max: 1,
+    }) === 1
   );
 }
 
