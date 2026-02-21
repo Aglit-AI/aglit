@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
@@ -52,14 +53,17 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const reloginAwaitingLogoutRef = useRef(false);
   const authStartedAtRef = useRef<number | null>(null);
   const firstOutputAtRef = useRef<number | null>(null);
+  const terminalPromptBufferRef = useRef('');
   const sawOauthPromptRef = useRef(false);
   const claudeSafetyPromptHandledRef = useRef(false);
   const claudeEnterPromptHandledRef = useRef(false);
   const claudeThemePromptHandledRef = useRef(false);
   const claudeLoginCommandSentRef = useRef(false);
+  const claudeLoginCommandAttemptedAtRef = useRef<number | null>(null);
   const claudeReadyForLoginRef = useRef(false);
   const claudeLoginChoiceConfirmedRef = useRef(false);
   const claudeGoogleLoginPromptHandledRef = useRef(false);
+  const claudeRescueAttemptedRef = useRef(false);
   const authDialogConfirmedRef = useRef(false);
   const skipAuthSequenceRef = useRef(false);
   const launchToastShownRef = useRef(false);
@@ -89,14 +93,17 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     reloginAwaitingLogoutRef.current = false;
     authStartedAtRef.current = null;
     firstOutputAtRef.current = null;
+    terminalPromptBufferRef.current = '';
     sawOauthPromptRef.current = false;
     claudeSafetyPromptHandledRef.current = false;
     claudeEnterPromptHandledRef.current = false;
     claudeThemePromptHandledRef.current = false;
     claudeLoginCommandSentRef.current = false;
+    claudeLoginCommandAttemptedAtRef.current = null;
     claudeReadyForLoginRef.current = false;
     claudeLoginChoiceConfirmedRef.current = false;
     claudeGoogleLoginPromptHandledRef.current = false;
+    claudeRescueAttemptedRef.current = false;
     authDialogConfirmedRef.current = false;
     skipAuthSequenceRef.current = false;
     launchToastShownRef.current = false;
@@ -114,6 +121,42 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     enabled: enabled && Boolean(authState.terminalSessionId),
   });
 
+  const maybeSendClaudeLoginCommand = useCallback(
+    (reason: string): boolean => {
+      if (!enabled) {
+        return false;
+      }
+      if (sawOauthPromptRef.current) {
+        return false;
+      }
+      if (claudeLoginChoiceConfirmedRef.current || claudeGoogleLoginPromptHandledRef.current) {
+        return false;
+      }
+      if (claudeLoginCommandSentRef.current) {
+        return false;
+      }
+
+      const now = Date.now();
+      if (
+        claudeLoginCommandAttemptedAtRef.current &&
+        now - claudeLoginCommandAttemptedAtRef.current < 3000
+      ) {
+        return false;
+      }
+
+      claudeLoginCommandSentRef.current = true;
+      claudeLoginCommandAttemptedAtRef.current = now;
+      claudeReadyForLoginRef.current = false;
+      terminalState.sendInput(`/login${claudeLineBreak}`);
+      providerAuthDebugLog(() => [
+        '[ProviderAuth] Sent /login command',
+        { mode: authState.mode, reason },
+      ]);
+      return true;
+    },
+    [authState.mode, enabled, terminalState.sendInput]
+  );
+
   useEffect(() => {
     if (!terminalState.lastChunk || terminalState.lastChunkRevision === 0) {
       return;
@@ -121,9 +164,12 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (!firstOutputAtRef.current) {
       firstOutputAtRef.current = Date.now();
     }
-    const { normalized, chunk, compactChunk } = normalizeProviderAuthTerminalChunk(
-      terminalState.lastChunk
-    );
+    const { normalized, chunk } = normalizeProviderAuthTerminalChunk(terminalState.lastChunk);
+    const promptBuffer = `${terminalPromptBufferRef.current} ${chunk}`.trim();
+    terminalPromptBufferRef.current =
+      promptBuffer.length > 5000 ? promptBuffer.slice(promptBuffer.length - 5000) : promptBuffer;
+    const promptChunk = terminalPromptBufferRef.current;
+    const promptCompactChunk = promptChunk.replace(/\s+/g, '');
     console.info(
       `[ProviderAuth] Terminal output ${JSON.stringify({
         provider: authState.provider,
@@ -132,15 +178,16 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       })}`
     );
     if (
-      chunk.includes('http://') ||
-      chunk.includes('https://') ||
-      chunk.includes('open your browser') ||
-      chunk.includes('open the browser') ||
-      chunk.includes('opening browser to sign in') ||
-      chunk.includes('navigate to this url') ||
-      chunk.includes('authorize')
+      promptChunk.includes('http://') ||
+      promptChunk.includes('https://') ||
+      promptChunk.includes('open your browser') ||
+      promptChunk.includes('open the browser') ||
+      promptChunk.includes('opening browser to sign in') ||
+      promptChunk.includes('navigate to this url') ||
+      promptChunk.includes('authorize')
     ) {
       sawOauthPromptRef.current = true;
+      claudeReadyForLoginRef.current = false;
       providerAuthDebugLog(() => [
         '[ProviderAuth] OAuth prompt detected from terminal output',
         { provider: authState.provider, mode: authState.mode },
@@ -149,8 +196,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'gemini' &&
-      (chunk.includes('do you want to continue') ||
-        chunk.includes('opening authentication page in your browser'))
+      (promptChunk.includes('do you want to continue') ||
+        promptChunk.includes('opening authentication page in your browser'))
     ) {
       setTimeout(() => {
         if (!enabled) {
@@ -166,17 +213,10 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (authState.provider === 'claude') {
       if (
-        chunk.includes('press enter') ||
-        chunk.includes('press return') ||
-        chunk.includes('hit enter') ||
-        chunk.includes('continue') ||
-        chunk.includes('ready') ||
-        chunk.includes('type /login') ||
-        chunk.includes('run /login') ||
-        chunk.includes('use /login') ||
-        chunk.includes('log in') ||
-        chunk.includes('login to continue') ||
-        chunk.includes('claude>')
+        promptChunk.includes('type /login') ||
+        promptChunk.includes('run /login') ||
+        promptChunk.includes('use /login') ||
+        promptChunk.includes('claude>')
       ) {
         claudeReadyForLoginRef.current = true;
       }
@@ -185,41 +225,34 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (
       authState.provider === 'claude' &&
       !claudeThemePromptHandledRef.current &&
-      (chunk.includes('dark mode') ||
-        chunk.includes('light mode') ||
-        chunk.includes('colorblind') ||
-        chunk.includes('syntax highlighting available only in native build') ||
-        compactChunk.includes('choosethetextstylethatlooksbestwithyourterminal') ||
-        compactChunk.includes('syntaxhighlightingavailableonlyinnativebuild') ||
-        compactChunk.includes('welcometoclaudecode'))
+      (promptChunk.includes('dark mode') ||
+        promptChunk.includes('light mode') ||
+        promptChunk.includes('colorblind') ||
+        promptChunk.includes('syntax highlighting available only in native build') ||
+        promptCompactChunk.includes('choosethetextstylethatlooksbestwithyourterminal') ||
+        promptCompactChunk.includes('syntaxhighlightingavailableonlyinnativebuild') ||
+        promptCompactChunk.includes('welcometoclaudecode'))
     ) {
       claudeThemePromptHandledRef.current = true;
-      // Newer Claude CLI can block at first-run appearance prompts before /login is accepted.
-      // Confirm defaults, then trigger /login explicitly.
+      // Newer Claude CLI can block at first-run appearance prompts.
+      // Confirm defaults and continue through native login choices before issuing /login again.
       setTimeout(() => {
         if (!enabled) {
           return;
         }
         terminalState.sendInput(claudeLineBreak);
-        setTimeout(() => {
-          if (!enabled) {
-            return;
-          }
-          claudeLoginCommandSentRef.current = false;
-          claudeReadyForLoginRef.current = true;
-          terminalState.sendInput(`/login${claudeLineBreak}`);
-          providerAuthDebugLog(() => [
-            '[ProviderAuth] Handled Claude first-run theme prompt and sent /login',
-            { mode: authState.mode },
-          ]);
-        }, 700);
+        providerAuthDebugLog(() => [
+          '[ProviderAuth] Handled Claude first-run theme prompt',
+          { mode: authState.mode },
+        ]);
       }, 250);
     }
 
     if (
       authState.provider === 'claude' &&
       !claudeSafetyPromptHandledRef.current &&
-      (chunk.includes('quick safety check') || chunk.includes('is this a project you created'))
+      (promptChunk.includes('quick safety check') ||
+        promptChunk.includes('is this a project you created'))
     ) {
       claudeSafetyPromptHandledRef.current = true;
       setTimeout(() => {
@@ -234,32 +267,16 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           terminalState.sendInput(claudeLineBreak);
         }, 200);
         console.info('[ProviderAuth] Auto-confirmed Claude safety prompt');
-        if (!claudeLoginCommandSentRef.current) {
-          setTimeout(() => {
-            if (!enabled || claudeLoginCommandSentRef.current) {
-              return;
-            }
-            claudeLoginCommandSentRef.current = true;
-            terminalState.sendInput(`/login${claudeLineBreak}`);
-            setTimeout(() => {
-              if (!enabled) {
-                return;
-              }
-              terminalState.sendInput(claudeLineBreak);
-            }, 400);
-            console.warn('[ProviderAuth] Sent /login after Claude safety prompt');
-          }, 1200);
-        }
       }, 300);
     }
 
     if (
       authState.provider === 'claude' &&
       !claudeEnterPromptHandledRef.current &&
-      (chunk.includes('press enter') ||
-        chunk.includes('press return') ||
-        chunk.includes('hit enter') ||
-        chunk.includes('continue to proceed'))
+      (promptChunk.includes('press enter') ||
+        promptChunk.includes('press return') ||
+        promptChunk.includes('hit enter') ||
+        promptChunk.includes('continue to proceed'))
     ) {
       claudeEnterPromptHandledRef.current = true;
       setTimeout(() => {
@@ -274,7 +291,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (
       authState.provider === 'claude' &&
       !claudeLoginChoiceConfirmedRef.current &&
-      isClaudeLoginChoicePrompt(chunk, compactChunk)
+      isClaudeLoginChoicePrompt(promptChunk, promptCompactChunk)
     ) {
       claudeLoginChoiceConfirmedRef.current = true;
       setTimeout(() => {
@@ -289,13 +306,14 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     if (
       authState.provider === 'claude' &&
       !claudeGoogleLoginPromptHandledRef.current &&
-      isClaudeGoogleLoginPrompt(chunk, compactChunk)
+      isClaudeGoogleLoginPrompt(promptChunk, promptCompactChunk)
     ) {
       claudeGoogleLoginPromptHandledRef.current = true;
       setTimeout(() => {
         if (!enabled) {
           return;
         }
+        claudeReadyForLoginRef.current = false;
         terminalState.sendInput(claudeLineBreak);
         console.warn('[ProviderAuth] Confirmed Claude Google login option with Enter');
       }, 300);
@@ -303,16 +321,65 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
     if (
       authState.provider === 'claude' &&
-      !claudeLoginCommandSentRef.current &&
-      claudeReadyForLoginRef.current
+      !claudeRescueAttemptedRef.current &&
+      !sawOauthPromptRef.current &&
+      authStartedAtRef.current &&
+      Date.now() - authStartedAtRef.current > 9000 &&
+      (promptChunk.includes('welcome to claude') ||
+        promptChunk.includes("let's get started") ||
+        promptChunk.includes('choose the text style') ||
+        promptChunk.includes('dark mode') ||
+        promptChunk.includes('light mode') ||
+        promptChunk.includes('select login method') ||
+        promptChunk.includes('continue with google'))
     ) {
-      claudeLoginCommandSentRef.current = true;
+      claudeRescueAttemptedRef.current = true;
+      console.warn('[ProviderAuth] Claude auth rescue triggered from terminal prompt heuristics');
+      providerAuthDebugLog(() => [
+        '[ProviderAuth] Claude auth rescue triggered',
+        { mode: authState.mode },
+      ]);
       setTimeout(() => {
         if (!enabled) {
           return;
         }
-        terminalState.sendInput(`/login${claudeLineBreak}`);
-        console.info('[ProviderAuth] Sent /login after Claude prompt');
+        terminalState.sendInput(claudeLineBreak);
+        setTimeout(() => {
+          if (
+            !enabled ||
+            sawOauthPromptRef.current ||
+            claudeLoginChoiceConfirmedRef.current ||
+            claudeGoogleLoginPromptHandledRef.current
+          ) {
+            return;
+          }
+          const loginPrompt = terminalPromptBufferRef.current;
+          if (
+            loginPrompt.includes('type /login') ||
+            loginPrompt.includes('run /login') ||
+            loginPrompt.includes('use /login') ||
+            loginPrompt.includes('claude>')
+          ) {
+            const sent = maybeSendClaudeLoginCommand('rescue-heuristics');
+            if (sent) {
+              setTimeout(() => {
+                if (!enabled || sawOauthPromptRef.current) {
+                  return;
+                }
+                terminalState.sendInput(claudeLineBreak);
+              }, 350);
+            }
+          }
+        }, 850);
+      }, 250);
+    }
+
+    if (authState.provider === 'claude' && claudeReadyForLoginRef.current) {
+      setTimeout(() => {
+        const sent = maybeSendClaudeLoginCommand('ready-prompt');
+        if (sent) {
+          console.info('[ProviderAuth] Sent /login after Claude prompt');
+        }
       }, 300);
     }
 
@@ -329,7 +396,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         'login with google',
         'qwen oauth',
       ];
-      if (authDialogHints.some(hint => chunk.includes(hint))) {
+      if (authDialogHints.some(hint => promptChunk.includes(hint))) {
         authDialogConfirmedRef.current = true;
         providerAuthDebugLog(() => [
           '[ProviderAuth] Auto-confirming auth dialog selection',
@@ -348,6 +415,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     authState.provider,
     enabled,
     lineBreak,
+    maybeSendClaudeLoginCommand,
     terminalState.lastChunk,
     terminalState.lastChunkRevision,
     terminalState.sendInput,
@@ -365,9 +433,21 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       // Only Codex has an explicit logout+login sequence; other providers re-auth in-place.
       reloginAwaitingLogoutRef.current = mode === 'relogin' && provider === 'codex';
       authStartedAtRef.current = Date.now();
+      firstOutputAtRef.current = null;
+      terminalPromptBufferRef.current = '';
       sawOauthPromptRef.current = false;
+      claudeSafetyPromptHandledRef.current = false;
+      claudeEnterPromptHandledRef.current = false;
+      claudeThemePromptHandledRef.current = false;
+      claudeLoginCommandSentRef.current = false;
+      claudeLoginCommandAttemptedAtRef.current = null;
+      claudeReadyForLoginRef.current = false;
+      claudeLoginChoiceConfirmedRef.current = false;
+      claudeGoogleLoginPromptHandledRef.current = false;
+      claudeRescueAttemptedRef.current = false;
       authDialogConfirmedRef.current = false;
-      skipAuthSequenceRef.current = provider === 'codex';
+      // Claude auth is prompt-driven; avoid sending eager /login commands before the CLI is ready.
+      skipAuthSequenceRef.current = provider === 'codex' || provider === 'claude';
       setAuthState({
         provider,
         mode,
@@ -555,13 +635,20 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
       if (authState.provider === 'claude') {
         const fallbackTimer = setTimeout(() => {
-          if (!enabled || claudeLoginCommandSentRef.current || claudeReadyForLoginRef.current) {
+          if (
+            !enabled ||
+            sawOauthPromptRef.current ||
+            claudeLoginChoiceConfirmedRef.current ||
+            claudeGoogleLoginPromptHandledRef.current
+          ) {
             return;
           }
-          claudeLoginCommandSentRef.current = true;
-          terminalState.sendInput(`/login${claudeLineBreak}`);
+          const sent = maybeSendClaudeLoginCommand('priming-fallback');
+          if (!sent) {
+            return;
+          }
           setTimeout(() => {
-            if (!enabled) {
+            if (!enabled || sawOauthPromptRef.current) {
               return;
             }
             terminalState.sendInput(claudeLineBreak);
@@ -592,6 +679,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       clearAuthSequenceTimer,
       enabled,
       lineBreak,
+      maybeSendClaudeLoginCommand,
       terminalState.sendInput,
     ]
   );
@@ -632,6 +720,63 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     enabled,
     sendAuthSequence,
     terminalState.lastChunkRevision,
+  ]);
+
+  useEffect(() => {
+    if (
+      !enabled ||
+      authState.provider !== 'claude' ||
+      authState.status !== 'waiting' ||
+      !authState.terminalSessionId
+    ) {
+      return;
+    }
+
+    const rescueTimer = setTimeout(() => {
+      if (!enabled || claudeRescueAttemptedRef.current || sawOauthPromptRef.current) {
+        return;
+      }
+      claudeRescueAttemptedRef.current = true;
+      console.warn('[ProviderAuth] Claude auth timed rescue triggered');
+      providerAuthDebugLog(() => ['[ProviderAuth] Claude auth timed rescue triggered']);
+      terminalState.sendInput(claudeLineBreak);
+      setTimeout(() => {
+        if (
+          !enabled ||
+          sawOauthPromptRef.current ||
+          claudeLoginChoiceConfirmedRef.current ||
+          claudeGoogleLoginPromptHandledRef.current
+        ) {
+          return;
+        }
+        const loginPrompt = terminalPromptBufferRef.current;
+        if (
+          loginPrompt.includes('type /login') ||
+          loginPrompt.includes('run /login') ||
+          loginPrompt.includes('use /login') ||
+          loginPrompt.includes('claude>')
+        ) {
+          const sent = maybeSendClaudeLoginCommand('timed-rescue');
+          if (sent) {
+            setTimeout(() => {
+              if (!enabled || sawOauthPromptRef.current) {
+                return;
+              }
+              terminalState.sendInput(claudeLineBreak);
+            }, 350);
+          }
+        }
+      }, 900);
+    }, 12000);
+
+    return () => clearTimeout(rescueTimer);
+  }, [
+    authState.provider,
+    authState.status,
+    authState.terminalSessionId,
+    enabled,
+    maybeSendClaudeLoginCommand,
+    terminalState.sendInput,
   ]);
 
   useEffect(() => {

@@ -1,3 +1,4 @@
+/* eslint-disable no-control-regex */
 export const stripAnsiSequences = (value: string): string =>
   value
     .replace(/\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g, '')
