@@ -228,6 +228,9 @@ module.exports = async function beforePack(context) {
     { name: '@anthropic-ai/claude-code', required: true },
     { name: '@openai/codex', required: true },
     { name: '@qwen-code/qwen-code', required: true },
+    { name: 'playwright', required: true },
+    { name: 'playwright-core', required: true },
+    { name: 'playwright-extra', required: true },
   ];
 
   for (const pkg of requiredRuntimePackages) {

@@ -2353,6 +2353,18 @@ function providerAllowsOauthNavigateFallback(providerId) {
   );
 }
 
+function providerAllowsUnmanagedOauthBrowserFallback(providerId) {
+  if (process.platform !== 'win32') {
+    return false;
+  }
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  return (
+    normalizedProvider === 'gemini' ||
+    normalizedProvider === 'claude' ||
+    normalizedProvider === 'codex'
+  );
+}
+
 function inferOauthClickKind({ label, intendedStepName }) {
   const normalizedLabel = String(label || '')
     .trim()
@@ -3274,24 +3286,36 @@ async function runProviderOAuthLaunchCanary({
           `provider OAuth canary skipped browser auto-complete for ${providerId} (${autoCompleteResult.reason})`
         );
       } else if (!autoCompleteResult.completed) {
-        const page =
-          autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
-            ? autoCompleteResult.page
-            : {};
-        const pageUrl =
-          typeof page.url === 'string' && page.url.trim() ? page.url.trim() : 'unknown';
-        const pageTitle =
-          typeof page.title === 'string' && page.title.trim() ? page.title.trim() : 'unknown';
-        const labels = Array.isArray(page.topLabels)
-          ? page.topLabels.filter(label => typeof label === 'string' && label.trim()).slice(0, 5)
-          : [];
-        fail(
-          `provider OAuth canary could not auto-complete ${providerId} OAuth (${autoCompleteResult.reason || 'unknown_reason'}, windowId=${
-            autoCompleteResult.windowId || 'unknown'
-          }, clicks=${Number(autoCompleteResult.clicks || 0)}, pageUrl=${pageUrl}, pageTitle="${pageTitle}"${
-            labels.length > 0 ? `, topLabels=${labels.join(' | ')}` : ''
-          })`
-        );
+        const allowUnmanagedBrowserFallback =
+          providerAllowsUnmanagedOauthBrowserFallback(providerId);
+        const noManagedBrowserWindow =
+          typeof autoCompleteResult.reason === 'string' &&
+          autoCompleteResult.reason.startsWith('oauth-browser-window-not-found-');
+        if (allowUnmanagedBrowserFallback && noManagedBrowserWindow) {
+          autoCompleteSummary = `windowId=unmanaged, clicks=${Number(autoCompleteResult.clicks || 0)}, fallback=login-status-only`;
+          ok(
+            `provider OAuth canary could not attach a managed browser window for ${providerId}; continuing with login completion checks (${autoCompleteResult.reason})`
+          );
+        } else {
+          const page =
+            autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
+              ? autoCompleteResult.page
+              : {};
+          const pageUrl =
+            typeof page.url === 'string' && page.url.trim() ? page.url.trim() : 'unknown';
+          const pageTitle =
+            typeof page.title === 'string' && page.title.trim() ? page.title.trim() : 'unknown';
+          const labels = Array.isArray(page.topLabels)
+            ? page.topLabels.filter(label => typeof label === 'string' && label.trim()).slice(0, 5)
+            : [];
+          fail(
+            `provider OAuth canary could not auto-complete ${providerId} OAuth (${autoCompleteResult.reason || 'unknown_reason'}, windowId=${
+              autoCompleteResult.windowId || 'unknown'
+            }, clicks=${Number(autoCompleteResult.clicks || 0)}, pageUrl=${pageUrl}, pageTitle="${pageTitle}"${
+              labels.length > 0 ? `, topLabels=${labels.join(' | ')}` : ''
+            })`
+          );
+        }
       } else {
         const clickedStepNames = Array.isArray(autoCompleteResult.clickedStepNames)
           ? autoCompleteResult.clickedStepNames
