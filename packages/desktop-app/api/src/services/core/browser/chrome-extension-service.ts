@@ -905,6 +905,8 @@ export class ChromeExtensionService {
     const normalized = this.normalizePathForComparison(candidate);
     return (
       normalized.includes('/aglit ai') ||
+      normalized.includes('/aglit-smoke-release-userdata') ||
+      normalized.includes('/aglit smoke release userdata') ||
       normalized.includes('/aglit-smoke-canary-userdata') ||
       normalized.includes('/aglit smoke canary userdata')
     );
@@ -963,6 +965,59 @@ export class ChromeExtensionService {
     matches: Array<{ port: number; probe: NativeHostProbeResult }>
   ): number {
     return [...matches].sort((a, b) => a.port - b.port)[0].port;
+  }
+
+  private getTrustedAglitUserDataPathPriority(
+    candidate: string | null | undefined,
+    expectedUserDataPath: string
+  ): number {
+    if (!candidate || typeof candidate !== 'string') {
+      return 0;
+    }
+    const normalized = this.normalizePathForComparison(candidate);
+    if (normalized === expectedUserDataPath) {
+      return 1000;
+    }
+    if (normalized.includes('/aglit ai')) {
+      return 800;
+    }
+    if (normalized.includes('/aglit-smoke-canary-userdata')) {
+      return 600;
+    }
+    if (normalized.includes('/aglit smoke canary userdata')) {
+      return 590;
+    }
+    if (normalized.includes('/aglit-smoke-release-userdata')) {
+      return 500;
+    }
+    if (normalized.includes('/aglit smoke release userdata')) {
+      return 490;
+    }
+    return 100;
+  }
+
+  private chooseBestTrustedNativeHostMatch(
+    matches: Array<{ port: number; probe: NativeHostProbeResult }>,
+    expectedUserDataPath: string
+  ): { port: number; probe: NativeHostProbeResult } | null {
+    if (!Array.isArray(matches) || matches.length === 0) {
+      return null;
+    }
+    const ranked = [...matches].sort((a, b) => {
+      const scoreA = this.getTrustedAglitUserDataPathPriority(
+        a.probe.userDataPath,
+        expectedUserDataPath
+      );
+      const scoreB = this.getTrustedAglitUserDataPathPriority(
+        b.probe.userDataPath,
+        expectedUserDataPath
+      );
+      if (scoreB !== scoreA) {
+        return scoreB - scoreA;
+      }
+      return a.port - b.port;
+    });
+    return ranked[0] ?? null;
   }
 
   private async resolveNativeHostPort(): Promise<number | null> {
@@ -1107,21 +1162,25 @@ export class ChromeExtensionService {
       });
 
       if (trustedPreferredMatches.length > 0) {
-        const trustedPaths = new Set(
-          trustedPreferredMatches.map(({ probe }) =>
-            this.normalizePathForComparison(probe.userDataPath as string)
-          )
+        const selectedMatch = this.chooseBestTrustedNativeHostMatch(
+          trustedPreferredMatches,
+          expectedUserDataPath
         );
-        if (trustedPaths.size === 1) {
-          const selectedPort = this.chooseDeterministicPort(trustedPreferredMatches);
+        if (selectedMatch) {
+          const selectedPort = selectedMatch.port;
+          const selectedUserDataPath =
+            typeof selectedMatch.probe.userDataPath === 'string'
+              ? selectedMatch.probe.userDataPath
+              : null;
           console.warn(
-            '⚠️ [ChromeExtensionService] Multiple preferred native hosts share the same trusted userData path; choosing deterministic port',
+            '⚠️ [ChromeExtensionService] Multiple preferred native hosts found; choosing best trusted fallback',
             {
               expectedUserDataPath,
               preferredRange,
-              trustedUserDataPath: Array.from(trustedPaths)[0],
-              ports: trustedPreferredMatches.map(match => match.port),
+              trustedPorts: trustedPreferredMatches.map(match => match.port),
+              trustedUserDataPaths: trustedPreferredMatches.map(match => match.probe.userDataPath),
               selectedPort,
+              selectedUserDataPath,
             }
           );
           this.persistNativeHostPort(portFile, selectedPort);
@@ -1211,21 +1270,25 @@ export class ChromeExtensionService {
     });
 
     if (trustedLegacyMatches.length > 0) {
-      const trustedPaths = new Set(
-        trustedLegacyMatches.map(({ probe }) =>
-          this.normalizePathForComparison(probe.userDataPath as string)
-        )
+      const selectedMatch = this.chooseBestTrustedNativeHostMatch(
+        trustedLegacyMatches,
+        expectedUserDataPath
       );
-      if (trustedPaths.size === 1) {
-        const selectedPort = this.chooseDeterministicPort(trustedLegacyMatches);
+      if (selectedMatch) {
+        const selectedPort = selectedMatch.port;
+        const selectedUserDataPath =
+          typeof selectedMatch.probe.userDataPath === 'string'
+            ? selectedMatch.probe.userDataPath
+            : null;
         console.warn(
-          '⚠️ [ChromeExtensionService] Multiple fallback native hosts share the same trusted userData path; choosing deterministic port',
+          '⚠️ [ChromeExtensionService] Multiple fallback native hosts found; choosing best trusted fallback',
           {
             expectedUserDataPath,
             preferredRange,
-            trustedUserDataPath: Array.from(trustedPaths)[0],
-            ports: trustedLegacyMatches.map(match => match.port),
+            trustedPorts: trustedLegacyMatches.map(match => match.port),
+            trustedUserDataPaths: trustedLegacyMatches.map(match => match.probe.userDataPath),
             selectedPort,
+            selectedUserDataPath,
           }
         );
         this.persistNativeHostPort(portFile, selectedPort);

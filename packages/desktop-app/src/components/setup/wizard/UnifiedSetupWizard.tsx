@@ -272,15 +272,13 @@ export function UnifiedSetupWizard({
       chromeExtensionStatusInFlightRef.current = true;
       try {
         await typedApi.post('/system/chrome-extension-ensure', undefined as never);
-        const response = (await typedApi.get('/system/chrome-extension-status')) as any;
+        let response = (await typedApi.get('/system/chrome-extension-status')) as any;
 
-        if (
-          response?.extensionInstalled &&
-          response?.connected === false &&
-          response?.nativeHostManifestExists === false
-        ) {
+        if (response?.extensionInstalled && response?.connected === false) {
           try {
             await (typedApi as any).post('/system/chrome-extension-install-native-host', undefined);
+            await new Promise(resolve => setTimeout(resolve, 350));
+            response = (await typedApi.get('/system/chrome-extension-status')) as any;
           } catch (error) {
             console.warn('⚠️ [UnifiedSetupWizard] Failed to install native host:', error);
           }

@@ -126,6 +126,102 @@ function restoreNativeHostManifests(snapshot) {
   }
 }
 
+function terminateLingeringSmokeNativeHosts(smokeUserData) {
+  const normalizedSmokeUserData = (smokeUserData || '').replace(/\\/g, '/').toLowerCase();
+  const smokeMarkers = ['aglit-smoke-release-userdata', 'aglit-smoke-canary-userdata'];
+
+  if (process.platform === 'win32') {
+    const escapedPath = normalizedSmokeUserData.replace(/'/g, "''");
+    const markerCondition = smokeMarkers
+      .map(marker => `$cmdLower.Contains('${marker}')`)
+      .join(' -or ');
+    const pathCondition = escapedPath ? `$cmdLower.Contains('${escapedPath}')` : '$false';
+    const script = `
+$targets = Get-CimInstance Win32_Process | Where-Object {
+  $cmd = $_.CommandLine
+  if (-not $cmd) { return $false }
+  $cmdLower = $cmd.ToLowerInvariant()
+  if (-not $cmdLower.Contains('chrome-native-host')) { return $false }
+  if (${pathCondition}) { return $true }
+  return (${markerCondition})
+}
+foreach ($proc in $targets) {
+  try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+}
+`;
+    const winResult = spawnSync('powershell', ['-NoProfile', '-Command', script], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (winResult.status !== 0) {
+      console.warn(
+        `[smoke-prod-canary] WARN: failed to terminate lingering smoke native-host processes on Windows: ${
+          (winResult.stderr || winResult.stdout || '').trim() || `exit=${winResult.status}`
+        }`
+      );
+    }
+    return;
+  }
+
+  const psResult = spawnSync('ps', ['-ax', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (psResult.status !== 0) {
+    console.warn(
+      `[smoke-prod-canary] WARN: failed to enumerate processes for smoke native-host cleanup: ${
+        (psResult.stderr || psResult.stdout || '').trim() || `exit=${psResult.status}`
+      }`
+    );
+    return;
+  }
+
+  const targetPids = [];
+  const lines = (psResult.stdout || '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\s+(.+)$/);
+    if (!match) {
+      continue;
+    }
+    const pid = Number.parseInt(match[1], 10);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+      continue;
+    }
+    const command = match[2];
+    const normalizedCommand = command.replace(/\\/g, '/').toLowerCase();
+    if (!normalizedCommand.includes('chrome-native-host')) {
+      continue;
+    }
+    const matchesPath = normalizedSmokeUserData
+      ? normalizedCommand.includes(normalizedSmokeUserData)
+      : false;
+    const matchesMarker = smokeMarkers.some(marker => normalizedCommand.includes(marker));
+    if (!matchesPath && !matchesMarker) {
+      continue;
+    }
+    targetPids.push(pid);
+  }
+
+  if (targetPids.length === 0) {
+    return;
+  }
+
+  for (const pid of targetPids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {}
+  }
+  for (const pid of targetPids) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  ok(`terminated lingering smoke native-host processes: ${targetPids.join(', ')}`);
+}
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function waitForFile(targetPath, timeoutMs) {
@@ -483,6 +579,7 @@ async function main() {
     ok('PASS');
   } finally {
     await cleanup();
+    terminateLingeringSmokeNativeHosts(smokeUserData);
     restoreNativeHostManifests(nativeHostManifestSnapshot);
   }
 }
