@@ -3203,7 +3203,7 @@ async function runProviderOAuthLaunchCanary({
       }) === 1;
     let autoCompleteSummary = '';
     try {
-      const autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
+      let autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
         local,
         setupHost,
         setupPort,
@@ -3211,6 +3211,64 @@ async function runProviderOAuthLaunchCanary({
         matchedUrl,
         hostHints,
       });
+      const failedPageBeforeRetry =
+        autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
+          ? autoCompleteResult.page
+          : {};
+      const failedPageTitleBeforeRetry =
+        typeof failedPageBeforeRetry.title === 'string'
+          ? failedPageBeforeRetry.title.trim().toLowerCase()
+          : '';
+      const shouldRetryGeminiBadRequest =
+        isGeminiProvider &&
+        !autoCompleteResult.skipped &&
+        !autoCompleteResult.completed &&
+        (failedPageTitleBeforeRetry.includes('error 400') ||
+          failedPageTitleBeforeRetry.includes('bad request'));
+      if (shouldRetryGeminiBadRequest) {
+        ok(
+          'provider OAuth canary detected stale Gemini OAuth error page (400); requesting a fresh OAuth launch and retrying once'
+        );
+        await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+
+        let refreshedMatchedUrl = '';
+        try {
+          const refreshedScan = await waitForSetupTerminalPattern({
+            local,
+            windowId,
+            pattern: /https?:\/\/\S+/i,
+            timeoutMs: 60_000,
+          });
+          const refreshedHistory = refreshedScan.content || '';
+          const refreshedUrls = Array.from(
+            new Set([
+              ...extractUrlsFromRawTerminalText(refreshedHistory),
+              ...extractUrlsFromText(refreshedHistory),
+            ])
+          );
+          refreshedMatchedUrl =
+            hostHints.length > 0
+              ? refreshedUrls.find(url => urlMatchesHostHints(url, hostHints)) || ''
+              : refreshedUrls.find(url => !!url) || '';
+        } catch {
+          // Continue with fallback URL discovery.
+        }
+        if (!refreshedMatchedUrl) {
+          refreshedMatchedUrl = discoverOauthUrlFromMacBrowserTabs(hostHints) || '';
+        }
+        if (refreshedMatchedUrl) {
+          matchedUrl = refreshedMatchedUrl;
+        }
+
+        autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
+          local,
+          setupHost,
+          setupPort,
+          providerId,
+          matchedUrl,
+          hostHints,
+        });
+      }
       if (autoCompleteResult.skipped) {
         ok(
           `provider OAuth canary skipped browser auto-complete for ${providerId} (${autoCompleteResult.reason})`
