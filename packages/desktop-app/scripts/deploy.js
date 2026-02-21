@@ -42,6 +42,12 @@ const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `desktop-app-deploy-${proces
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
+const RELEASE_SMOKE_BYPASS_FLAGS = [
+  'AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN',
+  'AGLIT_SMOKE_OAUTH_AUTO_COMPLETE',
+  'AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E',
+  'AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY',
+];
 
 function resolveDeployLogDir() {
   const override = (process.env.AGLIT_DEPLOY_LOG_DIR || '').trim();
@@ -117,6 +123,31 @@ function parseOptionalInt(value, fallback = 0) {
     return fallback;
   }
   return parsed;
+}
+
+function readEnvToggle(name, defaultValue = '1') {
+  const raw = String(process.env[name] || '').trim();
+  return raw === '' ? defaultValue : raw;
+}
+
+function assertReleaseSmokeBypassesDisabled({ buildOnly = false, securityScanOnly = false } = {}) {
+  if (buildOnly || securityScanOnly) {
+    return;
+  }
+
+  const bypassed = RELEASE_SMOKE_BYPASS_FLAGS.map(name => ({
+    name,
+    value: readEnvToggle(name, '1'),
+  })).filter(entry => entry.value !== '1');
+
+  if (bypassed.length === 0) {
+    return;
+  }
+
+  error('Refusing release deploy: smoke canary bypass flags are set.');
+  bypassed.forEach(({ name, value }) => error(`  - ${name}=${value}`));
+  error('Set all release smoke toggles to 1 (or unset them) before deploying.');
+  process.exit(1);
 }
 
 function processExists(pid) {
@@ -1792,6 +1823,60 @@ function toFileUrlPath(targetPath) {
   return pathToFileURL(path.resolve(targetPath)).toString();
 }
 
+function assertPackagedCodexCliBootstrap(resourcesRoot) {
+  const runtimeNodePath = path.join(
+    resourcesRoot,
+    'app.asar.unpacked',
+    'dist-electron',
+    'runtime',
+    process.platform === 'win32' ? 'node.exe' : 'node'
+  );
+  const codexEntryPath = path.join(
+    resourcesRoot,
+    'app.asar.unpacked',
+    'node_modules',
+    '@openai',
+    'codex',
+    'bin',
+    'codex.js'
+  );
+
+  if (!fs.existsSync(runtimeNodePath)) {
+    error(`Smoke tests: packaged runtime node missing at ${runtimeNodePath}`);
+    process.exit(1);
+  }
+  if (!fs.existsSync(codexEntryPath)) {
+    error(`Smoke tests: packaged codex entry missing at ${codexEntryPath}`);
+    process.exit(1);
+  }
+
+  const result = spawnSync(runtimeNodePath, [codexEntryPath, '--version'], {
+    encoding: 'utf8',
+    timeout: 20000,
+    windowsHide: true,
+  });
+
+  if (result.error) {
+    error(`Smoke tests: packaged codex bootstrap errored: ${result.error.message}`);
+    process.exit(1);
+  }
+  if (result.status !== 0) {
+    const stdout = (result.stdout || '').trim();
+    const stderr = (result.stderr || '').trim();
+    error(`Smoke tests: packaged codex bootstrap failed (exit=${result.status})`);
+    if (stdout) {
+      error(`stdout: ${stdout}`);
+    }
+    if (stderr) {
+      error(`stderr: ${stderr}`);
+    }
+    process.exit(1);
+  }
+
+  const versionOutput = ((result.stdout || '') + (result.stderr || '')).trim();
+  success(`Verified packaged Codex CLI bootstrap${versionOutput ? ` (${versionOutput})` : ''}`);
+}
+
 async function runPackagedSmokeTests({ version }) {
   const releaseDir = getReleaseDir();
   const runtimeAssetsDir = path.join(releaseDir, 'runtime-assets');
@@ -1815,6 +1900,7 @@ async function runPackagedSmokeTests({ version }) {
   if (runtimeAssetBaseUrl) {
     env.AGLIT_RUNTIME_ASSET_BASE_URL = runtimeAssetBaseUrl;
   }
+  let resourcesRootForSmoke = '';
 
   if (process.platform === 'darwin') {
     const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
@@ -1833,6 +1919,7 @@ async function runPackagedSmokeTests({ version }) {
 
     env.AGLIT_SMOKE_APP_RESOURCES_ROOT = resourcesRoot;
     env.AGLIT_SMOKE_APP_EXEC_PATH = execPath;
+    resourcesRootForSmoke = resourcesRoot;
   } else if (process.platform === 'win32') {
     // Prefer the unpacked build directory that electron-builder uses to construct installers.
     const unpackedDir = path.join(releaseDir, 'win-unpacked');
@@ -1849,6 +1936,7 @@ async function runPackagedSmokeTests({ version }) {
 
     env.AGLIT_SMOKE_APP_RESOURCES_ROOT = resourcesRoot;
     env.AGLIT_SMOKE_APP_EXEC_PATH = execPath;
+    resourcesRootForSmoke = resourcesRoot;
   } else {
     // Linux support can vary by target output; best-effort using linux-unpacked if present.
     const unpackedDir = path.join(releaseDir, 'linux-unpacked');
@@ -1858,7 +1946,10 @@ async function runPackagedSmokeTests({ version }) {
       process.exit(1);
     }
     env.AGLIT_SMOKE_APP_RESOURCES_ROOT = resourcesRoot;
+    resourcesRootForSmoke = resourcesRoot;
   }
+
+  assertPackagedCodexCliBootstrap(resourcesRootForSmoke);
 
   log('Running packaged production smoke tests (prod-deps + prod-canary)...');
   run('pnpm run smoke:prod-release', { env, stdio: 'inherit' });
@@ -2296,6 +2387,7 @@ async function main() {
   }
 
   loadEnvFile();
+  assertReleaseSmokeBypassesDisabled({ buildOnly, securityScanOnly });
   const versionType =
     args.filter(arg => !arg.startsWith('--') && !arg.startsWith('-'))[0] || 'patch';
 

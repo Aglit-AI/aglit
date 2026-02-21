@@ -18,6 +18,12 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const RELEASE_SMOKE_BYPASS_FLAGS = [
+  'AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN',
+  'AGLIT_SMOKE_OAUTH_AUTO_COMPLETE',
+  'AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E',
+  'AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY',
+];
 
 function fail(message) {
   console.error(`\n[smoke-prod-release] FAIL: ${message}`);
@@ -42,6 +48,20 @@ function runStep(label, scriptPath, env) {
     fail(`${label} failed (exit=${result.status})`);
   }
   ok(`${label} passed`);
+}
+
+function assertNoBypassFlags(env) {
+  const bypassed = RELEASE_SMOKE_BYPASS_FLAGS.map(name => ({
+    name,
+    value: String(env[name] || '1').trim() || '1',
+  })).filter(entry => entry.value !== '1');
+
+  if (bypassed.length === 0) {
+    return;
+  }
+
+  const summary = bypassed.map(({ name, value }) => `${name}=${value}`).join(', ');
+  fail(`refusing smoke run with bypass flags set: ${summary}`);
 }
 
 function main() {
@@ -99,6 +119,7 @@ function main() {
       process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
     ).trim(),
   };
+  assertNoBypassFlags(env);
 
   runStep('prod-deps', depsScript, env);
   runStep('prod-canary', canaryScript, env);
