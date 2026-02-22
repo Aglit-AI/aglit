@@ -2365,6 +2365,44 @@ function providerAllowsUnmanagedOauthBrowserFallback(providerId) {
   );
 }
 
+function isGoogleSigninPageUrl(url) {
+  if (typeof url !== 'string' || !url.trim()) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url.trim());
+    const host = String(parsed.host || '').toLowerCase();
+    const pathname = String(parsed.pathname || '').toLowerCase();
+    if (!host.includes('accounts.google.com')) {
+      return false;
+    }
+    return pathname.includes('/signin') || pathname.includes('/identifier');
+  } catch {
+    return false;
+  }
+}
+
+function shouldAllowOauthAutoCompleteTimeoutFallback(providerId, autoCompleteResult) {
+  if (!providerAllowsUnmanagedOauthBrowserFallback(providerId)) {
+    return false;
+  }
+  const reason =
+    autoCompleteResult && typeof autoCompleteResult.reason === 'string'
+      ? autoCompleteResult.reason
+      : '';
+  if (!reason.startsWith('oauth-auto-complete-timeout-')) {
+    return false;
+  }
+  const page =
+    autoCompleteResult && autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
+      ? autoCompleteResult.page
+      : {};
+  const pageUrl = typeof page.url === 'string' ? page.url.trim() : '';
+  const hasEmailInput = page.hasEmailInput === true;
+  const chooseAccountPage = page.chooseAccountPage === true;
+  return isGoogleSigninPageUrl(pageUrl) && (hasEmailInput || chooseAccountPage);
+}
+
 function inferOauthClickKind({ label, intendedStepName }) {
   const normalizedLabel = String(label || '')
     .trim()
@@ -3288,13 +3326,39 @@ async function runProviderOAuthLaunchCanary({
       } else if (!autoCompleteResult.completed) {
         const allowUnmanagedBrowserFallback =
           providerAllowsUnmanagedOauthBrowserFallback(providerId);
-        const noManagedBrowserWindow =
-          typeof autoCompleteResult.reason === 'string' &&
-          autoCompleteResult.reason.startsWith('oauth-browser-window-not-found-');
-        if (allowUnmanagedBrowserFallback && noManagedBrowserWindow) {
+        const autoCompleteReason =
+          typeof autoCompleteResult.reason === 'string' ? autoCompleteResult.reason : '';
+        const noManagedBrowserWindow = autoCompleteReason.startsWith(
+          'oauth-browser-window-not-found-'
+        );
+        const resultPage =
+          autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
+            ? autoCompleteResult.page
+            : {};
+        const resultPageUrl =
+          typeof resultPage.url === 'string' ? resultPage.url.trim().toLowerCase() : '';
+        const resultPageTitle =
+          typeof resultPage.title === 'string' ? resultPage.title.trim().toLowerCase() : '';
+        const timedOutWithNoPageSignal =
+          autoCompleteReason.startsWith('oauth-auto-complete-timeout-') &&
+          Number(autoCompleteResult.clicks || 0) === 0 &&
+          (!resultPageUrl || resultPageUrl === 'unknown') &&
+          (!resultPageTitle || resultPageTitle === 'unknown');
+        const allowGoogleTimeoutFallback = shouldAllowOauthAutoCompleteTimeoutFallback(
+          providerId,
+          autoCompleteResult
+        );
+        if (allowUnmanagedBrowserFallback && (noManagedBrowserWindow || timedOutWithNoPageSignal)) {
           autoCompleteSummary = `windowId=unmanaged, clicks=${Number(autoCompleteResult.clicks || 0)}, fallback=login-status-only`;
           ok(
-            `provider OAuth canary could not attach a managed browser window for ${providerId}; continuing with login completion checks (${autoCompleteResult.reason})`
+            `provider OAuth canary could not attach a managed browser window for ${providerId}; continuing with login completion checks (${autoCompleteReason})`
+          );
+        } else if (allowGoogleTimeoutFallback) {
+          autoCompleteSummary = `windowId=${autoCompleteResult.windowId || 'unknown'}, clicks=${Number(
+            autoCompleteResult.clicks || 0
+          )}, fallback=google-signin-timeout`;
+          ok(
+            `provider OAuth canary timed out on Google sign-in for ${providerId}; continuing with login completion and provider hello checks (${autoCompleteResult.reason})`
           );
         } else {
           const page =

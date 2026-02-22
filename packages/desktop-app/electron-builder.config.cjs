@@ -44,14 +44,33 @@ try {
 }
 
 if (Array.isArray(config.asarUnpack)) {
+  const browserRuntimeUnpackPatterns = [
+    'node_modules/playwright/**',
+    'node_modules/playwright-core/**',
+    'node_modules/playwright-extra/**',
+  ];
+  for (const pattern of browserRuntimeUnpackPatterns) {
+    if (!config.asarUnpack.includes(pattern)) {
+      config.asarUnpack.push(pattern);
+    }
+  }
+
   if (!config.asarUnpack.includes('dist-electron/desktop-app/native/**')) {
     config.asarUnpack = [...config.asarUnpack, 'dist-electron/desktop-app/native/**'];
   }
 }
 
 if (Array.isArray(config.files) && process.platform === 'win32') {
-  config.files = config.files.filter(
-    pattern => pattern !== '!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**'
+  const winRuntimeExclusionPatterns = new Set([
+    '!node_modules/**/vendor/*-win32-*/**',
+    '!node_modules/**/vendor/*-pc-windows-*/**',
+    '!node_modules/**/vendor/ripgrep/*-win32/**',
+    '!node_modules/**/prebuilds/win32-*/**',
+    '!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**',
+  ]);
+  config.files = config.files.filter(pattern => !winRuntimeExclusionPatterns.has(pattern));
+  console.log(
+    `[electron-builder] Windows build: removed ${winRuntimeExclusionPatterns.size} win-specific exclusion patterns`
   );
 }
 
