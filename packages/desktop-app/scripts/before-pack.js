@@ -570,6 +570,44 @@ function validateCriticalBundledDeps({ packageNodeModules }) {
         'Run pnpm install and pnpm run prepare:runtime before packaging.'
     );
   }
+
+  const codexPlatformBinaryByHost = {
+    win32: path.join(
+      packageNodeModules,
+      '@openai',
+      'codex-win32-x64',
+      'vendor',
+      'x86_64-pc-windows-msvc',
+      'codex',
+      'codex.exe'
+    ),
+    darwin: path.join(
+      packageNodeModules,
+      '@openai',
+      'codex-darwin-arm64',
+      'vendor',
+      'aarch64-apple-darwin',
+      'codex',
+      'codex'
+    ),
+    linux: path.join(
+      packageNodeModules,
+      '@openai',
+      'codex-linux-x64',
+      'vendor',
+      'x86_64-unknown-linux-gnu',
+      'codex',
+      'codex'
+    ),
+  };
+
+  const hostCodexBinary = codexPlatformBinaryByHost[process.platform];
+  if (hostCodexBinary && !fs.existsSync(hostCodexBinary)) {
+    throw new Error(
+      `Critical bundled dependency missing: Codex platform binary not found at ${hostCodexBinary}\n` +
+        'Ensure @openai/codex optional platform package is installed before packaging.'
+    );
+  }
 }
 
 function ensureTransformersSharpVendor({ packageNodeModules, platform }) {

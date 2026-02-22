@@ -53,6 +53,14 @@ if (Array.isArray(config.files) && process.platform === 'win32') {
   config.files = config.files.filter(
     pattern => pattern !== '!node_modules/**/onnxruntime-node/bin/napi-v3/win32/**'
   );
+  config.files = config.files.filter(pattern => pattern !== '!node_modules/**/vendor/*-win32-*/**');
+  config.files = config.files.filter(
+    pattern => pattern !== '!node_modules/**/vendor/*-pc-windows-*/**'
+  );
+  config.files = config.files.filter(
+    pattern => pattern !== '!node_modules/**/vendor/ripgrep/*-win32/**'
+  );
+  config.files = config.files.filter(pattern => pattern !== '!node_modules/**/prebuilds/win32-*/**');
 }
 
 const releaseDirOverride = (process.env.AGLIT_RELEASE_DIR || '').trim();
