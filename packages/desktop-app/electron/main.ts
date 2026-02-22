@@ -2129,6 +2129,7 @@ let sleepBlockerId: number | null = null;
 let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let stopAllSessionsInFlight = false;
+let quitForUpdateInProgress = false;
 const TRAY_REFRESH_INTERVAL_MS = 15000;
 const MAX_TRAY_SESSION_MENU_ITEMS = 6;
 const TRAY_VISIBLE_AGENT_CACHE_TTL_MS = 30000;
@@ -6884,9 +6885,15 @@ if (shouldStartElectronApp) {
     }
   });
 
+  app.on('before-quit-for-update', () => {
+    quitForUpdateInProgress = true;
+    (app as any).isQuitting = true;
+  });
+
   app.on('before-quit', async () => {
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
+    const isUpdaterQuit = quitForUpdateInProgress;
     try {
       destroyStatusTray();
       // Unregister all global shortcuts
@@ -6911,9 +6918,14 @@ if (shouldStartElectronApp) {
 
       // Kill all active provider invocations (gemini, codex, claude, etc.)
       try {
-        killAllProviderInvocations('SIGTERM');
+        killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
       } catch (error) {
         console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
+      }
+
+      if (isUpdaterQuit) {
+        // Keep update handoff fast so NSIS does not report the app is still running.
+        return;
       }
 
       // Kill orphan child processes that may have been left behind
