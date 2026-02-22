@@ -74,6 +74,9 @@ export class AutoUpdaterService extends EventEmitter {
   private hasRetriedFullDownload = false;
   private hasRetriedNetworkDownload = false;
   private autoInstallTimer: NodeJS.Timeout | null = null;
+  private readonly installAttemptCooldownMs = 10 * 60 * 1000;
+  private lastInstallAttemptAt = 0;
+  private lastInstallAttemptVersion: string | null = null;
 
   constructor() {
     super();
@@ -1644,6 +1647,28 @@ export class AutoUpdaterService extends EventEmitter {
       return false;
     }
 
+    const targetVersion =
+      this.availableVersion || this.availableUpdateInfo?.version || app.getVersion();
+    const now = Date.now();
+    if (
+      this.lastInstallAttemptVersion === targetVersion &&
+      now - this.lastInstallAttemptAt < this.installAttemptCooldownMs
+    ) {
+      const waitSeconds = Math.ceil(
+        (this.installAttemptCooldownMs - (now - this.lastInstallAttemptAt)) / 1000
+      );
+      console.warn(
+        `[AutoUpdater] Skipping repeated install attempt for v${targetVersion}; cooldown active (${waitSeconds}s remaining).`
+      );
+      this.appendUpdaterInstallTrace('Skipped repeated install attempt due cooldown', {
+        targetVersion,
+        waitSeconds,
+      });
+      return false;
+    }
+    this.lastInstallAttemptVersion = targetVersion;
+    this.lastInstallAttemptAt = now;
+
     console.log('[AutoUpdater] Installing update and restarting via electron-updater...');
     this.appendUpdaterInstallTrace('installUpdate() invoking autoUpdater.quitAndInstall', {
       platform: process.platform,
@@ -1941,9 +1966,9 @@ export class AutoUpdaterService extends EventEmitter {
     if (raw === '0' || raw === 'false' || raw === 'no') {
       return false;
     }
-    // Default: always auto-install after download
-    // This ensures consistent behavior between dev (with spoofed updates) and production
-    // Users can disable via AGLIT_AUTO_INSTALL_UPDATES=0 if needed
-    return true;
+    // Default: do NOT auto-install after download.
+    // This avoids unexpected app exits on unstable update channels and lets users
+    // explicitly restart when ready.
+    return false;
   }
 }

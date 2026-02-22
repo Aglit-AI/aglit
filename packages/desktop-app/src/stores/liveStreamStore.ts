@@ -203,7 +203,6 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   // We never block updates - new frames should always be shown.
   // Status handling is done at the end of the merge.
 
-  const now = Date.now();
   const resolvedAppId = preferIdentityValue(incoming.appId, existing.appId, 'app', ['app']);
   const resolvedAppName = preferIdentityValue(incoming.appName, existing.appName, 'App', ['app']);
   const resolvedWindowId = preferIdentityValue(
@@ -217,6 +216,40 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     'Window',
     ['window']
   );
+
+  const mergedFrames = mergeFrames(existing.frames, incoming.frames);
+  const mergedAnnotations = mergeAnnotations(existing.annotations, incoming.annotations);
+  const existingFrames = existing.frames ?? [];
+  const existingAnnotations = existing.annotations ?? [];
+  const lastExistingFrame =
+    existingFrames.length > 0 ? existingFrames[existingFrames.length - 1] : null;
+  const lastMergedFrame = mergedFrames.length > 0 ? mergedFrames[mergedFrames.length - 1] : null;
+  const frameContentChanged =
+    mergedFrames.length !== existingFrames.length ||
+    (lastExistingFrame?.timestamp ?? null) !== (lastMergedFrame?.timestamp ?? null) ||
+    getFramePath(lastExistingFrame) !== getFramePath(lastMergedFrame);
+  const annotationContentChanged =
+    mergedAnnotations.length !== existingAnnotations.length ||
+    ((existingAnnotations.length > 0
+      ? existingAnnotations[existingAnnotations.length - 1]?.timestamp
+      : null) ?? null) !==
+      ((mergedAnnotations.length > 0
+        ? mergedAnnotations[mergedAnnotations.length - 1]?.timestamp
+        : null) ?? null);
+  const now = Date.now();
+  const hadExplicitTiming =
+    typeof incoming.timestamp === 'number' || typeof incoming.updatedAt === 'number';
+  const resolvedTimestamp =
+    incoming.timestamp ??
+    (frameContentChanged && lastMergedFrame?.timestamp
+      ? lastMergedFrame.timestamp
+      : (existing.timestamp ?? now));
+  const resolvedUpdatedAt =
+    incoming.updatedAt ??
+    incoming.timestamp ??
+    (frameContentChanged || annotationContentChanged || incoming.status !== undefined
+      ? now
+      : (existing.updatedAt ?? now));
 
   return {
     // Identity from incoming (fallback to existing snapshot)
@@ -234,13 +267,14 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
     agentId: incoming.agentId || existing.agentId,
 
     // Merge frames and annotations
-    frames: mergeFrames(existing.frames, incoming.frames),
-    annotations: mergeAnnotations(existing.annotations, incoming.annotations),
+    frames: mergedFrames,
+    annotations: mergedAnnotations,
 
     // Timestamps - preserve createdAt, update others
-    timestamp: incoming.timestamp || now,
-    createdAt: existing.createdAt || incoming.createdAt || now,
-    updatedAt: incoming.updatedAt || now,
+    timestamp: resolvedTimestamp,
+    createdAt:
+      existing.createdAt || incoming.createdAt || (hadExplicitTiming ? resolvedTimestamp : now),
+    updatedAt: resolvedUpdatedAt,
 
     // Status: use incoming status if provided, otherwise keep existing.
     // All status transitions are allowed - a stream can go from ended/error

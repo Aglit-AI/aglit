@@ -5864,6 +5864,8 @@ export class AgentManagementService {
     },
     manualActionId?: string
   ): Promise<CallToolResult> {
+    await this.toolApprovalService.ensureStorageLoaded();
+
     // Check if this tool execution is already in progress (prevents double execution from rapid clicks)
     if (this.isToolExecutionActive(toolExecutionId)) {
       verboseLog(
@@ -6492,6 +6494,8 @@ export class AgentManagementService {
       };
     }
   ): Promise<void> {
+    await this.toolApprovalService.ensureStorageLoaded();
+
     const hideReasonFromConversation = options?.hideReasonFromConversation === true;
     const fallbackToolInfo = options?.fallbackToolInfo;
     const hasActivePollerBeforeConsume = this.toolApprovalService.hasActivePoller(toolExecutionId);

@@ -745,12 +745,16 @@ export class ChromeExtensionService {
     timeoutMs: number = 5000,
     attempt: number = 0
   ): Promise<any> {
-    const port = await this.resolveNativeHostPort();
+    let port = await this.resolveNativeHostPort();
     if (port === null) {
-      this.logAvailabilityFailure('native-host-port-unresolved', this.getNativeHostDebugInfo());
-      throw new Error(
-        'Native host not running - Chrome extension must be running to use this feature'
-      );
+      await this.ensureNativeHostInstalled('native-host-port-unresolved');
+      port = await this.resolveNativeHostPort();
+      if (port === null) {
+        this.logAvailabilityFailure('native-host-port-unresolved', this.getNativeHostDebugInfo());
+        throw new Error(
+          'Native host not running - Chrome extension must be running to use this feature'
+        );
+      }
     }
 
     return new Promise((resolve, reject) => {
@@ -1206,6 +1210,24 @@ export class ChromeExtensionService {
           this.persistNativeHostPort(portFile, selectedPort);
           return selectedPort;
         }
+
+        const deterministicTrustedPort = this.chooseDeterministicPort(trustedPreferredMatches);
+        console.warn(
+          '⚠️ [ChromeExtensionService] Multiple preferred native hosts found without runtime identity; choosing deterministic trusted host',
+          {
+            expectedUserDataPath,
+            expectedRuntimeNodePath,
+            preferredRange,
+            trustedPorts: trustedPreferredMatches.map(match => match.port),
+            trustedUserDataPaths: trustedPreferredMatches.map(match => match.probe.userDataPath),
+            trustedRuntimeNodePaths: trustedPreferredMatches.map(
+              match => match.probe.runtimeNodePath ?? null
+            ),
+            selectedPort: deterministicTrustedPort,
+          }
+        );
+        this.persistNativeHostPort(portFile, deterministicTrustedPort);
+        return deterministicTrustedPort;
       }
 
       console.warn(
@@ -1340,6 +1362,24 @@ export class ChromeExtensionService {
         this.persistNativeHostPort(portFile, selectedPort);
         return selectedPort;
       }
+
+      const deterministicTrustedPort = this.chooseDeterministicPort(trustedLegacyMatches);
+      console.warn(
+        '⚠️ [ChromeExtensionService] Multiple fallback native hosts found without runtime identity; choosing deterministic trusted host',
+        {
+          expectedUserDataPath,
+          expectedRuntimeNodePath,
+          preferredRange,
+          trustedPorts: trustedLegacyMatches.map(match => match.port),
+          trustedUserDataPaths: trustedLegacyMatches.map(match => match.probe.userDataPath),
+          trustedRuntimeNodePaths: trustedLegacyMatches.map(
+            match => match.probe.runtimeNodePath ?? null
+          ),
+          selectedPort: deterministicTrustedPort,
+        }
+      );
+      this.persistNativeHostPort(portFile, deterministicTrustedPort);
+      return deterministicTrustedPort;
     }
 
     if (legacyMatches.length > 1) {

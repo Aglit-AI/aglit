@@ -951,6 +951,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return;
     }
 
+    await toolApprovalService.ensureStorageLoaded();
     const pendingApprovals = toolApprovalService.listPendingApprovalsForSession(sessionId);
     if (pendingApprovals.length > 0) {
       verboseLog(

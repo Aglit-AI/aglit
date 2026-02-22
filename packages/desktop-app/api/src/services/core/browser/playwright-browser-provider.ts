@@ -1248,16 +1248,47 @@ export class PlaywrightBrowserProvider {
   private resolvePlaywrightModule(): typeof import('playwright') {
     const visited = new Set<string>();
     const candidates: string[] = [];
+    const checkedPaths: string[] = [];
 
-    if (process.env.AGLIT_PLAYWRIGHT_PATH) {
-      candidates.push(process.env.AGLIT_PLAYWRIGHT_PATH);
+    const addCandidate = (candidate?: string | null): void => {
+      if (!candidate || typeof candidate !== 'string') {
+        return;
+      }
+      candidates.push(candidate);
+    };
+
+    addCandidate(process.env.AGLIT_PLAYWRIGHT_PATH);
+
+    try {
+      addCandidate(PathManager.getRuntimePath('node_modules', 'playwright'));
+    } catch {
+      // Runtime root may be unavailable in partially initialized dev contexts.
     }
 
     const runtimeRoot = PathManager.getCanonicalRuntimeRoot();
-    const candidatePaths = [runtimeRoot ? path.join(runtimeRoot, 'node_modules/playwright') : ''];
+    addCandidate(runtimeRoot ? path.join(runtimeRoot, 'node_modules', 'playwright') : null);
 
-    for (const candidate of candidatePaths) {
-      candidates.push(candidate);
+    const appInstallPath = PathManager.getAppInstallationPath();
+    addCandidate(appInstallPath ? path.join(appInstallPath, 'node_modules', 'playwright') : null);
+
+    addCandidate(path.resolve(__dirname, '../../../../../../node_modules/playwright'));
+
+    for (const bundledCandidate of PathManager.getBundledResourceCandidates([
+      ['node_modules', 'playwright'],
+    ])) {
+      addCandidate(bundledCandidate);
+    }
+
+    try {
+      addCandidate(require.resolve('playwright'));
+    } catch {
+      // Keep searching candidate paths below.
+    }
+
+    try {
+      addCandidate(require.resolve('playwright', { paths: [process.cwd(), __dirname] }));
+    } catch {
+      // Keep searching candidate paths below.
     }
 
     for (const candidate of candidates) {
@@ -1266,6 +1297,7 @@ export class PlaywrightBrowserProvider {
       }
 
       const normalized = path.resolve(candidate);
+      checkedPaths.push(normalized);
       if (visited.has(normalized)) {
         continue;
       }
@@ -1288,7 +1320,7 @@ export class PlaywrightBrowserProvider {
     }
 
     throw new Error(
-      `Unable to locate bundled Playwright installation for browser automation.\nPaths checked:\n${candidates.join('\n')}`
+      `Unable to locate bundled Playwright installation for browser automation.\nPaths checked:\n${checkedPaths.join('\n')}`
     );
   }
 
