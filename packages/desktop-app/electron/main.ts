@@ -2933,7 +2933,7 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 const isElectronContext = !!app; // Electron app object is available
 const allowMultipleInstances = parseBoolEnv(process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES, false);
 const shouldEnforceSingleInstance =
-  isElectronContext && !!app && app.isPackaged && !allowMultipleInstances;
+  isElectronContext && !!app && app.isPackaged && !isDevModeEarly() && !allowMultipleInstances;
 const hasSingleInstanceLock = shouldEnforceSingleInstance ? app.requestSingleInstanceLock() : true;
 if (shouldEnforceSingleInstance && !hasSingleInstanceLock) {
   console.warn('âš ï¸ [DesktopApp] Another instance is already running. Exiting this one.');

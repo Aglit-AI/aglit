@@ -807,8 +807,10 @@ export class DesktopProvider {
       // Get the desktop app profile ID from agent
       const agentService = container.resolve(AgentManagementService);
       const agent = await agentService.getAgent(context.agentId);
+      const legacySecurity = (agent as any)?.security;
       const desktopAppProfileId =
         agent?.securityConfig?.desktopAppProfileId ||
+        legacySecurity?.desktopAppProfileId ||
         DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP;
 
       const meta = (result._meta || {}) as Record<string, unknown>;

@@ -3054,6 +3054,44 @@ export class AgentManagementService {
       }
       (requestToolContext as any).agentId = agentId;
 
+      const agentSecurity =
+        (agentConfig.securityConfig &&
+        typeof agentConfig.securityConfig === 'object' &&
+        agentConfig.securityConfig !== null
+          ? agentConfig.securityConfig
+          : undefined) ||
+        ((agentConfig as any).security &&
+        typeof (agentConfig as any).security === 'object' &&
+        (agentConfig as any).security !== null
+          ? ((agentConfig as any).security as Record<string, unknown>)
+          : undefined);
+
+      const inheritedBrowserProfileId =
+        typeof agentSecurity?.browserProfileId === 'string' &&
+        agentSecurity.browserProfileId.trim().length > 0
+          ? agentSecurity.browserProfileId.trim()
+          : undefined;
+      const inheritedTerminalProfileId =
+        typeof agentSecurity?.terminalProfileId === 'string' &&
+        agentSecurity.terminalProfileId.trim().length > 0
+          ? agentSecurity.terminalProfileId.trim()
+          : undefined;
+      const inheritedDesktopAppProfileId =
+        typeof agentSecurity?.desktopAppProfileId === 'string' &&
+        agentSecurity.desktopAppProfileId.trim().length > 0
+          ? agentSecurity.desktopAppProfileId.trim()
+          : undefined;
+
+      if (!args.browserProfileId && inheritedBrowserProfileId) {
+        args.browserProfileId = inheritedBrowserProfileId;
+      }
+      if (!args.terminalProfileId && inheritedTerminalProfileId) {
+        args.terminalProfileId = inheritedTerminalProfileId;
+      }
+      if (!args.desktopAppProfileId && inheritedDesktopAppProfileId) {
+        args.desktopAppProfileId = inheritedDesktopAppProfileId;
+      }
+
       if (sessionPath) {
         await updateSessionProfiles(sessionPath, {
           browserProfileId:

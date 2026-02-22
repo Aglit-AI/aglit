@@ -265,7 +265,8 @@ export class BrowserProvider {
           'AgentManagementService'
         ) as AgentManagementService;
         const agent = await agentManagementService.getAgent(context.agentId);
-        profileId = agent?.securityConfig?.browserProfileId;
+        const legacySecurity = (agent as any)?.security;
+        profileId = agent?.securityConfig?.browserProfileId || legacySecurity?.browserProfileId;
       } catch (error) {
         console.warn(
           `⚠️ [BrowserProvider] Failed to get agent security config for ${context?.agentId}:`,

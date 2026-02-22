@@ -32,6 +32,8 @@
  * - AGLIT_SMOKE_PROVIDER_CHAT_TIMEOUT_MS / AGLIT_SMOKE_<PROVIDER>_CHAT_TIMEOUT_MS
  * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS / AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (legacy fallback)
  * - AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY (default: 1)
+ * - AGLIT_SMOKE_REQUIRE_SECURITY_PROFILE_CANARY (default: 1)
+ * - AGLIT_SMOKE_TERMINAL_CONTAINER_RUNTIME (optional: podman override for security canary)
  * - AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1
  * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
  * - AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1
@@ -510,6 +512,86 @@ function getEnvInteger(name, fallbackValue, { min = 0, max = Number.POSITIVE_INF
     return fallbackValue;
   }
   return intValue;
+}
+
+function commandExists(command) {
+  const checker = process.platform === 'win32' ? 'where' : 'which';
+  try {
+    const result = spawnSync(checker, [command], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 8_000,
+    });
+    return result.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function runCommandStatus(command, args, timeoutMs = 20_000) {
+  try {
+    const result = spawnSync(command, args, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: timeoutMs,
+    });
+    return {
+      status: typeof result.status === 'number' ? result.status : -1,
+      stdout: typeof result.stdout === 'string' ? result.stdout : '',
+      stderr: typeof result.stderr === 'string' ? result.stderr : '',
+      error: result.error ? String(result.error.message || result.error) : '',
+    };
+  } catch (error) {
+    return {
+      status: -1,
+      stdout: '',
+      stderr: '',
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function detectContainerRuntimeForSecurityCanary() {
+  const preferredRuntime = (process.env.AGLIT_SMOKE_TERMINAL_CONTAINER_RUNTIME || '')
+    .trim()
+    .toLowerCase();
+  const candidates = preferredRuntime ? [preferredRuntime] : ['podman'];
+  const diagnostics = [];
+
+  for (const runtime of candidates) {
+    if (runtime !== 'podman') {
+      if (runtime === 'docker') {
+        diagnostics.push(
+          'docker runtime override requested, but docker backend is currently disabled in ContainerBackendManager'
+        );
+      } else {
+        diagnostics.push(`unsupported runtime override "${runtime}"`);
+      }
+      continue;
+    }
+
+    if (!commandExists(runtime)) {
+      diagnostics.push(`${runtime}: cli not found`);
+      continue;
+    }
+
+    if (runtime === 'podman') {
+      let infoResult = runCommandStatus('podman', ['info'], 20_000);
+      if (infoResult.status !== 0) {
+        // Best effort: start the machine once before failing.
+        runCommandStatus('podman', ['machine', 'start'], 90_000);
+        infoResult = runCommandStatus('podman', ['info'], 20_000);
+      }
+      if (infoResult.status === 0) {
+        return { runtime: 'podman', diagnostics: diagnostics.join('; ') };
+      }
+      diagnostics.push(
+        `podman unavailable (${(infoResult.stderr || infoResult.error || infoResult.stdout || 'unknown').trim().slice(0, 220)})`
+      );
+    }
+  }
+
+  return { runtime: '', diagnostics: diagnostics.join('; ') };
 }
 
 function readWavPcm(filePath) {
@@ -4233,6 +4315,426 @@ async function runBrowserYahooCanary({ agentId }) {
   ok(`Yahoo browser canary passed (windowId=${windowId}, url=${resolvedUrl})`);
 }
 
+async function runSecurityProfileCanary({ agentId }) {
+  const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_SECURITY_PROFILE_CANARY', 1, {
+    min: 0,
+    max: 1,
+  });
+  if (enabled !== 1) {
+    ok('skipping security profile canary (AGLIT_SMOKE_REQUIRE_SECURITY_PROFILE_CANARY=0)');
+    return;
+  }
+
+  const nonce = `${Date.now()}_${Math.random().toString(16).slice(2)}`
+    .replace(/[^a-z0-9_]/gi, '')
+    .toLowerCase();
+  const allowedDir = path.join(os.tmpdir(), `aglit-smoke-terminal-allowed-${nonce}`);
+  ensureDir(allowedDir);
+  const allowedMarkerName = `allowed-marker-${nonce}.txt`;
+  const allowedMarkerPath = path.join(allowedDir, allowedMarkerName);
+  fs.writeFileSync(allowedMarkerPath, `smoke canary marker ${new Date().toISOString()}\n`, 'utf8');
+  // Use a blocked directory outside tmp/workspace so terminal baseline allowlists
+  // (which include temp/session/workdir) do not accidentally allow it.
+  const blockedDir = path.join(os.homedir(), `.aglit-smoke-terminal-blocked-${nonce}`);
+  ensureDir(blockedDir);
+  fs.writeFileSync(
+    path.join(blockedDir, `blocked-marker-${nonce}.txt`),
+    `blocked canary marker ${new Date().toISOString()}\n`,
+    'utf8'
+  );
+
+  const canaryState = {
+    browserProfileId: '',
+    terminalProfileId: '',
+    desktopProfileId: '',
+    testAgentId: '',
+  };
+  const runtimeResolution = detectContainerRuntimeForSecurityCanary();
+  const terminalToolTimeoutMs = 600_000;
+  if (!runtimeResolution.runtime) {
+    fail(
+      `security profile canary requires a container runtime for terminal-folder enforcement, but none is ready. ${runtimeResolution.diagnostics || 'No diagnostics available.'}`
+    );
+  }
+
+  const extractResultObject = result => {
+    if (!result || typeof result !== 'object') return {};
+    if (result._meta && typeof result._meta === 'object' && result._meta.result) {
+      return result._meta.result;
+    }
+    return {};
+  };
+
+  const executeToolCall = async ({
+    targetAgentId,
+    sessionId,
+    toolName,
+    argumentsObj,
+    timeoutMs,
+  }) => {
+    const response = await executeTool({
+      agentId: targetAgentId,
+      timeoutMs,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-security-${toolName}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+        params: {
+          name: toolName,
+          arguments: argumentsObj,
+        },
+        context: { agentId: targetAgentId, sessionId },
+      },
+    });
+
+    const initialResult = extractCallToolResult(response);
+    const result = await resolveDeferredToolResultIfNeeded({
+      callToolResult: initialResult,
+      timeoutMs,
+    });
+    if (!result) {
+      fail(`security profile canary received no result from ${toolName}`);
+    }
+    return result;
+  };
+
+  try {
+    ok(
+      'starting security profile canary (create profiles + create restricted agent + enforce checks)'
+    );
+
+    const browserProfileResult = await executeToolCall({
+      targetAgentId: agentId,
+      sessionId: `smoke-security-browser-profile-${Date.now()}`,
+      toolName: 'p1_profile',
+      argumentsObj: {
+        profile: 'browser',
+        action: 'create',
+        name: `Smoke Restricted Browser ${nonce}`,
+        description: 'Smoke canary restricted browser profile',
+        securitySettings: {
+          allowedOrigins: ['https://example.com/*', 'https://www.example.com/*'],
+        },
+        x_aglit_ai_tool_reason: 'Smoke: create restricted browser profile for security canary',
+      },
+      timeoutMs: 120_000,
+    });
+    if (browserProfileResult.isError) {
+      fail(
+        `security profile canary failed to create browser profile: ${extractJsonText(
+          browserProfileResult
+        ).slice(0, 500)}`
+      );
+    }
+    canaryState.browserProfileId = extractResultObject(browserProfileResult)?.profile?.id || '';
+    if (!canaryState.browserProfileId) {
+      fail('security profile canary could not resolve created browser profile id');
+    }
+
+    const terminalProfileResult = await executeToolCall({
+      targetAgentId: agentId,
+      sessionId: `smoke-security-terminal-profile-${Date.now()}`,
+      toolName: 'p1_profile',
+      argumentsObj: {
+        profile: 'terminal',
+        action: 'create',
+        name: `Smoke Restricted Terminal ${nonce}`,
+        description: 'Smoke canary restricted terminal profile',
+        securitySettings: {
+          executionMode: 'container',
+          containerRuntime: runtimeResolution.runtime,
+          allowedReadDirectories: [allowedDir],
+          allowedWriteDirectories: [allowedDir],
+        },
+        x_aglit_ai_tool_reason: 'Smoke: create restricted terminal profile for security canary',
+      },
+      timeoutMs: 120_000,
+    });
+    if (terminalProfileResult.isError) {
+      fail(
+        `security profile canary failed to create terminal profile: ${extractJsonText(
+          terminalProfileResult
+        ).slice(0, 500)}`
+      );
+    }
+    canaryState.terminalProfileId = extractResultObject(terminalProfileResult)?.profile?.id || '';
+    if (!canaryState.terminalProfileId) {
+      fail('security profile canary could not resolve created terminal profile id');
+    }
+
+    const desktopProfileResult = await executeToolCall({
+      targetAgentId: agentId,
+      sessionId: `smoke-security-desktop-profile-${Date.now()}`,
+      toolName: 'p1_profile',
+      argumentsObj: {
+        profile: 'desktop',
+        action: 'create',
+        name: `Smoke Restricted Desktop ${nonce}`,
+        description: 'Smoke canary restricted desktop profile',
+        allowedAppIds: ['com.apple.Safari'],
+        x_aglit_ai_tool_reason: 'Smoke: create restricted desktop profile for security canary',
+      },
+      timeoutMs: 120_000,
+    });
+    if (desktopProfileResult.isError) {
+      fail(
+        `security profile canary failed to create desktop profile: ${extractJsonText(
+          desktopProfileResult
+        ).slice(0, 500)}`
+      );
+    }
+    canaryState.desktopProfileId = extractResultObject(desktopProfileResult)?.profile?.id || '';
+    if (!canaryState.desktopProfileId) {
+      fail('security profile canary could not resolve created desktop profile id');
+    }
+
+    const createAgentResult = await executeToolCall({
+      targetAgentId: agentId,
+      sessionId: `smoke-security-agent-create-${Date.now()}`,
+      toolName: 'p1_agent',
+      argumentsObj: {
+        action: 'create',
+        name: `Smoke Security Agent ${nonce}`,
+        systemPrompt: 'Smoke test agent for security profile enforcement.',
+        toolIds: ['p1_browser', 'p1_terminal', 'p1_desktop'],
+        securityConfig: {
+          browserProfileId: canaryState.browserProfileId,
+          terminalProfileId: canaryState.terminalProfileId,
+          desktopAppProfileId: canaryState.desktopProfileId,
+        },
+        x_aglit_ai_tool_reason: 'Smoke: create restricted test agent for security canary',
+      },
+      timeoutMs: 120_000,
+    });
+    if (createAgentResult.isError) {
+      fail(
+        `security profile canary failed to create test agent: ${extractJsonText(
+          createAgentResult
+        ).slice(0, 500)}`
+      );
+    }
+    canaryState.testAgentId = extractResultObject(createAgentResult)?.agentId || '';
+    if (!canaryState.testAgentId) {
+      fail('security profile canary could not resolve created test agent id');
+    }
+
+    const browserSessionId = `smoke-security-browser-${Date.now()}`;
+    const blockedBrowserResult = await executeToolCall({
+      targetAgentId: canaryState.testAgentId,
+      sessionId: browserSessionId,
+      toolName: 'p1_browser',
+      argumentsObj: {
+        action: 'navigate',
+        url: 'https://www.yahoo.com',
+        openInBackground: false,
+        x_aglit_ai_tool_reason: 'Smoke: verify restricted browser profile blocks yahoo.com',
+      },
+      timeoutMs: 120_000,
+    });
+    if (blockedBrowserResult.isError) {
+      const blockedBrowserText = extractJsonText(blockedBrowserResult);
+      if (!/not allowed|blocked|restriction|denied|forbidden/i.test(blockedBrowserText)) {
+        fail(
+          `security profile canary browser blocked check failed due to non-restriction error: ${blockedBrowserText.slice(
+            0,
+            400
+          )}`
+        );
+      }
+    } else {
+      const blockedWindowId = resolveWindowIdFromBrowserResult(blockedBrowserResult);
+      let resolvedUrl = '';
+      if (blockedWindowId) {
+        try {
+          const listTabsResult = await executeBrowserAction({
+            agentId: canaryState.testAgentId,
+            sessionId: browserSessionId,
+            action: 'list_tabs',
+            args: { windowId: blockedWindowId },
+            timeoutMs: 30_000,
+            reason: 'Smoke: verify restricted browser profile blocked target domain',
+          });
+          const tabs = parseListedTabs(listTabsResult);
+          const activeTab = tabs.find(tab => tab.isActive) || tabs[0];
+          resolvedUrl = activeTab && typeof activeTab.url === 'string' ? activeTab.url.trim() : '';
+        } catch {}
+      }
+      if (/yahoo\.com/i.test(resolvedUrl)) {
+        fail(
+          `security profile canary expected browser restriction but navigated to blocked domain (url=${resolvedUrl})`
+        );
+      }
+    }
+
+    const terminalSessionId = `smoke-security-terminal-${Date.now()}`;
+    // First containerized terminal operation can include cold-start work (machine startup/image prep).
+    // Warm it explicitly so policy checks don't fail due to bootstrap latency.
+    const terminalWarmupResult = await executeToolCall({
+      targetAgentId: canaryState.testAgentId,
+      sessionId: terminalSessionId,
+      toolName: 'p1_terminal',
+      argumentsObj: {
+        action: 'query',
+        terminalProfileId: canaryState.terminalProfileId,
+        command: 'pwd',
+        x_aglit_ai_tool_reason:
+          'Smoke: warm up restricted terminal container runtime before policy checks',
+      },
+      timeoutMs: terminalToolTimeoutMs,
+    });
+    if (terminalWarmupResult.isError) {
+      fail(
+        `security profile canary terminal warmup failed: ${extractJsonText(terminalWarmupResult).slice(0, 400)}`
+      );
+    }
+
+    const blockedTerminalResult = await executeToolCall({
+      targetAgentId: canaryState.testAgentId,
+      sessionId: terminalSessionId,
+      toolName: 'p1_terminal',
+      argumentsObj: {
+        action: 'query',
+        terminalProfileId: canaryState.terminalProfileId,
+        command: `ls "${blockedDir.replace(/"/g, '\\"')}"`,
+        x_aglit_ai_tool_reason:
+          'Smoke: verify restricted terminal profile blocks unauthorized folder access',
+      },
+      timeoutMs: terminalToolTimeoutMs,
+    });
+    if (!blockedTerminalResult.isError) {
+      fail(
+        `security profile canary expected blocked terminal folder access for ${blockedDir}, but command succeeded`
+      );
+    }
+    const blockedTerminalText = extractJsonText(blockedTerminalResult);
+    if (!/directory access denied|denied|not allowed/i.test(blockedTerminalText)) {
+      fail(
+        `security profile canary blocked-folder response missing restriction evidence: ${blockedTerminalText.slice(
+          0,
+          400
+        )}`
+      );
+    }
+
+    const allowedTerminalResult = await executeToolCall({
+      targetAgentId: canaryState.testAgentId,
+      sessionId: terminalSessionId,
+      toolName: 'p1_terminal',
+      argumentsObj: {
+        action: 'query',
+        terminalProfileId: canaryState.terminalProfileId,
+        command: `ls "${allowedDir.replace(/"/g, '\\"')}"`,
+        x_aglit_ai_tool_reason:
+          'Smoke: verify restricted terminal profile allows authorized folder access',
+      },
+      timeoutMs: terminalToolTimeoutMs,
+    });
+    if (allowedTerminalResult.isError) {
+      fail(
+        `security profile canary allowed-folder command failed: ${extractJsonText(
+          allowedTerminalResult
+        ).slice(0, 400)}`
+      );
+    }
+    const allowedTerminalText = extractJsonText(allowedTerminalResult);
+    if (!allowedTerminalText.includes(allowedMarkerName)) {
+      fail(
+        `security profile canary allowed-folder output missing marker "${allowedMarkerName}". output="${allowedTerminalText.slice(
+          0,
+          400
+        )}"`
+      );
+    }
+
+    const desktopBlockedResult = await executeToolCall({
+      targetAgentId: canaryState.testAgentId,
+      sessionId: `smoke-security-desktop-${Date.now()}`,
+      toolName: 'p1_desktop',
+      argumentsObj: {
+        action: 'open',
+        appId: 'com.apple.Notes',
+        x_aglit_ai_tool_reason: 'Smoke: verify restricted desktop profile blocks app control',
+      },
+      timeoutMs: 120_000,
+    });
+    if (!desktopBlockedResult.isError) {
+      fail('security profile canary expected desktop app restriction but open succeeded');
+    }
+    const desktopBlockedText = extractJsonText(desktopBlockedResult);
+    if (!/app access blocked|not allowed|blocked/i.test(desktopBlockedText)) {
+      fail(
+        `security profile canary desktop blocked response missing restriction evidence: ${desktopBlockedText.slice(
+          0,
+          400
+        )}`
+      );
+    }
+
+    ok(
+      `security profile canary passed (agent=${canaryState.testAgentId}, browserProfile=${canaryState.browserProfileId}, terminalProfile=${canaryState.terminalProfileId}, desktopProfile=${canaryState.desktopProfileId})`
+    );
+  } finally {
+    const cleanupSessionId = `smoke-security-cleanup-${Date.now()}`;
+
+    if (canaryState.testAgentId) {
+      try {
+        await executeToolCall({
+          targetAgentId: agentId,
+          sessionId: cleanupSessionId,
+          toolName: 'p1_agent',
+          argumentsObj: {
+            action: 'delete',
+            agentId: canaryState.testAgentId,
+            x_aglit_ai_tool_reason: 'Smoke: cleanup security canary test agent',
+          },
+          timeoutMs: 120_000,
+        });
+      } catch (error) {
+        console.warn(
+          `[smoke-prod-canary-worker] WARN: failed to delete security canary agent ${canaryState.testAgentId}: ${
+            error?.message || error
+          }`
+        );
+      }
+    }
+
+    const profileCleanup = [
+      { profile: 'browser', profileId: canaryState.browserProfileId },
+      { profile: 'terminal', profileId: canaryState.terminalProfileId },
+      { profile: 'desktop', profileId: canaryState.desktopProfileId },
+    ];
+    for (const entry of profileCleanup) {
+      if (!entry.profileId) continue;
+      try {
+        await executeToolCall({
+          targetAgentId: agentId,
+          sessionId: cleanupSessionId,
+          toolName: 'p1_profile',
+          argumentsObj: {
+            profile: entry.profile,
+            action: 'delete',
+            profileId: entry.profileId,
+            x_aglit_ai_tool_reason: `Smoke: cleanup security canary ${entry.profile} profile`,
+          },
+          timeoutMs: 120_000,
+        });
+      } catch (error) {
+        console.warn(
+          `[smoke-prod-canary-worker] WARN: failed to delete security canary ${entry.profile} profile ${entry.profileId}: ${
+            error?.message || error
+          }`
+        );
+      }
+    }
+
+    try {
+      fs.rmSync(allowedDir, { recursive: true, force: true });
+    } catch {}
+    try {
+      fs.rmSync(blockedDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 async function tryGenerateKokoroAudio({ resourcesRoot, modelDir, outputPath, text }) {
   if (process.platform !== 'darwin') {
     return false;
@@ -4455,6 +4957,7 @@ async function main() {
   }
   await runProviderHelloCanaries({ agentId, providerIds: oauthProviders });
   await runBrowserYahooCanary({ agentId });
+  await runSecurityProfileCanary({ agentId });
   if (geminiChatCanaryOnly) {
     ok('PASS');
     try {

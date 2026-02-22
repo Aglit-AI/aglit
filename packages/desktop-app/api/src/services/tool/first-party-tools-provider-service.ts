@@ -436,26 +436,35 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           ) {
             try {
               const agent = await this.agentManagementService.getAgent(context.agentId);
-              if (agent?.security) {
+              const agentSecurity =
+                (agent?.securityConfig &&
+                typeof agent.securityConfig === 'object' &&
+                agent.securityConfig !== null
+                  ? agent.securityConfig
+                  : undefined) ||
+                (agent?.security && typeof agent.security === 'object' && agent.security !== null
+                  ? agent.security
+                  : undefined);
+              if (agentSecurity) {
                 if (
                   shouldInjectBrowserProfile &&
-                  agent.security.browserProfileId &&
+                  agentSecurity.browserProfileId &&
                   !finalArgs.browserProfileId
                 ) {
                   finalArgs = {
                     ...finalArgs,
-                    browserProfileId: agent.security.browserProfileId,
+                    browserProfileId: agentSecurity.browserProfileId,
                   };
                 }
 
                 if (
                   shouldInjectTerminalProfile &&
-                  agent.security.terminalProfileId &&
+                  agentSecurity.terminalProfileId &&
                   !finalArgs.terminalProfileId
                 ) {
                   finalArgs = {
                     ...finalArgs,
-                    terminalProfileId: agent.security.terminalProfileId,
+                    terminalProfileId: agentSecurity.terminalProfileId,
                   };
                 }
               }

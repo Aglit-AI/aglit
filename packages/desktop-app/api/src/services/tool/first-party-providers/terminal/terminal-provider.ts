@@ -136,7 +136,7 @@ export class TerminalProvider {
         // Lazily resolve AgentManagementService from the container
         const AgentManagementService = container.resolve('AgentManagementService') as any;
         const agent = await AgentManagementService.getAgent(context.agentId);
-        profileId = agent?.securityConfig?.terminalProfileId;
+        profileId = agent?.securityConfig?.terminalProfileId || agent?.security?.terminalProfileId;
       } catch (error) {
         console.warn(
           `⚠️ [TerminalProvider] Failed to get agent security config for ${context?.agentId}:`,

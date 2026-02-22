@@ -798,6 +798,9 @@ Use \`p1_terminal\` with \`action: "type"\` for commands that require approval.`
         throw new Error(`Unable to initialize terminal ${resolvedTerminalId}`);
       }
 
+      // Enforce session-level folder/command restrictions for query mode before PTY input.
+      terminalService.assertSessionCommandAllowed(resolvedTerminalId, command);
+
       // Execute the command (append newline to submit) with a synchronous timeout
       const parsedCommand = parseSafeCdPrefix(command);
       const commandForExecution = buildNonInteractiveReadOnlyCommand(

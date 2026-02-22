@@ -1584,6 +1584,27 @@ export class TerminalService {
   }
 
   /**
+   * Validate a command against an existing session's directory and command allowlists.
+   * Query-style tools can call this before writing to the PTY so security checks are not bypassed.
+   */
+  assertSessionCommandAllowed(windowId: string, command: string): void {
+    const session = this.getSession(windowId);
+    if (!session) {
+      throw new Error(`Session not found: ${windowId}`);
+    }
+
+    this.ensureWorkingDirectoryAllowed(session);
+    this.validateCommandPaths(command, session);
+
+    const commandSecurityOptions: TerminalSecurityOptions = {
+      allowedCommands: session.allowedCommands,
+    };
+    if (!this.isCommandAllowed(command, commandSecurityOptions)) {
+      throw new Error(`Command not allowed: ${command}`);
+    }
+  }
+
+  /**
    * Compatibility execute command method (maintains backward compatibility)
    */
   async executeCommand(
