@@ -37,6 +37,11 @@ import {
   deriveStreamTargetHints,
   findStreamForToolPreview,
   getStreamTitle,
+  getVisualFrames,
+  isDesktopStream,
+  isFileStream,
+  isStreamRunning,
+  isTerminalStream,
   useLiveStreamStore,
 } from '../../../stores/liveStreamStore';
 import { usePageStore } from '../../../stores/pageStore';
@@ -81,7 +86,6 @@ import {
 } from '../RemoteCameraCapture';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
-import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import {
@@ -112,6 +116,7 @@ import { ChatDeleteDialog } from './ChatDeleteDialog';
 import { ChatRenameDialog } from './ChatRenameDialog';
 import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { DesktopChatHeader } from './DesktopChatHeader';
+import { DesktopMirroringDialog } from './DesktopMirroringDialog';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { ProviderReloginDialog } from './ProviderReloginDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
@@ -2304,10 +2309,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (event.type === 'queued_message') {
         if (event.text) {
           setLastUserMessage(event.text);
-          if (voiceStoreSessionId) {
+          const queuedSessionId =
+            eventSessionId ??
+            activeVoiceSessionId ??
+            sessionIdForStreams ??
+            currentSession?.id ??
+            sessionId ??
+            null;
+          if (queuedSessionId) {
+            storeSetLastUserMessage(queuedSessionId, event.text);
+          } else if (voiceStoreSessionId) {
             storeSetLastUserMessage(voiceStoreSessionId, event.text);
           }
-          const queuedSessionId = sessionIdForStreams ?? null;
           appendQueuedMessageLocally(event.text, queuedSessionId);
         }
       }
@@ -2329,7 +2342,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             return;
           }
           lastVoiceSessionCreatedRef.current = { id: trimmed, ts: now };
-          const normalizedCurrentId = normalizeChatSessionId(sessionIdForStreams);
+          const normalizedCurrentId = normalizeChatSessionId(
+            sessionIdForStreams ?? currentSession?.id ?? sessionId ?? initialSession?.id ?? null
+          );
           const isNewSession = !normalizedCurrentId || normalizedCurrentId !== trimmed;
           console.log('[ChatDialog] Voice session_created received:', {
             sessionId: trimmed,
@@ -5044,6 +5059,124 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return orderedStreams;
   }, [orderedStreams]);
 
+  const visualStreams = useMemo(() => {
+    return orderedStreams.filter(stream => {
+      if (isTerminalStream(stream) || isFileStream(stream)) return false;
+      return getVisualFrames(stream).length > 0;
+    });
+  }, [orderedStreams]);
+
+  const desktopStream = useMemo(() => {
+    const candidates = orderedStreams.filter(isDesktopStream);
+    if (candidates.length === 0) return null;
+    return candidates.find(isStreamRunning) ?? candidates[0];
+  }, [orderedStreams]);
+
+  const [computerDialogOpen, setComputerDialogOpen] = useState(false);
+
+  const pendingDesktopOpenRef = useRef(false);
+  const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (!pendingDesktopOpenRef.current) return;
+    if (!desktopStream) return;
+    const targetSessionId =
+      desktopStream.sessionId ?? sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+    if (!targetSessionId) return;
+    if (!computerDialogOpen) {
+      openLiveStreamWithTracking(targetSessionId, desktopStream.streamId, 'computer_button');
+    }
+    pendingDesktopOpenRef.current = false;
+    if (pendingDesktopTimeoutRef.current) {
+      clearTimeout(pendingDesktopTimeoutRef.current);
+      pendingDesktopTimeoutRef.current = null;
+    }
+  }, [
+    computerDialogOpen,
+    desktopStream,
+    openLiveStreamWithTracking,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingDesktopTimeoutRef.current) {
+        clearTimeout(pendingDesktopTimeoutRef.current);
+        pendingDesktopTimeoutRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleOpenComputer = useCallback(async () => {
+    const ensuredSessionId =
+      sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? (await ensureSessionForVoice());
+    const targetSessionId = ensuredSessionId ?? null;
+    if (!targetSessionId) {
+      showInfo('No active session to open the computer.');
+      return;
+    }
+    setComputerDialogOpen(true);
+    if (desktopStream) return;
+    if (!allowSessionActions) {
+      showInfo('Desktop access is not available for this session.');
+      return;
+    }
+    pendingDesktopOpenRef.current = true;
+    if (pendingDesktopTimeoutRef.current) {
+      clearTimeout(pendingDesktopTimeoutRef.current);
+    }
+    pendingDesktopTimeoutRef.current = setTimeout(() => {
+      if (!pendingDesktopOpenRef.current) return;
+      pendingDesktopOpenRef.current = false;
+      showInfo('Desktop stream did not start. Try again or ask the agent to open it.');
+    }, 7000);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_desktop',
+        args: {
+          action: 'view',
+          appId: 'desktop',
+          display: 1,
+          visionMode: 'skip',
+          fast: true,
+        },
+        agentId: agentId ?? undefined,
+        sessionId: targetSessionId,
+        x_aglit_ai_tool_reason: 'UI: Open computer stream',
+        userInitiated: true,
+      });
+      if (!result.success) {
+        pendingDesktopOpenRef.current = false;
+        if (pendingDesktopTimeoutRef.current) {
+          clearTimeout(pendingDesktopTimeoutRef.current);
+          pendingDesktopTimeoutRef.current = null;
+        }
+        showInfo(result.error || 'Unable to start the desktop stream.');
+      }
+    } catch (error) {
+      pendingDesktopOpenRef.current = false;
+      if (pendingDesktopTimeoutRef.current) {
+        clearTimeout(pendingDesktopTimeoutRef.current);
+        pendingDesktopTimeoutRef.current = null;
+      }
+      console.warn('[ChatDialog] Failed to start desktop stream:', error);
+      showInfo('Unable to start the desktop stream. Ask the agent to open it.');
+    }
+  }, [
+    agentId,
+    allowSessionActions,
+    desktopStream,
+    ensureSessionForVoice,
+    executeTool,
+    openLiveStreamWithTracking,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+    showInfo,
+  ]);
+
   const hasActiveLiveStreams = useMemo(
     () => visibleStreams.some(stream => stream.status !== 'ended' && stream.status !== 'error'),
     [visibleStreams]
@@ -5555,9 +5688,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           loadPublishAgent={loadPublishAgent}
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
-          settingsSessionId={settingsSessionId}
-          settingsHandlers={settingsHandlers}
           onOpenSettings={handleOpenSettings}
+          onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
+          computerDisabled={!desktopStream && !allowSessionActions}
         />
       ) : null}
 
@@ -6291,34 +6424,82 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
   ]);
   const expandedStreamDialog = activeStream ? (
-    <div
-      className={`${
-        useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
-      } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]`}
-    >
-      <div
-        className={`relative w-full overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl ${
-          useUniversalWindowedSizing
-            ? isPublicLayout
-              ? 'h-full max-h-[calc(100vh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] m-2 rounded-2xl'
-              : 'h-full max-h-full m-0 rounded-none'
-            : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
-        }`}
-      >
-        <LiveStreamWindow
-          event={activeStream}
-          attachmentSessionId={attachmentSessionId}
-          variant="full"
-          onClose={closeLiveStreamWithTracking}
-          showControls={true}
-          className="w-full h-full"
-        />
-      </div>
-    </div>
+    <DesktopMirroringDialog
+      isOpen={true}
+      isPublicLayout={isPublicLayout}
+      activeStream={activeStream}
+      visualStreams={visualStreams}
+      attachmentSessionId={attachmentSessionId}
+      targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
+      agentId={agentId ?? null}
+      allowSessionActions={allowSessionActions}
+      showInfo={showInfo}
+      executeTool={executeTool}
+      ensureSessionId={ensureSessionForVoice}
+      onClose={closeLiveStreamWithTracking}
+      onOpenStream={openLiveStreamWithTracking}
+      useUniversalWindowedSizing={useUniversalWindowedSizing}
+    />
   ) : null;
-  const windowedSettingsDialogPortal = windowed ? (
+  const computerStreamDialog =
+    computerDialogOpen && isPublicLayout ? (
+      <DesktopMirroringDialog
+        isOpen={true}
+        isPublicLayout={isPublicLayout}
+        activeStream={desktopStream}
+        visualStreams={visualStreams}
+        attachmentSessionId={attachmentSessionId}
+        targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
+        agentId={agentId ?? null}
+        allowSessionActions={allowSessionActions}
+        showInfo={showInfo}
+        executeTool={executeTool}
+        ensureSessionId={ensureSessionForVoice}
+        onClose={() => setComputerDialogOpen(false)}
+        onOpenStream={openLiveStreamWithTracking}
+        useUniversalWindowedSizing={useUniversalWindowedSizing}
+      />
+    ) : null;
+
+  useEffect(() => {
+    if (!computerDialogOpen) return;
+    const targetSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+    if (!targetSessionId) return;
+    let attempts = 0;
+    const maxAttempts = 12;
+    let intervalId: ReturnType<typeof setInterval> | null = null;
+    const tick = () => {
+      if (desktopStream?.frames && desktopStream.frames.length > 1) {
+        return;
+      }
+      attempts += 1;
+      forceHydrateLiveStreams(targetSessionId, agentId ?? null);
+      if (attempts >= maxAttempts) {
+        if (intervalId) {
+          clearInterval(intervalId);
+          intervalId = null;
+        }
+      }
+    };
+    tick();
+    intervalId = setInterval(tick, 1000);
+    return () => {
+      if (intervalId) {
+        clearInterval(intervalId);
+      }
+    };
+  }, [
+    agentId,
+    computerDialogOpen,
+    desktopStream?.frames,
+    forceHydrateLiveStreams,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+  ]);
+  const settingsDialogPortal = (
     <ChatSettingsDialogPortal sessionId={settingsSessionId} {...settingsHandlers} />
-  ) : null;
+  );
   const remoteCameraProviderProps = {
     sessionId: sessionId ?? null,
     agentId: agentId ?? null,
@@ -6345,6 +6526,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {providerQuotaDialogElement}
           {providerReloginDialogElement}
           {autopilotConfirmDialog}
+          {settingsDialogPortal}
+          {computerStreamDialog}
           {/* Tool execution dialog from todo Done pill */}
           {todoSelectedExecution && (
             <ToolDetailDialog
@@ -6503,7 +6686,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
 
           {/* Dialogs */}
-          {windowedSettingsDialogPortal}
+          {settingsDialogPortal}
           {renameDialog}
           {deleteDialog}
           {approvalDialog}

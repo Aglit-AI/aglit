@@ -2922,11 +2922,16 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           })
         );
 
-        const summaries: RemoteConversationSummary[] = summariesUnfiltered.filter(
+        let summaries: RemoteConversationSummary[] = summariesUnfiltered.filter(
           summary =>
             (summary.messageCount > 0 || summary.toolExecutionCount > 0) &&
             summary.hasRealUserMessage === true
         );
+        if (summaries.length === 0 && summariesUnfiltered.length > 0) {
+          summaries = summariesUnfiltered.filter(
+            summary => summary.messageCount > 0 || summary.toolExecutionCount > 0
+          );
+        }
         if (RECENT_CHAT_PREVIEW_DEBUG) {
           console.log('🔎 [UserChatPreviewDebug] /chats diagnostics', {
             agentId,

@@ -297,7 +297,7 @@ const deriveStreamIdentity = async (
 export class DesktopService {
   private recordings: Map<string, RecordingState> = sharedRecordingRegistry;
   private readonly activeDesktopStreams = new Set<string>();
-  private static readonly STREAM_CAPTURE_INTERVAL_MS = 2500;
+  private static readonly STREAM_CAPTURE_INTERVAL_MS = 1000;
   private static readonly RECORDING_CAPTURE_INTERVAL_MS = (() => {
     const parsed = Number(process.env.AGLIT_RECORDING_CAPTURE_INTERVAL_MS);
     if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 100) {
@@ -1126,7 +1126,7 @@ export class DesktopService {
       this.streamLastActivity.set(key, Date.now());
 
       // Set faster capture interval for interactive mode
-      const intervalMs = params.intervalMs ?? 500; // 2 FPS for interactive mode
+      const intervalMs = params.intervalMs ?? 250; // 4 FPS for interactive mode
       this.streamCaptureIntervals.set(key, intervalMs);
 
       // Refresh app metadata if needed

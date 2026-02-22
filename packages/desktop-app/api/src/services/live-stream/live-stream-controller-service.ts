@@ -257,8 +257,8 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   // Throttle outgoing visual frame broadcasts to prevent flooding frontend
   private readonly lastFrameBroadcastTime = new Map<string, number>();
-  private static readonly FRAME_BROADCAST_MIN_MS = 500; // Default: Broadcast visual frames at most every 0.5s
-  private static readonly FRAME_BROADCAST_MIN_MS_INTERACTIVE = 300; // Interactive mode: 300ms for faster feedback
+  private static readonly FRAME_BROADCAST_MIN_MS = 250; // Default: Broadcast visual frames at most every 0.25s
+  private static readonly FRAME_BROADCAST_MIN_MS_INTERACTIVE = 150; // Interactive mode: 150ms for faster feedback
   // Per-stream override for throttle interval (key: agentId/sessionId/streamId, value: intervalMs)
   private readonly frameBroadcastIntervalOverride = new Map<string, number>();
 

@@ -1,7 +1,6 @@
 import { memo, useCallback, useState } from 'react';
 
-import type { ProviderModelSettings } from '@aglit-ai/types';
-import { Bot, Brain, Maximize2, Settings } from 'lucide-react';
+import { Bot, Brain, Maximize2, Monitor, Settings } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
@@ -9,8 +8,6 @@ import { GradientButton } from '../../GradientButton';
 import { ChatPublishDialog } from '../ChatPublishDialog';
 import { AgentMemoryDialog } from './AgentMemoryDialog';
 import { ChatDocsDialog } from './ChatDocsDialog';
-import type { VoiceControls } from './ChatSessionSettingsDialog';
-import { ChatSettingsDialogPortal } from './ChatSettingsDialogPortal';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatAgentSummary } from './types';
 
@@ -31,6 +28,8 @@ type DesktopChatHeaderBarProps = {
   chatSubtitle?: string;
   onOpenSettings?: () => void;
   onOpenMemory?: () => void;
+  onOpenComputer?: () => void;
+  computerDisabled?: boolean;
   onExpand?: () => void;
 };
 
@@ -51,6 +50,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   chatSubtitle,
   onOpenSettings,
   onOpenMemory,
+  onOpenComputer,
+  computerDisabled = false,
   onExpand,
 }: DesktopChatHeaderBarProps) {
   const avatarSrc = agent?.picture || null;
@@ -97,8 +98,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
       data-chat-dialog-header="true"
       style={dragStyle}
     >
-      <div className="flex items-center justify-between gap-4">
-        <div className={`flex items-center ${headerContentGap} min-w-0`}>
+      <div className="flex w-full items-center justify-between gap-4">
+        <div className={`flex items-center ${headerContentGap} min-w-0 flex-1`}>
           {showBackButton ? (
             <button
               type="button"
@@ -233,6 +234,21 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 <Settings className="h-4 w-4" />
               </button>
             ) : null}
+            {onOpenComputer ? (
+              <button
+                type="button"
+                onClick={onOpenComputer}
+                disabled={computerDisabled}
+                className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                  computerDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''
+                }`}
+                title="Open computer"
+                aria-label="Open computer"
+                style={noDrag}
+              >
+                <Monitor className="h-4 w-4" />
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="flex items-center gap-2">
@@ -352,21 +368,6 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   );
 });
 
-type SettingsHandlerProps = {
-  onCloseResources?: () => void;
-  onSaveChatTitle?: (title: string) => Promise<void>;
-  onDeleteChat?: () => void;
-  onToolClick?: (toolId: string) => void;
-  onAutoApproveChange?: (value: boolean) => void;
-  onAgentViewUserActionsChange?: (value: boolean) => void;
-  onShowHiddenMessagesChange?: (value: boolean) => void;
-  sessionProviderSettings?: ProviderModelSettings | null;
-  onProviderSettingsChange?: (settings: ProviderModelSettings) => Promise<void>;
-  providerSettingsDisabled?: boolean;
-  providerSettingsDisabledReason?: string;
-  voiceControls?: VoiceControls;
-};
-
 type DesktopChatHeaderProps = Omit<
   DesktopChatHeaderBarProps,
   'publishLoading' | 'onPublish' | 'onDocsClick' | 'onOpenSettings'
@@ -374,9 +375,6 @@ type DesktopChatHeaderProps = Omit<
   loadPublishAgent: () => Promise<ApiAgent | null>;
   docsBaseUrl?: string | null;
   sessionId?: string | null;
-  /** Session ID for settings dialog (may be agent-prefixed for pre-session settings) */
-  settingsSessionId?: string | null;
-  settingsHandlers?: SettingsHandlerProps;
   /** External handler for opening settings - allows opening before session exists */
   onOpenSettings?: () => void;
 };
@@ -395,9 +393,9 @@ export function DesktopChatHeader({
   loadPublishAgent,
   docsBaseUrl,
   sessionId,
-  settingsSessionId,
-  settingsHandlers,
   onOpenSettings: externalOpenSettings,
+  onOpenComputer,
+  computerDisabled,
   autopilotEnabled,
   onAutopilotToggle,
 }: DesktopChatHeaderProps) {
@@ -458,6 +456,8 @@ export function DesktopChatHeader({
           externalOpenSettings ?? (allowSessionActions ? handleOpenSettings : undefined)
         }
         onOpenMemory={handleOpenMemory}
+        onOpenComputer={onOpenComputer}
+        computerDisabled={computerDisabled}
         onExpand={onExpand}
       />
 
@@ -474,22 +474,6 @@ export function DesktopChatHeader({
           baseUrl={docsBaseUrl}
         />
       ) : null}
-
-      <ChatSettingsDialogPortal
-        sessionId={settingsSessionId ?? sessionId}
-        onCloseResources={settingsHandlers?.onCloseResources}
-        onSaveChatTitle={settingsHandlers?.onSaveChatTitle}
-        onDeleteChat={settingsHandlers?.onDeleteChat}
-        onToolClick={settingsHandlers?.onToolClick}
-        onAutoApproveChange={settingsHandlers?.onAutoApproveChange}
-        onAgentViewUserActionsChange={settingsHandlers?.onAgentViewUserActionsChange}
-        onShowHiddenMessagesChange={settingsHandlers?.onShowHiddenMessagesChange}
-        sessionProviderSettings={settingsHandlers?.sessionProviderSettings}
-        onProviderSettingsChange={settingsHandlers?.onProviderSettingsChange}
-        providerSettingsDisabled={settingsHandlers?.providerSettingsDisabled}
-        providerSettingsDisabledReason={settingsHandlers?.providerSettingsDisabledReason}
-        voiceControls={settingsHandlers?.voiceControls}
-      />
 
       <AgentMemoryDialog
         isOpen={memoryDialogOpen}
