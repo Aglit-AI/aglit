@@ -684,8 +684,9 @@ async function canConnectTcp({ host, port, timeoutMs = 1500 }) {
 
 async function runNodePtySetupCanary({ local }) {
   const marker = `AGLIT_NODE_PTY_CANARY_${Date.now()}`;
-  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
   const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_NODE_PTY_TIMEOUT_MS', 15_000);
+  const markerRegex = new RegExp(`(?:^|\\n)${escapeRegExp(marker)}(?:\\n|$)`);
 
   let windowId = '';
   try {
@@ -727,7 +728,8 @@ async function runNodePtySetupCanary({ local }) {
       const historyData = unwrapSuccessData(history);
       const content =
         historyData && typeof historyData.content === 'string' ? historyData.content : '';
-      if (content.includes(marker)) {
+      const normalizedContent = normalizeTerminalText(content);
+      if (markerRegex.test(normalizedContent)) {
         const ttyCheck = await verifySetupTerminalTty({ local, windowId, timeoutMs });
         if (!ttyCheck.ok) {
           fail(
@@ -827,11 +829,11 @@ async function runWindowsTerminalGpuCanary({ local }) {
 
 async function verifySetupTerminalTty({ local, windowId, timeoutMs }) {
   const marker = `AGLIT_NODE_PTY_TTY_${Date.now()}`;
-  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\n';
   const command =
     process.platform === 'win32'
       ? `node -e "console.log('${marker}', process.stdin.isTTY, process.stdout.isTTY)"`
-      : `node -e 'console.log(\"${marker}\", process.stdin.isTTY, process.stdout.isTTY)'`;
+      : `printf '${marker} '; if [ -t 0 ]; then printf 'true '; else printf 'false '; fi; if [ -t 1 ]; then printf 'true'; else printf 'false'; fi; printf '\\n'`;
 
   try {
     await writeSetupTerminalInput({ local, windowId, data: `${command}${lineBreak}` });
@@ -858,8 +860,9 @@ async function verifySetupTerminalTty({ local, windowId, timeoutMs }) {
         return { ok: false, detail: `${marker} ${ttyMatch[1]} ${ttyMatch[2]}` };
       }
       if (
-        lastText.includes("'node' is not recognized as an internal or external command") ||
-        lastText.includes('node: command not found')
+        process.platform === 'win32' &&
+        (lastText.includes("'node' is not recognized as an internal or external command") ||
+          lastText.includes('node: command not found'))
       ) {
         return { ok: false, detail: 'node command not found in setup terminal PATH' };
       }
@@ -899,6 +902,10 @@ function escapeTerminalForLog(value) {
     .replace(/\u001b/g, '\\u001b')
     .replace(/\u0007/g, '\\u0007')
     .replace(/\u0000/g, '');
+}
+
+function escapeRegExp(value) {
+  return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function extractUrlsFromText(value) {
