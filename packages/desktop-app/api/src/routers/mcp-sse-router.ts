@@ -14,6 +14,7 @@
 import { Router, Request, Response } from 'express';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
+import type { AnyObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
@@ -37,6 +38,10 @@ const activeServers = new Map<string, Server>();
 // Tool alias mapping (same as stdio server)
 const toolAliasToOriginal = new Map<string, string>();
 const originalToAlias = new Map<string, string>();
+
+const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
+  return schema as AnyObjectSchema;
+};
 
 function sanitizeToolName(name: string): string {
   // Replace invalid characters with underscores
@@ -111,7 +116,7 @@ function setupMCPHandlers(
 ) {
   const toolRequiresApprovalMap = new Map<string, boolean>();
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler(asMcpRequestSchema(ListToolsRequestSchema), async () => {
     console.log(`[MCP-SSE] ListTools for agent: ${agentId}, session: ${sessionId}`);
 
     try {
@@ -201,7 +206,7 @@ function setupMCPHandlers(
     }
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
+  server.setRequestHandler(asMcpRequestSchema(CallToolRequestSchema), async (request: any) => {
     try {
       const aliasName = request.params.name;
       const toolId = resolveOriginalToolName(aliasName);
@@ -308,11 +313,11 @@ function setupMCPHandlers(
     }
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+  server.setRequestHandler(asMcpRequestSchema(ListResourcesRequestSchema), async () => {
     return { resources: [] };
   });
 
-  server.setRequestHandler(ReadResourceRequestSchema, async () => {
+  server.setRequestHandler(asMcpRequestSchema(ReadResourceRequestSchema), async () => {
     throw new Error('Resource reading not implemented');
   });
 }

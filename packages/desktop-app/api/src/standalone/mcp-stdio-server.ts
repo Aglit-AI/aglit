@@ -12,6 +12,7 @@ import { executeTool } from '@aglit-ai/sdk';
 import { AgentToolContext, ALWAYS_ENABLED_TOOL_IDS, P1Agent_GetOutput } from '@aglit-ai/types';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { AnyObjectSchema } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import {
   CallToolRequestSchema,
   ListResourcesRequestSchema,
@@ -36,6 +37,10 @@ const SDK_TOOL_TIMEOUT_MS = 2147483647;
 const CANDIDATE_PORTS = ['49117', '49217', '49218'];
 let SERVER_PORT = process.env.SERVER_PORT || '49117';
 const portDiscoveryCompleted = false;
+
+const asMcpRequestSchema = (schema: unknown): AnyObjectSchema => {
+  return schema as AnyObjectSchema;
+};
 
 /**
  * Discover the actual server port by probing candidate ports.
@@ -561,7 +566,7 @@ async function ensureSessionPath(): Promise<string | undefined> {
 
 // Setup MCP handlers function
 function setupMCPHandlers(server: Server) {
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler(asMcpRequestSchema(ListToolsRequestSchema), async () => {
     const startTime = Date.now();
     try {
       process.stderr.write(
@@ -769,7 +774,7 @@ function setupMCPHandlers(server: Server) {
     }
   });
 
-  server.setRequestHandler(CallToolRequestSchema, async (request: any) => {
+  server.setRequestHandler(asMcpRequestSchema(CallToolRequestSchema), async (request: any) => {
     return runWithSessionId(mcpSessionId, async () => {
       try {
         const aliasName = request.params.name;
@@ -917,11 +922,11 @@ function setupMCPHandlers(server: Server) {
     });
   });
 
-  server.setRequestHandler(ListResourcesRequestSchema, async () => {
+  server.setRequestHandler(asMcpRequestSchema(ListResourcesRequestSchema), async () => {
     return { resources: [] };
   });
 
-  server.setRequestHandler(ReadResourceRequestSchema, async () => {
+  server.setRequestHandler(asMcpRequestSchema(ReadResourceRequestSchema), async () => {
     throw new Error('Resource reading not implemented');
   });
 }
