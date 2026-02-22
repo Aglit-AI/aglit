@@ -2181,10 +2181,12 @@ function buildOAuthClickScript({ patterns, allowAccountFallback }) {
       ''
     );
     const pageText = lower((document.body && document.body.innerText) || '');
-    const hasEmailInput = Array.from(
-      document.querySelectorAll('input[type="email"], input#identifierId, input[name*="email" i], input[autocomplete="username"], input[type="text"]')
+    const currentHost = lower(location.hostname || '');
+    const authHostLike = /accounts\\.google\\.com|auth\\.openai\\.com|claude\\.ai|anthropic\\.com|codeassist\\.google\\.com/.test(currentHost);
+    const hasEmailInput = authHostLike && Array.from(
+      document.querySelectorAll('input[type="email"], input#identifierId, input[name*="email" i], input[autocomplete="username"]')
     ).some(visible);
-    const hasPasswordInput = Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
+    const hasPasswordInput = authHostLike && Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
     const chooseAccountPage = /choose an account|select an account|pick an account/.test(pageText);
     const selectors = ['button', 'a', '[role="button"]', 'div[role="button"]', 'input[type="submit"]', 'input[type="button"]'];
     const ranked = [];
@@ -2350,6 +2352,26 @@ function providerRequiresAuthorizeButtonClick(providerId) {
     normalizedProvider === 'claude' ||
     normalizedProvider === 'codex'
   );
+}
+
+function isProviderOAuthSuccessPage(providerId, pageInfo) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  const url = String(pageInfo?.url || '')
+    .trim()
+    .toLowerCase();
+  const title = String(pageInfo?.title || '')
+    .trim()
+    .toLowerCase();
+  if (!url && !title) {
+    return false;
+  }
+  if (normalizedProvider === 'gemini') {
+    return (
+      url.includes('developers.google.com/gemini-code-assist/auth/auth_success') ||
+      title.includes('authentication successful')
+    );
+  }
+  return false;
 }
 
 function providerAllowsOauthNavigateFallback(providerId) {
@@ -2627,6 +2649,20 @@ async function attemptProviderOAuthBrowserAutoComplete({
     const returnValue = extractReturnValueFromBrowserResult(jsResult);
     const pageInfo = returnValue && typeof returnValue === 'object' ? returnValue : {};
     lastPageInfo = pageInfo;
+
+    if (
+      clicks === 0 &&
+      pageInfo &&
+      pageInfo.clicked !== true &&
+      isProviderOAuthSuccessPage(providerId, pageInfo)
+    ) {
+      if (providerRequiresGoogleButtonClick(providerId)) {
+        clickedStepNames.add('continue_with_google');
+      }
+      if (providerRequiresAuthorizeButtonClick(providerId)) {
+        clickedStepNames.add('authorize');
+      }
+    }
 
     if (pageInfo && pageInfo.clicked === true) {
       clicks += 1;

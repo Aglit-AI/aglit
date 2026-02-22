@@ -89,6 +89,9 @@ function main() {
       process.env.AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE || '1'
     ).trim(),
     AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: (process.env.AGLIT_SMOKE_OAUTH_AUTO_COMPLETE || '1').trim(),
+    AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK: (
+      process.env.AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK || '1'
+    ).trim(),
     AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS: (
       process.env.AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS || ''
     ).trim(),
