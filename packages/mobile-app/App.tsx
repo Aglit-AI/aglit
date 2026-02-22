@@ -6084,6 +6084,7 @@ true;
       const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
         webClientId: GOOGLE_WEB_CLIENT_ID,
+        androidClientId: GOOGLE_ANDROID_CLIENT_ID,
         scopes: ['openid', 'email', 'profile'],
         offlineAccess: true,
         forceCodeForRefreshToken: true,
@@ -6454,27 +6455,6 @@ true;
       setAuthError(null);
       setIsSigningIn(true);
       logAppEvent('signin_started', { provider: 'google' });
-
-      if (isAndroid) {
-        try {
-          await startAndroidGoogleBrowserOAuthFallback();
-          logAppEvent('signin_fallback_started', {
-            provider: 'google',
-            reason: 'android_primary_browser_oauth',
-          });
-          return;
-        } catch (browserOAuthError) {
-          console.error('[auth] Primary browser OAuth launch failed', browserOAuthError);
-          setAuthError(
-            'Unable to open a browser for Google Sign-In. Enable Chrome or another browser and try again.'
-          );
-          logAppEvent('signin_failed', {
-            provider: 'google',
-            reason: 'browser_open_failed',
-          });
-          return;
-        }
-      }
 
       if (isAndroid && GoogleSignin.hasPlayServices) {
         await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
@@ -6929,7 +6909,6 @@ true;
     }
 
     setAgentsLoading(true);
-    setAgentsError(null);
 
     try {
       const fetchAgentsWithDevice = async (deviceIdOverride?: string | null) => {
@@ -7037,6 +7016,7 @@ true;
         const { agentId: baseId } = parseCompositeAgentId(agent.id);
         return !builderAgentIds.has(baseId);
       });
+      setAgentsError(null);
       setAgents(filteredAgents);
       setAgentsPage(0);
     } catch (error) {
@@ -7132,7 +7112,6 @@ true;
         setIsLoadingMoreChats(true);
       } else {
         setChatsLoading(true);
-        setChatsError(null);
       }
 
       try {
@@ -7334,6 +7313,7 @@ true;
             : Array.isArray(data?.conversations)
               ? data.conversations.length
               : normalized.length;
+        setChatsError(null);
         setTotalChatCount(totalCount);
         setChats(normalized);
         logAppEvent('chat_list_loaded', {
