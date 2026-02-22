@@ -31,7 +31,13 @@ const EXTENSION_NAMES = ['Aglit AI', 'Aglit AI (Dev)'];
 const NATIVE_HOST_PORT_RANGE = {
   dev: { start: 49300, end: 49304 },
   prod: { start: 49305, end: 49310 },
+  smokeRelease: { start: 49311, end: 49314 },
+  smokeCanary: { start: 49315, end: 49319 },
 } as const;
+const LEGACY_NATIVE_HOST_PORT_RANGE = { start: 49300, end: 49310 } as const;
+
+type NativeHostPortRange = { start: number; end: number };
+type NativeHostPortRangeKey = keyof typeof NATIVE_HOST_PORT_RANGE;
 
 interface NativeHostProbeResult {
   ok: boolean;
@@ -126,6 +132,8 @@ export class ChromeExtensionService {
   private readonly nativeHostInstallCooldownMs = 60000;
   private lastAvailabilityLog = 0;
   private readonly availabilityLogThrottleMs = 30000;
+  private lastNativeHostPortCanonicalizationCheckMs = 0;
+  private readonly nativeHostPortCanonicalizationIntervalMs = 5000;
 
   constructor() {
     this.storageManager = new FileStorageManager();
@@ -192,9 +200,37 @@ export class ChromeExtensionService {
       if (fs.existsSync(portFile)) {
         fs.unlinkSync(portFile);
       }
+      this.lastNativeHostPortCanonicalizationCheckMs = 0;
     } catch (error) {
       console.warn('⚠️ [ChromeExtensionService] Failed to clear native host port file:', error);
     }
+  }
+
+  private async maybeCanonicalizeNativeHostPort(storedPort: number): Promise<number> {
+    const now = Date.now();
+    if (
+      now - this.lastNativeHostPortCanonicalizationCheckMs <
+      this.nativeHostPortCanonicalizationIntervalMs
+    ) {
+      return storedPort;
+    }
+    this.lastNativeHostPortCanonicalizationCheckMs = now;
+
+    const discoveredPort = await this.discoverNativeHostPort();
+    if (discoveredPort !== null) {
+      if (discoveredPort !== storedPort) {
+        console.warn(
+          '⚠️ [ChromeExtensionService] Canonicalized native host port from deterministic discovery',
+          {
+            previousPort: storedPort,
+            discoveredPort,
+            expectedUserDataPath: this.getExpectedUserDataPathForHost(),
+          }
+        );
+      }
+      return discoveredPort;
+    }
+    return storedPort;
   }
 
   private async ensureNativeHostInstalled(reason: string): Promise<void> {
@@ -909,11 +945,11 @@ export class ChromeExtensionService {
     }
     const normalized = this.normalizePathForComparison(candidate);
     return (
-      normalized.includes('/aglit ai') ||
-      normalized.includes('/aglit-smoke-release-userdata') ||
-      normalized.includes('/aglit smoke release userdata') ||
-      normalized.includes('/aglit-smoke-canary-userdata') ||
-      normalized.includes('/aglit smoke canary userdata')
+      normalized.includes('aglit ai') ||
+      normalized.includes('aglit-smoke-release-userdata') ||
+      normalized.includes('aglit smoke release userdata') ||
+      normalized.includes('aglit-smoke-canary-userdata') ||
+      normalized.includes('aglit smoke canary userdata')
     );
   }
 
@@ -932,8 +968,25 @@ export class ChromeExtensionService {
     return this.normalizePathForComparison(PathManager.getUserDataPath());
   }
 
-  private getNativeHostPortRange(): { start: number; end: number } {
-    return this.isDevUserDataPath() ? NATIVE_HOST_PORT_RANGE.dev : NATIVE_HOST_PORT_RANGE.prod;
+  private getNativeHostPortRangeKey(): NativeHostPortRangeKey {
+    const expectedUserDataPath = this.getExpectedUserDataPathForHost();
+    if (
+      expectedUserDataPath.includes('aglit-smoke-canary-userdata') ||
+      expectedUserDataPath.includes('aglit smoke canary userdata')
+    ) {
+      return 'smokeCanary';
+    }
+    if (
+      expectedUserDataPath.includes('aglit-smoke-release-userdata') ||
+      expectedUserDataPath.includes('aglit smoke release userdata')
+    ) {
+      return 'smokeRelease';
+    }
+    return this.isDevUserDataPath() ? 'dev' : 'prod';
+  }
+
+  private getNativeHostPortRange(): NativeHostPortRange {
+    return NATIVE_HOST_PORT_RANGE[this.getNativeHostPortRangeKey()];
   }
 
   private getPreferredNativeHostName(): string {
@@ -1081,7 +1134,7 @@ export class ChromeExtensionService {
       return await this.discoverNativeHostPort();
     }
 
-    return port;
+    return await this.maybeCanonicalizeNativeHostPort(port);
   }
 
   private async discoverNativeHostPort(): Promise<number | null> {
@@ -1242,7 +1295,10 @@ export class ChromeExtensionService {
       return null;
     }
 
-    const legacyMatches = await this.findHealthyNativeHostPorts(49300, 49310);
+    const legacyMatches = await this.findHealthyNativeHostPorts(
+      LEGACY_NATIVE_HOST_PORT_RANGE.start,
+      LEGACY_NATIVE_HOST_PORT_RANGE.end
+    );
     const exactLegacyMatches = legacyMatches.filter(({ probe }) => {
       if (!probe.userDataPath || typeof probe.userDataPath !== 'string') {
         return false;

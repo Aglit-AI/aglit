@@ -59,6 +59,7 @@ const NATIVE_HOST_MANIFEST_NAMES = [
   'com.aglit.ai.chrome_bridge.prod.json',
   'com.aglit.ai.chrome_bridge.json',
 ];
+const SMOKE_NATIVE_HOST_PORT_RANGE = { start: 49311, end: 49319 };
 
 function getNativeMessagingHostDirs() {
   if (process.platform === 'darwin') {
@@ -137,17 +138,24 @@ function terminateLingeringSmokeNativeHosts(smokeUserData) {
       .join(' -or ');
     const pathCondition = escapedPath ? `$cmdLower.Contains('${escapedPath}')` : '$false';
     const script = `
+$smokePorts = ${SMOKE_NATIVE_HOST_PORT_RANGE.start}..${SMOKE_NATIVE_HOST_PORT_RANGE.end}
+$portPids = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+  Where-Object { $smokePorts -contains $_.LocalPort } |
+  Select-Object -ExpandProperty OwningProcess -Unique)
 $targets = Get-CimInstance Win32_Process | Where-Object {
   $cmd = $_.CommandLine
-  if (-not $cmd) { return $false }
-  $cmdLower = $cmd.ToLowerInvariant()
-  if (-not $cmdLower.Contains('chrome-native-host')) { return $false }
+  $cmdLower = if ($cmd) { $cmd.ToLowerInvariant() } else { '' }
+  $isSmokePortPid = $portPids -contains $_.ProcessId
   if (${pathCondition}) { return $true }
-  return (${markerCondition})
+  if (${markerCondition}) { return $true }
+  if ($isSmokePortPid) { return $true }
+  return $false
 }
-foreach ($proc in $targets) {
-  try { Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
+$targetPids = @($targets | Select-Object -ExpandProperty ProcessId -Unique)
+foreach ($pid in $targetPids) {
+  try { Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue } catch {}
 }
+$targetPids -join ','
 `;
     const winResult = spawnSync('powershell', ['-NoProfile', '-Command', script], {
       encoding: 'utf8',
@@ -159,6 +167,14 @@ foreach ($proc in $targets) {
           (winResult.stderr || winResult.stdout || '').trim() || `exit=${winResult.status}`
         }`
       );
+      return;
+    }
+    const killedPids = (winResult.stdout || '')
+      .split(/[,\s]+/)
+      .map(token => token.trim())
+      .filter(Boolean);
+    if (killedPids.length > 0) {
+      ok(`terminated lingering smoke native-host processes: ${killedPids.join(', ')}`);
     }
     return;
   }
@@ -176,7 +192,8 @@ foreach ($proc in $targets) {
     return;
   }
 
-  const targetPids = [];
+  const targetPids = new Set();
+  const processMap = new Map();
   const lines = (psResult.stdout || '')
     .split('\n')
     .map(line => line.trim())
@@ -191,6 +208,7 @@ foreach ($proc in $targets) {
       continue;
     }
     const command = match[2];
+    processMap.set(pid, command);
     const normalizedCommand = command.replace(/\\/g, '/').toLowerCase();
     if (!normalizedCommand.includes('chrome-native-host')) {
       continue;
@@ -202,10 +220,39 @@ foreach ($proc in $targets) {
     if (!matchesPath && !matchesMarker) {
       continue;
     }
-    targetPids.push(pid);
+    targetPids.add(pid);
   }
 
-  if (targetPids.length === 0) {
+  const lsofResult = spawnSync(
+    'lsof',
+    [
+      '-nP',
+      `-iTCP:${SMOKE_NATIVE_HOST_PORT_RANGE.start}-${SMOKE_NATIVE_HOST_PORT_RANGE.end}`,
+      '-sTCP:LISTEN',
+      '-t',
+    ],
+    {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  );
+  if (lsofResult.status === 0) {
+    const pidsFromPorts = (lsofResult.stdout || '')
+      .split('\n')
+      .map(line => Number.parseInt(line.trim(), 10))
+      .filter(pid => Number.isInteger(pid) && pid > 0 && pid !== process.pid);
+    for (const pid of pidsFromPorts) {
+      targetPids.add(pid);
+    }
+  } else if (lsofResult.status !== 1) {
+    console.warn(
+      `[smoke-prod-canary] WARN: failed to inspect smoke native-host port range ${SMOKE_NATIVE_HOST_PORT_RANGE.start}-${SMOKE_NATIVE_HOST_PORT_RANGE.end}: ${
+        (lsofResult.stderr || lsofResult.stdout || '').trim() || `exit=${lsofResult.status}`
+      }`
+    );
+  }
+
+  if (targetPids.size === 0) {
     return;
   }
 
@@ -219,7 +266,15 @@ foreach ($proc in $targets) {
       process.kill(pid, 'SIGKILL');
     } catch {}
   }
-  ok(`terminated lingering smoke native-host processes: ${targetPids.join(', ')}`);
+  const terminated = [...targetPids].sort((a, b) => a - b);
+  const details = terminated.map(pid => {
+    const command = processMap.get(pid);
+    if (!command) {
+      return String(pid);
+    }
+    return `${pid} (${command.slice(0, 120)})`;
+  });
+  ok(`terminated lingering smoke native-host processes: ${details.join(', ')}`);
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -464,6 +519,11 @@ async function main() {
   };
 
   const nativeHostManifestSnapshot = snapshotNativeHostManifests();
+  const smokeNativeHostPortFile = path.join(smokeUserData, 'logs', 'chrome-native-host.port');
+  try {
+    fs.rmSync(smokeNativeHostPortFile, { force: true });
+  } catch {}
+  terminateLingeringSmokeNativeHosts(smokeUserData);
 
   if (shouldSimulateWindowsLegacyVenvCanary()) {
     ok('preparing Windows legacy pyvenv.cfg canary state');

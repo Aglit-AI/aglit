@@ -61,25 +61,50 @@ function resolveUserDataPath() {
   return path.join(os.homedir(), '.config', appName);
 }
 
-function isDevUserDataPath(candidatePath) {
+function normalizePathForMatching(candidatePath) {
   if (!candidatePath || typeof candidatePath !== 'string') {
-    return process.env.NODE_ENV === 'development' || process.env.AGLIT_ENV === 'development';
+    return '';
   }
-  const normalized = candidatePath.replace(/\\/g, '/').toLowerCase();
+  return candidatePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function getNativeHostRuntimeMode(candidatePath) {
+  const normalized = normalizePathForMatching(candidatePath);
+  if (
+    normalized.includes('aglit-smoke-canary-userdata') ||
+    normalized.includes('aglit smoke canary userdata')
+  ) {
+    return 'smoke-canary';
+  }
+  if (
+    normalized.includes('aglit-smoke-release-userdata') ||
+    normalized.includes('aglit smoke release userdata')
+  ) {
+    return 'smoke-release';
+  }
   if (normalized.includes('aglit ai (dev)')) {
-    return true;
+    return 'development';
   }
-  if (normalized.includes('/aglit ai')) {
-    return false;
+  if (normalized.includes('/aglit ai') || normalized.includes('aglit ai')) {
+    return 'production';
   }
-  return process.env.NODE_ENV === 'development' || process.env.AGLIT_ENV === 'development';
+  return process.env.NODE_ENV === 'development' || process.env.AGLIT_ENV === 'development'
+    ? 'development'
+    : 'production';
 }
 
 function getNativeHostPortRange() {
-  if (isDevUserDataPath(userDataPath)) {
-    return { start: 49300, end: 49304, mode: 'development' };
+  const mode = getNativeHostRuntimeMode(userDataPath);
+  if (mode === 'development') {
+    return { start: 49300, end: 49304, mode };
   }
-  return { start: 49305, end: 49310, mode: 'production' };
+  if (mode === 'smoke-release') {
+    return { start: 49311, end: 49314, mode };
+  }
+  if (mode === 'smoke-canary') {
+    return { start: 49315, end: 49319, mode };
+  }
+  return { start: 49305, end: 49310, mode };
 }
 
 const userDataPath = resolveUserDataPath();
@@ -417,6 +442,7 @@ function startHttpServer() {
           ok: true,
           userDataPath,
           mode: nativeHostPortRange.mode,
+          runtimeNodePath: process.execPath,
         })
       );
       return;
