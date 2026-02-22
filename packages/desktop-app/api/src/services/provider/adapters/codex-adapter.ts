@@ -448,28 +448,53 @@ trust_level = "trusted"
       fs.mkdirSync(sessionCodexDir, { recursive: true, mode: 0o700 });
       fs.mkdirSync(sessionXdgCodexDir, { recursive: true, mode: 0o700 });
 
-      const userCodexDir = path.join(os.homedir(), '.codex');
+      const appCodexDir = PathManager.getCodexConfigDir();
+      const legacyCodexDir = path.join(os.homedir(), '.codex');
+      const legacyHomeScopedCodexDir = path.join(os.homedir(), '.codex-home', '.codex');
+      const seedSourceDirs = [appCodexDir, legacyCodexDir, legacyHomeScopedCodexDir];
       const seedFiles = ['auth.json', 'models_cache.json', 'version.json', 'config.toml'];
       for (const fileName of seedFiles) {
-        const src = path.join(userCodexDir, fileName);
         const dest = path.join(sessionCodexDir, fileName);
-        if (!fs.existsSync(src) || fs.existsSync(dest)) {
+        if (fs.existsSync(dest)) {
           continue;
         }
-        try {
-          fs.copyFileSync(src, dest);
-        } catch (error) {
-          console.warn(`⚠️ [CodexAdapter] Failed to seed ${fileName} into session HOME:`, error);
+        for (const sourceDir of seedSourceDirs) {
+          const src = path.join(sourceDir, fileName);
+          if (!fs.existsSync(src)) {
+            continue;
+          }
+          try {
+            fs.copyFileSync(src, dest);
+            break;
+          } catch (error) {
+            console.warn(
+              `⚠️ [CodexAdapter] Failed to seed ${fileName} from ${sourceDir} into session HOME:`,
+              error
+            );
+          }
         }
       }
 
-      const userXdgConfig = path.join(os.homedir(), '.config', 'codex', 'config.toml');
       const sessionXdgConfig = path.join(sessionXdgCodexDir, 'config.toml');
-      if (fs.existsSync(userXdgConfig) && !fs.existsSync(sessionXdgConfig)) {
-        try {
-          fs.copyFileSync(userXdgConfig, sessionXdgConfig);
-        } catch (error) {
-          console.warn('⚠️ [CodexAdapter] Failed to seed XDG codex config.toml:', error);
+      if (!fs.existsSync(sessionXdgConfig)) {
+        const xdgConfigCandidates = [
+          path.join(PathManager.getCodexXdgConfigDir(), 'config.toml'),
+          path.join(os.homedir(), '.config', 'codex', 'config.toml'),
+          path.join(os.homedir(), '.codex-home', '.config', 'codex', 'config.toml'),
+        ];
+        for (const candidate of xdgConfigCandidates) {
+          if (!fs.existsSync(candidate)) {
+            continue;
+          }
+          try {
+            fs.copyFileSync(candidate, sessionXdgConfig);
+            break;
+          } catch (error) {
+            console.warn(
+              `⚠️ [CodexAdapter] Failed to seed XDG codex config.toml from ${candidate}:`,
+              error
+            );
+          }
         }
       }
     } catch (error) {

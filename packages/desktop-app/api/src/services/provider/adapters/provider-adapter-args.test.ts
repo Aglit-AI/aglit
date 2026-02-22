@@ -65,6 +65,13 @@ describe('Provider Adapter Args Verification', () => {
 
       expect(content).not.toContain('"--bypass-approvals"');
     });
+
+    it('should seed session auth from app-managed Codex config first', () => {
+      const content = fs.readFileSync(adapterPath, 'utf-8');
+
+      expect(content).toContain('PathManager.getCodexConfigDir()');
+      expect(content).toContain('seedSourceDirs');
+    });
   });
 
   describe('Gemini Adapter', () => {

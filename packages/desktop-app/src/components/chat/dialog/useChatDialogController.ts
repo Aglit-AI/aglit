@@ -145,6 +145,53 @@ const HARD_QUOTA_TOKENS = [
   'plan required',
   'subscription required',
 ];
+const MAX_PROVIDER_EVENT_DETAIL_CHARS = 320;
+
+const normalizeProviderEventDetail = (value: string): string | null => {
+  const compact = value.replace(/\s+/g, ' ').trim();
+  if (!compact) {
+    return null;
+  }
+  return compact.length > MAX_PROVIDER_EVENT_DETAIL_CHARS
+    ? `${compact.slice(0, MAX_PROVIDER_EVENT_DETAIL_CHARS).trimEnd()}…`
+    : compact;
+};
+
+const extractProviderEventDetailText = (value: unknown, depth: number = 0): string | null => {
+  if (depth > 2 || value === null || value === undefined) {
+    return null;
+  }
+
+  if (typeof value === 'string') {
+    return normalizeProviderEventDetail(value);
+  }
+
+  if (typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const keys = ['detail', 'error', 'message', 'reason', 'stderr', 'stdout'] as const;
+  for (const key of keys) {
+    const candidate = extractProviderEventDetailText(record[key], depth + 1);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
+const isGenericProviderFailureMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized === 'sorry, something went wrong. please try again later.' ||
+    normalized.endsWith('encountered an error and stopped responding.')
+  );
+};
 
 const isHardQuotaMessage = (value: string): boolean => {
   const normalized = value.trim().toLowerCase();
@@ -5920,12 +5967,7 @@ export function useChatDialogController({
             ? providerNameRaw.trim()
             : 'Provider');
         const messageTextRaw = eventRecord.message;
-        const detailText =
-          typeof eventRecord.details === 'string'
-            ? eventRecord.details
-            : typeof (eventRecord.details as { detail?: unknown } | null)?.detail === 'string'
-              ? (eventRecord.details as { detail?: string }).detail
-              : null;
+        const detailText = extractProviderEventDetailText(eventRecord.details);
         const statusValue =
           (eventRecord as { status?: unknown }).status ??
           (eventRecord as { statusCode?: unknown }).statusCode ??
@@ -6012,16 +6054,26 @@ export function useChatDialogController({
           modelLabel ? ` for model ${modelLabel}` : ''
         }. Upgrade your plan or swap accounts to continue.`;
         const authMessage = `Account verification required for ${providerLabel}. Verify or swap accounts to continue.`;
+        const rawMessageWithDetail =
+          !isAuthRequired &&
+          !isQuotaExceeded &&
+          rawMessage &&
+          detailText &&
+          isGenericProviderFailureMessage(rawMessage)
+            ? `${rawMessage}\n\n${detailText}`
+            : rawMessage;
         const shouldOverrideMessage = Boolean(
           isQuotaExceeded && rawMessage && rawMessage !== quotaMessage
         );
         const fallbackMessage = isAuthRequired
           ? authMessage
-          : rawMessage && !isQuotaExceeded
-            ? rawMessage
+          : rawMessageWithDetail && !isQuotaExceeded
+            ? rawMessageWithDetail
             : isQuotaExceeded
               ? quotaMessage
-              : `${providerLabel} encountered an error and stopped responding.`;
+              : detailText
+                ? `${providerLabel} encountered an error: ${detailText}`
+                : `${providerLabel} encountered an error and stopped responding.`;
 
         const providerMetadata = {
           providerEventType: event.type,

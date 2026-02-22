@@ -89,6 +89,70 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
+const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
+
+const sanitizeProviderErrorDetail = (value: string): string | null => {
+  const cleaned = stripAnsi(value).replace(/\s+/g, ' ').trim();
+  if (!cleaned) {
+    return null;
+  }
+
+  const redacted = cleaned
+    .replace(/\b(bearer\s+)[A-Za-z0-9._-]+\b/gi, '$1[redacted]')
+    .replace(/\b(api[_-]?key\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b(access[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    .replace(/\b(refresh[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]');
+
+  return redacted.length > MAX_PROVIDER_ERROR_DETAIL_CHARS
+    ? `${redacted.slice(0, MAX_PROVIDER_ERROR_DETAIL_CHARS).trimEnd()}…`
+    : redacted;
+};
+
+const extractProviderErrorDetail = (value: unknown, depth: number = 0): string | null => {
+  if (depth > 2 || value === null || value === undefined) {
+    return null;
+  }
+
+  if (typeof value === 'string') {
+    return sanitizeProviderErrorDetail(value);
+  }
+
+  if (typeof value !== 'object') {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  const candidateKeys = ['detail', 'error', 'message', 'reason', 'stderr', 'stdout'] as const;
+  for (const key of candidateKeys) {
+    const candidate = extractProviderErrorDetail(record[key], depth + 1);
+    if (candidate) {
+      return candidate;
+    }
+  }
+
+  return null;
+};
+
+const isGenericProviderErrorMessage = (value: string): boolean =>
+  value.trim().toLowerCase() === GENERIC_PROVIDER_ERROR_MESSAGE.toLowerCase();
+
+const formatProviderLabel = (provider: Provider | undefined): string => {
+  if (!provider) {
+    return 'Provider';
+  }
+  return provider.charAt(0).toUpperCase() + provider.slice(1);
+};
+
+const buildProviderFallbackMessage = (
+  provider: Provider | undefined,
+  detail: string | null
+): string => {
+  if (!detail) {
+    return GENERIC_PROVIDER_ERROR_MESSAGE;
+  }
+  return `${formatProviderLabel(provider)} error: ${detail}`;
+};
 
 /**
  * Normalize provider names from UI/user settings to backend provider identifiers.
@@ -1745,8 +1809,87 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       // Keep them mutable here so early SSE events can be enriched safely.
       let effectiveProviderForAgent: Provider | undefined;
       let effectiveModelForAgent: string | null = null;
+      let providerErrorWithSpecificMessageObserved = false;
+      let providerErrorDetailHint: string | null = null;
+      let stderrLineBuffer = '';
+
+      const recordProviderErrorDetailHint = (candidate: string | null) => {
+        if (!candidate) {
+          return;
+        }
+        providerErrorDetailHint = candidate;
+      };
+
+      const captureProviderErrorHintFromEvent = (event: Record<string, unknown>) => {
+        const eventType = typeof event.type === 'string' ? event.type : null;
+        if (eventType === 'provider_error' || eventType === 'provider_quota_exceeded') {
+          const eventMessage =
+            typeof event.message === 'string' ? sanitizeProviderErrorDetail(event.message) : null;
+          if (eventMessage && !isGenericProviderErrorMessage(eventMessage)) {
+            providerErrorWithSpecificMessageObserved = true;
+          }
+          recordProviderErrorDetailHint(extractProviderErrorDetail(event.details));
+          return;
+        }
+
+        if (eventType !== 'message_added') {
+          return;
+        }
+
+        const messagePayload = event.message;
+        if (!messagePayload || typeof messagePayload !== 'object') {
+          return;
+        }
+        const messageRecord = messagePayload as Record<string, unknown>;
+        const metadataPayload = messageRecord.metadata;
+        if (!metadataPayload || typeof metadataPayload !== 'object') {
+          return;
+        }
+        const metadataRecord = metadataPayload as Record<string, unknown>;
+        const providerEventType =
+          typeof metadataRecord.providerEventType === 'string'
+            ? metadataRecord.providerEventType
+            : null;
+        if (
+          providerEventType !== 'provider_error' &&
+          providerEventType !== 'provider_quota_exceeded'
+        ) {
+          return;
+        }
+
+        const messageContent =
+          typeof messageRecord.content === 'string'
+            ? sanitizeProviderErrorDetail(messageRecord.content)
+            : null;
+        if (messageContent && !isGenericProviderErrorMessage(messageContent)) {
+          providerErrorWithSpecificMessageObserved = true;
+        }
+        recordProviderErrorDetailHint(extractProviderErrorDetail(metadataRecord));
+      };
+
+      const appendStderrDetailHints = (chunk: string) => {
+        const normalizedChunk = stripAnsi(chunk).replace(/\r/g, '\n');
+        if (!normalizedChunk) {
+          return;
+        }
+        stderrLineBuffer += normalizedChunk;
+        const lines = stderrLineBuffer.split('\n');
+        stderrLineBuffer = lines.pop() ?? '';
+        for (const line of lines) {
+          recordProviderErrorDetailHint(sanitizeProviderErrorDetail(line));
+        }
+      };
+
+      const flushStderrDetailHints = () => {
+        if (!stderrLineBuffer) {
+          return;
+        }
+        recordProviderErrorDetailHint(sanitizeProviderErrorDetail(stderrLineBuffer));
+        stderrLineBuffer = '';
+      };
 
       const safeWrite = (event: Record<string, unknown>) => {
+        captureProviderErrorHintFromEvent(event);
         const eventType = event?.type;
 
         // Debug logging for session_stop events
@@ -3521,6 +3664,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
             invocationHandle.stderr.on('data', (data: string | Buffer) => {
               const chunk = data.toString();
               const stripped = stripAnsi(chunk);
+              appendStderrDetailHints(chunk);
               if (chunk.trim()) {
                 verboseLog(
                   `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
@@ -3544,6 +3688,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
 
               const duration = Date.now() - startTime;
               const success = !code || code === 0;
+              flushStderrDetailHints();
 
               // Set exit signal on context so adapter can distinguish user-initiated stops
               adapterContext.exitSignal = signal;
@@ -3594,8 +3739,17 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
               // 2. No provider event payload (adapter didn't provide specific error)
               // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
               const isUserInitiatedStop = code === 143; // SIGTERM (128 + 15)
-              if (!success && !providerEventPayload && !isUserInitiatedStop) {
-                const fallbackMessage = 'Sorry, something went wrong. Please try again later.';
+              if (
+                !success &&
+                !providerEventPayload &&
+                !isUserInitiatedStop &&
+                !providerErrorWithSpecificMessageObserved
+              ) {
+                const fallbackDetail = providerErrorDetailHint;
+                const fallbackMessage = buildProviderFallbackMessage(
+                  effectiveProviderForAgent,
+                  fallbackDetail
+                );
                 providerEventPayload = {
                   type: 'provider_error',
                   message: fallbackMessage,
@@ -3603,6 +3757,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                     exitCode: code,
                     signal,
                     isUnexpectedCrash: true,
+                    ...(fallbackDetail ? { detail: fallbackDetail } : {}),
                   },
                 };
               }
