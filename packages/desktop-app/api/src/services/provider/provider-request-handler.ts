@@ -1639,11 +1639,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      let prewarmMessageConsumed = false;
       if (sessionId && query && !isPrewarmInvocation) {
         try {
           // Check if there's an active prewarm session waiting for this message.
           // We must verify the session is BOTH awaiting a message AND actively running.
           const wasConsumedByPrewarm = await consumePrewarmMessage(sessionId, query);
+          prewarmMessageConsumed = wasConsumedByPrewarm;
           if (wasConsumedByPrewarm) {
             // Message delivered to active waiter - log and reconnect to stream.
             if (!suppressUserMessageLog) {
@@ -2886,7 +2888,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
         );
       }
 
-      if (sessionId && query && !isPrewarmInvocation) {
+      if (sessionId && query && !isPrewarmInvocation && !prewarmMessageConsumed) {
         try {
           await consumePrewarmMessage(sessionId, query);
         } catch (error) {
@@ -2897,7 +2899,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
       const userMessageTimestamp = Date.now();
 
       // Log user message to conversation.jsonl (unless suppressed or hidden mode)
-      if (!hidden && !suppressUserMessageLog) {
+      if (!hidden && !suppressUserMessageLog && !prewarmMessageConsumed) {
         const userLogEntry = {
           role: 'user',
           content: query,
