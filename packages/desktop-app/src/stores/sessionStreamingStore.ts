@@ -259,23 +259,33 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           nextEnded[sessionId] = true;
         }
 
-        // Merge with current state to preserve locally marked active sessions
-        // This prevents race conditions where markSessionActive is called before
-        // SSE events arrive, and the SSE snapshot would overwrite the local state
+        // Merge with current state to preserve locally marked active sessions.
+        // This prevents race conditions where markSessionActive is called and
+        // SSE still reports a stale inactive snapshot for the same session.
         const mergedActiveSessions = { ...nextActiveSessions };
         for (const [sessionId, localEntry] of Object.entries(currentState.activeSessions)) {
           const sseEntry = nextActiveSessions[sessionId];
-          // Preserve local active status if:
-          // 1. SSE doesn't have this session yet, OR
-          // 2. Local entry is marked as active/streaming but SSE entry is not (race condition)
-          // Only preserve if local entry is recent (within 30 seconds)
+          // Preserve local active status if local state is recent and either:
+          // 1) SSE doesn't have this session yet, or
+          // 2) SSE has a stale inactive snapshot older than local activity.
           const isLocalRecent =
             localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
           const isLocalActive = localEntry.status === 'active' || localEntry.isStreaming;
           const isSseMissing = !sseEntry;
+          const isSseActive =
+            !!sseEntry &&
+            (sseEntry.status === 'active' || sseEntry.isStreaming || sseEntry.hasPendingApproval);
+          const localLastActivity = localEntry.lastActivity ?? 0;
+          const sseLastActivity = sseEntry?.lastActivity ?? 0;
+          const isSseStaleInactive =
+            !!sseEntry && !isSseActive && localLastActivity > sseLastActivity;
 
-          // Only preserve local activity before SSE knows about the session.
-          if (isLocalActive && isSseMissing && isLocalRecent && !nextEnded[sessionId]) {
+          if (
+            isLocalActive &&
+            isLocalRecent &&
+            !nextEnded[sessionId] &&
+            (isSseMissing || isSseStaleInactive)
+          ) {
             mergedActiveSessions[sessionId] = localEntry;
           }
         }
