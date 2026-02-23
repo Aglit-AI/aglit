@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { InferToolOutput, LiveStream, ToolInput, TypedToolId } from '@aglit-ai/types';
-import { AppWindow, RefreshCw } from 'lucide-react';
+import { AppWindow } from 'lucide-react';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
@@ -56,7 +56,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   useUniversalWindowedSizing,
 }: DesktopMirroringDialogProps) {
   const [remoteApps, setRemoteApps] = useState<RemoteApplicationInfo[]>([]);
-  const [remoteAppsLoading, setRemoteAppsLoading] = useState(false);
+  const [, setRemoteAppsLoading] = useState(false);
   const [remoteAppsError, setRemoteAppsError] = useState<string | null>(null);
   const lastAppsFetchRef = useRef(0);
   const pendingAppOpenRef = useRef<{ appId: string; windowId?: string } | null>(null);
@@ -325,28 +325,14 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         aria-modal="true"
         aria-label="Computer"
       >
-        <div className="flex items-center justify-between border-b border-slate-800/70 bg-slate-950/80 px-4 py-3">
-          <div className="text-sm font-semibold text-slate-100">
-            {activeStream?.appName || 'Computer'}
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full border border-slate-700/60 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
-            aria-label="Close desktop stream"
-            title="Close"
-          >
-            Close
-          </button>
-        </div>
-        <div className="relative h-[calc(100%-44px)] w-full">
+        <div className="relative h-full w-full">
           {activeStream ? (
             <LiveStreamWindow
               event={activeStream}
               attachmentSessionId={attachmentSessionId ?? undefined}
               variant="full"
               onClose={onClose}
-              showControls={false}
+              showControls={true}
               className="w-full h-full"
             />
           ) : (
@@ -393,18 +379,6 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
                   <span className="truncate max-w-[140px]">{app.name}</span>
                 </button>
               ))}
-              <button
-                type="button"
-                onClick={() => void fetchRemoteApps(true)}
-                disabled={remoteAppsLoading}
-                className="flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border border-slate-700/60 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-slate-500/70 hover:text-white disabled:opacity-50"
-                title="Refresh applications"
-              >
-                <RefreshCw
-                  className={remoteAppsLoading ? 'h-3.5 w-3.5 animate-spin' : 'h-3.5 w-3.5'}
-                />
-                {remoteAppsError ? 'Retry' : 'Refresh'}
-              </button>
             </div>
             {remoteAppsError ? (
               <div className="mt-2 text-[11px] text-amber-200">{remoteAppsError}</div>

@@ -332,8 +332,8 @@ export function useVisualStreamInteraction({
         return;
       }
 
-      if (streamType !== 'app') {
-        console.warn('[VisualStreamInteraction] Typing requires an app stream with window context');
+      if (streamType !== 'app' && streamType !== 'desktop') {
+        console.warn('[VisualStreamInteraction] Typing requires an app or desktop stream');
         return;
       }
 
@@ -345,9 +345,9 @@ export function useVisualStreamInteraction({
           toolName: 'p1_desktop',
           args: {
             action: 'type',
-            appId: appId ?? '',
+            appId: streamType === 'desktop' ? 'desktop' : (appId ?? ''),
             text,
-            windowId: numericWindowId,
+            windowId: streamType === 'app' ? numericWindowId : undefined,
           },
           agentId,
           sessionId,
