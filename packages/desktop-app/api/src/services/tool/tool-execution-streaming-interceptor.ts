@@ -29,6 +29,8 @@ interface StreamingTarget {
   windowId?: string;
   /** Stream identifier when it differs from windowId (e.g., browser-tab:123) */
   streamId?: string;
+  /** True when request is explicitly user-initiated (allows interactive streaming) */
+  userInitiated?: boolean;
 }
 
 /**
@@ -141,6 +143,7 @@ export class ToolExecutionStreamingInterceptor {
     // Check desktop access before starting desktop stream
     if (target.appId === 'desktop') {
       const userInitiated = args?.__userInitiated === true;
+      target.userInitiated = userInitiated;
       if (userInitiated && context?.id) {
         this.userInitiatedDesktopOverrides.set(context.id, true);
       }
@@ -207,12 +210,13 @@ export class ToolExecutionStreamingInterceptor {
 
     // Check desktop access before starting desktop stream
     if (target.appId === 'desktop') {
-      const userInitiated = context?.id
-        ? this.userInitiatedDesktopOverrides.get(context.id) === true
-        : false;
+      const userInitiated = Boolean(
+        context?.id && this.userInitiatedDesktopOverrides.get(context.id) === true
+      );
       if (context?.id) {
         this.userInitiatedDesktopOverrides.delete(context.id);
       }
+      target.userInitiated = userInitiated;
       const hasAccess = await this.checkDesktopAccess(context.agentId);
       if (!hasAccess && !userInitiated) {
         console.log(
@@ -593,17 +597,40 @@ export class ToolExecutionStreamingInterceptor {
         match?.[1] || (normalizedRaw ? normalizedRaw.replace(/^display-?/i, '') : '');
       let streamId: string | undefined;
 
-      if (displayId) {
-        const normalizedDisplayId = displayId.trim();
+      const startInteractiveDesktop = async (resolvedDisplayId: string) => {
+        const normalizedDisplayId = resolvedDisplayId.trim();
         streamId = `display-${normalizedDisplayId}`;
-        await this.desktopService.ensureDesktopStreamStarted({
+        await this.desktopService.startInteractiveCapture({
           agentId,
           sessionId,
           streamId,
-          label: `Desktop (${normalizedDisplayId})`,
           streamType: 'desktop',
           captureTarget: { type: 'display', displayId: normalizedDisplayId },
+          label: `Desktop (${normalizedDisplayId})`,
         });
+      };
+
+      if (displayId) {
+        if (target.userInitiated) {
+          await startInteractiveDesktop(displayId);
+        } else {
+          const normalizedDisplayId = displayId.trim();
+          streamId = `display-${normalizedDisplayId}`;
+          await this.desktopService.ensureDesktopStreamStarted({
+            agentId,
+            sessionId,
+            streamId,
+            label: `Desktop (${normalizedDisplayId})`,
+            streamType: 'desktop',
+            captureTarget: { type: 'display', displayId: normalizedDisplayId },
+          });
+        }
+      } else if (target.userInitiated) {
+        const displays = await this.desktopService.getDisplays();
+        const primaryDisplay = displays.find(display => display.primary) ?? displays[0];
+        if (primaryDisplay) {
+          await startInteractiveDesktop(primaryDisplay.id);
+        }
       } else {
         streamId = await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId);
       }
