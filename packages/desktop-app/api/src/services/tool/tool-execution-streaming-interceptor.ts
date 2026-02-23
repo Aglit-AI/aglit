@@ -348,7 +348,7 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     // Check for desktop/display target
-    const displayId = args?.displayId as string | number;
+    const displayId = (args?.displayId ?? args?.display) as string | number;
     if (displayId !== undefined) {
       return {
         appId: 'desktop',
@@ -584,9 +584,35 @@ export class ToolExecutionStreamingInterceptor {
     } else if (normalizedAppId === 'browser' || streamKey.startsWith('browser-tab:')) {
       this.activeStreamKeys.add(streamKey);
     } else if (normalizedAppId === 'desktop') {
-      // Desktop streaming is handled by ensureDefaultDesktopStream
-      // No action needed here
-      this.activeStreamKeys.add(streamKey);
+      const normalizedRaw =
+        typeof target.windowId === 'string' || typeof target.windowId === 'number'
+          ? String(target.windowId)
+          : null;
+      const match = normalizedRaw ? normalizedRaw.match(/display-?(\d+)/i) : null;
+      const displayId =
+        match?.[1] || (normalizedRaw ? normalizedRaw.replace(/^display-?/i, '') : '');
+      let streamId: string | undefined;
+
+      if (displayId) {
+        const normalizedDisplayId = displayId.trim();
+        streamId = `display-${normalizedDisplayId}`;
+        await this.desktopService.ensureDesktopStreamStarted({
+          agentId,
+          sessionId,
+          streamId,
+          label: `Desktop (${normalizedDisplayId})`,
+          streamType: 'desktop',
+          captureTarget: { type: 'display', displayId: normalizedDisplayId },
+        });
+      } else {
+        streamId = await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId);
+      }
+
+      if (streamId) {
+        target.streamId = streamId;
+        target.windowId = streamId;
+        this.activeStreamKeys.add(streamId);
+      }
     } else {
       // Native app (including browsers) - start app streaming
       // This returns the actual streamKey used (after resolving window info)

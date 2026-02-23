@@ -649,6 +649,9 @@ export class DesktopViewTool extends BaseDesktopTool {
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
       };
+      if (displayIds.length > 0) {
+        finalMeta.windowId = `display-${displayIds[0]}`;
+      }
 
       const finalResult = {
         ...baseResult,
@@ -662,10 +665,7 @@ export class DesktopViewTool extends BaseDesktopTool {
           const desktopService = container.resolve<DesktopService>(DesktopService);
 
           for (const displayId of displayIds) {
-            const streamId = deriveDesktopStreamId(context.sessionId, {
-              displayId,
-              metadata: finalResult._meta,
-            });
+            const streamId = `display-${displayId}`;
             desktopService.touchStreamActivity(context.agentId, context.sessionId, streamId);
             await streamControllerService.annotateStreamAction({
               agentId: context.agentId,
@@ -827,6 +827,7 @@ export class DesktopViewTool extends BaseDesktopTool {
     if (primaryDisplayId !== undefined) {
       finalMeta.displayId = primaryDisplayId;
       finalMeta.screenId = primaryDisplayId;
+      finalMeta.windowId = `display-${primaryDisplayId}`;
     }
 
     const finalResult = {
@@ -840,10 +841,7 @@ export class DesktopViewTool extends BaseDesktopTool {
         const streamControllerService = container.resolve(LiveStreamControllerService);
 
         for (const displayId of displayIds) {
-          const streamId = deriveDesktopStreamId(context.sessionId, {
-            displayId,
-            metadata: finalResult._meta,
-          });
+          const streamId = `display-${displayId}`;
           await streamControllerService.annotateStreamAction({
             agentId: context.agentId,
             sessionId: context.sessionId,
