@@ -1,3 +1,5 @@
+import { redactDatadogAttributes, redactDatadogTag, redactDatadogText } from './datadog-redaction';
+
 export type DatadogLogLevel = 'info' | 'warn' | 'error';
 
 export interface DatadogLogInput {
@@ -10,6 +12,7 @@ export interface DatadogLogInput {
 }
 
 export interface DatadogLogsEnv {
+  AGLIT_DATADOG_FORCE_ENABLE?: string;
   AGLIT_DATADOG_LOGS_ENABLED?: string;
   DATADOG_LOGS_ENABLED?: string;
   AGLIT_DATADOG_API_KEY?: string;
@@ -35,6 +38,14 @@ const DEFAULT_SITE = 'datadoghq.com';
 const DEFAULT_SERVICE = 'aglit-public-api';
 const DEFAULT_SOURCE = 'cloudflare-worker';
 
+const isProductionEnv = (envName?: string): boolean => {
+  if (!envName) {
+    return false;
+  }
+  const normalized = envName.trim().toLowerCase();
+  return normalized === 'production' || normalized.startsWith('prod');
+};
+
 const normalizeSite = (site: string): string => {
   const trimmed = site.trim();
   if (!trimmed) {
@@ -53,6 +64,12 @@ const resolveLogsHost = (site: string): string => {
 };
 
 const resolveConfig = (env: DatadogLogsEnv): DatadogConfig | null => {
+  const envName = (env.AGLIT_DATADOG_ENV || env.DATADOG_ENV || env.ENVIRONMENT || '').trim();
+  const forceEnabled = env.AGLIT_DATADOG_FORCE_ENABLE === '1';
+  if (!forceEnabled && !isProductionEnv(envName)) {
+    return null;
+  }
+
   const enabledRaw = env.AGLIT_DATADOG_LOGS_ENABLED ?? env.DATADOG_LOGS_ENABLED;
   if (!enabledRaw) {
     return null;
@@ -70,7 +87,6 @@ const resolveConfig = (env: DatadogLogsEnv): DatadogConfig | null => {
   const site = resolveLogsHost(env.AGLIT_DATADOG_SITE || env.DATADOG_SITE || DEFAULT_SITE);
   const service =
     (env.AGLIT_DATADOG_SERVICE || env.DATADOG_SERVICE || DEFAULT_SERVICE).trim() || DEFAULT_SERVICE;
-  const envName = (env.AGLIT_DATADOG_ENV || env.DATADOG_ENV || env.ENVIRONMENT || '').trim();
   return { apiKey, logsHost: site, service, env: envName || undefined };
 };
 
@@ -122,14 +138,14 @@ export const sendDatadogLogs = async (
 
   const baseTags = buildBaseTags(config.service, config.env);
   const payload = logs.map(log => {
-    const tags = log.tags ? baseTags.concat(log.tags) : baseTags;
+    const tags = (log.tags ? baseTags.concat(log.tags) : baseTags).map(redactDatadogTag);
     return {
-      message: log.message,
+      message: redactDatadogText(log.message),
       status: log.level ?? 'info',
       service: log.service ?? config.service,
       ddsource: log.source ?? DEFAULT_SOURCE,
       ddtags: tags.join(','),
-      ...(log.attributes ?? {}),
+      ...(redactDatadogAttributes(log.attributes) ?? {}),
     };
   });
 

@@ -1,3 +1,4 @@
+import { redactDatadogTag } from './datadog-redaction.js';
 export type DatadogMetricType = 'count' | 'gauge' | 'rate' | 'distribution';
 
 export interface DatadogMetricInput {
@@ -33,7 +34,22 @@ const normalizeSite = (site: string): string => {
   return withoutProtocol.startsWith('api.') ? withoutProtocol : `api.${withoutProtocol}`;
 };
 
+const isProductionEnv = (envName?: string): boolean => {
+  if (!envName) {
+    return false;
+  }
+  const normalized = envName.trim().toLowerCase();
+  return normalized === 'production' || normalized.startsWith('prod');
+};
+
 const resolveConfig = (): DatadogConfig | null => {
+  const envName =
+    process.env.AGLIT_DATADOG_ENV || process.env.DATADOG_ENV || process.env.NODE_ENV || '';
+  const forceEnabled = process.env.AGLIT_DATADOG_FORCE_ENABLE === '1';
+  if (!forceEnabled && !isProductionEnv(envName)) {
+    return null;
+  }
+
   const enabledRaw =
     process.env.AGLIT_DATADOG_METRICS_ENABLED ?? process.env.DATADOG_METRICS_ENABLED;
   if (enabledRaw === '0') {
@@ -41,9 +57,7 @@ const resolveConfig = (): DatadogConfig | null => {
   }
 
   const apiKey =
-    process.env.AGLIT_DATADOG_API_KEY ||
-    process.env.DATADOG_API_KEY ||
-    process.env.DD_API_KEY;
+    process.env.AGLIT_DATADOG_API_KEY || process.env.DATADOG_API_KEY || process.env.DD_API_KEY;
   if (!apiKey) {
     return null;
   }
@@ -54,9 +68,8 @@ const resolveConfig = (): DatadogConfig | null => {
   const service =
     (process.env.AGLIT_DATADOG_SERVICE || process.env.DATADOG_SERVICE || DEFAULT_SERVICE).trim() ||
     DEFAULT_SERVICE;
-  const envName =
-    (process.env.AGLIT_DATADOG_ENV || process.env.DATADOG_ENV || process.env.NODE_ENV || '').trim();
-  return { apiKey, site, service, env: envName || undefined };
+  const resolvedEnvName = envName.trim();
+  return { apiKey, site, service, env: resolvedEnvName || undefined };
 };
 
 const resolveNamespace = (env?: string): string | null => {
@@ -99,7 +112,7 @@ const createClient = (): DatadogMetricsClient => {
   }
 
   const baseTags = buildBaseTags(config.service, config.env);
-  const url = `https://${config.site}/api/v2/series`;
+  const url = `https://${config.site}/api/v1/series`;
 
   return {
     enabled: true,
@@ -112,7 +125,7 @@ const createClient = (): DatadogMetricsClient => {
         metric: metric.metric,
         type: metric.type,
         points: [[timestamp, metric.value]],
-        tags: metric.tags ? baseTags.concat(metric.tags) : baseTags,
+        tags: (metric.tags ? baseTags.concat(metric.tags) : baseTags).map(redactDatadogTag),
       }));
       try {
         await fetch(url, {

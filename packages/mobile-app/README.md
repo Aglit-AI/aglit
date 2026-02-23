@@ -37,6 +37,8 @@ EXPO_PUBLIC_API_BASE_URL="https://staging.aglit.ai/api" pnpm run dev
 ```
 
 - `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID` is optional and falls back to the Web client ID. Set it when you have a dedicated Android OAuth client so `expo run:android` and Google sign-in on physical devices use the correct package fingerprint.
+- Mobile error logs are forwarded to the authenticated telemetry endpoint (`EXPO_PUBLIC_API_BASE_URL/users/me/telemetry`) and are production-only by default (`EXPO_PUBLIC_ENVIRONMENT=production` plus `EXPO_PUBLIC_DATADOG_LOGS_ENABLED=1`).
+- Sensitive values (emails, local file paths, UUIDs, tokens/secrets) are redacted before mobile error logs are sent.
 
 ### Notes
 

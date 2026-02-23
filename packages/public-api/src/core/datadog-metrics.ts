@@ -1,3 +1,4 @@
+import { redactDatadogTag } from './datadog-redaction';
 export type DatadogMetricType = 'count' | 'gauge' | 'rate' | 'distribution';
 
 export interface DatadogMetricInput {
@@ -8,6 +9,7 @@ export interface DatadogMetricInput {
 }
 
 export interface DatadogMetricsEnv {
+  AGLIT_DATADOG_FORCE_ENABLE?: string;
   AGLIT_DATADOG_API_KEY?: string;
   DATADOG_API_KEY?: string;
   DD_API_KEY?: string;
@@ -32,6 +34,14 @@ interface DatadogConfig {
 const DEFAULT_SITE = 'datadoghq.com';
 const DEFAULT_SERVICE = 'aglit-public-api';
 
+const isProductionEnv = (envName?: string): boolean => {
+  if (!envName) {
+    return false;
+  }
+  const normalized = envName.trim().toLowerCase();
+  return normalized === 'production' || normalized.startsWith('prod');
+};
+
 const normalizeSite = (site: string): string => {
   const trimmed = site.trim();
   if (!trimmed) {
@@ -42,6 +52,13 @@ const normalizeSite = (site: string): string => {
 };
 
 const resolveConfig = (env: DatadogMetricsEnv): DatadogConfig | null => {
+  const envName = (env.AGLIT_DATADOG_ENV || env.DATADOG_ENV || env.ENVIRONMENT || '').trim();
+  const forceEnabled =
+    (env as Record<string, string | undefined>).AGLIT_DATADOG_FORCE_ENABLE === '1';
+  if (!forceEnabled && !isProductionEnv(envName)) {
+    return null;
+  }
+
   const enabledRaw = env.AGLIT_DATADOG_METRICS_ENABLED ?? env.DATADOG_METRICS_ENABLED;
   if (enabledRaw === '0') {
     return null;
@@ -52,9 +69,7 @@ const resolveConfig = (env: DatadogMetricsEnv): DatadogConfig | null => {
   }
   const site = normalizeSite(env.AGLIT_DATADOG_SITE || env.DATADOG_SITE || DEFAULT_SITE);
   const service =
-    (env.AGLIT_DATADOG_SERVICE || env.DATADOG_SERVICE || DEFAULT_SERVICE).trim() ||
-    DEFAULT_SERVICE;
-  const envName = (env.AGLIT_DATADOG_ENV || env.DATADOG_ENV || env.ENVIRONMENT || '').trim();
+    (env.AGLIT_DATADOG_SERVICE || env.DATADOG_SERVICE || DEFAULT_SERVICE).trim() || DEFAULT_SERVICE;
   return { apiKey, site, service, env: envName || undefined };
 };
 
@@ -110,11 +125,11 @@ export const sendDatadogMetrics = async (
     metric: metric.metric,
     type: metric.type,
     points: [[timestamp, metric.value]],
-    tags: metric.tags ? baseTags.concat(metric.tags) : baseTags,
+    tags: (metric.tags ? baseTags.concat(metric.tags) : baseTags).map(redactDatadogTag),
   }));
 
   try {
-    await fetch(`https://${config.site}/api/v2/series`, {
+    await fetch(`https://${config.site}/api/v1/series`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

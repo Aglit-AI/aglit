@@ -14,9 +14,11 @@ const shouldTrackMetrics = (method: string) => method.toUpperCase() !== 'OPTIONS
 const sanitizePathSegment = (segment: string): string => {
   if (!segment) return segment;
   if (segment.startsWith(':')) return segment;
+  if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(segment)) return ':email';
   if (/^\d+$/.test(segment)) return ':id';
   if (/^[a-f0-9-]{8,}$/i.test(segment)) return ':id';
   if (segment.length > 32) return ':id';
+  if (/[\\/]/.test(segment) || /\.[a-z0-9]{1,6}$/i.test(segment)) return ':path';
   return segment;
 };
 
@@ -98,6 +100,21 @@ export const createRequestObservabilityMiddleware = (
           value: 1,
           tags,
         });
+        if (status >= 500) {
+          metrics.push({
+            metric: 'aglit.public_api.request.provider_error',
+            type: 'count' as const,
+            value: 1,
+            tags,
+          });
+        } else {
+          metrics.push({
+            metric: 'aglit.public_api.request.client_error',
+            type: 'count' as const,
+            value: 1,
+            tags,
+          });
+        }
       }
 
       const env = (c.env ?? {}) as DatadogMetricsEnv & DatadogLogsEnv;
@@ -113,6 +130,12 @@ export const createRequestObservabilityMiddleware = (
                 attributes: {
                   status,
                   duration_ms: durationMs,
+                  error_message:
+                    caughtError instanceof Error
+                      ? caughtError.message
+                      : typeof caughtError === 'string'
+                        ? caughtError
+                        : undefined,
                 },
               },
             ])

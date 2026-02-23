@@ -54,8 +54,10 @@ import { LiveStreamEventStore } from './services/live-stream/live-stream-event-s
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { BugReportService } from './services/bug/bug-report-service';
 import { prewarmAgentSessions } from './services/chat/prewarm-session-service';
+import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
 
 const DEFAULT_SERVER_PORT = 49117;
+let processErrorTelemetryInstalled = false;
 
 export interface ServerOptions {
   port?: number;
@@ -197,6 +199,50 @@ export async function createApp(
   options: { hotSwap?: RouterHotSwap } = {}
 ): Promise<Express> {
   const app = express();
+  const telemetryProxy = getTelemetryProxyService();
+
+  if (!processErrorTelemetryInstalled) {
+    processErrorTelemetryInstalled = true;
+
+    process.on('uncaughtException', error => {
+      void telemetryProxy.send({
+        source: 'desktop-api',
+        logs: [
+          {
+            message: `[desktop-api] uncaughtException: ${error.message}`,
+            level: 'error',
+            tags: ['source:desktop-api', 'event:uncaughtException'],
+            attributes: {
+              stack: error.stack,
+            },
+          },
+        ],
+      });
+    });
+
+    process.on('unhandledRejection', reason => {
+      const message =
+        reason instanceof Error
+          ? reason.message
+          : typeof reason === 'string'
+            ? reason
+            : String(reason);
+      const stack = reason instanceof Error ? reason.stack : undefined;
+      void telemetryProxy.send({
+        source: 'desktop-api',
+        logs: [
+          {
+            message: `[desktop-api] unhandledRejection: ${message}`,
+            level: 'error',
+            tags: ['source:desktop-api', 'event:unhandledRejection'],
+            attributes: {
+              stack,
+            },
+          },
+        ],
+      });
+    });
+  }
 
   const DEBUG_LOGS = process.env.DEBUG_LOGS === 'true';
 
@@ -211,6 +257,128 @@ export async function createApp(
       next();
     });
   }
+
+  const sanitizePathSegment = (segment: string): string => {
+    if (!segment) return segment;
+    if (segment.startsWith(':')) return segment;
+    if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(segment)) return ':email';
+    if (/^\d+$/.test(segment)) return ':id';
+    if (/^[a-f0-9-]{8,}$/i.test(segment)) return ':id';
+    if (segment.length > 32) return ':id';
+    if (/[\\/]/.test(segment) || /\.[a-z0-9]{1,6}$/i.test(segment)) return ':path';
+    return segment;
+  };
+
+  const sanitizeRoute = (path: string): string => {
+    const trimmed = path.split('?')[0] ?? path;
+    const parts = trimmed.split('/').filter(Boolean);
+    const sanitized = parts.map(sanitizePathSegment);
+    return `/${sanitized.join('/')}`;
+  };
+
+  const getStatusClass = (status: number): string => `${Math.floor(status / 100)}xx`;
+  const shouldTrackRequest = (method: string): boolean => method.toUpperCase() !== 'OPTIONS';
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (!shouldTrackRequest(req.method)) {
+      next();
+      return;
+    }
+
+    const startTime = Date.now();
+    let capturedErrorMessage: string | null = null;
+
+    const originalJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      if (body && typeof body === 'object') {
+        const payload = body as Record<string, unknown>;
+        const candidate =
+          (typeof payload.message === 'string' && payload.message) ||
+          (typeof payload.error === 'string' && payload.error);
+        if (candidate) {
+          capturedErrorMessage = candidate;
+        }
+      }
+      return originalJson(body as any);
+    }) as Response['json'];
+
+    res.on('finish', () => {
+      const status = res.statusCode || 200;
+      const route = sanitizeRoute(req.path || req.originalUrl || '/');
+      const durationMs = Date.now() - startTime;
+      const tags = [
+        `method:${req.method}`,
+        `route:${route}`,
+        `status:${status}`,
+        `status_class:${getStatusClass(status)}`,
+        'source:desktop-api',
+      ];
+
+      const metrics = [
+        {
+          metric: 'aglit.desktop_api.request.count',
+          type: 'count' as const,
+          value: 1,
+          tags,
+        },
+        {
+          metric: 'aglit.desktop_api.request.latency_ms',
+          type: 'distribution' as const,
+          value: durationMs,
+          tags,
+        },
+      ];
+      if (status >= 400) {
+        metrics.push({
+          metric: 'aglit.desktop_api.request.error',
+          type: 'count' as const,
+          value: 1,
+          tags,
+        });
+        if (status >= 500) {
+          metrics.push({
+            metric: 'aglit.desktop_api.request.provider_error',
+            type: 'count' as const,
+            value: 1,
+            tags,
+          });
+        } else {
+          metrics.push({
+            metric: 'aglit.desktop_api.request.client_error',
+            type: 'count' as const,
+            value: 1,
+            tags,
+          });
+        }
+      }
+
+      void telemetryProxy.send({
+        source: 'desktop-api',
+        metrics,
+        logs:
+          status >= 500
+            ? [
+                {
+                  message: `[desktop-api] ${req.method} ${route} ${status} ${durationMs}ms`,
+                  level: 'error',
+                  tags,
+                  attributes: {
+                    status,
+                    duration_ms: durationMs,
+                    error_message: capturedErrorMessage ?? undefined,
+                  },
+                },
+              ]
+            : [],
+      });
+    });
+
+    res.on('error', error => {
+      capturedErrorMessage = error instanceof Error ? error.message : String(error);
+    });
+
+    next();
+  });
 
   // Security middleware
   const desktopAppPort = process.env.VITE_DESKTOP_APP_PORT || '5174';

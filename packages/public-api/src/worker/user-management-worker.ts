@@ -25,6 +25,13 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
+import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
+import { sendDatadogMetrics } from '../core/datadog-metrics';
+import {
+  redactDatadogAttributes,
+  redactDatadogTag,
+  redactDatadogText,
+} from '../core/datadog-redaction';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -65,7 +72,7 @@ type Variables = {
   sessionCsrfToken?: string | null;
 };
 
-interface Env {
+interface Env extends DatadogMetricsEnv {
   USER_REGISTRY: KVNamespace;
   AGENT_STORE: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -2048,6 +2055,79 @@ const resolveRequestedUserId = (
   };
 };
 
+type TelemetryLogLevel = 'info' | 'warn' | 'error';
+
+interface TelemetryLogInput {
+  message: string;
+  level?: TelemetryLogLevel;
+  tags?: string[];
+  attributes?: Record<string, unknown>;
+}
+
+const MAX_TELEMETRY_METRICS = 100;
+const MAX_TELEMETRY_LOGS = 50;
+const MAX_TELEMETRY_MESSAGE_LENGTH = 2000;
+
+const sanitizeTelemetryMetric = (metric: unknown): DatadogMetricInput | null => {
+  if (!metric || typeof metric !== 'object') {
+    return null;
+  }
+  const candidate = metric as Record<string, unknown>;
+  const name = typeof candidate.metric === 'string' ? candidate.metric.trim() : '';
+  if (!name || !name.startsWith('aglit.')) {
+    return null;
+  }
+  const type = candidate.type;
+  if (type !== 'count' && type !== 'gauge' && type !== 'rate' && type !== 'distribution') {
+    return null;
+  }
+  const value = typeof candidate.value === 'number' ? candidate.value : Number(candidate.value);
+  if (!Number.isFinite(value)) {
+    return null;
+  }
+  const tags = Array.isArray(candidate.tags)
+    ? candidate.tags
+        .filter(tag => typeof tag === 'string' && tag.trim().length > 0)
+        .map(tag => redactDatadogTag(String(tag)))
+    : undefined;
+  return {
+    metric: name,
+    type,
+    value,
+    tags,
+  };
+};
+
+const sanitizeTelemetryLog = (log: unknown): TelemetryLogInput | null => {
+  if (!log || typeof log !== 'object') {
+    return null;
+  }
+  const candidate = log as Record<string, unknown>;
+  const messageRaw = typeof candidate.message === 'string' ? candidate.message.trim() : '';
+  if (!messageRaw) {
+    return null;
+  }
+  const level =
+    candidate.level === 'warn' || candidate.level === 'error' || candidate.level === 'info'
+      ? candidate.level
+      : 'info';
+  const tags = Array.isArray(candidate.tags)
+    ? candidate.tags
+        .filter(tag => typeof tag === 'string' && tag.trim().length > 0)
+        .map(tag => redactDatadogTag(String(tag)))
+    : undefined;
+  const attributes =
+    candidate.attributes && typeof candidate.attributes === 'object'
+      ? redactDatadogAttributes(candidate.attributes as Record<string, unknown>)
+      : undefined;
+  return {
+    message: redactDatadogText(messageRaw).slice(0, MAX_TELEMETRY_MESSAGE_LENGTH),
+    level,
+    tags,
+    attributes,
+  };
+};
+
 // POST /create-with-oauth - Create user with Google or Apple OAuth
 app.post('/create-with-oauth', async c => {
   try {
@@ -2843,6 +2923,58 @@ app.put('/me', requireAuth, async c => {
         message: error instanceof Error ? error.message : 'Unknown error',
       },
       500
+    );
+  }
+});
+
+// POST /me/telemetry - Ingest desktop telemetry (metrics + error logs)
+app.post('/me/telemetry', requireAuth, async c => {
+  try {
+    const body = (await c.req.json()) as {
+      source?: string;
+      metrics?: unknown[];
+      logs?: unknown[];
+    };
+
+    const source =
+      typeof body?.source === 'string' ? body.source.trim() || 'desktop-api' : 'desktop-api';
+    const metrics = Array.isArray(body?.metrics)
+      ? body.metrics.slice(0, MAX_TELEMETRY_METRICS).map(sanitizeTelemetryMetric).filter(Boolean)
+      : [];
+    const logs = Array.isArray(body?.logs)
+      ? body.logs.slice(0, MAX_TELEMETRY_LOGS).map(sanitizeTelemetryLog).filter(Boolean)
+      : [];
+    const errorLogs = (logs as TelemetryLogInput[]).filter(
+      log => (log.level ?? 'info') === 'error'
+    );
+
+    if (metrics.length > 0) {
+      await sendDatadogMetrics(c.env, metrics as DatadogMetricInput[]);
+    }
+
+    for (const log of errorLogs) {
+      const summary = {
+        source: redactDatadogText(source),
+        level: 'error',
+        tags: log.tags ?? [],
+        ...(log.attributes ? { attributes: log.attributes } : {}),
+      };
+      console.error(`[Telemetry] ${log.message}`, summary);
+    }
+
+    return c.json({
+      success: true,
+      metricsAccepted: metrics.length,
+      logsAccepted: errorLogs.length,
+    });
+  } catch (error) {
+    console.error('[Telemetry] Failed to process telemetry payload:', error);
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: 'Invalid telemetry payload',
+      },
+      400
     );
   }
 });

@@ -106,6 +106,7 @@ import {
   signRaw as signRawWithKey,
   signRequest as signRequestWithKey,
 } from './crypto';
+import { setMobileTelemetryAccessToken } from './datadog';
 import {
   LANGUAGE_METADATA,
   type LanguagePreference,
@@ -5677,6 +5678,7 @@ true;
   const updateAccessToken = useCallback(
     (token: string | null | undefined) => {
       const normalized = typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
+      setMobileTelemetryAccessToken(normalized);
       if (accessTokenRef.current !== normalized) {
         accessTokenRef.current = normalized;
         setAccessTokenVersion(version => version + 1);
@@ -6083,15 +6085,15 @@ true;
   useEffect(() => {
     console.log('[auth] GoogleSignin module', GoogleSignin ? Object.keys(GoogleSignin) : null);
     try {
-      const googleSignInConfig: Parameters<typeof GoogleSignin.configure>[0] = {
+      const googleSignInConfig = {
         iosClientId: GOOGLE_IOS_CLIENT_ID,
         webClientId: GOOGLE_WEB_CLIENT_ID,
-        androidClientId: GOOGLE_ANDROID_CLIENT_ID,
+        ...(GOOGLE_ANDROID_CLIENT_ID ? { androidClientId: GOOGLE_ANDROID_CLIENT_ID } : {}),
         scopes: ['openid', 'email', 'profile'],
         offlineAccess: true,
         forceCodeForRefreshToken: true,
       };
-      GoogleSignin.configure(googleSignInConfig);
+      GoogleSignin.configure(googleSignInConfig as Parameters<typeof GoogleSignin.configure>[0]);
     } catch (error) {
       console.error('[auth] GoogleSignin configure failed', error);
     }
