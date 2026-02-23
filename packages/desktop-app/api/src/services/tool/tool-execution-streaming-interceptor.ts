@@ -51,6 +51,7 @@ interface BeforeFrameData {
 export class ToolExecutionStreamingInterceptor {
   private activeStreamKeys = new Set<string>();
   private agentDesktopAccessCache = new Map<string, boolean>();
+  private userInitiatedDesktopOverrides = new Map<string, boolean>();
   /**
    * Stores "before" frames captured before tool execution, keyed by toolExecutionId.
    * These are used to show before/after comparisons in the UI.
@@ -139,12 +140,21 @@ export class ToolExecutionStreamingInterceptor {
 
     // Check desktop access before starting desktop stream
     if (target.appId === 'desktop') {
+      const userInitiated = args?.__userInitiated === true;
+      if (userInitiated && context?.id) {
+        this.userInitiatedDesktopOverrides.set(context.id, true);
+      }
       const hasAccess = await this.checkDesktopAccess(context.agentId);
-      if (!hasAccess) {
+      if (!hasAccess && !userInitiated) {
         console.log(
           `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.agentId} has no desktop access`
         );
         return;
+      }
+      if (!hasAccess && userInitiated) {
+        console.log(
+          `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.agentId})`
+        );
       }
     }
 
@@ -197,12 +207,23 @@ export class ToolExecutionStreamingInterceptor {
 
     // Check desktop access before starting desktop stream
     if (target.appId === 'desktop') {
+      const userInitiated = context?.id
+        ? this.userInitiatedDesktopOverrides.get(context.id) === true
+        : false;
+      if (context?.id) {
+        this.userInitiatedDesktopOverrides.delete(context.id);
+      }
       const hasAccess = await this.checkDesktopAccess(context.agentId);
-      if (!hasAccess) {
+      if (!hasAccess && !userInitiated) {
         console.log(
           `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.agentId} has no desktop access`
         );
         return result;
+      }
+      if (!hasAccess && userInitiated) {
+        console.log(
+          `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.agentId})`
+        );
       }
     }
 
