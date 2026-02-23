@@ -723,6 +723,27 @@ export class DesktopViewTool extends BaseDesktopTool {
         if (captureMs > 500) {
           perfLog(`[Perf] captureDisplayScreenshot took ${captureMs.toFixed(0)}ms`);
         }
+        if (context?.agentId && context?.sessionId) {
+          try {
+            const desktopService = container.resolve<DesktopService>(DesktopService);
+            await desktopService.publishDesktopFrame({
+              agentId: context.agentId,
+              sessionId: context.sessionId,
+              streamId: `display-${display.id}`,
+              hostPath: capture.screenshotPath,
+              metadata: {
+                displayId: display.id,
+                displayBounds: { ...display.bounds },
+                captureSource: 'view_desktop',
+              },
+            });
+          } catch (error: any) {
+            console.warn(
+              `⚠️ [DesktopView] Failed to publish display frame for ${display.id}:`,
+              error?.message || error
+            );
+          }
+        }
         captures.push({
           displayId: display.id,
           primary: Boolean(display.primary),
