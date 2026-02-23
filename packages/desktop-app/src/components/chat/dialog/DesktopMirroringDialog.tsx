@@ -306,8 +306,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     <div
       className={`${
         useUniversalWindowedSizing ? 'absolute inset-0' : 'fixed inset-0'
-      } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)]`}
+      } z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-[calc(env(safe-area-inset-bottom)+0.5rem)] pointer-events-auto`}
       onClick={onClose}
+      onMouseDown={onClose}
     >
       <div
         className={`relative w-full overflow-hidden bg-slate-900 border border-slate-700/60 shadow-2xl ${
@@ -316,49 +317,61 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               ? 'h-full max-h-[calc(100vh-env(safe-area-inset-top)-env(safe-area-inset-bottom)-1rem)] m-2 rounded-2xl'
               : 'h-full max-h-full m-0 rounded-none'
             : 'max-w-4xl h-[85vh] max-h-[85vh] m-4 rounded-xl'
-        }`}
+        } pointer-events-auto`}
         onClick={event => event.stopPropagation()}
+        onMouseDown={event => event.stopPropagation()}
+        onPointerDown={event => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Computer"
       >
-        <button
-          type="button"
-          onClick={onClose}
-          className="absolute right-3 top-3 z-10 rounded-full border border-slate-700/60 bg-slate-900/80 p-2 text-slate-200 transition hover:bg-slate-800"
-          aria-label="Close desktop stream"
-          title="Close"
-        >
-          ×
-        </button>
-        {activeStream ? (
-          <LiveStreamWindow
-            event={activeStream}
-            attachmentSessionId={attachmentSessionId ?? undefined}
-            variant="full"
-            onClose={onClose}
-            showControls={true}
-            className="w-full h-full"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">
-            <div className="flex flex-col items-center gap-3 text-center px-6">
-              <div className="h-10 w-10 rounded-full border border-slate-700/70 bg-slate-900/70 animate-pulse" />
-              <div className="text-sm font-medium">Starting desktop stream…</div>
-              <div className="text-xs text-slate-400">
-                This can take a moment while the host captures the screen.
-              </div>
-              {desktopStartStatus ? (
-                <div className="text-xs text-slate-300">{desktopStartStatus}</div>
-              ) : null}
-              <button
-                type="button"
-                onClick={() => void handleStartDesktop()}
-                disabled={startingDesktop}
-                className="mt-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
-              >
-                {startingDesktop ? 'Starting…' : 'Retry Start'}
-              </button>
-            </div>
+        <div className="flex items-center justify-between border-b border-slate-800/70 bg-slate-950/80 px-4 py-3">
+          <div className="text-sm font-semibold text-slate-100">
+            {activeStream?.appName || 'Computer'}
           </div>
-        )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-slate-700/60 bg-slate-900/80 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+            aria-label="Close desktop stream"
+            title="Close"
+          >
+            Close
+          </button>
+        </div>
+        <div className="relative h-[calc(100%-44px)] w-full">
+          {activeStream ? (
+            <LiveStreamWindow
+              event={activeStream}
+              attachmentSessionId={attachmentSessionId ?? undefined}
+              variant="full"
+              onClose={onClose}
+              showControls={false}
+              className="w-full h-full"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">
+              <div className="flex flex-col items-center gap-3 text-center px-6">
+                <div className="h-10 w-10 rounded-full border border-slate-700/70 bg-slate-900/70 animate-pulse" />
+                <div className="text-sm font-medium">Starting desktop stream…</div>
+                <div className="text-xs text-slate-400">
+                  This can take a moment while the host captures the screen.
+                </div>
+                {desktopStartStatus ? (
+                  <div className="text-xs text-slate-300">{desktopStartStatus}</div>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => void handleStartDesktop()}
+                  disabled={startingDesktop}
+                  className="mt-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
+                >
+                  {startingDesktop ? 'Starting…' : 'Retry Start'}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
         {isPublicLayout ? (
           <div className="absolute left-0 right-0 bottom-0 px-4 pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pt-3 bg-gradient-to-t from-slate-950/95 via-slate-950/80 to-transparent">
             <div className="flex items-center gap-2 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/60 scrollbar-track-transparent">

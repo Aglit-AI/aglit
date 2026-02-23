@@ -346,6 +346,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
 
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(1);
+
+  const updateZoom = useCallback((nextZoom: number) => {
+    const clamped = Math.min(3, Math.max(1, nextZoom));
+    zoomRef.current = clamped;
+    setZoom(clamped);
+  }, []);
+
   // Use visual stream interaction hook for click/scroll/type
   // Only enable when we have all required context
   const interaction = useVisualStreamInteraction({
@@ -1161,6 +1170,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       e.preventDefault(); // Prevent page scroll
 
+      if (e.ctrlKey || e.metaKey) {
+        const delta = e.deltaY;
+        const zoomFactor = delta > 0 ? 0.92 : 1.08;
+        updateZoom(zoomRef.current * zoomFactor);
+        return;
+      }
+
       const coords = convertToImageCoordinates(e.clientX, e.clientY);
       const { screen } = resolveInteractionPoints(coords);
 
@@ -1484,6 +1500,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={isPreview && !borderless ? { height: `${previewBodyHeight}px` } : undefined}
         onClick={isInteractive ? handleClick : undefined}
+        onPointerDown={isInteractive ? () => interactiveContainerRef.current?.focus() : undefined}
         onDoubleClick={isInteractive ? handleDoubleClick : undefined}
         onContextMenu={isInteractive ? handleContextMenu : undefined}
         onWheel={isInteractive ? handleWheel : undefined}
@@ -1505,6 +1522,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 src={frameSrc}
                 alt={title}
                 className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
+                style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
                 draggable={false}
                 onLoad={e => {
                   handleImageLoad(e);
