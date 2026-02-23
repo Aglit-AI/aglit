@@ -7182,8 +7182,16 @@ true;
           );
         };
 
+        const chatsFetchTimeoutMs = 12000;
+        const withTimeout = async (promise: Promise<Response>) => {
+          const timeout = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Chats request timeout')), chatsFetchTimeoutMs)
+          );
+          return await Promise.race([promise, timeout]);
+        };
+
         const initialDeviceId = activeRemoteDeviceIdRef.current;
-        let response = await fetchChatsWithDevice(initialDeviceId);
+        let response = await withTimeout(fetchChatsWithDevice(initialDeviceId));
         let errorBody: any = null;
         const allowFallbackDeviceSelection = !initialDeviceId;
         if (!response.ok) {
@@ -7200,7 +7208,7 @@ true;
                 to: fallbackDeviceId,
               });
               applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
-              response = await fetchChatsWithDevice(fallbackDeviceId);
+              response = await withTimeout(fetchChatsWithDevice(fallbackDeviceId));
               if (!response.ok) {
                 errorBody = await response.json().catch(() => null);
               }
