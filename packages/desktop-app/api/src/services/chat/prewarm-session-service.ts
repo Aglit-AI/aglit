@@ -34,7 +34,7 @@ interface PrewarmPhrases {
 
 const DEFAULT_PREWARM_POOL_SIZE = Math.max(
   1,
-  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '2', 10) || 1
+  Number.parseInt(process.env.AGLIT_PREWARM_POOL_SIZE ?? '1', 10) || 1
 );
 const MAX_PREWARM_POOL_SIZE = 4;
 const DEBUG_PREWARM = process.env.AGLIT_DEBUG_PREWARM === '1';

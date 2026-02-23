@@ -27,6 +27,10 @@
  * - AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK (default: 0; when 1, allow direct browser navigate from terminal URL)
  * - AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
+ * - AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY (default: 1)
+ * - AGLIT_SMOKE_SETUP_CHAT_PROVIDER (optional provider override for bootstrap chat)
+ * - AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS
+ * - AGLIT_SMOKE_SETUP_CHAT_PROMPT (optional explicit bootstrap prompt)
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E (default: 1)
  * - AGLIT_SMOKE_PROVIDER_CHAT_ATTEMPTS / AGLIT_SMOKE_<PROVIDER>_CHAT_ATTEMPTS
  * - AGLIT_SMOKE_PROVIDER_CHAT_TIMEOUT_MS / AGLIT_SMOKE_<PROVIDER>_CHAT_TIMEOUT_MS
@@ -421,6 +425,25 @@ async function promiseSettledWithin(promise, timeoutMs) {
     sleep(Math.max(1, timeoutMs)).then(() => pending),
   ]);
   return outcome === settled;
+}
+
+async function awaitWithTimeout(promise, timeoutMs, label) {
+  const durationMs = Math.max(1_000, Number(timeoutMs) || 1_000);
+  let timer = null;
+  try {
+    return await Promise.race([
+      Promise.resolve(promise),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${durationMs}ms`));
+        }, durationMs);
+      }),
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
 }
 
 function extractToolIdsFromListPayload(payload) {
@@ -1546,18 +1569,26 @@ async function requestJsonOverHttp({ host, port, method, pathname, body, timeout
 }
 
 async function readSetupTerminalHistory({ local, windowId }) {
-  const history = await local.GET('/system/setup/terminal/{windowId}/history', {
-    params: { path: { windowId }, query: { sessionId: windowId } },
-  });
+  const history = await awaitWithTimeout(
+    local.GET('/system/setup/terminal/{windowId}/history', {
+      params: { path: { windowId }, query: { sessionId: windowId } },
+    }),
+    getEnvTimeoutMs('AGLIT_SMOKE_SETUP_TERMINAL_IO_TIMEOUT_MS', 15_000),
+    `setup terminal history read (${windowId})`
+  );
   const historyData = unwrapSuccessData(history);
   return historyData && typeof historyData.content === 'string' ? historyData.content : '';
 }
 
 async function writeSetupTerminalInput({ local, windowId, data }) {
-  await local.POST('/system/setup/terminal/{windowId}/input', {
-    params: { path: { windowId } },
-    body: { data },
-  });
+  await awaitWithTimeout(
+    local.POST('/system/setup/terminal/{windowId}/input', {
+      params: { path: { windowId } },
+      body: { data },
+    }),
+    getEnvTimeoutMs('AGLIT_SMOKE_SETUP_TERMINAL_IO_TIMEOUT_MS', 15_000),
+    `setup terminal input write (${windowId})`
+  );
 }
 
 async function waitForSetupTerminalPattern({ local, windowId, pattern, timeoutMs }) {
@@ -2135,6 +2166,48 @@ function extractReturnValueFromBrowserResult(callToolResult) {
   return null;
 }
 
+function normalizeWindowIdValue(value) {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return '';
+}
+
+function normalizeTabIdValue(value) {
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  return null;
+}
+
+function extractArrayFromBrowserMeta(meta, key) {
+  if (!meta || typeof meta !== 'object') {
+    return [];
+  }
+  if (Array.isArray(meta[key])) {
+    return meta[key];
+  }
+  const returnValue =
+    meta.returnValue && typeof meta.returnValue === 'object' ? meta.returnValue : null;
+  if (returnValue && Array.isArray(returnValue[key])) {
+    return returnValue[key];
+  }
+  const structuredResponse =
+    meta.structuredResponse && typeof meta.structuredResponse === 'object'
+      ? meta.structuredResponse
+      : null;
+  if (structuredResponse && Array.isArray(structuredResponse[key])) {
+    return structuredResponse[key];
+  }
+  return [];
+}
+
 async function executeBrowserAction({
   agentId,
   sessionId,
@@ -2187,32 +2260,35 @@ async function executeBrowserAction({
 
 function resolveWindowIdFromBrowserResult(callToolResult) {
   const meta = extractToolMeta(callToolResult);
-  if (typeof meta.windowId === 'string' && meta.windowId.trim()) {
-    return meta.windowId.trim();
+  const directMetaWindowId = normalizeWindowIdValue(meta.windowId);
+  if (directMetaWindowId) {
+    return directMetaWindowId;
+  }
+  const returnValue =
+    meta.returnValue && typeof meta.returnValue === 'object' ? meta.returnValue : null;
+  const returnValueWindowId = normalizeWindowIdValue(returnValue && returnValue.windowId);
+  if (returnValueWindowId) {
+    return returnValueWindowId;
   }
   const structuredResponse =
     meta.structuredResponse && typeof meta.structuredResponse === 'object'
       ? meta.structuredResponse
       : null;
-  if (
-    structuredResponse &&
-    typeof structuredResponse.windowId === 'string' &&
-    structuredResponse.windowId.trim()
-  ) {
-    return structuredResponse.windowId.trim();
+  const structuredWindowId = normalizeWindowIdValue(
+    structuredResponse && structuredResponse.windowId
+  );
+  if (structuredWindowId) {
+    return structuredWindowId;
   }
   return '';
 }
 
 function parseListedBrowsers(callToolResult) {
   const meta = extractToolMeta(callToolResult);
-  const entries = Array.isArray(meta.browsers) ? meta.browsers : [];
+  const entries = extractArrayFromBrowserMeta(meta, 'browsers');
   return entries
     .map(entry => ({
-      windowId:
-        entry && typeof entry.windowId === 'string' && entry.windowId.trim()
-          ? entry.windowId.trim()
-          : '',
+      windowId: normalizeWindowIdValue(entry && entry.windowId),
       url: entry && typeof entry.url === 'string' ? entry.url.trim() : '',
       title: entry && typeof entry.title === 'string' ? entry.title.trim() : '',
       runtime: entry && typeof entry.runtime === 'string' ? entry.runtime.trim() : '',
@@ -2222,7 +2298,7 @@ function parseListedBrowsers(callToolResult) {
 
 function parseListedTabs(callToolResult) {
   const meta = extractToolMeta(callToolResult);
-  const entries = Array.isArray(meta.tabs) ? meta.tabs : [];
+  const entries = extractArrayFromBrowserMeta(meta, 'tabs');
   return entries
     .map(entry => ({
       index:
@@ -2231,12 +2307,7 @@ function parseListedTabs(callToolResult) {
           : Number.isFinite(Number(entry?.index))
             ? Number(entry.index)
             : null,
-      tabId:
-        entry && typeof entry.tabId === 'string' && entry.tabId.trim().length > 0
-          ? entry.tabId.trim()
-          : entry && typeof entry.tabId === 'number' && Number.isFinite(entry.tabId)
-            ? entry.tabId
-            : null,
+      tabId: normalizeTabIdValue(entry && entry.tabId),
       isActive: Boolean(entry && entry.isActive === true),
       url: entry && typeof entry.url === 'string' ? entry.url.trim() : '',
       title: entry && typeof entry.title === 'string' ? entry.title.trim() : '',
@@ -2632,6 +2703,10 @@ async function attemptProviderOAuthBrowserAutoComplete({
   let actionIndex = 0;
   const clickedStepNames = new Set();
   const clickTrace = [];
+  let lastDiscoveryError = '';
+  let lastBrowsersSeen = 0;
+  let lastMatchCandidates = 0;
+  let lastBrowserPreview = '';
 
   try {
     const listResult = await executeBrowserAction({
@@ -2643,11 +2718,20 @@ async function attemptProviderOAuthBrowserAutoComplete({
       reason: 'Smoke: discover browser sessions for OAuth auto-complete',
     });
     const browsers = parseListedBrowsers(listResult);
+    lastBrowsersSeen = browsers.length;
+    lastMatchCandidates = browsers.filter(entry =>
+      urlMatchesHostHints(entry.url, oauthHostHints)
+    ).length;
+    lastBrowserPreview = browsers
+      .slice(0, 3)
+      .map(entry => `${entry.windowId}:${(entry.url || entry.title || 'unknown').slice(0, 160)}`)
+      .join(' | ');
     const matchedBrowser = browsers.find(entry => urlMatchesHostHints(entry.url, oauthHostHints));
     if (matchedBrowser && matchedBrowser.windowId) {
       windowId = matchedBrowser.windowId;
     }
-  } catch {
+  } catch (error) {
+    lastDiscoveryError = error && error.message ? error.message : String(error);
     // Ignore initial list failures; we keep polling for a CLI-opened browser window.
   }
 
@@ -2667,12 +2751,21 @@ async function attemptProviderOAuthBrowserAutoComplete({
         reason: 'Smoke: polling for CLI-opened OAuth browser window',
       });
       const browsers = parseListedBrowsers(listResult);
+      lastBrowsersSeen = browsers.length;
+      lastMatchCandidates = browsers.filter(entry =>
+        urlMatchesHostHints(entry.url, oauthHostHints)
+      ).length;
+      lastBrowserPreview = browsers
+        .slice(0, 3)
+        .map(entry => `${entry.windowId}:${(entry.url || entry.title || 'unknown').slice(0, 160)}`)
+        .join(' | ');
       const matchedBrowser = browsers.find(entry => urlMatchesHostHints(entry.url, oauthHostHints));
       if (matchedBrowser && matchedBrowser.windowId) {
         windowId = matchedBrowser.windowId;
         break;
       }
-    } catch {
+    } catch (error) {
+      lastDiscoveryError = error && error.message ? error.message : String(error);
       // Keep polling until discovery timeout.
     }
     await sleep(1500);
@@ -2723,13 +2816,22 @@ async function attemptProviderOAuthBrowserAutoComplete({
     const fallbackHint = providerAllowsOauthNavigateFallback(providerId)
       ? ', navigateFallback=attempted'
       : '';
+    const noBrowserSessionsHint =
+      lastBrowsersSeen === 0
+        ? ', browserSessions=0 (extension-not-connected-or-no-open-browser)'
+        : '';
+    const discoveryHint = lastDiscoveryError
+      ? `, listError=${String(lastDiscoveryError).slice(0, 220)}`
+      : `, browsersSeen=${lastBrowsersSeen}, matchingBrowsers=${lastMatchCandidates}${
+          lastBrowserPreview ? `, browserPreview=${lastBrowserPreview}` : ''
+        }${noBrowserSessionsHint}`;
     return {
       completed: false,
       skipped: false,
       clicks,
       windowId: '',
       page: lastPageInfo,
-      reason: `oauth-browser-window-not-found-${browserDiscoveryTimeoutMs}ms${matchedUrlHint}${fallbackHint}`,
+      reason: `oauth-browser-window-not-found-${browserDiscoveryTimeoutMs}ms${matchedUrlHint}${fallbackHint}${discoveryHint}`,
       clickedStepNames: Array.from(clickedStepNames),
       clickTrace,
     };
@@ -4288,6 +4390,157 @@ async function runProviderHelloCanaries({ agentId, providerIds }) {
   }
 }
 
+async function runProviderSetupBootstrapChatCanary({ agentId, providerIds }) {
+  const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY', 1, {
+    min: 0,
+    max: 1,
+  });
+  if (enabled !== 1) {
+    ok(
+      'skipping provider setup bootstrap chat canary (AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY=0)'
+    );
+    return;
+  }
+
+  const uniqueProviders = [];
+  for (const provider of Array.isArray(providerIds) ? providerIds : []) {
+    const normalized = normalizeOAuthProviderId(provider);
+    if (!normalized || uniqueProviders.includes(normalized)) {
+      continue;
+    }
+    uniqueProviders.push(normalized);
+  }
+  const providerList = uniqueProviders.length > 0 ? uniqueProviders : ['codex', 'claude', 'gemini'];
+  const providerListLabel = providerList.join(', ');
+
+  const explicitProviderRaw = String(process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim();
+  const normalizedExplicitProvider = normalizeOAuthProviderId(explicitProviderRaw);
+  const providerOverride = normalizedExplicitProvider || explicitProviderRaw || '';
+  const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS', 240_000);
+  const marker = `SMOKE_PROVIDER_SETUP_CANARY_${Date.now()}`;
+  const defaultPrompt = [
+    `Finish setting up coding providers (${providerListLabel}) if setup is pending.`,
+    `Then run exactly one terminal command: echo ${marker}`,
+    `Reply with the command output line that includes ${marker}.`,
+  ].join(' ');
+  const prompt = String(process.env.AGLIT_SMOKE_SETUP_CHAT_PROMPT || '').trim() || defaultPrompt;
+  const sessionId = `smoke-provider-setup-bootstrap-${Date.now()}`;
+
+  const args = {
+    action: 'send_message',
+    agent_id: agentId,
+    message: prompt,
+    await_response: true,
+    x_aglit_ai_tool_reason:
+      'Smoke: create chat to bootstrap Codex/Claude/Gemini setup and verify one command execution',
+  };
+  if (providerOverride) {
+    args.provider = providerOverride;
+  }
+
+  const response = await executeTool({
+    agentId,
+    timeoutMs,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-provider-setup-bootstrap-${Date.now()}`,
+      params: {
+        name: 'p1_chat',
+        arguments: args,
+      },
+      context: { agentId, sessionId },
+    },
+  });
+
+  const initialResult = extractCallToolResult(response);
+  const result = await resolveDeferredToolResultIfNeeded({
+    callToolResult: initialResult,
+    timeoutMs,
+  });
+  if (!result || result.isError) {
+    const detail = result ? extractJsonText(result) : '';
+    fail(
+      `provider setup bootstrap create-chat canary failed${
+        detail ? `: ${detail.slice(0, 600)}` : ''
+      }`
+    );
+  }
+
+  let outputText = extractJsonText(result).trim();
+  if (!outputText) {
+    fail('provider setup bootstrap create-chat canary returned empty assistant output');
+  }
+
+  const meta = result && typeof result._meta === 'object' ? result._meta : null;
+  let resolvedSessionId =
+    meta && typeof meta.sessionId === 'string' && meta.sessionId.trim()
+      ? meta.sessionId.trim()
+      : '';
+  if (!outputText.includes(marker)) {
+    const followUpArgs = {
+      action: 'send_message',
+      agent_id: agentId,
+      session_id: resolvedSessionId || sessionId,
+      message: `Now run exactly one terminal command: echo ${marker}. Reply with the command output line only.`,
+      await_response: true,
+      x_aglit_ai_tool_reason:
+        'Smoke: enforce one-command execution marker for provider setup bootstrap create-chat canary',
+    };
+    if (providerOverride) {
+      followUpArgs.provider = providerOverride;
+    }
+    const followUpResponse = await executeTool({
+      agentId,
+      timeoutMs,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-provider-setup-bootstrap-followup-${Date.now()}`,
+        params: {
+          name: 'p1_chat',
+          arguments: followUpArgs,
+        },
+        context: { agentId, sessionId: resolvedSessionId || sessionId },
+      },
+    });
+    const followUpInitialResult = extractCallToolResult(followUpResponse);
+    const followUpResult = await resolveDeferredToolResultIfNeeded({
+      callToolResult: followUpInitialResult,
+      timeoutMs,
+    });
+    if (!followUpResult || followUpResult.isError) {
+      const detail = followUpResult ? extractJsonText(followUpResult) : '';
+      fail(`provider setup bootstrap follow-up failed${detail ? `: ${detail.slice(0, 600)}` : ''}`);
+    }
+    outputText = extractJsonText(followUpResult).trim();
+    const followUpMeta =
+      followUpResult && typeof followUpResult._meta === 'object' ? followUpResult._meta : null;
+    if (
+      followUpMeta &&
+      typeof followUpMeta.sessionId === 'string' &&
+      followUpMeta.sessionId.trim()
+    ) {
+      resolvedSessionId = followUpMeta.sessionId.trim();
+    }
+    if (!outputText) {
+      fail('provider setup bootstrap follow-up returned empty assistant output');
+    }
+  }
+  if (!outputText.includes(marker)) {
+    fail(
+      `provider setup bootstrap create-chat canary missing command marker "${marker}". output="${outputText.slice(
+        0,
+        700
+      )}"`
+    );
+  }
+
+  ok(
+    `provider setup bootstrap create-chat canary passed${
+      resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
+    }`
+  );
+}
+
 async function runBrowserYahooCanary({ agentId }) {
   const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY', 1, {
     min: 0,
@@ -4975,8 +5228,14 @@ async function main() {
   const local = createLocalClient({ configPath: ipcConfigPath, timeoutMs: 120_000 });
 
   // Health check over IPC (verifies request routing without relying on loopback ports).
-  await local.GET('/system/health');
+  ok('starting IPC health check');
+  await awaitWithTimeout(
+    local.GET('/system/health'),
+    getEnvTimeoutMs('AGLIT_SMOKE_IPC_HEALTH_TIMEOUT_MS', 120_000),
+    'IPC GET /system/health'
+  );
   ok('IPC GET /system/health ok');
+  ok('starting server endpoint discovery');
   const discoveredEndpoint = await discoverServerEndpoint({
     preferredPort: serverPort,
     smokeUserData,
@@ -5006,8 +5265,11 @@ async function main() {
 
   if (!geminiChatCanaryOnly) {
     // Canary for terminal PTY: verifies node-pty is loadable and terminal IO works in the running app.
+    ok('starting node-pty setup canary');
     await runNodePtySetupCanary({ local });
+    ok('starting windows terminal GPU canary');
     await runWindowsTerminalGpuCanary({ local });
+    ok('starting tool approval lifecycle canary');
     await runToolApprovalLifecycleCanary({ local, agentId, smokeUserData });
     if (approvalCanaryOnly) {
       ok('AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1 set; skipping non-approval smoke checks');
@@ -5022,6 +5284,7 @@ async function main() {
   }
 
   // Canary for provider shell launch wiring: catch shell-specific command invocation issues.
+  ok('starting provider shell launch canary');
   await runProviderShellLaunchCanary({
     local,
     setupHost: discoveredEndpoint.host,
@@ -5038,7 +5301,10 @@ async function main() {
       'provider OAuth canary requires at least one provider (set AGLIT_SMOKE_OAUTH_PROVIDERS or AGLIT_SMOKE_OAUTH_PROVIDER)'
     );
   }
+  ok('starting provider setup bootstrap create-chat canary');
+  await runProviderSetupBootstrapChatCanary({ agentId, providerIds: oauthProviders });
   for (const oauthProviderId of oauthProviders) {
+    ok(`starting provider OAuth canary (${oauthProviderId})`);
     await runProviderOAuthLaunchCanary({
       local,
       setupHost: discoveredEndpoint.host,
@@ -5047,8 +5313,11 @@ async function main() {
       smokeUserData,
     });
   }
+  ok('starting provider hello chat canaries');
   await runProviderHelloCanaries({ agentId, providerIds: oauthProviders });
+  ok('starting Yahoo browser canary');
   await runBrowserYahooCanary({ agentId });
+  ok('starting security profile canary');
   await runSecurityProfileCanary({ agentId });
   if (geminiChatCanaryOnly) {
     ok('PASS');
@@ -5060,6 +5329,7 @@ async function main() {
 
   // 0) Validate packaged custom-tool catalog includes key tools from bundles.
   if (!skipCustomCanary) {
+    ok('starting packaged custom-tool catalog canary');
     const requiredBundledCustomTools = [
       'custom_web_chatgpt',
       'custom_web_gemini',

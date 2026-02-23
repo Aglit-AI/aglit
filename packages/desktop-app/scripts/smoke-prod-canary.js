@@ -583,6 +583,11 @@ async function main() {
     // Run the canary checks from a separate Node process. In-process SDK IPC calls can wedge
     // while this parent process is supervising Electron startup.
     const workerPath = path.join(__dirname, 'smoke-prod-canary-worker.js');
+    const workerTimeoutMs = Math.max(
+      60_000,
+      Number.parseInt((process.env.AGLIT_SMOKE_WORKER_TIMEOUT_MS || '1800000').trim(), 10) ||
+        1_800_000
+    );
     const worker = spawnSync(process.execPath, [workerPath], {
       env: {
         ...process.env,
@@ -637,9 +642,14 @@ async function main() {
         AGLIT_CONTAINER_IDLE_TIMEOUT_MS: (env.AGLIT_CONTAINER_IDLE_TIMEOUT_MS || '45000').trim(),
       },
       stdio: 'inherit',
+      timeout: workerTimeoutMs,
     });
+    if (worker.error && worker.error.code === 'ETIMEDOUT') {
+      fail(`worker checks timed out after ${workerTimeoutMs}ms`);
+    }
     if (worker.status !== 0) {
-      fail(`worker checks failed (exit=${worker.status ?? 'unknown'})`);
+      const signalLabel = worker.signal ? `, signal=${worker.signal}` : '';
+      fail(`worker checks failed (exit=${worker.status ?? 'unknown'}${signalLabel})`);
     }
 
     ok('PASS');

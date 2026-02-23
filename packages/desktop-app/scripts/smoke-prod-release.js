@@ -6,10 +6,9 @@
  * Runs:
  * 1) scripts/smoke-prod-deps.js (Gemini CLI + cloudflared quick tunnel startup + Whisper/Kokoro)
  * 2) scripts/smoke-prod-canary.js (launch packaged app + SDK IPC + TTS/STT + JS custom tool)
- *    - Includes strict provider OAuth/login checks for Gemini + Claude + Codex
- *    - Requires browser automation to click Google sign-in + authorize steps before pass
- *    - Resets provider auth folders (smoke userData + host home) before each provider check
- *    - Requires a fresh retry launch per provider OAuth flow to catch setup retry regressions
+ *    - Runs full provider OAuth + provider chat E2E by default.
+ *    - Also verifies one create-chat bootstrap message asks the app to finish
+ *      Codex/Claude/Gemini setup and execute exactly one command.
  *
  * Intended to be invoked by deploy scripts right after packaging.
  */
@@ -89,12 +88,18 @@ function main() {
       process.env.AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE || '1'
     ).trim(),
     AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: (process.env.AGLIT_SMOKE_OAUTH_AUTO_COMPLETE || '1').trim(),
+    AGLIT_SMOKE_SKIP_OAUTH_CANARY: (process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '0').trim(),
     AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK: (
       process.env.AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK || '1'
     ).trim(),
     AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS: (
       process.env.AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS || ''
     ).trim(),
+    AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY: (
+      process.env.AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY || '1'
+    ).trim(),
+    AGLIT_SMOKE_SETUP_CHAT_PROVIDER: (process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim(),
+    AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS: (process.env.AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS || '').trim(),
     AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: (
       process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E || '1'
     ).trim(),
