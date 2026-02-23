@@ -1081,6 +1081,19 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return trimmed;
   }, []);
 
+  const resolveStreamSessionId = useCallback(
+    (...candidates: Array<string | null | undefined>): string | null => {
+      for (const candidate of candidates) {
+        const normalized = normalizeChatSessionId(candidate ?? null);
+        if (normalized) {
+          return normalized;
+        }
+      }
+      return null;
+    },
+    [normalizeChatSessionId]
+  );
+
   // In voice mode, we may be operating on a prewarmed/adopted session that isn't yet reflected
   // in the dialog props (e.g. `sessionId` can be null/hidden while the voice service already
   // knows the active session). Use the voice service's active session ID as a first-class
@@ -5116,7 +5129,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleOpenComputer = useCallback(async () => {
     const ensuredSessionId =
-      sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? (await ensureSessionForVoice());
+      resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId) ??
+      (await ensureSessionForVoice());
     const targetSessionId = ensuredSessionId ?? null;
     if (!targetSessionId) {
       showInfo('No active session to open the computer.');
@@ -6454,7 +6468,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         activeStream={desktopStream}
         visualStreams={visualStreams}
         attachmentSessionId={attachmentSessionId}
-        targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
+        targetSessionId={resolveStreamSessionId(
+          sessionIdForStreams,
+          sessionForTimeline.id,
+          sessionId
+        )}
         agentId={agentId ?? null}
         allowSessionActions={allowSessionActions}
         showInfo={showInfo}
@@ -6468,7 +6486,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   useEffect(() => {
     if (!computerDialogOpen) return;
-    const targetSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null;
+    const targetSessionId = resolveStreamSessionId(
+      sessionIdForStreams,
+      sessionForTimeline.id,
+      sessionId
+    );
     if (!targetSessionId) return;
     let attempts = 0;
     const maxAttempts = 12;
