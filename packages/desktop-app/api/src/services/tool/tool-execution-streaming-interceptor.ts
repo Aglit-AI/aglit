@@ -343,6 +343,15 @@ export class ToolExecutionStreamingInterceptor {
     const appId = (args?.appId as string) ?? (args?.bundleId as string);
 
     if (appId) {
+      if (appId.toLowerCase() === 'desktop') {
+        const displayId = (args?.displayId ?? args?.display) as string | number | undefined;
+        if (displayId !== undefined) {
+          return {
+            appId: 'desktop',
+            windowId: String(displayId),
+          };
+        }
+      }
       const windowId =
         (args?.windowId as string) ?? (args?.browserId as string) ?? context?.windowId;
       return {
