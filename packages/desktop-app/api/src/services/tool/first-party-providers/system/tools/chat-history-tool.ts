@@ -5,6 +5,7 @@ import {
   SessionPausedAction,
 } from '@aglit-ai/types';
 import { inject, singleton } from 'tsyringe';
+import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 
@@ -158,6 +159,7 @@ const PREVIEW_NON_IMAGE_HINTS = [
   '.html',
   '.pdf',
 ];
+const LIVE_STREAM_PREVIEW_TAIL_BYTES = 1024 * 1024;
 
 type ToolUsePreviewMetadata = {
   framePath?: string;
@@ -326,7 +328,62 @@ const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<stri
     }
   }
 
-  return latestRespondFramePath ?? latestFramePath;
+  if (latestRespondFramePath || latestFramePath) {
+    return latestRespondFramePath ?? latestFramePath;
+  }
+
+  const liveStreamPreview = await resolvePreviewFramePathFromLiveStreamEvents(sessionPath);
+  return liveStreamPreview ?? undefined;
+};
+
+const resolvePreviewFramePathFromLiveStreamEvents = async (
+  sessionPath: string
+): Promise<string | undefined> => {
+  const eventsPath = path.join(sessionPath, 'live-streams', 'events.jsonl');
+  let stats: fs.Stats | null = null;
+  try {
+    stats = await fsPromises.stat(eventsPath);
+  } catch {
+    return undefined;
+  }
+
+  const size = stats.size;
+  const readSize = Math.min(size, LIVE_STREAM_PREVIEW_TAIL_BYTES);
+  const start = Math.max(0, size - readSize);
+  let content = '';
+  try {
+    const handle = await fsPromises.open(eventsPath, 'r');
+    const buffer = Buffer.alloc(readSize);
+    await handle.read(buffer, 0, readSize, start);
+    await handle.close();
+    content = buffer.toString('utf8');
+  } catch {
+    return undefined;
+  }
+
+  const lines = content.split('\n').filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i]?.trim();
+    if (!line) continue;
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      continue;
+    }
+    const frames = Array.isArray((parsed as any).frames) ? (parsed as any).frames : [];
+    if (!frames.length) continue;
+    for (let j = frames.length - 1; j >= 0; j -= 1) {
+      const frame = frames[j];
+      if (!frame || typeof frame !== 'object') continue;
+      const pathCandidate = (frame as any).path;
+      if (typeof pathCandidate !== 'string' || !pathCandidate.trim()) continue;
+      if (!isRenderablePreviewFramePath(pathCandidate)) continue;
+      return pathCandidate.trim();
+    }
+  }
+
+  return undefined;
 };
 
 const normalizeConversation = (conversation: SessionConversation) => {

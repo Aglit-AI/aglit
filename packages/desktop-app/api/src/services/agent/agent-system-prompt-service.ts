@@ -25,9 +25,9 @@ export interface OpenAppInfo {
 
 // Shared respond_to_user tool description
 const FINALIZE_MESSAGE_DESCRIPTION =
-  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions (1-6). finalMessage is the only user-visible output. If you completed a todo with proof or have a primary proof tool execution, include toolExecutionId in respond_to_user so notifications can attach proof.';
 const FINALIZE_MESSAGE_DESCRIPTION_COMPACT =
-  'Call p1_system respond_to_user with summary and followUpSuggestions.';
+  'Call p1_system respond_to_user with summary and followUpSuggestions. Include toolExecutionId when a proof tool execution or completed todo proof exists.';
 
 // Shared memory guideline description
 const MEMORY_GUIDELINES =

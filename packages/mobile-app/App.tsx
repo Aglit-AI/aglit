@@ -495,6 +495,8 @@ const GOOGLE_IOS_CLIENT_ID =
   '457287340016-jq2uocq663hbpssls1ni2teokkgbdkn3.apps.googleusercontent.com';
 const GOOGLE_ANDROID_CLIENT_ID =
   process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID || GOOGLE_WEB_CLIENT_ID;
+const GOOGLE_STRICT_ANDROID_NATIVE_AUTH =
+  process.env.EXPO_PUBLIC_GOOGLE_STRICT_ANDROID_NATIVE_AUTH !== '0';
 const WEB_GA_MEASUREMENT_ID = process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_WEB || 'G-9BD7CF7579';
 const IOS_GA_MEASUREMENT_ID =
   process.env.EXPO_PUBLIC_GA_MEASUREMENT_ID_IOS || WEB_GA_MEASUREMENT_ID;
@@ -6570,13 +6572,20 @@ true;
           hasServerAuthCode: signInResult.hasRootServerAuthCode,
           hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
         });
-        if (isAndroid) {
+        const shouldBlockBrowserFallbackForParity =
+          isAndroid && __DEV__ && !Device.isDevice && GOOGLE_STRICT_ANDROID_NATIVE_AUTH;
+        if (isAndroid && !shouldBlockBrowserFallbackForParity) {
           await startAndroidGoogleBrowserOAuthFallback();
           logAppEvent('signin_fallback_started', {
             provider: 'google',
             reason: 'missing_server_auth_code',
           });
           return;
+        }
+        if (shouldBlockBrowserFallbackForParity) {
+          throw new Error(
+            'Strict Android native auth parity mode: missing server auth code from native Google Sign-In on emulator.'
+          );
         }
         throw new Error('No authorization code returned from Google.');
       }
@@ -6602,7 +6611,12 @@ true;
           reason: 'play_services_unavailable',
         });
       } else if (diagnostics.isDeveloperError || diagnostics.isServiceInvalid) {
-        if (Platform.OS === 'android') {
+        const shouldBlockBrowserFallbackForParity =
+          Platform.OS === 'android' &&
+          __DEV__ &&
+          !Device.isDevice &&
+          GOOGLE_STRICT_ANDROID_NATIVE_AUTH;
+        if (Platform.OS === 'android' && !shouldBlockBrowserFallbackForParity) {
           try {
             await startAndroidGoogleBrowserOAuthFallback();
             logAppEvent('signin_fallback_started', {
@@ -6618,6 +6632,18 @@ true;
             });
           }
         }
+        if (shouldBlockBrowserFallbackForParity) {
+          setAuthError(
+            'Strict Android native auth parity mode blocked browser fallback after DEVELOPER_ERROR/SERVICE_INVALID. Fix Android OAuth client SHA fingerprints before release.'
+          );
+          logAppEvent('signin_failed', {
+            provider: 'google',
+            reason: diagnostics.isDeveloperError
+              ? 'developer_error_strict_native'
+              : 'service_invalid_strict_native',
+          });
+          return;
+        }
         setAuthError(
           'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
         );
@@ -6626,7 +6652,12 @@ true;
           reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
         });
       } else if (diagnostics.isInternalError) {
-        if (Platform.OS === 'android') {
+        const shouldBlockBrowserFallbackForParity =
+          Platform.OS === 'android' &&
+          __DEV__ &&
+          !Device.isDevice &&
+          GOOGLE_STRICT_ANDROID_NATIVE_AUTH;
+        if (Platform.OS === 'android' && !shouldBlockBrowserFallbackForParity) {
           try {
             await startAndroidGoogleBrowserOAuthFallback();
             logAppEvent('signin_fallback_started', {
@@ -6641,6 +6672,16 @@ true;
               reason: 'fallback_open_failed',
             });
           }
+        }
+        if (shouldBlockBrowserFallbackForParity) {
+          setAuthError(
+            'Strict Android native auth parity mode blocked browser fallback after INTERNAL_ERROR. Fix Play Services/OAuth config mismatch before release.'
+          );
+          logAppEvent('signin_failed', {
+            provider: 'google',
+            reason: 'internal_error_strict_native',
+          });
+          return;
         }
         setAuthError(
           'Google Sign-In failed with INTERNAL_ERROR. Verify Play Services and Google OAuth Android client/signing fingerprints.'

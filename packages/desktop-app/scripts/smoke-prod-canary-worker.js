@@ -33,6 +33,7 @@
  * - AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS / AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS (legacy fallback)
  * - AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY (default: 1)
  * - AGLIT_SMOKE_REQUIRE_SECURITY_PROFILE_CANARY (default: 1)
+ * - AGLIT_SMOKE_REQUIRE_IDLE_CONTAINER_EVICTION_CANARY (default: 1)
  * - AGLIT_SMOKE_TERMINAL_CONTAINER_RUNTIME (optional: podman override for security canary)
  * - AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1
  * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
@@ -592,6 +593,48 @@ function detectContainerRuntimeForSecurityCanary() {
   }
 
   return { runtime: '', diagnostics: diagnostics.join('; ') };
+}
+
+function listPodmanAgentContainers(agentId) {
+  if (!agentId || !commandExists('podman')) {
+    return [];
+  }
+  const encodedAgentId = Buffer.from(String(agentId), 'utf8').toString('base64');
+  const result = runCommandStatus(
+    'podman',
+    [
+      'ps',
+      '-a',
+      '--filter',
+      `label=aglit.container.agent_b64=${encodedAgentId}`,
+      '--format',
+      '{{.Names}}',
+    ],
+    20_000
+  );
+  if (result.status !== 0) {
+    return [];
+  }
+  return String(result.stdout || '')
+    .trim()
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+}
+
+async function waitForPodmanAgentContainerEviction(agentId, timeoutMs) {
+  const started = Date.now();
+  const pollMs = 1_000;
+  let lastContainers = [];
+  while (Date.now() - started <= timeoutMs) {
+    const containers = listPodmanAgentContainers(agentId);
+    lastContainers = containers;
+    if (containers.length === 0) {
+      return { evicted: true, elapsedMs: Date.now() - started, containers: [] };
+    }
+    await sleep(pollMs);
+  }
+  return { evicted: false, elapsedMs: Date.now() - started, containers: lastContainers };
 }
 
 function readWavPcm(filePath) {
@@ -4666,6 +4709,55 @@ async function runSecurityProfileCanary({ agentId }) {
           0,
           400
         )}`
+      );
+    }
+
+    const requireIdleEvictionCanary = getEnvInteger(
+      'AGLIT_SMOKE_REQUIRE_IDLE_CONTAINER_EVICTION_CANARY',
+      1,
+      { min: 0, max: 1 }
+    );
+    if (requireIdleEvictionCanary === 1 && runtimeResolution.runtime === 'podman') {
+      const terminalWindowId =
+        String(
+          allowedTerminalResult?._meta?.windowId ||
+            allowedTerminalResult?._meta?.result?.windowId ||
+            ''
+        ).trim() || '';
+      if (!terminalWindowId) {
+        fail('security profile canary idle eviction check could not resolve terminal windowId');
+      }
+
+      await executeToolCall({
+        targetAgentId: canaryState.testAgentId,
+        sessionId: terminalSessionId,
+        toolName: 'p1_terminal',
+        argumentsObj: {
+          action: 'close',
+          windowId: terminalWindowId,
+          close_all_for_session: true,
+          x_aglit_ai_tool_reason:
+            'Smoke: close restricted terminal so idle container eviction can trigger',
+        },
+        timeoutMs: 120_000,
+      });
+
+      const idleTimeoutMs = getEnvInteger('AGLIT_CONTAINER_IDLE_TIMEOUT_MS', 45_000, {
+        min: 1_000,
+        max: 10 * 60_000,
+      });
+      const evictionWaitMs = Math.max(idleTimeoutMs + 30_000, 45_000);
+      const eviction = await waitForPodmanAgentContainerEviction(
+        canaryState.testAgentId,
+        evictionWaitMs
+      );
+      if (!eviction.evicted) {
+        fail(
+          `security profile canary idle eviction check failed: container(s) still present for agent ${canaryState.testAgentId} after ${eviction.elapsedMs}ms (${eviction.containers.join(', ') || 'unknown'})`
+        );
+      }
+      ok(
+        `security profile idle container eviction canary passed (agent=${canaryState.testAgentId}, elapsed=${eviction.elapsedMs}ms)`
       );
     }
 

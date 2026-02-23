@@ -120,8 +120,19 @@ export class TerminalSecurityService {
       return [];
     }
 
+    const candidates = new Set<string>();
+    const pushCandidate = (value: string) => {
+      const normalized = value.trim();
+      if (!normalized) {
+        return;
+      }
+      if (this.looksLikePath(normalized)) {
+        candidates.add(normalized);
+      }
+    };
+
+    // Token-based extraction catches common shells and key=value forms.
     const tokens = command.match(/(?:[^\s"']+|"[^"]*"|'[^']*')+/g) || [];
-    const candidates: string[] = [];
 
     for (const token of tokens) {
       if (!token) continue;
@@ -131,16 +142,31 @@ export class TerminalSecurityService {
 
       const parts = cleaned.split('=');
       for (const part of parts) {
-        const value = part.trim();
-        if (!value) continue;
-
-        if (this.looksLikePath(value)) {
-          candidates.push(value);
-        }
+        pushCandidate(part);
       }
     }
 
-    return candidates;
+    // Quoted extraction is more resilient for commands like:
+    // ls "/Users/me/path with spaces"
+    const quotedMatches = command.matchAll(/"([^"]+)"|'([^']+)'/g);
+    for (const match of quotedMatches) {
+      const value = (match[1] || match[2] || '').trim();
+      if (!value) continue;
+      pushCandidate(value);
+      // Some callers pass escaped quotes in command strings.
+      pushCandidate(value.replace(/\\"/g, '"').replace(/\\'/g, "'"));
+    }
+
+    // Unquoted absolute/relative/home paths.
+    // Stops at common shell separators so we don't over-capture pipelines or redirection.
+    const unquotedMatches = command.matchAll(/(?:^|[\s=])((?:~|\/|\.\.?\/)[^\s"'`;|&<>]+)/g);
+    for (const match of unquotedMatches) {
+      const value = (match[1] || '').trim();
+      if (!value) continue;
+      pushCandidate(value);
+    }
+
+    return Array.from(candidates);
   }
 
   /**
@@ -235,12 +261,20 @@ export class TerminalSecurityService {
 
     const hasWildcard = (arr?: string[]) => arr?.includes('*');
 
-    // Always allow working directory and session path
-    pushToSet(readSet, workingDirectory);
-    pushToSet(writeSet, workingDirectory);
-    if (agentSessionPath) {
-      pushToSet(readSet, agentSessionPath);
-      pushToSet(writeSet, agentSessionPath);
+    const hasExplicitReadRestrictions =
+      Array.isArray(requestedRead) && requestedRead.length > 0 && !requestedRead.includes('*');
+    const hasExplicitWriteRestrictions =
+      Array.isArray(requestedWrite) && requestedWrite.length > 0 && !requestedWrite.includes('*');
+    const hasExplicitRestrictions = hasExplicitReadRestrictions || hasExplicitWriteRestrictions;
+
+    // Keep baseline directories only when explicit restrictions are not provided.
+    if (!hasExplicitRestrictions) {
+      pushToSet(readSet, workingDirectory);
+      pushToSet(writeSet, workingDirectory);
+      if (agentSessionPath) {
+        pushToSet(readSet, agentSessionPath);
+        pushToSet(writeSet, agentSessionPath);
+      }
     }
 
     // Add temp directories

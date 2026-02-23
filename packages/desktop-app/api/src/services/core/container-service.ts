@@ -167,6 +167,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private agentContainers: Map<string, AgentContainerRecord> = new Map();
   private restrictedSessions: Set<string> = new Set();
   private destroyingContainers: Set<string> = new Set();
+  private idleDestroyTimers: Map<string, NodeJS.Timeout> = new Map();
   // Sandbox directory inside container (mounted from ~/.aglit-ai/container-sandboxes)
   private readonly sandboxBinDir = CONTAINER_SANDBOX_BIN_DIR;
   private startPromise: Promise<void> | null = null;
@@ -179,6 +180,8 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly containerHomeDir = CONTAINER_HOME_DIR;
   private readonly containerSessionRoot = CONTAINER_SESSION_ROOT;
   private readonly cleanupThreshold = 100;
+  private readonly defaultIdleContainerTimeoutMs = 30 * 60 * 1000;
+  private readonly idleContainerTimeoutMs = this.resolveIdleContainerTimeoutMs();
   constructor(
     private readonly desktopService: DesktopService = container.resolve(DesktopService)
   ) {}
@@ -196,6 +199,23 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   private buildAgentKey(agentId: string, agentVersion?: string | number | null): string {
     return `${agentId}::${this.normalizeAgentVersion(agentVersion)}`;
+  }
+
+  private resolveIdleContainerTimeoutMs(): number {
+    const raw = (process.env.AGLIT_CONTAINER_IDLE_TIMEOUT_MS || '').trim();
+    if (!raw) {
+      return this.defaultIdleContainerTimeoutMs;
+    }
+
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      console.warn(
+        `⚠️ [PodmanBackend] Invalid AGLIT_CONTAINER_IDLE_TIMEOUT_MS="${raw}". Falling back to ${this.defaultIdleContainerTimeoutMs}ms`
+      );
+      return this.defaultIdleContainerTimeoutMs;
+    }
+
+    return Math.floor(parsed);
   }
 
   private parseAgentKey(agentKey: string): { agentId: string; agentVersionKey: string } {
@@ -232,6 +252,58 @@ export class PodmanContainerBackend implements ContainerBackend {
       : [];
 
     return JSON.stringify({ networkAccess, portMappings });
+  }
+
+  private clearIdleDestroyTimer(agentKey: string): void {
+    const timer = this.idleDestroyTimers.get(agentKey);
+    if (!timer) {
+      return;
+    }
+    clearTimeout(timer);
+    this.idleDestroyTimers.delete(agentKey);
+  }
+
+  private getAgentKeyForRecord(record: AgentContainerRecord): string {
+    return this.buildAgentKey(record.agentId, record.agentVersion);
+  }
+
+  private cancelIdleDestroyForRecord(record: AgentContainerRecord): void {
+    this.clearIdleDestroyTimer(this.getAgentKeyForRecord(record));
+  }
+
+  private scheduleIdleDestroy(record: AgentContainerRecord): void {
+    if (this.idleContainerTimeoutMs <= 0) {
+      return;
+    }
+
+    const agentKey = this.getAgentKeyForRecord(record);
+    const containerId = record.containerId;
+    this.clearIdleDestroyTimer(agentKey);
+
+    const timer = setTimeout(() => {
+      this.idleDestroyTimers.delete(agentKey);
+      const current = this.agentContainers.get(agentKey);
+      if (!current) {
+        return;
+      }
+      if (current.containerId !== containerId || current.referenceCount > 0) {
+        return;
+      }
+
+      console.log(
+        `🗑️ [PodmanBackend] Idle timeout reached for ${containerId}; destroying agent container ${agentKey}`
+      );
+      void this.destroyAgentContainer(current.agentId, current.agentVersion);
+    }, this.idleContainerTimeoutMs);
+
+    if (typeof timer.unref === 'function') {
+      timer.unref();
+    }
+
+    this.idleDestroyTimers.set(agentKey, timer);
+    console.log(
+      `🫙 [PodmanBackend] Scheduled idle destroy for ${containerId} in ${this.idleContainerTimeoutMs}ms`
+    );
   }
 
   private determineWorkspaceMount(
@@ -730,6 +802,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const matchesSignature = existing.securitySignature === securitySignature;
       const running = await this.isContainerRunning(existing.containerId);
       if (matchesVersion && matchesSignature && running) {
+        this.cancelIdleDestroyForRecord(existing);
         return existing;
       }
 
@@ -760,6 +833,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   private registerAgentContainer(agentKey: string, record: AgentContainerRecord): void {
+    this.clearIdleDestroyTimer(agentKey);
     this.agentContainers.set(agentKey, record);
     for (const [existingKey, existingRecord] of this.agentContainers.entries()) {
       if (existingKey === agentKey) {
@@ -769,6 +843,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         existingRecord.agentId === record.agentId &&
         existingRecord.containerId === record.containerId
       ) {
+        this.clearIdleDestroyTimer(existingKey);
         this.agentContainers.delete(existingKey);
       }
     }
@@ -1429,6 +1504,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     container.sessionUsers.set(sessionId, userContext);
     container.referenceCount += 1;
+    this.cancelIdleDestroyForRecord(container);
 
     return sessionContext;
   }
@@ -1779,6 +1855,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       console.log(
         `🫙 [PodmanBackend] Session ${sessionId} released; container ${record.containerId} remains available for agent ${record.agentId} (version ${record.agentVersionKey})`
       );
+      this.scheduleIdleDestroy(record);
+    } else {
+      this.cancelIdleDestroyForRecord(record);
     }
   }
 
@@ -1798,6 +1877,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       return;
     }
 
+    this.clearIdleDestroyTimer(keyToDelete);
     console.log(
       `🗑️ [PodmanBackend] Cleaning up container ${record.containerId} for agent ${agentId} (version ${record.agentVersionKey})`
     );
@@ -1815,6 +1895,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     if (!record) {
       return;
     }
+    this.cancelIdleDestroyForRecord(record);
     record.referenceCount += 1;
   }
 
@@ -1833,6 +1914,9 @@ export class PodmanContainerBackend implements ContainerBackend {
       console.log(
         `🫙 [PodmanBackend] Agent container ${record.containerId} retained idle for ${agentId} (version ${record.agentVersionKey})`
       );
+      this.scheduleIdleDestroy(record);
+    } else {
+      this.cancelIdleDestroyForRecord(record);
     }
   }
 
@@ -1905,6 +1989,10 @@ export class PodmanContainerBackend implements ContainerBackend {
         })
       );
 
+      for (const timer of this.idleDestroyTimers.values()) {
+        clearTimeout(timer);
+      }
+      this.idleDestroyTimers.clear();
       this.agentContainers.clear();
       this.restrictedSessions.clear();
 

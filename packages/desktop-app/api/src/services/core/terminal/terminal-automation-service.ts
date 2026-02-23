@@ -452,11 +452,20 @@ export class TerminalService {
       set.add(expanded);
     };
 
-    // Always include working directory and agent session path for baseline access
-    pushToSet(readSet, workingDirectory);
-    pushToSet(writeSet, workingDirectory);
-    pushToSet(readSet, agentSessionPath);
-    pushToSet(writeSet, agentSessionPath);
+    const hasExplicitReadRestrictions =
+      Array.isArray(requestedRead) && requestedRead.length > 0 && !requestedRead.includes('*');
+    const hasExplicitWriteRestrictions =
+      Array.isArray(requestedWrite) && requestedWrite.length > 0 && !requestedWrite.includes('*');
+    const hasExplicitRestrictions = hasExplicitReadRestrictions || hasExplicitWriteRestrictions;
+
+    // Baseline access is only auto-added when no explicit directory restrictions are provided.
+    // Explicit profile allowlists should remain authoritative.
+    if (!hasExplicitRestrictions) {
+      pushToSet(readSet, workingDirectory);
+      pushToSet(writeSet, workingDirectory);
+      pushToSet(readSet, agentSessionPath);
+      pushToSet(writeSet, agentSessionPath);
+    }
 
     // System temp directories are always accessible
     TerminalService.SYSTEM_TMP_PATHS.forEach(tmp => {

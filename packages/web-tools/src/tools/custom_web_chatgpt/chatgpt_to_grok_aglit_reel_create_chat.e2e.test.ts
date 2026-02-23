@@ -127,7 +127,29 @@ function isUsableDownloadStreamId(value: unknown): value is string {
   if (!trimmed) return false;
   if (trimmed.startsWith('browser-tab:')) return false;
   if (trimmed.startsWith('desktop:')) return false;
-  return /^download-/i.test(trimmed) || /-[a-z0-9]{4,}$/i.test(trimmed);
+  if (!/^download-/i.test(trimmed)) return false;
+
+  const normalized = trimmed.toLowerCase();
+  const blocked = new Set([
+    'download-stream',
+    'download-url',
+    'download-file',
+    'download-stream-id',
+    'download-id',
+  ]);
+  if (blocked.has(normalized)) return false;
+  if (
+    normalized.includes('validation') ||
+    normalized.includes('guard') ||
+    normalized.includes('retry') ||
+    normalized.includes('lookup') ||
+    normalized.includes('handoff')
+  ) {
+    return false;
+  }
+
+  // Real browser stream IDs include a randomized suffix (for example: download-foo_mp4-8h7y9f).
+  return /^download-[a-z0-9._]+-[a-z0-9]{6,}$/i.test(trimmed);
 }
 
 function normalizeCandidatePath(candidate: string): string {
@@ -1028,6 +1050,9 @@ function containsNeedsUserAction(messages: string[]): string | null {
   }
   if (
     tailLower.includes('usage limit reached') ||
+    tailLower.includes("you've hit your limit") ||
+    tailLower.includes('you hit your limit') ||
+    tailLower.includes('hit your limit') ||
     tailLower.includes('provider_quota_exceeded') ||
     tailLower.includes('purchase more credits')
   ) {

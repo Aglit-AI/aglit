@@ -1918,6 +1918,19 @@ export class SystemToolsProvider {
                 : undefined;
             };
 
+            const getLatestFramePathForStreamType = async (
+              streamType: 'browser' | 'desktop' | 'app' | 'terminal' | 'file' | 'image' | 'video'
+            ): Promise<string | undefined> => {
+              const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
+                agentId: targetAgentId,
+                sessionId,
+                streamType,
+              });
+              return typeof frame?.path === 'string' && frame.path.trim().length > 0
+                ? frame.path
+                : undefined;
+            };
+
             const getFramePathForExecutionId = async (
               toolExecutionId: string
             ): Promise<string | undefined> => {
@@ -2092,6 +2105,30 @@ export class SystemToolsProvider {
                     `[SystemTools] Resolved proof frame from completed todo streamId=${streamOnlyProofTodo.proof.streamId}`
                   );
                 }
+              }
+            }
+
+            if (!selectedFramePath) {
+              const preferredStreamTypes = ['browser', 'desktop', 'app'] as const;
+              for (const streamType of preferredStreamTypes) {
+                selectedFramePath = await getLatestFramePathForStreamType(streamType);
+                if (selectedFramePath) {
+                  console.log(
+                    `[SystemTools] Resolved proof frame from latest ${streamType} stream`
+                  );
+                  break;
+                }
+              }
+            }
+
+            if (!selectedFramePath) {
+              const { frame } = await this.liveStreamService.getLatestVisualFrameForIdentity({
+                agentId: targetAgentId,
+                sessionId,
+              });
+              if (typeof frame?.path === 'string' && frame.path.trim().length > 0) {
+                selectedFramePath = frame.path;
+                console.log('[SystemTools] Resolved proof frame from latest stream fallback');
               }
             }
 

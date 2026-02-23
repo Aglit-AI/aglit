@@ -509,6 +509,8 @@ async function main() {
     // First MLX boot can be slow on some machines (Metal compilation / model copy). Keep bounded but generous.
     AGLIT_KOKORO_MLX_STARTUP_TIMEOUT_MS:
       process.env.AGLIT_KOKORO_MLX_STARTUP_TIMEOUT_MS || '600000',
+    // Keep idle container eviction fast for smoke validation.
+    AGLIT_CONTAINER_IDLE_TIMEOUT_MS: process.env.AGLIT_CONTAINER_IDLE_TIMEOUT_MS || '45000',
     // Point app resource discovery at the packaged bundle resources.
     AGLIT_AI_PATH: resolvedResourcesRoot,
     // Avoid port conflicts with any other local instance.
@@ -629,6 +631,10 @@ async function main() {
         AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
           process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
         ).trim(),
+        AGLIT_SMOKE_REQUIRE_IDLE_CONTAINER_EVICTION_CANARY: (
+          process.env.AGLIT_SMOKE_REQUIRE_IDLE_CONTAINER_EVICTION_CANARY || '1'
+        ).trim(),
+        AGLIT_CONTAINER_IDLE_TIMEOUT_MS: (env.AGLIT_CONTAINER_IDLE_TIMEOUT_MS || '45000').trim(),
       },
       stdio: 'inherit',
     });
