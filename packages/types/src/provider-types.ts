@@ -36,16 +36,16 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: true },
   ],
   gemini: [
+    { id: 'gemini-3-flash-preview', name: 'gemini-3-flash-preview', supportsVision: true },
+    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: true },
+    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
     {
-      id: 'gemini-3-flash-preview',
-      name: 'gemini-3-flash-preview',
+      id: 'gemini-2.5-flash',
+      name: 'gemini-2.5-flash',
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,
     },
-    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: true },
-    { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
-    { id: 'gemini-2.5-flash', name: 'gemini-2.5-flash', supportsVision: true },
     { id: 'gemini-2.5-flash-lite', name: 'gemini-2.5-flash-lite', supportsVision: true },
   ],
   qwen: [
