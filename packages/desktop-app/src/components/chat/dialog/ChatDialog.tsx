@@ -1070,7 +1070,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
     const trimmed = value.trim();
     const normalized = trimmed.toLowerCase();
-    if (!trimmed || normalized === 'hidden' || normalized === 'wake-word-summon-listener') {
+    if (
+      !trimmed ||
+      normalized === 'hidden' ||
+      normalized === 'wake-word-summon-listener' ||
+      normalized.startsWith('pending-session-')
+    ) {
       return null;
     }
     return trimmed;
