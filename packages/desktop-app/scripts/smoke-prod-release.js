@@ -47,6 +47,7 @@ function runStep(label, scriptPath, env) {
 }
 
 function main() {
+  const allowSkipProdCanary = (process.env.AGLIT_ALLOW_PROD_SMOKE_CANARY_SKIP || '').trim() === '1';
   const scriptsDir = __dirname;
   const depsScript = path.join(scriptsDir, 'smoke-prod-deps.js');
   const canaryScript = path.join(scriptsDir, 'smoke-prod-canary.js');
@@ -111,6 +112,11 @@ function main() {
     ).trim(),
   };
   const skipProdCanary = (process.env.AGLIT_SMOKE_SKIP_PROD_CANARY || '').trim() === '1';
+  if (skipProdCanary && !allowSkipProdCanary) {
+    fail(
+      'AGLIT_SMOKE_SKIP_PROD_CANARY=1 is blocked by default for production smoke; set AGLIT_ALLOW_PROD_SMOKE_CANARY_SKIP=1 to override'
+    );
+  }
 
   runStep('prod-deps', depsScript, env);
   if (skipProdCanary) {
