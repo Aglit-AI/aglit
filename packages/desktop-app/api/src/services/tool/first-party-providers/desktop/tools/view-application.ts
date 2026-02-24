@@ -385,6 +385,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             appName: appName || appId,
             windowName: targetWindow.title,
           },
+          streamTransport,
           label: streamLabel,
           intervalMs,
         });
@@ -726,6 +727,7 @@ export class DesktopViewTool extends BaseDesktopTool {
             type: 'display',
             displayId: display.id,
           },
+          streamTransport,
           label: `Desktop #${display.id}`,
           intervalMs: lowLatencyIntervalMs,
         });

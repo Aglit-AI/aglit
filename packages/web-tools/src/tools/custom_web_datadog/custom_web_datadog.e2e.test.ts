@@ -6,6 +6,8 @@
  */
 
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
@@ -20,6 +22,41 @@ const RUN_MUTATING_ACTIONS = process.env.RUN_DATADOG_MUTATING_ACTIONS === '1';
 const RUN_QUERY_METRICS = process.env.RUN_DATADOG_QUERY_METRICS === '1';
 const RUN_KEYS_ONLY = process.env.RUN_DATADOG_KEYS_ONLY === '1';
 const RUN_SINGLE_ACTION = process.env.RUN_DATADOG_SINGLE_ACTION?.trim() || '';
+const PRESET_DATADOG_KEYS = process.env.DATADOG_E2E_PRESET_KEYS === '1';
+const PRESET_API_KEY =
+  process.env.DATADOG_E2E_PRESET_API_KEY || 'aglit-e2e-preset-api-key-abcdefghijklmnopqrstuvwxyz';
+const PRESET_APP_KEY =
+  process.env.DATADOG_E2E_PRESET_APP_KEY || 'aglit-e2e-preset-app-key-abcdefghijklmnopqrstuvwxyz';
+
+let testDatadogHome: string | undefined;
+let testDatadogHomeManaged = false;
+
+function setupDatadogKeyExportHome(): string {
+  const existing = process.env.DATADOG_KEY_EXPORT_HOME?.trim();
+  if (existing) {
+    return existing;
+  }
+
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-datadog-e2e-'));
+  testDatadogHomeManaged = true;
+  process.env.DATADOG_KEY_EXPORT_HOME = home;
+  return home;
+}
+
+function prepareDatadogEnvFile(home: string): void {
+  if (!PRESET_DATADOG_KEYS) {
+    return;
+  }
+  const envPath = path.join(home, '.env');
+  const existing = fs.existsSync(envPath) ? fs.readFileSync(envPath, 'utf8').trimEnd() : '';
+  const appended = `${existing}\nDATADOG_API_KEY=${PRESET_API_KEY}\nDATADOG_APP_KEY=${PRESET_APP_KEY}\n`;
+  fs.writeFileSync(envPath, `${appended}`, 'utf8');
+}
+
+function removeDirIfExists(dirPath: string) {
+  if (!fs.existsSync(dirPath)) return;
+  fs.rmSync(dirPath, { force: true, recursive: true });
+}
 
 let testAgentId = 'root-agent';
 
@@ -166,9 +203,7 @@ async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> 
     throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
   }
 
-  return coerceResultFromText(
-    unwrapNestedResult(JSON.parse(stripExecutionIdSuffix(responseText)))
-  );
+  return coerceResultFromText(unwrapNestedResult(JSON.parse(stripExecutionIdSuffix(responseText))));
 }
 
 function ensureNumericTabId(value: unknown): number | undefined {
@@ -182,22 +217,65 @@ function ensureNumericTabId(value: unknown): number | undefined {
   return undefined;
 }
 
+function collectDatadogSecretFields(value: unknown, out: string[]) {
+  if (!value || typeof value !== 'object') return;
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      collectDatadogSecretFields(entry, out);
+    }
+    return;
+  }
+
+  const obj = value as Record<string, unknown>;
+  for (const [key, fieldValue] of Object.entries(obj)) {
+    if (key === 'api_key' || key === 'application_key' || key === 'key') {
+      if (typeof fieldValue === 'string') {
+        out.push(fieldValue);
+      }
+      continue;
+    }
+    if (fieldValue && typeof fieldValue === 'object') {
+      collectDatadogSecretFields(fieldValue, out);
+    }
+  }
+}
+
+function assertDatadogSecretsRedacted(result: DatadogResult, action: string) {
+  const data = getActionData(result);
+  const secretValues: string[] = [];
+
+  if (data?.keyCreate) {
+    collectDatadogSecretFields(data.keyCreate, secretValues);
+  }
+  if (data?.keyMetadata) {
+    collectDatadogSecretFields(data.keyMetadata, secretValues);
+  }
+
+  const likelyRaw = secretValues.find(
+    value => typeof value === 'string' && value.length > 20 && !value.includes('...')
+  );
+  if (likelyRaw) {
+    throw new Error(`${action}: expected key fields to be redacted, found likely raw value.`);
+  }
+
+  const keyMetadata = data?.keyMetadata as Record<string, unknown> | undefined;
+  const keyPreview = keyMetadata?.keyPreview;
+  if (typeof keyPreview === 'string' && !keyPreview.includes('...')) {
+    throw new Error(`${action}: expected keyPreview to be redacted.`);
+  }
+}
+
 async function closeToolTabs(rawWindowId: unknown, rawTabId: unknown) {
   const windowId = typeof rawWindowId === 'string' ? rawWindowId.trim() : undefined;
   const tabId = ensureNumericTabId(rawTabId);
   if (!windowId || tabId === undefined) return;
 
   try {
-    await harness.executeTool(
-      'p1_browser',
-      { action: 'close_tab', windowId, tabId },
-      testAgentId,
-      {
-        timeout: 8_000,
-        sessionId: SESSION_ID,
-        reason: `Close datadog tab ${tabId}`,
-      }
-    );
+    await harness.executeTool('p1_browser', { action: 'close_tab', windowId, tabId }, testAgentId, {
+      timeout: 8_000,
+      sessionId: SESSION_ID,
+      reason: `Close datadog tab ${tabId}`,
+    });
   } catch {
     // best-effort cleanup
   }
@@ -320,6 +398,12 @@ async function main() {
     hidden: true,
   });
   testAgentId = agent.id;
+
+  if (RUN_MUTATING_ACTIONS) {
+    testDatadogHome = setupDatadogKeyExportHome();
+    prepareDatadogEnvFile(testDatadogHome);
+    console.log(`Datadog export home: ${testDatadogHome}`);
+  }
 
   const tests: {
     name: string;
@@ -444,7 +528,7 @@ async function main() {
       },
       requiredData: r => {
         expectResultShape('query_metrics_api', r, 'query_metrics_api');
-        if (!r.needsUserAction && !(getActionData(r)?.metricsApi)) {
+        if (!r.needsUserAction && !getActionData(r)?.metricsApi) {
           throw new Error('query_metrics_api: expected metricsApi payload when authenticated');
         }
       },
@@ -459,8 +543,21 @@ async function main() {
         payload: { action: 'create_api_key', apiKeyName: `aglit-e2e-${Date.now()}` },
         requiredData: r => {
           expectListOrCreateData('create_api_key', r);
-          if (!r.needsUserAction && !(getActionData(r)?.keyCreate)) {
+          if (!r.needsUserAction && !getActionData(r)?.keyCreate) {
             throw new Error('create_api_key: expected keyCreate payload');
+          }
+          assertDatadogSecretsRedacted(r, 'create_api_key');
+          if (!r.needsUserAction) {
+            const keyPersistence = (getActionData(r)?.keyMetadata as Record<string, any>)
+              ?.keyPersistence;
+            if (!keyPersistence || typeof keyPersistence !== 'object') {
+              throw new Error('create_api_key: expected keyPersistence metadata');
+            }
+            if (PRESET_DATADOG_KEYS && !keyPersistence.skipped) {
+              throw new Error(
+                'create_api_key: expected persistence to be skipped when .env is pre-populated.'
+              );
+            }
           }
         },
         mutating: true,
@@ -474,8 +571,21 @@ async function main() {
         },
         requiredData: r => {
           expectListOrCreateData('create_application_key', r);
-          if (!r.needsUserAction && !(getActionData(r)?.keyCreate)) {
+          if (!r.needsUserAction && !getActionData(r)?.keyCreate) {
             throw new Error('create_application_key: expected keyCreate payload');
+          }
+          assertDatadogSecretsRedacted(r, 'create_application_key');
+          if (!r.needsUserAction) {
+            const keyPersistence = (getActionData(r)?.keyMetadata as Record<string, any>)
+              ?.keyPersistence;
+            if (!keyPersistence || typeof keyPersistence !== 'object') {
+              throw new Error('create_application_key: expected keyPersistence metadata');
+            }
+            if (PRESET_DATADOG_KEYS && !keyPersistence.skipped) {
+              throw new Error(
+                'create_application_key: expected persistence to be skipped when .env is pre-populated.'
+              );
+            }
           }
         },
         mutating: true,
@@ -484,7 +594,11 @@ async function main() {
         name: 'create_error_rate_dashboard_api',
         payload: { action: 'create_error_rate_dashboard_api', title: `aglit-e2e-${Date.now()}` },
         requiredData: r => {
-          expectResultShape('create_error_rate_dashboard_api', r, 'create_error_rate_dashboard_api');
+          expectResultShape(
+            'create_error_rate_dashboard_api',
+            r,
+            'create_error_rate_dashboard_api'
+          );
           if (!r.needsUserAction && !r.url) {
             throw new Error('create_error_rate_dashboard_api: expected created dashboard URL');
           }
@@ -553,12 +667,19 @@ async function main() {
   }
   console.log(`\n${passed}/${total} tests passed`);
 
+  if (testDatadogHome && testDatadogHomeManaged) {
+    removeDirIfExists(testDatadogHome);
+  }
+
   await harness.cleanup();
   process.exit(passed === total ? 0 : 1);
 }
 
 main().catch(async error => {
   console.error('Fatal error:', error);
+  if (testDatadogHome && testDatadogHomeManaged) {
+    removeDirIfExists(testDatadogHome);
+  }
   await harness.cleanup();
   process.exit(1);
 });

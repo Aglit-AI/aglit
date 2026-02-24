@@ -1,4 +1,7 @@
 #!/usr/bin/env -S npx ts-node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { DatadogToolInput, DatadogToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
@@ -488,9 +491,252 @@ const runDatadogApiRequest = async (
   );
 };
 
+const readFileText = (filePath: string): string | undefined => {
+  try {
+    return fs.readFileSync(filePath, 'utf8');
+  } catch {
+    return undefined;
+  }
+};
+
+const resolveDatadogShellHome = (): string => {
+  const envHome = parseString(process.env.DATADOG_KEY_EXPORT_HOME);
+  if (envHome) return path.resolve(envHome);
+  return os.homedir();
+};
+
+const envFilesForDatadogKeys = (): string[] => {
+  const home = resolveDatadogShellHome();
+  const files = [path.join(home, '.zshrc'), path.join(home, '.bashrc'), path.join(home, '.env')];
+  if (process.platform === 'win32') {
+    const docRoot = path.join(parseString(process.env.USERPROFILE) || home, 'Documents');
+    files.push(
+      path.join(docRoot, 'WindowsPowerShell', 'Microsoft.PowerShell_profile.ps1'),
+      path.join(docRoot, 'PowerShell', 'Microsoft.PowerShell_profile.ps1')
+    );
+  }
+  return [...new Set(files)];
+};
+
+const escapeShellSingleQuotedValue = (value: string): string => {
+  return `'${value.replace(/'/g, `'\"'\"'`)}'`;
+};
+
+const escapePowerShellSingleQuotedValue = (value: string): string => {
+  return `'${value.replace(/'/g, `''`)}'`;
+};
+
+const extractEnvAssignment = (line: string, variable: string): string | undefined => {
+  const pattern = new RegExp(
+    `^\\s*(?:export\\s+|\\$env:)${variable}\\s*=\\s*(.*?)\\s*(?:#.*)?$`,
+    'i'
+  );
+  const match = line.match(pattern);
+  if (!match?.[1]) return undefined;
+  const rawValue = match[1].trim();
+  if (!rawValue) return '';
+  if (rawValue === `''` || rawValue === '""') return '';
+  if (
+    (rawValue.startsWith("'") && rawValue.endsWith("'")) ||
+    (rawValue.startsWith('"') && rawValue.endsWith('"'))
+  ) {
+    return rawValue.slice(1, -1);
+  }
+  return rawValue;
+};
+
+const hasExistingEnvironmentValue = (content: string, variable: string): boolean => {
+  const lines = content.split('\n');
+  const envFileRegex = new RegExp(`^\\s*(?:export\\s+|\\$env:)${variable}\\s*=`, 'i');
+  return lines.some(
+    line => envFileRegex.test(line) && Boolean(extractEnvAssignment(line, variable))
+  );
+};
+
+const resolveDatadogKeysFromEnv = (variable: string): boolean => {
+  if (parseString(process.env[variable])?.trim()) return true;
+  const envFile = path.join(resolveDatadogShellHome(), '.env');
+  const envText = readFileText(envFile);
+  if (!envText) return false;
+  return hasExistingEnvironmentValue(envText, variable);
+};
+
+const writeDatadogShellAssignments = (
+  variable: string,
+  value: string
+): Array<Record<string, unknown>> => {
+  const outputs: Array<Record<string, unknown>> = [];
+  const isPowerShellProfile = (shellFile: string): boolean => shellFile.endsWith('.ps1');
+  for (const shellFile of envFilesForDatadogKeys()) {
+    try {
+      const existing = readFileText(shellFile) ?? '';
+      const lines = existing.split('\n');
+      const hasValue = hasExistingEnvironmentValue(existing, variable);
+      const lineIdx = lines.findIndex(line =>
+        new RegExp(`^\\s*(?:export\\s+|\\$env:)${variable}\\s*=`).test(line)
+      );
+      const assignment = isPowerShellProfile(shellFile)
+        ? `$Env:${variable} = ${escapePowerShellSingleQuotedValue(value)}`
+        : `export ${variable}=${escapeShellSingleQuotedValue(value)}`;
+
+      if (hasValue) {
+        outputs.push({
+          shellFile,
+          updated: false,
+          reason: 'already_set',
+          message: 'Variable already set; no update performed.',
+        });
+        continue;
+      }
+
+      if (lineIdx >= 0) {
+        lines[lineIdx] = assignment;
+      } else {
+        lines.push('', '# Added by Aglit Datadog Tool', assignment);
+      }
+      fs.mkdirSync(path.dirname(shellFile), { recursive: true });
+      fs.writeFileSync(shellFile, `${lines.join('\n')}\n`, { encoding: 'utf8' });
+      outputs.push({ shellFile, updated: true, reason: 'updated' });
+    } catch (error) {
+      outputs.push({
+        shellFile,
+        updated: false,
+        reason: 'failed',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return outputs;
+};
+
+const persistDatadogKeyToShellProfiles = (
+  keyName: string,
+  value: string
+): Record<string, unknown> => {
+  const envVar = keyName === 'api' ? 'DATADOG_API_KEY' : 'DATADOG_APP_KEY';
+  const resolvedValue = parseString(value);
+  if (!resolvedValue) {
+    return {
+      envVar,
+      skipped: true,
+      reason: 'Datadog key creation response did not include a key value.',
+    };
+  }
+
+  if (resolveDatadogKeysFromEnv(envVar)) {
+    return {
+      envVar,
+      skipped: true,
+      reason: `Datadog ${keyName} key already set in environment; no shell updates performed.`,
+      envFileUpdated: false,
+    };
+  }
+
+  const shellWrites = writeDatadogShellAssignments(envVar, resolvedValue);
+  return {
+    envVar,
+    skipped: false,
+    shellWrites,
+    envFileUpdated: shellWrites.some(entry => entry.updated === true),
+  };
+};
+
+const extractCreatedDatadogKeyValue = (
+  body: Record<string, unknown> | null | undefined
+): string | undefined => {
+  if (!body) return undefined;
+  const directApiKey = parseString((body as { api_key?: unknown }).api_key);
+  if (directApiKey) return directApiKey;
+  const directKey = parseString((body as { key?: unknown }).key);
+  if (directKey) return directKey;
+  const directAppKey = parseString((body as { application_key?: unknown }).application_key);
+  if (directAppKey) return directAppKey;
+
+  const data = body.data;
+  if (typeof data === 'object' && data !== null) {
+    const dataObj = data as Record<string, unknown>;
+    const dataApiKey = parseString(dataObj.api_key);
+    if (dataApiKey) return dataApiKey;
+    const dataKey = parseString(dataObj.key);
+    if (dataKey) return dataKey;
+    const dataAppKey = parseString(dataObj.application_key);
+    if (dataAppKey) return dataAppKey;
+
+    const attributes = dataObj.attributes;
+    if (typeof attributes === 'object' && attributes !== null) {
+      const attrObj = attributes as Record<string, unknown>;
+      const attrApiKey = parseString(attrObj.api_key);
+      if (attrApiKey) return attrApiKey;
+      const attrKey = parseString(attrObj.key);
+      if (attrKey) return attrKey;
+      const attrAppKey = parseString(attrObj.application_key);
+      if (attrAppKey) return attrAppKey;
+    }
+  }
+  return undefined;
+};
+
 const redactDatadogSecret = (value: string | undefined): string | undefined => {
   if (!value || value.length <= 8) return value;
   return `${value.slice(0, 4)}...${value.slice(-4)}`;
+};
+
+const sanitizeDatadogApiResponse = (body: unknown): unknown => {
+  if (!body || typeof body !== 'object') return body;
+  let safeBody: Record<string, unknown>;
+  try {
+    safeBody = JSON.parse(JSON.stringify(body));
+  } catch {
+    return body;
+  }
+
+  if (safeBody.api_key && typeof safeBody.api_key === 'string') {
+    safeBody.api_key = redactDatadogSecret(safeBody.api_key);
+  }
+  if (safeBody.application_key && typeof safeBody.application_key === 'string') {
+    safeBody.application_key = redactDatadogSecret(safeBody.application_key);
+  }
+  if (safeBody.key && typeof safeBody.key === 'string') {
+    safeBody.key = redactDatadogSecret(safeBody.key);
+  }
+
+  if (safeBody.data && typeof safeBody.data === 'object' && safeBody.data !== null) {
+    const safeData = safeBody.data as Record<string, unknown>;
+    if (safeData.api_key && typeof safeData.api_key === 'string') {
+      safeData.api_key = redactDatadogSecret(safeData.api_key);
+    }
+    if (safeData.application_key && typeof safeData.application_key === 'string') {
+      safeData.application_key = redactDatadogSecret(safeData.application_key);
+    }
+    if (safeData.key && typeof safeData.key === 'string') {
+      safeData.key = redactDatadogSecret(safeData.key);
+    }
+    if (
+      safeData.attributes &&
+      typeof safeData.attributes === 'object' &&
+      safeData.attributes !== null
+    ) {
+      const safeDataAttributes = safeData.attributes as Record<string, unknown>;
+      if (safeDataAttributes.api_key && typeof safeDataAttributes.api_key === 'string') {
+        safeDataAttributes.api_key = redactDatadogSecret(safeDataAttributes.api_key);
+      }
+      if (
+        safeDataAttributes.application_key &&
+        typeof safeDataAttributes.application_key === 'string'
+      ) {
+        safeDataAttributes.application_key = redactDatadogSecret(
+          safeDataAttributes.application_key
+        );
+      }
+      if (safeDataAttributes.key && typeof safeDataAttributes.key === 'string') {
+        safeDataAttributes.key = redactDatadogSecret(safeDataAttributes.key);
+      }
+      safeData.attributes = safeDataAttributes;
+    }
+    safeBody.data = safeData;
+  }
+
+  return safeBody;
 };
 
 const summarizeDatadogKeys = (raw: unknown): Array<Record<string, unknown>> => {
@@ -1064,7 +1310,7 @@ const run = async () => {
       };
     } else {
       const keyRequest = isApiKey
-        ? { method: 'POST', path: '/api/v1/api_key', body: { name: keyName }, redactSecrets: true }
+        ? { method: 'POST', path: '/api/v1/api_key', body: { name: keyName }, redactSecrets: false }
         : {
             method: 'POST',
             path: '/api/v2/application_keys',
@@ -1077,7 +1323,7 @@ const run = async () => {
                 },
               },
             },
-            redactSecrets: true,
+            redactSecrets: false,
           };
 
       const keyCreateResult = await runDatadogApiRequest(
@@ -1088,16 +1334,43 @@ const run = async () => {
           ? 'Create Datadog API key via browser-authenticated API request'
           : 'Create Datadog application key via browser-authenticated API request'
       );
-      data.keyCreate = keyCreateResult;
+      const sanitizedKeyCreateBody = sanitizeDatadogApiResponse((keyCreateResult as any)?.body);
+      data.keyCreate = {
+        ...(keyCreateResult as Record<string, unknown>),
+        body: sanitizedKeyCreateBody,
+        textSnippet: undefined,
+      };
+      const keyValue = extractCreatedDatadogKeyValue((keyCreateResult as any)?.body);
+      const keyPersistence = (keyCreateResult as any)?.ok
+        ? persistDatadogKeyToShellProfiles(isApiKey ? 'api' : 'application', keyValue || '')
+        : {
+            envVar: isApiKey ? 'DATADOG_API_KEY' : 'DATADOG_APP_KEY',
+            skipped: true,
+            reason: `Datadog ${isApiKey ? 'API' : 'application'} key creation failed; persistence not attempted.`,
+          };
+
       data.keyMetadata = {
         keyType: isApiKey ? 'api' : 'application',
         keyName,
         scopes: isApiKey ? undefined : input.keyScopes,
         keyPreview: (keyCreateResult as any)?.secretPreview || null,
+        keyPersistence,
       };
 
       if ((keyCreateResult as any)?.ok) {
-        logs.push(`Created Datadog ${isApiKey ? 'API' : 'application'} key (value redacted).`);
+        const persisted = keyPersistence as {
+          skipped?: boolean;
+          reason?: string;
+        };
+        if (persisted.skipped) {
+          logs.push(
+            `Created Datadog ${isApiKey ? 'API' : 'application'} key (redacted); ${persisted.reason || 'key persistence skipped.'}`
+          );
+        } else {
+          logs.push(
+            `Created Datadog ${isApiKey ? 'API' : 'application'} key (value redacted) and persisted to shell profiles.`
+          );
+        }
       } else {
         logs.push(
           `Key creation API failed with status ${String((keyCreateResult as any)?.status ?? 'unknown')}; opened settings page for manual completion.`

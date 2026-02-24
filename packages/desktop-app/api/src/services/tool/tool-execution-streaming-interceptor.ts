@@ -640,6 +640,7 @@ export class ToolExecutionStreamingInterceptor {
           streamType: 'desktop',
           captureTarget: { type: 'display', displayId: normalizedDisplayId },
           label: `Desktop (${normalizedDisplayId})`,
+          streamTransport: target.userInitiated ? 'webrtc' : 'frames',
         });
       };
 

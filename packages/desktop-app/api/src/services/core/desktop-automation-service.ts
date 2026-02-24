@@ -199,6 +199,8 @@ export type DesktopStreamCaptureTarget =
       };
     };
 
+type StreamTransportMode = 'frames' | 'webrtc';
+
 /**
  * Derive minimal stream identity fields from capture target.
  * Full app/window names are hydrated by the live stream controller.
@@ -319,6 +321,7 @@ export class DesktopService {
   private readonly streamLastActivity = new Map<string, number>();
   private readonly pausedDesktopStreams = new Set<string>();
   private readonly alwaysOnDesktopStreams = new Set<string>();
+  private readonly desktopStreamTransportModes = new Map<string, StreamTransportMode>();
   // Streams in interactive mode (bypass session-active checks for user interaction)
   private readonly interactiveStreams = new Set<string>();
   // Per-stream capture interval override (key: streamKey, value: intervalMs)
@@ -901,6 +904,7 @@ export class DesktopService {
     this.desktopStreamLabels.delete(key);
     this.pausedDesktopStreams.delete(key);
     this.alwaysOnDesktopStreams.delete(key);
+    this.desktopStreamTransportModes.delete(key);
     this.streamErrorCounts.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
@@ -1108,6 +1112,7 @@ export class DesktopService {
     streamId: string;
     streamType: 'desktop' | 'app';
     captureTarget: DesktopStreamCaptureTarget;
+    streamTransport?: StreamTransportMode;
     label?: string;
     intervalMs?: number;
   }): Promise<{ success: boolean; message?: string }> {
@@ -1134,6 +1139,7 @@ export class DesktopService {
       // Set faster capture interval for interactive mode
       const intervalMs = Math.max(100, params.intervalMs ?? 100); // clamp to avoid capture pipeline overload
       this.streamCaptureIntervals.set(key, intervalMs);
+      this.desktopStreamTransportModes.set(key, params.streamTransport ?? 'frames');
 
       // Refresh app metadata if needed
       if (captureTarget.type === 'app') {
@@ -1178,6 +1184,7 @@ export class DesktopService {
 
     // Reset capture interval to default
     this.streamCaptureIntervals.delete(key);
+    this.desktopStreamTransportModes.delete(key);
 
     // Disable interactive mode in live stream controller
     if (this.liveStreamControllerService) {
@@ -1396,6 +1403,29 @@ export class DesktopService {
     }
     try {
       const buffer = await fs.promises.readFile(hostPath);
+      this.captureCache.set(cacheKey, {
+        buffer,
+        metadata: { ...metadata },
+        format,
+        timestamp: Date.now(),
+      });
+      this.enforceCaptureCacheLimit();
+    } catch (error) {
+      console.warn(`⚠️ [DesktopService] Failed to cache capture for ${cacheKey}:`, error);
+    }
+  }
+
+  private async cacheCaptureFrameFromBuffer(
+    target: DesktopStreamCaptureTarget,
+    buffer: Buffer,
+    metadata: Record<string, unknown>,
+    format: 'webp' | 'jpeg' | 'png'
+  ): Promise<void> {
+    const cacheKey = this.getCaptureCacheKey(target);
+    if (!cacheKey) {
+      return;
+    }
+    try {
       this.captureCache.set(cacheKey, {
         buffer,
         metadata: { ...metadata },
@@ -1653,6 +1683,7 @@ export class DesktopService {
     label: string;
   }): Promise<void> {
     const key = this.getDesktopStreamKey(params.agentId, params.sessionId, params.streamId);
+    const streamTransport = this.desktopStreamTransportModes.get(key) ?? 'frames';
     const isAlwaysOn = this.alwaysOnDesktopStreams.has(key);
     const isInteractive = this.interactiveStreams.has(key);
 
@@ -1733,6 +1764,7 @@ export class DesktopService {
       captureResult = await this.captureFrameForTarget({
         ...params,
         captureTarget: target,
+        streamTransport,
         metadata:
           target.type === 'display'
             ? { displayId: target.displayId, captureSource: 'live_stream' }
@@ -1828,8 +1860,7 @@ export class DesktopService {
 
     // Check for inactivity timeout
     const lastActivity = this.streamLastActivity.get(key);
-    const skipInactivityTimeout =
-      params.streamType === 'desktop' || params.streamType === 'app';
+    const skipInactivityTimeout = params.streamType === 'desktop' || params.streamType === 'app';
     if (
       !isAlwaysOn &&
       !skipInactivityTimeout &&
@@ -1984,6 +2015,7 @@ export class DesktopService {
     label: string;
     captureTarget: DesktopStreamCaptureTarget;
     metadata?: Record<string, unknown>;
+    streamTransport?: StreamTransportMode;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
       console.warn('⚠️  [DesktopService] WindowRecordingService not available');
@@ -2002,19 +2034,15 @@ export class DesktopService {
       await this.refreshAppCaptureTargetMetadata(params.captureTarget);
     }
 
-    const baseSegments =
-      params.streamType === 'desktop'
-        ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
-        : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
-
-    const framesDir = this.storageManager.getFullFilePath(
-      [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
-      { ensureDirectory: true }
-    );
-
+    const streamTransport = params.streamTransport ?? 'frames';
+    const isWebRtcFrame = streamTransport === 'webrtc';
+    const captureFormat: 'webp' | 'jpeg' | 'png' =
+      params.captureTarget.type === 'display' ? 'png' : 'jpeg';
+    const quality = captureFormat === 'png' ? 100 : 80;
     const timestamp = Date.now();
-    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.png`;
-    const hostPath = path.join(framesDir, filename);
+    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${captureFormat === 'jpeg' ? 'jpg' : captureFormat}`;
+    let hostPath = '';
+    let screenshotBuffer: Buffer | undefined;
     let windowInfoForMetadata: {
       title?: string;
       appName?: string;
@@ -2024,15 +2052,36 @@ export class DesktopService {
     } | null = null;
 
     if (params.captureTarget.type === 'display') {
-      await this.desktopCapturerService.captureDisplayScreenshot(
-        params.captureTarget.displayId,
-        hostPath,
-        {
-          format: 'png',
-          quality: 100,
-          sessionId: params.sessionId,
-        }
-      );
+      if (isWebRtcFrame) {
+        screenshotBuffer = await this.desktopCapturerService.captureDisplayScreenshotBuffer(
+          params.captureTarget.displayId,
+          {
+            format: captureFormat,
+            quality,
+            sessionId: params.sessionId,
+          }
+        );
+        hostPath = this.buildImageDataUri(captureFormat, screenshotBuffer);
+      } else {
+        const baseSegments =
+          params.streamType === 'desktop'
+            ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
+            : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
+        const framesDir = this.storageManager.getFullFilePath(
+          [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
+          { ensureDirectory: true }
+        );
+        hostPath = path.join(framesDir, filename);
+        await this.desktopCapturerService.captureDisplayScreenshot(
+          params.captureTarget.displayId,
+          hostPath,
+          {
+            format: captureFormat,
+            quality,
+            sessionId: params.sessionId,
+          }
+        );
+      }
     } else {
       const windowInfo = await this.buildWindowCaptureInfo(params.captureTarget);
       if (!windowInfo) {
@@ -2040,13 +2089,39 @@ export class DesktopService {
         return null;
       }
       windowInfoForMetadata = windowInfo;
-      // Use JPEG at moderate quality to speed up single captures.
-      await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
-        format: 'jpeg',
-        quality: 80,
-        allowFocus: false,
-        sessionId: params.sessionId,
-      });
+      if (isWebRtcFrame) {
+        screenshotBuffer = await this.desktopCapturerService.captureWindowScreenshotBuffer(
+          windowInfo,
+          {
+            format: captureFormat,
+            quality,
+            allowFocus: false,
+            sessionId: params.sessionId,
+          }
+        );
+        hostPath = this.buildImageDataUri(captureFormat, screenshotBuffer);
+      } else {
+        const baseSegments =
+          params.streamType === 'desktop'
+            ? ['agents', params.agentId, 'sessions', params.sessionId, 'desktop', resourceId]
+            : ['agents', params.agentId, 'sessions', params.sessionId, 'app', resourceId];
+        const framesDir = this.storageManager.getFullFilePath(
+          [...baseSegments, 'live-stream', params.streamType, sanitizedStreamId],
+          { ensureDirectory: true }
+        );
+        hostPath = path.join(framesDir, filename);
+        // Use JPEG at moderate quality to speed up single captures.
+        await this.desktopCapturerService.captureWindowScreenshot(windowInfo, hostPath, {
+          format: captureFormat,
+          quality,
+          allowFocus: false,
+          sessionId: params.sessionId,
+        });
+      }
+    }
+
+    if (!hostPath) {
+      return null;
     }
 
     const metadataForPublish: Record<string, any> = {
@@ -2109,7 +2184,23 @@ export class DesktopService {
       }
     }
 
-    void this.cacheCaptureFrame(params.captureTarget, hostPath, metadataForPublish, 'png');
+    if (isWebRtcFrame) {
+      if (screenshotBuffer) {
+        void this.cacheCaptureFrameFromBuffer(
+          params.captureTarget,
+          screenshotBuffer,
+          metadataForPublish,
+          captureFormat
+        );
+      }
+    } else {
+      void this.cacheCaptureFrame(
+        params.captureTarget,
+        hostPath,
+        metadataForPublish,
+        captureFormat
+      );
+    }
 
     await this.publishDesktopFrame({
       agentId: params.agentId,
@@ -2121,6 +2212,12 @@ export class DesktopService {
     });
 
     return { hostPath, timestamp };
+  }
+
+  private buildImageDataUri(format: 'webp' | 'jpeg' | 'png', buffer: Buffer): string {
+    const mimeType =
+      format === 'jpeg' ? 'image/jpeg' : format === 'png' ? 'image/png' : 'image/webp';
+    return `data:${mimeType};base64,${buffer.toString('base64')}`;
   }
 
   private async buildWindowCaptureInfo(

@@ -2,6 +2,7 @@ import { exec, execFile } from 'child_process';
 import { type Screen } from 'electron';
 import { promises as fs } from 'fs';
 import os from 'os';
+import path from 'path';
 import { container, singleton } from 'tsyringe';
 import { promisify } from 'util';
 
@@ -1856,6 +1857,28 @@ export class WindowRecordingService {
       sessionId?: string;
     }
   ): Promise<void> {
+    const buffer = await this.captureWindowScreenshotBuffer(windowInfo, options);
+    const fileHandle = await fs.open(outputPath, 'w');
+    try {
+      await fileHandle.writeFile(buffer);
+      await fileHandle.sync();
+    } finally {
+      await fileHandle.close();
+    }
+  }
+
+  async captureWindowScreenshotBuffer(
+    windowInfo: WindowCaptureRequest,
+    options?: {
+      format?: 'webp' | 'jpeg' | 'png';
+      quality?: number;
+      width?: number;
+      height?: number;
+      allowFocus?: boolean;
+      /** Session ID that owns this capture (for cleanup when session ends) */
+      sessionId?: string;
+    }
+  ): Promise<Buffer> {
     this.assertScreenRecordingPermission('window screenshot');
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
@@ -1866,7 +1889,7 @@ export class WindowRecordingService {
     const width = captureSize.width;
     const height = captureSize.height;
 
-    verboseLog(`📸 [WindowRecordingService] Capturing screenshot to ${outputPath}`, {
+    verboseLog(`📸 [WindowRecordingService] Capturing window screenshot`, {
       windowId: windowInfo.id ?? windowInfo.numericId,
       bounds: windowInfo.bounds,
       captureSize: { width, height },
@@ -1891,7 +1914,7 @@ export class WindowRecordingService {
       this.screenshotSessionOwners.set(sessionKey, owners);
     }
 
-    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<void> => {
+    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<Buffer> => {
       const worker = this.getScreenCaptureKitWorker();
       if (!worker) {
         throw new Error('ScreenCaptureKit helper not available');
@@ -1919,35 +1942,24 @@ export class WindowRecordingService {
       if (convertMs > 500) {
         console.warn(`⚠️ [WindowRecordingService] Slow conversion: ${convertMs}ms`);
       }
-      // Use explicit open/write/sync/close to ensure data is flushed to disk
-      // before returning - prevents race conditions where UI requests frames
-      // before they're accessible
-      const fileHandle = await fs.open(outputPath, 'w');
-      try {
-        await fileHandle.writeFile(buffer);
-        await fileHandle.sync();
-      } finally {
-        await fileHandle.close();
-      }
       this.resetScreenshotSessionIdleTimer(sessionKey);
       verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit window screenshot saved: ${outputPath} (${buffer.length} bytes, capture=${captureMs}ms, convert=${convertMs}ms)`
+        `✅ [WindowRecordingService] ScreenCaptureKit window screenshot captured: (${buffer.length} bytes, capture=${captureMs}ms, convert=${convertMs}ms)`
       );
+      return buffer;
     };
 
     try {
       if (!this.getScreenCaptureKitWorker()) {
-        await this.captureWindowScreenshotViaDesktopCapturer(
+        return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
           windowInfo,
-          outputPath,
           format,
           quality,
           width,
           height
         );
-        return;
       }
-      await attemptCaptureViaScreenCaptureKit(5000);
+      return await attemptCaptureViaScreenCaptureKit(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('window screenshot', error);
       console.warn(
@@ -1956,11 +1968,10 @@ export class WindowRecordingService {
       try {
         if (this.getScreenCaptureKitWorker()) {
           await this.restartScreenCaptureHelper();
-          await attemptCaptureViaScreenCaptureKit(15000);
+          return await attemptCaptureViaScreenCaptureKit(15000);
         } else {
-          await this.captureWindowScreenshotViaDesktopCapturer(
+          return await this.captureWindowScreenshotViaDesktopCapturerToBuffer(
             windowInfo,
-            outputPath,
             format,
             quality,
             width,
@@ -1973,15 +1984,13 @@ export class WindowRecordingService {
             '[WindowRecordingService] Native window capture failed; using Windows bounds fallback:',
             retryError
           );
-          await this.captureWindowScreenshotViaWindowsBoundsFallback(
+          return await this.captureWindowScreenshotViaWindowsBoundsFallbackToBuffer(
             windowInfo,
-            outputPath,
             format,
             quality,
             width,
             height
           );
-          return;
         }
         throw retryError;
       }
@@ -2004,6 +2013,27 @@ export class WindowRecordingService {
       sessionId?: string;
     }
   ): Promise<void> {
+    const buffer = await this.captureDisplayScreenshotBuffer(displayId, options);
+    const fileHandle = await fs.open(outputPath, 'w');
+    try {
+      await fileHandle.writeFile(buffer);
+      await fileHandle.sync();
+    } finally {
+      await fileHandle.close();
+    }
+  }
+
+  async captureDisplayScreenshotBuffer(
+    displayId: number | string,
+    options?: {
+      format?: 'webp' | 'jpeg' | 'png';
+      quality?: number;
+      width?: number;
+      height?: number;
+      /** Session ID that owns this capture (for cleanup when session ends) */
+      sessionId?: string;
+    }
+  ): Promise<Buffer> {
     this.assertScreenRecordingPermission('display screenshot');
     const format = options?.format ?? 'webp';
     const quality = format === 'png' ? 100 : (options?.quality ?? 85);
@@ -2019,9 +2049,7 @@ export class WindowRecordingService {
           ? String(Math.trunc(displayId))
           : '1';
 
-    verboseLog(
-      `📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel} to ${outputPath}`
-    );
+    verboseLog(`📸 [WindowRecordingService] Capturing screenshot of display ${logDisplayLabel}`);
 
     const normalizedDisplayId = this.resolveDisplayIndex(displayId);
     if (!normalizedDisplayId) {
@@ -2037,7 +2065,7 @@ export class WindowRecordingService {
       this.screenshotSessionOwners.set(sessionKey, owners);
     }
 
-    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<void> => {
+    const attemptCaptureViaScreenCaptureKit = async (timeoutMs: number): Promise<Buffer> => {
       const worker = this.getScreenCaptureKitWorker();
       if (!worker) {
         throw new Error('ScreenCaptureKit helper not available');
@@ -2057,35 +2085,24 @@ export class WindowRecordingService {
         console.warn(`⚠️ [WindowRecordingService] Slow display capture: ${captureMs}ms`);
       }
       const buffer = await this.convertRawBufferToPreferredFormat(result.buffer, format, quality);
-      // Use explicit open/write/sync/close to ensure data is flushed to disk
-      // before returning - prevents race conditions where UI requests frames
-      // before they're accessible
-      const fileHandle = await fs.open(outputPath, 'w');
-      try {
-        await fileHandle.writeFile(buffer);
-        await fileHandle.sync();
-      } finally {
-        await fileHandle.close();
-      }
       this.resetScreenshotSessionIdleTimer(sessionKey);
       verboseLog(
-        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot saved: ${outputPath} (${buffer.length} bytes, capture=${captureMs}ms)`
+        `✅ [WindowRecordingService] ScreenCaptureKit display screenshot captured: (${buffer.length} bytes, capture=${captureMs}ms)`
       );
+      return buffer;
     };
 
     try {
       if (!this.getScreenCaptureKitWorker()) {
-        await this.captureDisplayScreenshotViaDesktopCapturer(
+        return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
           displayId,
-          outputPath,
           format,
           quality,
           width,
           height
         );
-        return;
       }
-      await attemptCaptureViaScreenCaptureKit(5000);
+      return await attemptCaptureViaScreenCaptureKit(5000);
     } catch (error) {
       this.throwPermissionAwareCaptureError('display screenshot', error);
       console.warn(
@@ -2093,11 +2110,10 @@ export class WindowRecordingService {
       );
       if (this.getScreenCaptureKitWorker()) {
         await this.restartScreenCaptureHelper();
-        await attemptCaptureViaScreenCaptureKit(20000);
+        return await attemptCaptureViaScreenCaptureKit(20000);
       } else {
-        await this.captureDisplayScreenshotViaDesktopCapturer(
+        return await this.captureDisplayScreenshotViaDesktopCapturerToBuffer(
           displayId,
-          outputPath,
           format,
           quality,
           width,
@@ -2107,14 +2123,13 @@ export class WindowRecordingService {
     }
   }
 
-  private async captureWindowScreenshotViaDesktopCapturer(
+  private async captureWindowScreenshotViaDesktopCapturerToBuffer(
     windowInfo: WindowCaptureRequest,
-    outputPath: string,
     format: 'webp' | 'jpeg' | 'png',
     quality: number,
     width: number,
     height: number
-  ): Promise<void> {
+  ): Promise<Buffer> {
     if (!this.desktopCapturer) {
       throw new Error('desktopCapturer not available');
     }
@@ -2210,24 +2225,16 @@ export class WindowRecordingService {
       const sharp = require('sharp');
       buffer = await sharp(buffer).webp({ quality }).toBuffer();
     }
-
-    const fileHandle = await fs.open(outputPath, 'w');
-    try {
-      await fileHandle.writeFile(buffer);
-      await fileHandle.sync();
-    } finally {
-      await fileHandle.close();
-    }
+    return buffer;
   }
 
-  private async captureWindowScreenshotViaWindowsBoundsFallback(
+  private async captureWindowScreenshotViaWindowsBoundsFallbackToBuffer(
     windowInfo: WindowCaptureRequest,
-    outputPath: string,
     format: 'webp' | 'jpeg' | 'png',
     quality: number,
     width: number,
     height: number
-  ): Promise<void> {
+  ): Promise<Buffer> {
     if (process.platform !== 'win32') {
       throw new Error('Windows bounds fallback is only available on Windows');
     }
@@ -2252,7 +2259,10 @@ export class WindowRecordingService {
     const targetWidth = Math.max(1, Math.round(width || captureWidth));
     const targetHeight = Math.max(1, Math.round(height || captureHeight));
 
-    const tempPngPath = `${outputPath}.win-fallback.png`;
+    const tempPngPath = path.join(
+      os.tmpdir(),
+      `aglits-desktop-capture-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.png`
+    );
     const escapedTempPath = tempPngPath.replace(/'/g, "''");
     const captureScript = [
       '$ErrorActionPreference = "Stop"',
@@ -2289,25 +2299,24 @@ export class WindowRecordingService {
       }
 
       if (format === 'jpeg') {
-        await image.jpeg({ quality: Math.max(1, Math.min(quality, 100)) }).toFile(outputPath);
+        return image.jpeg({ quality: Math.max(1, Math.min(quality, 100)) }).toBuffer();
       } else if (format === 'webp') {
-        await image.webp({ quality: Math.max(1, Math.min(quality, 100)) }).toFile(outputPath);
+        return image.webp({ quality: Math.max(1, Math.min(quality, 100)) }).toBuffer();
       } else {
-        await image.png({ compressionLevel: 9 }).toFile(outputPath);
+        return image.png({ compressionLevel: 9 }).toBuffer();
       }
     } finally {
       await fs.unlink(tempPngPath).catch(() => undefined);
     }
   }
 
-  private async captureDisplayScreenshotViaDesktopCapturer(
+  private async captureDisplayScreenshotViaDesktopCapturerToBuffer(
     displayId: number | string,
-    outputPath: string,
     format: 'webp' | 'jpeg' | 'png',
     quality: number,
     width?: number,
     height?: number
-  ): Promise<void> {
+  ): Promise<Buffer> {
     if (!this.desktopCapturer) {
       throw new Error('desktopCapturer not available');
     }
@@ -2358,13 +2367,7 @@ export class WindowRecordingService {
       buffer = await sharp(buffer).webp({ quality }).toBuffer();
     }
 
-    const fileHandle = await fs.open(outputPath, 'w');
-    try {
-      await fileHandle.writeFile(buffer);
-      await fileHandle.sync();
-    } finally {
-      await fileHandle.close();
-    }
+    return buffer;
   }
 
   private emitFrameFromBuffer(session: CaptureSession, buffer: Buffer): void {

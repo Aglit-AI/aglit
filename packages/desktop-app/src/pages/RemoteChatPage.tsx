@@ -719,6 +719,22 @@ export function RemoteChatPage() {
       launchedScenarioKeysRef.current.add(launchKey);
 
       try {
+        appendConversationMessage(sessionId, {
+          role: 'user',
+          content: `Scenario started: "${scenario.name}"`,
+          timestamp: new Date(),
+          clientMessageId: `scenario-started-${sessionId}-${Date.now().toString(36)}`,
+          status: 'sent',
+        });
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to append scenario started user message:', {
+          sessionId,
+          scenarioId: scenario.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
+      try {
         const chatApi = getChatAPI();
         await chatApi.updateChatTitle(scenario.name, sessionId);
       } catch (error) {
@@ -3003,9 +3019,7 @@ export function RemoteChatPage() {
           focus: false,
         });
         const nextSessionId =
-          initResult && typeof initResult.sessionId === 'string'
-            ? initResult.sessionId.trim()
-            : '';
+          initResult && typeof initResult.sessionId === 'string' ? initResult.sessionId.trim() : '';
         console.log('[RemoteChatPage] Scenario session init result', {
           agentId,
           scenarioId: pendingScenarioIdRef.current,
@@ -3733,11 +3747,10 @@ export function RemoteChatPage() {
   // This avoids empty-state/example-phrase flashes on old-session clicks without
   // reintroducing loading flicker on normal in-session sends.
   const showSessionLoading = Boolean(
-    pendingScenarioIdRef.current ||
-      (sessionIdParam &&
-        explicitSessionIdsRef.current.has(sessionIdParam) &&
-        isInitialSessionSnapshotLoading &&
-        !initialSessionSnapshot)
+    sessionIdParam &&
+    explicitSessionIdsRef.current.has(sessionIdParam) &&
+    isInitialSessionSnapshotLoading &&
+    !initialSessionSnapshot
   );
 
   return (

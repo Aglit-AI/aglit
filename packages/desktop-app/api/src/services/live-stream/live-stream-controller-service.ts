@@ -16,7 +16,12 @@ import type {
   VisualFrame,
   WindowIdentity,
 } from '@aglit-ai/types';
-import { WELL_KNOWN_APP_IDS, getDefaultAppName, getStreamTypeFromAppId } from '@aglit-ai/types';
+import {
+  WELL_KNOWN_APP_IDS,
+  getDefaultAppName,
+  getStreamTypeFromAppId,
+  isHiddenSessionId,
+} from '@aglit-ai/types';
 
 import { APP_SCHEME } from '../../config/app-scheme';
 import {
@@ -607,22 +612,33 @@ export class LiveStreamControllerService implements LiveStreamController {
         await this.waitForVisualFrameWrites(agentId, sessionId, finalEvent.streamId);
       }
 
-      const activeSessions = getActiveProviderInvocations();
-      const session = activeSessions.find(s => s.sessionId === sessionId);
-      const fallbackSessionByAgent =
+      const activeSessions = getActiveProviderInvocations(true);
+
+      const sameSessionCandidates = activeSessions.filter(s => s.sessionId === sessionId);
+      const sameSessionVisible = sameSessionCandidates.filter(s => !isHiddenSessionId(s.sessionId));
+      const session = sameSessionVisible[0] ?? sameSessionCandidates[0];
+
+      const sameAgentSessions = activeSessions.filter(
+        s => s.agentId === agentId && !isHiddenSessionId(s.sessionId)
+      );
+      const sameAgentFallback =
+        sameAgentSessions.length === 1
+          ? sameAgentSessions[0]
+          : sameAgentSessions.length > 1
+            ? sameAgentSessions.sort((a, b) => b.startTime - a.startTime)[0]
+            : undefined;
+
+      const fallbackSession =
         session ??
-        (() => {
-          const sameAgentSessions = activeSessions.filter(s => s.agentId === agentId);
-          if (sameAgentSessions.length === 1) {
-            return sameAgentSessions[0];
-          }
-          if (activeSessions.length === 1) {
-            return activeSessions[0];
-          }
-          return undefined;
-        })();
-      const resolvedSession = fallbackSessionByAgent;
+        sameAgentFallback ??
+        (activeSessions.length === 1 ? activeSessions[0] : undefined);
+
+      const resolvedSession = fallbackSession;
       const resolvedSessionId = resolvedSession?.sessionId ?? sessionId;
+      const publishSessionId =
+        !isHiddenSessionId(sessionId) && isHiddenSessionId(resolvedSessionId) && !!session
+          ? sessionId
+          : resolvedSessionId;
 
       if (eventStreamType === 'terminal') {
         console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
@@ -642,18 +658,18 @@ export class LiveStreamControllerService implements LiveStreamController {
         // This handles cases where the AI session ended but the terminal is still running
         const fallbackPayload = {
           type: 'live_stream_event' as const,
-          sessionId,
+          sessionId: publishSessionId,
           agentId,
           event: finalEvent,
         };
-        const fallbackEmitted = emitEventToSession(sessionId, fallbackPayload);
+        const fallbackEmitted = emitEventToSession(publishSessionId, fallbackPayload);
         if (fallbackEmitted) {
           console.log(
-            `[LiveStreamControllerService] Fallback terminal broadcast succeeded for sessionId=${sessionId}`
+            `[LiveStreamControllerService] Fallback terminal broadcast succeeded for sessionId=${publishSessionId}`
           );
         } else {
           console.log(
-            `[LiveStreamControllerService] Fallback terminal broadcast failed - no active connection for sessionId=${sessionId}`
+            `[LiveStreamControllerService] Fallback terminal broadcast failed - no active connection for sessionId=${publishSessionId}`
           );
         }
       }
@@ -662,7 +678,7 @@ export class LiveStreamControllerService implements LiveStreamController {
         const entry = getProviderInvocationEntry(resolvedSession.streamId);
         const eventPayload = {
           type: 'live_stream_event' as const,
-          sessionId: resolvedSessionId,
+          sessionId: publishSessionId,
           agentId,
           event: finalEvent,
         };
@@ -675,9 +691,9 @@ export class LiveStreamControllerService implements LiveStreamController {
           appId: finalEvent.appId,
           streamId: resolvedSession.streamId,
           eventStreamId: finalEvent.streamId,
-          sessionId: resolvedSessionId,
+          sessionId: publishSessionId,
           sourceSessionId: sessionId,
-          usedSessionFallback: !session && !!fallbackSessionByAgent,
+          usedSessionFallback: !session && !!resolvedSession,
           subscriberCount: entry?.subscribers?.size ?? 0,
           hasWriteEvent: !!entry?.writeEvent,
           frameCount: finalEvent.frames?.length ?? 0,
@@ -705,11 +721,11 @@ export class LiveStreamControllerService implements LiveStreamController {
       } else {
         const fallbackPayload = {
           type: 'live_stream_event' as const,
-          sessionId,
+          sessionId: publishSessionId,
           agentId,
           event: finalEvent,
         };
-        const fallbackEmitted = emitEventToSession(sessionId, fallbackPayload);
+        const fallbackEmitted = emitEventToSession(publishSessionId, fallbackPayload);
 
         // Debug: No provider invocation session found; include fallback status
         console.log(`[LiveStreamControllerService] No session for live_stream_event:`, {
@@ -717,7 +733,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           appId: finalEvent.appId,
           eventStreamId: finalEvent.streamId,
           sessionId,
-          activeSessionIds: getActiveProviderInvocations().map(s => s.sessionId),
+          activeSessionIds: activeSessions.map(s => s.sessionId),
           fallbackEmittedToSession: fallbackEmitted,
         });
       }
