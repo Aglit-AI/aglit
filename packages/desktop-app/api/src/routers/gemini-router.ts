@@ -7,12 +7,18 @@ import { DesktopService } from '../services/core/desktop-automation-service';
 
 const execAsync = promisify(exec);
 
+const resolveRuntimeNodeExecutable = (): string => {
+  return process.platform === 'win32'
+    ? PathManager.getNodeExecutablePathShort()
+    : PathManager.getNodeExecutablePath();
+};
+
 function shellQuote(value: string): string {
   return `"${value.replace(/"/g, '\\"')}"`;
 }
 
 function getBundledGeminiCommandPrefix(): string {
-  const nodePath = PathManager.getNodeExecutablePath();
+  const nodePath = resolveRuntimeNodeExecutable();
   const geminiCliPath = PathManager.getGeminiCliPath();
   return `${shellQuote(nodePath)} ${shellQuote(geminiCliPath)}`;
 }
@@ -176,7 +182,7 @@ export function createGeminiRouter(): Router {
     let command = '';
 
     try {
-      const nodePath = PathManager.getNodeExecutablePath();
+      const nodePath = resolveRuntimeNodeExecutable();
       const mcpServerPath = PathManager.getMCPStandalonePath();
       geminiCommandPrefix = getBundledGeminiCommandPrefix();
       const addServerCommand = `${geminiCommandPrefix} mcp add --scope user ${mcpServerName} ${shellQuote(nodePath)} -- ${shellQuote(mcpServerPath)} --agent-id ${shellQuote(agentId)}`;
@@ -300,7 +306,7 @@ export function createGeminiRouter(): Router {
       const { cleanupOthers = true } = req.body;
 
       const mcpServerName = `aglit-${agentId}`;
-      const nodePath = PathManager.getNodeExecutablePath();
+      const nodePath = resolveRuntimeNodeExecutable();
       const mcpServerPath = PathManager.getMCPStandalonePath();
       const geminiCommandPrefix = getBundledGeminiCommandPrefix();
 

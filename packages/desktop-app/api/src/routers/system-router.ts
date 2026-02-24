@@ -86,6 +86,12 @@ const CHROME_EXTENSION_TARGET_PATH = path.join(
   CHROME_EXTENSION_FOLDER_NAME
 );
 
+const resolveRuntimeNodeExecutable = (): string => {
+  return process.platform === 'win32'
+    ? PathManager.getNodeExecutablePathShort()
+    : PathManager.getNodeExecutablePath();
+};
+
 const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   const now = Date.now();
   const sameUser =
@@ -1248,7 +1254,7 @@ export function createSystemRouter(
         let manualCommand: string;
         try {
           const claudeCliPath = PathManager.getClaudeCliPath();
-          const nodeExecutable = PathManager.getNodeExecutablePath();
+          const nodeExecutable = resolveRuntimeNodeExecutable();
           console.log(`[System] Node executable path: ${nodeExecutable}`);
           console.log(`[System] Claude CLI path: ${claudeCliPath}`);
           fullCommand = `"${nodeExecutable}" "${claudeCliPath}"`;
@@ -1301,7 +1307,7 @@ export function createSystemRouter(
         let manualCommand: string;
         try {
           const codexCliPath = PathManager.getCodexCliPath();
-          const nodeExecutable = PathManager.getNodeExecutablePath();
+          const nodeExecutable = resolveRuntimeNodeExecutable();
           console.log(`[System] Node executable path: ${nodeExecutable}`);
           console.log(`[System] Codex CLI path: ${codexCliPath}`);
           fullCommand = `"${nodeExecutable}" "${codexCliPath}"`;
@@ -1399,7 +1405,7 @@ export function createSystemRouter(
       const sanitizedAgentId = agentId.replace(/[^a-zA-Z0-9_-]/g, '-');
       const serverName = `aglit-${sanitizedAgentId}`;
 
-      const nodeExecutable = PathManager.getNodeExecutablePath();
+      const nodeExecutable = resolveRuntimeNodeExecutable();
       const claudeCliPath = (() => {
         try {
           return PathManager.getClaudeCliPath();

@@ -61,6 +61,12 @@ import { QwenAdapter } from '../provider/adapters/qwen-adapter';
 import { ProviderProcessManagerService } from '../provider/provider-process-manager-service';
 import { ToolExecutionStreamingInterceptor } from '../tool/tool-execution-streaming-interceptor';
 
+const getRuntimeNodeExecutablePath = (): string => {
+  return process.platform === 'win32'
+    ? PathManager.getNodeExecutablePathShort()
+    : PathManager.getNodeExecutablePath();
+};
+
 export type ProviderIdentifier = Provider;
 export type { ActiveSessionSnapshot };
 
@@ -442,7 +448,10 @@ const broadcastSessionEventToSessionSubscribers = (
   return emitted;
 };
 
-export function addSessionEventSubscriber(sessionId: string, subscriber: SessionEventSubscriber): boolean {
+export function addSessionEventSubscriber(
+  sessionId: string,
+  subscriber: SessionEventSubscriber
+): boolean {
   if (!sessionId) {
     return false;
   }
@@ -2853,7 +2862,7 @@ export class ChatOrchestratorService {
     endBuildBaseEnv();
 
     const endGetPaths = timeStart('getNodeExecutable + getAppPath');
-    const nodeExecutable = PathManager.getNodeExecutablePath();
+    const nodeExecutable = getRuntimeNodeExecutablePath();
     const appPath = PathManager.getAppInstallationPath();
     endGetPaths();
 

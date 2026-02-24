@@ -326,7 +326,10 @@ export class ChatGPTDesktopAgentManager {
       const cleanName = serverInfo.name.replace(/[^a-zA-Z0-9-_]/g, '-').toLowerCase();
 
       const serverConfig = {
-        command: PathManager.getNodeExecutablePath(),
+        command:
+          process.platform === 'win32'
+            ? PathManager.getNodeExecutablePathShort()
+            : PathManager.getNodeExecutablePath(),
         args: [PathManager.getMCPStandalonePath(), '--agent-id', agentId],
         env: PathManager.createEnvironmentWithPath(),
       };
