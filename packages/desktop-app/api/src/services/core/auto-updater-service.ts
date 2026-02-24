@@ -1681,11 +1681,24 @@ export class AutoUpdaterService extends EventEmitter {
     this.appendUpdaterInstallTrace('Marked app quitting flag before quitAndInstall', {
       isQuitting: Boolean((app as any).isQuitting),
     });
+    (app as any).isInstallingUpdate = true;
+    this.appendUpdaterInstallTrace('Marked app update-install intent flag', {
+      isInstallingUpdate: Boolean((app as any).isInstallingUpdate),
+      platform: process.platform,
+    });
 
     // Let electron-updater own process shutdown + relaunch behavior.
     setImmediate(() => {
       try {
-        autoUpdater.quitAndInstall();
+        if (process.platform === 'win32') {
+          // Explicitly force a relaunch for explicit install on Windows where default mode can
+          // fail to resume the app after the updater handoff in some environments.
+          autoUpdater.quitAndInstall(true, true);
+          this.appendUpdaterInstallTrace('Invoked quitAndInstall(true, true) for Windows');
+        } else {
+          autoUpdater.quitAndInstall();
+          this.appendUpdaterInstallTrace('Invoked quitAndInstall() for non-Windows');
+        }
       } catch (error) {
         console.error('[AutoUpdater] Error while invoking quitAndInstall:', error);
         this.emitUpdateError(error instanceof Error ? error : new Error(String(error)));

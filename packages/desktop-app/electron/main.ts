@@ -6908,12 +6908,14 @@ if (shouldStartElectronApp) {
   app.on('before-quit-for-update', () => {
     quitForUpdateInProgress = true;
     (app as any).isQuitting = true;
+    (app as any).isInstallingUpdate = true;
   });
 
   app.on('before-quit', async () => {
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
     const isUpdaterQuit = quitForUpdateInProgress;
+    const isInstallingUpdate = Boolean((app as any).isInstallingUpdate);
     try {
       destroyStatusTray();
       // Unregister all global shortcuts
@@ -6943,7 +6945,7 @@ if (shouldStartElectronApp) {
         console.warn('⚠️ [DesktopApp] Failed to kill provider invocations:', error);
       }
 
-      if (isUpdaterQuit) {
+      if (isUpdaterQuit || isInstallingUpdate) {
         // Keep update handoff fast so NSIS does not report the app is still running.
         return;
       }
