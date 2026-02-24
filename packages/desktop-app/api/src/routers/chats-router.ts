@@ -12,11 +12,13 @@ import { ApiKeyService } from '../services/auth/api-key-service';
 import {
   ChatOrchestratorService,
   addSubscriber,
+  addSessionEventSubscriber,
   emitEventToSession,
   getActiveProviderInvocations,
   GlobalSessionEventSubscriber,
   killProcessBySessionId,
   removePersistedInvocationsForSession,
+  removeSessionEventSubscriber,
   removeSubscriber,
   resumePausedSession,
   setActiveSessionsChangeCallback,
@@ -471,6 +473,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       let clientDisconnected = false;
       let currentStreamId: string | null = session?.streamId ?? null;
       let globalEventHandler: GlobalSessionEventSubscriber | null = null;
+      let idleSnapshotInterval: ReturnType<typeof setInterval> | null = null;
+      let sessionEventSubscribed = false;
 
       const sessionEventSubscriber = (event: Record<string, unknown>) => {
         if (res.writableEnded) {
@@ -504,8 +508,16 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         if (clientDisconnected) return;
         clientDisconnected = true;
         clearInterval(keepAliveInterval);
+        if (idleSnapshotInterval) {
+          clearInterval(idleSnapshotInterval);
+          idleSnapshotInterval = null;
+        }
         if (currentStreamId) {
           removeSubscriber(currentStreamId, sessionEventSubscriber);
+        }
+        if (sessionEventSubscribed) {
+          removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
+          sessionEventSubscribed = false;
         }
         if (globalEventHandler) {
           unsubscribeFromGlobalSessionEvents(globalEventHandler);
@@ -535,6 +547,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         // Session exists on disk but is idle (no active invocation)
         // Keep SSE connection open and listen for when it becomes active
         console.log(`⏸️ [SSE] Session ${sessionId} is idle, waiting for activity...`);
+
+        sessionEventSubscribed = addSessionEventSubscriber(sessionId, sessionEventSubscriber);
 
         // Send connected event for idle session
         sessionEventSubscriber({
@@ -598,11 +612,61 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
                   `✅ [SSE] Session ${sessionId} became active, subscribed to stream: ${currentStreamId}`
                 );
               }
+              if (subscribed && sessionEventSubscribed) {
+                removeSessionEventSubscriber(sessionId, sessionEventSubscriber);
+                sessionEventSubscribed = false;
+              }
             }
           }
         };
 
         subscribeToGlobalSessionEvents(globalEventHandler);
+
+        if (liveStreamStateService) {
+          const lastSnapshotSignatureByStream = new Map<string, string>();
+          idleSnapshotInterval = setInterval(() => {
+            if (res.writableEnded) {
+              if (idleSnapshotInterval) {
+                clearInterval(idleSnapshotInterval);
+                idleSnapshotInterval = null;
+              }
+              return;
+            }
+            try {
+              const snapshots = liveStreamStateService.loadStateWithFrames(
+                agentIdForSession,
+                sessionId
+              );
+              if (!snapshots || Object.keys(snapshots).length === 0) {
+                return;
+              }
+              let changed = false;
+              for (const snapshot of Object.values(snapshots)) {
+                const frames = Array.isArray(snapshot?.frames) ? snapshot.frames : [];
+                const latestFrame = frames.length > 0 ? frames[frames.length - 1] : null;
+                const signature = `${frames.length}:${latestFrame?.path ?? ''}:${latestFrame?.timestamp ?? ''}`;
+                const prev = lastSnapshotSignatureByStream.get(snapshot.streamId);
+                if (prev !== signature) {
+                  lastSnapshotSignatureByStream.set(snapshot.streamId, signature);
+                  changed = true;
+                }
+              }
+              if (changed) {
+                sessionEventSubscriber({
+                  type: 'live_stream_snapshot',
+                  sessionId,
+                  agentId: agentIdForSession,
+                  snapshots,
+                });
+              }
+            } catch (snapshotError) {
+              console.warn(
+                `[SessionEventsStream] Idle snapshot poll failed for ${sessionId}:`,
+                snapshotError
+              );
+            }
+          }, 250);
+        }
       } else {
         // Active session found - subscribe to its stream
         currentStreamId = session.streamId;

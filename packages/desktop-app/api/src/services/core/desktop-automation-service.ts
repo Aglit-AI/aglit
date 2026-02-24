@@ -2117,6 +2117,7 @@ export class DesktopService {
       streamId: streamIdStr,
       hostPath,
       metadata: metadataForPublish,
+      forceFrameBroadcast: metadataForPublish.source === 'user',
     });
 
     return { hostPath, timestamp };

@@ -524,6 +524,8 @@ export class ChatHistoryTool extends BaseTool {
       typeof args.limit === 'number' && Number.isFinite(args.limit)
         ? Math.min(Math.max(Math.trunc(args.limit), 1), 250)
         : 10; // Reduced default limit for faster response
+    const initialScanLimit = Math.min(Math.max(requestedLimit * 6, 40), 200);
+    const maxScanLimit = Math.min(Math.max(requestedLimit * 200, 800), 2000);
     const agentId = typeof args.agentId === 'string' ? args.agentId : undefined;
     const includeHidden = args.includeHidden === true;
 
@@ -606,13 +608,13 @@ export class ChatHistoryTool extends BaseTool {
     const seenIds = new Set<string>();
     let fetchedTotal = 0;
     let lastScanTime = new Date();
-    const maxAttempts = 3; // Reduced from 5 for faster response
+    const maxAttempts = 6;
     let attempts = 0;
+    let queryLimit = initialScanLimit;
 
     while (allSummaries.length < requestedLimit && attempts < maxAttempts) {
       attempts++;
-      // Smaller batch sizes for faster initial response
-      const batchSize = Math.min(requestedLimit * (1 + attempts), 100);
+      const batchSize = Math.min(queryLimit, maxScanLimit);
 
       const query = {
         agentId,
@@ -670,6 +672,18 @@ export class ChatHistoryTool extends BaseTool {
       if (result.conversations.length < batchSize || allSummaries.length >= requestedLimit) {
         break;
       }
+
+      if (allSummaries.length >= requestedLimit || seenIds.size >= fetchedTotal) {
+        break;
+      }
+
+      // Expand scan depth when placeholder sessions dominate recent history.
+      const minimumNextLimit = Math.max(Math.ceil(fetchedTotal / 2), batchSize * 2);
+      const expandedLimit = Math.min(minimumNextLimit, maxScanLimit);
+      if (expandedLimit <= batchSize) {
+        break;
+      }
+      queryLimit = expandedLimit;
     }
 
     console.log(`[chat-history-tool] Loaded ${allSummaries.length} summaries`);

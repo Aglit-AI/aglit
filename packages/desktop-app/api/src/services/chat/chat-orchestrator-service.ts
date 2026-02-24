@@ -163,6 +163,7 @@ interface ProviderInvocationRegistryEntry {
 interface ChatOrchestratorHMRState {
   activeProviderInvocations: Map<string, ProviderInvocationRegistryEntry>;
   lastToolEventSignature: Map<string, string>;
+  sessionEventSubscribers: Map<string, Set<(event: Record<string, unknown>) => void>>;
   userCancelledSessions: Set<string>;
   finalizedSessions: Set<string>;
   clarificationSessions: Set<string>;
@@ -180,6 +181,7 @@ if (!globalAny[HMR_STATE_KEY]) {
   globalAny[HMR_STATE_KEY] = {
     activeProviderInvocations: new Map<string, ProviderInvocationRegistryEntry>(),
     lastToolEventSignature: new Map<string, string>(),
+    sessionEventSubscribers: new Map<string, Set<(event: Record<string, unknown>) => void>>(),
     userCancelledSessions: new Set<string>(),
     finalizedSessions: new Set<string>(),
     clarificationSessions: new Set<string>(),
@@ -193,6 +195,7 @@ if (!globalAny[HMR_STATE_KEY]) {
 const hmrState = globalAny[HMR_STATE_KEY];
 const activeProviderInvocations = hmrState.activeProviderInvocations;
 const lastToolEventSignature = hmrState.lastToolEventSignature;
+const sessionEventSubscribers = hmrState.sessionEventSubscribers;
 
 // Track sessions that were cancelled by user action (not natural completion)
 // These should not trigger push notifications
@@ -223,6 +226,7 @@ const INTERNAL_FETCH_DISPATCHER = new Agent({ bodyTimeout: 0 });
 
 // Throttle map for emitEventToSession miss logs (sessionId → last log timestamp)
 const emitMissThrottle = new Map<string, number>();
+type SessionEventSubscriber = (event: Record<string, unknown>) => void;
 
 // Idle session inactivity sweep: kill sessions with no activity for 4 hours
 const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
@@ -415,6 +419,55 @@ export function subscribeToGlobalSessionEvents(subscriber: GlobalSessionEventSub
  */
 export function unsubscribeFromGlobalSessionEvents(subscriber: GlobalSessionEventSubscriber): void {
   globalSessionEventSubscribers.delete(subscriber);
+}
+
+const broadcastSessionEventToSessionSubscribers = (
+  sessionId: string,
+  event: Record<string, unknown>
+): boolean => {
+  const subscribers = sessionEventSubscribers.get(sessionId);
+  if (!subscribers || subscribers.size === 0) {
+    return false;
+  }
+
+  let emitted = false;
+  for (const subscriber of subscribers) {
+    try {
+      subscriber(event);
+      emitted = true;
+    } catch {
+      // Ignore per-subscriber errors; cleanup occurs on disconnect.
+    }
+  }
+  return emitted;
+};
+
+export function addSessionEventSubscriber(sessionId: string, subscriber: SessionEventSubscriber): boolean {
+  if (!sessionId) {
+    return false;
+  }
+  let set = sessionEventSubscribers.get(sessionId);
+  if (!set) {
+    set = new Set<SessionEventSubscriber>();
+    sessionEventSubscribers.set(sessionId, set);
+  }
+  set.add(subscriber);
+  return true;
+}
+
+export function removeSessionEventSubscriber(
+  sessionId: string,
+  subscriber: SessionEventSubscriber
+): boolean {
+  const set = sessionEventSubscribers.get(sessionId);
+  if (!set) {
+    return false;
+  }
+  const removed = set.delete(subscriber);
+  if (set.size === 0) {
+    sessionEventSubscribers.delete(sessionId);
+  }
+  return removed;
 }
 
 /**
@@ -1918,6 +1971,9 @@ export function emitEventToSession(
       }
       return result;
     }
+  }
+  if (broadcastSessionEventToSessionSubscribers(sessionId, event)) {
+    return true;
   }
   if (event.type === 'remote_camera_request') {
     console.log(

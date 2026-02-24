@@ -3908,10 +3908,10 @@ components:
           type: string
         toolId:
           type: string
-          description: Backing custom tool ID to execute for this scenario.
+          description: Backing custom tool ID to execute first when this scenario is launched.
         createChatMessage:
           type: string
-          description: Optional user message to inject when launching this scenario.
+          description: Optional user chat message sent only after toolId execution completes (typically used to ask the model to summarize/continue using tool-generated context).
         variables:
           type: object
           additionalProperties:

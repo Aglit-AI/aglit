@@ -108,10 +108,40 @@ function mergeFrames(
     return existing || [];
   }
 
-  // All frames accumulate (dedupe by timestamp)
+  // All frames accumulate (dedupe by content fingerprint).
+  const frameKey = (frame: LiveStreamFrameEntry): string => {
+    const timestamp = typeof frame.timestamp === 'number' ? frame.timestamp : 0;
+    const path = getFramePath(frame) ?? '';
+
+    switch (frame.type) {
+      case 'visual':
+      case 'terminal':
+        return `${frame.type}:${timestamp}:${path}`;
+
+      case 'file':
+        return `${frame.type}:${timestamp}:${path}:${frame.operation ?? ''}:${frame.summary ?? ''}`;
+
+      default: {
+        // Defensive fallback for any future frame variants.
+        const fallbackType = typeof (frame as { type?: string }).type === 'string'
+          ? (frame as { type?: string }).type
+          : 'unknown';
+        return `${fallbackType}:${timestamp}:${path}`;
+      }
+    }
+  };
+
   const currentFrames = existing || [];
-  const existingTimestamps = new Set(currentFrames.map(f => f.timestamp));
-  const uniqueNewFrames = incoming.filter(f => !existingTimestamps.has(f.timestamp));
+  const existingKeys = new Set(currentFrames.map(frameKey));
+  const uniqueNewFrames = incoming.filter(frame => {
+    const key = frameKey(frame);
+    if (existingKeys.has(key)) {
+      return false;
+    }
+    existingKeys.add(key);
+    return true;
+  });
+
   return [...currentFrames, ...uniqueNewFrames].sort((a, b) => a.timestamp - b.timestamp);
 }
 

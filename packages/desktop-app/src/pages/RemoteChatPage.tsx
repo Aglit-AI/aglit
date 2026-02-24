@@ -659,6 +659,7 @@ export function RemoteChatPage() {
   const lastTrackedTwoFactorLengthRef = useRef(0);
   const lastTrackedSessionIdRef = useRef<string | null>(null);
   const scenarioSessionInitInFlightRef = useRef(false);
+  const launchedScenarioKeysRef = useRef<Set<string>>(new Set());
 
   const launchPendingScenario = useCallback(
     async (sessionId: string | null) => {
@@ -667,6 +668,11 @@ export function RemoteChatPage() {
       }
       const requestedScenarioId = pendingScenarioIdRef.current;
       if (!requestedScenarioId) {
+        return;
+      }
+      const launchKey = `${sessionId}::${requestedScenarioId}`;
+      if (launchedScenarioKeysRef.current.has(launchKey)) {
+        pendingScenarioIdRef.current = null;
         return;
       }
 
@@ -710,6 +716,7 @@ export function RemoteChatPage() {
       }
 
       pendingScenarioIdRef.current = null;
+      launchedScenarioKeysRef.current.add(launchKey);
 
       try {
         const chatApi = getChatAPI();
@@ -719,36 +726,6 @@ export function RemoteChatPage() {
           sessionId,
           scenarioId: scenario.id,
           title: scenario.name,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-
-      try {
-        const chatApi = getChatAPI();
-        const launchMessageTemplate =
-          typeof (scenario as any).createChatMessage === 'string'
-            ? (scenario as any).createChatMessage.trim()
-            : '';
-        const launchMessage =
-          launchMessageTemplate.length > 0
-            ? launchMessageTemplate.replace(/\{scenarioName\}/g, scenario.name)
-            : `Start scenario: "${scenario.name}"`;
-        appendConversationMessage(sessionId, {
-          role: 'user',
-          content: launchMessage,
-          timestamp: new Date(),
-          clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
-          status: 'sent',
-        });
-        await chatApi.sendMessage(
-          launchMessage,
-          agent?.id || agentId || undefined,
-          sessionId
-        );
-      } catch (error) {
-        console.warn('[RemoteChatPage] Failed to append scenario launch user message:', {
-          sessionId,
-          scenarioId: scenario.id,
           error: error instanceof Error ? error.message : String(error),
         });
       }
@@ -772,6 +749,31 @@ export function RemoteChatPage() {
           sessionId,
           agentId: agent?.id || agentId || 'root-agent',
           error,
+        });
+      }
+
+      try {
+        const chatApi = getChatAPI();
+        const launchMessageTemplate =
+          typeof (scenario as any).createChatMessage === 'string'
+            ? (scenario as any).createChatMessage.trim()
+            : '';
+        if (launchMessageTemplate.length > 0) {
+          const launchMessage = launchMessageTemplate.replace(/\{scenarioName\}/g, scenario.name);
+          appendConversationMessage(sessionId, {
+            role: 'user',
+            content: launchMessage,
+            timestamp: new Date(),
+            clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
+            status: 'sent',
+          });
+          await chatApi.sendMessage(launchMessage, agent?.id || agentId || undefined, sessionId);
+        }
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to append scenario launch user message:', {
+          sessionId,
+          scenarioId: scenario.id,
+          error: error instanceof Error ? error.message : String(error),
         });
       }
     },
@@ -2936,15 +2938,23 @@ export function RemoteChatPage() {
       try {
         const currentUrl = new URL(window.location.href);
         const existing = currentUrl.searchParams.get('sessionId');
-        if (existing === trimmed) {
-          // Still notify host contexts so native clients can persist session continuity.
-        } else {
+        const hadScenarioParams =
+          currentUrl.searchParams.has('scenarioId') ||
+          currentUrl.searchParams.has('scenario') ||
+          currentUrl.searchParams.has('sceenario') ||
+          currentUrl.searchParams.has('examplePhraseFilter') ||
+          currentUrl.searchParams.has('cacheBust');
+        if (existing !== trimmed) {
           currentUrl.searchParams.set('sessionId', trimmed);
+        }
+        if (hadScenarioParams) {
           currentUrl.searchParams.delete('scenarioId');
           currentUrl.searchParams.delete('scenario');
           currentUrl.searchParams.delete('sceenario');
           currentUrl.searchParams.delete('examplePhraseFilter');
           currentUrl.searchParams.delete('cacheBust');
+        }
+        if (existing !== trimmed || hadScenarioParams) {
           const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
           window.history.replaceState({}, '', nextUrl);
         }
@@ -3723,10 +3733,11 @@ export function RemoteChatPage() {
   // This avoids empty-state/example-phrase flashes on old-session clicks without
   // reintroducing loading flicker on normal in-session sends.
   const showSessionLoading = Boolean(
-    sessionIdParam &&
-    explicitSessionIdsRef.current.has(sessionIdParam) &&
-    isInitialSessionSnapshotLoading &&
-    !initialSessionSnapshot
+    pendingScenarioIdRef.current ||
+      (sessionIdParam &&
+        explicitSessionIdsRef.current.has(sessionIdParam) &&
+        isInitialSessionSnapshotLoading &&
+        !initialSessionSnapshot)
   );
 
   return (
