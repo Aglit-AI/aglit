@@ -1200,6 +1200,19 @@ export class GeminiAdapter implements ProviderAdapter {
         settingsUpdated = true;
       }
 
+      // Gemini CLI exits early with "Please set an Auth method" when this is unset,
+      // even if OAuth artifacts are present. Keep oauth-personal pinned in session settings.
+      if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
+        settings.security = {
+          ...(settings.security ?? {}),
+          auth: {
+            ...(settings.security?.auth ?? {}),
+            selectedType: 'oauth-personal',
+          },
+        };
+        settingsUpdated = true;
+      }
+
       // Disable thinking mode - it causes 400 errors with models that don't support it
       // (including gemini-2.5-flash/pro). Force to false even if already set to avoid stale configs.
       if (settings.thinking !== false) {
@@ -1986,8 +1999,7 @@ export class GeminiAdapter implements ProviderAdapter {
 
       if (!providerEvent && authHint) {
         const guidance =
-          `⚠️ Gemini sign-in is required. ` +
-          `Complete Google sign-in for Gemini, then try again.`;
+          `⚠️ Gemini sign-in is required. ` + `Complete Google sign-in for Gemini, then try again.`;
         assistantResponse = guidance;
         providerEvent = {
           type: 'provider_error',

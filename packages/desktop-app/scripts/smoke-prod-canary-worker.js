@@ -336,7 +336,7 @@ function getGeminiAuthArtifactMtimeMs(smokeUserData) {
   if (!smokeUserData) {
     return 0;
   }
-  const dirs = [path.join(smokeUserData, 'gemini'), path.join(smokeUserData, '.gemini')];
+  const dirs = [path.join(smokeUserData, '.gemini')];
   const files = ['oauth_creds.json', 'google_accounts.json'];
   let latestMtime = 0;
   for (const dir of dirs) {
@@ -2077,7 +2077,7 @@ function getProviderAuthResetPaths(providerId, smokeUserData) {
     return [];
   }
   if (normalizedProvider === 'gemini') {
-    return [path.join(smokeUserData, 'gemini'), path.join(smokeUserData, '.gemini')];
+    return [path.join(smokeUserData, '.gemini')];
   }
   if (normalizedProvider === 'claude') {
     return [path.join(smokeUserData, 'claude'), path.join(smokeUserData, '.claude')];

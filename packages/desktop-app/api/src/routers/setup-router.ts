@@ -254,24 +254,6 @@ const applyProviderAuthEnvironment = (
   if (providerId === 'google' || providerId === 'gemini') {
     const geminiConfigDir = PathManager.getGeminiConfigDir();
     const geminiHomeDir = path.dirname(geminiConfigDir);
-    const legacyGeminiDir = path.join(geminiHomeDir, '.gemini');
-
-    if (path.resolve(legacyGeminiDir) !== path.resolve(geminiConfigDir)) {
-      try {
-        if (!fs.existsSync(legacyGeminiDir)) {
-          fs.symlinkSync(
-            geminiConfigDir,
-            legacyGeminiDir,
-            process.platform === 'win32' ? 'junction' : 'dir'
-          );
-        }
-      } catch (error) {
-        console.warn(
-          `[WARN] [Setup] Failed to create legacy Gemini config alias at ${legacyGeminiDir}:`,
-          error
-        );
-      }
-    }
 
     environmentVars.GEMINI_CONFIG_DIR = geminiConfigDir;
     environmentVars.GEMINI_HOST_CONFIG_DIR = geminiConfigDir;
@@ -338,10 +320,7 @@ const applyProviderAuthEnvironment = (
 };
 
 const getGeminiConfigDirs = (): string[] => {
-  const geminiConfigDir = PathManager.getGeminiConfigDir();
-  const geminiHomeDir = path.dirname(geminiConfigDir);
-  const legacyGeminiDir = path.join(geminiHomeDir, '.gemini');
-  return Array.from(new Set([geminiConfigDir, legacyGeminiDir].map(dir => path.resolve(dir))));
+  return [path.resolve(PathManager.getGeminiConfigDir())];
 };
 
 const clearGeminiReloginArtifacts = () => {
