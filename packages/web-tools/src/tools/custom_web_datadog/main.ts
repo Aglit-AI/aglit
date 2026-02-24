@@ -32,6 +32,13 @@ const parseString = (value: unknown): string | undefined => {
   return trimmed ? trimmed : undefined;
 };
 
+const parseStringOrNumber = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(Math.trunc(value));
+  }
+  return parseString(value);
+};
+
 const parseNumber = (value: unknown): number | undefined => {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string') {
@@ -90,6 +97,7 @@ type NormalizedInput = DatadogToolInput & {
   apiKeyName?: string;
   applicationKeyName?: string;
   keyScopes: string[];
+  monitorId?: string;
 };
 
 const normalizeTabId = (value: unknown): number | undefined => {
@@ -142,6 +150,11 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'create_error_rate_dashboard',
     'create_error_rate_dashboard_api',
     'query_metrics_api',
+    'list_api_keys',
+    'list_application_keys',
+    'create_monitor',
+    'view_slos',
+    'view_alarms',
     'open_api_keys',
     'open_application_keys',
     'create_api_key',
@@ -178,6 +191,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     apiKeyName: parseString(raw.apiKeyName),
     applicationKeyName: parseString(raw.applicationKeyName),
     keyScopes: parseStringArray(raw.keyScopes),
+    monitorId: parseString(raw.monitorId),
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as DatadogToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -420,6 +434,50 @@ const runDatadogApiRequest = async (
   );
 };
 
+const redactDatadogSecret = (value: string | undefined): string | undefined => {
+  if (!value || value.length <= 8) return value;
+  return `${value.slice(0, 4)}...${value.slice(-4)}`;
+};
+
+const summarizeDatadogKeys = (raw: unknown): Array<Record<string, unknown>> => {
+  const body = (typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}) as Record<
+    string,
+    unknown
+  >;
+  const entries = Array.isArray(body.keys)
+    ? (body.keys as unknown[])
+    : Array.isArray(body.application_keys)
+      ? (body.application_keys as unknown[])
+      : Array.isArray(body.data)
+        ? (body.data as unknown[])
+        : [];
+
+  return entries
+    .map(entry => {
+      const item = (typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {}) as Record<
+        string,
+        unknown
+      >;
+      const attributes = (typeof item.attributes === 'object' && item.attributes !== null
+        ? (item.attributes as Record<string, unknown>)
+        : {}) as Record<string, unknown>;
+      const key = parseString(item.key) || parseString(attributes.key);
+      const name = parseString(item.name) || parseString(attributes.name);
+      const created = parseString(item.created) || parseString(item.created_at) || parseString(attributes.created);
+      const id = parseString(item.id) || parseString(attributes.id);
+      const type = parseString(item.type) || parseString(attributes.type);
+      return {
+        id,
+        name,
+        keyPreview: key ? redactDatadogSecret(key) : undefined,
+        created,
+        type,
+        scopes: attributes.scopes || item.scopes,
+      };
+    })
+    .filter(item => item.id || item.name || item.keyPreview);
+};
+
 const PROVIDER_ERROR_RATE_QUERY =
   '100 * ((sum:aglit.public_api.request.provider_error{*}.as_count() + sum:aglit.public_api.request.server_error{*}.as_count() + sum:aglit.desktop_api.request.provider_error{*}.as_count() + sum:aglit.desktop_api.request.server_error{*}.as_count()) / clamp_min(sum:aglit.public_api.request.count{*}.as_count() + sum:aglit.desktop_api.request.count{*}.as_count(),1))';
 const CREATE_CHAT_COUNT_QUERY =
@@ -448,12 +506,17 @@ const buildActionUrls = (baseUrl: string): Record<string, string> => ({
   create_error_rate_dashboard: `${baseUrl}/dashboard/lists`,
   create_error_rate_dashboard_api: `${baseUrl}/dashboard/lists`,
   query_metrics_api: `${baseUrl}/metric/explorer`,
+  list_api_keys: `${baseUrl}/organization-settings/api-keys`,
+  list_application_keys: `${baseUrl}/organization-settings/application-keys`,
+  create_monitor: `${baseUrl}/monitors/manage`,
   open_api_keys: `${baseUrl}/organization-settings/api-keys`,
   open_application_keys: `${baseUrl}/organization-settings/application-keys`,
   create_api_key: `${baseUrl}/organization-settings/api-keys`,
   create_application_key: `${baseUrl}/organization-settings/application-keys`,
   view_alerts: `${baseUrl}/monitors/triggered`,
+  view_alarms: `${baseUrl}/monitors/triggered`,
   view_monitors: `${baseUrl}/monitors/manage`,
+  view_slos: `${baseUrl}/service-management/slo`,
   view_logs: `${baseUrl}/logs`,
   view_apm: `${baseUrl}/apm/traces`,
   view_infrastructure: `${baseUrl}/infrastructure`,
@@ -469,6 +532,11 @@ const ACTION_REASONS: Record<string, string> = {
   create_error_rate_dashboard: 'Create Datadog error-rate dashboard',
   create_error_rate_dashboard_api: 'Create Datadog error-rate dashboard via API',
   query_metrics_api: 'Query Datadog metrics API',
+  list_api_keys: 'List Datadog API keys',
+  list_application_keys: 'List Datadog application keys',
+  create_monitor: 'Create Datadog monitor',
+  view_alarms: 'View Datadog alarms',
+  view_slos: 'View Datadog SLO and SLA',
   open_api_keys: 'Open Datadog API keys',
   open_application_keys: 'Open Datadog application keys',
   create_api_key: 'Create Datadog API key',
@@ -492,6 +560,7 @@ const run = async () => {
   const logs: string[] = [];
   const data: Record<string, unknown> = {};
   let createdDashboardUrl: string | undefined;
+  let createdMonitorUrl: string | undefined;
   logs.push(`Action: ${input.action}`);
   if (input.query) logs.push(`query: ${input.query}`);
   if (input.siteUrl) logs.push(`siteUrl: ${input.siteUrl}`);
@@ -520,7 +589,13 @@ const run = async () => {
 
   const actionUrls = buildActionUrls(baseUrl);
   let targetUrl = actionUrls[input.action] || baseUrl;
-  if (input.action === 'search_logs') {
+  if (input.action === 'view_monitors' && (input.monitorId || input.query)) {
+    const monitorId = input.monitorId || input.query?.trim();
+    if (!monitorId) {
+      throw new Error('A valid monitorId is required for viewing monitors by ID.');
+    }
+    targetUrl = `${baseUrl}/monitors/${monitorId}`;
+  } else if (input.action === 'search_logs') {
     if (!input.query) {
       throw new Error('query is required for search_logs action.');
     }
@@ -533,7 +608,7 @@ const run = async () => {
   }
 
   const reason = ACTION_REASONS[input.action] || 'Open Datadog';
-  const nav = await navigateTo(targetUrl, input, reason);
+  let nav = await navigateTo(targetUrl, input, reason);
   logs.push(
     `Navigated to ${nav.url || targetUrl} (windowId=${nav.windowId}, tabId=${String(nav.tabId)})`
   );
@@ -618,6 +693,86 @@ const run = async () => {
       );
     }
     logs.push(`Queried metrics API successfully (${series.length} series, ${totalPoints} points).`);
+  }
+
+  if (input.action === 'list_api_keys' || input.action === 'list_application_keys') {
+    const listPath = input.action === 'list_api_keys' ? '/api/v1/api_key' : '/api/v2/application_keys';
+    const listResult = await runDatadogApiRequest(
+      nav.windowId,
+      nav.tabId,
+      { method: 'GET', path: listPath, redactSecrets: true },
+      input.action === 'list_api_keys'
+        ? 'List Datadog API keys'
+        : 'List Datadog application keys'
+    );
+    const listBody = (listResult as Record<string, unknown> | null)?.body;
+    const summaries = summarizeDatadogKeys(listBody);
+    data.keyList = {
+      type: input.action,
+      ok: (listResult as any)?.ok === true,
+      status: (listResult as any)?.status,
+      count: summaries.length,
+      keys: summaries,
+    };
+    if ((listResult as any)?.ok) {
+      logs.push(`Listed ${String(summaries.length)} ${input.action === 'list_api_keys' ? 'API' : 'application'} keys.`);
+    } else {
+      data.needsUserAction = true;
+      data.reason = `${input.action === 'list_api_keys' ? 'API' : 'Application'} key list request failed; open key settings manually.`;
+      logs.push(
+        `Key list failed with status ${String((listResult as any)?.status ?? 'unknown')}; opened settings page for manual completion.`
+      );
+    }
+  }
+
+  if (input.action === 'create_monitor') {
+    const monitorName = input.title || `Aglit Monitor ${Date.now()}`;
+    const monitorQuery =
+      input.query ||
+      'avg(last_5m):sum:aglit.public_api.request.count{*}.as_count() > 0';
+    const monitorCreate = await runDatadogApiRequest(
+      nav.windowId,
+      nav.tabId,
+      {
+        method: 'POST',
+        path: '/api/v1/monitor',
+        body: {
+          type: 'query alert',
+          name: monitorName,
+          query: monitorQuery,
+          message: 'Created by Aglit Datadog workflow.',
+          options: {
+            thresholds: { critical: 1, warning: 2 },
+            notify_no_data: false,
+            no_data_timeframe: null,
+            include_tags: true,
+            require_full_window: true,
+          },
+        },
+      },
+      'Create Datadog monitor via API request'
+    );
+    const monitorBody = (monitorCreate as Record<string, unknown> | null)?.body as
+      | Record<string, unknown>
+      | undefined;
+    const monitorId =
+      parseStringOrNumber(monitorBody?.id) || parseStringOrNumber((monitorBody?.options as Record<string, unknown> | undefined)?.id);
+    data.monitorCreate = monitorCreate;
+    if ((monitorCreate as any)?.ok && monitorId) {
+      createdMonitorUrl = `${baseUrl}/monitors/${monitorId}`;
+      const monitorNav = await navigateTo(createdMonitorUrl, { ...input, windowId: nav.windowId }, `Open created monitor ${monitorId}`);
+      nav = monitorNav;
+      data.actionUrl = nav.url || createdMonitorUrl;
+      logs.push(`Monitor created via API and opened: ${data.actionUrl}`);
+    } else if ((monitorCreate as any)?.ok) {
+      logs.push('Monitor create API returned no monitor id; leaving monitor list open.');
+      data.needsUserAction = true;
+      data.reason = 'Monitor created, but direct monitor URL was unavailable.';
+    } else {
+      throw new Error(
+        `Datadog monitor create failed with status ${String((monitorCreate as any)?.status ?? 'unknown')}.`
+      );
+    }
   }
 
   if (

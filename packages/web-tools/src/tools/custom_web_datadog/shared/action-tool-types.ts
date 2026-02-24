@@ -353,7 +353,31 @@ export interface CrunchyrollToolOutput {
 
 export interface DatadogToolInput {
   /** Action to perform on Datadog. */
-  action: "open" | "open_url" | "view_dashboards" | "view_error_metrics" | "view_create_chat_metrics" | "create_error_rate_dashboard" | "create_error_rate_dashboard_api" | "query_metrics_api" | "open_api_keys" | "open_application_keys" | "create_api_key" | "create_application_key" | "view_alerts" | "view_monitors" | "view_logs" | "view_apm" | "view_infrastructure" | "view_incidents" | "search_logs";
+  action:
+    | "open"
+    | "open_url"
+    | "view_dashboards"
+    | "view_error_metrics"
+    | "view_create_chat_metrics"
+    | "create_error_rate_dashboard"
+    | "create_error_rate_dashboard_api"
+    | "query_metrics_api"
+    | "list_api_keys"
+    | "list_application_keys"
+    | "create_monitor"
+    | "view_slos"
+    | "view_alarms"
+    | "open_api_keys"
+    | "open_application_keys"
+    | "create_api_key"
+    | "create_application_key"
+    | "view_alerts"
+    | "view_monitors"
+    | "view_logs"
+    | "view_apm"
+    | "view_infrastructure"
+    | "view_incidents"
+    | "search_logs";
   /** Datadog log query syntax for search_logs action. Examples: 'status:error service:web-app', '@user_id:12345 status:error', 'service:api @http.status_code:>=500'. */
   query?: string;
   /** Datadog app URL to open for open_url action. Must use app.datadoghq.com (or Datadog EU/Gov hosts). */
@@ -364,6 +388,8 @@ export interface DatadogToolInput {
   title?: string;
   /** Datadog metrics query expression for query_metrics_api action. */
   metricQuery?: string;
+  /** Datadog monitor ID to view a specific monitor. */
+  monitorId?: string;
   /** Start of query window in seconds ago for query_metrics_api (default 3600). */
   fromSecondsAgo?: number;
   /** End of query window in seconds ago for query_metrics_api (default 0 = now). */
