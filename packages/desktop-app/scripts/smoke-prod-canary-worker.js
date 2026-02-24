@@ -15,8 +15,8 @@
  * - AGLIT_SMOKE_OAUTH_MODE (default: relogin)
  * - AGLIT_SMOKE_OAUTH_TIMEOUT_MS
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN (default: 1)
- * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS (default: 0; when 1, require CLI auth-status flip during OAuth stage)
- * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E (default: 0; when 1, fail LLM OAuth canary if CLI status does not flip even after hello succeeds)
+ * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS (default: 1; when 1, require CLI auth-status flip during OAuth stage)
+ * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E (default: 1; when 1, fail LLM OAuth canary if CLI status does not flip even after hello succeeds)
  * - AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS
  * - AGLIT_SMOKE_RESET_PROVIDER_AUTH (default: 1)
  * - AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH (default: 1)
@@ -3369,7 +3369,7 @@ async function runProviderOAuthLaunchCanary({
   const requireProviderLogin =
     getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN', 1, { min: 0, max: 1 }) === 1;
   const requireProviderLoginStatus =
-    getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS', 0, { min: 0, max: 1 }) === 1;
+    getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS', 1, { min: 0, max: 1 }) === 1;
   const requireRetryLaunch =
     getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH', 1, { min: 0, max: 1 }) === 1;
   const smokeUserData = (
@@ -5294,7 +5294,7 @@ async function runProviderOauthAndHelloViaChatCanary({
       if (!loginResult.loggedIn) {
         const evidence = getProviderEvidencePaths(providerId, loginResult.snapshot);
         const strictCliStatusAfterLlmE2E =
-          getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E', 0, {
+          getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E', 1, {
             min: 0,
             max: 1,
           }) === 1;

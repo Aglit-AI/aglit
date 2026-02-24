@@ -151,7 +151,8 @@ function getCanonicalNativeHostScriptPathForManifest(manifestPath) {
   const isDevManifest = manifestName.includes('.dev.json');
   const appName = isDevManifest ? 'Aglit AI (Dev)' : 'Aglit AI';
   const userDataPath = getDefaultUserDataPathForApp(appName);
-  const scriptName = process.platform === 'win32' ? 'chrome-native-host.bat' : 'chrome-native-host.sh';
+  const scriptName =
+    process.platform === 'win32' ? 'chrome-native-host.bat' : 'chrome-native-host.sh';
   return path.join(userDataPath, 'chrome-native-host', scriptName);
 }
 
@@ -190,7 +191,9 @@ function maybeRepairSmokeManifestLeak(smokeUserData) {
         }
         manifest.path = canonicalPath;
         fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
-        ok(`restored native host manifest path after smoke run: ${manifestPath} -> ${canonicalPath}`);
+        ok(
+          `restored native host manifest path after smoke run: ${manifestPath} -> ${canonicalPath}`
+        );
       } catch (error) {
         console.warn(
           `[smoke-prod-canary] WARN: Failed to repair native host manifest ${manifestPath}:`,
@@ -802,6 +805,12 @@ async function main() {
         ).trim(),
         AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: (
           process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E || '1'
+        ).trim(),
+        AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E: (
+          process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E || '1'
+        ).trim(),
+        AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS: (
+          process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS || '1'
         ).trim(),
         AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
           process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
