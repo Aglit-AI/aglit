@@ -4536,7 +4536,120 @@ function getProviderHelloCanaryEnvTimeout(providerId, keySuffix, fallbackMs) {
   return getEnvTimeoutMs(`AGLIT_SMOKE_PROVIDER_CHAT_${keySuffix}`, fallbackMs);
 }
 
-async function runProviderHelloCanary({ agentId, providerId }) {
+const PROVIDER_HELLO_FAILURE_PATTERNS = [
+  'setup is incomplete',
+  'complete sign-in',
+  'sign in required',
+  'login required',
+  'not authenticated',
+  'authentication required',
+  'sorry, something went wrong',
+  'please try again later',
+  'exited without returning a response',
+  'provider finished without returning any assistant response',
+  'provider invocation failed',
+  'timed out waiting',
+  'timeout waiting',
+  'no response',
+  'failed to',
+  'error:',
+  'oauth',
+];
+
+function findProviderHelloFailurePattern(text) {
+  const normalized = typeof text === 'string' ? text.trim().toLowerCase() : '';
+  if (!normalized) {
+    return '';
+  }
+  for (const pattern of PROVIDER_HELLO_FAILURE_PATTERNS) {
+    if (normalized.includes(pattern)) {
+      return pattern;
+    }
+  }
+  return '';
+}
+
+function extractProviderHelloResponseText(outputText) {
+  if (typeof outputText !== 'string') {
+    return '';
+  }
+  const trimmed = outputText.trim();
+  if (!trimmed) {
+    return '';
+  }
+  const responseSectionMatch = trimmed.match(/\*\*Response\*\*\s*([\s\S]+)/i);
+  if (responseSectionMatch && responseSectionMatch[1]) {
+    return responseSectionMatch[1].trim();
+  }
+  return trimmed;
+}
+
+function extractConversationEntryText(contentValue) {
+  if (typeof contentValue === 'string') {
+    return contentValue.trim();
+  }
+  if (!Array.isArray(contentValue)) {
+    return '';
+  }
+  return contentValue
+    .map(chunk => {
+      if (typeof chunk === 'string') {
+        return chunk;
+      }
+      if (chunk && typeof chunk === 'object' && typeof chunk.text === 'string') {
+        return chunk.text;
+      }
+      return '';
+    })
+    .filter(Boolean)
+    .join('\n')
+    .trim();
+}
+
+function readLastAssistantMessageFromSession({ smokeUserData, agentId, sessionId }) {
+  if (!smokeUserData || !agentId || !sessionId) {
+    return '';
+  }
+  const conversationPath = path.join(
+    smokeUserData,
+    'agents',
+    agentId,
+    'sessions',
+    sessionId,
+    'conversation.jsonl'
+  );
+  if (!fileExists(conversationPath)) {
+    return '';
+  }
+  let raw = '';
+  try {
+    raw = fs.readFileSync(conversationPath, 'utf8');
+  } catch {
+    return '';
+  }
+  const lines = raw
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(lines[i]);
+    } catch {
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== 'object' || parsed.role !== 'assistant') {
+      continue;
+    }
+    const text = extractConversationEntryText(parsed.content);
+    if (text) {
+      return text;
+    }
+  }
+  return '';
+}
+
+async function runProviderHelloCanary({ agentId, providerId, smokeUserData }) {
   const normalizedProvider = normalizeOAuthProviderId(providerId);
   if (!normalizedProvider) {
     fail(`provider hello canary requires a provider id (received "${providerId || ''}")`);
@@ -4573,7 +4686,7 @@ async function runProviderHelloCanary({ agentId, providerId }) {
               action: 'send_message',
               agent_id: agentId,
               provider: normalizedProvider,
-              message: `Reply with this exact token once: ${marker}`,
+              message: `Reply in one short sentence that starts with "hi" and includes this token exactly once: ${marker}`,
               await_response: true,
               x_aglit_ai_tool_reason: `Smoke: verify ${providerLabel} first chat message returns assistant output`,
             },
@@ -4603,44 +4716,6 @@ async function runProviderHelloCanary({ agentId, providerId }) {
         );
       }
 
-      const normalized = outputText.toLowerCase();
-      if (
-        normalized.includes('timed out waiting') ||
-        normalized.includes('timeout waiting') ||
-        normalized.includes('no response')
-      ) {
-        throw new Error(
-          `${providerLabel} hello canary saw timeout-like output on attempt ${attempt}/${attempts}. output="${outputText.slice(0, 500)}"`
-        );
-      }
-      const authFailurePatterns = [
-        'setup is incomplete',
-        'complete sign-in',
-        'sign in required',
-        'login required',
-        'not authenticated',
-        'authentication required',
-        'oauth',
-        'sorry, something went wrong',
-        'please try again later',
-      ];
-      if (authFailurePatterns.some(pattern => normalized.includes(pattern))) {
-        throw new Error(
-          `${providerLabel} hello canary saw auth/error output on attempt ${attempt}/${attempts}. output="${outputText.slice(
-            0,
-            700
-          )}"`
-        );
-      }
-      if (!outputText.includes(marker)) {
-        throw new Error(
-          `${providerLabel} hello canary missing marker "${marker}" on attempt ${attempt}/${attempts}. output="${outputText.slice(
-            0,
-            700
-          )}"`
-        );
-      }
-
       const meta = result && typeof result._meta === 'object' ? result._meta : null;
       const providerInMeta =
         meta && typeof meta.provider === 'string' ? meta.provider.trim().toLowerCase() : '';
@@ -4653,7 +4728,70 @@ async function runProviderHelloCanary({ agentId, providerId }) {
       const resolvedSessionId =
         meta && typeof meta.sessionId === 'string' && meta.sessionId.trim()
           ? meta.sessionId.trim()
-          : '';
+          : chatSessionId;
+      const responseText = extractProviderHelloResponseText(outputText);
+      if (!responseText) {
+        throw new Error(
+          `${providerLabel} hello canary could not extract assistant response text on attempt ${attempt}/${attempts}. output="${outputText.slice(
+            0,
+            700
+          )}"`
+        );
+      }
+      const outputFailurePattern =
+        findProviderHelloFailurePattern(responseText) ||
+        findProviderHelloFailurePattern(outputText);
+      if (outputFailurePattern) {
+        throw new Error(
+          `${providerLabel} hello canary saw error-like output on attempt ${attempt}/${attempts} (pattern="${outputFailurePattern}"). output="${outputText.slice(
+            0,
+            700
+          )}"`
+        );
+      }
+      if (!/\bhi\b/i.test(responseText)) {
+        throw new Error(
+          `${providerLabel} hello canary response did not include "hi" on attempt ${attempt}/${attempts}. response="${responseText.slice(
+            0,
+            700
+          )}"`
+        );
+      }
+      const assistantMessage = readLastAssistantMessageFromSession({
+        smokeUserData,
+        agentId,
+        sessionId: resolvedSessionId,
+      });
+      if (!assistantMessage) {
+        throw new Error(
+          `${providerLabel} hello canary could not find persisted assistant message in conversation log on attempt ${attempt}/${attempts}. sessionId=${resolvedSessionId}`
+        );
+      }
+      const assistantFailurePattern = findProviderHelloFailurePattern(assistantMessage);
+      if (assistantFailurePattern) {
+        throw new Error(
+          `${providerLabel} hello canary persisted assistant message looked like an error on attempt ${attempt}/${attempts} (pattern="${assistantFailurePattern}"). message="${assistantMessage.slice(
+            0,
+            700
+          )}"`
+        );
+      }
+      if (!assistantMessage.includes(marker)) {
+        throw new Error(
+          `${providerLabel} hello canary persisted assistant message missing marker "${marker}" on attempt ${attempt}/${attempts}. message="${assistantMessage.slice(
+            0,
+            700
+          )}"`
+        );
+      }
+      if (!/\bhi\b/i.test(assistantMessage)) {
+        throw new Error(
+          `${providerLabel} hello canary persisted assistant message did not include "hi" on attempt ${attempt}/${attempts}. message="${assistantMessage.slice(
+            0,
+            700
+          )}"`
+        );
+      }
       ok(
         `${providerLabel} hello canary attempt ${attempt}/${attempts} passed${
           resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
@@ -4678,7 +4816,7 @@ async function runProviderHelloCanary({ agentId, providerId }) {
   fail(lastFailureMessage);
 }
 
-async function runProviderHelloCanaries({ agentId, providerIds }) {
+async function runProviderHelloCanaries({ agentId, providerIds, smokeUserData }) {
   const enabled =
     getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E', 1, { min: 0, max: 1 }) === 1;
   if (!enabled) {
@@ -4697,7 +4835,7 @@ async function runProviderHelloCanaries({ agentId, providerIds }) {
     fail('provider hello canary requires at least one provider id');
   }
   for (const providerId of uniqueProviders) {
-    await runProviderHelloCanary({ agentId, providerId });
+    await runProviderHelloCanary({ agentId, providerId, smokeUserData });
   }
 }
 
@@ -5018,7 +5156,7 @@ async function runProviderOauthAndHelloViaChatCanary({
       }`
     );
 
-    await runProviderHelloCanary({ agentId, providerId });
+    await runProviderHelloCanary({ agentId, providerId, smokeUserData });
 
     if (requireProviderLogin) {
       const loginCompletionTimeoutMs = getEnvTimeoutMs(
@@ -5920,7 +6058,7 @@ async function main() {
       });
     }
     ok('starting provider hello chat canaries');
-    await runProviderHelloCanaries({ agentId, providerIds: oauthProviders });
+    await runProviderHelloCanaries({ agentId, providerIds: oauthProviders, smokeUserData });
   }
   ok('starting Yahoo browser canary');
   await runBrowserYahooCanary({ agentId });
