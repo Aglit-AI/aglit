@@ -259,6 +259,19 @@ function formatOpenAppsForSystemPrompt(openApps?: OpenAppInfo[] | null): string 
 }
 
 /**
+ * Format active terminal session hint for system prompt
+ */
+function formatTerminalHintForSystemPrompt(active?: boolean): string | null {
+  if (!active) {
+    return null;
+  }
+  return [
+    'User Action: The user opened an interactive terminal session.',
+    'Use p1_terminal (type/list) to interact with it when needed.',
+  ].join(' ');
+}
+
+/**
  * Format user info for inclusion in system prompt
  */
 function formatUserInfoForSystemPrompt(userInfo?: UserInfo | null): string | null {
@@ -499,6 +512,7 @@ export interface BuildSystemPromptOptions {
   memories?: string | null;
   currentTodos?: SessionTodoItem[] | null;
   openApps?: OpenAppInfo[] | null;
+  terminalSessionActive?: boolean;
   voiceMode?: boolean;
   voicePersonality?: VoicePersonality;
   userInfo?: UserInfo | null;
@@ -695,6 +709,7 @@ export function buildSystemPromptWithAssets(
   let memories: string | null | undefined;
   let currentTodos: SessionTodoItem[] | null | undefined;
   let openApps: OpenAppInfo[] | null | undefined;
+  let terminalSessionActive: boolean | undefined;
   let voiceMode: boolean | undefined;
   let voicePersonality: VoicePersonality | undefined;
   let userInfo: UserInfo | null | undefined;
@@ -710,6 +725,7 @@ export function buildSystemPromptWithAssets(
     memories = memoriesOrOptions.memories;
     currentTodos = memoriesOrOptions.currentTodos;
     openApps = memoriesOrOptions.openApps;
+    terminalSessionActive = memoriesOrOptions.terminalSessionActive;
     voiceMode = memoriesOrOptions.voiceMode;
     voicePersonality = memoriesOrOptions.voicePersonality;
     userInfo = memoriesOrOptions.userInfo;
@@ -726,6 +742,7 @@ export function buildSystemPromptWithAssets(
   const factsSection = formatFactsForSystemPrompt(agent.facts);
   const todosSection = formatTodosForSystemPrompt(currentTodos);
   const openAppsSection = formatOpenAppsForSystemPrompt(openApps);
+  const terminalHintSection = formatTerminalHintForSystemPrompt(terminalSessionActive);
   const userInfoSection = formatUserInfoForSystemPrompt(userInfo);
   const avatarTraitsSection = formatAvatarTraitsForSystemPrompt(agent);
 
@@ -919,6 +936,9 @@ export function buildSystemPromptWithAssets(
   // Add open applications if available (filtered by security settings)
   if (openAppsSection) {
     parts.push(openAppsSection);
+  }
+  if (terminalHintSection) {
+    parts.push(terminalHintSection);
   }
 
   parts.push(sessionCompletionGuidance);

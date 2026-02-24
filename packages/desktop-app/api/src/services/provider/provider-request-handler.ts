@@ -436,6 +436,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     systemSettingsService,
     toolsProviderService,
     desktopService,
+    terminalService,
     desktopAppProfileService,
     browserProfileService,
     terminalProfileService,
@@ -2342,6 +2343,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let currentTodos: any[] = [];
       let openApps: OpenAppInfo[] = [];
       let userInfo: UserInfo | null = null;
+      let terminalSessionActive = false;
 
       if (prewarm === true) {
         // Prewarm mode: skip all context building for minimal latency
@@ -2388,6 +2390,19 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         currentTodos = todoItems.filter(item => item.type === 'todo');
         openApps = _openApps;
         userInfo = _userInfo;
+        if (terminalService && actualSessionId) {
+          try {
+            const sessions = terminalService.listSessions();
+            terminalSessionActive = sessions.some(
+              session =>
+                session.sessionId === actualSessionId &&
+                session.isActive &&
+                (!session.agentId || session.agentId === agentId)
+            );
+          } catch (error) {
+            verboseLog('⚠️ [ProviderRequestHandler] Failed to inspect terminal sessions:', error);
+          }
+        }
         endParallelContext();
       }
 
@@ -2528,6 +2543,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
               memories: memoryText,
               currentTodos,
               openApps: openApps.length > 0 ? openApps : null,
+              terminalSessionActive,
               voiceMode: voiceMode === true,
               voicePersonality: voicePersonality ?? 'casual',
               userInfo,

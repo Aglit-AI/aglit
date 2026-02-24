@@ -1,0 +1,150 @@
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+
+import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
+
+import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
+import { Dialog } from '../../Dialog';
+import {
+  InteractiveTerminal,
+  type TerminalSessionDescriptor,
+  type TerminalStreamStatus,
+} from '../../terminal/InteractiveTerminal';
+
+type TerminalMirroringDialogProps = {
+  isOpen: boolean;
+  isPublicLayout: boolean;
+  targetSessionId: string | null;
+  ensureSessionId?: () => Promise<string | null>;
+  agentId: string | null;
+  allowSessionActions: boolean;
+  showInfo: (message: string) => void;
+  executeTool: <TToolId extends TypedToolId, TArgs extends ToolInput<TToolId>>(
+    options: ExecuteToolOptions<TToolId, TArgs>
+  ) => Promise<ToolExecutionResult<InferToolOutput<TToolId, TArgs>>>;
+  onClose: () => void;
+  useUniversalWindowedSizing: boolean;
+};
+
+export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
+  isOpen,
+  isPublicLayout,
+  targetSessionId,
+  ensureSessionId,
+  agentId,
+  allowSessionActions,
+  showInfo,
+  executeTool,
+  onClose,
+  useUniversalWindowedSizing,
+}: TerminalMirroringDialogProps) {
+  const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(targetSessionId);
+  const terminalSessionRef = useRef<TerminalSessionDescriptor | null>(null);
+  const [terminalLaunchKey, setTerminalLaunchKey] = useState(0);
+  const [terminalStatus, setTerminalStatus] = useState<TerminalStreamStatus | null>(null);
+
+  useEffect(() => {
+    setResolvedSessionId(targetSessionId);
+  }, [targetSessionId]);
+
+  const dialogTitle = useMemo(() => {
+    return 'Terminal';
+  }, []);
+
+  const launchTerminal = useCallback(async () => {
+    if (terminalSessionRef.current) {
+      return terminalSessionRef.current;
+    }
+    const sessionId = resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
+    if (!sessionId) {
+      throw new Error('No active session to open the terminal.');
+    }
+    if (!allowSessionActions) {
+      throw new Error('Terminal access is not available for this session.');
+    }
+    if (resolvedSessionId !== sessionId) {
+      setResolvedSessionId(sessionId);
+    }
+
+    const result = await executeTool({
+      toolName: 'p1_terminal',
+      args: {
+        action: 'open',
+      },
+      agentId: agentId ?? undefined,
+      sessionId,
+      x_aglit_ai_tool_reason: 'UI: Open terminal stream',
+      userInitiated: true,
+    });
+
+    if (!result.success || !result.data) {
+      throw new Error(result.error || 'Unable to open the terminal.');
+    }
+
+    const data = result.data as {
+      windowId?: string;
+      sessionId?: string;
+    };
+    const outputSessionId =
+      typeof data.sessionId === 'string' && data.sessionId.trim().length > 0
+        ? data.sessionId.trim()
+        : sessionId;
+    const windowId =
+      typeof data.windowId === 'string' && data.windowId.trim().length > 0
+        ? data.windowId.trim()
+        : outputSessionId;
+
+    const descriptor: TerminalSessionDescriptor = {
+      sessionId: outputSessionId,
+      streamId: windowId,
+      terminalSessionId: windowId,
+      agentId: agentId ?? null,
+    };
+    terminalSessionRef.current = descriptor;
+    return descriptor;
+  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId]);
+
+  const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
+    setTerminalStatus(status);
+    if (status === 'ended' || status === 'completed' || status === 'error') {
+      terminalSessionRef.current = null;
+      setTerminalLaunchKey(prev => prev + 1);
+    }
+  }, []);
+
+  const handleClose = useCallback(() => {
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!terminalStatus || terminalStatus !== 'error') return;
+    showInfo('Terminal session ended. Open again to restart.');
+  }, [showInfo, terminalStatus]);
+
+  if (!isPublicLayout) {
+    return null;
+  }
+
+  return (
+    <Dialog
+      isOpen={isOpen}
+      onClose={handleClose}
+      title={dialogTitle}
+      maxWidth={useUniversalWindowedSizing ? '5xl' : '4xl'}
+      showHeaderIcon={false}
+    >
+      <div className="h-[70vh] min-h-[420px]">
+        <InteractiveTerminal
+          key={`remote-terminal-${terminalLaunchKey}`}
+          launchTerminal={launchTerminal}
+          autoLaunch
+          title={dialogTitle}
+          onStatusChange={handleTerminalStatusChange}
+          inline
+          showControls={false}
+          showWrapper={false}
+          metadata={{ surface: 'remote-chat', userInitiated: true }}
+        />
+      </div>
+    </Dialog>
+  );
+});

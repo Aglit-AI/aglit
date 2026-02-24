@@ -1,6 +1,6 @@
 import { memo, useCallback, useState } from 'react';
 
-import { Bot, Brain, Maximize2, Monitor, Settings } from 'lucide-react';
+import { Bot, Brain, Maximize2, Monitor, Settings, Terminal } from 'lucide-react';
 
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
@@ -30,6 +30,8 @@ type DesktopChatHeaderBarProps = {
   onOpenMemory?: () => void;
   onOpenComputer?: () => void;
   computerDisabled?: boolean;
+  onOpenTerminal?: () => void;
+  terminalDisabled?: boolean;
   onExpand?: () => void;
 };
 
@@ -52,6 +54,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onOpenMemory,
   onOpenComputer,
   computerDisabled = false,
+  onOpenTerminal,
+  terminalDisabled = false,
   onExpand,
 }: DesktopChatHeaderBarProps) {
   const avatarSrc = agent?.picture || null;
@@ -234,6 +238,21 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 <Settings className="h-4 w-4" />
               </button>
             ) : null}
+            {onOpenTerminal ? (
+              <button
+                type="button"
+                onClick={onOpenTerminal}
+                disabled={terminalDisabled}
+                className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
+                  terminalDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''
+                }`}
+                title="Open terminal"
+                aria-label="Open terminal"
+                style={noDrag}
+              >
+                <Terminal className="h-4 w-4" />
+              </button>
+            ) : null}
             {onOpenComputer ? (
               <button
                 type="button"
@@ -396,6 +415,8 @@ export function DesktopChatHeader({
   onOpenSettings: externalOpenSettings,
   onOpenComputer,
   computerDisabled,
+  onOpenTerminal,
+  terminalDisabled,
   autopilotEnabled,
   onAutopilotToggle,
 }: DesktopChatHeaderProps) {
@@ -458,6 +479,8 @@ export function DesktopChatHeader({
         onOpenMemory={handleOpenMemory}
         onOpenComputer={onOpenComputer}
         computerDisabled={computerDisabled}
+        onOpenTerminal={onOpenTerminal}
+        terminalDisabled={terminalDisabled}
         onExpand={onExpand}
       />
 

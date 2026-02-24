@@ -119,6 +119,7 @@ import { DesktopChatHeader } from './DesktopChatHeader';
 import { DesktopMirroringDialog } from './DesktopMirroringDialog';
 import { ProviderQuotaDialog } from './ProviderQuotaDialog';
 import { ProviderReloginDialog } from './ProviderReloginDialog';
+import { TerminalMirroringDialog } from './TerminalMirroringDialog';
 import { useChatSettingsStore } from './chatSettingsStore';
 import type { ChatDialogProps } from './types';
 import { useAutoApproveHandler } from './useAutoApproveHandler';
@@ -5091,6 +5092,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [orderedStreams]);
 
   const [computerDialogOpen, setComputerDialogOpen] = useState(false);
+  const [terminalDialogOpen, setTerminalDialogOpen] = useState(false);
 
   const pendingDesktopOpenRef = useRef(false);
   const pendingDesktopTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -5190,6 +5192,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ensureSessionForVoice,
     executeTool,
     openLiveStreamWithTracking,
+    sessionForTimeline.id,
+    sessionId,
+    sessionIdForStreams,
+    showInfo,
+  ]);
+
+  const handleOpenTerminal = useCallback(async () => {
+    const ensuredSessionId =
+      resolveStreamSessionId(sessionIdForStreams, sessionForTimeline.id, sessionId) ??
+      (await ensureSessionForVoice());
+    const targetSessionId = ensuredSessionId ?? null;
+    if (!targetSessionId) {
+      showInfo('No active session to open the terminal.');
+      return;
+    }
+    setTerminalDialogOpen(true);
+    if (!allowSessionActions) {
+      showInfo('Terminal access is not available for this session.');
+    }
+  }, [
+    allowSessionActions,
+    ensureSessionForVoice,
     sessionForTimeline.id,
     sessionId,
     sessionIdForStreams,
@@ -5710,6 +5734,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           onOpenSettings={handleOpenSettings}
           onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
           computerDisabled={!desktopStream && !allowSessionActions}
+          onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
+          terminalDisabled={!allowSessionActions}
         />
       ) : null}
 
@@ -6483,6 +6509,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         useUniversalWindowedSizing={useUniversalWindowedSizing}
       />
     ) : null;
+  const terminalStreamDialog =
+    terminalDialogOpen && isPublicLayout ? (
+      <TerminalMirroringDialog
+        isOpen={true}
+        isPublicLayout={isPublicLayout}
+        targetSessionId={resolveStreamSessionId(
+          sessionIdForStreams,
+          sessionForTimeline.id,
+          sessionId
+        )}
+        agentId={agentId ?? null}
+        allowSessionActions={allowSessionActions}
+        showInfo={showInfo}
+        executeTool={executeTool}
+        ensureSessionId={ensureSessionForVoice}
+        onClose={() => setTerminalDialogOpen(false)}
+        useUniversalWindowedSizing={useUniversalWindowedSizing}
+      />
+    ) : null;
 
   useEffect(() => {
     if (!computerDialogOpen) return;
@@ -6555,6 +6600,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           {autopilotConfirmDialog}
           {settingsDialogPortal}
           {computerStreamDialog}
+          {terminalStreamDialog}
           {/* Tool execution dialog from todo Done pill */}
           {todoSelectedExecution && (
             <ToolDetailDialog

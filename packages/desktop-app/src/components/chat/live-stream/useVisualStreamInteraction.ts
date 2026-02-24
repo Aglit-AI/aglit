@@ -88,6 +88,15 @@ export interface UseVisualStreamInteractionResult {
 }
 
 // ============================================================================
+// Timing helpers
+// ============================================================================
+
+const logInteractionTiming = (label: string, startedAt: number, meta?: Record<string, unknown>) => {
+  const elapsedMs = Math.max(0, performance.now() - startedAt);
+  console.info(`[VisualStreamInteraction] ${label} took ${elapsedMs.toFixed(1)}ms`, meta ?? {});
+};
+
+// ============================================================================
 // Helper: Determine stream type from appId
 // ============================================================================
 
@@ -168,21 +177,29 @@ export function useVisualStreamInteraction({
             : typeof tabId === 'number'
               ? String(tabId)
               : undefined;
-        await executeTool({
-          toolName: 'p1_browser',
-          args: {
-            action: 'click',
-            x: normalizedX,
-            y: normalizedY,
+        const startedAt = performance.now();
+        try {
+          await executeTool({
+            toolName: 'p1_browser',
+            args: {
+              action: 'click',
+              x: normalizedX,
+              y: normalizedY,
+              clickType,
+              ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+              ...(typeof tabId === 'number' ? { tabId } : {}),
+            },
+            agentId,
+            sessionId,
+            x_aglit_ai_tool_reason: 'UI: User click on live stream',
+            userInitiated: true,
+          });
+        } finally {
+          logInteractionTiming('browser click', startedAt, {
+            streamType,
             clickType,
-            ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
-            ...(typeof tabId === 'number' ? { tabId } : {}),
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: 'UI: User click on live stream',
-          userInitiated: true,
-        });
+          });
+        }
         return;
       }
 
@@ -191,6 +208,7 @@ export function useVisualStreamInteraction({
       // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
+      const startedAt = performance.now();
       try {
         await executeTool({
           toolName: 'p1_desktop',
@@ -210,6 +228,11 @@ export function useVisualStreamInteraction({
       } catch (error) {
         console.error('[VisualStreamInteraction] Click failed:', error);
         throw error;
+      } finally {
+        logInteractionTiming('desktop click', startedAt, {
+          streamType,
+          clickType,
+        });
       }
     },
     [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
@@ -245,24 +268,32 @@ export function useVisualStreamInteraction({
             : typeof tabId === 'number'
               ? String(tabId)
               : undefined;
-        await executeTool({
-          toolName: 'p1_browser',
-          args: {
-            action: 'scroll',
-            deltaX,
-            deltaY,
-            x,
-            y,
-            ...(derivedDirection ? { direction: derivedDirection } : {}),
-            ...(scrollAmount ? { amount: scrollAmount } : {}),
-            ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
-            ...(typeof tabId === 'number' ? { tabId } : {}),
-          },
-          agentId,
-          sessionId,
-          x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
-          userInitiated: true,
-        });
+        const startedAt = performance.now();
+        try {
+          await executeTool({
+            toolName: 'p1_browser',
+            args: {
+              action: 'scroll',
+              deltaX,
+              deltaY,
+              x,
+              y,
+              ...(derivedDirection ? { direction: derivedDirection } : {}),
+              ...(scrollAmount ? { amount: scrollAmount } : {}),
+              ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
+              ...(typeof tabId === 'number' ? { tabId } : {}),
+            },
+            agentId,
+            sessionId,
+            x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
+            userInitiated: true,
+          });
+        } finally {
+          logInteractionTiming('browser scroll', startedAt, {
+            streamType,
+            direction: derivedDirection,
+          });
+        }
         return;
       }
 
@@ -271,6 +302,7 @@ export function useVisualStreamInteraction({
       // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
+      const startedAt = performance.now();
       try {
         await executeTool({
           toolName: 'p1_desktop',
@@ -291,6 +323,11 @@ export function useVisualStreamInteraction({
       } catch (error) {
         console.error('[VisualStreamInteraction] Scroll failed:', error);
         throw error;
+      } finally {
+        logInteractionTiming('desktop scroll', startedAt, {
+          streamType,
+          direction: derivedDirection,
+        });
       }
     },
     [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
@@ -311,6 +348,7 @@ export function useVisualStreamInteraction({
             : typeof tabId === 'number'
               ? String(tabId)
               : undefined;
+        const startedAt = performance.now();
         try {
           await executeTool({
             toolName: 'p1_browser',
@@ -328,6 +366,11 @@ export function useVisualStreamInteraction({
         } catch (error) {
           console.error('[VisualStreamInteraction] Browser type failed:', error);
           throw error;
+        } finally {
+          logInteractionTiming('browser type', startedAt, {
+            streamType,
+            textLength: text.length,
+          });
         }
         return;
       }
@@ -340,6 +383,7 @@ export function useVisualStreamInteraction({
       // Parse windowId to number if present (p1_desktop expects number)
       const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
 
+      const startedAt = performance.now();
       try {
         await executeTool({
           toolName: 'p1_desktop',
@@ -357,6 +401,11 @@ export function useVisualStreamInteraction({
       } catch (error) {
         console.error('[VisualStreamInteraction] Type failed:', error);
         throw error;
+      } finally {
+        logInteractionTiming('desktop type', startedAt, {
+          streamType,
+          textLength: text.length,
+        });
       }
     },
     [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
