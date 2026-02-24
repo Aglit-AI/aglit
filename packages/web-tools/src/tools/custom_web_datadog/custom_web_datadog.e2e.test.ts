@@ -602,6 +602,36 @@ async function main() {
           if (!r.needsUserAction && !r.url) {
             throw new Error('create_error_rate_dashboard_api: expected created dashboard URL');
           }
+          if (!r.needsUserAction) {
+            const data = getActionData(r);
+            const dashboardValidation = data?.dashboardDataValidation as
+              | Record<string, unknown>
+              | undefined;
+            const providerErrorRateQuery = dashboardValidation?.providerErrorRateQuery as
+              | Record<string, unknown>
+              | undefined;
+            const totalPoints = Number(providerErrorRateQuery?.totalPoints);
+            if (!providerErrorRateQuery || Number.isNaN(totalPoints)) {
+              throw new Error(
+                'create_error_rate_dashboard_api: expected dashboardDataValidation.providerErrorRateQuery'
+              );
+            }
+            if (!providerErrorRateQuery.ok && providerErrorRateQuery.ok !== true) {
+              throw new Error(
+                'create_error_rate_dashboard_api: expected dashboard provider error query validation to be ok'
+              );
+            }
+            if (totalPoints <= 0) {
+              throw new Error(
+                'create_error_rate_dashboard_api: expected provider-error query to return data points'
+              );
+            }
+            if (providerErrorRateQuery?.hasAnyPoints !== true) {
+              throw new Error(
+                'create_error_rate_dashboard_api: expected dashboard validation to indicate hasAnyPoints'
+              );
+            }
+          }
         },
         mutating: true,
       },

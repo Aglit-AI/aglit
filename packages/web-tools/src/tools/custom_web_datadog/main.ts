@@ -29,6 +29,7 @@ const DEFAULT_WAIT_MS = 1500;
 const MAX_WAIT_MS = 10_000;
 const MAX_SCRIPT_TIMEOUT_MS = 30_000;
 const DATADOG_API_TIMEOUT_MS = 15_000;
+const DEFAULT_QUERY_WINDOW_SECONDS = 3600;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -739,6 +740,68 @@ const sanitizeDatadogApiResponse = (body: unknown): unknown => {
   return safeBody;
 };
 
+const summarizeDatadogSeries = (
+  body: unknown,
+  query: string,
+  from: number,
+  to: number
+): Record<string, unknown> => {
+  const safeBody = (
+    typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : null
+  ) as Record<string, unknown> | null;
+  const status = parseString(safeBody?.status) || 'unknown';
+  const series = Array.isArray(safeBody?.series) ? (safeBody?.series as unknown[]) : [];
+  const summary = series.reduce<{ seriesCount: number; totalPoints: number }>(
+    (acc, entry) => {
+      if (!entry || typeof entry !== 'object') return acc;
+      const pointList = Array.isArray((entry as Record<string, unknown>).pointlist)
+        ? ((entry as Record<string, unknown>).pointlist as unknown[])
+        : [];
+      const count = pointList.filter(point => Array.isArray(point)).length;
+      return {
+        seriesCount: acc.seriesCount + 1,
+        totalPoints: acc.totalPoints + count,
+      };
+    },
+    { seriesCount: 0, totalPoints: 0 }
+  );
+
+  return {
+    status,
+    query,
+    from,
+    to,
+    seriesCount: summary.seriesCount,
+    totalPoints: summary.totalPoints,
+    hasAnyPoints: summary.totalPoints > 0,
+  };
+};
+
+const queryDatadogMetricsSummary = async (
+  nav: NavigationResult,
+  query: string,
+  fromSecondsAgo: number,
+  toSecondsAgo: number
+): Promise<Record<string, unknown>> => {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const fromSec = nowSec - Math.max(fromSecondsAgo, toSecondsAgo + 60);
+  const toSec = nowSec - Math.max(0, toSecondsAgo);
+  const queryPath = `/api/v1/query?from=${encodeURIComponent(String(fromSec))}&to=${encodeURIComponent(String(toSec))}&query=${encodeURIComponent(query)}`;
+  const queryResult = await runDatadogApiRequest(
+    nav.windowId,
+    nav.tabId,
+    { method: 'GET', path: queryPath },
+    `Query Datadog provider-error metrics for dashboard validation`
+  );
+  const body = (queryResult as { body?: unknown } | null)?.body;
+  return {
+    ...summarizeDatadogSeries(body, query, fromSec, toSec),
+    ok: Boolean((queryResult as { ok?: unknown } | null)?.ok),
+    status: parseString((queryResult as { status?: unknown } | null)?.status) || 'unknown',
+    secretPreview: (queryResult as { secretPreview?: unknown } | null)?.secretPreview,
+  };
+};
+
 const summarizeDatadogKeys = (raw: unknown): Array<Record<string, unknown>> => {
   const body = (
     typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
@@ -1255,6 +1318,13 @@ const run = async () => {
           : undefined;
         if (createdDashboardUrl) {
           data.actionUrl = createdDashboardUrl;
+          data.dashboardCreate = {
+            ok: true,
+            status: (dashboardApiCreate as any).status,
+            dashboardTitle,
+            dashboardId: dashboardIdRaw,
+            dashboardUrl: createdDashboardUrl,
+          };
           logs.push(`Dashboard created via API: ${createdDashboardUrl}`);
           await navigateTo(
             createdDashboardUrl,
@@ -1263,6 +1333,45 @@ const run = async () => {
           );
         } else {
           logs.push('Dashboard API create succeeded but response did not include a dashboard URL.');
+          data.dashboardCreate = {
+            ok: true,
+            status: (dashboardApiCreate as any).status,
+            dashboardTitle,
+            dashboardId: dashboardIdRaw,
+            dashboardUrl: null,
+          };
+        }
+
+        const dashboardQueryValidation = await queryDatadogMetricsSummary(
+          nav,
+          PROVIDER_ERROR_RATE_QUERY,
+          DEFAULT_QUERY_WINDOW_SECONDS,
+          0
+        );
+        data.dashboardDataValidation = {
+          providerErrorRateQuery: dashboardQueryValidation,
+        };
+        if (!(dashboardQueryValidation as { ok?: unknown })?.ok) {
+          setNeedsUserAction(
+            data,
+            'Datadog dashboard data validation failed; query API returned an error while verifying data.',
+            logs,
+            'create_error_rate_dashboard_api'
+          );
+        } else if (
+          (dashboardQueryValidation as { totalPoints?: unknown })?.totalPoints === undefined ||
+          Number((dashboardQueryValidation as { totalPoints?: number }).totalPoints) <= 0
+        ) {
+          setNeedsUserAction(
+            data,
+            'Datadog dashboard created, but provider-error query returned no data points in the last hour.',
+            logs,
+            'create_error_rate_dashboard_api'
+          );
+        } else {
+          logs.push(
+            `Dashboard validation found ${String((dashboardQueryValidation as { totalPoints?: number }).totalPoints)} provider-error points in ${DEFAULT_QUERY_WINDOW_SECONDS}s window.`
+          );
         }
       } else {
         logs.push(
