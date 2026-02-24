@@ -1899,15 +1899,104 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         stderrLineBuffer = '';
       };
 
+      const buildProviderErrorLogPayload = (eventType: string, event: Record<string, unknown>) => {
+        const provider =
+          typeof event.provider === 'string' ? event.provider : effectiveProviderForAgent;
+        const model = typeof event.model === 'string' ? event.model : effectiveModelForAgent;
+
+        const eventMessage =
+          typeof event.message === 'string' ? sanitizeProviderErrorDetail(event.message) : null;
+        const eventDetails =
+          event.details !== null &&
+          typeof event.details === 'object' &&
+          !Array.isArray(event.details)
+            ? (event.details as Record<string, unknown>)
+            : null;
+        const detailFromEvent = eventDetails ? extractProviderErrorDetail(eventDetails) : null;
+        const fallbackDetail =
+          detailFromEvent ??
+          (providerErrorDetailHint ? sanitizeProviderErrorDetail(providerErrorDetailHint) : null) ??
+          null;
+        const reason =
+          eventMessage && !isGenericProviderErrorMessage(eventMessage)
+            ? eventMessage
+            : fallbackDetail;
+
+        const toolNameCandidate =
+          typeof event.toolName === 'string' && event.toolName.trim()
+            ? event.toolName.trim()
+            : eventDetails &&
+                typeof eventDetails.toolName === 'string' &&
+                eventDetails.toolName.trim()
+              ? eventDetails.toolName.trim()
+              : undefined;
+
+        const attributes: Record<string, unknown> = {
+          event_type: eventType,
+          provider: provider ?? undefined,
+          model: model ?? undefined,
+          session_id: actualSessionId ?? undefined,
+          agent_id: agentId ?? undefined,
+          stream_id: registryStreamId ?? undefined,
+        };
+
+        if (toolNameCandidate) {
+          attributes.tool_name = toolNameCandidate;
+        }
+
+        if (reason) {
+          attributes.reason = reason;
+        }
+
+        if (eventDetails) {
+          const detailKeys = [
+            'code',
+            'status',
+            'reason',
+            'detail',
+            'exitCode',
+            'signal',
+            'retryCount',
+            'softTimeoutMs',
+            'maxRetries',
+            'error',
+            'capturedAt',
+          ] as const;
+          for (const key of detailKeys) {
+            const detailValue = eventDetails[key];
+            if (
+              typeof detailValue === 'string' ||
+              typeof detailValue === 'number' ||
+              typeof detailValue === 'boolean'
+            ) {
+              attributes[`detail_${String(key)}`] =
+                typeof detailValue === 'string'
+                  ? sanitizeProviderErrorDetail(detailValue)
+                  : detailValue;
+            }
+          }
+        }
+
+        const messageBase = `${eventType}: ${reason || 'provider invocation failed'}`
+          .slice(0, 240)
+          .trim();
+
+        return {
+          message: `[desktop-api] ${messageBase}`,
+          attributes,
+        };
+      };
+
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
-        const eventType = event?.type;
+        const eventType = typeof event?.type === 'string' ? event.type : undefined;
 
         if (
           eventType === 'provider_error' ||
           eventType === 'provider_quota_exceeded' ||
           eventType === 'tool_error'
         ) {
+          const providerLog = buildProviderErrorLogPayload(eventType, event);
           const metricName =
             eventType === 'tool_error'
               ? 'aglit.desktop_api.chat.tool_error'
@@ -1938,6 +2027,23 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 type: 'count',
                 value: 1,
                 tags: metricTags,
+              },
+            ],
+            logs: [
+              {
+                message: providerLog.message,
+                level: 'error',
+                tags: [
+                  'source:desktop-api',
+                  `event_type:${eventType}`,
+                  ...(providerLog.attributes.provider
+                    ? [`provider:${providerLog.attributes.provider}`]
+                    : []),
+                  ...(providerLog.attributes.model
+                    ? [`model:${providerLog.attributes.model}`]
+                    : []),
+                ],
+                attributes: providerLog.attributes,
               },
             ],
           });
@@ -2039,12 +2145,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             mode: focusMode,
           });
           if (!focusResult.opened) {
-            console.warn('⚠️ [ProviderInvocationRouter] Requested session focus but deep link open failed:', {
-              agentId,
-              sessionId: actualSessionId,
-              deepLinkUrl: focusResult.deepLinkUrl,
-              error: focusResult.error ?? 'unknown',
-            });
+            console.warn(
+              '⚠️ [ProviderInvocationRouter] Requested session focus but deep link open failed:',
+              {
+                agentId,
+                sessionId: actualSessionId,
+                deepLinkUrl: focusResult.deepLinkUrl,
+                error: focusResult.error ?? 'unknown',
+              }
+            );
           }
           safeWrite({
             type: 'session_focus',
@@ -2056,7 +2165,10 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             ...(focusResult.error ? { error: focusResult.error } : {}),
           });
         } catch (focusError) {
-          console.warn('⚠️ [ProviderInvocationRouter] Failed to open focused session deep link:', focusError);
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to open focused session deep link:',
+            focusError
+          );
         }
       }
 

@@ -338,7 +338,8 @@ export async function createApp(
           tags,
         });
       }
-      if (status >= 400) {
+      const isErrorStatus = status >= 400;
+      if (isErrorStatus) {
         metrics.push({
           metric: 'aglit.desktop_api.request.error',
           type: 'count' as const,
@@ -373,21 +374,20 @@ export async function createApp(
       void telemetryProxy.send({
         source: 'desktop-api',
         metrics,
-        logs:
-          status >= 500
-            ? [
-                {
-                  message: `[desktop-api] ${req.method} ${route} ${status} ${durationMs}ms`,
-                  level: 'error',
-                  tags,
-                  attributes: {
-                    status,
-                    duration_ms: durationMs,
-                    error_message: capturedErrorMessage ?? undefined,
-                  },
+        logs: isErrorStatus
+          ? [
+              {
+                message: `[desktop-api] ${req.method} ${route} ${status} ${durationMs}ms`,
+                level: 'error',
+                tags,
+                attributes: {
+                  status,
+                  duration_ms: durationMs,
+                  error_message: capturedErrorMessage ?? undefined,
                 },
-              ]
-            : [],
+              },
+            ]
+          : [],
       });
     });
 
