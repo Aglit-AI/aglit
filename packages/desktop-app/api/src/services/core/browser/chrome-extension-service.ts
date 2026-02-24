@@ -1118,10 +1118,22 @@ export class ChromeExtensionService {
         return port;
       }
 
+      if (this.isTrustedAglitUserDataPath(probe.userDataPath)) {
+        console.warn(
+          '⚠️ [ChromeExtensionService] Native host port file points to a different trusted Aglit userData path; using cross-install fallback',
+          {
+            port,
+            expectedUserDataPath,
+            discoveredUserDataPath: probe.userDataPath,
+            expectedRuntimeNodePath,
+            discoveredRuntimeNodePath: probe.runtimeNodePath ?? null,
+          }
+        );
+        return port;
+      }
+
       console.warn(
-        this.isTrustedAglitUserDataPath(probe.userDataPath)
-          ? '⚠️ [ChromeExtensionService] Native host port file points to a different app installation; rejecting fallback'
-          : '⚠️ [ChromeExtensionService] Native host port file points to an untrusted userData path:',
+        '⚠️ [ChromeExtensionService] Native host port file points to an untrusted userData path:',
         {
           port,
           expectedUserDataPath,
@@ -1194,7 +1206,7 @@ export class ChromeExtensionService {
 
           if (!this.isProbeFromCurrentInstallation(onlyMatch.probe, expectedRuntimeNodePath)) {
             console.warn(
-              '⚠️ [ChromeExtensionService] Ignoring preferred native host from different app installation',
+              '⚠️ [ChromeExtensionService] Using preferred native host from trusted cross-installation fallback',
               {
                 expectedUserDataPath,
                 discoveredUserDataPath: onlyMatch.probe.userDataPath,
@@ -1203,7 +1215,8 @@ export class ChromeExtensionService {
                 port: onlyMatch.port,
               }
             );
-            return null;
+            this.persistNativeHostPort(portFile, onlyMatch.port);
+            return onlyMatch.port;
           }
 
           console.warn(
@@ -1345,7 +1358,7 @@ export class ChromeExtensionService {
 
         if (!this.isProbeFromCurrentInstallation(onlyMatch.probe, expectedRuntimeNodePath)) {
           console.warn(
-            '⚠️ [ChromeExtensionService] Ignoring fallback native host from different app installation',
+            '⚠️ [ChromeExtensionService] Using fallback native host from trusted cross-installation fallback',
             {
               expectedUserDataPath,
               discoveredUserDataPath: onlyMatch.probe.userDataPath,
@@ -1354,7 +1367,12 @@ export class ChromeExtensionService {
               port: onlyMatch.port,
             }
           );
-          return null;
+          console.warn(
+            '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
+            onlyMatch.port
+          );
+          this.persistNativeHostPort(portFile, onlyMatch.port);
+          return onlyMatch.port;
         }
 
         console.warn(

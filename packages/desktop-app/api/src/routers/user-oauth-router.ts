@@ -304,29 +304,20 @@ export class UserOAuthRouter {
 
           return updatedSession;
         } else {
-          // If refresh fails with 401, the refresh token is definitely invalid
-          if (refreshResponse.status === 401) {
-            // Mark session as inactive and trigger cleanup for this specific session
-            const expiredSession: UserOAuthSession = {
-              ...session,
-              session: {
-                ...session.session,
-                isActive: false,
-                lastActivity: now.toISOString(),
-              },
-            };
-
-            if (this.unifiedStorage) {
-              this.unifiedStorage = OAuthStorageHelper.removeSession(
-                this.unifiedStorage,
-                session.sessionId
-              );
-              await this.persistUnifiedStorage();
-            }
-
-            return expiredSession;
+          let responseBody = '';
+          try {
+            responseBody = await refreshResponse.text();
+          } catch {
+            responseBody = '';
           }
-          // For other errors (network, server issues), keep the session alive
+
+          // Keep local session data on refresh failures. We have seen transient backend/provider
+          // failures return 401 even when user session data is still valid, and auto-deleting the
+          // session forces an unnecessary logout.
+          console.warn('⚠️ [UserOAuth] Access token refresh failed; preserving local session', {
+            status: refreshResponse.status,
+            hasBody: responseBody.length > 0,
+          });
         }
       } catch {
         // Don't mark session as inactive on network errors - these are temporary

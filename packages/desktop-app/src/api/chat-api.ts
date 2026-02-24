@@ -136,6 +136,7 @@ export interface InitSessionParams {
   forkSessionId?: string;
   context?: string;
   userInitiated?: boolean;
+  focus?: boolean;
 }
 
 export interface InitSessionResponse {
@@ -695,7 +696,7 @@ export class ChatAPI {
    * The server handles routing to the appropriate agent handler.
    */
   async initSession(params: InitSessionParams): Promise<InitSessionResponse> {
-    const { agentId, provider, model, forkSessionId, context, userInitiated } = params;
+    const { agentId, provider, model, forkSessionId, context, userInitiated, focus } = params;
 
     // Validate agent ID
     if (!agentId || agentId.trim().length === 0) {
@@ -714,6 +715,7 @@ export class ChatAPI {
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
+    if (typeof focus === 'boolean') body.focus = focus;
 
     const response = await makeRequest<InitSessionResponse>(this.context, 'POST', path, body);
 

@@ -117,6 +117,9 @@ components:
         userInitiated:
           type: boolean
           description: True when the session was initiated directly by a user in the UI
+        focus:
+          type: boolean
+          description: If true, open/focus the created session in the desktop app via deep link
 
     InitSessionResponse:
       type: object

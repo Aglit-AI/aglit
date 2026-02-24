@@ -21,6 +21,7 @@ import {
   clearAgentSkills,
 } from '../services/agent/agent-skills-storage';
 import { FileStorageManager } from '../services/core/file-storage-manager';
+import { DesktopService } from '../services/core/desktop-automation-service';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import {
   getAllAppMemories,
@@ -36,6 +37,7 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import type { RouteDefinition } from '../utils/route-registry';
 import { createTypedHandler } from '../utils/typed-handler';
+import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -59,6 +61,12 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const toolsProviderService = container.resolve(ToolsProviderService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
+  let desktopService: DesktopService | undefined;
+  try {
+    desktopService = container.resolve(DesktopService);
+  } catch {
+    desktopService = undefined;
+  }
 
   // MCP-compliant tools execution endpoint with optional streaming
   const executeToolHandler = (req: any, res: any) => {
@@ -85,7 +93,8 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
     async (req, res) => {
       const { agentId } = req.params;
-      const { provider, model, context, userInitiated } = req.body ?? {};
+      const { provider, model, context, userInitiated, focus } = req.body ?? {};
+      const focusRequested = parseSessionFocusFlag(focus);
       const result = await initializeAgentSession(
         { agentId, provider, model, context, userInitiated },
         {
@@ -97,6 +106,30 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           agentLearningService,
         }
       );
+
+      if (
+        result.status >= 200 &&
+        result.status < 300 &&
+        result.body &&
+        typeof result.body.sessionId === 'string' &&
+        result.body.sessionId.trim().length > 0
+      ) {
+        const focusResult = await openChatSessionDeepLink({
+          desktopService,
+          agentId,
+          sessionId: result.body.sessionId.trim(),
+          focusRequested,
+        });
+        if (focusRequested && !focusResult.opened) {
+          console.warn('⚠️ [AgentRouter] Requested session focus but deep link open failed:', {
+            agentId,
+            sessionId: result.body.sessionId.trim(),
+            deepLinkUrl: focusResult.deepLinkUrl,
+            error: focusResult.error ?? 'unknown',
+          });
+        }
+      }
+
       res.status(result.status).json(result.body as any);
     }
   );

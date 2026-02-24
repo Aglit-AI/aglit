@@ -11,6 +11,9 @@
  *      Codex/Claude/Gemini setup and execute exactly one command.
  *
  * Intended to be invoked by deploy scripts right after packaging.
+ *
+ * Optional env:
+ * - AGLIT_SMOKE_SKIP_PROD_CANARY=1 (run prod-deps only; skip prod-canary)
  */
 
 const { spawnSync } = require('child_process');
@@ -90,7 +93,7 @@ function main() {
     AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: (process.env.AGLIT_SMOKE_OAUTH_AUTO_COMPLETE || '1').trim(),
     AGLIT_SMOKE_SKIP_OAUTH_CANARY: (process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '0').trim(),
     AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK: (
-      process.env.AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK || '1'
+      process.env.AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK || '0'
     ).trim(),
     AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS: (
       process.env.AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS || ''
@@ -107,9 +110,14 @@ function main() {
       process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
     ).trim(),
   };
+  const skipProdCanary = (process.env.AGLIT_SMOKE_SKIP_PROD_CANARY || '').trim() === '1';
 
   runStep('prod-deps', depsScript, env);
-  runStep('prod-canary', canaryScript, env);
+  if (skipProdCanary) {
+    ok('skipping prod-canary (AGLIT_SMOKE_SKIP_PROD_CANARY=1)');
+  } else {
+    runStep('prod-canary', canaryScript, env);
+  }
 
   console.log('\n[smoke-prod-release] PASS');
 }

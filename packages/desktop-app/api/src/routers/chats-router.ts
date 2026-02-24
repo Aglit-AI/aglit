@@ -46,6 +46,7 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
+import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -958,9 +959,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
       return res.status(400).json({ error: 'agentId is required' });
     }
-    const { provider, model, context, userInitiated } = req.body ?? {};
+    const { provider, model, context, userInitiated, focus } = req.body ?? {};
+    const focusRequested = parseSessionFocusFlag(focus);
+    const normalizedAgentId = agentId.trim();
     const result = await initializeAgentSession(
-      { agentId: agentId.trim(), provider, model, context, userInitiated },
+      { agentId: normalizedAgentId, provider, model, context, userInitiated },
       {
         agentManagementService,
         systemSettingsService,
@@ -970,6 +973,30 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         agentLearningService,
       }
     );
+
+    if (
+      result.status >= 200 &&
+      result.status < 300 &&
+      result.body &&
+      typeof result.body.sessionId === 'string' &&
+      result.body.sessionId.trim().length > 0
+    ) {
+      const focusResult = await openChatSessionDeepLink({
+        desktopService,
+        agentId: normalizedAgentId,
+        sessionId: result.body.sessionId.trim(),
+        focusRequested,
+      });
+      if (focusRequested && !focusResult.opened) {
+        console.warn('⚠️ [ChatsRouter] Requested session focus but deep link open failed:', {
+          agentId: normalizedAgentId,
+          sessionId: result.body.sessionId.trim(),
+          deepLinkUrl: focusResult.deepLinkUrl,
+          error: focusResult.error ?? 'unknown',
+        });
+      }
+    }
+
     res.status(result.status).json(result.body);
   };
 
