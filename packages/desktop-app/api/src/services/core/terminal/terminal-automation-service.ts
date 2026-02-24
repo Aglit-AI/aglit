@@ -104,6 +104,8 @@ export interface TerminalSecurityOptions {
   networkAccess?: 'proxy' | 'host' | 'none';
   privacyMode?: 'standard' | 'private';
   shell?: string;
+  /** When provided with shellArgs, launch directly from this binary without shell fallback. */
+  directShellBinary?: string;
   /** Max execution time in ms for executeCommand/executeBasic */
   timeoutMs?: number;
   /** Optional abort signal for cooperative cancellation */
@@ -2641,6 +2643,9 @@ This README is generated once per session and provides guidance for analyzing te
       }
       if (Array.isArray(options?.shellArgs) && options.shellArgs.length > 0) {
         ensureOptions.shellArgs = options.shellArgs;
+        if (options?.shellBinary) {
+          ensureOptions.directShellBinary = options.shellBinary;
+        }
       }
       this.ensurePty(session, Object.keys(ensureOptions).length > 0 ? ensureOptions : undefined);
     } catch (error) {
@@ -3188,17 +3193,24 @@ This README is generated once per session and provides guidance for analyzing te
       env.AGLIT_ALLOWED_COMMANDS = session.allowedCommands.join(',');
     }
 
+    const hasShellArgs = Array.isArray(options?.shellArgs) && options.shellArgs.length > 0;
+    const explicitShellBinary =
+      typeof options?.directShellBinary === 'string' && options.directShellBinary.trim().length > 0
+        ? options.directShellBinary
+        : '';
+    const shouldForceDirectShell = hasShellArgs && explicitShellBinary.length > 0;
     const preferredShell =
       (options?.autoRunCommand && session.shell) || session.shell || this.getDefaultShell();
-    const shellCandidates = this.getShellCandidates(preferredShell);
+    const shellCandidates = shouldForceDirectShell
+      ? [explicitShellBinary]
+      : this.getShellCandidates(preferredShell);
     const spawnErrors: string[] = [];
 
     for (const shellBinary of shellCandidates) {
-      const hasDirectShellArgs = Array.isArray(options?.shellArgs) && options.shellArgs.length > 0;
-      const initialArgs: string[] = hasDirectShellArgs
+      const initialArgs: string[] = hasShellArgs
         ? [...(options?.shellArgs || [])]
         : [...this.getShellLoginArgs()];
-      if (!hasDirectShellArgs && options?.autoRunCommand) {
+      if (!hasShellArgs && options?.autoRunCommand) {
         initialArgs.push(...this.getShellExecArgs(options.autoRunCommand, shellBinary));
       }
 

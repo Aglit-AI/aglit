@@ -1263,61 +1263,9 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const nodeExecutable = PathManager.getNodeExecutablePath();
       const nodeBinaryDir = path.dirname(nodeExecutable);
       const wrapWithNode = (cliPath: string): string[] => [nodeExecutable, cliPath];
-      const resolveCodexBinary = (
-        cliPath: string
-      ): { binaryPath: string; pathDir?: string } | null => {
-        const targetTriples: Record<string, Record<string, string>> = {
-          win32: {
-            x64: 'x86_64-pc-windows-msvc',
-            arm64: 'aarch64-pc-windows-msvc',
-          },
-          darwin: {
-            x64: 'x86_64-apple-darwin',
-            arm64: 'aarch64-apple-darwin',
-          },
-          linux: {
-            x64: 'x86_64-unknown-linux-musl',
-            arm64: 'aarch64-unknown-linux-musl',
-          },
-        };
-        const triple = targetTriples[process.platform]?.[process.arch];
-        if (!triple) {
-          return null;
-        }
-
-        let currentDir = path.dirname(cliPath);
-        for (let depth = 0; depth < 5; depth += 1) {
-          const packageJsonPath = path.join(currentDir, 'package.json');
-          if (fs.existsSync(packageJsonPath)) {
-            try {
-              const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-              if (pkg?.name === '@openai/codex') {
-                const binaryName = process.platform === 'win32' ? 'codex.exe' : 'codex';
-                const binaryPath = path.join(currentDir, 'vendor', triple, 'codex', binaryName);
-                if (fs.existsSync(binaryPath)) {
-                  const pathDir = path.join(currentDir, 'vendor', triple, 'path');
-                  return {
-                    binaryPath,
-                    pathDir: fs.existsSync(pathDir) ? pathDir : undefined,
-                  };
-                }
-                return null;
-              }
-            } catch {
-              // Ignore parse errors and continue walking up.
-            }
-          }
-          const parentDir = path.dirname(currentDir);
-          if (parentDir === currentDir) {
-            break;
-          }
-          currentDir = parentDir;
-        }
-        return null;
-      };
 
       let commandTokens: string[];
-      let extraPathDir: string | null = null;
+      const extraPathDir: string | null = null;
       let directShellBinary: string | null = null;
       let directShellArgs: string[] = [];
 
@@ -1344,17 +1292,12 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         directShellArgs = [cliPath];
       } else if (providerId === 'openai' || providerId === 'codex') {
         const cliPath = PathManager.getCodexCliPath();
-        const codexBinary = resolveCodexBinary(cliPath);
-        if (codexBinary) {
-          commandTokens = [codexBinary.binaryPath];
-          extraPathDir = codexBinary.pathDir ?? null;
-          directShellBinary = codexBinary.binaryPath;
-          directShellArgs = [];
-        } else {
-          commandTokens = wrapWithNode(cliPath);
-          directShellBinary = nodeExecutable;
-          directShellArgs = [cliPath];
+        if (!fs.existsSync(cliPath)) {
+          throw new Error(`Codex CLI executable not found: ${cliPath}`);
         }
+        commandTokens = wrapWithNode(cliPath);
+        directShellBinary = nodeExecutable;
+        directShellArgs = [cliPath];
       } else if (providerId === 'google' || providerId === 'gemini') {
         ensureGeminiAuthAndUpdateSettings();
         const cliPath = PathManager.getGeminiCliPath();
