@@ -1092,7 +1092,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           if (webRtcPeerRef.current && webRtcSessionIdRef.current) {
             webRtcPollTimerRef.current = window.setTimeout(() => {
               void pollEvents();
-            }, 250);
+            }, 160);
           }
         }
       };

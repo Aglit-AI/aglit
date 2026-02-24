@@ -149,4 +149,20 @@ export class RemoteDesktopWebRtcService {
         createdAt: session.createdAt,
       }));
   }
+
+  listSessionsSince(
+    since: number
+  ): Array<{ sessionId: string; chatSessionId: string; streamId: string; createdAt: number }> {
+    this.cleanupExpiredSessions();
+    const threshold = Number.isFinite(since) ? since : 0;
+    return Array.from(this.sessions.values())
+      .filter(session => session.createdAt > threshold)
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map(session => ({
+        sessionId: session.sessionId,
+        chatSessionId: session.chatSessionId,
+        streamId: session.streamId,
+        createdAt: session.createdAt,
+      }));
+  }
 }

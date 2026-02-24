@@ -670,10 +670,20 @@ export function RemoteChatPage() {
         return;
       }
 
-      const scenarioSourceAgent =
-        Array.isArray(persistedSnapshotConfig?.scenarios) && persistedSnapshotConfig.scenarios.length > 0
-          ? ({ id: agent?.id ?? agentId ?? 'root-agent', scenarios: persistedSnapshotConfig.scenarios } as ApiAgent)
-          : agent;
+      if (!persistedSnapshotConfig) {
+        console.log('[RemoteChatPage] Delaying scenario launch until chat config is loaded', {
+          requestedScenarioId,
+          sessionId,
+        });
+        return;
+      }
+
+      const scenarioSourceAgent = {
+        id: agent?.id ?? agentId ?? 'root-agent',
+        scenarios: Array.isArray(persistedSnapshotConfig.scenarios)
+          ? persistedSnapshotConfig.scenarios
+          : [],
+      } as ApiAgent;
       const { scenario, resolvedId } = findScenarioById(scenarioSourceAgent, requestedScenarioId);
       if (!scenario) {
         const availableScenarios = Array.isArray(agent?.scenarios)
@@ -2930,6 +2940,11 @@ export function RemoteChatPage() {
           // Still notify host contexts so native clients can persist session continuity.
         } else {
           currentUrl.searchParams.set('sessionId', trimmed);
+          currentUrl.searchParams.delete('scenarioId');
+          currentUrl.searchParams.delete('scenario');
+          currentUrl.searchParams.delete('sceenario');
+          currentUrl.searchParams.delete('examplePhraseFilter');
+          currentUrl.searchParams.delete('cacheBust');
           const nextUrl = `${currentUrl.pathname}${currentUrl.search}${currentUrl.hash}`;
           window.history.replaceState({}, '', nextUrl);
         }
@@ -2939,7 +2954,7 @@ export function RemoteChatPage() {
 
       notifyHostSessionChange(trimmed);
     },
-    [agent, agentId, sessionContextParam]
+    [launchPendingScenario]
   );
 
   useEffect(() => {
@@ -3222,7 +3237,10 @@ export function RemoteChatPage() {
       exampleFilters,
       allParams: Object.fromEntries(params.entries()),
     });
-    if (exampleFilters.length === 0) {
+    if (normalizedScenario) {
+      setSessionExampleFilterParam(null);
+      console.log('[RemoteChatPage] Ignoring example phrase filter while launching scenario');
+    } else if (exampleFilters.length === 0) {
       setSessionExampleFilterParam(null);
       console.log('[RemoteChatPage] No example phrase filter in URL');
     } else if (exampleFilters.length === 1) {

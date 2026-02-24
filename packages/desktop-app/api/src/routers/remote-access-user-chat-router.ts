@@ -74,6 +74,17 @@ const getMainServerUrl = (): string => {
   return `http://localhost:${getMainServerPort()}`;
 };
 
+const isUnsignedSessionAssetSafeRequest = (req: Request, isSafeMethod: boolean): boolean => {
+  if (!isSafeMethod) {
+    return false;
+  }
+  const requestPath = req.path || '';
+  return (
+    requestPath.startsWith('/session-assets/') ||
+    requestPath.startsWith('/session-live-streams/')
+  );
+};
+
 const asRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
@@ -1226,6 +1237,10 @@ export const requireTwoFactorSession: RequestHandler = async (req, res, next) =>
         req.path === AUTH_ROUTE && (method === 'GET' || method === 'POST');
       if (isAuthValidationRequest) {
         // Bootstrap 2FA should remain plaintext (no signing/encryption required).
+        return next();
+      }
+
+      if (isUnsignedSessionAssetSafeRequest(req, isSafeMethod)) {
         return next();
       }
 

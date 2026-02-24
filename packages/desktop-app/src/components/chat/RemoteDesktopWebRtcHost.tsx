@@ -52,7 +52,7 @@ export function RemoteDesktopWebRtcHostProvider({
       if (isRemoteUserChat()) {
         return;
       }
-      const currentSessionId = sessionIdRef.current;
+      const currentSessionId = request.chatSessionId ?? sessionIdRef.current;
       if (!currentSessionId) {
         return;
       }
@@ -64,119 +64,138 @@ export function RemoteDesktopWebRtcHostProvider({
       }
       lastHandledRequestRef.current = request.webrtcSessionId;
 
-      cleanupPeer();
+      try {
+        cleanupPeer();
 
-      const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
-      mediaStreamRef.current = displayStream;
-
-      const peer = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-      });
-      peerRef.current = peer;
-
-      for (const track of displayStream.getTracks()) {
-        peer.addTrack(track, displayStream);
-      }
-
-      const sharedHeaders: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...getRemoteUserAuthHeaders(),
-      };
-
-      peer.onicecandidate = event => {
-        if (!event.candidate) {
-          return;
-        }
-        void fetch(
-          getApiUrl(
-            `/chats/${encodeURIComponent(
-              currentSessionId
-            )}/remote-desktop/webrtc/sessions/${encodeURIComponent(request.webrtcSessionId)}/ice`
-          ),
-          {
-            method: 'POST',
-            headers: sharedHeaders,
-            body: JSON.stringify({
-              from: 'host',
-              candidate: event.candidate.toJSON(),
-            }),
-          }
-        ).catch(error => {
-          console.warn('[RemoteDesktopWebRtcHost] Failed to submit host ICE candidate:', error);
+        const displayStream = await navigator.mediaDevices.getDisplayMedia({
+          video: {
+            frameRate: { ideal: 60, max: 60 },
+            width: { ideal: 1920, max: 2560 },
+            height: { ideal: 1080, max: 1440 },
+          },
+          audio: false,
         });
-      };
+        mediaStreamRef.current = displayStream;
 
-      sinceRef.current = 0;
-      const pollEvents = async () => {
-        if (!peerRef.current) {
-          return;
+        const peer = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+        });
+        peerRef.current = peer;
+
+        for (const track of displayStream.getTracks()) {
+          peer.addTrack(track, displayStream);
         }
-        try {
-          const response = await fetch(
+
+        const sharedHeaders: Record<string, string> = {
+          'Content-Type': 'application/json',
+          ...getRemoteUserAuthHeaders(),
+        };
+
+        peer.onicecandidate = event => {
+          if (!event.candidate) {
+            return;
+          }
+          void fetch(
             getApiUrl(
               `/chats/${encodeURIComponent(
                 currentSessionId
-              )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                request.webrtcSessionId
-              )}/events?role=host&since=${sinceRef.current}`
+              )}/remote-desktop/webrtc/sessions/${encodeURIComponent(request.webrtcSessionId)}/ice`
             ),
             {
-              method: 'GET',
-              headers: getRemoteUserAuthHeaders(),
+              method: 'POST',
+              headers: sharedHeaders,
+              body: JSON.stringify({
+                from: 'host',
+                candidate: event.candidate.toJSON(),
+              }),
             }
-          );
-          if (response.ok) {
-            const payload = await response.json();
-            const events = Array.isArray(payload?.events) ? payload.events : [];
-            for (const event of events) {
-              const ts =
-                typeof event?.timestamp === 'number' ? event.timestamp : sinceRef.current;
-              sinceRef.current = Math.max(sinceRef.current, ts);
-              if (event?.type === 'offer' && event?.payload?.sdp && !peer.currentRemoteDescription) {
-                await peer.setRemoteDescription({
-                  type: 'offer',
-                  sdp: String(event.payload.sdp),
-                });
-                const answer = await peer.createAnswer();
-                await peer.setLocalDescription(answer);
-                await fetch(
-                  getApiUrl(
-                    `/chats/${encodeURIComponent(
-                      currentSessionId
-                    )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
-                      request.webrtcSessionId
-                    )}/answer`
-                  ),
-                  {
-                    method: 'POST',
-                    headers: sharedHeaders,
-                    body: JSON.stringify({
-                      from: 'host',
-                      sdp: answer.sdp,
-                    }),
-                  }
-                );
-              } else if (event?.type === 'ice' && event?.payload?.candidate) {
-                await peer.addIceCandidate(event.payload.candidate).catch(() => {
-                  // ignore race when remote description isn't set yet
-                });
+          ).catch(error => {
+            console.warn('[RemoteDesktopWebRtcHost] Failed to submit host ICE candidate:', error);
+          });
+        };
+
+        sinceRef.current = 0;
+        const pollEvents = async () => {
+          if (!peerRef.current) {
+            return;
+          }
+          try {
+            const response = await fetch(
+              getApiUrl(
+                `/chats/${encodeURIComponent(
+                  currentSessionId
+                )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
+                  request.webrtcSessionId
+                )}/events?role=host&since=${sinceRef.current}`
+              ),
+              {
+                method: 'GET',
+                headers: getRemoteUserAuthHeaders(),
+              }
+            );
+            if (response.ok) {
+              const payload = await response.json();
+              const events = Array.isArray(payload?.events) ? payload.events : [];
+              for (const event of events) {
+                const ts =
+                  typeof event?.timestamp === 'number' ? event.timestamp : sinceRef.current;
+                sinceRef.current = Math.max(sinceRef.current, ts);
+                if (
+                  event?.type === 'offer' &&
+                  event?.payload?.sdp &&
+                  !peer.currentRemoteDescription
+                ) {
+                  await peer.setRemoteDescription({
+                    type: 'offer',
+                    sdp: String(event.payload.sdp),
+                  });
+                  const answer = await peer.createAnswer();
+                  await peer.setLocalDescription(answer);
+                  await fetch(
+                    getApiUrl(
+                      `/chats/${encodeURIComponent(
+                        currentSessionId
+                      )}/remote-desktop/webrtc/sessions/${encodeURIComponent(
+                        request.webrtcSessionId
+                      )}/answer`
+                    ),
+                    {
+                      method: 'POST',
+                      headers: sharedHeaders,
+                      body: JSON.stringify({
+                        from: 'host',
+                        sdp: answer.sdp,
+                      }),
+                    }
+                  );
+                } else if (event?.type === 'ice' && event?.payload?.candidate) {
+                  await peer.addIceCandidate(event.payload.candidate).catch(() => {
+                    // ignore race when remote description isn't set yet
+                  });
+                }
               }
             }
+          } catch (error) {
+            console.warn('[RemoteDesktopWebRtcHost] Failed polling host events:', error);
+          } finally {
+            if (peerRef.current) {
+              pollTimerRef.current = window.setTimeout(() => {
+                void pollEvents();
+              }, 160);
+            }
           }
-        } catch (error) {
-          console.warn('[RemoteDesktopWebRtcHost] Failed polling host events:', error);
-        } finally {
-          if (peerRef.current) {
-            pollTimerRef.current = window.setTimeout(() => {
-              void pollEvents();
-            }, 350);
-          }
-        }
-      };
-      void pollEvents();
+        };
+        void pollEvents();
+      } catch (error) {
+        lastHandledRequestRef.current = null;
+        cleanupPeer();
+        console.error('[RemoteDesktopWebRtcHost] Failed to start host for request:', {
+          sessionId: currentSessionId,
+          webrtcSessionId: request.webrtcSessionId,
+          streamId: request.streamId,
+          error,
+        });
+      }
     },
     [cleanupPeer]
   );
@@ -242,20 +261,15 @@ export function RemoteDesktopWebRtcHostProvider({
     if (isRemoteUserChat()) {
       return;
     }
-    if (!sessionId) {
-      return;
-    }
-
     let cancelled = false;
+    const seenSessionIds = new Set<string>();
     const pollPendingSessions = async () => {
       if (cancelled) {
         return;
       }
       try {
         const response = await fetch(
-          getApiUrl(
-            `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`
-          ),
+          getApiUrl(`/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`),
           {
             method: 'GET',
             headers: getRemoteUserAuthHeaders(),
@@ -268,10 +282,15 @@ export function RemoteDesktopWebRtcHostProvider({
             const createdAt =
               typeof sessionRecord?.createdAt === 'number' ? sessionRecord.createdAt : 0;
             discoverySinceRef.current = Math.max(discoverySinceRef.current, createdAt);
+            const sessionKey = String(sessionRecord?.sessionId ?? '');
+            if (!sessionKey || seenSessionIds.has(sessionKey)) {
+              continue;
+            }
+            seenSessionIds.add(sessionKey);
             const request: RemoteDesktopWebRtcRequest = {
               streamId: String(sessionRecord?.streamId ?? ''),
-              webrtcSessionId: String(sessionRecord?.sessionId ?? ''),
-              chatSessionId: String(sessionRecord?.chatSessionId ?? sessionId),
+              webrtcSessionId: sessionKey,
+              chatSessionId: String(sessionRecord?.chatSessionId ?? ''),
             };
             if (request.streamId && request.webrtcSessionId) {
               void startHostForRequest(request);
@@ -284,7 +303,7 @@ export function RemoteDesktopWebRtcHostProvider({
         if (!cancelled) {
           window.setTimeout(() => {
             void pollPendingSessions();
-          }, 500);
+          }, 220);
         }
       }
     };

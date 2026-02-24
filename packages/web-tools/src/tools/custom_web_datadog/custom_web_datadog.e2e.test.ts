@@ -5,29 +5,59 @@
  *   npx tsx packages/web-tools/src/tools/custom_web_datadog/custom_web_datadog.e2e.test.ts
  */
 
+import fs from 'node:fs';
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TEST_AGENT_ID = 'root-agent';
-const SESSION_ID = `datadog-e2e-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
-const TOOL_TIMEOUT_MS = 180_000;
+const SESSION_ID = `datadog-e2e-${Date.now().toString(36)}-${Math.random()
+  .toString(16)
+  .slice(2, 8)}`;
+const DEFAULT_TOOL_TIMEOUT_MS = 120_000;
+const DEFERRED_WAIT_SECONDS = 8;
+const DEFERRED_WAIT_MAX_ATTEMPTS = 12;
 
 const RUN_MUTATING_ACTIONS = process.env.RUN_DATADOG_MUTATING_ACTIONS === '1';
 const RUN_QUERY_METRICS = process.env.RUN_DATADOG_QUERY_METRICS === '1';
+const RUN_KEYS_ONLY = process.env.RUN_DATADOG_KEYS_ONLY === '1';
+const RUN_SINGLE_ACTION = process.env.RUN_DATADOG_SINGLE_ACTION?.trim() || '';
+
+let testAgentId = 'root-agent';
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
 }
 
+function parseFirstJsonObject(value: string): any {
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    const first = trimmed.indexOf('{');
+    const last = trimmed.lastIndexOf('}');
+    if (first < 0 || last <= first) return undefined;
+    try {
+      return JSON.parse(trimmed.slice(first, last + 1));
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 function parseToolResultJson(result: { rawResult?: any; response: string }): any {
   const rawContent = result.rawResult?.content?.[0];
-  let textToParse = '';
-  if (rawContent?.type === 'text' && rawContent.text) {
-    textToParse = rawContent.text;
-  } else {
-    textToParse = result.response;
+  const responseText =
+    rawContent?.type === 'text' && typeof rawContent.text === 'string'
+      ? rawContent.text
+      : result.response;
+  const sanitized = stripExecutionIdSuffix(responseText);
+  const parsed = parseFirstJsonObject(sanitized);
+
+  if (parsed !== undefined) {
+    return parsed;
   }
-  return JSON.parse(stripExecutionIdSuffix(textToParse));
+
+  return parseFirstJsonObject(responseText);
 }
 
 function normalizeParsedResult(parsed: any): any {
@@ -36,54 +66,109 @@ function normalizeParsedResult(parsed: any): any {
   }
 
   const direct = stripExecutionIdSuffix(parsed);
-  try {
-    return JSON.parse(direct);
-  } catch {
-    const withoutTruncationNotice = direct.replace(
-      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
-      ''
-    );
-    if (withoutTruncationNotice !== direct) {
-      try {
-        return JSON.parse(withoutTruncationNotice);
-      } catch {
-        return withoutTruncationNotice;
-      }
-    }
-    return direct;
+  const firstParse = parseFirstJsonObject(direct);
+  if (firstParse !== undefined) {
+    return firstParse;
   }
+
+  const withoutTruncationNotice = direct.replace(
+    /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
+    ''
+  );
+  if (withoutTruncationNotice !== direct) {
+    const truncatedParse = parseFirstJsonObject(withoutTruncationNotice);
+    if (truncatedParse !== undefined) {
+      return truncatedParse;
+    }
+  }
+  return direct;
 }
 
 function unwrapNestedResult(parsed: any): any {
   const value = parsed && typeof parsed === 'object' ? ((parsed as any).result ?? parsed) : parsed;
-  const normalized = normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
-  return normalized;
+  return normalizeParsedResult(typeof value === 'string' ? stripExecutionIdSuffix(value) : value);
 }
 
 function coerceResultFromText(parsed: any): any {
   if (parsed && typeof parsed === 'object') return parsed;
   if (typeof parsed !== 'string') return parsed;
-
   const direct = parseFirstJsonObject(parsed);
-  if (direct) return direct;
-  return parsed;
+  return direct ?? parsed;
 }
 
-function parseFirstJsonObject(value: string): any {
-  const direct = value.trim();
-  if (!direct) return undefined;
-  try {
-    return JSON.parse(direct);
-  } catch {
-    const first = direct.indexOf('{');
-    const last = direct.lastIndexOf('}');
-    if (first < 0 || last <= first) return undefined;
-    try {
-      return JSON.parse(direct.slice(first, last + 1));
-    } catch {
-      return undefined;
+function extractToolExecutionId(text: string): string | undefined {
+  const directMatch = text.match(/Tool execution ID:\s*([0-9a-f-]{36})/i);
+  if (directMatch?.[1]) return directMatch[1];
+  const inlineMatch = text.match(/tool_execution_id:\s*([0-9a-f-]{36})/i);
+  return inlineMatch?.[1];
+}
+
+function extractToolUseFilePath(waitResult: {
+  rawResult?: any;
+  response?: string;
+}): string | undefined {
+  const metaPath = waitResult.rawResult?._meta?.result?.toolUseFilePath;
+  if (typeof metaPath === 'string' && metaPath.trim()) return metaPath.trim();
+  const responseText = typeof waitResult.response === 'string' ? waitResult.response : '';
+  const textPathMatch = responseText.match(/toolUseFile:\s*(.+)/i);
+  return textPathMatch?.[1]?.trim();
+}
+
+async function waitForDeferredToolResult(toolExecutionId: string): Promise<any> {
+  let waitResult:
+    | { success: boolean; error?: string; response: string; rawResult?: any }
+    | undefined;
+
+  for (let attempt = 1; attempt <= DEFERRED_WAIT_MAX_ATTEMPTS; attempt += 1) {
+    waitResult = await harness.executeTool(
+      'p1_system',
+      {
+        action: 'wait',
+        seconds: DEFERRED_WAIT_SECONDS,
+        tool_execution_id: toolExecutionId,
+        poll_interval_ms: 1000,
+      } as any,
+      testAgentId,
+      {
+        timeout: DEFAULT_TOOL_TIMEOUT_MS,
+        sessionId: SESSION_ID,
+        reason: `Wait for deferred Datadog tool execution ${toolExecutionId} (attempt ${attempt}/${DEFERRED_WAIT_MAX_ATTEMPTS})`,
+      }
+    );
+
+    if (waitResult.success) {
+      break;
     }
+
+    const waitError = waitResult.error || waitResult.response || 'wait failed';
+    const retryable =
+      /deferred tool execution exceeded recovery timeout/i.test(waitError) ||
+      /still running in the background/i.test(waitError);
+    if (!retryable || attempt >= DEFERRED_WAIT_MAX_ATTEMPTS) {
+      throw new Error(waitError);
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
   }
+
+  if (!waitResult?.success) {
+    throw new Error(waitResult?.error || waitResult?.response || 'wait failed');
+  }
+
+  const toolUseFilePath = extractToolUseFilePath(waitResult);
+  if (!toolUseFilePath || !fs.existsSync(toolUseFilePath)) {
+    throw new Error(`Unable to find deferred tool output file for ${toolExecutionId}`);
+  }
+
+  const rawFile = fs.readFileSync(toolUseFilePath, 'utf-8');
+  const record = JSON.parse(rawFile) as any;
+  const responseText = record?.response?.content?.[0]?.text;
+  if (typeof responseText !== 'string') {
+    throw new Error(`Deferred tool output missing text content for ${toolExecutionId}`);
+  }
+
+  return coerceResultFromText(
+    unwrapNestedResult(JSON.parse(stripExecutionIdSuffix(responseText)))
+  );
 }
 
 function ensureNumericTabId(value: unknown): number | undefined {
@@ -97,7 +182,7 @@ function ensureNumericTabId(value: unknown): number | undefined {
   return undefined;
 }
 
-async function closeToolTabs(rawWindowId: unknown, rawTabId: unknown, sessionId: string) {
+async function closeToolTabs(rawWindowId: unknown, rawTabId: unknown) {
   const windowId = typeof rawWindowId === 'string' ? rawWindowId.trim() : undefined;
   const tabId = ensureNumericTabId(rawTabId);
   if (!windowId || tabId === undefined) return;
@@ -106,15 +191,15 @@ async function closeToolTabs(rawWindowId: unknown, rawTabId: unknown, sessionId:
     await harness.executeTool(
       'p1_browser',
       { action: 'close_tab', windowId, tabId },
-      TEST_AGENT_ID,
+      testAgentId,
       {
         timeout: 8_000,
-        sessionId,
+        sessionId: SESSION_ID,
         reason: `Close datadog tab ${tabId}`,
       }
     );
   } catch {
-    // Best-effort cleanup.
+    // best-effort cleanup
   }
 }
 
@@ -122,24 +207,47 @@ async function invokeTool(payload: Record<string, unknown>) {
   const result = await harness.executeCustomTool(
     'p1_custom',
     { action: 'invoke', x_aglit_tool_name: 'custom_web_datadog', payload },
-    TEST_AGENT_ID,
-    { timeout: TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
+    testAgentId,
+    { timeout: DEFAULT_TOOL_TIMEOUT_MS, sessionId: SESSION_ID }
   );
 
   if (!result.success) {
-    throw new Error(result.error || result.response || 'Invoke failed');
+    const errorText = result.error || result.response || 'Invoke failed';
+    const deferredExecutionId = extractToolExecutionId(errorText);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(deferredExecutionId);
+    }
+    throw new Error(errorText);
   }
 
   const parsed = normalizeParsedResult(parseToolResultJson(result));
   const parsedResult = coerceResultFromText(unwrapNestedResult(parsed));
-
-  if (parsedResult?.success === false) {
-    const errorText = typeof parsedResult?.error === 'string' ? parsedResult.error : 'Unknown error';
-    throw new Error(errorText);
+  const resultObj = parsedResult as Record<string, unknown>;
+  if ((resultObj as Record<string, unknown>)?.success === false) {
+    const errorText = typeof resultObj?.error === 'string' ? resultObj.error : 'Unknown error';
+    const errorTextString =
+      typeof errorText === 'string'
+        ? errorText
+        : typeof errorText === 'object' && errorText !== null
+          ? JSON.stringify(errorText)
+          : String(errorText);
+    const deferredExecutionId = extractToolExecutionId(errorTextString);
+    if (deferredExecutionId) {
+      return await waitForDeferredToolResult(deferredExecutionId);
+    }
+    throw new Error(errorTextString);
   }
 
-  await closeToolTabs(parsedResult?.windowId, parsedResult?.tabId ?? parsedResult?.data?.tabId, SESSION_ID);
-  return parsedResult;
+  await closeToolTabs(
+    resultObj?.windowId,
+    resultObj?.tabId ??
+      (typeof resultObj?.data === 'object' &&
+      resultObj.data !== null &&
+      !Array.isArray(resultObj.data)
+        ? (resultObj.data as Record<string, unknown>)?.tabId
+        : undefined)
+  );
+  return resultObj;
 }
 
 type DatadogResult = {
@@ -147,6 +255,7 @@ type DatadogResult = {
   url?: string;
   needsUserAction?: boolean;
   data?: Record<string, unknown>;
+  view?: { indexPath?: string; indexUri?: string; windowId?: string };
   [key: string]: unknown;
 };
 
@@ -166,16 +275,51 @@ function getActionData(result: DatadogResult): Record<string, unknown> | undefin
   return (result.data as Record<string, unknown> | undefined) ?? undefined;
 }
 
+function expectKeysData(action: string, result: DatadogResult) {
+  expectResultShape(action, result, action);
+  const data = getActionData(result);
+  const keyList = data?.keyList;
+  if (!result.needsUserAction && (!keyList || !Array.isArray((keyList as any).keys))) {
+    throw new Error(`${action}: expected keyList.keys when authenticated`);
+  }
+}
+
+function expectListOrCreateData(action: string, result: DatadogResult) {
+  expectResultShape(action, result, action);
+  if (result.needsUserAction) {
+    return;
+  }
+  const data = getActionData(result);
+  if (!data) {
+    throw new Error(`${action}: expected action data`);
+  }
+}
+
 async function main() {
   console.log('🧪 custom_web_datadog E2E Tests');
   console.log('='.repeat(40));
+  if (RUN_KEYS_ONLY) {
+    console.log('Mode: RUN_DATADOG_KEYS_ONLY');
+  }
 
-  const available = await harness.ensureServerAvailable();
+  const available = await harness.ensureServerAvailable({
+    throwOnFailure: false,
+    attempts: 8,
+    delayMs: 1000,
+    timeoutMs: 4_000,
+  });
   if (!available) {
     console.error('❌ Server not available. Start with "pnpm run dev".');
     await harness.cleanup();
     process.exit(1);
   }
+
+  const agent = await harness.createTestAgent({
+    name: 'custom_web_datadog_e2e',
+    toolIds: ['p1_custom', 'p1_browser', 'p1_desktop', 'p1_system'],
+    hidden: true,
+  });
+  testAgentId = agent.id;
 
   const tests: {
     name: string;
@@ -198,7 +342,15 @@ async function main() {
     {
       name: 'search_logs',
       payload: { action: 'search_logs', query: 'status:error', waitMs: 0 },
-      requiredData: r => expectResultShape('search_logs', r, 'search_logs'),
+      requiredData: r => {
+        expectResultShape('search_logs', r, 'search_logs');
+        const data = getActionData(r);
+        const logsUrl = data?.logsUrl;
+        const logQuery = data?.logQuery;
+        if (!r.needsUserAction && (typeof logsUrl !== 'string' || typeof logQuery !== 'string')) {
+          throw new Error('search_logs: expected logsUrl/logQuery in tool data when authenticated');
+        }
+      },
       mutating: false,
     },
     {
@@ -216,27 +368,13 @@ async function main() {
     {
       name: 'list_api_keys',
       payload: { action: 'list_api_keys', waitMs: 0 },
-      requiredData: r => {
-        expectResultShape('list_api_keys', r, 'list_api_keys');
-        const data = getActionData(r);
-        const keyList = data?.keyList;
-        if (!r.needsUserAction && (!keyList || !('keys' in (keyList as Record<string, unknown>)))) {
-          throw new Error('list_api_keys: expected key list data when auto-authenticated');
-        }
-      },
+      requiredData: r => expectKeysData('list_api_keys', r),
       mutating: false,
     },
     {
       name: 'list_application_keys',
       payload: { action: 'list_application_keys', waitMs: 0 },
-      requiredData: r => {
-        expectResultShape('list_application_keys', r, 'list_application_keys');
-        const data = getActionData(r);
-        const keyList = data?.keyList;
-        if (!r.needsUserAction && (!keyList || !('keys' in (keyList as Record<string, unknown>)))) {
-          throw new Error('list_application_keys: expected key list data when auto-authenticated');
-        }
-      },
+      requiredData: r => expectKeysData('list_application_keys', r),
       mutating: false,
     },
     {
@@ -253,6 +391,48 @@ async function main() {
     },
   ];
 
+  if (RUN_KEYS_ONLY) {
+    tests.length = 0;
+    tests.push(
+      {
+        name: 'open_api_keys',
+        payload: { action: 'open_api_keys', waitMs: 0 },
+        requiredData: r => expectResultShape('open_api_keys', r, 'open_api_keys'),
+        mutating: false,
+      },
+      {
+        name: 'list_api_keys',
+        payload: { action: 'list_api_keys', waitMs: 0 },
+        requiredData: r => expectKeysData('list_api_keys', r),
+        mutating: false,
+      },
+      {
+        name: 'open_application_keys',
+        payload: { action: 'open_application_keys', waitMs: 0 },
+        requiredData: r => expectResultShape('open_application_keys', r, 'open_application_keys'),
+        mutating: false,
+      },
+      {
+        name: 'list_application_keys',
+        payload: { action: 'list_application_keys', waitMs: 0 },
+        requiredData: r => expectKeysData('list_application_keys', r),
+        mutating: false,
+      },
+      {
+        name: 'search_logs',
+        payload: { action: 'search_logs', query: 'status:error', waitMs: 0 },
+        requiredData: r => {
+          expectResultShape('search_logs', r, 'search_logs');
+          const data = getActionData(r);
+          if (!r.needsUserAction && (!data || typeof data.logsUrl !== 'string')) {
+            throw new Error('search_logs: expected logsUrl in tool data when authenticated');
+          }
+        },
+        mutating: false,
+      }
+    );
+  }
+
   if (RUN_QUERY_METRICS) {
     tests.push({
       name: 'query_metrics_api',
@@ -265,7 +445,7 @@ async function main() {
       requiredData: r => {
         expectResultShape('query_metrics_api', r, 'query_metrics_api');
         if (!r.needsUserAction && !(getActionData(r)?.metricsApi)) {
-          throw new Error('query_metrics_api: expected metricsApi data when auth is available');
+          throw new Error('query_metrics_api: expected metricsApi payload when authenticated');
         }
       },
       mutating: false,
@@ -278,7 +458,7 @@ async function main() {
         name: 'create_api_key',
         payload: { action: 'create_api_key', apiKeyName: `aglit-e2e-${Date.now()}` },
         requiredData: r => {
-          expectResultShape('create_api_key', r, 'create_api_key');
+          expectListOrCreateData('create_api_key', r);
           if (!r.needsUserAction && !(getActionData(r)?.keyCreate)) {
             throw new Error('create_api_key: expected keyCreate payload');
           }
@@ -293,7 +473,7 @@ async function main() {
           keyScopes: ['dashboards_read'],
         },
         requiredData: r => {
-          expectResultShape('create_application_key', r, 'create_application_key');
+          expectListOrCreateData('create_application_key', r);
           if (!r.needsUserAction && !(getActionData(r)?.keyCreate)) {
             throw new Error('create_application_key: expected keyCreate payload');
           }
@@ -303,7 +483,12 @@ async function main() {
       {
         name: 'create_error_rate_dashboard_api',
         payload: { action: 'create_error_rate_dashboard_api', title: `aglit-e2e-${Date.now()}` },
-        requiredData: r => expectResultShape('create_error_rate_dashboard_api', r, 'create_error_rate_dashboard_api'),
+        requiredData: r => {
+          expectResultShape('create_error_rate_dashboard_api', r, 'create_error_rate_dashboard_api');
+          if (!r.needsUserAction && !r.url) {
+            throw new Error('create_error_rate_dashboard_api: expected created dashboard URL');
+          }
+        },
         mutating: true,
       },
       {
@@ -315,13 +500,22 @@ async function main() {
         },
         requiredData: r => {
           expectResultShape('create_monitor', r, 'create_monitor');
-          if (!r.needsUserAction && !(getActionData(r)?.monitorCreate)) {
-            throw new Error('create_monitor: expected monitorCreate payload');
+          if (!r.needsUserAction && !r.url) {
+            throw new Error('create_monitor: expected created monitor URL');
           }
         },
         mutating: true,
       }
     );
+  }
+
+  if (RUN_SINGLE_ACTION) {
+    const filtered = tests.filter(test => test.name === RUN_SINGLE_ACTION);
+    if (filtered.length === 0) {
+      throw new Error(`Unknown RUN_DATADOG_SINGLE_ACTION: ${RUN_SINGLE_ACTION}`);
+    }
+    tests.length = 0;
+    tests.push(...filtered);
   }
 
   const results: { name: string; passed: boolean; skipped: boolean }[] = [];
@@ -342,25 +536,22 @@ async function main() {
     } catch (error) {
       console.error(`❌ ${test.name} threw:`, error);
       results.push({ name: test.name, passed: false, skipped: false });
-      if (!RUN_MUTATING_ACTIONS && test.mutating) {
-        results.push({ name: `${test.name} (skipped)`, passed: true, skipped: true });
-      }
     }
   }
 
-  const executed = results.filter(r => !r.skipped);
-  const passed = executed.filter(r => r.passed).length;
+  const executed = results.filter(item => !item.skipped);
+  const passed = executed.filter(item => item.passed).length;
   const total = executed.length;
 
   console.log('='.repeat(40));
-  for (const r of results) {
-    if (r.skipped) {
-      console.log('⏭ ' + r.name);
+  for (const item of results) {
+    if (item.skipped) {
+      console.log(`⏭ ${item.name}`);
     } else {
-      console.log('   ' + (r.passed ? '✅' : '❌') + ' ' + r.name);
+      console.log(`${item.passed ? '✅' : '❌'} ${item.name}`);
     }
   }
-  console.log('\n   ' + passed + '/' + total + ' tests passed');
+  console.log(`\n${passed}/${total} tests passed`);
 
   await harness.cleanup();
   process.exit(passed === total ? 0 : 1);

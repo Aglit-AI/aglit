@@ -556,14 +556,12 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     description:
       'Learn how Lucas can control your computer by controlling apps, terminal, and your browser.',
     toolId: 'custom_scenario_lucas_intro_showcase',
-    entryPoint: 'main.ts',
     variables: {
       INTRO_LINE:
         "Hey there, I'm Lucas. Let me show you how I can automate shell work, browse news, and shape data.",
       NEWS_URL: 'https://news.yahoo.com',
       CHECKERBOARD_SIZE: '8',
     },
-    isVisibleInDropdown: false,
   },
   {
     id: 'lucas-pr-takeover',
@@ -571,7 +569,6 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     description:
       'Lucas appears in voice overlay, critiques bad engineering habits, takes over a PR, refactors a giant file, adds tests, and records the full demo clip.',
     toolId: 'custom_scenario_lucas_pr_takeover',
-    entryPoint: 'main.ts',
     variables: {
       INTRO_CRITIQUE:
         "This is the problem with engineering teams right now. People vibe code without tests, pile logic into giant files, and sometimes an agent can nuke the whole repo. That's release-day chaos.",
@@ -591,7 +588,6 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
       TIMELINE_OFFSET_MS: '0',
       TIMELINE_LOG_DIR: '/tmp',
     },
-    isVisibleInDropdown: true,
   },
   {
     id: 'blockchain-walkthrough',
@@ -599,7 +595,6 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     description:
       'Walkthrough that opens a blockchain explorer, stages transactions in a Google Sheet, and highlights a removed row for reconciliation.',
     toolId: 'custom_scenario_blockchain_walkthrough',
-    entryPoint: 'main.ts',
     variables: {
       INTRO_PHRASE: 'Hey Leo, sorry for the delay. I wanted to show how we track wallet activity.',
       EXPLORER_URL: 'https://www.blockchain.com/explorer',
@@ -607,7 +602,6 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
       SHEET_URL:
         'https://docs.google.com/spreadsheets/d/1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I/edit?gid=0#gid=0',
     },
-    isVisibleInDropdown: false,
   },
   {
     id: 'avatar-motion-showcase',
@@ -615,12 +609,10 @@ export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
     description:
       'Smoke test DiP motion on speak (motion_engine=dip with dip_action/dip_emotion) using happy wave, dance, and jump.',
     toolId: 'custom_scenario_avatar_motion_showcase',
-    entryPoint: 'main.ts',
     variables: {
       PAUSE_MS: '900',
       INCLUDE_JUMP_EXAMPLE: 'true',
     },
-    isVisibleInDropdown: true,
   },
 ];
 

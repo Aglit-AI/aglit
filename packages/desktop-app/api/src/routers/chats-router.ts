@@ -1265,6 +1265,14 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     return res.json({ success: true, sessions });
   };
 
+  const listAllRemoteDesktopWebRtcSessionsHandler = async (req: Request, res: Response) => {
+    const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+    const sessions = remoteDesktopWebRtcService.listSessionsSince(
+      Number.isFinite(since) ? since : 0
+    );
+    return res.json({ success: true, sessions });
+  };
+
   const submitRemoteDesktopWebRtcOfferHandler = async (req: Request, res: Response) => {
     const { sessionId, webrtcSessionId } = req.params;
     const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
@@ -1345,6 +1353,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   baseRouter.registerRoutes([
+    {
+      path: '/remote-desktop/webrtc/sessions',
+      method: 'GET',
+      handler: listAllRemoteDesktopWebRtcSessionsHandler,
+    },
     {
       path: '/:sessionId/remote-camera/start',
       method: 'POST',

@@ -700,7 +700,7 @@ const run = async () => {
 
   const pageState = await runBrowserScript(
     nav.windowId,
-    nav.tabId,
+    undefined,
     `(() => {
       const href = String(location.href || '');
       const title = String(document.title || '');
@@ -731,6 +731,10 @@ const run = async () => {
     'Capture Datadog page state'
   );
   data.pageState = pageState;
+  if (input.action === 'search_logs' && typeof input.query === 'string') {
+    data.logsUrl = String(nav.url || targetUrl);
+    data.logQuery = input.query;
+  }
   if (pageState?.isLoginPage || pageState?.hasLoginPrompt) {
     logs.push('Datadog is showing login. User may need to authenticate before actions can run.');
   } else {
@@ -753,7 +757,7 @@ const run = async () => {
     } else {
       const metricQueryResult = await runDatadogApiRequest(
         nav.windowId,
-        nav.tabId,
+        undefined,
         { method: 'GET', path: queryPath },
         'Query Datadog metrics via browser-authenticated API request'
       );
@@ -807,7 +811,7 @@ const run = async () => {
     } else {
       const listResult = await runDatadogApiRequest(
         nav.windowId,
-        nav.tabId,
+        undefined,
         { method: 'GET', path: listPath, redactSecrets: true },
         input.action === 'list_api_keys' ? 'List Datadog API keys' : 'List Datadog application keys'
       );
@@ -852,7 +856,7 @@ const run = async () => {
     } else {
       const monitorCreate = await runDatadogApiRequest(
         nav.windowId,
-        nav.tabId,
+        undefined,
         {
           method: 'POST',
           path: '/api/v1/monitor',
@@ -944,7 +948,7 @@ const run = async () => {
     } else {
       const dashboardApiCreate = await runDatadogApiRequest(
         nav.windowId,
-        nav.tabId,
+        undefined,
         {
           method: 'POST',
           path: '/api/v1/dashboard',
@@ -1078,7 +1082,7 @@ const run = async () => {
 
       const keyCreateResult = await runDatadogApiRequest(
         nav.windowId,
-        nav.tabId,
+        undefined,
         keyRequest,
         isApiKey
           ? 'Create Datadog API key via browser-authenticated API request'

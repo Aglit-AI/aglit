@@ -676,24 +676,27 @@ export class ScreenCaptureKitWorker {
     const execFileAsync = promisify(execFile);
     try {
       const helperPath = this.resolveHelperPath();
-      const { stdout } = await execFileAsync('/bin/ps', ['-ax', '-o', 'pid=,command=']);
+      const { stdout } = await execFileAsync('/bin/ps', ['-ax', '-o', 'pid=,ppid=,command=']);
       const lines = (stdout || '')
         .split(/\r?\n/)
         .map(line => line.trim())
         .filter(Boolean);
       let killedCount = 0;
       for (const line of lines) {
-        const spaceIndex = line.indexOf(' ');
-        if (spaceIndex === -1) {
+        const parts = line.split(/\s+/, 3);
+        if (parts.length < 3) {
           continue;
         }
-        const pidRaw = line.slice(0, spaceIndex).trim();
-        const command = line.slice(spaceIndex + 1).trim();
+        const [pidRaw, ppidRaw, command] = parts;
         const pid = Number(pidRaw);
+        const ppid = Number(ppidRaw);
         if (!Number.isFinite(pid) || pid <= 0) {
           continue;
         }
         if (this.child?.pid && pid === this.child.pid) {
+          continue;
+        }
+        if (Number.isFinite(ppid) && ppid === process.pid) {
           continue;
         }
         if (command.includes(helperPath) || command.includes('screen-capture-helper')) {

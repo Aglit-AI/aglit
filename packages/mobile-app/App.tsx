@@ -1367,7 +1367,6 @@ const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) 
   }
   if (typeof scenarioId === 'string' && scenarioId.trim()) {
     params.set('scenarioId', scenarioId.trim());
-    params.set('sceenario', scenarioId.trim());
   }
   if (!examplePhraseFilter) {
     return;
@@ -9771,8 +9770,10 @@ true;
         source: 'agent_card',
         agent_id: agent.id,
       });
-      // For root-agent, include the 'hero' filter to show hero example phrases (same as desktop home)
-      const examplePhraseFilter = resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
+      // For root-agent normal chat, include the 'hero' filter.
+      // For scenario launches, never include hero filters (it causes example-phrase flash).
+      const examplePhraseFilter =
+        !scenarioId && resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
         agentId: resolvedAgent.agentId,
         title: agent.name,

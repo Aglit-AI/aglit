@@ -1148,7 +1148,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     };
 
     let frameResult = await fetchFrame();
-    let frameTs = resolveFrameTimestamp(frameResult.frame as any);
+    const frameTs = resolveFrameTimestamp(frameResult.frame as any);
     const frameLooksStale = typeof frameTs === 'number' && frameTs + 1000 < actionStartTs;
 
     if (!frameResult.frame?.path || frameLooksStale) {
