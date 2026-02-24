@@ -925,7 +925,7 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
   {
     id: 'seed_custom_web_google_analytics',
     name: 'Google Analytics',
-    description: 'Google Analytics Advisor ask workflow for GA4 metrics/reporting.',
+    description: 'Google Analytics Advisor read-only ask workflow for GA4 metrics/reporting.',
     kind: 'website',
     website: 'analytics.google.com',
     tags: [
@@ -942,14 +942,14 @@ Execution style: stay in one Meshy workspace tab/window, run the shortest valid 
       'yesterday',
     ],
     content:
-      'Use this read-only skill to ask Analytics Advisor questions in Google Analytics with no approval flow. It must click/open the Analytics Advisor button/panel (not the top search bar), click the \"Type message\" input, rewrite user wording into GA4-native metrics/dimensions/date ranges (for example: \"How many users did we have yesterday?\" -> active users + yesterday), press Send, and return the visible Advisor response.',
+      'Use this read-only skill to ask Analytics Advisor questions in Google Analytics with no approval flow. The ask action is query-only and must not create, update, or delete Analytics resources. It must click/open the Analytics Advisor button/panel (not the top search bar), click the \"Type message\" input, rewrite user wording into GA4-native metrics/dimensions/date ranges (for example: \"How many users did we have yesterday?\" -> active users + yesterday), press Send, and return the visible Advisor response.',
     actions: [
       {
         id: 'action_ask',
         name: 'ask',
-        description: 'Ask Analytics Advisor',
+        description: 'Ask Analytics Advisor (read-only query)',
         content:
-          'Navigate to Google Analytics, open Analytics Advisor via the Advisor button, click the \"Type message\" input, rewrite the request into GA4-native terms (for example active users, sessions, traffic, or event count with tool-event filters and explicit date ranges like yesterday), press Send in Advisor only (never the global search field), and summarize the visible Advisor response.',
+          'Navigate to Google Analytics, open Analytics Advisor via the Advisor button, click the \"Type message\" input, rewrite the request into GA4-native terms (for example active users, sessions, traffic, or event count with tool-event filters and explicit date ranges like yesterday), press Send in Advisor only (never the global search field), and summarize the visible Advisor response. This action is query-only and must not create, update, or delete Analytics resources.',
         tags: [
           'google_analytics',
           'advisor',

@@ -413,7 +413,7 @@ const GLOBAL_TOOL_TIMEOUT_SECONDS =
 
 // Keep a finite response soft-timeout enabled so long-running tools can return
 // a deferred status instead of stalling the turn indefinitely.
-const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 30;
+const DEFAULT_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS = 10;
 const parseResponseSoftTimeoutSeconds = (raw?: string | null): number | undefined => {
   if (!raw || !raw.trim()) {
     return undefined;
@@ -715,17 +715,6 @@ export class AgentManagementService {
   ): number | null {
     if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
       return null;
-    }
-
-    if (toolId === 'p1_custom') {
-      const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
-      const targetToolId =
-        typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
-      if (action === 'invoke' && targetToolId === 'custom_web_google_analytics') {
-        // GA Advisor often needs >20s for page readiness + streamed response.
-        // Keep this synchronous longer to avoid deferred wait loops.
-        return 60_000;
-      }
     }
 
     return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;

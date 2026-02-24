@@ -583,7 +583,7 @@ function MarketingHomePage() {
 
           {/* Tagline */}
           <p className="mx-auto mb-10 max-w-lg text-base leading-relaxed text-slate-400 sm:text-lg">
-            With Lucas, you can do anything on your computer while staying in control.
+            With Lucas, your computer can do anything, anytime, anywhere.
           </p>
 
           {/* CTAs */}
