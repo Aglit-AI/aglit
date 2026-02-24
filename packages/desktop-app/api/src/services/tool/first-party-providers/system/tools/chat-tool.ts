@@ -99,6 +99,7 @@ import { writeSessionConfigFile } from '../../../../chat/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
+import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../../../../utils/chat-session-focus';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
 import { resolveVoiceAndLanguage, synthesizeToFile } from './kokoro-bridge';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
@@ -371,6 +372,11 @@ export class ChatTool extends ChatInvocationTool {
     const awaitResponse = (args as { await_response?: boolean }).await_response;
     const awaitFinalMessage =
       (args as { await_final_message?: boolean }).await_final_message === true;
+    const focusRequested = parseSessionFocusFlag((args as { focus?: unknown }).focus);
+    const requestedMode =
+      (args as { mode?: string }).mode === 'voice' || (args as { mode?: string }).mode === 'text'
+        ? ((args as { mode?: 'text' | 'voice' }).mode ?? 'text')
+        : 'text';
     if (!hasMessage && !hasAudioPath) {
       return this.createErrorResult('message or audio_path is required for send_message action.');
     }
@@ -446,7 +452,9 @@ export class ChatTool extends ChatInvocationTool {
           context,
           awaitResponse,
           awaitFinalMessage,
-          sessionId
+          sessionId,
+          focusRequested,
+          requestedMode
         );
       }
 
@@ -458,7 +466,9 @@ export class ChatTool extends ChatInvocationTool {
         provider,
         context,
         awaitFinalMessage,
-        awaitResponse
+        awaitResponse,
+        focusRequested,
+        requestedMode
       );
     } else {
       return this.createChat(
@@ -468,7 +478,10 @@ export class ChatTool extends ChatInvocationTool {
         provider,
         context,
         awaitResponse,
-        awaitFinalMessage
+        awaitFinalMessage,
+        undefined,
+        focusRequested,
+        requestedMode
       );
     }
   }
@@ -628,7 +641,9 @@ export class ChatTool extends ChatInvocationTool {
     context?: ToolExecutionContext,
     awaitResponse: boolean = false,
     awaitFinalMessage: boolean = false,
-    preferredSessionId?: string
+    preferredSessionId?: string,
+    focusRequested: boolean = false,
+    focusMode: 'text' | 'voice' = 'text'
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionContextValue = typeof args.context === 'string' ? args.context.trim() : '';
@@ -688,6 +703,7 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
 
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
@@ -721,6 +737,11 @@ export class ChatTool extends ChatInvocationTool {
           sessionId,
           provider,
           attachmentCount: attachments.length,
+          focusRequested: focusResult.requested,
+          focusMode,
+          focusOpened: focusResult.opened,
+          focusDeepLinkUrl: focusResult.deepLinkUrl,
+          focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
@@ -765,6 +786,11 @@ export class ChatTool extends ChatInvocationTool {
           sessionId,
           provider,
           attachmentCount: attachments.length,
+          focusRequested: focusResult.requested,
+          focusMode,
+          focusOpened: focusResult.opened,
+          focusDeepLinkUrl: focusResult.deepLinkUrl,
+          focusError: focusResult.error,
         },
       };
     }
@@ -789,6 +815,11 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         provider,
         attachmentCount: attachments.length,
+        focusRequested: focusResult.requested,
+        focusMode,
+        focusOpened: focusResult.opened,
+        focusDeepLinkUrl: focusResult.deepLinkUrl,
+        focusError: focusResult.error,
       },
     };
   }
@@ -804,7 +835,9 @@ export class ChatTool extends ChatInvocationTool {
     provider: Provider,
     context?: ToolExecutionContext,
     awaitFinalMessageOverride: boolean = false,
-    awaitResponseOverride?: boolean
+    awaitResponseOverride?: boolean,
+    focusRequested: boolean = false,
+    focusMode: 'text' | 'voice' = 'text'
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
@@ -878,6 +911,7 @@ export class ChatTool extends ChatInvocationTool {
         windowTitle: message,
       }
     );
+    const focusResult = await this.maybeFocusSession(agentId, sessionId, focusRequested, focusMode);
 
     if (awaitFinalMessage) {
       const finalization = await this.awaitFinalizedMessage({
@@ -912,6 +946,11 @@ export class ChatTool extends ChatInvocationTool {
           sessionId,
           provider,
           attachmentCount: attachments.length,
+          focusRequested: focusResult.requested,
+          focusMode,
+          focusOpened: focusResult.opened,
+          focusDeepLinkUrl: focusResult.deepLinkUrl,
+          focusError: focusResult.error,
           finalMessage: finalization.finalMessage,
           awaitFinalMessage: true,
           awaitFinalMessageTimedOut: finalization.timedOut,
@@ -945,6 +984,11 @@ export class ChatTool extends ChatInvocationTool {
           attachmentCount: attachments.length,
           awaitResponse: false,
           queued: true,
+          focusRequested: focusResult.requested,
+          focusMode,
+          focusOpened: focusResult.opened,
+          focusDeepLinkUrl: focusResult.deepLinkUrl,
+          focusError: focusResult.error,
         },
       };
     }
@@ -986,7 +1030,57 @@ export class ChatTool extends ChatInvocationTool {
         sessionId,
         provider,
         attachmentCount: attachments.length,
+        focusRequested: focusResult.requested,
+        focusMode,
+        focusOpened: focusResult.opened,
+        focusDeepLinkUrl: focusResult.deepLinkUrl,
+        focusError: focusResult.error,
       },
+    };
+  }
+
+  private async maybeFocusSession(
+    agentId: string,
+    sessionId: string,
+    focusRequested: boolean,
+    mode: 'text' | 'voice' = 'text'
+  ): Promise<{ requested: boolean; opened: boolean; deepLinkUrl?: string; error?: string }> {
+    if (!focusRequested) {
+      return { requested: false, opened: false };
+    }
+
+    let desktopService: any;
+    try {
+      desktopService = container.resolve('DesktopService' as any);
+    } catch {
+      try {
+        const { DesktopService } = await import('../../../../core/desktop-automation-service');
+        desktopService = container.resolve(DesktopService);
+      } catch {
+        desktopService = undefined;
+      }
+    }
+
+    const result = await openChatSessionDeepLink({
+      desktopService,
+      agentId,
+      sessionId,
+      focusRequested: true,
+      mode,
+    });
+    if (!result.opened) {
+      console.warn('⚠️ [ChatTool] Failed to focus/open chat session deep link:', {
+        agentId,
+        sessionId,
+        error: result.error ?? 'unknown',
+      });
+    }
+
+    return {
+      requested: result.requested,
+      opened: result.opened,
+      deepLinkUrl: result.deepLinkUrl ?? undefined,
+      error: result.error,
     };
   }
 

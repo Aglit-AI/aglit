@@ -862,14 +862,28 @@ export class AgentManagementService {
     await this.loadAgentsFromDisk();
     await this.ensureSystemAgentUpToDate();
     if (this.agentScenarioService) {
-      await this.agentScenarioService
-        .migrateFromAgent(ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS)
-        .catch(error =>
+      const defaultScenarioIds = new Set(ROOT_AGENT_SCENARIOS.map(scenario => scenario.id));
+      const existingRootScenarios = await this.agentScenarioService
+        .list(ROOT_AGENT_ID)
+        .catch(error => {
           console.warn(
-            '[AgentManagement] Failed to seed root-agent scenarios into scenario storage:',
+            '[AgentManagement] Failed to load root-agent scenarios for cleanup:',
             error instanceof Error ? error.message : error
-          )
+          );
+          return [] as AgentScenario[];
+        });
+      const filteredRootScenarios = existingRootScenarios.filter(
+        scenario => !defaultScenarioIds.has(scenario.id)
+      );
+      if (filteredRootScenarios.length !== existingRootScenarios.length) {
+        await this.agentScenarioService.replaceAll(ROOT_AGENT_ID, filteredRootScenarios).catch(
+          error =>
+            console.warn(
+              '[AgentManagement] Failed to remove default root-agent scenarios:',
+              error instanceof Error ? error.message : error
+            )
         );
+      }
     }
     verboseLog(
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
@@ -1161,23 +1175,29 @@ export class AgentManagementService {
     if (!defaultRootAgent) {
       return;
     }
+    const defaultRootAgentWithoutScenarios = {
+      ...(defaultRootAgent as any),
+      scenarios: [],
+    } as AgentConfig;
 
     const storedRootAgent = this.userCreatedAgents.get(ROOT_AGENT_ID);
 
     // If missing locally, seed from packaged defaults
     if (!storedRootAgent) {
-      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgent);
+      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgentWithoutScenarios);
       await this.saveAgentsToDisk();
       console.log('🪄 [AgentManagement] Seeded packaged root-agent (was missing locally)');
       return;
     }
 
     const storedVersion = storedRootAgent.version ?? 1;
-    const packagedVersion = defaultRootAgent.version ?? 1;
+    const packagedVersion = defaultRootAgentWithoutScenarios.version ?? 1;
     const storedPrompt =
       typeof storedRootAgent.systemPrompt === 'string' ? storedRootAgent.systemPrompt.trim() : '';
     const packagedPrompt =
-      typeof defaultRootAgent.systemPrompt === 'string' ? defaultRootAgent.systemPrompt.trim() : '';
+      typeof defaultRootAgentWithoutScenarios.systemPrompt === 'string'
+        ? defaultRootAgentWithoutScenarios.systemPrompt.trim()
+        : '';
     const hasPromptDrift = storedPrompt !== packagedPrompt;
 
     if (storedVersion < packagedVersion || forceRefresh || hasPromptDrift) {
@@ -1193,7 +1213,7 @@ export class AgentManagementService {
 
       // Merge providerSettings: preserve user customizations, but use packaged defaults for specific fields
       const storedProviderSettings = storedRootAgent.providerSettings || {};
-      const defaultProviderSettings = defaultRootAgent.providerSettings || {};
+      const defaultProviderSettings = defaultRootAgentWithoutScenarios.providerSettings || {};
 
       // Start with stored user settings, then override with packaged-only fields
       const mergedProviderSettings: Record<string, unknown> = { ...storedProviderSettings };
@@ -1211,7 +1231,7 @@ export class AgentManagementService {
 
       // Merge: use new defaults but preserve user overrides
       const mergedAgent: AgentConfig = {
-        ...defaultRootAgent,
+        ...defaultRootAgentWithoutScenarios,
         ...Object.fromEntries(Object.entries(preservedFields).filter(([_, v]) => v !== undefined)),
         providerSettings:
           Object.keys(mergedProviderSettings).length > 0 ? mergedProviderSettings : undefined,
@@ -7408,14 +7428,8 @@ export class AgentManagementService {
   }
 
   private async mergeAgentScenarios(agent: AgentConfig): Promise<AgentConfig> {
-    const withDefaultRootScenarios =
-      agent?.id === ROOT_AGENT_ID &&
-      (!Array.isArray((agent as any).scenarios) || (agent as any).scenarios.length === 0)
-        ? { ...(agent as any), scenarios: ROOT_AGENT_SCENARIOS }
-        : agent;
-
-    if (!withDefaultRootScenarios?.id) {
-      return withDefaultRootScenarios;
+    if (!agent?.id) {
+      return agent;
     }
 
     let scenarioService = this.agentScenarioService;
@@ -7425,17 +7439,14 @@ export class AgentManagementService {
         this.agentScenarioService = scenarioService;
       } catch (error) {
         console.warn('[AgentManagement] Failed to resolve AgentScenarioService:', error);
-        return withDefaultRootScenarios;
+        return agent;
       }
     }
 
-    const persisted = await scenarioService.list(withDefaultRootScenarios.id);
-    const mergedScenarios = this.mergeScenarioLists(
-      (withDefaultRootScenarios as any).scenarios ?? [],
-      persisted
-    );
+    const persisted = await scenarioService.list(agent.id);
+    const mergedScenarios = this.mergeScenarioLists((agent as any).scenarios ?? [], persisted);
     return {
-      ...(withDefaultRootScenarios as any),
+      ...(agent as any),
       scenarios: mergedScenarios,
     } as AgentConfig;
   }

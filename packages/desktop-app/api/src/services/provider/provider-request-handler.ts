@@ -83,6 +83,7 @@ import { SystemSettingsService } from '../system-settings-service';
 import type { ProviderTool } from '../tool/tool-provider-types';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { ScreenVisionService } from '../vision/screen-vision-service';
+import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -441,6 +442,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
     browserProfileService,
     terminalProfileService,
   } = deps;
+  const telemetryProxy = getTelemetryProxyService();
 
   const OPEN_APPS_CACHE_TTL_MS = 10000;
   let cachedWindows: DesktopWindow[] | null = null;
@@ -1895,6 +1897,46 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
         const eventType = event?.type;
+
+        if (
+          eventType === 'provider_error' ||
+          eventType === 'provider_quota_exceeded' ||
+          eventType === 'tool_error'
+        ) {
+          const metricName =
+            eventType === 'tool_error'
+              ? 'aglit.desktop_api.chat.tool_error'
+              : 'aglit.desktop_api.chat.provider_error';
+          const metricTags = [
+            'source:desktop-api',
+            `event_type:${eventType}`,
+            ...(effectiveProviderForAgent ? [`provider:${effectiveProviderForAgent}`] : []),
+            ...(effectiveModelForAgent ? [`model:${effectiveModelForAgent}`] : []),
+          ];
+
+          const toolNameCandidate =
+            (typeof event.toolName === 'string' && event.toolName.trim()) ||
+            (event.data &&
+            typeof event.data === 'object' &&
+            typeof (event.data as Record<string, unknown>).toolName === 'string'
+              ? ((event.data as Record<string, unknown>).toolName as string).trim()
+              : '');
+          if (eventType === 'tool_error' && toolNameCandidate) {
+            metricTags.push(`tool:${toolNameCandidate}`);
+          }
+
+          void telemetryProxy.send({
+            source: 'desktop-api',
+            metrics: [
+              {
+                metric: metricName,
+                type: 'count',
+                value: 1,
+                tags: metricTags,
+              },
+            ],
+          });
+        }
 
         // Debug logging for session_stop events
         if (eventType === 'session_stop') {

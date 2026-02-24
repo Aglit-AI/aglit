@@ -590,6 +590,7 @@ class CodexInvocationRuntime {
   private codexPendingTool: CodexToolExecutionState | null = null;
   private readonly diagnosticFilter = createCodexDiagnosticFilter();
   private hasEmittedAssistantMessage = false;
+  private hasSpecificTurnFailureMessage = false;
   private appendedOutputLength = 0;
   private reasoningSegments: Array<{ start: number; end: number }> = [];
 
@@ -600,6 +601,7 @@ class CodexInvocationRuntime {
     const combinedPrompt = payload.prompt ?? '';
 
     this.hasEmittedAssistantMessage = false;
+    this.hasSpecificTurnFailureMessage = false;
     this.appendedOutputLength = 0;
     this.reasoningSegments = [];
 
@@ -862,6 +864,7 @@ class CodexInvocationRuntime {
         ? { providerEventType: 'provider_quota_exceeded', provider: 'codex' }
         : { providerEventType: 'provider_error', provider: 'codex' };
       this.hasEmittedAssistantMessage = true;
+      this.hasSpecificTurnFailureMessage = true;
       logAssistantMessage(userMessage, { metadata: quotaMetadata });
       this.appendStreamingOutput(userMessage + '\n');
       safeWrite({
@@ -998,6 +1001,15 @@ class CodexInvocationRuntime {
       }
 
       if (isAssistantMessage && typeof item.text === 'string') {
+        if (
+          this.hasSpecificTurnFailureMessage &&
+          item.text.trim().toLowerCase() === 'sorry, something went wrong. please try again later.'
+        ) {
+          this.context.verboseLog(
+            'ℹ️ [CodexAdapter] Suppressed generic assistant error after specific turn.failed message.'
+          );
+          return { handled: true };
+        }
         this.hasEmittedAssistantMessage = true;
         logAssistantMessage(item.text);
         this.appendStreamingOutput(item.text + '\n');

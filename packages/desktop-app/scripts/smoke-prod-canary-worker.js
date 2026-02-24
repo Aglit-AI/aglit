@@ -5825,12 +5825,6 @@ async function main() {
   }
   const wsUrl = `ws://${discoveredEndpoint.host}:${discoveredEndpoint.port}/voice/ws`;
 
-  ok('starting Chrome extension connectivity canary');
-  await runChromeExtensionConnectivityCanary({
-    setupHost: discoveredEndpoint.host,
-    setupPort: discoveredEndpoint.port,
-  });
-
   const sessionId = `smoke-prod-canary-${Date.now()}`;
   const agentId = 'root-agent';
   const skipCustomCanary = (process.env.AGLIT_SMOKE_SKIP_CUSTOM_CANARY || '').trim() === '1';
@@ -5838,6 +5832,16 @@ async function main() {
   const geminiChatCanaryOnly =
     (process.env.AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY || '').trim() === '1';
   const securityCanaryOnly = (process.env.AGLIT_SMOKE_SECURITY_CANARY_ONLY || '').trim() === '1';
+
+  if (!securityCanaryOnly) {
+    ok('starting Chrome extension connectivity canary');
+    await runChromeExtensionConnectivityCanary({
+      setupHost: discoveredEndpoint.host,
+      setupPort: discoveredEndpoint.port,
+    });
+  } else {
+    ok('skipping Chrome extension connectivity canary (AGLIT_SMOKE_SECURITY_CANARY_ONLY=1)');
+  }
 
   if (securityCanaryOnly) {
     ok('AGLIT_SMOKE_SECURITY_CANARY_ONLY=1 set; running security canary only');

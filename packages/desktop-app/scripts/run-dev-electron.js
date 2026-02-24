@@ -47,6 +47,10 @@ const env = {
   AGLIT_DISABLE_DIST_CACHE: '1',
 };
 
+if (typeof env.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
+  env.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
+}
+
 if (env.NODE_ENV !== 'production' && typeof env.AGLIT_ANALYTICS_DEBUG === 'undefined') {
   env.AGLIT_ANALYTICS_DEBUG = '1';
 }

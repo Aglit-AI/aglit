@@ -490,11 +490,15 @@ export function UnifiedSetupWizard({
   const openWizard = useCallback(
     async (options?: OpenSetupWizardOptions) => {
       const status = await refreshSetupStatuses();
+      // For first-time setup, initialize smart summons to off unless the user explicitly enables it.
+      if (!status.providerConfigured && wakeWordSummonEnabled) {
+        await setWakeWordSummonEnabled(false);
+      }
       const target = options?.step ?? determineInitialStep(status) ?? 'provider-selection';
       setCurrentStepKey(target);
       setIsOpen(true);
     },
-    [determineInitialStep, refreshSetupStatuses]
+    [determineInitialStep, refreshSetupStatuses, setWakeWordSummonEnabled, wakeWordSummonEnabled]
   );
 
   const handleOpenSetupWizardGlobal = useCallback(

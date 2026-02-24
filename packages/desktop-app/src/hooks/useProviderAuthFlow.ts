@@ -132,10 +132,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       if (claudeLoginChoiceConfirmedRef.current || claudeGoogleLoginPromptHandledRef.current) {
         return false;
       }
-      if (claudeLoginCommandAttemptsRef.current >= 5) {
-        return false;
-      }
-
       const now = Date.now();
       if (
         claudeLoginCommandAttemptedAtRef.current &&
@@ -455,8 +451,10 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       claudeGoogleLoginPromptHandledRef.current = false;
       claudeRescueAttemptedRef.current = false;
       authDialogConfirmedRef.current = false;
-      // Claude auth is prompt-driven; avoid sending eager /login commands before the CLI is ready.
-      skipAuthSequenceRef.current = provider === 'codex' || provider === 'claude';
+      // Codex receives an explicit "login" command as part of terminal launch.
+      // Claude still benefits from deterministic Enter + /login priming to get past
+      // first-run prompts and reliably open OAuth from setup retries.
+      skipAuthSequenceRef.current = provider === 'codex';
       setAuthState({
         provider,
         mode,

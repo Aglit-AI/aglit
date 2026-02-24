@@ -54,7 +54,7 @@ const defaultAgents = (() => {
 })();
 
 export const containerPrewarmConfig: ContainerPrewarmConfig = {
-  enabled: forceDesktopPrewarm || process.env.AGLIT_CONTAINER_WARM_ENABLED !== '0',
+  enabled: forceDesktopPrewarm || process.env.AGLIT_CONTAINER_WARM_ENABLED === '1',
   warmContainersPerAgent: toNumber(process.env.AGLIT_CONTAINER_WARM_PER_AGENT, 1),
   defaultAgents,
   idleTtlMs: toNumber(process.env.AGLIT_CONTAINER_WARM_IDLE_TTL_MS, 5 * 60 * 1000),

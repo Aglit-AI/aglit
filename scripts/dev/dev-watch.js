@@ -170,6 +170,10 @@ const devEnvPath = [...binDirs, existingPath].join(path.delimiter);
 // Include all loaded env vars (from loadEnvFiles above) plus PATH and NODE_ENV
 const devEnv = { ...process.env, PATH: devEnvPath, Path: devEnvPath, NODE_ENV: process.env.NODE_ENV || 'development' };
 
+if (typeof devEnv.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
+  devEnv.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
+}
+
 
 // Color codes for console output
 const colors = {

@@ -151,6 +151,7 @@ export interface ContainerBackend {
     sessionId: string,
     agentVersion?: string | number | null
   ): Promise<void>;
+  destroyContainerById?(containerId: string): Promise<void>;
   destroyAgentContainer(agentId: string, agentVersion?: string | number | null): Promise<void>;
   cleanupAllSessions(): Promise<void>;
   start?(): Promise<void>;
@@ -182,6 +183,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   private readonly cleanupThreshold = 100;
   private readonly defaultIdleContainerTimeoutMs = 30 * 60 * 1000;
   private readonly idleContainerTimeoutMs = this.resolveIdleContainerTimeoutMs();
+  private idleReconcileInterval: NodeJS.Timeout | null = null;
   constructor(
     private readonly desktopService: DesktopService = container.resolve(DesktopService)
   ) {}
@@ -282,18 +284,24 @@ export class PodmanContainerBackend implements ContainerBackend {
 
     const timer = setTimeout(() => {
       this.idleDestroyTimers.delete(agentKey);
-      const current = this.agentContainers.get(agentKey);
-      if (!current) {
-        return;
+      let current = this.agentContainers.get(agentKey) ?? null;
+      if (!current || current.containerId !== containerId) {
+        current =
+          Array.from(this.agentContainers.values()).find(
+            candidate => candidate.containerId === containerId
+          ) ?? null;
       }
-      if (current.containerId !== containerId || current.referenceCount > 0) {
+      if (current && current.referenceCount > 0) {
         return;
       }
 
-      console.log(
-        `🗑️ [PodmanBackend] Idle timeout reached for ${containerId}; destroying agent container ${agentKey}`
-      );
-      void this.destroyAgentContainer(current.agentId, current.agentVersion);
+      console.log(`🗑️ [PodmanBackend] Idle timeout reached for ${containerId}; destroying container`);
+      if (current) {
+        void this.destroyAgentContainer(current.agentId, current.agentVersion);
+        return;
+      }
+      // Fallback for orphaned containers that lost in-memory bookkeeping.
+      void this.immediateCleanup(containerId);
     }, this.idleContainerTimeoutMs);
 
     if (typeof timer.unref === 'function') {
@@ -779,8 +787,84 @@ export class PodmanContainerBackend implements ContainerBackend {
     this.startPromise = this.performStart();
     try {
       await this.startPromise;
+      this.startIdleReconcileLoop();
     } finally {
       this.startPromise = null;
+    }
+  }
+
+  private startIdleReconcileLoop(): void {
+    if (this.idleReconcileInterval) {
+      return;
+    }
+    const interval = setInterval(() => {
+      void this.reconcileIdleContainers();
+    }, 15_000);
+    if (typeof interval.unref === 'function') {
+      interval.unref();
+    }
+    this.idleReconcileInterval = interval;
+  }
+
+  private stopIdleReconcileLoop(): void {
+    if (!this.idleReconcileInterval) {
+      return;
+    }
+    clearInterval(this.idleReconcileInterval);
+    this.idleReconcileInterval = null;
+  }
+
+  private hasAnyActiveTerminalArtifacts(record: AgentContainerRecord): boolean {
+    try {
+      if (!fs.existsSync(record.hostSessionsRoot)) {
+        return false;
+      }
+      const sessionEntries = fs.readdirSync(record.hostSessionsRoot, { withFileTypes: true });
+      for (const sessionEntry of sessionEntries) {
+        if (!sessionEntry.isDirectory()) {
+          continue;
+        }
+        const terminalsDir = path.join(record.hostSessionsRoot, sessionEntry.name, 'terminals');
+        if (!fs.existsSync(terminalsDir)) {
+          continue;
+        }
+        const terminalEntries = fs.readdirSync(terminalsDir, { withFileTypes: true });
+        for (const terminalEntry of terminalEntries) {
+          if (!terminalEntry.isDirectory()) {
+            continue;
+          }
+          const terminalJsonPath = path.join(terminalsDir, terminalEntry.name, 'terminal.json');
+          if (!fs.existsSync(terminalJsonPath)) {
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(fs.readFileSync(terminalJsonPath, 'utf8'));
+            if (parsed?.metadata?.isActive === true) {
+              return true;
+            }
+          } catch {
+            // Ignore malformed terminal metadata and continue scanning.
+          }
+        }
+      }
+    } catch {
+      // Best effort; treat scan failures as active to avoid over-eager cleanup.
+      return true;
+    }
+    return false;
+  }
+
+  private async reconcileIdleContainers(): Promise<void> {
+    for (const record of this.agentContainers.values()) {
+      if (record.referenceCount <= 0) {
+        continue;
+      }
+      if (this.hasAnyActiveTerminalArtifacts(record)) {
+        continue;
+      }
+      record.sessionUsers.clear();
+      record.referenceCount = 0;
+      this.scheduleIdleDestroy(record);
     }
   }
 
@@ -1153,10 +1237,6 @@ export class PodmanContainerBackend implements ContainerBackend {
       buildVolumeFlag(anthropicDir, CONTAINER_ANTHROPIC_DIR),
       '-v',
       buildVolumeFlag(agentSessionsRoot, containerSessionRoot),
-      '-v',
-      buildVolumeFlag(claudeCliDir, '/usr/local/claude-cli'),
-      '-v',
-      buildVolumeFlag(codexCliDir, '/usr/local/codex-cli'),
       ...(mountWorkspace
         ? ['-v', buildVolumeFlag(workspaceRoot, containerWorkspaceRoot, 'ro')]
         : []),
@@ -1179,6 +1259,20 @@ export class PodmanContainerBackend implements ContainerBackend {
         `${CONTAINER_LABEL_SECURITY_SIGNATURE}=${this.encodeLabelValue(securitySignature)}`
       ),
     ];
+
+    const cliMounts: Array<{ hostPath: string; containerPath: string; label: string }> = [
+      { hostPath: claudeCliDir, containerPath: '/usr/local/claude-cli', label: 'Claude CLI' },
+      { hostPath: codexCliDir, containerPath: '/usr/local/codex-cli', label: 'Codex CLI' },
+    ];
+    for (const mount of cliMounts) {
+      if (mount.hostPath && fs.existsSync(mount.hostPath)) {
+        podmanCommand.push('-v', buildVolumeFlag(mount.hostPath, mount.containerPath));
+      } else {
+        console.warn(
+          `⚠️ [PodmanBackend] Skipping ${mount.label} mount because host path is missing: ${mount.hostPath}`
+        );
+      }
+    }
 
     const networkAccess = securityOptions?.networkAccess ?? 'proxy';
     if (networkAccess === 'host') {
@@ -1834,9 +1928,26 @@ export class PodmanContainerBackend implements ContainerBackend {
   ): Promise<void> {
     const primaryKey = this.buildAgentKey(agentId, agentVersion);
     let record = this.agentContainers.get(primaryKey);
+    let resolvedKey = primaryKey;
     if (!record && agentVersion !== undefined && agentVersion !== null) {
       const fallbackKey = this.buildAgentKey(agentId, null);
       record = this.agentContainers.get(fallbackKey);
+      resolvedKey = fallbackKey;
+    }
+    // Defensive fallback: if version-based lookup misses (for example stale/missing
+    // version metadata on a terminal session), locate the owning record by session id.
+    if (!record) {
+      for (const [key, candidate] of this.agentContainers.entries()) {
+        if (candidate.agentId !== agentId) {
+          continue;
+        }
+        if (!candidate.sessionUsers.has(sessionId)) {
+          continue;
+        }
+        record = candidate;
+        resolvedKey = key;
+        break;
+      }
     }
     if (!record) {
       return;
@@ -1849,13 +1960,22 @@ export class PodmanContainerBackend implements ContainerBackend {
       record.sessionUsers.delete(sessionId);
     }
 
-    record.referenceCount = Math.max(0, record.referenceCount - 1);
+    // Keep the counter derived from authoritative session ownership to avoid
+    // stale/inflated reference counts preventing idle teardown.
+    record.referenceCount = record.sessionUsers.size;
 
     if (record.referenceCount === 0) {
       console.log(
-        `🫙 [PodmanBackend] Session ${sessionId} released; container ${record.containerId} remains available for agent ${record.agentId} (version ${record.agentVersionKey})`
+        `🫙 [PodmanBackend] Session ${sessionId} released; destroying idle container ${record.containerId} for agent ${record.agentId} (version ${record.agentVersionKey})`
       );
-      this.scheduleIdleDestroy(record);
+      this.clearIdleDestroyTimer(resolvedKey);
+      await this.immediateCleanup(record.containerId);
+      for (const [key, candidate] of this.agentContainers.entries()) {
+        if (candidate.containerId === record.containerId) {
+          this.clearIdleDestroyTimer(key);
+          this.agentContainers.delete(key);
+        }
+      }
     } else {
       this.cancelIdleDestroyForRecord(record);
     }
@@ -1887,6 +2007,17 @@ export class PodmanContainerBackend implements ContainerBackend {
       this.restrictedSessions.delete(restrictionKey);
     }
     this.agentContainers.delete(keyToDelete);
+  }
+
+  async destroyContainerById(containerId: string): Promise<void> {
+    await this.immediateCleanup(containerId);
+    for (const [key, record] of this.agentContainers.entries()) {
+      if (record.containerId !== containerId) {
+        continue;
+      }
+      this.clearIdleDestroyTimer(key);
+      this.agentContainers.delete(key);
+    }
   }
 
   retainAgentContainer(agentId: string, agentVersion?: string | number | null): void {
@@ -1970,6 +2101,7 @@ export class PodmanContainerBackend implements ContainerBackend {
   }
 
   async cleanupAllSessions(): Promise<void> {
+    this.stopIdleReconcileLoop();
     try {
       const { stdout } = await execAsyncHidden(
         'podman ps -a --filter "name=agent-" --format "{{.Names}}"'

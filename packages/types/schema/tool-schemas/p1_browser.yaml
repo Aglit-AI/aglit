@@ -12,6 +12,7 @@ p1_browser:
   description: "Automate browser sessions. If page HTML is captured (index.html), use core file reader tools to inspect layout."
   x_aglit_ai_autoexecute:
     - list
+    - list_history
     - list_tabs
     - view
     - view_logs
@@ -35,6 +36,7 @@ p1_browser:
             start_recording_actions,
             stop_recording_actions,
             list_tabs,
+            list_history,
             open_tab,
             close_tab,
             switch_tab,
@@ -172,6 +174,12 @@ p1_browser:
       tabIndex:
         type: integer
         description: "Tab index (0-based)."
+      browserProfileId:
+        type: string
+        description: "Optional browser profile ID for profile-scoped actions like list_history."
+      activeOnly:
+        type: boolean
+        description: "For list_history: when true, only return active sessions."
       active:
         type: boolean
         default: false

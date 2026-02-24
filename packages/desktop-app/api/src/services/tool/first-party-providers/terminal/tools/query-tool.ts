@@ -10,6 +10,7 @@ import {
   type CommandHistoryEntry,
   type TerminalSession,
 } from '../../../../core/terminal/terminal-automation-service';
+import { TerminalProfileService } from '../../../../profile/terminal-profile-service';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import {
   augmentResultWithTerminalHistory,
@@ -1100,13 +1101,10 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
           : undefined,
     };
 
-    const profileSettings = (context as Record<string, unknown>)?.terminalProfileSettings as
-      | Record<string, unknown>
-      | undefined;
-    const securitySettings = profileSettings?.securitySettings as
-      | Record<string, unknown>
-      | undefined;
-    if (securitySettings) {
+    const applySecuritySettings = (securitySettings?: Record<string, unknown>) => {
+      if (!securitySettings) {
+        return;
+      }
       if (securitySettings.executionMode) {
         securityOptions.executionMode = securitySettings.executionMode as
           | 'container'
@@ -1150,7 +1148,35 @@ Confirm the session is active with \`p1_terminal\` \`{"action":"list"}\`.`,
       if (!securityOptions.workingDirectory && securitySettings.workingDirectory) {
         securityOptions.workingDirectory = securitySettings.workingDirectory as string;
       }
+    };
+
+    const profileSettings = (context as Record<string, unknown>)?.terminalProfileSettings as
+      | Record<string, unknown>
+      | undefined;
+    let securitySettings = profileSettings?.securitySettings as
+      | Record<string, unknown>
+      | undefined;
+
+    if (!securitySettings && securityOptions.profileId) {
+      try {
+        const terminalProfileService = container.resolve<TerminalProfileService>(
+          TerminalProfileService
+        );
+        const profile = await terminalProfileService.getProfile(securityOptions.profileId);
+        securitySettings = (profile?.settings?.securitySettings as Record<string, unknown>) || undefined;
+      } catch (error) {
+        console.warn(
+          `⚠️ [QueryTool] Failed to load terminal profile ${securityOptions.profileId}:`,
+          error
+        );
+      }
     }
+    if (securityOptions.profileId && !securitySettings) {
+      throw new Error(
+        `Unable to resolve terminal profile security settings for profile ${securityOptions.profileId}`
+      );
+    }
+    applySecuritySettings(securitySettings);
 
     return terminalService.getOrCreateSession(sessionId, securityOptions, agentId);
   }

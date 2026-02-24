@@ -83,6 +83,13 @@ p1_chat:
           hidden:
             type: boolean
             description: "Hidden mode."
+          focus:
+            type: boolean
+            description: "Open/focus the chat session UI when true."
+          mode:
+            type: string
+            enum: [text, voice]
+            description: "When focus=true, open the chat in this mode (default text)."
       - type: object
         additionalProperties: false
         required: [ action, agent_id, audio_path ]
@@ -127,6 +134,13 @@ p1_chat:
           await_final_message:
             type: boolean
             description: "Wait for respond_to_user."
+          focus:
+            type: boolean
+            description: "Open/focus the chat session UI when true."
+          mode:
+            type: string
+            enum: [text, voice]
+            description: "When focus=true, open the chat in this mode (default text)."
       - type: object
         additionalProperties: false
         required: [ action, session_id, message ]

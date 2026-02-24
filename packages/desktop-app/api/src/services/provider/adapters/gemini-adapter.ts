@@ -1986,7 +1986,8 @@ export class GeminiAdapter implements ProviderAdapter {
 
       if (!providerEvent && authHint) {
         const guidance =
-          `⚠️ Account verification required for Gemini. ` + `Verify your account and try again.`;
+          `⚠️ Gemini sign-in is required. ` +
+          `Complete Google sign-in for Gemini, then try again.`;
         assistantResponse = guidance;
         providerEvent = {
           type: 'provider_error',
@@ -2100,6 +2101,12 @@ export class GeminiAdapter implements ProviderAdapter {
     }
     const lower = text.toLowerCase();
     const indicators = [
+      'login required',
+      'code assist login required',
+      'opening authentication page in your browser',
+      'do you want to continue? [y/n]',
+      'how would you like to authenticate',
+      'login with google',
       'verify your account',
       'account verification',
       'verification required',

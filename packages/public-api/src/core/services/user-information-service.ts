@@ -16,6 +16,8 @@ import {
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
 
+const FREE_TRIAL_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+
 export class UserInformationService {
   private kv: KVNamespace;
   private emailToUserIdKv: KVNamespace;
@@ -82,6 +84,7 @@ export class UserInformationService {
       provider, // Store the OAuth provider
       // Initialize with Free plan
       plan: 'Free',
+      planExpirationDate: Date.now() + FREE_TRIAL_DURATION_MS,
       isAutomaticRenewalDisabled: false,
     };
 

@@ -28,6 +28,8 @@ loadEnvFile(path.join(localRoot, '.env.development'), 'packages/desktop-app/.env
 const env = { ...process.env };
 env.AGLIT_DESKTOP_DIST_DIR = env.AGLIT_DESKTOP_DIST_DIR || 'packages/desktop-app/dist-dev';
 env.AGLIT_DISABLE_DIST_CACHE = env.AGLIT_DISABLE_DIST_CACHE || '1';
+// Local dev should not emit GA traffic by default.
+env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
 
 const serverPort = env.SERVER_PORT || env.PORT || '49217';
 

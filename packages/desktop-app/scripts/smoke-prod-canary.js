@@ -23,6 +23,7 @@
  * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE: defaults to 1
  * - AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE: defaults to 1
  * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: defaults to 1
+ * - AGLIT_SMOKE_REQUIRE_PROVIDER_OAUTH_LLM_E2E: defaults to 1 (setup chat drives OAuth + hello per provider)
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: defaults to 1
  * - AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: defaults to 1
  */
@@ -127,6 +128,79 @@ function restoreNativeHostManifests(snapshot) {
   }
 }
 
+function normalizePathForMatching(candidatePath) {
+  if (!candidatePath || typeof candidatePath !== 'string') {
+    return '';
+  }
+  return candidatePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function getDefaultUserDataPathForApp(appName) {
+  if (process.platform === 'darwin') {
+    return path.join(os.homedir(), 'Library', 'Application Support', appName);
+  }
+  if (process.platform === 'win32') {
+    const base = process.env.APPDATA || process.env.LOCALAPPDATA || os.homedir();
+    return path.join(base, appName);
+  }
+  return path.join(os.homedir(), '.config', appName);
+}
+
+function getCanonicalNativeHostScriptPathForManifest(manifestPath) {
+  const manifestName = path.basename(manifestPath || '').toLowerCase();
+  const isDevManifest = manifestName.includes('.dev.json');
+  const appName = isDevManifest ? 'Aglit AI (Dev)' : 'Aglit AI';
+  const userDataPath = getDefaultUserDataPathForApp(appName);
+  const scriptName = process.platform === 'win32' ? 'chrome-native-host.bat' : 'chrome-native-host.sh';
+  return path.join(userDataPath, 'chrome-native-host', scriptName);
+}
+
+function maybeRepairSmokeManifestLeak(smokeUserData) {
+  const normalizedSmokeUserData = normalizePathForMatching(smokeUserData);
+  const smokeMarkers = ['aglit-smoke-release-userdata', 'aglit-smoke-canary-userdata'];
+  const dirs = getNativeMessagingHostDirs();
+
+  for (const dir of dirs) {
+    for (const manifestName of NATIVE_HOST_MANIFEST_NAMES) {
+      const manifestPath = path.join(dir, manifestName);
+      if (!fileExists(manifestPath)) {
+        continue;
+      }
+      try {
+        const raw = fs.readFileSync(manifestPath, 'utf8');
+        const manifest = JSON.parse(raw);
+        if (!manifest || typeof manifest !== 'object') {
+          continue;
+        }
+        const currentPath =
+          typeof manifest.path === 'string' ? normalizePathForMatching(manifest.path) : '';
+        const pointsToSmoke =
+          smokeMarkers.some(marker => currentPath.includes(marker)) ||
+          (normalizedSmokeUserData && currentPath.includes(normalizedSmokeUserData));
+        if (!pointsToSmoke) {
+          continue;
+        }
+
+        const canonicalPath = getCanonicalNativeHostScriptPathForManifest(manifestPath);
+        if (!fileExists(canonicalPath)) {
+          console.warn(
+            `[smoke-prod-canary] WARN: native host manifest leaked to smoke path but canonical script is missing for ${manifestPath}: ${canonicalPath}`
+          );
+          continue;
+        }
+        manifest.path = canonicalPath;
+        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2), 'utf8');
+        ok(`restored native host manifest path after smoke run: ${manifestPath} -> ${canonicalPath}`);
+      } catch (error) {
+        console.warn(
+          `[smoke-prod-canary] WARN: Failed to repair native host manifest ${manifestPath}:`,
+          error?.message || error
+        );
+      }
+    }
+  }
+}
+
 function terminateLingeringSmokeNativeHosts(smokeUserData) {
   const normalizedSmokeUserData = (smokeUserData || '').replace(/\\/g, '/').toLowerCase();
   const smokeMarkers = ['aglit-smoke-release-userdata', 'aglit-smoke-canary-userdata'];
@@ -185,7 +259,7 @@ $targetPids -join ','
   });
   if (psResult.status !== 0) {
     console.warn(
-      `[smoke-prod-canary] WARN: failed to enumerate processes for smoke native-host cleanup: ${
+      `[smoke-prod-canary] WARN: failed to enumerate processes for smoke cleanup: ${
         (psResult.stderr || psResult.stdout || '').trim() || `exit=${psResult.status}`
       }`
     );
@@ -210,9 +284,6 @@ $targetPids -join ','
     const command = match[2];
     processMap.set(pid, command);
     const normalizedCommand = command.replace(/\\/g, '/').toLowerCase();
-    if (!normalizedCommand.includes('chrome-native-host')) {
-      continue;
-    }
     const matchesPath = normalizedSmokeUserData
       ? normalizedCommand.includes(normalizedSmokeUserData)
       : false;
@@ -274,7 +345,100 @@ $targetPids -join ','
     }
     return `${pid} (${command.slice(0, 120)})`;
   });
-  ok(`terminated lingering smoke native-host processes: ${details.join(', ')}`);
+  ok(`terminated lingering smoke processes: ${details.join(', ')}`);
+}
+
+function terminateLingeringSmokeAppProcesses() {
+  const smokeMarkers = ['aglit-smoke-canary-userdata', 'aglit-smoke-release-'];
+
+  if (process.platform === 'win32') {
+    const markerCondition = smokeMarkers
+      .map(marker => `$cmdLower.Contains('${marker}')`)
+      .join(' -or ');
+    const script = `
+$targets = Get-CimInstance Win32_Process | Where-Object {
+  $cmd = $_.CommandLine
+  $cmdLower = if ($cmd) { $cmd.ToLowerInvariant() } else { '' }
+  if (${markerCondition}) { return $true }
+  return $false
+}
+$targetPids = @($targets | Select-Object -ExpandProperty ProcessId -Unique)
+foreach ($pid in $targetPids) {
+  try { Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue } catch {}
+}
+$targetPids -join ','
+`;
+    const winResult = spawnSync('powershell', ['-NoProfile', '-Command', script], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (winResult.status !== 0) {
+      console.warn(
+        `[smoke-prod-canary] WARN: failed to terminate lingering smoke app processes on Windows: ${
+          (winResult.stderr || winResult.stdout || '').trim() || `exit=${winResult.status}`
+        }`
+      );
+      return;
+    }
+    const killedPids = (winResult.stdout || '')
+      .split(/[,\s]+/)
+      .map(token => token.trim())
+      .filter(Boolean);
+    if (killedPids.length > 0) {
+      ok(`terminated lingering smoke app processes: ${killedPids.join(', ')}`);
+    }
+    return;
+  }
+
+  const psResult = spawnSync('ps', ['-ax', '-o', 'pid=,command='], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (psResult.status !== 0) {
+    console.warn(
+      `[smoke-prod-canary] WARN: failed to enumerate processes for smoke app cleanup: ${
+        (psResult.stderr || psResult.stdout || '').trim() || `exit=${psResult.status}`
+      }`
+    );
+    return;
+  }
+
+  const targetPids = [];
+  const lines = (psResult.stdout || '')
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean);
+  for (const line of lines) {
+    const match = line.match(/^(\d+)\s+(.+)$/);
+    if (!match) {
+      continue;
+    }
+    const pid = Number.parseInt(match[1], 10);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) {
+      continue;
+    }
+    const command = match[2].toLowerCase();
+    if (!smokeMarkers.some(marker => command.includes(marker))) {
+      continue;
+    }
+    targetPids.push(pid);
+  }
+
+  if (targetPids.length === 0) {
+    return;
+  }
+
+  for (const pid of targetPids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {}
+  }
+  for (const pid of targetPids) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  ok(`terminated lingering smoke app processes: ${targetPids.join(', ')}`);
 }
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -511,6 +675,9 @@ async function main() {
       process.env.AGLIT_KOKORO_MLX_STARTUP_TIMEOUT_MS || '600000',
     // Keep idle container eviction fast for smoke validation.
     AGLIT_CONTAINER_IDLE_TIMEOUT_MS: process.env.AGLIT_CONTAINER_IDLE_TIMEOUT_MS || '45000',
+    // Disable warm container pooling for deterministic idle-eviction validation.
+    AGLIT_CONTAINER_WARM_ENABLED: process.env.AGLIT_CONTAINER_WARM_ENABLED || '0',
+    AGLIT_DESKTOP_CONTAINER_PREWARM: process.env.AGLIT_DESKTOP_CONTAINER_PREWARM || '0',
     // Point app resource discovery at the packaged bundle resources.
     AGLIT_AI_PATH: resolvedResourcesRoot,
     // Avoid port conflicts with any other local instance.
@@ -525,6 +692,7 @@ async function main() {
   try {
     fs.rmSync(smokeNativeHostPortFile, { force: true });
   } catch {}
+  terminateLingeringSmokeAppProcesses();
   terminateLingeringSmokeNativeHosts(smokeUserData);
 
   if (shouldSimulateWindowsLegacyVenvCanary()) {
@@ -549,7 +717,7 @@ async function main() {
   // use local dev artifacts and hide production packaging bugs.
   const child = spawn(appExecPath, [`--user-data-dir=${smokeUserData}`], {
     env,
-    cwd: os.tmpdir(),
+    cwd: path.dirname(appExecPath),
     stdio: ['ignore', 'ignore', 'ignore'],
   });
 
@@ -655,8 +823,10 @@ async function main() {
     ok('PASS');
   } finally {
     await cleanup();
+    terminateLingeringSmokeAppProcesses();
     terminateLingeringSmokeNativeHosts(smokeUserData);
     restoreNativeHostManifests(nativeHostManifestSnapshot);
+    maybeRepairSmokeManifestLeak(smokeUserData);
   }
 }
 

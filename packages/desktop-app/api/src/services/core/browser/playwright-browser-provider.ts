@@ -1271,6 +1271,21 @@ export class PlaywrightBrowserProvider {
     const appInstallPath = PathManager.getAppInstallationPath();
     addCandidate(appInstallPath ? path.join(appInstallPath, 'node_modules', 'playwright') : null);
 
+    const workspaceRootFromEnv = (process.env.AGLIT_WORKSPACE_ROOT || '').trim();
+    if (workspaceRootFromEnv) {
+      const normalizedWorkspaceRoot = path.resolve(workspaceRootFromEnv);
+      addCandidate(path.join(normalizedWorkspaceRoot, 'node_modules', 'playwright'));
+      addCandidate(
+        path.join(normalizedWorkspaceRoot, 'packages', 'desktop-app', 'node_modules', 'playwright')
+      );
+    }
+
+    const workspaceRoot = PathManager.findWorkspaceRoot();
+    if (workspaceRoot) {
+      addCandidate(path.join(workspaceRoot, 'node_modules', 'playwright'));
+      addCandidate(path.join(workspaceRoot, 'packages', 'desktop-app', 'node_modules', 'playwright'));
+    }
+
     addCandidate(path.resolve(__dirname, '../../../../../../node_modules/playwright'));
 
     for (const bundledCandidate of PathManager.getBundledResourceCandidates([

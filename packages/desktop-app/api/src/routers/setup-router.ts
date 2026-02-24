@@ -1443,18 +1443,26 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         ensureCodexIpv6Proxy();
       }
 
-      const headlessNoShellRequested = req.body?.headlessNoShell === true;
+      const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
+      const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
+      const isCodexProvider = providerId === 'openai' || providerId === 'codex';
       const shouldStartCliDirectly =
-        headlessNoShellRequested &&
-        (providerId === 'google' || providerId === 'gemini') &&
-        !!directShellBinary;
+        !!directShellBinary &&
+        (isGeminiProvider ||
+          isClaudeProvider ||
+          providerId === 'qwen' ||
+          (isCodexProvider && requestedMode === 'login'));
+      const directLaunchArgs =
+        shouldStartCliDirectly && isCodexProvider && requestedMode === 'login'
+          ? [...directShellArgs, 'login']
+          : directShellArgs;
 
       const { sessionId, windowId, streamId } = await startSetupTerminalSession({
         terminalService: activeTerminalService,
         workingDirectory: os.homedir(),
         environment: environmentVars,
         shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
-        shellArgs: shouldStartCliDirectly ? directShellArgs : undefined,
+        shellArgs: shouldStartCliDirectly ? directLaunchArgs : undefined,
       });
       const shellFlavor = detectShellFlavor(
         shouldStartCliDirectly
@@ -1485,6 +1493,8 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         sessionId,
         windowId,
         streamId,
+        directLaunch: shouldStartCliDirectly,
+        directLaunchArgs: shouldStartCliDirectly ? directLaunchArgs : [],
       });
 
       // Write the command to the terminal after a brief delay

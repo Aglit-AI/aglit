@@ -14,6 +14,16 @@
 const fs = require('fs');
 const path = require('path');
 
+const REQUIRED_HTML_ENTRIES = [
+  'index.html',
+  'session-overlay.html',
+  'dialog-overlay.html',
+  'screen-overlay.html',
+  'stream-dock.html',
+  'interactive-learning.html',
+  'proactive-learning.html',
+];
+
 // Dev assets have readable name prefix like "index-", "vendor-" followed by hash
 // e.g., "index-C-_EQjRD.js", "vendor-BzC2Ah2K.css"
 // Production assets are just hash like "hiGt4q5v.js", "CsQFvJ5V.css"
@@ -40,6 +50,16 @@ function validateDistAssets(distPath) {
   // Check index.html exists
   if (!fs.existsSync(indexPath)) {
     throw new Error(`index.html not found at ${indexPath}. Did you run the build?`);
+  }
+
+  const missingHtmlEntries = REQUIRED_HTML_ENTRIES.filter(
+    htmlFile => !fs.existsSync(path.join(distPath, htmlFile))
+  );
+  if (missingHtmlEntries.length > 0) {
+    throw new Error(
+      `Required HTML entry files are missing from dist/: ${missingHtmlEntries.join(', ')}.\n` +
+        'Run: pnpm run clean:dist && pnpm run build:ui'
+    );
   }
 
   // Check assets folder exists

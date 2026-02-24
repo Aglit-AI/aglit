@@ -29,7 +29,7 @@ export function ScenarioLaunchButton({
   caretButtonClassName = '',
   containerClassName = '',
   singleButtonClassName,
-  enableDropdown = false, // Temporarily disabled
+  enableDropdown = true,
 }: ScenarioLaunchButtonProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);

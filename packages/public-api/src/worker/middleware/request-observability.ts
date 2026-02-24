@@ -38,6 +38,8 @@ const getRouteLabel = (c: Context): string => {
 };
 
 const getStatusClass = (status: number): string => `${Math.floor(status / 100)}xx`;
+const isCreateChatRoute = (route: string): boolean =>
+  route === '/chats/init' || route.endsWith('/chats/init');
 
 const buildMetricTags = (params: {
   method: string;
@@ -93,6 +95,14 @@ export const createRequestObservabilityMiddleware = (
           tags,
         },
       ];
+      if (isCreateChatRoute(route)) {
+        metrics.push({
+          metric: 'aglit.public_api.chat.create',
+          type: 'count' as const,
+          value: 1,
+          tags,
+        });
+      }
       if (status >= 400) {
         metrics.push({
           metric: 'aglit.public_api.request.error',
@@ -102,7 +112,7 @@ export const createRequestObservabilityMiddleware = (
         });
         if (status >= 500) {
           metrics.push({
-            metric: 'aglit.public_api.request.provider_error',
+            metric: 'aglit.public_api.request.server_error',
             type: 'count' as const,
             value: 1,
             tags,
@@ -110,6 +120,14 @@ export const createRequestObservabilityMiddleware = (
         } else {
           metrics.push({
             metric: 'aglit.public_api.request.client_error',
+            type: 'count' as const,
+            value: 1,
+            tags,
+          });
+        }
+        if (isCreateChatRoute(route)) {
+          metrics.push({
+            metric: 'aglit.public_api.chat.create.error',
             type: 'count' as const,
             value: 1,
             tags,

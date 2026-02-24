@@ -192,7 +192,7 @@ The public API uses a single Cloudflare Worker (`aglit-public-api`) that handles
 #### Datadog Observability
 
 - Request metrics: `aglit.public_api.request.count`, `aglit.public_api.request.latency_ms`, `aglit.public_api.request.error`
-- Error-rate metrics: `aglit.public_api.request.provider_error` (5xx), `aglit.public_api.request.client_error` (4xx)
+- Error-rate metrics: `aglit.public_api.request.server_error` (5xx), `aglit.public_api.request.client_error` (4xx)
 - Error logs include sanitized error messages (PII/file path/token redaction applied before send)
 - Local dev is disabled by default; production only unless `AGLIT_DATADOG_FORCE_ENABLE=1` is explicitly set for testing
 

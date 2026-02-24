@@ -108,6 +108,14 @@ export const trackMobileError = async (error: unknown, isFatal = false): Promise
   try {
     const payload = {
       source: 'mobile-app',
+      metrics: [
+        {
+          metric: 'aglit.mobile_app.client_error',
+          type: 'count',
+          value: 1,
+          tags,
+        },
+      ],
       logs: [
         {
           message: redactText(message),

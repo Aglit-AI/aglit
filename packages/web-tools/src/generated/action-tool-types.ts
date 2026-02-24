@@ -4,13 +4,13 @@
 
 export interface AmazonToolInput {
   /** Action to perform on Amazon. */
-  action: 'open' | 'search' | 'view_cart' | 'track_orders' | 'view_deals' | 'view_lists';
+  action: "open" | "search" | "view_cart" | "track_orders" | "view_deals" | "view_lists";
   /** Query string for search actions. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -30,20 +30,20 @@ export interface AmazonToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface BlockchainExplorerInput {
   /** Action: get_transactions (scrape tx list) or get_address_info (balance/summary). */
-  action: 'get_transactions' | 'get_address_info';
+  action: "get_transactions" | "get_address_info";
   /** Wallet address (BTC or ETH format). */
   address: string;
   /** Blockchain: btc or eth (default: eth). */
-  chain?: 'btc' | 'eth';
+  chain?: "btc" | "eth";
   /** Max transactions to return (default: 10). */
   limit?: number;
   /** Reuse existing browser window. */
@@ -79,18 +79,10 @@ export interface ExplorerTransaction {
 
 export interface ChatgptToolInput {
   /** Action to perform on ChatGPT. */
-  action:
-    | 'open'
-    | 'ask'
-    | 'generate_image'
-    | 'edit_image'
-    | 'search_conversations'
-    | 'new_chat'
-    | 'open_settings'
-    | 'google_login_assist';
+  action: "open" | "ask" | "generate_image" | "edit_image" | "search_conversations" | "new_chat" | "open_settings" | "google_login_assist";
   /** Prompt to send for ask/generate_image/edit_image actions. For image-to-3D prep with edit_image, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
   prompt?: string;
-  /** Absolute file path to an image to upload for edit_image action. */
+  /** Absolute file path to an image to upload for edit_image action. Optional when resuming an in-progress edit in the same ChatGPT Images session. */
   imageFilePath?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
@@ -101,7 +93,7 @@ export interface ChatgptToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -134,23 +126,17 @@ export interface ChatgptToolOutput {
   /** Extracted assistant text from the latest response (best-effort). */
   assistantText?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface ClaudeToolInput {
   /** Action to perform on Claude. */
-  action:
-    | 'open'
-    | 'ask'
-    | 'search_conversations'
-    | 'new_chat'
-    | 'open_settings'
-    | 'google_login_assist';
+  action: "open" | "ask" | "search_conversations" | "new_chat" | "open_settings" | "google_login_assist";
   /** Prompt to send for ask action. */
   prompt?: string;
   /** Conversation name query for search_conversations. */
@@ -162,7 +148,7 @@ export interface ClaudeToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -183,30 +169,17 @@ export interface ClaudeToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface CloudflareToolInput {
   /** Action to perform on Cloudflare. */
-  action:
-    | 'open'
-    | 'view_domains'
-    | 'register_domain'
-    | 'view_dns'
-    | 'view_waf'
-    | 'view_firewall_rules'
-    | 'view_analytics'
-    | 'view_security_analytics'
-    | 'view_ssl'
-    | 'view_workers'
-    | 'view_pages'
-    | 'view_r2'
-    | 'view_zero_trust';
+  action: "open" | "view_domains" | "register_domain" | "view_dns" | "view_waf" | "view_firewall_rules" | "view_analytics" | "view_security_analytics" | "view_ssl" | "view_workers" | "view_pages" | "view_r2" | "view_zero_trust";
   /** Cloudflare account ID. Required for account-scoped actions. If omitted, navigates to the dashboard home. */
   accountId?: string;
   /** Domain name for domain-specific actions (e.g. 'example.com'). Required for view_dns, view_waf, view_firewall_rules, view_analytics, view_security_analytics, view_ssl, and register_domain. */
@@ -214,7 +187,7 @@ export interface CloudflareToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -235,20 +208,20 @@ export interface CloudflareToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface CnnToolInput {
   /** Action to perform on CNN. */
-  action: 'open' | 'latest_news';
+  action: "open" | "latest_news";
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -267,17 +240,17 @@ export interface CnnToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface ConfluenceToolInput {
   /** Action to perform on Confluence. */
-  action: 'open' | 'search' | 'open_space' | 'open_page';
+  action: "open" | "search" | "open_space" | "open_page";
   /** Base Confluence site URL (e.g. https://yourcompany.atlassian.net). */
   siteUrl?: string;
   /** Search query for Confluence content. */
@@ -291,7 +264,7 @@ export interface ConfluenceToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -315,22 +288,22 @@ export interface ConfluenceToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface CrunchyrollToolInput {
   /** Action to perform on Crunchyroll. */
-  action: 'open' | 'search' | 'play' | 'play_on_tv' | 'play_episode_on_tv';
+  action: "open" | "search" | "play" | "play_on_tv" | "play_episode_on_tv";
   /** Query string for search/play actions. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -364,10 +337,10 @@ export interface CrunchyrollToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   tvDeviceId?: string;
   tvContentId?: string;
@@ -380,22 +353,19 @@ export interface CrunchyrollToolOutput {
 
 export interface DatadogToolInput {
   /** Action to perform on Datadog. */
-  action:
-    | 'open'
-    | 'view_dashboards'
-    | 'view_alerts'
-    | 'view_monitors'
-    | 'view_logs'
-    | 'view_apm'
-    | 'view_infrastructure'
-    | 'view_incidents'
-    | 'search_logs';
+  action: "open" | "open_url" | "view_dashboards" | "view_error_metrics" | "view_create_chat_metrics" | "create_error_rate_dashboard" | "view_alerts" | "view_monitors" | "view_logs" | "view_apm" | "view_infrastructure" | "view_incidents" | "search_logs";
   /** Datadog log query syntax for search_logs action. Examples: 'status:error service:web-app', '@user_id:12345 status:error', 'service:api @http.status_code:>=500'. */
   query?: string;
+  /** Datadog app URL to open for open_url action. Must use app.datadoghq.com (or Datadog EU/Gov hosts). */
+  url?: string;
+  /** Optional Datadog site base URL for region routing (for example https://us5.datadoghq.com). Region strategy: explicit siteUrl first, then infer from active Datadog window origin, then fallback to app.datadoghq.com. */
+  siteUrl?: string;
+  /** Dashboard title override for create_error_rate_dashboard action. */
+  title?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -411,20 +381,23 @@ export interface DatadogToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: Record<string, string>;
+  debugHint?: string;
   error?: string;
 }
 
 export interface DoordashToolInput {
   /** Action to perform on DoorDash. */
-  action: 'open' | 'find_food';
+  action: "open" | "find_food";
   /** Food query for find_food action. */
   query?: string;
   /** Results page to return (1-based). */
@@ -432,7 +405,7 @@ export interface DoordashToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Include desktop view index metadata in output. */
@@ -450,30 +423,174 @@ export interface DoordashToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: {
-    page?: number;
-    restaurants?: {
-      title?: string;
-      url?: string;
-      rating?: number;
-      price?: string;
-      deliveryTime?: string;
-    }[];
-  };
+  page?: number;
+  restaurants?: {
+  title?: string;
+  url?: string;
+  rating?: number;
+  price?: string;
+  deliveryTime?: string;
+}[];
+};
+  error?: string;
+}
+
+export interface FacebookToolInput {
+  /** Action to perform on Facebook. */
+  action: "open" | "view_timeline" | "list_friends" | "search_people" | "open_profile" | "view_messages" | "send_message";
+  /** Query string for search_people action. */
+  query?: string;
+  /** Recipient/person display name for open_profile/send_message actions. */
+  recipientName?: string;
+  /** Facebook profile URL to open or message. */
+  recipientProfileUrl?: string;
+  /** Facebook thread URL for direct messaging thread navigation. */
+  threadUrl?: string;
+  /** Message text for send_message action. */
+  messageText?: string;
+  /** When open_profile uses recipientName search, click the first matching profile result. */
+  openFirstProfile?: boolean;
+  /** Maximum number of friend/search/message rows to return. */
+  maxResults?: number;
+  /** Reuse an existing browser window ID. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface FacebookToolOutput {
+  success?: boolean;
+  action?: string;
+  query?: string;
+  recipientName?: string;
+  recipientProfileUrl?: string;
+  threadUrl?: string;
+  messageText?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: Record<string, string>;
+  error?: string;
+}
+
+export interface FacebookFriendsInput {
+  /** Action to perform. */
+  action: "open" | "list_friends" | "search_friends";
+  /** Search text for search_friends action. */
+  query?: string;
+  /** Maximum number of people to return. */
+  maxResults?: number;
+  /** Reuse an existing browser window ID. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface FacebookFriend {
+  name: string;
+  profileUrl: string;
+  userId?: string;
+}
+
+export interface FacebookFriendsOutput {
+  success?: boolean;
+  action?: string;
+  query?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: {
+  people?: FacebookFriend[];
+  count?: number;
+};
+  error?: string;
+}
+
+export interface FacebookMessageInput {
+  /** Action to perform. */
+  action: "open_profile" | "send_message";
+  /** Exact Facebook user ID/path segment. Preferred over searchQuery when both are provided. */
+  exactUserId?: string;
+  /** Exact Facebook profile URL. */
+  profileUrl?: string;
+  /** Name/search text when exactUserId is not available. */
+  searchQuery?: string;
+  /** Message text for send_message action. */
+  messageText?: string;
+  /** Dedicated Facebook tab window ID. Required for send_message; obtain it from open_profile. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface FacebookMessageOutput {
+  success?: boolean;
+  action?: string;
+  exactUserId?: string;
+  profileUrl?: string;
+  searchQuery?: string;
+  messageText?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: Record<string, string>;
   error?: string;
 }
 
 export interface FoxnewsToolInput {
   /** Action to perform on Fox News. */
-  action: 'open' | 'latest_news';
+  action: "open" | "latest_news";
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -492,28 +609,17 @@ export interface FoxnewsToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface GeminiToolInput {
   /** Action to perform on Gemini. */
-  action:
-    | 'open'
-    | 'ask'
-    | 'send_chat'
-    | 'generate_image'
-    | 'attach_image'
-    | 'cdp_click_demo'
-    | 'check_status'
-    | 'search_conversations'
-    | 'new_chat'
-    | 'open_settings'
-    | 'google_login_assist';
+  action: "open" | "ask" | "send_chat" | "generate_image" | "attach_image" | "cdp_click_demo" | "check_status" | "search_conversations" | "new_chat" | "open_settings" | "google_login_assist";
   /** Prompt to send for ask/send_chat/generate_image/attach_image actions. */
   prompt?: string;
   /** Path to image file to attach (for attach_image action). */
@@ -533,7 +639,7 @@ export interface GeminiToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -554,55 +660,63 @@ export interface GeminiToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   /** Action-specific result data. */
   data?: Record<string, unknown> & {
-    /** Whether the prompt was successfully sent. */
-    sent?: boolean;
-    /** Method used to send (button or enter). */
-    method?: string;
-    /** Whether Gemini is still generating a response (for check_status). */
-    loading?: boolean;
-    /** The AI response text (when waitForResponse is true). */
-    response?: string;
-    /** Generated image URLs (for generate_image action). */
-    images?: string[];
-    /** Search query (for search_conversations). */
-    query?: string;
-    /** Number of matches found. */
-    count?: number;
-    matches?: {
-      title?: string;
-      href?: string;
-    }[];
-    /** Whether a conversation was opened. */
-    opened?: boolean;
-  };
+  /** Whether the prompt was successfully sent. */
+  sent?: boolean;
+  /** Method used to send (button or enter). */
+  method?: string;
+  /** Whether Gemini is still generating a response (for check_status). */
+  loading?: boolean;
+  /** The AI response text (when waitForResponse is true). */
+  response?: string;
+  /** Generated image URLs (for generate_image action). */
+  images?: string[];
+  /** Search query (for search_conversations). */
+  query?: string;
+  /** Number of matches found. */
+  count?: number;
+  matches?: {
+  title?: string;
+  href?: string;
+}[];
+  /** Whether a conversation was opened. */
+  opened?: boolean;
+};
   error?: string;
 }
 
 export interface GmailToolInput {
-  /** Action to perform on Gmail. */
-  action:
-    | 'open'
-    | 'open_inbox'
-    | 'open_sent'
-    | 'open_drafts'
-    | 'open_starred'
-    | 'compose'
-    | 'search'
-    | 'switch_account';
-  /** Search query for search action. */
+  /** Action to perform in Gmail. */
+  action: "open" | "open_inbox" | "open_sent" | "open_drafts" | "open_starred" | "compose" | "compose_email" | "send_email" | "attach_file" | "list_messages" | "search" | "search_messages" | "read_thread" | "draft_reply" | "switch_account" | "google_login_assist";
+  /** Search query for search/search_messages/read_thread actions. */
   query?: string;
-  /** Google account index (0 = primary, 1 = secondary, etc.). */
+  /** Recipient string. Supports comma/semicolon-separated addresses. Prefer full email addresses for reliability. */
+  to?: string;
+  /** Single recipient alias. Prefer a full email address. */
+  recipient?: string;
+  /** Explicit recipient list. Prefer full email addresses. */
+  recipients?: string[];
+  /** Email subject for compose/send actions. */
+  subject?: string;
+  /** Email body for compose/send actions. */
+  body?: string;
+  /** Attachment file path for attach_file/send_email. */
+  filePath?: string;
+  /** Attachment file paths for attach_file/send_email. */
+  filePaths?: string[];
+  /** For google_login_assist: URL to continue to after account selection. */
+  continueUrl?: string;
+  /** Google account index (0 = primary, 1 = secondary). */
   accountIndex?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -619,37 +733,31 @@ export interface GmailToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: Record<string, string>;
+  debugHint?: string;
   error?: string;
 }
 
 export interface GoogleToolInput {
   /** Action to perform on Google. */
-  action:
-    | 'open'
-    | 'search'
-    | 'search_images'
-    | 'search_news'
-    | 'search_maps'
-    | 'open_gmail'
-    | 'open_calendar'
-    | 'switch_account'
-    | 'google_login_assist';
+  action: "open" | "search" | "search_images" | "search_news" | "latest_news" | "search_maps" | "open_gmail" | "open_calendar" | "switch_account" | "google_login_assist" | "click_continue_with_google";
   /** Query string for search actions. */
   query?: string;
   /** For google_login_assist: where Google should return after account selection. Defaults to https://www.google.com. */
   continueUrl?: string;
-  /** Reuse an existing browser window ID. */
+  /** Reuse an existing browser window ID. Required for click_continue_with_google. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -669,32 +777,99 @@ export interface GoogleToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
+export interface GoogleAnalyticsToolInput {
+  /** Required. Must be exactly "ask". If action is omitted or set to another value (for example "ask_advisor"), the tool invocation fails. This action is query-only and does not mutate Analytics resources. */
+  action: "ask";
+  /** Required. User question sent directly to Analytics Advisor. Always prefer GA4 terminology over vague business wording: event_name, event count, dimensions, and explicit date range. For non-standard metrics, ask Advisor to identify the relevant GA4 event_name values first, then return total number of events and a breakdown by event_name. Example: "Identify event_name values representing agent launches, then report number of events in the last 24 hours broken down by event_name." */
+  query?: string;
+  /** Backward-compatible alias for query. If both query and prompt are provided, query is used. */
+  prompt?: string;
+  /** GA4 property ID (with or without leading 'p'). */
+  propertyId?: string;
+  /** Existing browser window ID to reuse. Strongly recommended for retries/follow-ups so polling stays on the same tab. If omitted, the tool may navigate in a different or newly opened Analytics tab. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after page navigation. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface GoogleAnalyticsToolOutput {
+  success?: boolean;
+  action?: string;
+  query?: string;
+  propertyId?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  tabId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: GoogleAnalyticsViewSummary;
+  data?: GoogleAnalyticsAskResult;
+  debugHint?: string;
+  error?: string;
+}
+
+export interface GoogleAnalyticsViewSummary {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+}
+
+export interface GoogleAnalyticsAskResult {
+  advisorOpened?: boolean;
+  querySubmitted?: boolean;
+  advisorQuery?: string;
+  responseFound?: boolean;
+  responseText?: string;
+  openMethod?: string;
+  inputMethod?: string;
+  submitMethod?: string;
+  responseMethod?: string;
+  reason?: string;
+}
+
 export interface GoogleCalendarToolInput {
   /** Action to perform on Google Calendar. */
-  action:
-    | 'open'
-    | 'view_day'
-    | 'view_week'
-    | 'view_month'
-    | 'search_events'
-    | 'create_event'
-    | 'switch_account';
+  action: "open" | "view_day" | "view_week" | "view_month" | "search_events" | "create_event" | "switch_account";
   /** Search query for search_events action. */
   query?: string;
+  /** For create_event: event title to type into the editor. */
+  title?: string;
+  /** For create_event: event description/notes text. */
+  description?: string;
+  /** For create_event: guest email addresses to add. Prefer real email addresses (allen@aglit.ai) over contact names for reliability. */
+  guestEmails?: string[];
+  /** For create_event: comma/semicolon-separated guest list alias. Prefer guestEmails with full email addresses for better reliability. */
+  guests?: string;
+  /** For create_event: click Add Google Meet and verify meet links before save. */
+  addGoogleMeet?: boolean;
+  /** For create_event: attempt to add a Google Drive attachment via picker heuristics. */
+  addDriveAttachment?: boolean;
+  /** For create_event: click Save after automation steps. Defaults to true when create fields are provided. */
+  saveEvent?: boolean;
+  /** For create_event with guests: click Send in invite dialog when shown. */
+  sendInvites?: boolean;
   /** Google account index (0 = primary, 1 = secondary, etc.). */
   accountIndex?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -711,29 +886,74 @@ export interface GoogleCalendarToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  /** Structured action diagnostics and logs (including create_event step-by-step status). */
+  data?: Record<string, string>;
+  debugHint?: string;
+  error?: string;
+}
+
+export interface SearchConsoleToolInput {
+  /** Action to perform in Google Search Console. */
+  action: "open" | "open_sitemaps" | "submit_sitemap" | "inspect_url";
+  /** Search Console property identifier, e.g. https://aglit.ai/ or sc-domain:aglit.ai. Required for open_sitemaps, submit_sitemap, and inspect_url. */
+  propertyUrl?: string;
+  /** Sitemap path or URL to submit (e.g. sitemap.xml or https://aglit.ai/sitemap.xml). Required for submit_sitemap. */
+  sitemapUrl?: string;
+  /** Page URL to inspect in Search Console. Required for inspect_url. */
+  inspectionUrl?: string;
+  /** For submit_sitemap: fill and validate controls without clicking submit. */
+  dryRun?: boolean;
+  /** Reuse an existing browser window ID. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Wait time after navigation before attempting page interactions. */
+  waitMs?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface SearchConsoleToolOutput {
+  success?: boolean;
+  action?: string;
+  propertyUrl?: string;
+  sitemapUrl?: string;
+  inspectionUrl?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  statusText?: string;
+  submissionAttempted?: boolean;
+  submissionConfirmed?: boolean;
+  loginRequired?: boolean;
+  dryRun?: boolean;
+  view?: {
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  data?: Record<string, string>;
   error?: string;
 }
 
 export interface GoogleSheetsGeminiToolInput {
   /** Action to perform. */
-  action:
-    | 'open'
-    | 'open_sheet'
-    | 'open_gemini'
-    | 'switch_account'
-    | 'ask_gemini'
-    | 'format_sheet'
-    | 'analyze_sheet'
-    | 'modify_sheet';
-  /** Spreadsheet task request to send to Gemini. Required for ask_gemini, format_sheet, and modify_sheet. */
+  action: "open" | "open_sheet" | "enable_gemini" | "update_sheet" | "open_gemini" | "switch_account" | "ask_gemini" | "format_sheet" | "analyze_sheet" | "modify_sheet";
+  /** Spreadsheet task request to send to Gemini. Required for ask_gemini, format_sheet, and modify_sheet. `request` is accepted as an alias. */
   prompt?: string;
   /** Google Sheet URL to target. Defaults to the shared blockchain sheet. */
   sheetUrl?: string;
@@ -745,6 +965,18 @@ export interface GoogleSheetsGeminiToolInput {
   responseTimeoutMs?: number;
   /** Pass-through flag for custom_web_gemini to use browser action APIs for input. */
   useBrowserActions?: boolean;
+  /** For modify_sheet, try Gemini first when true (default: true). Set false to force direct structured updates when direct edit fields are present. */
+  preferGemini?: boolean;
+  /** For modify_sheet, when Gemini is unavailable, fall back to direct structured updates if update fields are provided (default: true). */
+  fallbackToDirectEdit?: boolean;
+  /** Direct-edit mode for action=update_sheet, or as a fallback plan for action=modify_sheet. */
+  updateMode?: "set_cell" | "set_range" | "clear_range";
+  /** A1 range target for direct edits (examples: "A1", "B2:D8", "'Sheet 1'!A1:C3"). */
+  targetRange?: string;
+  /** 2D values for updateMode=set_range. Each inner array is one row. */
+  rows?: string | number | boolean | string[][];
+  /** Cell value for updateMode=set_cell. */
+  value?: string | number | boolean | string;
   /** Reuse an existing browser window ID for the sheet tab. */
   sheetWindowId?: string;
   /** Reuse an existing browser window ID for Gemini. */
@@ -752,7 +984,7 @@ export interface GoogleSheetsGeminiToolInput {
   /** Fallback window ID alias (applies to sheet window). */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -777,33 +1009,38 @@ export interface GoogleSheetsGeminiToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   /** Action-specific result data. */
   data?: Record<string, unknown> & {
-    sent?: boolean;
-    method?: string;
-    response?: string;
-  };
+  sent?: boolean;
+  method?: string;
+  response?: string;
+};
   error?: string;
 }
 
 export interface GrokToolInput {
   /** Action to perform on Grok. */
-  action:
-    | 'open'
-    | 'ask'
-    | 'imagine'
-    | 'search_conversations'
-    | 'new_chat'
-    | 'open_settings'
-    | 'google_login_assist';
+  action: "open" | "ask" | "imagine" | "search_conversations" | "new_chat" | "open_settings" | "google_login_assist" | "sign_in_assist";
+  /** For sign_in_assist: login flow preference. auto tries Google first, then username/password form. */
+  signInMethod?: "google" | "password" | "auto";
+  /** For sign_in_assist password mode: username or email to prefill. */
+  usernameOrEmail?: string;
+  /** Alias for usernameOrEmail. */
+  email?: string;
+  /** Alias for usernameOrEmail. */
+  username?: string;
+  /** For sign_in_assist password mode: password to prefill. */
+  password?: string;
+  /** For sign_in_assist password mode: click/submit the sign-in form after prefilling. Defaults to true. */
+  submitSignIn?: boolean;
   /** Prompt to send for ask action. */
   prompt?: string;
   /** For action=imagine, which kind of media to generate. */
-  imagineType?: 'image' | 'video';
+  imagineType?: "image" | "video";
   /** For action=imagine, how long to wait for the generated media to appear. */
   generationTimeoutMs?: number;
   /** For action=imagine, download the generated media into the session downloads folder (best-effort). Defaults to true. */
@@ -816,7 +1053,7 @@ export interface GrokToolInput {
   startImageUrl?: string;
   /** For action=imagine, optional absolute file path to upload as the start image. */
   startImageFilePath?: string;
-  /** For google_login_assist: where Google should return after account selection. Defaults to https://grok.com. */
+  /** For google_login_assist/sign_in_assist: where Google should return after account selection. Defaults to https://grok.com. */
   continueUrl?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
@@ -827,7 +1064,7 @@ export interface GrokToolInput {
   /** Managed browser profile ID to use for the session. */
   browserProfileId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -848,17 +1085,17 @@ export interface GrokToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface JiraToolInput {
   /** Action to perform on Jira. */
-  action: 'open' | 'view_projects' | 'search_issues' | 'open_issue';
+  action: "open" | "view_projects" | "search_issues" | "open_issue";
   /** Base Jira site URL (e.g. https://yourcompany.atlassian.net). */
   siteUrl?: string;
   /** JQL query for searching issues. */
@@ -868,7 +1105,7 @@ export interface JiraToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -890,22 +1127,16 @@ export interface JiraToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface LinearToolInput {
   /** Action to perform on Linear. */
-  action:
-    | 'open'
-    | 'open_workspace'
-    | 'view_my_issues'
-    | 'search_issues'
-    | 'open_issue'
-    | 'open_project';
+  action: "open" | "open_workspace" | "view_my_issues" | "search_issues" | "open_issue" | "open_project";
   /** Linear workspace slug for workspace-specific actions. */
   workspaceSlug?: string;
   /** Search query for searching issues. */
@@ -917,7 +1148,7 @@ export interface LinearToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -940,25 +1171,16 @@ export interface LinearToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface LinkedinToolInput {
   /** Action to perform on LinkedIn. */
-  action:
-    | 'open'
-    | 'search'
-    | 'view_feed'
-    | 'view_post'
-    | 'make_post'
-    | 'delete_post'
-    | 'view_messages'
-    | 'send_message'
-    | 'google_login_assist';
+  action: "open" | "search" | "view_feed" | "view_post" | "make_post" | "delete_post" | "view_messages" | "send_message" | "google_login_assist";
   /** Query string for search actions. */
   query?: string;
   /** Text for new LinkedIn posts. */
@@ -982,7 +1204,7 @@ export interface LinkedinToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1009,17 +1231,17 @@ export interface LinkedinToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface MeridianToolInput {
   /** Action to perform on Meridian AI. */
-  action: 'open' | 'login' | 'download';
+  action: "open" | "login" | "download";
   /** Email address for login. */
   email?: string;
   /** Password for login. */
@@ -1027,7 +1249,7 @@ export interface MeridianToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation or submit. */
@@ -1071,18 +1293,7 @@ export interface MeridianAutomationTrace {
 
 export interface MeshyWebToolInput {
   /** Action to perform on Meshy. */
-  action:
-    | 'open'
-    | 'login'
-    | 'google_login_assist'
-    | 'open_asset'
-    | 'create_3d_from_text'
-    | 'create_3d_from_image'
-    | 'texture_with_images'
-    | 'list_assets'
-    | 'download_asset'
-    | 'download_all_assets'
-    | 'rig_humanoid';
+  action: "open" | "login" | "google_login_assist" | "open_asset" | "create_3d_from_text" | "create_3d_from_image" | "texture_with_images" | "list_assets" | "download_asset" | "download_all_assets" | "rig_humanoid";
   /** Prompt/description for create_3d_from_text, create_3d_from_image, or texture_with_images. */
   prompt?: string;
   /** For create_3d_from_image: absolute path to the source image to upload. */
@@ -1095,8 +1306,10 @@ export interface MeshyWebToolInput {
   textureImageUrls?: string[];
   /** For open_asset/texture_with_images/download_asset/rig_humanoid: Meshy asset/task URL to open first. If omitted (where allowed), the tool operates on the currently-open Meshy tab/windowId. */
   assetUrl?: string;
+  /** Optional explicit Meshy task ID for open_asset/texture_with_images/download_asset/rig_humanoid. If provided, the tool resolves it to https://app.meshy.ai/task/<taskId>. */
+  taskId?: string;
   /** Preferred format to download (default: glb). Note: STL is geometry-only (no textures). Prefer GLB for colored/textured models. */
-  format?: 'glb' | 'fbx' | 'obj' | 'stl' | 'usdz' | 'any';
+  format?: "glb" | "fbx" | "obj" | "stl" | "usdz" | "any";
   /** For download_asset: also try to download texture image files when links are discoverable in the UI. */
   downloadTextures?: boolean;
   /** For download_all_assets: max number of assets to download (from currently-visible library grid after scrolling). */
@@ -1106,7 +1319,7 @@ export interface MeshyWebToolInput {
   /** For download_all_assets: if openInAvatar=true, spawn up to this many downloaded models into the Avatar scene. */
   openCount?: number;
   /** For create/texture/rig actions: 'await' waits for the task to finish and exports to be available, then downloads the result. 'start' only kicks off the job and returns quickly with a task URL. */
-  mode?: 'await' | 'start';
+  mode?: "await" | "start";
   /** For create_3d_from_text/create_3d_from_image/texture_with_images: max wait for result. */
   maxWaitMs?: number;
   /** For create_3d_from_text/create_3d_from_image/texture_with_images: polling interval. */
@@ -1120,7 +1333,7 @@ export interface MeshyWebToolInput {
   /** If true (and windowId is omitted), reuse the previously saved Meshy window for this chat session. Default false keeps Meshy isolated from user tabs. */
   reuseWindowId?: boolean;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1134,6 +1347,10 @@ export interface MeshyWebToolOutput {
   action: string;
   prompt?: string;
   assetUrl?: string;
+  taskId?: string;
+  taskUrl?: string;
+  sourceTaskId?: string;
+  taskResolution?: string;
   url?: string;
   title?: string;
   windowId?: string;
@@ -1141,10 +1358,10 @@ export interface MeshyWebToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   /** Action-specific payload (asset list, discovered download links, downloaded file paths). */
   data?: Record<string, string>;
   error?: string;
@@ -1152,7 +1369,7 @@ export interface MeshyWebToolOutput {
 
 export interface NetflixToolInput {
   /** Action to perform on Netflix. Use 'always_play' for continuous playback on ADB devices (Android TV). */
-  action: 'open' | 'search' | 'play' | 'always_play' | 'stop_always_play';
+  action: "open" | "search" | "play" | "always_play" | "stop_always_play";
   /** Query string for search/play/always_play actions. */
   query?: string;
   /** ADB device ID for Android TV playback (e.g., '192.168.1.100:5555'). If provided, uses ADB-based continuous playback instead of browser. */
@@ -1162,7 +1379,7 @@ export interface NetflixToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1182,10 +1399,10 @@ export interface NetflixToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
   /** Monitor ID for continuous playback. Use with stop_always_play to stop. */
@@ -1198,7 +1415,7 @@ export interface NetflixToolOutput {
 
 export interface NotionToolInput {
   /** Action to perform on Notion. */
-  action: 'open' | 'search' | 'open_page' | 'new_page' | 'google_login_assist';
+  action: "open" | "search" | "open_page" | "new_page" | "google_login_assist";
   /** Search query for searching Notion content. */
   query?: string;
   /** Page ID for open_page action. */
@@ -1210,7 +1427,7 @@ export interface NotionToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1232,23 +1449,23 @@ export interface NotionToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface OpenEvidenceToolInput {
   /** Action to perform on Open Evidence. */
-  action: 'open' | 'search';
+  action: "open" | "search";
   /** Medical question or topic to search for. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1268,16 +1485,16 @@ export interface OpenEvidenceToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface SlackToolInput {
   /** Action to perform on Slack. */
-  action: 'open' | 'open_workspace' | 'open_channel' | 'search';
+  action: "open" | "open_workspace" | "open_channel" | "search";
   /** Search query for search action. */
   query?: string;
   /** Slack workspace ID (e.g. T12345) for workspace-specific navigation. */
@@ -1287,7 +1504,7 @@ export interface SlackToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1305,20 +1522,24 @@ export interface SlackToolOutput {
   url?: string;
   title?: string;
   windowId?: string;
+  tabId?: string;
   appId?: string;
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
+  /** Structured diagnostics including logs, page state, and optional search redirect results. */
+  data?: Record<string, string>;
+  debugHint?: string;
   error?: string;
 }
 
 export interface SmartTvCrunchyrollToolInput {
   /** Action to perform against the Roku device. */
-  action: 'discover' | 'launch' | 'play' | 'macro';
+  action: "discover" | "launch" | "play" | "macro";
   /** Friendly name of the Roku device (default: SmartTV 4k). */
   deviceName?: string;
   /** Optional IP override to skip SSDP discovery. */
@@ -1366,17 +1587,7 @@ export interface RokuDevice {
 
 export interface SunoToolInput {
   /** Action to perform on Suno. */
-  action:
-    | 'open'
-    | 'generate_song'
-    | 'generate_from_audio'
-    | 'extend_song'
-    | 'remix_song'
-    | 'edit_song'
-    | 'list_songs'
-    | 'play_song'
-    | 'download_audio'
-    | 'google_login_assist';
+  action: "open" | "generate_song" | "generate_from_audio" | "extend_song" | "remix_song" | "edit_song" | "list_songs" | "play_song" | "download_audio" | "google_login_assist";
   /** Local audio/video file path to upload as an Audio Input (generate_from_audio). Prefer a cropped music-only segment with spoken commands removed. */
   audioPath?: string;
   /** Prompt or description for generating a song. */
@@ -1398,7 +1609,7 @@ export interface SunoToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1430,25 +1641,17 @@ export interface SunoToolOutput {
   /** Saved audio file path for download_audio. */
   downloadedFilePath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface VercelToolInput {
   /** Action to perform on Vercel. */
-  action:
-    | 'open'
-    | 'new_project'
-    | 'view_projects'
-    | 'view_project'
-    | 'view_deployments'
-    | 'view_domains'
-    | 'deploy'
-    | 'open_link';
+  action: "open" | "new_project" | "view_projects" | "view_project" | "view_deployments" | "view_domains" | "deploy" | "open_link";
   /** Vercel team slug for team-specific actions. */
   team?: string;
   /** Project name for project-specific actions. */
@@ -1462,7 +1665,7 @@ export interface VercelToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1487,22 +1690,22 @@ export interface VercelToolOutput {
   deployUrl?: string;
   exitCode?: number;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface WeatherToolInput {
   /** Action to perform on Weather.com. */
-  action: 'open' | 'search';
+  action: "open" | "search";
   /** Location query for search action. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1522,23 +1725,23 @@ export interface WeatherToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface WikipediaToolInput {
   /** Action to perform on Wikipedia. */
-  action: 'open' | 'search';
+  action: "open" | "search";
   /** Query string for search actions. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1558,22 +1761,22 @@ export interface WikipediaToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   error?: string;
 }
 
 export interface YahooToolInput {
   /** Action to perform on Yahoo. */
-  action: 'open' | 'search' | 'latest_news';
+  action: "open" | "search" | "latest_news" | "search_news";
   /** Query string for search actions. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1593,17 +1796,17 @@ export interface YahooToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface YoutubeToolInput {
   /** Action to perform on YouTube. */
-  action: 'open' | 'search' | 'play' | 'get_transcription' | 'google_login_assist';
+  action: "open" | "search" | "play" | "get_transcription" | "google_login_assist";
   /** Query string for search/play actions. */
   query?: string;
   /** Direct YouTube URL for transcription. */
@@ -1615,7 +1818,7 @@ export interface YoutubeToolInput {
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -1635,17 +1838,17 @@ export interface YoutubeToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface AglitToolInput {
   /** Action to perform on the Aglit app. */
-  action: 'view' | 'launch_agent' | 'execute_js' | 'view_logs' | 'click' | 'type' | 'open';
+  action: "view" | "launch_agent" | "execute_js" | "view_logs" | "click" | "type" | "open";
   /** Agent name to launch (for launch_agent action). Matches against agent display names. */
   agentName?: string;
   /** Agent ID to launch directly (alternative to agentName). */
@@ -1653,7 +1856,7 @@ export interface AglitToolInput {
   /** JavaScript code to execute (for execute_js action). Runs in Electron renderer context. */
   code?: string;
   /** Log source to read (for view_logs action). */
-  logSource?: 'main' | 'desktop' | 'public-api' | 'web' | 'mobile' | 'voice' | 'mcp-stdio' | 'all';
+  logSource?: "main" | "desktop" | "public-api" | "web" | "mobile" | "voice" | "mcp-stdio" | "all";
   /** Number of log lines to return. */
   logLines?: number;
   /** Filter logs containing this string. */
@@ -1687,26 +1890,26 @@ export interface AglitToolOutput {
   windowId?: string;
   /** Clickable elements from view action */
   elements?: {
-    index?: number;
-    label?: string;
-    type?: string;
-    bounds?: number[];
-    center?: {
-      x?: number;
-      y?: number;
-    };
-  }[];
+  index?: number;
+  label?: string;
+  type?: string;
+  bounds?: number[];
+  center?: {
+  x?: number;
+  y?: number;
+};
+}[];
   /** Available agents (from view action) */
   agents?: {
-    name?: string;
-    clickIndex?: number;
-  }[];
+  name?: string;
+  clickIndex?: number;
+}[];
   /** Info about launched agent */
   launchedAgent?: {
-    name?: string;
-    id?: string;
-    sessionId?: string;
-  };
+  name?: string;
+  id?: string;
+  sessionId?: string;
+};
   /** Result from execute_js action */
   jsResult?: string;
   /** Console logs from execute_js action */
@@ -1726,30 +1929,7 @@ export interface Vector3 {
 
 export interface BlenderToolInput {
   /** Action to perform in Blender. */
-  action:
-    | 'open_app'
-    | 'view_app'
-    | 'open_file'
-    | 'view_file'
-    | 'download_asset'
-    | 'new_scene'
-    | 'add_primitive'
-    | 'add_ground_plane'
-    | 'add_aglit_avatar_scene'
-    | 'list_blend_assets'
-    | 'import_blend_asset'
-    | 'import_mesh'
-    | 'set_world_background'
-    | 'set_viewport_shading'
-    | 'add_light'
-    | 'add_light_preset'
-    | 'remove_material_faces'
-    | 'transform'
-    | 'delete_object'
-    | 'boolean'
-    | 'list_objects'
-    | 'save_project'
-    | 'export_mesh';
+  action: "open_app" | "view_app" | "open_file" | "view_file" | "download_asset" | "new_scene" | "add_primitive" | "add_ground_plane" | "add_aglit_avatar_scene" | "list_blend_assets" | "import_blend_asset" | "import_mesh" | "set_world_background" | "set_viewport_shading" | "add_light" | "add_light_preset" | "remove_material_faces" | "transform" | "delete_object" | "boolean" | "list_objects" | "save_project" | "export_mesh";
   /** Path to a .blend or mesh file to open or operate on. */
   filePath?: string;
   /** Path to save the updated .blend file or export output. */
@@ -1763,7 +1943,7 @@ export interface BlenderToolInput {
   /** Path to a .blend asset library file. */
   assetPath?: string;
   /** Asset type to append from a .blend library. */
-  assetType?: 'object' | 'collection' | 'material';
+  assetType?: "object" | "collection" | "material";
   /** Single asset name to import. */
   assetName?: string;
   /** Multiple asset names to import. */
@@ -1775,7 +1955,7 @@ export interface BlenderToolInput {
   /** Multiple material names to remove faces from. */
   materialNames?: string[];
   /** Primitive mesh type to add. */
-  primitive?: 'cube' | 'sphere' | 'cylinder' | 'cone' | 'plane' | 'torus';
+  primitive?: "cube" | "sphere" | "cylinder" | "cone" | "plane" | "torus";
   /** Name to assign to the created object. */
   name?: string;
   /** General size for primitives (interpreted as Blender size/radius). */
@@ -1801,11 +1981,11 @@ export interface BlenderToolInput {
   /** Tool object name for boolean operations. */
   toolName?: string;
   /** Boolean operation to apply. */
-  booleanOperation?: 'union' | 'difference' | 'intersect';
+  booleanOperation?: "union" | "difference" | "intersect";
   /** Mesh export format. */
-  exportFormat?: 'stl' | 'obj' | 'glb';
+  exportFormat?: "stl" | "obj" | "glb";
   /** Mesh import format override. */
-  importFormat?: 'stl' | 'obj' | 'glb';
+  importFormat?: "stl" | "obj" | "glb";
   /** World background color (RGB 0-1). */
   backgroundColor?: Vector3;
   /** World background strength. */
@@ -1813,9 +1993,9 @@ export interface BlenderToolInput {
   /** Path to an HDRI image to use for the world background. */
   hdriPath?: string;
   /** Viewport shading mode (best-effort). */
-  shadingType?: 'SOLID' | 'MATERIAL' | 'RENDERED' | 'WIREFRAME';
+  shadingType?: "SOLID" | "MATERIAL" | "RENDERED" | "WIREFRAME";
   /** Light type for add_light. */
-  lightType?: 'AREA' | 'SUN' | 'POINT' | 'SPOT';
+  lightType?: "AREA" | "SUN" | "POINT" | "SPOT";
   /** Light object name. */
   lightName?: string;
   /** Light energy value. */
@@ -1829,7 +2009,7 @@ export interface BlenderToolInput {
   /** Light rotation (degrees). */
   lightRotation?: Vector3;
   /** Lighting preset name. */
-  lightPreset?: 'three_point';
+  lightPreset?: "three_point";
   /** Start line for view_file (0-indexed). */
   lineRangeStart?: number;
   /** End line for view_file (0-indexed). */
@@ -1856,15 +2036,15 @@ export interface BlenderToolOutput {
   /** Mesh object names after the action. */
   objects?: string[];
   assets?: {
-    objects?: string[];
-    collections?: string[];
-    materials?: string[];
-  };
+  objects?: string[];
+  collections?: string[];
+  materials?: string[];
+};
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   /** Raw output from p1_file view action. */
   fileView?: Record<string, string>;
   message?: string;
@@ -1872,7 +2052,7 @@ export interface BlenderToolOutput {
 }
 
 export interface ComfyUiToolInput {
-  action: 'status' | 'open_ui';
+  action: "status" | "open_ui";
   port?: number;
   timeoutMs?: number;
 }
@@ -1886,7 +2066,7 @@ export interface ComfyUiToolOutput {
 }
 
 export interface GimpToolInput {
-  action: 'install' | 'status' | 'open_app' | 'setup_mcp';
+  action: "install" | "status" | "open_app" | "setup_mcp";
   repoPath?: string;
   repoUrl?: string;
   installGimp?: boolean;
@@ -1920,15 +2100,7 @@ export interface ClipInput {
 
 export interface KdenliveToolInput {
   /** Action to perform. */
-  action:
-    | 'check_install'
-    | 'open_app'
-    | 'open_project'
-    | 'render_project'
-    | 'stitch_clips'
-    | 'add_audio'
-    | 'add_subtitles'
-    | 'simple_edit';
+  action: "check_install" | "open_app" | "open_project" | "render_project" | "stitch_clips" | "add_audio" | "add_subtitles" | "simple_edit";
   /** Desktop app ID override. */
   appId?: string;
   /** Delay after open actions. */
@@ -1954,13 +2126,13 @@ export interface KdenliveToolInput {
   /** Audio track path for add_audio/simple_edit. */
   audioPath?: string;
   /** Audio handling mode. */
-  audioMode?: 'mix' | 'replace';
+  audioMode?: "mix" | "replace";
   /** Audio offset in seconds. */
   audioOffsetSec?: number;
   /** Subtitle file path (e.g. .srt, .ass). */
   subtitlePath?: string;
   /** Subtitle mode: burn into pixels or mux as selectable subtitle track. */
-  subtitleMode?: 'burn' | 'soft';
+  subtitleMode?: "burn" | "soft";
   /** Subtitle language code for soft subtitle mode (e.g. eng). */
   subtitleLanguage?: string;
   /** Per-command timeout in ms. */
@@ -1994,7 +2166,7 @@ export interface KdenliveToolOutput {
 
 export interface MeridianAppToolInput {
   /** Action to perform on the Meridian AI desktop app. */
-  action: 'view' | 'open' | 'send_message' | 'click' | 'type' | 'export_csv' | 'get_chat_history';
+  action: "view" | "open" | "send_message" | "click" | "type" | "export_csv" | "get_chat_history";
   /** Message to send in the chat (for send_message action). */
   message?: string;
   /** Wait for the AI to respond after sending a message. */
@@ -2053,14 +2225,14 @@ export interface MeridianAppViewElement {
   type?: string;
   bounds?: number[];
   center?: {
-    x?: number;
-    y?: number;
-  };
+  x?: number;
+  y?: number;
+};
 }
 
 export interface ChatMessage {
   /** Who sent this message. */
-  role: 'user' | 'assistant';
+  role: "user" | "assistant";
   /** The message content. */
   content: string;
   /** When the message was sent. */
@@ -2069,17 +2241,7 @@ export interface ChatMessage {
 
 export interface MuseScoreToolInput {
   /** Action to perform for MuseScore. */
-  action:
-    | 'check_install'
-    | 'install_musescore'
-    | 'install_mcp_plugin'
-    | 'open_app'
-    | 'view_app'
-    | 'create_c_major_scale'
-    | 'export_pdf'
-    | 'export_audio'
-    | 'export_musicxml'
-    | 'render_c_major_scale';
+  action: "check_install" | "install_musescore" | "install_mcp_plugin" | "open_app" | "view_app" | "create_c_major_scale" | "export_pdf" | "export_audio" | "export_musicxml" | "render_c_major_scale";
   /** Desktop app identifier override for view_app. */
   appId?: string;
   /** Optional score file path to open when action=open_app. */
@@ -2135,10 +2297,10 @@ export interface MuseScoreToolOutput {
   installMethod?: string;
   attempts?: string[];
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   /** Whether live stream metadata was refreshed via view_app. */
   streamUpdated?: boolean;
   /** Details from the live stream refresh attempt. */
@@ -2150,13 +2312,13 @@ export interface MuseScoreToolOutput {
 
 export interface SpotifyToolInput {
   /** Action to perform on Spotify. */
-  action: 'open' | 'search' | 'play';
+  action: "open" | "search" | "play";
   /** Query string for search/play actions. */
   query?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
-  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  browserType?: "chrome" | "safari" | "firefox" | "edge";
   /** Display number to open the browser on (0 = primary). */
   displayNumber?: number;
   /** Wait time after navigation. */
@@ -2176,29 +2338,17 @@ export interface SpotifyToolOutput {
   capturePath?: string;
   screenshotPath?: string;
   view?: {
-    indexPath?: string;
-    indexUri?: string;
-    windowId?: string;
-  };
+  indexPath?: string;
+  indexUri?: string;
+  windowId?: string;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
 export interface BambuToolInput {
   /** Action to perform on the printer. */
-  action:
-    | 'list_printers'
-    | 'get_status'
-    | 'light_on'
-    | 'light_off'
-    | 'pause_print'
-    | 'resume_print'
-    | 'stop_print'
-    | 'get_camera_url'
-    | 'open_camera'
-    | 'get_camera_snapshot'
-    | 'emit_live_stream'
-    | 'send_print';
+  action: "list_printers" | "get_status" | "light_on" | "light_off" | "pause_print" | "resume_print" | "stop_print" | "get_camera_url" | "open_camera" | "get_camera_snapshot" | "emit_live_stream" | "send_print";
   /** System printer id for p1_printers fallback. */
   printerId?: string;
   /** Printer hostname or IP address. */
@@ -2218,7 +2368,7 @@ export interface BambuToolInput {
   /** Optional stream type override for emit_live_stream. */
   streamType?: string;
   /** Stream status for emit_live_stream. */
-  streamStatus?: 'running' | 'ended' | 'error';
+  streamStatus?: "running" | "ended" | "error";
   /** Agent ID override for emit_live_stream. */
   agentId?: string;
   /** Session ID override for emit_live_stream. */
@@ -2250,7 +2400,7 @@ export interface BambuToolInput {
   /** Optional JSON payload for print submission requests. */
   submitBody?: Record<string, string>;
   /** How to send print job payloads. */
-  submitMode?: 'multipart' | 'json' | 'raw';
+  submitMode?: "multipart" | "json" | "raw";
   /** Path to a local G-code/3MF file to submit or print. */
   filePath?: string;
   /** Multipart form field name for file uploads (default: file). */
@@ -2269,176 +2419,196 @@ export interface BambuToolInput {
   timeoutMs?: number;
   /** Optional list of known printers to return with list_printers. */
   configuredPrinters?: {
-    id?: string;
-    name?: string;
-    model?: string;
-    host?: string;
-    serial?: string;
-    source?: string;
-    status?: string;
-    online?: boolean;
-  }[];
+  id?: string;
+  name?: string;
+  model?: string;
+  host?: string;
+  serial?: string;
+  source?: string;
+  status?: string;
+  online?: boolean;
+}[];
 }
 
 export interface BambuToolOutput {
   success: boolean;
   action: string;
   printers?: {
-    id?: string;
-    name?: string;
-    model?: string;
-    host?: string;
-    serial?: string;
-    source?: string;
-    status?: string;
-    online?: boolean;
-    data?: Record<string, string>;
-  }[];
+  id?: string;
+  name?: string;
+  model?: string;
+  host?: string;
+  serial?: string;
+  source?: string;
+  status?: string;
+  online?: boolean;
+  data?: Record<string, string>;
+}[];
   status?: string;
   cameraUrl?: string;
   cameraSnapshotPath?: string;
   stream?: Record<string, string>;
   job?: string;
   request?: {
-    url?: string;
-    method?: string;
-    status?: number;
-  };
+  url?: string;
+  method?: string;
+  status?: number;
+};
   data?: Record<string, string>;
   error?: string;
 }
 
-export type CustomAmazonToolRequest = AmazonToolInput;
+export type CustomWebAmazonToolRequest = AmazonToolInput;
 
-export type CustomAmazonToolResponse = AmazonToolOutput;
+export type CustomWebAmazonToolResponse = AmazonToolOutput;
 
-export type CustomBlockchainExplorerToolRequest = BlockchainExplorerInput;
+export type CustomWebBlockchainExplorerToolRequest = BlockchainExplorerInput;
 
-export type CustomBlockchainExplorerToolResponse = BlockchainExplorerOutput;
+export type CustomWebBlockchainExplorerToolResponse = BlockchainExplorerOutput;
 
-export type CustomChatgptToolRequest = ChatgptToolInput;
+export type CustomWebChatgptToolRequest = ChatgptToolInput;
 
-export type CustomChatgptToolResponse = ChatgptToolOutput;
+export type CustomWebChatgptToolResponse = ChatgptToolOutput;
 
-export type CustomClaudeToolRequest = ClaudeToolInput;
+export type CustomWebClaudeToolRequest = ClaudeToolInput;
 
-export type CustomClaudeToolResponse = ClaudeToolOutput;
+export type CustomWebClaudeToolResponse = ClaudeToolOutput;
 
-export type CustomCloudflareToolRequest = CloudflareToolInput;
+export type CustomWebCloudflareToolRequest = CloudflareToolInput;
 
-export type CustomCloudflareToolResponse = CloudflareToolOutput;
+export type CustomWebCloudflareToolResponse = CloudflareToolOutput;
 
-export type CustomCnnToolRequest = CnnToolInput;
+export type CustomWebCnnToolRequest = CnnToolInput;
 
-export type CustomCnnToolResponse = CnnToolOutput;
+export type CustomWebCnnToolResponse = CnnToolOutput;
 
-export type CustomConfluenceToolRequest = ConfluenceToolInput;
+export type CustomWebConfluenceToolRequest = ConfluenceToolInput;
 
-export type CustomConfluenceToolResponse = ConfluenceToolOutput;
+export type CustomWebConfluenceToolResponse = ConfluenceToolOutput;
 
-export type CustomCrunchyrollToolRequest = CrunchyrollToolInput;
+export type CustomWebCrunchyrollToolRequest = CrunchyrollToolInput;
 
-export type CustomCrunchyrollToolResponse = CrunchyrollToolOutput;
+export type CustomWebCrunchyrollToolResponse = CrunchyrollToolOutput;
 
-export type CustomDatadogToolRequest = DatadogToolInput;
+export type CustomWebDatadogToolRequest = DatadogToolInput;
 
-export type CustomDatadogToolResponse = DatadogToolOutput;
+export type CustomWebDatadogToolResponse = DatadogToolOutput;
 
-export type CustomDoordashToolRequest = DoordashToolInput;
+export type CustomWebDoordashToolRequest = DoordashToolInput;
 
-export type CustomDoordashToolResponse = DoordashToolOutput;
+export type CustomWebDoordashToolResponse = DoordashToolOutput;
 
-export type CustomFoxnewsToolRequest = FoxnewsToolInput;
+export type CustomWebFacebookToolRequest = FacebookToolInput;
 
-export type CustomFoxnewsToolResponse = FoxnewsToolOutput;
+export type CustomWebFacebookToolResponse = FacebookToolOutput;
 
-export type CustomGeminiToolRequest = GeminiToolInput;
+export type CustomWebFacebookFriendsToolRequest = FacebookFriendsInput;
 
-export type CustomGeminiToolResponse = GeminiToolOutput;
+export type CustomWebFacebookFriendsToolResponse = FacebookFriendsOutput;
 
-export type CustomGmailToolRequest = GmailToolInput;
+export type CustomWebFacebookMessageToolRequest = FacebookMessageInput;
 
-export type CustomGmailToolResponse = GmailToolOutput;
+export type CustomWebFacebookMessageToolResponse = FacebookMessageOutput;
 
-export type CustomGoogleToolRequest = GoogleToolInput;
+export type CustomWebFoxnewsToolRequest = FoxnewsToolInput;
 
-export type CustomGoogleToolResponse = GoogleToolOutput;
+export type CustomWebFoxnewsToolResponse = FoxnewsToolOutput;
 
-export type CustomGoogleCalendarToolRequest = GoogleCalendarToolInput;
+export type CustomWebGeminiToolRequest = GeminiToolInput;
 
-export type CustomGoogleCalendarToolResponse = GoogleCalendarToolOutput;
+export type CustomWebGeminiToolResponse = GeminiToolOutput;
 
-export type CustomGoogleSheetsToolRequest = GoogleSheetsGeminiToolInput;
+export type CustomWebGmailToolRequest = GmailToolInput;
 
-export type CustomGoogleSheetsToolResponse = GoogleSheetsGeminiToolOutput;
+export type CustomWebGmailToolResponse = GmailToolOutput;
 
-export type CustomGrokToolRequest = GrokToolInput;
+export type CustomWebGoogleToolRequest = GoogleToolInput;
 
-export type CustomGrokToolResponse = GrokToolOutput;
+export type CustomWebGoogleToolResponse = GoogleToolOutput;
 
-export type CustomJiraToolRequest = JiraToolInput;
+export type CustomWebGoogleAnalyticsToolRequest = GoogleAnalyticsToolInput;
 
-export type CustomJiraToolResponse = JiraToolOutput;
+export type CustomWebGoogleAnalyticsToolResponse = GoogleAnalyticsToolOutput;
 
-export type CustomLinearToolRequest = LinearToolInput;
+export type CustomWebGoogleCalendarToolRequest = GoogleCalendarToolInput;
 
-export type CustomLinearToolResponse = LinearToolOutput;
+export type CustomWebGoogleCalendarToolResponse = GoogleCalendarToolOutput;
 
-export type CustomLinkedinToolRequest = LinkedinToolInput;
+export type CustomWebGoogleSearchConsoleToolRequest = SearchConsoleToolInput;
 
-export type CustomLinkedinToolResponse = LinkedinToolOutput;
+export type CustomWebGoogleSearchConsoleToolResponse = SearchConsoleToolOutput;
 
-export type CustomMeridianToolRequest = MeridianToolInput;
+export type CustomWebGoogleSheetsToolRequest = GoogleSheetsGeminiToolInput;
 
-export type CustomMeridianToolResponse = MeridianToolOutput;
+export type CustomWebGoogleSheetsToolResponse = GoogleSheetsGeminiToolOutput;
 
-export type CustomMeshyAiToolRequest = MeshyWebToolInput;
+export type CustomWebGrokToolRequest = GrokToolInput;
 
-export type CustomMeshyAiToolResponse = MeshyWebToolOutput;
+export type CustomWebGrokToolResponse = GrokToolOutput;
 
-export type CustomNetflixToolRequest = NetflixToolInput;
+export type CustomWebJiraToolRequest = JiraToolInput;
 
-export type CustomNetflixToolResponse = NetflixToolOutput;
+export type CustomWebJiraToolResponse = JiraToolOutput;
 
-export type CustomNotionToolRequest = NotionToolInput;
+export type CustomWebLinearToolRequest = LinearToolInput;
 
-export type CustomNotionToolResponse = NotionToolOutput;
+export type CustomWebLinearToolResponse = LinearToolOutput;
 
-export type CustomOpenEvidenceToolRequest = OpenEvidenceToolInput;
+export type CustomWebLinkedinToolRequest = LinkedinToolInput;
 
-export type CustomOpenEvidenceToolResponse = OpenEvidenceToolOutput;
+export type CustomWebLinkedinToolResponse = LinkedinToolOutput;
 
-export type CustomSlackToolRequest = SlackToolInput;
+export type CustomWebMeridianToolRequest = MeridianToolInput;
 
-export type CustomSlackToolResponse = SlackToolOutput;
+export type CustomWebMeridianToolResponse = MeridianToolOutput;
 
-export type CustomSmarttvCrunchyrollToolRequest = SmartTvCrunchyrollToolInput;
+export type CustomWebMeshyAiToolRequest = MeshyWebToolInput;
 
-export type CustomSmarttvCrunchyrollToolResponse = SmartTvCrunchyrollToolOutput;
+export type CustomWebMeshyAiToolResponse = MeshyWebToolOutput;
 
-export type CustomSunoToolRequest = SunoToolInput;
+export type CustomWebNetflixToolRequest = NetflixToolInput;
 
-export type CustomSunoToolResponse = SunoToolOutput;
+export type CustomWebNetflixToolResponse = NetflixToolOutput;
 
-export type CustomVercelToolRequest = VercelToolInput;
+export type CustomWebNotionToolRequest = NotionToolInput;
 
-export type CustomVercelToolResponse = VercelToolOutput;
+export type CustomWebNotionToolResponse = NotionToolOutput;
 
-export type CustomWeatherToolRequest = WeatherToolInput;
+export type CustomWebOpenEvidenceToolRequest = OpenEvidenceToolInput;
 
-export type CustomWeatherToolResponse = WeatherToolOutput;
+export type CustomWebOpenEvidenceToolResponse = OpenEvidenceToolOutput;
 
-export type CustomWikipediaToolRequest = WikipediaToolInput;
+export type CustomWebSlackToolRequest = SlackToolInput;
 
-export type CustomWikipediaToolResponse = WikipediaToolOutput;
+export type CustomWebSlackToolResponse = SlackToolOutput;
 
-export type CustomYahooToolRequest = YahooToolInput;
+export type CustomWebSmarttvCrunchyrollToolRequest = SmartTvCrunchyrollToolInput;
 
-export type CustomYahooToolResponse = YahooToolOutput;
+export type CustomWebSmarttvCrunchyrollToolResponse = SmartTvCrunchyrollToolOutput;
 
-export type CustomYoutubeToolRequest = YoutubeToolInput;
+export type CustomWebSunoToolRequest = SunoToolInput;
 
-export type CustomYoutubeToolResponse = YoutubeToolOutput;
+export type CustomWebSunoToolResponse = SunoToolOutput;
+
+export type CustomWebVercelToolRequest = VercelToolInput;
+
+export type CustomWebVercelToolResponse = VercelToolOutput;
+
+export type CustomWebWeatherToolRequest = WeatherToolInput;
+
+export type CustomWebWeatherToolResponse = WeatherToolOutput;
+
+export type CustomWebWikipediaToolRequest = WikipediaToolInput;
+
+export type CustomWebWikipediaToolResponse = WikipediaToolOutput;
+
+export type CustomWebYahooToolRequest = YahooToolInput;
+
+export type CustomWebYahooToolResponse = YahooToolOutput;
+
+export type CustomWebYoutubeToolRequest = YoutubeToolInput;
+
+export type CustomWebYoutubeToolResponse = YoutubeToolOutput;
 
 export type CustomAglitToolRequest = AglitToolInput;
 

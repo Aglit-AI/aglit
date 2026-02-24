@@ -2330,6 +2330,7 @@ This README is generated once per session and provides guidance for analyzing te
       // Clean up container session
       let releasedToPool = false;
       if (session.containerSession) {
+        const containerId = session.containerSession.containerId;
         try {
           releasedToPool = await this.warmSessionManager.releaseSession(
             session.agentId,
@@ -2347,8 +2348,18 @@ This README is generated once per session and provides guidance for analyzing te
           const backend = await this.containerManager.getBackend(containerRuntime);
           await backend.destroySession(
             session.agentId || 'default',
-            session.containerSession.sessionId
+            session.containerSession.sessionId,
+            session.agentVersion ?? null
           );
+          const hasPeerSessionsUsingContainer = Array.from(this.sessions.values()).some(
+            candidate =>
+              candidate.windowId !== windowId &&
+              candidate.isActive &&
+              candidate.containerSession?.containerId === containerId
+          );
+          if (!hasPeerSessionsUsingContainer && backend.destroyContainerById) {
+            await backend.destroyContainerById(containerId);
+          }
           console.log(
             `${this.runtimeEmoji(containerRuntime)} [TerminalService] Destroyed container: ${session.containerSession.containerId}`
           );
@@ -2442,6 +2453,37 @@ This README is generated once per session and provides guidance for analyzing te
       console.log(`🔄 [TerminalService] Closed session: ${windowId}`);
     } catch (error) {
       console.warn(`⚠️ [TerminalService] Error closing session ${windowId}: ${error}`);
+      // Best-effort fallback: if close flow failed mid-way, still attempt to release
+      // container resources and unregister terminal state so idle teardown can proceed.
+      try {
+        if (session.containerSession) {
+          const containerId = session.containerSession.containerId;
+          const containerRuntime = session.containerSession.runtime ?? 'podman';
+          const backend = await this.containerManager.getBackend(containerRuntime);
+          await backend.destroySession(
+            session.agentId || 'default',
+            session.containerSession.sessionId,
+            session.agentVersion ?? null
+          );
+          const hasPeerSessionsUsingContainer = Array.from(this.sessions.values()).some(
+            candidate =>
+              candidate.windowId !== windowId &&
+              candidate.isActive &&
+              candidate.containerSession?.containerId === containerId
+          );
+          if (!hasPeerSessionsUsingContainer && backend.destroyContainerById) {
+            await backend.destroyContainerById(containerId);
+          }
+        }
+      } catch (fallbackError) {
+        console.warn(
+          `⚠️ [TerminalService] Fallback container destroy failed for ${windowId}:`,
+          fallbackError
+        );
+      } finally {
+        this.sessions.delete(windowId);
+        this.unregisterTerminalForSession(session);
+      }
     }
   }
 

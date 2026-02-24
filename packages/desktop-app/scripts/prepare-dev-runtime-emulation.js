@@ -16,7 +16,10 @@ function getDefaultBaseDirectory() {
     const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     return path.join(localAppData, 'Aglit AI (Dev)', 'runtime-emulation');
   }
-  return path.join(os.tmpdir(), 'aglit-ai-dev-runtime-emulation');
+  // Keep dev runtime emulation in a stable project-local cache path. Using os.tmpdir()
+  // can leave behind root-owned or permission-skewed artifacts that later cause EACCES
+  // during incremental dev restarts.
+  return path.join(PACKAGE_DIR, '.cache', 'runtime-emulation');
 }
 
 function readJson(filePath) {

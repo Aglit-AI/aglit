@@ -278,6 +278,8 @@ export async function createApp(
 
   const getStatusClass = (status: number): string => `${Math.floor(status / 100)}xx`;
   const shouldTrackRequest = (method: string): boolean => method.toUpperCase() !== 'OPTIONS';
+  const isCreateChatRoute = (route: string): boolean =>
+    route === '/chats/init' || route.endsWith('/chats/init');
 
   app.use((req: Request, res: Response, next: NextFunction) => {
     if (!shouldTrackRequest(req.method)) {
@@ -328,6 +330,14 @@ export async function createApp(
           tags,
         },
       ];
+      if (isCreateChatRoute(route)) {
+        metrics.push({
+          metric: 'aglit.desktop_api.chat.create',
+          type: 'count' as const,
+          value: 1,
+          tags,
+        });
+      }
       if (status >= 400) {
         metrics.push({
           metric: 'aglit.desktop_api.request.error',
@@ -337,7 +347,7 @@ export async function createApp(
         });
         if (status >= 500) {
           metrics.push({
-            metric: 'aglit.desktop_api.request.provider_error',
+            metric: 'aglit.desktop_api.request.server_error',
             type: 'count' as const,
             value: 1,
             tags,
@@ -345,6 +355,14 @@ export async function createApp(
         } else {
           metrics.push({
             metric: 'aglit.desktop_api.request.client_error',
+            type: 'count' as const,
+            value: 1,
+            tags,
+          });
+        }
+        if (isCreateChatRoute(route)) {
+          metrics.push({
+            metric: 'aglit.desktop_api.chat.create.error',
             type: 'count' as const,
             value: 1,
             tags,

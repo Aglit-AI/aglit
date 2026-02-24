@@ -12,6 +12,7 @@ import { CloseTabTool } from './close-tab';
 import { ExecuteJavaScriptTool } from './execute-javascript';
 import { ListBrowsersTool } from './list-browsers';
 import { ListTabsTool } from './list-tabs';
+import { ListHistoryTool } from './list-history';
 import { NavigateTool } from './navigate';
 import { NavigateWithDebuggerTool } from './navigate-with-debugger';
 import { NavigateWithNetworkLogsTool } from './navigate-with-network-logs';
@@ -34,6 +35,7 @@ type BrowserSessionOperation =
   | 'add_script'
   | 'update_script'
   | 'list_tabs'
+  | 'list_history'
   | 'open_tab'
   | 'close_tab'
   | 'switch_tab'
@@ -62,6 +64,7 @@ export class BrowserSessionTool extends BaseTool {
   private readonly updateScriptTool: UpdateScriptTool;
   private readonly clickTool: BrowserClickTool;
   private readonly listTabsTool: ListTabsTool;
+  private readonly listHistoryTool: ListHistoryTool;
   private readonly openTabTool: OpenTabTool;
   private readonly closeTabTool: CloseTabTool;
   private readonly switchTabTool: SwitchTabTool;
@@ -85,6 +88,7 @@ export class BrowserSessionTool extends BaseTool {
     this.updateScriptTool = container.resolve(UpdateScriptTool);
     this.clickTool = container.resolve(BrowserClickTool);
     this.listTabsTool = container.resolve(ListTabsTool);
+    this.listHistoryTool = container.resolve(ListHistoryTool);
     this.openTabTool = container.resolve(OpenTabTool);
     this.closeTabTool = container.resolve(CloseTabTool);
     this.switchTabTool = container.resolve(SwitchTabTool);
@@ -148,6 +152,8 @@ export class BrowserSessionTool extends BaseTool {
         return await this.runTool(this.updateScriptTool, args, context);
       case 'list_tabs':
         return await this.runTool(this.listTabsTool, args, context);
+      case 'list_history':
+        return await this.runTool(this.listHistoryTool, args, context);
       case 'open_tab':
         return await this.runTool(this.openTabTool, args, context);
       case 'close_tab':
