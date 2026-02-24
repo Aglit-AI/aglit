@@ -641,6 +641,7 @@ export class ToolExecutionStreamingInterceptor {
           captureTarget: { type: 'display', displayId: normalizedDisplayId },
           label: `Desktop (${normalizedDisplayId})`,
           streamTransport: target.userInitiated ? 'webrtc' : 'frames',
+          intervalMs: target.userInitiated ? 66 : undefined,
         });
       };
 
@@ -837,21 +838,44 @@ export class ToolExecutionStreamingInterceptor {
     }
 
     const streamId = String(windowId);
+    const captureTarget = {
+      type: 'app' as const,
+      appId,
+      windowId,
+      appName: windowInfo?.appName,
+      windowName: windowInfo?.windowName,
+    };
 
-    // Start the capture via DesktopService
+    if (target.userInitiated) {
+      const interactiveResult = await this.desktopService.startInteractiveCapture({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'app',
+        captureTarget,
+        streamTransport: 'webrtc',
+        label: windowInfo?.appName ?? target.appId,
+        intervalMs: 66,
+      });
+
+      if (!interactiveResult.success) {
+        console.warn(
+          `[ToolExecutionStreamingInterceptor] Failed to start interactive app stream for ${streamId}: ${interactiveResult.message}`
+        );
+      } else {
+        console.log(`[ToolExecutionStreamingInterceptor] Started interactive app stream: ${streamId}`);
+        return streamId;
+      }
+    }
+
+    // Fallback to frame-based capture for non-user-initiated actions or on interactive failure.
     await this.desktopService.ensureDesktopStreamStarted({
       agentId,
       sessionId,
       streamId,
       streamType: 'app',
       label: windowInfo?.appName ?? target.appId,
-      captureTarget: {
-        type: 'app',
-        appId,
-        windowId,
-        appName: windowInfo?.appName,
-        windowName: windowInfo?.windowName,
-      },
+      captureTarget,
     });
 
     console.log(`[ToolExecutionStreamingInterceptor] Started app streaming: ${streamId}`);
