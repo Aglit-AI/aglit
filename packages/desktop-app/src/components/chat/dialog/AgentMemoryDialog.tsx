@@ -96,38 +96,6 @@ function TabHeader({
   );
 }
 
-// Helper to call API via IPC (for overlay window) or REST
-async function apiCall<T>(
-  method: string,
-  path: string,
-  body?: Record<string, unknown>
-): Promise<T> {
-  const electronAPI = (
-    window as { electronAPI?: { invoke: (channel: string, data: unknown) => Promise<unknown> } }
-  ).electronAPI;
-
-  if (electronAPI) {
-    // Use IPC in Electron context
-    const result = await electronAPI.invoke('api', {
-      method,
-      path,
-      body,
-    });
-    return result as T;
-  } else {
-    // Fall back to REST
-    const response = await fetch(path, {
-      method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    if (!response.ok) {
-      throw new Error(`API call failed: ${response.statusText}`);
-    }
-    return response.json();
-  }
-}
-
 export type AgentMemoryTab = 'learnings' | 'facts' | 'shortcuts' | 'mishearings' | 'proposals';
 
 interface EntityMemory {
@@ -281,7 +249,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   } | null>(null);
   const [memoryEditContent, setMemoryEditContent] = useState('');
 
-  // Fetch memories when dialog opens
+  // Fetch memories when dialog opens (use tools API)
   useEffect(() => {
     if (!isOpen || !agentId) return;
 
@@ -289,18 +257,135 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setLoading(true);
       setError(null);
       try {
-        const data = await apiCall<{
-          memories: AgentMemoriesData;
-          facts: AgentFact[];
-          shortcuts: AgentShortcut[];
-          toolShortcuts: ToolShortcut[];
-          memoryEnabled: boolean;
-        }>('GET', `/agents/${agentId}/memories`);
-        setMemories(data.memories);
-        setFacts(data.facts || []);
-        setShortcuts(data.shortcuts || []);
-        setToolShortcuts(data.toolShortcuts || []);
-        setMemoryEnabled(data.memoryEnabled ?? true);
+        const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult, toolResult] =
+          await Promise.all([
+            executeTool({
+              toolName: 'p1_agent',
+              args: { action: 'get', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch agent config',
+            }),
+            executeTool({
+              toolName: 'p1_agent',
+              args: { action: 'get_memories', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch agent memories',
+            }),
+            executeTool({
+              toolName: 'p1_memory',
+              args: { action: 'list', type: 'app', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch app memories',
+            }),
+            executeTool({
+              toolName: 'p1_memory',
+              args: { action: 'list', type: 'website', agentId },
+              x_aglit_ai_tool_reason: 'UI: Fetch website memories',
+            }),
+            executeTool({
+              toolName: 'p1_tool',
+              args: { action: 'list' },
+              x_aglit_ai_tool_reason: 'UI: Fetch tool catalog',
+            }),
+          ]);
+
+        if (!agentResult.success || !agentResult.data) {
+          throw new Error(agentResult.error || 'Failed to load agent config');
+        }
+        if (!memoriesResult.success || !memoriesResult.data) {
+          throw new Error(memoriesResult.error || 'Failed to load memories');
+        }
+        if (!appMemoriesResult.success || !appMemoriesResult.data) {
+          throw new Error(appMemoriesResult.error || 'Failed to load app memories');
+        }
+        if (!websiteMemoriesResult.success || !websiteMemoriesResult.data) {
+          throw new Error(websiteMemoriesResult.error || 'Failed to load website memories');
+        }
+        if (!toolResult.success || !toolResult.data) {
+          throw new Error(toolResult.error || 'Failed to load tool catalog');
+        }
+
+        const agentPayload = (agentResult.data as { agent?: Record<string, unknown> }).agent ?? {};
+        const memoryPayload = memoriesResult.data as {
+          memories?: {
+            text?: string;
+            updatedAt?: string;
+            sizeBytes?: number;
+            memoryEnabled?: boolean;
+          };
+        };
+        const appPayload = appMemoriesResult.data as {
+          memories?: Record<string, EntityMemory[]>;
+        };
+        const websitePayload = websiteMemoriesResult.data as {
+          memories?: Record<string, EntityMemory[]>;
+        };
+
+        const toolCatalog = toolResult.data as {
+          tools?: Array<{ id?: string; name?: string; displayName?: string }>;
+        };
+        const toolDisplayNameMap = new Map<string, string>();
+        for (const tool of toolCatalog.tools ?? []) {
+          const toolId = tool.id || tool.name || '';
+          if (!toolId) continue;
+          toolDisplayNameMap.set(toolId, tool.displayName || tool.name || toolId);
+        }
+
+        const toolContexts =
+          (agentPayload as { toolIdToAgentSpecificToolContext?: Record<string, unknown> })
+            .toolIdToAgentSpecificToolContext || {};
+        const builtToolShortcuts: ToolShortcut[] = [];
+        for (const [toolId, context] of Object.entries(toolContexts)) {
+          if (!context || typeof context !== 'object') continue;
+          const sampleUtterances = (context as any).sampleUtterances as
+            | Array<
+                | string
+                | {
+                    utterance?: string;
+                    fixedInputs?: Record<string, unknown>;
+                    spokenOverview?: string;
+                  }
+              >
+            | undefined;
+          if (!Array.isArray(sampleUtterances)) continue;
+          const toolName = toolDisplayNameMap.get(toolId) || toolId;
+          for (const utterance of sampleUtterances) {
+            const utteranceText =
+              typeof utterance === 'string' ? utterance : utterance?.utterance || '';
+            if (!utteranceText) continue;
+            const shortcut: ToolShortcut = {
+              toolId,
+              toolName,
+              utterance: utteranceText,
+            };
+            if (typeof utterance === 'object') {
+              if (utterance.fixedInputs) {
+                shortcut.fixedInputs = utterance.fixedInputs;
+              }
+              if (utterance.spokenOverview) {
+                shortcut.spokenOverview = utterance.spokenOverview;
+              }
+            }
+            builtToolShortcuts.push(shortcut);
+          }
+        }
+
+        setMemories({
+          overall: memoryPayload.memories
+            ? {
+                text: memoryPayload.memories.text ?? null,
+                updatedAt: memoryPayload.memories.updatedAt ?? null,
+                sizeBytes: memoryPayload.memories.sizeBytes ?? 0,
+              }
+            : null,
+          apps: appPayload.memories ?? {},
+          websites: websitePayload.memories ?? {},
+        });
+        setFacts(((agentPayload as any).facts as AgentFact[]) ?? []);
+        setShortcuts(((agentPayload as any).shortcuts as AgentShortcut[]) ?? []);
+        setToolShortcuts(builtToolShortcuts);
+        setMemoryEnabled(
+          typeof memoryPayload.memories?.memoryEnabled === 'boolean'
+            ? memoryPayload.memories.memoryEnabled
+            : ((agentPayload as any).memoryEnabled ?? true)
+        );
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load memories');
       } finally {
@@ -324,7 +409,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
     void fetchMemories();
     void fetchSttCorrections();
-  }, [isOpen, agentId]);
+  }, [isOpen, agentId, executeTool]);
 
   const fetchLearningProposals = useCallback(async () => {
     setLoadingProposals(true);
@@ -389,17 +474,27 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setSaving(true);
       setError(null);
       try {
-        const data = await apiCall<{ facts: AgentFact[] }>('PUT', `/agents/${agentId}/facts`, {
-          facts: updatedFacts,
+        const result = await executeTool({
+          toolName: 'p1_agent',
+          args: {
+            action: 'update',
+            agentId,
+            facts: updatedFacts,
+          } as any,
+          x_aglit_ai_tool_reason: 'UI: Update agent facts',
         });
-        setFacts(data.facts || []);
+        if (!result.success || !result.data) {
+          throw new Error(result.error || 'Failed to save facts');
+        }
+        const payload = result.data as { config?: { facts?: AgentFact[] } };
+        setFacts(payload.config?.facts || updatedFacts);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to save facts');
       } finally {
         setSaving(false);
       }
     },
-    [agentId]
+    [agentId, executeTool]
   );
 
   // Add new fact
@@ -476,12 +571,35 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     setSaving(true);
     setError(null);
     try {
-      const data = await apiCall<{ overall: AgentMemoriesData['overall'] }>(
-        'PUT',
-        `/agents/${agentId}/memories/overall`,
-        { text: overallEditText }
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: {
+          action: 'update_memories',
+          agentId,
+          memoryText: overallEditText,
+        },
+        x_aglit_ai_tool_reason: 'UI: Update agent memories',
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to update overall memories');
+      }
+      const payload = result.data as {
+        memories?: { text?: string; updatedAt?: string; sizeBytes?: number };
+      };
+      setMemories(prev =>
+        prev
+          ? {
+              ...prev,
+              overall: payload.memories
+                ? {
+                    text: payload.memories.text ?? null,
+                    updatedAt: payload.memories.updatedAt ?? null,
+                    sizeBytes: payload.memories.sizeBytes ?? 0,
+                  }
+                : prev.overall,
+            }
+          : prev
       );
-      setMemories(prev => (prev ? { ...prev, overall: data.overall } : prev));
       setEditingOverall(false);
       setOverallEditText('');
     } catch (err) {
@@ -489,21 +607,28 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     } finally {
       setSaving(false);
     }
-  }, [agentId, overallEditText]);
+  }, [agentId, overallEditText, executeTool]);
 
   // Delete overall memories
   const handleDeleteOverall = useCallback(async () => {
     setSaving(true);
     setError(null);
     try {
-      await apiCall<{ success: boolean }>('DELETE', `/agents/${agentId}/memories/overall`);
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'clear_memories', agentId },
+        x_aglit_ai_tool_reason: 'UI: Clear agent memories',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to delete overall memories');
+      }
       setMemories(prev => (prev ? { ...prev, overall: null } : prev));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete overall memories');
     } finally {
       setSaving(false);
     }
-  }, [agentId]);
+  }, [agentId, executeTool]);
 
   // Cancel editing overall
   const handleCancelEditOverall = useCallback(() => {
@@ -527,18 +652,28 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     setError(null);
     try {
       const { type, key, memoryId } = editingMemory;
-      let url: string;
-      let body: Record<string, string>;
-
-      if (type === 'app') {
-        url = `/agents/${agentId}/memories/apps/${encodeURIComponent(key)}/${memoryId}`;
-        body = { content: memoryEditContent };
-      } else {
-        url = `/agents/${agentId}/memories/websites/${memoryId}`;
-        body = { urlKey: key, content: memoryEditContent };
+      const result = await executeTool({
+        toolName: 'p1_memory',
+        args: {
+          action: 'update',
+          type,
+          agentId,
+          entityId: key,
+          memoryId,
+          content: memoryEditContent,
+        },
+        x_aglit_ai_tool_reason: 'UI: Update memory',
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to update memory');
       }
-
-      const data = await apiCall<{ memory: EntityMemory }>('PUT', url, body);
+      const payload = result.data as { memory?: EntityMemory };
+      const updatedMemory = payload.memory ?? {
+        id: memoryId,
+        content: memoryEditContent,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
 
       // Update local state
       setMemories(prev => {
@@ -546,14 +681,14 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         if (type === 'app') {
           const updatedApps = { ...prev.apps };
           if (updatedApps[key]) {
-            updatedApps[key] = updatedApps[key].map(m => (m.id === memoryId ? data.memory : m));
+            updatedApps[key] = updatedApps[key].map(m => (m.id === memoryId ? updatedMemory : m));
           }
           return { ...prev, apps: updatedApps };
         } else {
           const updatedWebsites = { ...prev.websites };
           if (updatedWebsites[key]) {
             updatedWebsites[key] = updatedWebsites[key].map(m =>
-              m.id === memoryId ? data.memory : m
+              m.id === memoryId ? updatedMemory : m
             );
           }
           return { ...prev, websites: updatedWebsites };
@@ -567,7 +702,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     } finally {
       setSaving(false);
     }
-  }, [agentId, editingMemory, memoryEditContent]);
+  }, [agentId, editingMemory, memoryEditContent, executeTool]);
 
   // Delete a memory
   const handleDeleteMemory = useCallback(
@@ -575,18 +710,20 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setSaving(true);
       setError(null);
       try {
-        let url: string;
-        let body: Record<string, string> | undefined;
-
-        if (type === 'app') {
-          url = `/agents/${agentId}/memories/apps/${encodeURIComponent(key)}/${memoryId}`;
-          body = undefined;
-        } else {
-          url = `/agents/${agentId}/memories/websites/${memoryId}`;
-          body = { urlKey: key };
+        const result = await executeTool({
+          toolName: 'p1_memory',
+          args: {
+            action: 'delete',
+            type,
+            agentId,
+            entityId: key,
+            memoryId,
+          },
+          x_aglit_ai_tool_reason: 'UI: Delete memory',
+        });
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to delete memory');
         }
-
-        await apiCall<{ success: boolean }>('DELETE', url, body);
 
         // Update local state
         setMemories(prev => {
@@ -617,7 +754,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         setSaving(false);
       }
     },
-    [agentId]
+    [agentId, executeTool]
   );
 
   // Cancel editing memory
@@ -634,21 +771,27 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setSaving(true);
       setError(null);
       try {
-        const data = await apiCall<{ shortcuts: AgentShortcut[] }>(
-          'PUT',
-          `/agents/${agentId}/shortcuts`,
-          {
+        const result = await executeTool({
+          toolName: 'p1_agent',
+          args: {
+            action: 'update',
+            agentId,
             shortcuts: updatedShortcuts,
-          }
-        );
-        setShortcuts(data.shortcuts || []);
+          } as any,
+          x_aglit_ai_tool_reason: 'UI: Update agent shortcuts',
+        });
+        if (!result.success || !result.data) {
+          throw new Error(result.error || 'Failed to save shortcuts');
+        }
+        const payload = result.data as { config?: { shortcuts?: AgentShortcut[] } };
+        setShortcuts(payload.config?.shortcuts || updatedShortcuts);
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to save shortcuts');
       } finally {
         setSaving(false);
       }
     },
-    [agentId]
+    [agentId, executeTool]
   );
 
   // Add new shortcut
